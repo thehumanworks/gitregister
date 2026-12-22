@@ -1,5 +1,5 @@
-//! The primitives that everything else rests on: hex, the canonical codec, ledger sets, redaction spans,
-//! ref names and limits. They are pure and small, so that they can be formally verified later.
+//! The primitives that everything else rests on: hex, SHA-256, the canonical codec, ledger sets,
+//! redaction spans, ref names and limits. They are pure and small, so that they can be formally verified later.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -14,4 +14,7 @@
     )
 )]
 
+pub mod canonical;
 pub mod hex;
+pub mod limits;
+pub mod sha256;

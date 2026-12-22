@@ -1,3 +1,7 @@
 # Mutants that are equivalent to the original (no test can tell them apart), as
 # cargo-mutants prints them, each followed by ` # ` and the reason.
 # Only the architect edits this file.
+crates/kernel/src/sha256.rs:158:30: replace ^ with | in compress # the two terms of the choice function never have the same bit set (one has e, the other not e)
+crates/kernel/src/sha256.rs:165:32: replace ^ with | in compress # the majority function: checked for all eight bit combinations, the result is the same
+crates/kernel/src/sha256.rs:165:42: replace ^ with | in compress # the majority function: checked for all eight bit combinations, the result is the same
+crates/kernel/src/hex.rs:23:40: replace | with ^ in decode # the high and the low half of a byte never have the same bit set

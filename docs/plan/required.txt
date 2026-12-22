@@ -1,2 +1,3 @@
 # Requirement IDs that are due: each must be named by at least one test or `scripts/gate full` fails.
 # The architect adds a milestone's IDs when its packets are issued.
+REQ-STORE-006
