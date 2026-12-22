@@ -1,0 +1,7 @@
+/target
+/result
+/result-*
+/.review-tmp/
+/.direnv/
+mutants.out*/
+*.orig

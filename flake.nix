@@ -1,0 +1,135 @@
+{
+  description = "gitregister: agent sessions linked to Git commits, stored in Git";
+
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+
+  outputs =
+    { self, ... }@inputs:
+    let
+      inherit (inputs.nixpkgs) lib;
+
+      supportedSystems = [
+        "x86_64-linux"
+        "aarch64-linux"
+        "aarch64-darwin"
+      ];
+
+      forEachSupportedSystem =
+        f:
+        lib.genAttrs supportedSystems (
+          system:
+          f {
+            inherit system;
+            pkgs = import inputs.nixpkgs { inherit system; };
+          }
+        );
+
+      # Everything the scripts, the gate and the agents call. Add a tool here,
+      # never to a host profile (REQ-TOOL-001).
+      toolsFor = pkgs: [
+        pkgs.rustc
+        pkgs.cargo
+        pkgs.clippy
+        pkgs.rustfmt
+        pkgs.rust-analyzer
+        pkgs.cargo-mutants
+        pkgs.git
+        pkgs.jq
+        pkgs.shellcheck
+        pkgs.bashInteractive
+        pkgs.coreutils
+        pkgs.findutils
+        pkgs.diffutils
+        pkgs.gnugrep
+        pkgs.gnused
+        pkgs.gawk
+      ];
+
+      # Only what cargo needs, so a change to docs or scripts does not rebuild the product.
+      rustSources = lib.fileset.toSource {
+        root = ./.;
+        fileset = lib.fileset.unions [
+          ./Cargo.toml
+          ./Cargo.lock
+          ./crates
+          ./tests
+        ];
+      };
+
+      # What the gate reads besides the sources.
+      gateSources = lib.fileset.toSource {
+        root = ./.;
+        fileset = lib.fileset.unions [
+          ./Cargo.toml
+          ./Cargo.lock
+          ./crates
+          ./tests
+          ./scripts
+          ./verification
+          ./docs/spec
+          ./docs/plan/required.txt
+        ];
+      };
+    in
+    {
+      packages = forEachSupportedSystem (
+        { pkgs, ... }:
+        {
+          default = pkgs.rustPlatform.buildRustPackage {
+            pname = "gitregister";
+            version = (lib.importTOML ./Cargo.toml).workspace.package.version;
+            src = rustSources;
+            cargoLock.lockFile = ./Cargo.lock;
+            cargoBuildFlags = [
+              "--package"
+              "gitregister"
+            ];
+            # The end-to-end tests drive real git.
+            nativeCheckInputs = [ pkgs.git ];
+            # `git register …` finds the tool under this name.
+            postInstall = ''
+              ln -s gitregister "$out/bin/git-register"
+            '';
+            meta.mainProgram = "gitregister";
+          };
+        }
+      );
+
+      devShells = forEachSupportedSystem (
+        { pkgs, system }:
+        {
+          default = pkgs.mkShell {
+            packages = toolsFor pkgs ++ [ self.formatter.${system} ];
+            # scripts/lib/devshell.sh looks for this to know it is inside the shell.
+            GITREGISTER_DEVSHELL = "1";
+          };
+        }
+      );
+
+      checks = forEachSupportedSystem (
+        { pkgs, system }:
+        {
+          package = self.packages.${system}.default;
+
+          # The fast quality gate, in the sandbox: no network, no host tools.
+          gate = pkgs.stdenv.mkDerivation {
+            name = "gitregister-gate";
+            src = gateSources;
+            nativeBuildInputs = toolsFor pkgs;
+            GITREGISTER_DEVSHELL = "1";
+            buildPhase = ''
+              export HOME="$TMPDIR/home" CARGO_HOME="$TMPDIR/cargo"
+              mkdir -p "$HOME" "$CARGO_HOME"
+              patchShebangs scripts
+              scripts/gate fast
+            '';
+            installPhase = ''
+              touch "$out"
+            '';
+          };
+        }
+      );
+
+      formatter = forEachSupportedSystem ({ pkgs, ... }: pkgs.nixfmt);
+    };
+}

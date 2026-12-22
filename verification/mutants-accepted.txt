@@ -1,0 +1,3 @@
+# Mutants that are equivalent to the original (no test can tell them apart), as
+# cargo-mutants prints them, each followed by ` # ` and the reason.
+# Only the architect edits this file.

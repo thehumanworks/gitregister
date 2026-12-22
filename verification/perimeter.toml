@@ -1,0 +1,12 @@
+# Verification level of each crate (docs/spec/ARCHITECTURE.md section 8.1).
+#   shell         tests, lints, review
+#   pure          also: no I/O, no panicking constructs, mutation tested
+#   pure+checked  also: properties model-checked by the harnesses in verification/proofs
+# Only the architect edits this file. A level never goes down without an entry in docs/spec/DECISIONS.md.
+kernel   = "pure+checked"
+core     = "pure"
+adapters = "pure"
+render   = "pure"
+host     = "shell"
+serve    = "shell"
+cli      = "shell"

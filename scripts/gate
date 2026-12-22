@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# The quality gate.
+#
+#   scripts/gate fast   after every change (seconds to a minute)
+#   scripts/gate full   before a milestone closes
+#
+# Exit 0 only when every step passed. A step that cannot run (for example the
+# model checker is not packaged yet) is reported as SKIP; `full` treats a skip as
+# a failure unless GATE_ALLOW_SKIP=1, so a missing check is never mistaken for a pass.
+. "$(dirname "$0")/lib/devshell.sh"
+set -u
+cd "$(dirname "$0")/.." || exit 2
+mode="${1:-fast}"
+case "$mode" in fast|full) ;; *) echo "usage: scripts/gate fast|full" >&2; exit 2 ;; esac
+
+fail=0
+skipped=0
+summary=""
+tail_lines="${GATE_TAIL:-60}"
+
+step() {
+  local name="$1"; shift
+  local out rc
+  out="$("$@" 2>&1)"; rc=$?
+  if [ "$rc" -eq 0 ]; then
+    summary="${summary}  ok    ${name}"$'\n'
+  elif [ "$rc" -eq 77 ]; then
+    skipped=1
+    summary="${summary}  SKIP  ${name}: $(printf '%s\n' "$out" | tail -1)"$'\n'
+  else
+    fail=1
+    summary="${summary}  FAIL  ${name}"$'\n'
+    printf '\n== FAIL: %s ==\n' "$name"
+    printf '%s\n' "$out" | tail -n "$tail_lines"
+  fi
+}
+
+step "no third-party crates (REQ-NFR-001)"        scripts/qa/deps.sh
+step "source rules (REQ-NFR-002, REQ-VER-001)"    scripts/qa/forbidden.sh
+step "verification perimeter (REQ-VER-005)"       scripts/qa/perimeter.sh
+step "requirement references"                     scripts/qa/req-trace.sh
+step "shell scripts lint"                         scripts/qa/shell-lint.sh
+if [ -f Cargo.toml ]; then
+  step "cargo fmt"                                cargo fmt --all --check
+  step "cargo clippy"                             cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+  if [ "$mode" = fast ]; then
+    step "cargo test (unit, property)"            scripts/qa/test.sh fast
+  else
+    step "cargo test (all, including end-to-end)" scripts/qa/test.sh full
+  fi
+fi
+
+if [ "$mode" = full ]; then
+  step "due requirements have tests"              scripts/qa/req-trace.sh --required docs/plan/required.txt
+  step "model checking (REQ-VER-003)"             scripts/qa/kani.sh
+  step "mutation testing (REQ-VER-004)"           scripts/qa/mutants.sh
+fi
+
+printf '\n== gate %s ==\n%s' "$mode" "$summary"
+if [ "$fail" -ne 0 ]; then echo "RESULT: FAIL"; exit 1; fi
+if [ "$skipped" -ne 0 ]; then
+  if [ "$mode" = full ] && [ "${GATE_ALLOW_SKIP:-0}" != 1 ]; then
+    echo "RESULT: FAIL (a required step was skipped; see SKIP lines)"; exit 1
+  fi
+  echo "RESULT: PASS WITH SKIPS (not a full pass)"; exit 0
+fi
+echo "RESULT: PASS"

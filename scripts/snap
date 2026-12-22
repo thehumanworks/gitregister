@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Snapshots of the working tree without commits, the index or stashes.
+# Used as review baselines while the repository has no commit policy yet.
+#
+#   scripts/snap save NAME          record the current tree (tracked and untracked, minus ignored)
+#   scripts/snap diff NAME [-- P…]  diff from that snapshot to the current tree
+#   scripts/snap files NAME         names of files changed since the snapshot
+#   scripts/snap list
+. "$(dirname "$0")/lib/devshell.sh"
+set -eu
+cd "$(dirname "$0")/.."
+dir="$(git rev-parse --git-dir)/register-dev/snaps"
+mkdir -p "$dir"
+tree_now() {
+  local idx; idx="$(git rev-parse --git-dir)/register-dev/index.$$"
+  rm -f "$idx"
+  GIT_INDEX_FILE="$idx" git add -A . >/dev/null 2>&1
+  GIT_INDEX_FILE="$idx" git write-tree
+  rm -f "$idx"
+}
+cmd="${1:-list}"; shift || true
+case "$cmd" in
+  save)  name="${1:?name}"; tree_now > "$dir/$name"; echo "$name $(cat "$dir/$name")" ;;
+  diff)  name="${1:?name}"; shift; [ "${1:-}" = "--" ] && shift; git diff "$(cat "$dir/$name")" "$(tree_now)" -- "$@" ;;
+  files) name="${1:?name}"; git diff --name-status "$(cat "$dir/$name")" "$(tree_now)" ;;
+  list)  ls -1t "$dir" 2>/dev/null || true ;;
+  *) echo "usage: scripts/snap save|diff|files|list" >&2; exit 2 ;;
+esac

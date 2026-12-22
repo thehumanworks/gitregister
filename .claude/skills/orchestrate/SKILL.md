@@ -1,0 +1,87 @@
+---
+name: orchestrate
+description: Playbook for the orchestrating session (the architect) of gitregister - how to run a milestone with Opus implementers, the prover, the spec auditor, the acceptance tester and codex review, how to write task packets, and how to close a milestone. Use when you are the main session planning, delegating, reviewing or closing work in this repository. Not for agents working a packet.
+---
+
+# Orchestrating gitregister
+
+You plan, delegate, check and decide. You do not write product code. You own `docs/spec`, `docs/plan`, `.claude`, `scripts`, `verification/perimeter.toml` and the decision log; subagents cannot edit them.
+
+Start of a session: read `docs/plan/STATUS.md`, `docs/plan/ROADMAP.md`, the latest files in `docs/plan/reports/` and `docs/plan/reviews/`, `git log --oneline -15`, and run `scripts/gate fast`.
+
+## Who does what
+
+| Work | Agent | Model, effort | Why |
+|---|---|---|---|
+| Implement a packet | `implementer` | Opus 5.6, high | Default for all product code |
+| Verification layer (Kani harnesses, mutation survivors) | `verifier` | Opus 5.6, max | Works beside the product in `verification/proofs`; careful, slow work where a wrong bound gives a false sense of safety |
+| Black-box tests from the specification | `acceptance-tester` | Opus 5.6, high | Writes end-to-end tests without reading the implementation, so tests and code do not share one misunderstanding |
+| Check a diff against its requirements | `spec-auditor` | Opus 5.6, high, read-only | Cheap, fast scope check before the expensive review |
+| Independent review; hard problems | `scripts/codex` | gpt-6.3-astra, high | A different model finds different bugs; escalation when Opus fails twice |
+
+If the custom agent types are not offered by the Agent tool (they load at session start), spawn `general-purpose` with `model: "opus"` and begin the prompt with: "Read .claude/agents/<name>.md and follow it as your role." The hooks apply to every subagent either way.
+
+Run implementers in parallel only on packets whose file lists do not overlap, or give each `isolation: "worktree"` and merge the results yourself.
+
+## A packet
+
+`docs/plan/tasks/<milestone>-<n>-<slug>.md`, at most about a page:
+
+```
+# <id>: <title>
+Milestone: M2    Agent: implementer    Depends on: <ids or none>
+
+## Goal
+<two or three sentences: what exists after this packet that did not before>
+
+## Requirements
+<REQ ids, each with the one sentence from PRODUCT.md that matters here>
+
+## Design
+<the ARCHITECTURE sections that apply, the types and function signatures to create, the decisions already made. Say what is fixed and what is the implementer's choice.>
+
+## Files
+May create or change: <paths or globs>
+Must not change: <anything nearby that is tempting>
+
+## Acceptance
+<numbered, checkable: commands with expected results, named tests that must exist, properties that must hold>
+
+## Out of scope
+<what the next packets cover, so it is not done here>
+```
+
+A good packet states the purpose, fixes interfaces across packet boundaries, and leaves the inside to the implementer. If you cannot write the acceptance section, the design is not finished.
+
+## Running a milestone
+
+1. Note the commit the milestone starts from (`git tag -f <M>-start` is fine; tags stay local). Add the milestone's requirement IDs to `docs/plan/required.txt`.
+2. Write the packets. Order them so interfaces land first.
+3. For each packet: spawn the agent with the packet path. When it reports, read the report, read the diff yourself (`git status`, `git diff`), run `scripts/gate fast`. A report is a claim, not evidence.
+4. Send the diff to `spec-auditor`. Fix what it finds through a follow-up to the same implementer (SendMessage keeps its context).
+5. When behaviour is user-visible, give the requirement IDs (not the code) to `acceptance-tester`.
+6. Accept: commit the packet on `dev` (one commit per packet, message `<packet id>: <what now exists>`, no attribution lines, no push). Save the agent's report as `docs/plan/reports/<packet id>.md` in the same commit.
+7. Milestone review: `scripts/codex review <M> --since <M>-start`. Every blocking or major finding gets a failing test and a fix, or a written rejection.
+8. `scripts/gate full` and `nix flake check`. Update `docs/plan/STATUS.md` and commit.
+
+## Judging results
+
+- Run the thing. For anything a user would run, run the built binary in a `mktemp -d` repository and look at the output.
+- Check the mutation line in each report; spot-check one yourself.
+- A requirement is met when a test that names it would fail without the behaviour. `scripts/qa/req-trace.sh --report` shows what is uncovered.
+- Scope creep: new public commands, flags, config keys, file formats or dependencies that no requirement names. Remove or raise to the owner.
+- Signs of a bent rule: a changed test expectation in the same diff as the code it tests, a loosened lint, a new `allow`, a harness bound that got smaller, a new `kani::assume`.
+
+## Failure handling
+
+| Situation | Action |
+|---|---|
+| Report says `blocked` or `GATE-BLOCKED` | Read the reason. Usually the packet is wrong: fix the packet or decide the question, then continue the same agent |
+| Same packet fails twice | `scripts/codex solve` with the packet, or `scripts/codex ask` for a second design opinion |
+| A harness times out or cannot express the property | Ask the verifier for the exact output; check whether the function can take a size parameter or be split; a product change for verifiability is a normal packet |
+| A decision changes scope, architecture, the perimeter or a contract | Write it in `docs/spec/DECISIONS.md` first, then change the spec, then issue packets |
+| A tool is missing | Add it to `flake.nix` (`toolsFor`), never to the host; `nix flake check` must stay green |
+
+## What needs the owner
+
+Pushes and anything else that leaves this machine (local commits on `dev` are approved, DECISIONS D10), publishing, anything that spends money or touches accounts, live tests against real GitHub or GitLab repositories, and changes to the product's scope.

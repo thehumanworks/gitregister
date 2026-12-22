@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# Second-model review and escalation through the codex CLI (gpt-6.3-astra).
+#
+#   scripts/codex review NAME [--since SNAP] [--focus "text"] [--effort LEVEL]
+#       Read-only review of the changes since snapshot SNAP (scripts/snap), or of the
+#       whole tree when no snapshot is given. Writes docs/plan/reviews/NAME.md.
+#
+#   scripts/codex solve NAME --packet FILE [--effort LEVEL]
+#       Escalation: codex works a task packet with write access to the project.
+#       Protected paths are checked afterwards; a change there fails the run.
+#       Writes docs/plan/reports/NAME.codex.md.
+#
+#   scripts/codex ask NAME "question"
+#       Read-only second opinion on a design or proof question. Writes docs/plan/reviews/NAME.md.
+#
+# The model is fixed here so every run is comparable. `-c daybreak=false` is needed
+# because the user-level codex configuration enables a feature that this model rejects.
+. "$(dirname "$0")/lib/devshell.sh"
+set -eu
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+MODEL="${CODEX_MODEL:-gpt-6.3-astra}"
+PROTECTED='docs/spec docs/plan/ROADMAP.md docs/plan/tasks docs/plan/required.txt .claude scripts Makefile AGENTS.md CLAUDE.md verification/perimeter.toml verification/mutants-accepted.txt flake.nix flake.lock'
+
+mode="${1:?review|solve|ask}"; name="${2:?name}"; shift 2
+since=""; focus=""; effort=high; packet=""; question=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --since)  since="$2"; shift 2 ;;
+    --focus)  focus="$2"; shift 2 ;;
+    --effort) effort="$2"; shift 2 ;;
+    --packet) packet="$2"; shift 2 ;;
+    *) question="$1"; shift ;;
+  esac
+done
+
+tmp="$root/.review-tmp"; mkdir -p "$tmp" docs/plan/reviews docs/plan/reports
+prompt="$tmp/$name.prompt.md"
+
+run_codex() { # sandbox, output file
+  codex exec -c daybreak=false -s "$1" -m "$MODEL" --effort "$effort" --ephemeral -C "$root" -o "$2" - < "$prompt" > "$tmp/$name.log" 2>&1 \
+    || { echo "codex failed; see $tmp/$name.log"; tail -5 "$tmp/$name.log"; exit 1; }
+}
+
+case "$mode" in
+  review)
+    out="docs/plan/reviews/$name.md"
+    if [ -n "$since" ]; then
+      if git rev-parse -q --verify "$since^{commit}" >/dev/null 2>&1; then git diff "$since" > "$tmp/$name.diff"; else scripts/snap diff "$since" > "$tmp/$name.diff"; fi
+      scope="The change under review is the diff in .review-tmp/$name.diff (from '$since' to the current tree). Read the changed files in full where the diff alone is not enough."
+    else
+      scope="Review the whole tree as it stands."
+    fi
+    cat > "$prompt" <<EOF
+You are the independent reviewer for gitregister. You did not write this code. Your job is to find what is wrong, missing or out of scope. Do not modify any file.
+
+Read first: AGENTS.md, docs/spec/PRODUCT.md, docs/spec/ARCHITECTURE.md, docs/spec/DECISIONS.md, docs/plan/ROADMAP.md.
+
+$scope
+${focus:+Focus: $focus}
+
+Check, in this order:
+1. Correctness: logic errors, unhandled inputs, wrong edge cases (empty, maximum size, non-UTF-8, SHA-256 repositories, concurrent writers), anything that can panic, overflow or loop without bound in crates/kernel, crates/core, crates/adapters or crates/render.
+2. Scope: every behaviour must trace to a requirement ID in docs/spec/PRODUCT.md. Flag code that implements something no requirement asks for, and requirements the change claims but does not meet.
+3. Security and privacy: any path where transcript bytes reach a Git object, a log or the terminal without redaction; command construction (arguments as vectors, validated values, \`--\`); path and ref-name handling.
+4. Verification honesty: tests that assert nothing or cannot fail, ignored tests, changed expectations next to the code they test, loosened lints, proof harnesses whose bound is too small to mean anything or whose assertion a wrong implementation would also pass.
+5. Tests: does each test check behaviour a user cares about, and would it fail if the code were wrong? Name missing cases.
+6. Verifiability: pure-crate code that would be hard to model-check later (hidden state, unbounded recursion, sizes that cannot be made small in a harness).
+
+You may run read-only commands (cargo test, scripts/gate fast, git) to confirm a suspicion. Report only what you verified; mark anything unverified as a question.
+
+Output, in Markdown:
+- A verdict line: \`VERDICT: PASS\`, \`VERDICT: PASS WITH NITS\` or \`VERDICT: BLOCK\`.
+- Findings, most severe first, each with: severity (blocking, major, minor), file:line, what is wrong, a concrete failing input or scenario, and the fix you would make.
+- Requirements checked, as a table: ID, met / not met / not in this change, evidence.
+- Questions for the architect.
+EOF
+    run_codex read-only "$out"; echo "$out"; grep -m1 '^VERDICT' "$out" || echo "no VERDICT line found" ;;
+  ask)
+    out="docs/plan/reviews/$name.md"
+    cat > "$prompt" <<EOF
+You are a senior engineer giving a second opinion on gitregister. Do not modify any file. Read AGENTS.md and docs/spec/ARCHITECTURE.md first, then answer the question with a recommendation, the reasoning, and what would change your mind.
+
+Question: $question
+EOF
+    run_codex read-only "$out"; echo "$out" ;;
+  solve)
+    [ -f "$packet" ] || { echo "--packet FILE is required"; exit 2; }
+    out="docs/plan/reports/$name.codex.md"
+    scripts/snap save "pre-codex-$name" >/dev/null
+    cat > "$prompt" <<EOF
+You are an implementer on gitregister, called in because this task needs a second approach. Read AGENTS.md and .claude/skills/gitregister-dev/SKILL.md and follow them exactly, including the report format. Your task packet is $packet.
+
+Rules that are checked after you finish: do not edit $PROTECTED. Do not commit, push, stash or reset. Do not add dependencies. Do not weaken a contract, a test or the specification to get a pass; if the task cannot be done as written, stop and say why.
+
+Finish by running \`scripts/gate fast\` and include its RESULT line in your report.
+EOF
+    run_codex workspace-write "$out"
+    # shellcheck disable=SC2086
+    touched="$(scripts/snap diff "pre-codex-$name" -- $PROTECTED | grep -E '^diff --git' || true)"
+    echo "$out"
+    if [ -n "$touched" ]; then echo "PROTECTED PATHS WERE CHANGED; review and revert:"; echo "$touched"; exit 1; fi ;;
+  *) sed -n '2,16p' "$0"; exit 2 ;;
+esac
