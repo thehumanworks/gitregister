@@ -17,4 +17,7 @@
 pub mod canonical;
 pub mod hex;
 pub mod limits;
+pub mod names;
+pub mod redact;
 pub mod sha256;
+pub mod union;

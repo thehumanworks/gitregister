@@ -1,7 +1,9 @@
 //! The behaviour of `register_kernel::limits` (kernel property K7 of ARCHITECTURE section 8.3), by test.
 
 use register_kernel::limits::{
-    MAX_CANONICAL_BYTES, MAX_CANONICAL_DEPTH, MAX_INT, MAX_TIME, bounded_add,
+    MAX_CANONICAL_BYTES, MAX_CANONICAL_DEPTH, MAX_CLASS_BYTES, MAX_DEPTH_CEILING, MAX_INT,
+    MAX_KIND_BYTES, MAX_NATIVE_ID_BYTES, MAX_PROVIDER_BYTES, MAX_REMOTE_NAME_BYTES, MAX_TIME,
+    bounded_add,
 };
 
 // REQ-NFR-008
@@ -38,4 +40,15 @@ fn bounded_add_accepts_sums_up_to_the_limit() {
     for (a, b, limit, expected) in cases {
         assert_eq!(bounded_add(a, b, limit), expected, "{a} + {b} <= {limit}");
     }
+}
+
+// REQ-NFR-008
+#[test]
+fn the_name_limits_are_those_of_the_format() {
+    assert_eq!(MAX_PROVIDER_BYTES, 32);
+    assert_eq!(MAX_NATIVE_ID_BYTES, 128);
+    assert_eq!(MAX_REMOTE_NAME_BYTES, 64);
+    assert_eq!(MAX_CLASS_BYTES, 16);
+    assert_eq!(MAX_KIND_BYTES, 24);
+    assert_eq!(MAX_DEPTH_CEILING, 64);
 }

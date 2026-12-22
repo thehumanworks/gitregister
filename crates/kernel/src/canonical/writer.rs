@@ -4,7 +4,7 @@ use std::fmt;
 
 use super::{Limits, Value};
 use crate::hex;
-use crate::limits::MAX_INT;
+use crate::limits::{MAX_DEPTH_CEILING, MAX_INT};
 
 /// Why a value has no canonical encoding.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,7 +51,8 @@ pub fn encode(value: &Value) -> Result<Vec<u8>, EncodeError> {
 /// The canonical bytes of `value`, within `limits`.
 pub fn encode_with(value: &Value, limits: Limits) -> Result<Vec<u8>, EncodeError> {
     let mut out = Vec::new();
-    write_value(value, limits.max_depth, limits.max_bytes, &mut out)?;
+    let max_depth = limits.max_depth.min(MAX_DEPTH_CEILING);
+    write_value(value, max_depth, limits.max_bytes, &mut out)?;
     Ok(out)
 }
 

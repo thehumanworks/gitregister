@@ -74,12 +74,13 @@ impl Value {
     }
 }
 
-/// How large a value may be. Both directions recurse up to `max_depth`, so it has to stay small.
+/// How large a value may be.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
     /// The most bytes in the encoding.
     pub max_bytes: usize,
-    /// The most levels; a value that contains nothing has one.
+    /// The most levels; a value that contains nothing has one. Both directions recurse once per level,
+    /// so more than `limits::MAX_DEPTH_CEILING` counts as that many.
     pub max_depth: usize,
 }
 

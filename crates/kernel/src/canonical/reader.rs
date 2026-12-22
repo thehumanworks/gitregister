@@ -5,7 +5,7 @@ use std::fmt;
 
 use super::{Limits, Value};
 use crate::hex;
-use crate::limits::MAX_INT;
+use crate::limits::{MAX_DEPTH_CEILING, MAX_INT};
 
 /// Why bytes are not the canonical encoding of a value. `at` is the byte offset of the problem.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,7 +77,7 @@ pub fn decode_with(bytes: &[u8], limits: Limits) -> Result<Value, DecodeError> {
         rest,
         len: bytes.len(),
     };
-    let value = reader.value(limits.max_depth)?;
+    let value = reader.value(limits.max_depth.min(MAX_DEPTH_CEILING))?;
     if !reader.rest.is_empty() {
         return Err(DecodeError::TrailingBytes { at: reader.at() });
     }

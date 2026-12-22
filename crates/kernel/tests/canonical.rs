@@ -321,3 +321,31 @@ fn errors_name_the_place_and_the_limit() {
     let error = encode(&Value::Int(u64::MAX)).unwrap_err().to_string();
     assert!(error.contains("9007199254740991"), "{error}");
 }
+
+// REQ-NFR-008, REQ-STORE-006
+#[test]
+fn no_caller_gets_more_than_64_levels() {
+    for max_depth in [64, 65, 1_000, usize::MAX] {
+        let limits = Limits {
+            max_bytes: usize::MAX,
+            max_depth,
+        };
+        let deepest = nested(63, Value::Int(1));
+        let bytes = [&[b'['; 63][..], b"1", &[b']'; 63]].concat();
+        assert_eq!(encode_with(&deepest, limits).as_ref(), Ok(&bytes));
+        assert_eq!(decode_with(&bytes, limits), Ok(deepest));
+
+        let too_deep = nested(64, Value::Int(1));
+        let bytes = [&[b'['; 64][..], b"1", &[b']'; 64]].concat();
+        assert_eq!(encode_with(&too_deep, limits), Err(EncodeError::TooDeep));
+        let refused = Err(DecodeError::TooDeep { at: 64 });
+        assert_eq!(decode_with(&bytes, limits), refused);
+    }
+    // A value so deep that reading it without the ceiling would overflow the stack.
+    let limits = Limits {
+        max_bytes: usize::MAX,
+        max_depth: usize::MAX,
+    };
+    let refused = Err(DecodeError::TooDeep { at: 64 });
+    assert_eq!(decode_with(&[b'['; 1_000_000], limits), refused);
+}
