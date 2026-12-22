@@ -1,0 +1,66 @@
+{
+ "sessions": [
+  {
+   "session_key": "claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f",
+   "session_id": "d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404",
+   "session_ref": "refs/register/sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404",
+   "remote_session_ref": "refs/register/remotes/origin/sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404"
+  },
+  {
+   "session_key": "codex:0198d000-0000-7000-8000-000000000001",
+   "session_id": "7721d32dc974035294576fcd599ce2f950d191dfc850b987bfcdcbe522d32d49",
+   "session_ref": "refs/register/sessions/77/7721d32dc974035294576fcd599ce2f950d191dfc850b987bfcdcbe522d32d49",
+   "remote_session_ref": "refs/register/remotes/origin/sessions/77/7721d32dc974035294576fcd599ce2f950d191dfc850b987bfcdcbe522d32d49"
+  },
+  {
+   "session_key": "my-agent:run_42.b",
+   "session_id": "57c490f0cf3cf2e6705e097ff96989e68de4565b258490e79cf501d931d9ad6b",
+   "session_ref": "refs/register/sessions/57/57c490f0cf3cf2e6705e097ff96989e68de4565b258490e79cf501d931d9ad6b",
+   "remote_session_ref": "refs/register/remotes/origin/sessions/57/57c490f0cf3cf2e6705e097ff96989e68de4565b258490e79cf501d931d9ad6b"
+  }
+ ],
+ "invalid_session_keys": [
+  "",
+  "claude-code",
+  ":abc",
+  "claude-code:",
+  "Claude:abc",
+  "claude_code:abc",
+  "a:b:c",
+  "a:b c",
+  "a:b/c",
+  "a:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:x",
+  "a:b\n",
+  "-a:b\u00e9"
+ ],
+ "valid_commit_ids": [
+  "3f786850e387550fdab836ed7e6dc881de23001b",
+  "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+ ],
+ "invalid_commit_ids": [
+  "",
+  "3f78",
+  "3F786850E387550FDAB836ED7E6DC881DE23001B",
+  "3f786850e387550fdab836ed7e6dc881de23001b0",
+  "3f786850e387550fdab836ed7e6dc881de23001g",
+  " 3f786850e387550fdab836ed7e6dc881de23001b",
+  "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a0800",
+  "-f786850e387550fdab836ed7e6dc881de23001b"
+ ],
+ "valid_remote_names": [
+  "origin",
+  "up.stream_2",
+  "a-b"
+ ],
+ "invalid_remote_names": [
+  "",
+  "-origin",
+  "a/b",
+  "a b",
+  "..",
+  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "or\u00edgin",
+  "origin\n"
+ ]
+}

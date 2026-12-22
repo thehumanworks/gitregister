@@ -1,38 +1,42 @@
 # Roadmap
 
-Milestones are closed in order. A milestone closes when its exit criteria hold,
-`make gate-full` is green, the codex review has no open blocking finding, and
-the architect has recorded the result in `docs/plan/STATUS.md`.
+Revision 2 (2026-12-22), reordered after design review 1 so that the local product and its privacy controls exist before anything is shared.
 
-Task packets live in `docs/plan/tasks/`. One packet is one unit of work for one
-implementer. The architect writes packets; implementers do not create or edit them.
+Milestones are closed in order. A milestone closes when its exit criteria hold, `scripts/gate full` and `nix flake check` are green, the codex review has no open blocking finding, and the architect has recorded the result in `docs/plan/STATUS.md`. MUST requirements block their milestone; SHOULD requirements (marked ~) are built after them and may slip with a note in STATUS.
 
-| # | Milestone | Requirements closed | Exit criteria |
+Task packets live in `docs/plan/tasks/`. One packet is one unit of work for one implementer. The architect writes packets; implementers do not create or edit them.
+
+| # | Milestone | Requirements | Exit criteria |
 |---|---|---|---|
-| M0 | Foundations | NFR-001, NFR-002, TOOL-001..003 | Workspace builds; Nix dev shell, `nix build` and `nix flake check` work; gate green |
-| M1 | Kernel and core data | STORE-006, LEDGER-001/002 (pure part), REDACT-001..004, VER-001/002 | K1-K7 functions implemented with unit and property tests; canonical codec, SHA-256, ledger map, redaction in place |
-| M2 | Git storage | STORE-001..005, LEDGER-003/004, LINK-001..004, SYNC-001..005 | `init` (refs and config only), `link`, `import`, `show`, `verify`, `sync`, `push`, `fetch` work end to end with two clones and a bare remote, including concurrent pushes |
-| M3 | Capture | CAPTURE-001..003, 005..008, LINK-005..007, INST-001..005, LINEAGE-001 | A real Claude Code session and a real Codex session end with a linked, redacted, pushed record and no manual step; hooks chain and fail open |
-| M4 | Query | QUERY-001..008, LINEAGE-002/003/005 | Every query command with text and `--json` output; `why` finds the tool call for a line in the fixtures |
-| M5 | Forges and policy | FORGE-001..005, LINEAGE-004 | PR/MR comment and squash lineage against fake forges, and once against a real GitHub and GitLab test repository when the owner provides one; CI templates |
-| M6 | Viewer, API, privacy | SERVE-001..003, PRIV-001..004 | Viewer usable in a browser; GitRegister read API answers as specified; `purge` verified across two clones |
-| M7 | Hardening and release | NFR-003..007, CAPTURE-004 | Full e2e matrix, performance budgets measured, docs complete, release artifacts and install path |
-| V | Verification layer (runs beside M2 to M7, blocks only the release) | VER-003..005 | Kani packaged in the dev shell; a harness per K-property with a stated bound, all passing; mutation testing of `kernel` and `core` with no unreviewed survivor |
-| S | Stretch | VER-006 | Unbounded proofs of K2 and K3 |
+| M0 | Foundations (closed) | NFR-001, NFR-002, TOOL-001..003 | Workspace builds; Nix dev shell, `nix build` and `nix flake check` work; gate green |
+| M1 | Data contracts | STORE-006, LEDGER-001, LEDGER-002, LINK-001, LINK-002, LINK-004, LINK-006, REDACT-001..004, NFR-007, VER-001, VER-002 | Kernel: SHA-256, canonical codec, map union, span replacement, names, limits. Core: record model and validation, tolerant JSON reader, ledger and session tree model, detectors. Every reference vector passes; property tests for K1 to K7 |
+| M2 | Local product | STORE-001..005, STORE-007, LEDGER-003, LINK-003, LINK-009, CAPTURE-003, CAPTURE-005, CAPTURE-006, REDACT-005, QUERY-001, QUERY-005, QUERY-006, QUERY-009, INST-003, INST-005, INST-006, NFR-006, NFR-008 | In a real repository: create the store, `import` a generic transcript, `link`, `unlink`, `show`, `sessions`, `transcript`, `status`, `verify`, `doctor`, `repair`. The footprint, repository-kind and crash rows of the scenario matrix pass |
+| M3 | Capture | CAPTURE-001, CAPTURE-002, CAPTURE-007, CAPTURE-008, CAPTURE-009, LINK-005, LINK-007, LINK-008, LINEAGE-001, INST-001, INST-002, INST-004, PRIV-004, NFR-004 | A real Claude Code session and a real Codex session end with a linked, redacted, locally stored record and no manual step. The attribution, rewrite and hook rows of the matrix pass. Hook latency measured |
+| M4 | Sharing | SYNC-001..007, SYNC-009, LEDGER-004, LEDGER-005, PRIV-001, PRIV-002, PRIV-003, PRIV-005, NFR-009, ~SYNC-008 | Two clones and a bare remote: `share`, `sync --dry-run`, `sync`, `fetch`, on-demand transcripts, `purge`, `scrub`. The sharing, transport and deletion rows of the matrix pass, including an offline clone that syncs later |
+| M5 | Reading history and team workflows | QUERY-002, QUERY-003, LINEAGE-002, LINEAGE-005, FORGE-003, ~QUERY-004, ~QUERY-007, ~QUERY-008, ~LINEAGE-003, ~LINEAGE-004, ~FORGE-001, ~FORGE-002, ~FORGE-004, ~FORGE-005 | `log`, `blame`, `resolve`, `check` with the three exit codes; then the SHOULD items against fake forges |
+| M6 | Viewer and more agents | ~SERVE-001..003, ~CAPTURE-004 | Viewer usable in a browser; the read endpoints answer in the known shape |
+| M7 | Hardening and release | NFR-003, NFR-005 | Performance fixture and report; the host compatibility table, with live GitHub and GitLab rows once the owner provides test repositories; user documentation including the privacy and deletion limits; release artifacts and install path |
+| V | Verification layer (beside M2 to M7; blocks only the release) | VER-003, VER-004, VER-005 | Kani packaged in the dev shell; a harness per K-property with a stated bound, all passing; mutation testing of `kernel` and `core` with no unreviewed survivor |
+| S | Stretch | ~VER-006 | Unbounded proofs of K2 and K3 |
 
 ## Order inside a milestone
 
-1. Architect writes the packets.
+1. Architect writes the packets and adds the milestone's MUST requirements to `docs/plan/required.txt` as their packets are accepted.
 2. Implementer (Opus 5.6) works one packet: tests first, then code, then `scripts/gate fast`.
-3. Spec auditor (read-only) checks the packet's diff against its requirements.
+3. Spec auditor (read-only) checks the packet's diff against its requirements, for packets with behaviour a user can see.
 4. Architect reviews, runs the gate, commits the packet on `dev`.
 5. Codex (gpt-6.3-astra) reviews the milestone diff; blocking findings become packets.
 6. Architect closes the milestone after `scripts/gate full`.
 
 The verifier (Opus 5.6, highest effort) works the V packets independently of the product milestones, starting once M1 has landed.
 
-## M0 packets
+## M1 packets
 
-- `M0-1-workspace`: cargo workspace and crate skeletons, lint policy, remove `serde_json`, the first kernel module (hex), a binary that prints its version.
-
-The Nix dev shell, package and flake check were written by the architect as part of the environment.
+| Packet | Content | Depends on |
+|---|---|---|
+| `M1-1-hash-codec` | kernel: `sha256`, `limits`, `canonical` (value type, encoder, strict decoder) | none |
+| `M1-2-names-union-replace` | kernel: `names` (validators, ref and path builders), `union`, `redact` (the `Redacted` type and span replacement) | none |
+| `M1-3-json-reader` | core: tolerant JSON reader and compact writer for transcripts | none |
+| `M1-4-records` | core: record model, validation and paths for Link, Void, SessionEntry, Tombstone, Manifest; logical links; current snapshots | M1-1, M1-2 |
+| `M1-5-detectors` | core: secret detectors, text units for JSON Lines, the redaction pipeline | M1-2, M1-3 |
+| `M1-6-trees` | core: ledger tree and session tree as maps, merge, the append-only check, plans | M1-4 |

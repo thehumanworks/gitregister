@@ -36,6 +36,7 @@
         pkgs.git
         pkgs.jq
         pkgs.shellcheck
+        pkgs.python3 # scripts/dev only: the reference vector generator
         pkgs.bashInteractive
         pkgs.coreutils
         pkgs.findutils
@@ -53,6 +54,8 @@
           ./Cargo.lock
           ./crates
           ./tests
+          # Reference vectors: tests read them (docs/spec/FORMATS.md).
+          ./docs/spec/vectors
         ];
       };
 

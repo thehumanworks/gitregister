@@ -1,6 +1,6 @@
 # gitregister: guide for agents
 
-gitregister records AI coding-agent sessions (prompts, tool calls, responses) and links them to the Git commits they produced. Everything is stored in the repository itself under `refs/register/`, so it works with local Git, GitHub and GitLab, offline, with no server. It is an independent, improved take on GitLab's internal GitRegister service (see `docs/research/`).
+gitregister records AI coding-agent sessions (prompts, tool calls, responses) and links them to the Git commits they produced. Records live in a private store inside `.git` and are shared, only when the user enables it, as `refs/register/*` on an ordinary Git remote, so it works with local Git, GitHub and GitLab, offline, with no server. It is an independent, improved take on GitLab's internal GitRegister service (see `docs/research/`).
 
 The owner's bar: complete, impressively implemented, and above all practical and useful. Correctness and staying in scope are enforced by tools, not by trust.
 
@@ -10,6 +10,7 @@ The owner's bar: complete, impressively implemented, and above all practical and
 |---|---|---|
 | `docs/spec/PRODUCT.md` | What the product does: requirements with IDs (`REQ-AREA-NNN`), non-goals | architect |
 | `docs/spec/ARCHITECTURE.md` | How: crates, formats, flows, verification levels, kernel contracts | architect |
+| `docs/spec/FORMATS.md`, `docs/spec/vectors/` | Byte-level formats and reference vectors. Tests read the vectors; nobody edits them to fit the code | architect |
 | `docs/spec/DECISIONS.md` | Why: decisions with alternatives | architect |
 | `docs/plan/ROADMAP.md`, `docs/plan/STATUS.md` | Milestones and where we are | architect |
 | `docs/plan/tasks/<id>.md` | Task packets: one unit of work each | architect |
@@ -27,7 +28,7 @@ Skills (in `.claude/skills/`, also plain Markdown for agents that are not Claude
 ## Layout
 
 ```
-crates/kernel    pure+checked  hex, canonical codec, SHA-256, ledger map merge, redaction barrier, ref names, limits
+crates/kernel    pure+checked  hex, canonical codec, SHA-256, map union, redacted-text type and span replacement, names, limits
 crates/core      pure          model, JSON, ledger tree, link decisions, lineage, queries, planning
 crates/adapters  pure          agent transcript parsers (Claude Code, Codex, ...)
 crates/render    pure          text, Markdown, JSON and HTML output

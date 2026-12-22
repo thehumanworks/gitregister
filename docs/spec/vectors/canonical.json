@@ -1,0 +1,299 @@
+{
+ "note": "accept: decode(canonical) must give value and encode(value) must give canonical. reject: decode must fail.",
+ "limits": {
+  "max_bytes": 65536,
+  "max_depth": 8
+ },
+ "accept": [
+  {
+   "name": "empty object",
+   "value": {},
+   "canonical_hex": "7b7d",
+   "canonical_text": "{}",
+   "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+  },
+  {
+   "name": "empty array",
+   "value": [],
+   "canonical_hex": "5b5d",
+   "canonical_text": "[]",
+   "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  {
+   "name": "empty string",
+   "value": "",
+   "canonical_hex": "2222",
+   "canonical_text": "\"\"",
+   "sha256": "12ae32cb1ec02d01eda3581b127c1fee3b0dc53572ed6baf239721a03d82e126"
+  },
+  {
+   "name": "zero",
+   "value": 0,
+   "canonical_hex": "30",
+   "canonical_text": "0",
+   "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+   "name": "largest integer",
+   "value": 9007199254740991,
+   "canonical_hex": "39303037313939323534373430393931",
+   "canonical_text": "9007199254740991",
+   "sha256": "f40b423c2dd95ff2b2f027e22208f438cf7242862e5e746860e697308c9add26"
+  },
+  {
+   "name": "booleans",
+   "value": [
+    true,
+    false
+   ],
+   "canonical_hex": "5b747275652c66616c73655d",
+   "canonical_text": "[true,false]",
+   "sha256": "153c9dbcc7025ecd7e50ce6d83f1995233dfc636bc869098e3a8d84288fd938a"
+  },
+  {
+   "name": "keys sorted by bytes",
+   "value": {
+    "b": 1,
+    "a": 2,
+    "B": 3,
+    "aa": 4,
+    "": 5
+   },
+   "canonical_hex": "7b22223a352c2242223a332c2261223a322c226161223a342c2262223a317d",
+   "canonical_text": "{\"\":5,\"B\":3,\"a\":2,\"aa\":4,\"b\":1}",
+   "sha256": "8377e487da74c9b86ca265a04aa7bd0e1b02eb36f14bb991692a4260a1c98c9f"
+  },
+  {
+   "name": "key order is by UTF-8 bytes, not by UTF-16 units",
+   "value": {
+    "\ue000": 1,
+    "\ud800\udc00": 2
+   },
+   "canonical_hex": "7b22ee8080223a312c22f0908080223a327d",
+   "canonical_text": "{\"\ue000\":1,\"\ud800\udc00\":2}",
+   "sha256": "8706b5798a29d65739b3d1bbb1d009f87d005c71c8130c5353c4990c15ddfec8"
+  },
+  {
+   "name": "escapes",
+   "value": "quote\" backslash\\ tab\t newline\n unit\u001f del\u007f",
+   "canonical_hex": "2271756f74655c22206261636b736c6173685c5c207461625c7530303039206e65776c696e655c753030306120756e69745c75303031662064656c7f22",
+   "canonical_text": "\"quote\\\" backslash\\\\ tab\\u0009 newline\\u000a unit\\u001f del\u007f\"",
+   "sha256": "bf6863a63762d432ffcf78ac07825630810d1bd0f331a72407636495712bc378"
+  },
+  {
+   "name": "slash and non-ASCII are literal",
+   "value": "a/b \u00e9 \u2028 \ud83d\ude00",
+   "canonical_hex": "22612f6220c3a920e280a820f09f988022",
+   "canonical_text": "\"a/b \u00e9 \u2028 \ud83d\ude00\"",
+   "sha256": "dd3052b696cc2610333d73ae1e2d07b6ae9a72b8c0ad4edb36633a9fd59d78c5"
+  },
+  {
+   "name": "nested",
+   "value": {
+    "a": [
+     {
+      "b": []
+     },
+     {
+      "c": {
+       "d": "e"
+      }
+     }
+    ],
+    "f": [
+     1,
+     [
+      2,
+      [
+       3
+      ]
+     ]
+    ]
+   },
+   "canonical_hex": "7b2261223a5b7b2262223a5b5d7d2c7b2263223a7b2264223a2265227d7d5d2c2266223a5b312c5b322c5b335d5d5d7d",
+   "canonical_text": "{\"a\":[{\"b\":[]},{\"c\":{\"d\":\"e\"}}],\"f\":[1,[2,[3]]]}",
+   "sha256": "f3fbddbc31fe48e74ca89cc68d511610981fac2c19a0087bc6ab86489afc4034"
+  },
+  {
+   "name": "control characters",
+   "value": "\u0001\u0002\u000b\f\r\u001e",
+   "canonical_hex": "225c75303030315c75303030325c75303030625c75303030635c75303030645c753030316522",
+   "canonical_text": "\"\\u0001\\u0002\\u000b\\u000c\\u000d\\u001e\"",
+   "sha256": "11d8b520a784b42367d4a534ca4717ef26515817b373d4e0e8deb2b496808910"
+  }
+ ],
+ "reject": [
+  {
+   "name": "empty input",
+   "input_hex": ""
+  },
+  {
+   "name": "leading space",
+   "input_hex": "207b7d"
+  },
+  {
+   "name": "trailing newline",
+   "input_hex": "7b7d0a"
+  },
+  {
+   "name": "space after colon",
+   "input_hex": "7b2261223a20317d"
+  },
+  {
+   "name": "space after comma",
+   "input_hex": "5b312c20325d"
+  },
+  {
+   "name": "keys not sorted",
+   "input_hex": "7b2262223a312c2261223a327d"
+  },
+  {
+   "name": "duplicate key",
+   "input_hex": "7b2261223a312c2261223a317d"
+  },
+  {
+   "name": "null",
+   "input_hex": "6e756c6c"
+  },
+  {
+   "name": "null in array",
+   "input_hex": "5b6e756c6c5d"
+  },
+  {
+   "name": "negative integer",
+   "input_hex": "2d31"
+  },
+  {
+   "name": "negative zero",
+   "input_hex": "2d30"
+  },
+  {
+   "name": "leading zero",
+   "input_hex": "3031"
+  },
+  {
+   "name": "fraction",
+   "input_hex": "312e30"
+  },
+  {
+   "name": "exponent",
+   "input_hex": "316533"
+  },
+  {
+   "name": "integer above 2^53-1",
+   "input_hex": "39303037313939323534373430393932"
+  },
+  {
+   "name": "integer far too long",
+   "input_hex": "39393939393939393939393939393939393939393939393939393939393939393939393939393939"
+  },
+  {
+   "name": "escaped slash",
+   "input_hex": "22615c2f6222"
+  },
+  {
+   "name": "short escape for newline",
+   "input_hex": "225c6e22"
+  },
+  {
+   "name": "short escape for tab",
+   "input_hex": "225c7422"
+  },
+  {
+   "name": "uppercase hex in escape",
+   "input_hex": "225c753030314622"
+  },
+  {
+   "name": "escape of a character that must be literal",
+   "input_hex": "225c753030343122"
+  },
+  {
+   "name": "escape of U+0000",
+   "input_hex": "225c753030303022"
+  },
+  {
+   "name": "raw control character",
+   "input_hex": "2261016222"
+  },
+  {
+   "name": "raw newline in string",
+   "input_hex": "22610a6222"
+  },
+  {
+   "name": "invalid UTF-8",
+   "input_hex": "22ff22"
+  },
+  {
+   "name": "overlong UTF-8",
+   "input_hex": "22c0af22"
+  },
+  {
+   "name": "UTF-8 surrogate",
+   "input_hex": "22eda08022"
+  },
+  {
+   "name": "truncated UTF-8",
+   "input_hex": "22e28222"
+  },
+  {
+   "name": "byte order mark",
+   "input_hex": "efbbbf7b7d"
+  },
+  {
+   "name": "unterminated string",
+   "input_hex": "22616263"
+  },
+  {
+   "name": "unterminated array",
+   "input_hex": "5b312c32"
+  },
+  {
+   "name": "unterminated object",
+   "input_hex": "7b2261223a31"
+  },
+  {
+   "name": "trailing comma in array",
+   "input_hex": "5b312c5d"
+  },
+  {
+   "name": "trailing comma in object",
+   "input_hex": "7b2261223a312c7d"
+  },
+  {
+   "name": "missing value",
+   "input_hex": "7b2261223a7d"
+  },
+  {
+   "name": "key that is not a string",
+   "input_hex": "7b313a327d"
+  },
+  {
+   "name": "two values",
+   "input_hex": "7b7d7b7d"
+  },
+  {
+   "name": "trailing garbage",
+   "input_hex": "7472756578"
+  },
+  {
+   "name": "capitalised literal",
+   "input_hex": "54727565"
+  },
+  {
+   "name": "single quotes",
+   "input_hex": "276127"
+  },
+  {
+   "name": "lone backslash",
+   "input_hex": "225c22"
+  },
+  {
+   "name": "unknown escape",
+   "input_hex": "225c78343122"
+  },
+  {
+   "name": "nesting deeper than the limit",
+   "input_hex": "5b5b5b5b5b5b5b5b5b5d5d5d5d5d5d5d5d5d"
+  }
+ ]
+}

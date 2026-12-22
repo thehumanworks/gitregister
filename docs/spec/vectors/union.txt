@@ -1,0 +1,6 @@
+# <map a> <map b> ok <union> | <map a> <map b> conflict <key>; a map is k=v,k=v sorted by key, or - when empty
+- - ok -
+k1=v1 - ok k1=v1
+k1=v1,k3=v3 k2=v2,k3=v3 ok k1=v1,k2=v2,k3=v3
+k1=v1 k1=v2 conflict k1
+a=1,b=2,c=3 b=2,c=4,d=5 conflict c
