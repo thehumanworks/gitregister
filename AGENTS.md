@@ -10,6 +10,7 @@ The owner's bar: complete, impressively implemented, and above all practical and
 |---|---|---|
 | `docs/spec/PRODUCT.md` | What the product does: requirements with IDs (`REQ-AREA-NNN`), non-goals | architect |
 | `docs/spec/ARCHITECTURE.md` | How: crates, formats, flows, verification levels, kernel contracts | architect |
+| `docs/spec/DETECTORS.md` | The grammar of every secret detector | architect |
 | `docs/spec/FORMATS.md`, `docs/spec/vectors/` | Byte-level formats and reference vectors. Tests read the vectors; nobody edits them to fit the code | architect |
 | `docs/spec/DECISIONS.md` | Why: decisions with alternatives | architect |
 | `docs/plan/ROADMAP.md`, `docs/plan/STATUS.md` | Milestones and where we are | architect |

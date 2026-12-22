@@ -271,7 +271,7 @@ pub struct Redacted { bytes: Vec<u8>, count: u32 }   // fields private to kernel
 
 Redaction has two parts with different kinds of assurance:
 
-**Detection** (`core`, tested). A detector is a hand-written scanner (no regular expression engine): given a text it returns spans `(start, end, kind)`. Each has a written grammar with a maximum length, and fixtures of strings that must and must not match. Detectors run over *text units*: for a JSON Lines transcript, each string value and key of each line after JSON decoding; for a line that is not valid JSON, and for plain text, the line itself. So a secret is found whether or not JSON escaped part of it, and a marker can never break the JSON.
+**Detection** (`core`, tested). A detector is a hand-written scanner (no regular expression engine): given a text it returns spans `(start, end, kind)`. Each has a written grammar with a maximum length (`docs/spec/DETECTORS.md`), and fixtures of strings that must and must not match. Detectors run over *text units*: for a JSON Lines transcript, each string value and key of each line after JSON decoding; for a line that is not valid JSON, and for plain text, the line itself. So a secret is found whether or not JSON escaped part of it, and a marker can never break the JSON.
 
 **Replacement** (`kernel`, model-checked, K4). Given a text and spans in any order, it sorts them, merges spans that overlap or touch into one (keeping the kind of the earliest, then longest), and writes the text with each merged span replaced by `[REDACTED:<kind>]`. Bytes outside spans are copied unchanged. A span that is empty, reversed, out of range or that splits a UTF-8 character is an error: nothing is produced, the capture fails, and the transcript stays where it was.
 
@@ -281,7 +281,7 @@ A redacted JSON line is written back with the same values, key order and structu
 
 Applying redaction twice gives the same result (REQ-REDACT-004): no built-in detector matches inside a marker, a value that is exactly a marker is not a secret for the assignment detector, and user literals that occur inside any marker are refused when configuration is read. This is a property test over the detectors, not a kernel property.
 
-Limits: a unit longer than a fixed bound is scanned in overlapping windows, so work per input byte is bounded by the longest grammar.
+The grammars, the rules that make detection bounded and stable, and the exceptions are in `docs/spec/DETECTORS.md`. Besides text, an object member whose key names a secret (`"password": "…"`) has its string value redacted whole, because key and value are separate text units.
 
 ## 7. The shell
 
