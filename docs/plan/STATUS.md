@@ -21,8 +21,8 @@ Updated: 2026-12-22
 | `M1-1-hash-codec` | accepted (`27d56d8`) |
 | `M1-3-json-reader` | accepted (`e8045e6`) |
 | `M1-2-names-union-replace` | accepted (`0825a7a`) |
-| `M1-4-records` | running |
-| `M1-5-detectors` | packet revised after review 2; after M1-4 (both change `core`) |
+| `M1-4-records` | accepted |
+| `M1-5-detectors` | running |
 | `M1-6-ledger`, `M1-7-session-tree` | packets written, with their vectors (`trees.json`); after M1-5 |
 | `V-1-kani-k1-k5-k7` | running |
 | `V-2` | harnesses for K2, K3, K4, K6; before M1 closes |
