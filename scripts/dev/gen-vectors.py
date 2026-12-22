@@ -348,6 +348,405 @@ write("records.json", {
     ]],
 })
 
+# ---- ledger trees ---------------------------------------------------------------------------
+# A second, independent statement of FORMATS 3.0 to 3.4 as they apply to a whole ledger: which
+# links count for a pair, which snapshots of a session are current. The product's code is
+# tested against the answers computed here; nothing is shared.
+LEDGER_FORMAT = "gitregister-ledger 1\n"
+KNOWN = {"link": "links", "void": "voids", "session": "sessions", "tombstone": "tombstones"}
+KIND_ORDER = ["agent", "assisted", "rewritten", "derived", "manual"]
+
+
+def rec_path(value, cls=None):
+    b = canon(value)
+    key = value["commit"] if value["t"] in ("link", "void") else sid(value["session"])
+    return "%s/%s/%s/%s" % (cls or KNOWN[value["t"]], key[:2], key, sha(b))
+
+
+def tree_of(values, extra=()):
+    """The entries of a ledger tree holding these records: path, text, sorted by path."""
+    entries = {"format": LEDGER_FORMAT}
+    for v in values:
+        entries[rec_path(v)] = canon(v).decode()
+    for path, text in extra:
+        entries[path] = text
+    return [{"path": p, "text": entries[p]} for p in sorted(entries)]
+
+
+def expect(values, unknown=()):
+    known = [v for v in values if v["v"] == 1 and v["t"] in KNOWN]
+    pairs = {}
+    for v in known:
+        if v["t"] in ("link", "void"):
+            pairs.setdefault((v["commit"], v["session"]), {"links": [], "voids": []})["links" if v["t"] == "link" else "voids"].append(v)
+    out_pairs = []
+    for (commit, session) in sorted(pairs):
+        p = pairs[(commit, session)]
+        void_ids = {sha(canon(v)) for v in p["voids"]}
+        manual = [l for l in p["links"] if l["kind"] == "manual"]
+        answered = {i for l in manual for i in l.get("after", []) if i in void_ids}
+        if not void_ids:
+            counting, withdrawn = p["links"], False
+        elif void_ids - answered:
+            counting, withdrawn = [], True
+        else:
+            counting, withdrawn = manual, False
+        logical = {}
+        for l in counting:
+            g = logical.setdefault((KIND_ORDER.index(l["kind"]), l.get("origin", "")), {"kind": l["kind"], "evidence": set(), "at": l["at"]})
+            g["evidence"] |= set(l["evidence"])
+            g["at"] = min(g["at"], l["at"])
+            if "origin" in l:
+                g["origin"] = l["origin"]
+        links = []
+        for k in sorted(logical):
+            g = logical[k]
+            g["evidence"] = sorted(g["evidence"])
+            links.append(g)
+        out_pairs.append({"commit": commit, "session": session, "withdrawn": withdrawn, "links": links})
+
+    sessions = {}
+    for v in known:
+        if v["t"] in ("session", "tombstone"):
+            sessions.setdefault(v["session"], {"entries": [], "tombstones": []})["entries" if v["t"] == "session" else "tombstones"].append(v)
+    out_sessions = []
+    for key in sorted(sessions, key=sid):
+        s = sessions[key]
+        purged = any("snapshot" not in t for t in s["tombstones"])
+        scrubbed = sorted({t["snapshot"] for t in s["tombstones"] if "snapshot" in t})
+        by_snap = {}
+        for e in s["entries"]:
+            by_snap.setdefault(e["snapshot"], []).append(e)
+        replaced = {r for e in s["entries"] for r in e["replaces"]}
+        conflicts = sorted(i for i, es in by_snap.items() if len(es) > 1)
+        current = [] if purged else sorted(i for i in by_snap if i not in replaced and i not in scrubbed)
+        # The snapshot a reader shows: most transcript bytes, then smallest ID; one with conflicting entries after all others.
+        order = sorted(current, key=lambda i: (True, 0, i) if i in conflicts else (False, -by_snap[i][0]["transcript"]["bytes"], i))
+        out_sessions.append({"session": key, "session_id": sid(key), "purged": purged, "scrubbed": scrubbed,
+                             "current": current, "shown": order[0] if order else None,
+                             "diverged": len(current) > 1, "conflicts": conflicts})
+    return {"pairs": out_pairs, "sessions": out_sessions, "unknown_format": len(values) - len(known) + len(unknown)}
+
+
+T0 = 1766430000
+lk = lambda kind, commit, session, at, ev, **kw: dict({"at": at, "commit": commit, "evidence": ev, "kind": kind, "session": session, "t": "link", "v": 1}, **kw)
+vd = lambda commit, session, at: {"at": at, "commit": commit, "session": session, "t": "void", "v": 1}
+vid = lambda v: sha(canon(v))
+agent1 = lk("agent", C1, K1, T0, ["env:claude-code", "tool-commit"])
+agent2 = lk("agent", C1, K1, T0 + 5, ["files:2", "scan", "tool-commit"])
+assisted1 = lk("assisted", C1, K1, T0 + 5, ["files:2", "scan"])
+manual0 = lk("manual", C1, K1, T0 + 9, [])
+void_a = vd(C1, K1, T0 + 100)
+void_b = vd(C1, K1, T0 + 101)
+late_obs = lk("assisted", C1, K1, T0 + 500, ["files:1"])
+answer_a = lk("manual", C1, K1, T0 + 200, [], after=[vid(void_a)])
+answer_b = lk("manual", C1, K1, T0 + 201, [], after=[vid(void_b)])
+many_voids = [vd(C2, K2, T0 + i) for i in range(17)]
+many_ids = sorted(vid(v) for v in many_voids)
+answer_16 = lk("manual", C2, K2, T0 + 300, [], after=many_ids[:16])
+answer_17th = lk("manual", C2, K2, T0 + 301, [], after=many_ids[16:])
+other_pair_void = vd(C2, K1, T0 + 100)
+wrong_answer = lk("manual", C1, K1, T0 + 200, [], after=sorted([vid(other_pair_void), sha(b"no such record")]))
+copied = lk("rewritten", C2, K1, T0 + 50, ["rewrite:amend"], origin=C1)
+copied2 = lk("rewritten", C2, K1, T0 + 60, ["rewrite:rebase"], origin=C1)
+
+
+def snap(session, n_bytes, replaces, ended, tag):
+    m = {"ended": ended, "provider": {"kind": session.split(":")[0]}, "replaces": sorted(replaces), "scope": "repo", "session": session,
+         "stats": {"prompts": 1, "redactions": 0, "responses": 1, "tokens": 0, "tools": 0}, "t": "snapshot",
+         "transcript": {"bytes": n_bytes, "format": "claude-code-jsonl", "sha256": sha(tag.encode())}, "v": 1}
+    i = sha(canon(m))
+    return i, entry(m, i), m
+
+
+sa, ea, ma = snap(K1, 100, [], T0, "a")
+sb, eb, mb = snap(K1, 200, [sa], T0 + 10, "b")
+sc, ec, mc = snap(K1, 300, [sb], T0 + 20, "c")
+sd, ed, md = snap(K1, 250, [sa], T0 + 15, "d")          # a second continuation of a: diverges from b
+se, ee, me = snap(K1, 250, [sa], T0 + 16, "e")          # same size as d
+sx, ex, mx = snap(K1, 400, [sha(b"never seen")], T0 + 30, "x")
+tomb = lambda session, at, snapshot=None: dict({"at": at, "session": session, "t": "tombstone", "v": 1}, **({"snapshot": snapshot} if snapshot else {}))
+false_c = dict(ec, replaces=sorted([sb, sd]))          # a second, different entry for snapshot c
+s2a, e2a, m2a = snap(K2, 50, [], T0, "k2 a")
+s2b, e2b, m2b = snap(K2, 60, [sa], T0 + 1, "k2 b")     # names a snapshot of another session: no effect there
+newer_link = {"at": T0, "commit": C1, "session": K1, "t": "link", "v": 2, "weight": 7}
+note = {"about": C1, "t": "note", "v": 1}
+note_path = "note/%s/%s/%s" % (C1[:2], C1, sha(canon(note)))
+
+ledger_cases = [
+    ("observations of one link are grouped", [agent1, agent2, assisted1]),
+    ("an open void withdraws the pair, also for an observation recorded later", [agent1, assisted1, void_a, late_obs]),
+    ("an answered void: only the manual links count", [agent1, assisted1, manual0, void_a, answer_a, late_obs]),
+    ("two voids, one answered: withdrawn", [agent1, void_a, void_b, answer_a]),
+    ("two voids answered by two links", [agent1, void_a, void_b, answer_a, answer_b]),
+    ("seventeen voids answered by two links", many_voids + [answer_16, answer_17th]),
+    ("seventeen voids, sixteen answered: withdrawn", many_voids + [answer_16]),
+    ("after that names another pair's void and a missing record has no effect", [agent1, void_a, other_pair_void, wrong_answer]),
+    ("a void without any link", [void_a]),
+    ("a void does not reach the copies on a rewritten commit", [agent1, void_a, copied, copied2]),
+    ("a chain of three snapshots", [ea, eb, ec]),
+    ("two continuations of one snapshot: diverged, the longer is shown", [ea, eb, ed]),
+    ("diverged with equal size: the smaller ID is shown", [ea, ed, ee]),
+    ("the newest snapshot is scrubbed: nothing older comes back", [ea, eb, ec, tomb(K1, T0 + 99, sc)]),
+    ("a purged session", [ea, eb, tomb(K1, T0 + 99)]),
+    ("a snapshot that replaces one this ledger never had", [ex]),
+    ("two entries for one snapshot: both replace, the snapshot is in conflict", [ea, eb, ed, ec, false_c]),
+    ("replaces across sessions has no effect", [ea, e2a, e2b]),
+    ("a tombstone for a snapshot without an entry", [ea, tomb(K1, T0 + 99, sha(b"elsewhere"))]),
+    ("links and sessions together", [agent1, assisted1, copied, ea, eb, e2a]),
+]
+ledgers = [{"name": n, "entries": tree_of(vs), "expect": expect(vs)} for n, vs in ledger_cases]
+ledgers.append({"name": "records of unknown format are kept and counted", "entries": tree_of([agent1, newer_link], [(note_path, canon(note).decode())]),
+                "expect": expect([agent1, newer_link], unknown=[note])})
+
+merge_cases = [
+    ("a replacement chain arrives in pieces", [[ea], [eb], [ec]]),
+    ("a clone that still holds the first snapshot meets one that holds only the last", [[ea], [ea, eb, ec]]),
+    ("link, void and answer from three clones", [[agent1], [agent1, void_a], [agent1, void_a, answer_a]]),
+    ("a void that the answering clone never saw", [[agent1, void_a, answer_a], [agent1, void_b]]),
+    ("two clones answer different voids", [[void_a, void_b, answer_a], [void_a, void_b, answer_b]]),
+    ("a scrub and a continuation made apart", [[ea, eb, tomb(K1, T0 + 99, sb)], [ea, eb, ec]]),
+    ("a purge and a later capture made apart", [[ea, tomb(K1, T0 + 99)], [ea, eb]]),
+    ("conflicting entries from two clones", [[ea, eb, ec], [ea, eb, ed, false_c]]),
+    ("observations of one link from two clones", [[agent1], [agent2, assisted1], []]),
+]
+merges = []
+for n, parts in merge_cases:
+    seen, allv = set(), []
+    for part in parts:
+        for v in part:
+            if canon(v) not in seen:
+                seen.add(canon(v)); allv.append(v)
+    merges.append({"name": n, "parts": [tree_of(p) for p in parts], "union": tree_of(allv), "expect": expect(allv)})
+
+good = tree_of([agent1, ea])
+def broken(change):
+    entries = {e["path"]: e["text"] for e in good}
+    change(entries)
+    return [{"path": p, "text": entries[p]} for p in sorted(entries)]
+def put(path, text):
+    return lambda e: e.__setitem__(path, text)
+def move(old_prefix, new_path):
+    def f(e):
+        old = next(p for p in e if p.startswith(old_prefix))
+        e[new_path(old)] = e.pop(old)
+    return f
+a1 = canon(agent1).decode()
+invalid_trees = [{"name": n, "entries": broken(c)} for n, c in [
+    ("no format file", lambda e: e.pop("format")),
+    ("another format version", put("format", "gitregister-ledger 2\n")),
+    ("format without its newline", put("format", "gitregister-ledger 1")),
+    ("a file at the top that is not a class", put("README", "hello\n")),
+    ("a record directly under its class", put("links/" + sha(a1.encode()), a1)),
+    ("a path of five parts", move("links/", lambda p: p + "/x")),
+    ("the wrong fan-out directory", move("links/", lambda p: "links/00/" + p.split("/", 2)[2])),
+    ("a link under voids", move("links/", lambda p: "voids/" + p.split("/", 1)[1])),
+    ("a link under another commit", move("links/", lambda p: "links/%s/%s/%s" % (C2[:2], C2, p.rsplit("/", 1)[1]))),
+    ("a name that is not the hash of the blob", move("links/", lambda p: p.rsplit("/", 1)[0] + "/" + sha(b"other"))),
+    ("a blob that is not a valid record", put(rec_path(agent1).rsplit("/", 1)[0] + "/" + sha(b'{"t":"link","v":1}'), '{"t":"link","v":1}')),
+    ("a blob that is not canonical", put(rec_path(agent1).rsplit("/", 1)[0] + "/" + sha((a1 + "\n").encode()), a1 + "\n")),
+    ("an unknown type in a known class", put("links/%s/%s/%s" % (C1[:2], C1, sha(canon(note))), canon(note).decode())),
+    ("a known type in a class of its own invention", put("note/%s/%s/%s" % (C1[:2], C1, sha(a1.encode())), a1)),
+    ("a class name with an uppercase letter", put("Note/%s/%s/%s" % (C1[:2], C1, sha(canon(note))), canon(note).decode())),
+    ("a newer link whose commit is not the one of its path", put("links/%s/%s/%s" % (C2[:2], C2, sha(canon(newer_link))), canon(newer_link).decode())),
+    ("a session entry under another session", move("sessions/", lambda p: "sessions/%s/%s/%s" % (sid(K2)[:2], sid(K2), p.rsplit("/", 1)[1]))),
+    ("a key that is neither a commit ID nor a session ID", put("note/ab/abcdef/%s" % sha(canon(note)), canon(note).decode())),
+]]
+invalid_trees.append({"name": "a record with the executable bit", "entries": [dict(e, mode="100755") if e["path"].startswith("links/") else e for e in good]})
+invalid_trees.append({"name": "a symbolic link", "entries": [dict(e, mode="120000") if e["path"].startswith("links/") else e for e in good]})
+
+# ---- what a command writes --------------------------------------------------------------------
+def pair_of(values, commit, session):
+    links = [v for v in values if v["t"] == "link" and v["v"] == 1 and v["commit"] == commit and v["session"] == session]
+    voids = [v for v in values if v["t"] == "void" and v["v"] == 1 and v["commit"] == commit and v["session"] == session]
+    ids = {vid(v) for v in voids}
+    manual = [l for l in links if l["kind"] == "manual"]
+    answered = {i for l in manual for i in l.get("after", []) if i in ids}
+    return links, voids, sorted(ids - answered), manual
+
+
+def do_link(values, commit, session, now):
+    links, voids, open_ids, manual = pair_of(values, commit, session)
+    if open_ids:
+        return [lk("manual", commit, session, now, [], after=open_ids[i:i + 16]) for i in range(0, len(open_ids), 16)]
+    if manual:
+        return []
+    return [lk("manual", commit, session, now, [])]
+
+
+def do_unlink(values, commit, session, now):
+    links, voids, open_ids, manual = pair_of(values, commit, session)
+    if open_ids:
+        return []
+    return [vd(commit, session, max([now] + [v["at"] + 1 for v in voids]))]
+
+
+def do_observe(values, link):
+    links, voids, open_ids, manual = pair_of(values, link["commit"], link["session"])
+    if voids:
+        return []
+    same = [l for l in links if l["kind"] == link["kind"] and l.get("origin") == link.get("origin")]
+    if any(set(link["evidence"]) <= set(l["evidence"]) for l in same):
+        return []
+    return [link]
+
+
+NOW = T0 + 1000
+C3 = "2fd4e1c67a2d28fced849ee1bb76e7391b93eb12"
+plan_cases = [
+    ("link: a pair with no record", [], "link", C1, K1, NOW),
+    ("link: a pair with an observed link", [agent1], "link", C1, K1, NOW),
+    ("link: a pair that has a manual link", [agent1, manual0], "link", C1, K1, NOW),
+    ("link: another pair has the manual link", [manual0], "link", C2, K1, NOW),
+    ("link: one open void", [agent1, void_a], "link", C1, K1, NOW),
+    ("link: two voids, one answered", [agent1, void_a, void_b, answer_a], "link", C1, K1, NOW),
+    ("link: every void answered", [agent1, void_a, answer_a], "link", C1, K1, NOW),
+    ("link: seventeen open voids take two records", many_voids, "link", C2, K2, NOW),
+    ("link: seventeen voids, sixteen answered", many_voids + [answer_16], "link", C2, K2, NOW),
+    ("unlink: a pair with an observed link", [agent1], "unlink", C1, K1, NOW),
+    ("unlink: a pair with no record", [], "unlink", C1, K1, NOW),
+    ("unlink: already withdrawn", [agent1, void_a], "unlink", C1, K1, NOW),
+    ("unlink: after an answered void, later", [agent1, void_a, answer_a], "unlink", C1, K1, NOW),
+    ("unlink: after an answered void, within the same second", [agent1, void_a, answer_a], "unlink", C1, K1, void_a["at"]),
+    ("unlink: after an answered void, with a clock that is behind", [agent1, void_a, void_b, answer_a, answer_b], "unlink", C1, K1, T0),
+]
+plans = [{"name": n, "ledger": tree_of(vs), "op": op, "commit": c, "session": k, "now": now,
+          "writes": [canon(v).decode() for v in (do_link if op == "link" else do_unlink)(vs, c, k, now)]}
+         for n, vs, op, c, k, now in plan_cases]
+observe_cases = [
+    ("observe: a pair with no record", [], agent1),
+    ("observe: the same record again", [agent1], agent1),
+    ("observe: less evidence than a record has", [agent1], lk("agent", C1, K1, NOW, ["tool-commit"])),
+    ("observe: evidence that no single record has", [agent1], agent2),
+    ("observe: evidence that two records have between them, and none alone", [agent1, agent2], lk("agent", C1, K1, NOW, ["env:claude-code", "files:2", "tool-commit"])),
+    ("observe: another kind for the same pair", [agent1], assisted1),
+    ("observe: the same kind with another origin", [copied], lk("rewritten", C2, K1, NOW, ["rewrite:amend"], origin=C3)),
+    ("observe: the same kind and origin", [copied], lk("rewritten", C2, K1, NOW, ["rewrite:amend"], origin=C1)),
+    ("observe: the pair has an open void", [agent1, void_a], late_obs),
+    ("observe: the pair has an answered void", [agent1, void_a, answer_a], late_obs),
+    ("observe: another pair has the void", [other_pair_void], late_obs),
+]
+plans += [{"name": n, "ledger": tree_of(vs), "op": "observe", "link": canon(l).decode(), "writes": [canon(v).decode() for v in do_observe(vs, l)]}
+          for n, vs, l in observe_cases]
+
+# ---- session trees --------------------------------------------------------------------------
+SESSION_FORMAT = "gitregister-session 1\n"
+
+
+def real_snap(session, text, replaces, ended, title=None):
+    m = {"ended": ended, "provider": {"kind": session.split(":")[0]}, "replaces": sorted(replaces), "scope": "repo", "session": session,
+         "stats": {"prompts": 1, "redactions": 0, "responses": 1, "tokens": 0, "tools": 0}, "t": "snapshot",
+         "transcript": {"bytes": len(text.encode()), "format": "claude-code-jsonl", "sha256": sha(text.encode())}, "v": 1}
+    if title:
+        m["title"] = title
+    i = sha(canon(m))
+    return {"id": i, "entry": entry(m, i), "manifest": m, "text": text}
+
+
+def stree(snaps, extra=(), drop=()):
+    entries = {"format": SESSION_FORMAT}
+    for x in snaps:
+        entries["snapshots/%s/manifest" % x["id"]] = canon(x["manifest"]).decode()
+        entries["snapshots/%s/transcript" % x["id"]] = x["text"]
+    for path, text in extra:
+        entries[path] = text
+    for path in drop:
+        entries.pop(path)
+    return [{"path": q, "text": entries[q]} for q in sorted(entries)]
+
+
+def use(snaps, ledger):
+    """Which snapshots of a tree a reader uses, given the ledger: current, and described by an entry that is the manifest's projection."""
+    exp = expect(ledger)
+    current = {i for se in exp["sessions"] for i in se["current"]}
+    texts = {canon(v) for v in ledger}
+    used = sorted(x["id"] for x in snaps if x["id"] in current and canon(x["entry"]) in texts)
+    mismatched = sorted(x["id"] for x in snaps if x["id"] in current and canon(x["entry"]) not in texts)
+    return {"used": used, "mismatched": mismatched, "ignored": sorted(x["id"] for x in snaps if x["id"] not in current)}
+
+
+def session_commit(tree_id, session_key, snaps):
+    who = "gitregister <gitregister@localhost> %d +0000" % max(x["manifest"]["ended"] for x in snaps)
+    return "tree %s\nauthor %s\ncommitter %s\n\nsession %s\n" % (tree_id, who, who, sid(session_key))
+
+
+r1 = real_snap(K1, '{"type":"user","text":"hello"}\n', [], T0, title="hello")
+r2 = real_snap(K1, r1["text"] + '{"type":"assistant","text":"hi"}\n', [r1["id"]], T0 + 10, title="hello")
+r3 = real_snap(K1, r1["text"] + '{"type":"assistant","text":"good day"}\n', [r1["id"]], T0 + 12, title="hello")
+other = real_snap(K2, '{"type":"user","text":"elsewhere"}\n', [], T0)
+false_r2 = dict(r2["entry"], stats=dict(r2["entry"]["stats"], prompts=2))
+session_trees = [
+    {"name": n, "session": K1, "entries": stree(snaps), "ledger": tree_of(led), "expect": use(snaps, led)}
+    for n, snaps, led in [
+        ("one current snapshot", [r2], [r1["entry"], r2["entry"]]),
+        ("a replaced snapshot still in the tree is ignored", [r1, r2], [r1["entry"], r2["entry"]]),
+        ("two current snapshots", [r2, r3], [r1["entry"], r2["entry"], r3["entry"]]),
+        ("a snapshot the ledger has no entry for is ignored", [r1, r2], [r1["entry"]]),
+        ("a scrubbed snapshot is ignored", [r2], [r1["entry"], r2["entry"], tomb(K1, T0 + 99, r2["id"])]),
+        ("a purged session: nothing is used", [r2], [r1["entry"], r2["entry"], tomb(K1, T0 + 99)]),
+        ("the only entry is not the projection of the manifest", [r2], [r1["entry"], false_r2]),
+        ("two entries, one is the projection of the manifest", [r2], [r1["entry"], r2["entry"], false_r2]),
+    ]
+]
+good_s = stree([r1, r2])
+def sbroken(change):
+    entries = {e["path"]: e["text"] for e in good_s}
+    change(entries)
+    return [{"path": q, "text": entries[q]} for q in sorted(entries)]
+m2 = "snapshots/%s/manifest" % r2["id"]
+t2 = "snapshots/%s/transcript" % r2["id"]
+invalid_session_trees = [{"name": n, "session": K1, "entries": sbroken(c)} for n, c in [
+    ("no format file", lambda e: e.pop("format")),
+    ("the ledger's format", put("format", LEDGER_FORMAT)),
+    ("a manifest without its transcript", lambda e: e.pop(t2)),
+    ("a transcript without its manifest", lambda e: e.pop(m2)),
+    ("a transcript with one byte more", put(t2, r2["text"] + "\n")),
+    ("a transcript of the same size and other content", put(t2, r2["text"].replace("hi", "ho"))),
+    ("a manifest under another snapshot ID", lambda e: (e.__setitem__("snapshots/%s/manifest" % sha(b"x"), e.pop(m2)), e.__setitem__("snapshots/%s/transcript" % sha(b"x"), e.pop(t2)))),
+    ("a manifest that is not canonical", put(m2, canon(r2["manifest"]).decode() + "\n")),
+    ("a manifest that is a session entry", put(m2, canon(r2["entry"]).decode())),
+    ("a third file in a snapshot", put("snapshots/%s/notes" % r2["id"], "x")),
+    ("a file beside the snapshots", put("snapshots/readme", "x")),
+    ("a file at the top", put("extra", "x")),
+    ("a directory level too many", put("snapshots/%s/transcript/part" % sha(b"y"), "x")),
+    ("a snapshot of another session", lambda e: (e.__setitem__("snapshots/%s/manifest" % other["id"], canon(other["manifest"]).decode()), e.__setitem__("snapshots/%s/transcript" % other["id"], other["text"]))),
+]]
+invalid_session_trees.append({"name": "an executable transcript", "session": K1, "entries": [dict(e, mode="100755") if e["path"] == t2 else e for e in good_s]})
+
+led_all = [r1["entry"], r2["entry"], r3["entry"]]
+session_merges = [
+    {"name": n, "session": K1, "ours": stree(a), "theirs": stree(b), "ledger": tree_of(led), "result": stree(res) if res else None}
+    for n, a, b, led, res in [
+        ("the same snapshot on both sides", [r2], [r2], [r1["entry"], r2["entry"]], [r2]),
+        ("a clone with the old snapshot meets one with the new", [r1], [r2], [r1["entry"], r2["entry"]], [r2]),
+        ("two continuations are both kept", [r2], [r3], led_all, [r2, r3]),
+        ("the other side has nothing current", [r2], [r1], [r1["entry"], r2["entry"]], [r2]),
+        ("a scrub leaves the other continuation", [r2], [r3], led_all + [tomb(K1, T0 + 99, r2["id"])], [r3]),
+        ("nothing is left: the ref is deleted", [r1], [r1], [r1["entry"], r2["entry"]], None),
+        ("purged: the ref is deleted", [r2], [r3], led_all + [tomb(K1, T0 + 99)], None),
+    ]
+]
+TREE1, TREE256 = "4b825dc642cb6eb9a060e54bf8d69288fbee4904", sha(b"some tree")
+session_commits = [
+    {"tree": TREE1, "session": K1, "entries": stree([r2]), "commit": session_commit(TREE1, K1, [r2])},
+    {"tree": TREE256, "session": K1, "entries": stree([r2, r3]), "commit": session_commit(TREE256, K1, [r2, r3])},
+]
+
+write("trees.json", {
+    "note": "ledgers: the entries of a valid ledger tree (path and blob text; mode 100644 unless stated) and what a reader must conclude. "
+            "merges: the union of the parts, taken in any order and grouping, is `union` and gives `expect`. invalid_trees: a reader must refuse the tree. "
+            "pairs are sorted by commit then session key; links by kind (agent, assisted, rewritten, derived, manual) then origin; sessions by session ID.",
+    "session_note": "session_trees: a valid session tree of `session` and, given the ledger, the snapshots a reader uses (current, and the ledger has the entry that is the manifest's projection), "
+                    "those that are current but have no such entry (mismatched), and those it ignores. invalid_session_trees: a reader must refuse the tree. "
+                    "session_merges: the tree to write after merging two valid trees under the ledger; null means there is nothing to hold and the ref is deleted. "
+                    "session_commits: the exact bytes of the commit for a tree with the given object ID.",
+    "ledgers": ledgers, "merges": merges, "invalid_trees": invalid_trees,
+    "plans_note": "plans: what a command adds to the ledger, as canonical record texts in the order written. op link and unlink are a person's commands at time `now`; "
+                  "op observe is a hook or scan about to record `link`. An empty list means nothing is written and the command succeeds.",
+    "plans": plans,
+    "session_trees": session_trees, "invalid_session_trees": invalid_session_trees, "session_merges": session_merges, "session_commits": session_commits,
+})
+
 # ---- map union ----------------------------------------------------------------------------
 union_cases = {
     "cases": [

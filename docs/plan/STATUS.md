@@ -8,7 +8,7 @@ Updated: 2026-12-22
 |---|---|
 | Research record (`docs/research/`) | done |
 | Specification | revision 3, after design review 2 (`docs/plan/reviews/spec-r2-formats.md`): transport in the code repository with the store as object directory, ledger-only snapshot currency, sharing levels `none`/`ledger`/`all`, voids that a person can link after, closed evidence grammar, transactional local writes (DECISIONS D18 to D23) |
-| Formats and reference vectors (`docs/spec/FORMATS.md`, `docs/spec/vectors/`) | revised with the specification; vectors come from `scripts/dev/gen-vectors.py`, which shares no code with the product. Tree vectors come with packet M1-6 |
+| Formats and reference vectors (`docs/spec/FORMATS.md`, `docs/spec/vectors/`) | revised with the specification; vectors come from `scripts/dev/gen-vectors.py`, which shares no code with the product. `trees.json` states whole ledgers and session trees: which links count, which snapshots are current, merges, refused trees, what commands write |
 | QA harness (`scripts/gate`, `scripts/qa/`), hooks, agents, skills | in place; a requirement now counts as covered only when a test names it |
 | Nix dev shell, `nix build`, `nix flake check` | in place |
 | Workspace (packet M0-1) | accepted: seven crates, lint policy, kernel `hex`, `gitregister --version` |
@@ -20,11 +20,11 @@ Updated: 2026-12-22
 |---|---|
 | `M1-1-hash-codec` | accepted (`27d56d8`) |
 | `M1-3-json-reader` | accepted (`e8045e6`) |
-| `M1-2-names-union-replace` | packet revised after review 2; next |
-| `M1-4-records` | packet revised after review 2; after M1-2 |
+| `M1-2-names-union-replace` | accepted (`0825a7a`) |
+| `M1-4-records` | running |
 | `M1-5-detectors` | packet revised after review 2; after M1-4 (both change `core`) |
-| `M1-6-trees` | packet not written yet |
-| `V-1-kani-k1-k5-k7` | packet written; harnesses for hex, SHA-256 and limits. Starts when M1-2 has landed |
+| `M1-6-ledger`, `M1-7-session-tree` | packets written, with their vectors (`trees.json`); after M1-5 |
+| `V-1-kani-k1-k5-k7` | running |
 | `V-2` | harnesses for K2, K3, K4, K6; before M1 closes |
 
 Then: codex review of the M1 diff, `scripts/gate full`, close M1.

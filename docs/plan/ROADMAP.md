@@ -41,4 +41,5 @@ M4 starts with a spike packet in `tests/e2e` against plain Git remotes, before a
 | `M1-3-json-reader` | core: tolerant JSON reader and compact writer for transcripts | none |
 | `M1-4-records` | core: record model, validation and paths for Link, Void, SessionEntry, Tombstone, Manifest; the envelope for unknown formats; titles | M1-1, M1-2, M1-3 (tests read vectors with it) |
 | `M1-5-detectors` | core: secret detectors, text units for JSON Lines, the redaction pipeline | M1-2, M1-3 |
-| `M1-6-trees` | core: ledger tree and session tree as maps; logical links and voids; current snapshots and the one-entry-per-snapshot rule; merge; the append-only check; plans. Comes with its own reference vectors (`trees.json`: replacement chains, divergent captures, missing predecessors, tombstones, conflicting entries, merged in every order) | M1-4 |
+| `M1-6-ledger` | core: the ledger as a value: reading a tree, which links count per pair, current snapshots and the one-entry-per-snapshot rule, merge, the append-only check, what `link`, `unlink` and an observation write. Vectors: `trees.json` (ledgers, merges in every order, refused trees, plans) | M1-4 |
+| `M1-7-session-tree` | core: session trees as values: validity, what a reader uses under a ledger, merge, the commit bytes. Vectors: `trees.json` (session sections) | M1-6 |

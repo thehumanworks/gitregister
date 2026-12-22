@@ -171,7 +171,7 @@ A session with links and no SessionEntry is link-only: nothing was captured.
 
 **Replacement.** `replaces` lists the snapshots that a capture continues (ARCHITECTURE §5.3 says how a capture chooses them). It only ever concerns snapshots of the same session; an ID that is not a snapshot of that session has no effect.
 
-**Current snapshots.** The ledger alone decides which snapshots of a session are current. A snapshot is current when it has a SessionEntry, no SessionEntry of the same session lists it in `replaces`, and no Tombstone names it or purges the whole session. An entry counts for this even when its own snapshot has a tombstone or its content is not present, so neither scrubbing the newest snapshot nor missing content brings back a snapshot that was replaced. A session normally has one current snapshot. With more than one it has diverged; readers take the one with the most transcript bytes, then the smallest snapshot ID, and say so. A current snapshot whose content is not present is shown as unavailable; an older one is never shown in its place.
+**Current snapshots.** The ledger alone decides which snapshots of a session are current. A snapshot is current when it has a SessionEntry, no SessionEntry of the same session lists it in `replaces`, and no Tombstone names it or purges the whole session. An entry counts for this even when its own snapshot has a tombstone or its content is not present, so neither scrubbing the newest snapshot nor missing content brings back a snapshot that was replaced. A session normally has one current snapshot. With more than one it has diverged; readers take the one with the most transcript bytes, then the smallest snapshot ID, and say so. A snapshot with conflicting entries (below) comes after all others in that choice, by its ID alone, so every clone makes the same choice whatever content it holds. A current snapshot whose content is not present is shown as unavailable; an older one is never shown in its place.
 
 **One entry per snapshot.** Two SessionEntry records with the same `session` and `snapshot` and different bytes cannot both describe the manifest that hashes to that ID: at least one is false. Merging is still the plain union, which never fails (REQ-LEDGER-002); the damage is contained when the ledger is read. For replacement, the `replaces` lists of all entries of that snapshot count, so the answer needs only the ledger. For everything else, the entry that equals the projection of the snapshot's manifest, byte for byte, is the snapshot's entry and the others are ignored; while the manifest is not present the snapshot is unavailable, as any snapshot without content is. `verify` reports every such snapshot under structure, and `sync` does not publish its transcript. An entry that does not equal the projection of its manifest is reported the same way, also when it is the only one.
 
@@ -181,7 +181,7 @@ Keys: `t` = `"tombstone"`, `v`, `session`, `at` (required), `snapshot` (optional
 
 Without `snapshot` the whole session is purged, for good: a conforming client deletes its copies, never shows the session's content, never publishes it and never captures that session again, also when the source file is still on disk. With `snapshot`, that one snapshot was scrubbed: its content is deleted and never shown or published, and its SessionEntry still counts for replacement (§3.3).
 
-Vectors for all records, valid and invalid: `records.json`.
+Vectors for all records, valid and invalid: `records.json`. Vectors for whole ledgers (which links count, which snapshots are current, merges, trees a reader refuses): `trees.json`.
 
 ## 4. Session tree
 
@@ -202,6 +202,8 @@ Files have mode 100644 and directories mode 40000; the tree holds nothing else.
 A session tree is valid when each manifest hashes to its directory name, each transcript has the size and SHA-256 its manifest states, and all manifests name the session of the ref.
 
 **Which snapshots a tree holds.** A writer puts in the session's current snapshots (§3.3) whose content it has, and nothing else. A reader uses a snapshot only when its ledger has the snapshot's SessionEntry and the snapshot is current; anything else in a fetched tree is ignored and dropped at the next write. Merging two trees of one session is therefore the union of their snapshots, filtered by the ledger. A session with no snapshot to hold has no commit: its ref is deleted.
+
+Vectors: `trees.json` (trees a reader uses and refuses, merges under a ledger, commit bytes).
 
 **The commit.** So that the same snapshots give the same commit on every machine, its bytes are fixed: the tree; no parents; `author` and `committer` both `gitregister <gitregister@localhost>` at the largest `ended` of the manifests in the tree, with time zone `+0000`; no other header and no signature; the message `session <session id>` followed by one newline.
 
