@@ -50,7 +50,7 @@ Vectors: `ids.txt`, `ids.json`.
 
 ## 3. Ledger
 
-The tree of a ledger commit (`<cc>` is the first two characters of the commit ID):
+The tree of a ledger commit (`<cc>` is the first two characters of the commit ID, `<ss>` of the session ID):
 
 ```
 format                                         the bytes "gitregister-ledger 1\n"
@@ -60,9 +60,26 @@ sessions/<ss>/<session id>/<record id>         SessionEntry
 tombstones/<ss>/<session id>/<record id>       Tombstone
 ```
 
-Every entry is a regular file (mode 100644) or a directory. Nothing else is allowed in the tree. A record's path is derived from its fields and its hash; a record at any other path is invalid.
+Every entry is a regular file (mode 100644) or a directory (mode 40000). A record's path is derived from its fields and its hash; a record at any other path is invalid. Records hold no free text (REQ-PRIV-005).
 
-Every record is a canonical object with a type `t` and a version `v` (1 here). A record of a known type with unknown keys, or with a missing required key, is invalid. A record whose `v` is greater than the reader knows is kept and reported as a newer format: it is never dropped, rewritten or interpreted (REQ-NFR-007). Records hold no free text (REQ-PRIV-005).
+### 3.0 The envelope, and records a reader does not know
+
+Every record of every version is a canonical object with a type `t` (a string, `[a-z]{1,16}`) and a version `v` (an integer, 1 or more), stored at `<class>/<kk>/<key>/<record id>`, where `<record id>` is the SHA-256 of the blob, `<key>` is a commit ID or a session ID and `<kk>` its first two characters. Future versions of the four types above keep their class, and keep the key field (`commit` for links and voids, `session` for session entries and tombstones) with the meaning it has here. A future type gets a class directory of its own, named `[a-z]{1,16}`.
+
+A reader checks a blob in this order, and stops at the first rule that decides:
+
+1. Not canonical, not an object, `t` or `v` missing or of the wrong type or shape: **invalid**.
+2. A type the reader knows, in a class that is not the type's own: **invalid**. A type the reader does not know, in one of the four classes above: **invalid**.
+3. A type the reader does not know, or `v` greater than the reader knows: **unknown format**. Only the envelope is checked: the path shape, the record ID, and for the four known types that the key field matches `<key>`. Unknown keys are not an error here.
+4. Otherwise the schema of the type and version, strictly: an unknown key or a missing required key is **invalid**.
+
+What a reader does with a record of unknown format (REQ-NFR-007):
+
+| Operation | Rule |
+|---|---|
+| Keep and merge | Always, byte for byte. It is never dropped, rewritten or interpreted |
+| Publish to another remote | A known type of a newer version: by the rule for its class (it has the key field). An unknown type: never by this reader; it stays where it came from |
+| Queries, `check`, `verify` | The record is counted and reported as "newer format". A result that such a record could change (a link shown, a session shown or shared, a policy that passed) says that it may be incomplete; `check` does not pass on it silently |
 
 ### 3.1 Link
 
@@ -75,35 +92,36 @@ One observation that a session produced or contributed to a commit.
 | `commit` | commit ID | yes |
 | `session` | session key | yes |
 | `kind` | `agent`, `assisted`, `rewritten`, `derived` or `manual` | yes |
-| `evidence` | array of evidence tags, sorted by bytes, no repeats, at most 8 | yes |
-| `origin` | commit ID, different from `commit` | see below |
+| `evidence` | array of evidence tags, sorted by bytes, no repeats | yes |
+| `origin` | commit ID, different from `commit` and of the same length | see below |
+| `after` | array of Void record IDs, sorted, no repeats, 1 to 16 | only on `manual`, optional |
 | `at` | time of the observation | yes |
 
-Evidence tags:
+Evidence tags. Numbers are decimal without leading zeros:
 
-| Tag | Meaning |
+| Tag | States that |
 |---|---|
 | `env:<provider>` | The committing process carried that provider's marker. The provider equals the session key's provider |
-| `tool-commit` | The commit was made while a shell tool call of the session was running in the worktree |
-| `files:<n>` | `n` committed paths were edited by the session; `n` from 1 to 99999, no leading zero |
-| `scan` | Found by `scan` after the fact, not by a hook |
+| `tool-commit` | A shell tool call of the session, in the commit's worktree, was running when the commit was made, and either its command names `git` or its output contains the commit's ID (ARCHITECTURE §5.2) |
+| `files:<n>` | `n` paths of the commit were edited by the session since the previous commit that changed them; `n` from 1 to 99999, where 99999 also stands for more |
+| `scan` | The observation was made by `scan` after the fact, not by a hook |
 | `trailer` | The commit message has an `Agent-Session` trailer naming this session |
 | `rewrite:amend`, `rewrite:rebase` | Copied from `origin` by the `post-rewrite` hook |
-| `forge:github:<n>`, `forge:gitlab:<n>` | Copied from `origin` through pull/merge request `n` (1 to 2^53 − 1) |
-| `patch-id` | Copied from `origin` by `resolve`, by patch equivalence |
-| `range` | Copied from `origin` by `resolve --from` |
+| `forge:github:<n>`, `forge:gitlab:<n>` | Copied from `origin` through pull or merge request `n` (1 to 2^53 − 1) |
+| `patch-id` | Copied from `origin` by `resolve --write`, after the user confirmed a patch-equivalence candidate |
+| `range` | Copied from `origin` by `resolve --from … --write` |
 
-Rules per kind:
+Rules per kind. The evidence of a record is exactly one of the listed sets; anything else is invalid:
 
-| Kind | Evidence | `origin` |
-|---|---|---|
-| `agent` | has `env:<provider>` or `tool-commit`; may have `files:<n>`, `scan` | absent |
-| `assisted` | has `files:<n>`; may have `scan`; has neither `env:` nor `tool-commit` | absent |
-| `rewritten` | exactly one `rewrite:` tag | required |
-| `derived` | at least one of `forge:…`, `patch-id`, `range`, `trailer` | required, except when the only tag is `trailer` |
-| `manual` | empty | absent |
+| Kind | Evidence | `origin` | `after` |
+|---|---|---|---|
+| `agent` | `env:<provider>`, or `tool-commit`, or both; then optionally one `files:<n>`. Or, from a scan: `scan` and `tool-commit`, then optionally one `files:<n>` (a scan sees no committing process, so never `env:`) | absent | absent |
+| `assisted` | one `files:<n>`; optionally `scan` | absent | absent |
+| `rewritten` | one `rewrite:` tag | required | absent |
+| `derived` | one of `trailer`, `forge:…`, `patch-id`, `range` | absent with `trailer`, required with the others | absent |
+| `manual` | empty | absent | optional |
 
-The **logical link** of a record is `(commit, session, kind, origin)`. Records with the same logical link are observations of it; a reader shows one link with the union of their evidence and the earliest `at`.
+The **logical link** of a record is `(commit, session, kind, origin)`. Records with the same logical link are observations of it; a reader shows one link with the union of their evidence and the earliest `at`. For one commit and session a reader lists the kinds in the order `agent`, `assisted`, `rewritten`, `derived`, `manual`. A link that is recorded counts for policy (`check`), whatever its kind; a candidate that was only shown, and never recorded, does not.
 
 Example, at `links/3f/3f786850e387550fdab836ed7e6dc881de23001b/8e8adbe57ca2d82cecfa88518678045e9c0a81a5244dda1cab3c1e494313d8e2`:
 
@@ -113,7 +131,9 @@ Example, at `links/3f/3f786850e387550fdab836ed7e6dc881de23001b/8e8adbe57ca2d82ce
 
 ### 3.2 Void
 
-Withdraws every link between a commit and a session, whenever recorded. Keys: `t` = `"void"`, `v`, `commit`, `session`, `at`; all required. A void cannot be undone; link another session or accept the link.
+Withdraws the links between a commit and a session. Keys: `t` = `"void"`, `v`, `commit`, `session`, `at`; all required.
+
+A Link record is **void** when the ledger has a Void with the same `commit` and `session`, unless the link is `manual` and lists that Void's record ID in `after`. This holds whenever either record was written: an observation that arrives later from a hook, a scan or another clone is void too. So `unlink` is final for everything gitregister observes by itself, and a person can still correct it: `link` after `unlink` records a `manual` link whose `after` lists every Void of the pair that the ledger has, and a later `unlink` withdraws that one as well. A Void applies to one commit; links that were copied to a rewritten commit before the Void are separate.
 
 ### 3.3 SessionEntry
 
@@ -125,21 +145,31 @@ Describes one snapshot of a session. It is the snapshot's manifest (§4) without
 | `v` | `1` | yes |
 | `session` | session key | yes |
 | `snapshot` | snapshot ID | yes |
-| `provider` | object: `kind` (the session key's provider, required), and optional `agent`, `client`, `model`, `version`, each `[A-Za-z0-9 ._:/@+()-]{1,64}` | yes |
+| `provider` | object: `kind` (the session key's provider, required), and optional `agent`, `client`, `model`, `version`, each `[A-Za-z0-9][A-Za-z0-9._:@+-]{0,63}` | yes |
 | `started` | time; not after `ended` | no |
-| `ended` | time of the last transcript entry | yes |
+| `ended` | time | yes |
 | `stats` | object of integers: `prompts`, `responses`, `tools`, `redactions` (required), `tokens` (optional) | yes |
 | `transcript` | object: `bytes` (integer), `format` (`[a-z0-9-]{1,32}`), `sha256` (64 hex) of the stored, redacted transcript | yes |
-| `replaces` | array of snapshot IDs that this snapshot continues, sorted, no repeats, at most 16, not containing `snapshot` | yes |
+| `replaces` | array of snapshot IDs, sorted, no repeats, at most 16, not containing `snapshot` | yes |
 | `scope` | `repo` (the session worked only in this repository) or `mixed` | yes |
+
+The optional provider fields are identifiers, not text: an adapter takes them only from the fields where the agent program states its own name, model, client and version, replaces each character outside the set with `-`, and omits a field that is then empty, too long or does not start with a letter or digit. Nothing a person typed in a session goes there.
+
+`started` and `ended` are the earliest and latest time in the transcript. A transcript without any time has no `started`, and its `ended` is the time of the session's last hook event, or the source file's modification time when there was no event (`scan`, `import`).
 
 A session with links and no SessionEntry is link-only: nothing was captured.
 
-A snapshot is **current** when no SessionEntry of the same session lists it in `replaces` and no Tombstone names it or purges the whole session. An entry counts for this even when its own snapshot has a tombstone, so scrubbing the newest snapshot does not bring back the one it replaced. A session normally has one current snapshot. With more than one it has diverged; readers take the one with the most transcript bytes, then the smallest snapshot ID, and say so.
+**Replacement.** `replaces` lists the snapshots that a capture continues (ARCHITECTURE §5.3 says how a capture chooses them). It only ever concerns snapshots of the same session; an ID that is not a snapshot of that session has no effect.
+
+**Current snapshots.** The ledger alone decides which snapshots of a session are current. A snapshot is current when it has a SessionEntry, no SessionEntry of the same session lists it in `replaces`, and no Tombstone names it or purges the whole session. An entry counts for this even when its own snapshot has a tombstone or its content is not present, so neither scrubbing the newest snapshot nor missing content brings back a snapshot that was replaced. A session normally has one current snapshot. With more than one it has diverged; readers take the one with the most transcript bytes, then the smallest snapshot ID, and say so. A current snapshot whose content is not present is shown as unavailable; an older one is never shown in its place.
+
+**One entry per snapshot.** Two SessionEntry records with the same `session` and `snapshot` and different bytes cannot both describe the manifest that hashes to that ID. A ledger that has both is damaged: merge refuses it and `verify` reports it under structure. When a snapshot's manifest is present, its entry must equal the manifest's projection, byte for byte.
 
 ### 3.4 Tombstone
 
-Keys: `t` = `"tombstone"`, `v`, `session`, `at` (required), `snapshot` (optional snapshot ID). Without `snapshot` the whole session is purged. With it, that snapshot was scrubbed.
+Keys: `t` = `"tombstone"`, `v`, `session`, `at` (required), `snapshot` (optional snapshot ID).
+
+Without `snapshot` the whole session is purged, for good: a conforming client deletes its copies, never shows the session's content, never publishes it and never captures that session again, also when the source file is still on disk. With `snapshot`, that one snapshot was scrubbed: its content is deleted and never shown or published, and its SessionEntry still counts for replacement (§3.3).
 
 Vectors for all records, valid and invalid: `records.json`.
 
@@ -153,11 +183,17 @@ snapshots/<snapshot id>/manifest        canonical Manifest
 snapshots/<snapshot id>/transcript      the redacted transcript
 ```
 
-**Manifest**: the keys of SessionEntry except `snapshot`, with `t` = `"snapshot"`, plus the optional `title`: at most 200 bytes of text, taken from the redacted transcript, with control characters removed. The snapshot ID is the SHA-256 of the manifest's canonical bytes.
+Files have mode 100644 and directories mode 40000; the tree holds nothing else.
+
+**Manifest**: the keys of SessionEntry except `snapshot`, with `t` = `"snapshot"`, plus the optional `title`. The snapshot ID is the SHA-256 of the manifest's canonical bytes.
+
+**Title**: 1 to 200 bytes, no character below U+0020, no U+007F, no space at either end. It is derived from the redacted text of the first prompt: each control character becomes a space, each run of whitespace becomes one space, the ends are trimmed, the text is cut at the last character boundary at or before 200 bytes, and trimmed again. If nothing is left there is no title.
 
 A session tree is valid when each manifest hashes to its directory name, each transcript has the size and SHA-256 its manifest states, and all manifests name the session of the ref.
 
-The commit's author and committer are `gitregister <gitregister@localhost>` at the manifest's `ended` time, with the message `session <session id>`, so that the same snapshots give the same commit on every machine.
+**Which snapshots a tree holds.** A writer puts in the session's current snapshots (§3.3) whose content it has, and nothing else. A reader uses a snapshot only when its ledger has the snapshot's SessionEntry and the snapshot is current; anything else in a fetched tree is ignored and dropped at the next write. Merging two trees of one session is therefore the union of their snapshots, filtered by the ledger. A session with no snapshot to hold has no commit: its ref is deleted.
+
+**The commit.** So that the same snapshots give the same commit on every machine, its bytes are fixed: the tree; no parents; `author` and `committer` both `gitregister <gitregister@localhost>` at the largest `ended` of the manifests in the tree, with time zone `+0000`; no other header and no signature; the message `session <session id>` followed by one newline.
 
 ## 5. Transcripts
 
@@ -170,6 +206,8 @@ A stored transcript is the agent's own file after redaction (ARCHITECTURE §6), 
 | `generic-jsonl` | The format of §5.1 |
 
 Adapters read these with the tolerant JSON reader: any valid JSON per line, with limits (line length 8 MiB, nesting 64, lines 1,000,000). A line that is not valid JSON is kept as text. Unknown fields are ignored, not removed. Each adapter documents the fields it reads and has fixtures per agent version.
+
+**The stored form of a JSON line.** Redaction decodes a line, replaces secrets inside its strings, and writes the line again: the same values in the same order, with no whitespace between tokens, numbers as the source wrote them, and strings with `"` as `\"`, `\` as `\\`, the five characters U+0008, U+000C, U+000A, U+000D and U+0009 as `\b`, `\f`, `\n`, `\r` and `\t`, every other character below U+0020 as `\u00XX` with lowercase hex, and everything else literal. So the JSON values of a line are kept exactly; its bytes are not (spacing and the spelling of escapes can change). A line written this way is never longer than its source unless a marker is longer than the secret it replaces. The limits above hold for stored lines too: a capture whose redacted form breaks one is refused whole (REQ-STORE-005), so everything that is stored can be read back.
 
 ### 5.1 Generic transcript format, version 1
 
@@ -224,14 +262,16 @@ What `transcript --format json` and the viewer endpoints return, with the field 
 
 Not shared, but versioned the same way (canonical objects with `t` and `v`), so an upgrade can read what an older version queued.
 
-Events, `events/<time>-<pid>-<n>`, where `<time>` is 20 decimal digits of nanoseconds since 1970, `<pid>` the writing process and `<n>` a counter, so that name order is time order:
+Events, `events/<time>-<pid>-<n>`: `<time>` is 20 decimal digits of nanoseconds since 1970, `<pid>` the writing process as 10 digits and `<n>` a counter as 6 digits, all padded with zeros.
 
 | `t` | Keys |
 |---|---|
 | `commit` | `at`, `commit`, `worktree` (absolute path), `markers` (array of providers, sorted) |
-| `rewrite` | `at`, `worktree`, `how` (`amend` or `rebase`), `pairs` (array of `[old commit, new commit]`) |
+| `rewrite` | `at`, `worktree`, `how` (`amend` or `rebase`), `pairs` (array of `[old commit, new commit]`, 1 to 256; a hook that is given more writes several events) |
 | `session` | `at`, `provider`, `native` (native session ID), `phase` (`start`, `stop`, `end`), `transcript` (absolute path), `cwd` |
-| `pushed` | `at`, `remote`, `pid` (the Git process), `updates` (array of `[local commit, remote ref]`) |
+| `pushed` | `at`, `remote`. Written by `pre-push`; it only says that a push to that remote was attempted (ARCHITECTURE §5.5) |
+
+Names give an order for reading, not a promise about time: two hooks can write at once and clocks can step. The drain therefore handles all `session` events first, then `commit`, then `rewrite`, each kind in name order, and its result is the same for any order within a kind. A pair of a `rewrite` event stands for itself, so events that were split need no marker of completeness. `pushed` events are not handled by the drain.
 
 Paths in events and state files are strings, so a worktree or transcript whose path is not valid UTF-8 cannot be recorded: the hook logs that once and does nothing. Paths inside commits are compared as bytes and are never stored.
 

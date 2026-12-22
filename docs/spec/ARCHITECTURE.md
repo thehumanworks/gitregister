@@ -59,7 +59,7 @@ SHA-256 is used for all our own identifiers whatever object format the repositor
   log                         one line per failure (no transcript content, REQ-NFR-006)
 ```
 
-The store is created by `git register init` or by the first command that needs it. Linked worktrees share it because they share the common directory. Nothing in it is reachable from the code repository, so `git log --all`, `git gc`, `git push --mirror`, IDE ref lists and ordinary fetches never see it (REQ-STORE-001, REQ-SYNC-006).
+The store is created by `git register init` or by the first command that needs it. Linked worktrees share it because they share the common directory. Nothing in it is reachable from the code repository, so `git log --all`, `git gc`, IDE ref lists, and ordinary fetches and pushes never see or send it (REQ-STORE-001, REQ-SYNC-006). What a mirror push does to records that are already on a remote is in §5.5.
 
 ### 4.2 Refs
 
@@ -83,12 +83,12 @@ A ledger is a chain of commits whose tree is a set of records (FORMATS §3):
 ```
 format
 links/<cc>/<commit id>/<record id>          Link         one observation that a session produced or contributed to a commit
-voids/<cc>/<commit id>/<record id>          Void         withdraws every link between that commit and a session
+voids/<cc>/<commit id>/<record id>          Void         withdraws the links between that commit and a session (FORMATS §3.2)
 sessions/<ss>/<session id>/<record id>      SessionEntry describes one snapshot of a session, without any free text
 tombstones/<ss>/<session id>/<record id>    Tombstone    a purged session, or one scrubbed snapshot
 ```
 
-**Identity and observations.** A record's path ends in the hash of its bytes, so a path fixes its content. Two observations of the same link (same commit, session, kind and origin) with different evidence or time are two records; readers group them into one logical link and show the union of the evidence (REQ-LINK-004).
+**Identity and observations.** A record's path ends in the hash of its bytes, so a path fixes its content. Two observations of the same link (same commit, session, kind and origin) with different evidence or time are two records; readers group them into one logical link and show the union of the evidence (REQ-LINK-004). Before it writes an observation, gitregister looks at the pair: if the ledger already has a record of the same logical link whose evidence includes all of the new evidence, or if the pair has a Void (FORMATS §3.2) and the observation is not a person's `link`, nothing is written. So hooks, scans and repeated drains do not grow the ledger with repeats.
 
 **Merge.** A tree is a map from path to blob. The merge of two ledgers is the union of the maps. Two different blobs at one path cannot both be valid (at most one has that hash), so this case is an integrity error that stops the merge and is reported, not a conflict to resolve (kernel property K3). A merge commit has both heads as parents.
 
@@ -106,9 +106,9 @@ snapshots/<snapshot id>/manifest      what was captured: provider, times, counts
 snapshots/<snapshot id>/transcript    the redacted transcript
 ```
 
-A capture that continues an earlier capture on the same machine lists the earlier snapshot IDs in `replaces`, and the tree drops them. Captures made on different machines do not replace each other: merging two session trees is the union of their snapshots minus those replaced by a snapshot present and minus those with a tombstone. A reader takes the snapshot with the most transcript bytes, then the smallest ID, and says "diverged" when more than one remains (REQ-CAPTURE-005).
+The ledger, not the session tree, says which snapshots of a session are current (FORMATS §3.3): each snapshot has a SessionEntry, an entry's `replaces` names the snapshots it continues, and tombstones remove content. A session tree holds the current snapshots whose content its writer has. Merging two trees of a session is the union of their snapshots, kept only where the ledger has the entry and the snapshot is current. The result is the same in any merge order, because the entries that decide it are in the ledger, which only grows: a clone that still holds an old snapshot cannot bring it back, and a current snapshot whose content is missing is shown as unavailable. A reader takes the current snapshot with the most transcript bytes, then the smallest ID, and says "diverged" when more than one is current (REQ-CAPTURE-005).
 
-Session refs are replaced, not appended to: each update is a new parentless commit pushed with an expected old value. History of what was captured when is in the ledger (each snapshot has a SessionEntry with the transcript's size and hash), which is what `verify` compares content against. Replacing keeps a session's storage equal to its current snapshots and makes `purge` and `scrub` drop old content at once (DECISIONS D14).
+Session refs are replaced, not appended to: each update is a new parentless commit, written with an expected old value. History of what was captured when is in the ledger, which is what `verify` compares content against. Replacing keeps a session's storage equal to its current snapshots and lets `purge` and `scrub` drop old content from the ref at once (DECISIONS D14).
 
 The normalized AgentSession v1 record is not stored. It is computed from the stored transcript by the adapter when a command needs it (REQ-CAPTURE-006), so redaction has one input and there is no second copy to keep consistent.
 
@@ -118,9 +118,10 @@ Git configuration of the code repository:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `register.<remote>.share` | `none` | `none`, `ledger`, `transcripts` or `all`: what `sync` may send to that remote (REQ-SYNC-001/002) |
+| `register.<remote>.share` | `none` | `none`, `ledger`, or `all` (ledger and transcripts): what `sync` may send to that remote (REQ-SYNC-001/002) |
+| `register.<remote>.commits` | the remote itself | The remote whose branches and tags decide which commits count as published for this remote (§5.5). Set for a remote that holds records and no code |
 | `register.<remote>.fetch` | `false`; set by `share` and `fetch` | Whether `sync` fetches the ledger from that remote |
-| `register.<remote>.auto` | `false` | Publish in the background after a successful push to that remote (REQ-SYNC-008) |
+| `register.<remote>.auto` | `false` | Run `sync` for that remote in the background after a push to it (REQ-SYNC-008) |
 | `register.trailer` | `false` | REQ-LINK-005 |
 | `register.maxTranscriptBytes` | `33554432` | REQ-STORE-005 |
 | `register.redact.literal`, `register.redact.env` | none (multi-valued) | REQ-REDACT-003 |
@@ -133,9 +134,12 @@ Git configuration of the code repository:
 
 ```
 sessions/<session id>       what the agent hooks told us: session key, transcript path, working directories, first and last event time
-captured/<session id>       source size and SHA-256 at the last capture, and the snapshot IDs this clone captured (makes capture incremental)
-sharing/<session id>        `never` (private or mixed scope) or `allow`; absent means the default for its scope
+captured/<session id>       source path, size and SHA-256 at the last capture, a digest of the redaction rules used, and the snapshot it produced (a cache, §5.3)
+sharing/<session id>        `never` (`private`) or `allow` (`allow`); absent means the default: shared, except a session of mixed scope
+index/                      which commits each session is linked to, built from the ledger commit it names; rebuilt when the ledger moved
 remotes/<remote>/trusted    the last ledger commit accepted from that remote (REQ-LEDGER-005)
+remotes/<remote>/consent    the fetch and push URLs the remote name resolved to when the user enabled sharing (§5.5)
+remotes/<remote>/pushed     present when a push to that remote was attempted and no sync has run since
 remotes/<remote>/error      the last refusal, with its time (REQ-SYNC-005)
 remotes/<remote>/sessions   session refs known to be on that remote, with the commit last pushed or fetched
 purging/<session id>        remotes on which a purge or scrub is not finished
@@ -154,11 +158,17 @@ Hooks do one thing: write an event file and start `gitregister drain` detached, 
 | `session` | agent hooks (start, stop, end) | provider, native session ID, transcript path, working directory, time |
 | `commit` | `post-commit` | worktree, commit ID, time, the agent markers found in the hook's environment |
 | `rewrite` | `post-rewrite` | worktree, `amend` or `rebase`, the old→new pairs from standard input, time |
-| `pushed` | `pre-push` | remote name, the (local commit, remote ref) pairs from standard input, the Git process ID, time |
+| `pushed` | `pre-push` | remote name, time. It says only that a push was attempted |
 
-**Drain.** Take `lock` (wait a bounded time; if it stays busy, exit: the holder or the next drain will take the events). Read the events in name order. Turn them into one plan: link records, session captures, state updates. Write the plan to the store with one `git fast-import` run. Update state files. Delete the events. Every step repeats safely: a link that exists is not written again (§4.3), a capture of an unchanged transcript produces the same snapshot ID and writes nothing, and state files are replaced atomically. A crash anywhere leaves events in the queue and the next drain repeats them (REQ-STORE-007).
+**Drain.** Take `lock` (wait a bounded time; if it stays busy, exit: the holder or the next drain will take the events). Read the `session`, `commit` and `rewrite` events (FORMATS §6 gives the order). Turn them into one plan: link records, session captures, state updates. Then write, in three steps:
 
-Every command that reads or publishes drains first, waiting for the lock, so its answer is current.
+1. **Objects.** One `git fast-import` run creates every blob, tree and commit of the plan. Its commits go to refs under `refs/register/tmp/`, which nothing reads; `fast-import` does not move a real ref.
+2. **Refs.** One `git update-ref --stdin` transaction moves `refs/register/ledger` and each session ref to its new commit, each with the old value the plan was computed from, and deletes the temporary refs. Git takes all of the locks before it changes any ref, so a transaction that cannot go through changes nothing.
+3. **State and events.** State files are replaced atomically. An event is deleted only when what it asked for is true of the store: its links are in the ledger (or need not be written, §4.3), and its capture has both its SessionEntry in the ledger and its snapshot in the session tree, or is no longer current.
+
+A crash anywhere leaves events in the queue, and the next drain works from the store as it is: it adds what is missing, whichever half that is. A SessionEntry without its snapshot, or a snapshot without its entry, is completed and not taken as done; temporary refs left behind are deleted; a `lock` whose holder is gone is taken over after the holder's process is confirmed dead or the lock is older than a bound (REQ-STORE-007). `repair` does the same on request.
+
+The drain never uses the network. Every command that reads drains first, waiting for the lock, so its answer is current; only `sync`, `fetch`, `purge` and `scrub` contact a remote.
 
 Events of a worktree that is in the middle of a rebase, cherry-pick sequence or `git am` wait until it ends. When a `commit` event is processed and its commit is no longer reachable from `HEAD` or any ref, the event is dropped: this is what an aborted rebase leaves (REQ-LINEAGE-001).
 
@@ -174,8 +184,8 @@ One pure function in `core`, used by the drain, by session end and by `scan` (RE
 
 | Evidence | Holds when |
 |---|---|
-| `env:<provider>` | The committing process carried that provider's marker (for example `CLAUDECODE=1`), and the session is of that provider, and either `tool-commit` holds or it is the only session of that provider working in the worktree at that time |
-| `tool-commit` | The commit was made while one of the session's shell tool calls was running in this worktree: call start ≤ commit time ≤ call end |
+| `tool-commit` | One of the session's shell tool calls ran in this worktree with call start ≤ commit time ≤ call end, and the call's command contains the word `git` or the call's output contains the first 7 or more characters of the commit ID. If this holds for more than one session, it holds only for those whose output has the commit ID; if that is still more than one, it holds for none |
+| `env:<provider>` | The committing process carried that provider's marker (for example `CLAUDECODE=1`), the session is of that provider, and either `tool-commit` holds for it or it is the only session of that provider working in the worktree at that time |
 | `files:<n>` | `n` ≥ 1 changed paths were edited by the session in this worktree, after the previous commit that changed the path and not after this commit |
 
 | Result | Condition |
@@ -184,7 +194,9 @@ One pure function in `core`, used by the drain, by session end and by `scan` (RE
 | `assisted` | Neither holds, and `files:<n>` holds |
 | no link | Otherwise (REQ-LINK-007) |
 
-`scan` adds the evidence `scan` and uses the committer time, so its results say that they were found afterwards. Each row and each boundary (equal times, the same relative path in two worktrees, two sessions at once, a path edited before an intervening commit) has a table-driven test.
+What the evidence does and does not establish is part of the contract. `env` and `tool-commit` say that the commit came out of a command the session ran: a marker in the committing process, or a Git command of the session at that moment. An agent that merely had a long command running (a test run, a build) while a person committed in the same worktree gets neither, because that command does not name `git` and the person's shell has no marker. `files` is weaker and says only what it counts: the session edited those files since they were last committed. A person may have changed them again before committing, so `assisted` reads as "this session worked on these files", not "wrote this commit", and every output shows the evidence next to the kind (REQ-LINK-006).
+
+`scan` adds the evidence `scan` and uses the committer time, so its results say that they were found afterwards. Each row and each boundary (equal times, the same relative path in two worktrees, two sessions at once, two overlapping shell calls, a long-running command without `git` during a person's commit, a path edited before an intervening commit, more than 99,999 paths) has a table-driven test.
 
 `prepare-commit-msg` adds the trailer (when `register.trailer` is true) only if the marker is present and `state/sessions` shows exactly one session of that provider active in the worktree. It reads small state files and nothing else.
 
@@ -192,12 +204,20 @@ One pure function in `core`, used by the drain, by session end and by `scan` (RE
 
 Triggered by `session` events with phase stop or end, by a commit that links to the session, and by `scan` and `sync`.
 
-1. Read the transcript file up to the size limit. Larger: refuse whole (REQ-STORE-005).
-2. Parse it with the adapter's tolerant reader. Collect facts: provider and model, times, counts, edits and tool calls, title, and whether any entry worked outside this repository's worktrees (scope `mixed`).
-3. Redact (§6). The result is the only value the blob writer accepts.
-4. Build the manifest; its hash is the snapshot ID. If the session tree already has that snapshot, stop.
-5. Plan: the new session tree (existing snapshots, minus those this capture replaces, plus the new one), a parentless commit for the session ref, and a SessionEntry in the ledger. One `fast-import` run writes both refs.
-6. Update `captured/<session id>`.
+1. If the ledger has a purge tombstone for the session, stop: a purged session is never captured again.
+2. Read the transcript file up to the size limit. Larger: refuse whole (REQ-STORE-005).
+3. Parse it with the adapter's tolerant reader. Collect facts: provider and model, times, counts, edits and tool calls, title, and whether any entry worked outside this repository's worktrees (scope `mixed`).
+4. Redact (§6). The result is the only value the blob writer accepts. If it breaks a limit of FORMATS §5, refuse whole.
+5. **Unchanged?** If a current snapshot of the session has this transcript's size and SHA-256, nothing is new: stop. This test uses only the ledger, so it gives the same answer after local state was lost.
+6. **What it replaces.** The new snapshot replaces each current snapshot that it continues, at most 16, smallest IDs first:
+   - by content: the first `bytes` bytes of the new transcript have the SHA-256 that the snapshot's entry states (the old transcript is a prefix of the new one). One pass over the new transcript checks all candidates;
+   - by local knowledge: `captured/<session id>` says this clone made that snapshot from the same source file, and the file as it was then is a prefix of the file now. This covers a capture whose redaction rules changed, where the stored bytes are no longer a prefix.
+   A source file that shrank or was rewritten continues nothing: its capture stands beside the earlier one and the session is shown as diverged, so the longer transcript is not lost.
+7. Build the manifest; its hash is the snapshot ID.
+8. Plan: the new session tree (the current snapshots after this capture whose content is local, plus the new one), a parentless commit for the session ref, and a SessionEntry in the ledger. The drain writes both refs in one transaction (§5.1).
+9. Update `captured/<session id>`.
+
+`captured/` only saves work (an unchanged source file is not read again) and supplies the second rule of step 6. Losing it can leave a session shown as diverged after a change of redaction rules; `scrub` settles that.
 
 Sessions matching `register.exclude`, and all sessions while `paused` exists, are skipped at step 2.
 
@@ -219,32 +239,57 @@ Patch equivalence maps a patch ID to a set of commits, never to one. Git's stabl
 
 ### 5.5 Sync
 
+**What a remote may receive.** `register.<remote>.share` is `none`, `ledger`, or `all` (ledger and transcripts). A transcript goes only to a remote that has its SessionEntry, so the ledger on a remote always describes the transcripts on it, and that ledger is what authorizes, replaces and tombstones them. A team that wants links beside the code and transcripts behind tighter access uses two remotes: the code remote with `ledger`, and a second repository with `all` whose `register.<remote>.commits` names the code remote (REQ-SYNC-002).
+
+**Consent is for a destination.** `git register share <remote>` shows the fetch and push URLs that the name resolves to in the code repository (after `insteadOf` and `pushurl`, all of them) and stores them in `remotes/<remote>/consent`. `sync` resolves them again; if they differ it sends nothing to that remote and says that `share` must be run again (REQ-SYNC-001). A remote configured as a mirror is refused.
+
+**Published commits.** A commit is *published for R* when it is an ancestor of, or equal to, a branch or tag head that R's `commits` remote advertises now (one `ls-remote`) and that the code repository has. Heads that are not in the code repository are skipped and counted. Remote-tracking refs are not used: they can be stale in both directions.
+
+**Eligible for R** (REQ-SYNC-004, REQ-PRIV-004):
+
+| Record | Eligible when |
+|---|---|
+| Link, Void | Its commit is published for R, and its session's sharing state is not `never` |
+| SessionEntry | Its session's sharing state is not `never` (the default for a session of mixed scope is `never` until the user runs `allow`); the session has no purge tombstone; some link of the session that is not void is on R or eligible; and the session has no pending work, unless its state is `allow` |
+| Tombstone | Its session has any record on R |
+| Record of unknown format | FORMATS §3.0 |
+
+A session has *pending work* for R when one of its links that is not void names a commit that the code repository has, that is reachable from a local branch, and that is not published for R. Its transcript describes that work too, so its new snapshots wait until the work is pushed (or dropped, unlinked or explicitly allowed). Snapshots that were published earlier stay. `private <session>` therefore keeps everything about a session local: its links as well as its transcript.
+
 For each remote with `fetch` or `share` enabled:
 
-1. **Fetch.** Ask the remote for `refs/register/ledger` (`ls-remote`). If it exists, fetch it to `refs/register/remotes/<remote>/ledger`.
-2. **Validate.** The fetched ledger must descend from `remotes/<remote>/trusted` (REQ-LEDGER-005). Its new commits must only add records, and each new record must be canonical, valid for its type and at the path of its hash, within the limits of §7.2. Otherwise nothing is merged, the error is recorded, and `sync` goes on to the next remote.
-3. **Merge.** Union the fetched tree into the local ledger (a commit with both parents). Move `trusted`. Apply tombstones: delete local snapshots that were purged or scrubbed elsewhere.
-4. **Select.** The records in the local ledger that the remote lacks and that are eligible for it:
-   - a Link or Void whose commit is reachable from that remote's branches or tags as the code repository last saw them (REQ-SYNC-004);
-   - a SessionEntry whose session is named by a link that is on the remote or selected, whose sharing state is not `never`, and that has no tombstone;
-   - a Tombstone whose session has any record on the remote.
-   With `share` = `none` or `transcripts`, nothing is selected. `sync --dry-run` prints the selection and stops (REQ-SYNC-003).
-5. **Publish.** If the selection is not empty: make a commit whose parent is the remote's ledger and whose tree is the remote's records plus the selection, signed when required (REQ-LEDGER-004). Push it to `refs/register/ledger`. If the remote moved, go back to step 1, at most five times. If the remote refuses for another reason, record it in `remotes/<remote>/error` and stop for this remote (REQ-SYNC-005). On success, merge the pushed commit into the local ledger.
-6. **Transcripts.** For each remote with `share` = `transcripts` or `all`: the sessions whose SessionEntry is eligible by the rules of step 4 (against the ledger remote's content) and whose local session ref differs from `remotes/<remote>/sessions`. Ask the remote for those refs, fetch any that changed, union the snapshot sets, and push each ref with its expected old value. A tombstoned session is never pushed.
+1. **Look.** `ls-remote` the remote for `refs/register/ledger` and, when its `commits` remote is itself, its branch and tag heads (otherwise a second `ls-remote` of the `commits` remote).
+2. **Fetch.** If the ledger moved, fetch it. The objects go to the store and no ref is written (see Transport).
+3. **Validate.** The fetched ledger must descend from `remotes/<remote>/trusted` (REQ-LEDGER-005). Its new commits must only add records, and each new record must be valid or of unknown format (FORMATS §3.0), at the path of its hash, within the limits of §7.2, and not a second entry for a snapshot (FORMATS §3.3). Otherwise nothing is merged, no ref is written, the error is recorded, and `sync` goes on to the next remote. A remote whose ledger is gone although one was trusted is reported as *missing*, not treated as empty; `sync --restore <remote>` publishes the last trusted ledger and the session refs again, and `sync --accept <remote>` accepts a replaced or missing history as the new start.
+4. **Merge.** Write `refs/register/remotes/<remote>/ledger`. Union the fetched tree into the local ledger (a commit with both parents). Move `trusted`. Apply tombstones: delete local snapshots that were purged or scrubbed elsewhere, and say how many voids and tombstones arrived from this remote.
+5. **Select** the eligible records that the remote lacks, and the snapshots to send: with `share` = `all`, each current snapshot whose SessionEntry is on the remote or selected, whose content is local and that the remote's session ref does not hold. `sync --dry-run` stops here and prints all of it: each record, each session with its snapshot, size and redaction count, what is held back and why, and the destination URLs (REQ-SYNC-003).
+6. **Publish the ledger.** If records are selected: make a commit whose parent is the remote's ledger and whose tree is the remote's records plus the selection, signed when required (REQ-LEDGER-004). Push it to `refs/register/ledger` with the fetched commit as the expected old value. If the remote moved, go back to step 1, at most five times. If the remote refuses for another reason, record it in `remotes/<remote>/error` and stop for this remote (REQ-SYNC-005). On success, merge the pushed commit into the local ledger.
+7. **Publish transcripts**, only after step 6 succeeded or had nothing to do, so an entry is on the remote before its transcript. For each session to send: fetch the remote's session ref if it differs from what was last seen, build the tree of the snapshots that are current by the remote's ledger and present on either side, and push it with the remote's value as the expected old value. A session with a purge tombstone is never pushed, and its ref is deleted where it still exists.
 
-`git register fetch` is steps 1 to 3. A transcript that a command needs and that is not local is fetched from the first remote that has its ref (step 6's fetch for one session), checked against its SessionEntry, and kept.
+`git register fetch` is steps 1 to 4. A transcript that a command needs and that is not local is fetched from the first remote whose ledger has its entry, checked against that entry, and kept (REQ-SYNC-007).
 
-**Auto.** A `pushed` event makes the drain wait until that Git process has ended, then compare each pushed (commit, ref) pair with the remote-tracking ref in the code repository. Only if they match (the push succeeded and was not a dry run) and `register.<remote>.auto` is true does it run steps 1 to 6 for that remote.
+**Auto.** `pre-push` writes a `pushed` event and, when `register.<remote>.auto` is true, starts `gitregister sync --after-push <remote>` detached. That process waits until the pushing Git process is gone (it is given the process ID; if it cannot observe the process it waits a fixed time), then runs the steps above. It needs no proof that the push succeeded: eligibility comes from what the remote advertises in step 1, so a rejected or dry-run push publishes nothing new (REQ-SYNC-008). No other command publishes: queries and the drain never do, and a `pushed` marker that nothing handled is shown by `status` and cleared by the next `sync`.
 
-**Transport.** Fetch and push run in the store with the code repository's configuration included (`-c include.path=<code repository config>`), so remote URLs, `insteadOf` rewrites, credential helpers, SSH commands and HTTP headers behave as they do for the user's own pushes (REQ-SYNC-009). Hooks are disabled for these commands.
+**Mirror pushes.** `git push --mirror` from the code repository deletes every ref on the remote that the code repository does not have, and that includes `refs/register/*`. gitregister cannot prevent this on a plain Git remote. `pre-push` sees the deletions in its input and prints a warning that names `sync --restore`; the local store still has everything that was published, so nothing is lost for good (REQ-SYNC-006).
+
+**Transport** (REQ-SYNC-009, DECISIONS D18). `ls-remote`, `fetch` and `push` run in the code repository, in the worktree the command was started from, under the remote's name. Git therefore uses the user's own configuration exactly as for their own pushes: URL rewrites, push URLs, credential helpers, SSH commands, conditional includes, per-worktree settings, proxies. Objects are kept out of the code repository with two environment variables:
+
+- fetch: `GIT_OBJECT_DIRECTORY` is the store's object directory and `GIT_ALTERNATE_OBJECT_DIRECTORIES` the code repository's. With `--no-write-fetch-head --no-tags --no-recurse-submodules --refmap=` and an explicit source ref, the fetch writes objects to the store and changes nothing in the code repository. The ref in the store is written afterwards, by gitregister, and only for content that passed validation;
+- push: `GIT_ALTERNATE_OBJECT_DIRECTORIES` is the store's object directory, and the refspec names the commit by its ID. Session refs use `--force-with-lease=<ref>:<expected>`, which is a compare-and-swap on the server and also covers creation (expected empty) and deletion.
+
+These commands run with hooks off (`core.hooksPath` set to an empty directory), automatic maintenance off, `GIT_TERMINAL_PROMPT=0` when in the background, and no other option taken from configuration. Everything else gitregister does in the store names the store with `--git-dir`.
 
 ### 5.6 Purge and scrub
 
-**Purge** (REQ-PRIV-002): write a Tombstone for the session to the local ledger; delete the local session ref, its remote-tracking copies and its state, and prune the store; then for each remote: publish the tombstone (it is eligible wherever the session has a record) and delete the session ref. Each remote ends as done, refused or unreachable; unfinished ones stay in `purging/` and are retried by `purge` and `sync`.
+**Purge** (REQ-PRIV-002): write a purge Tombstone for the session to the local ledger; delete the local session ref and its state, and prune the store; then for each remote that has a record of the session: publish the tombstone, then delete the session ref with its last seen value as the expected old value. Each remote ends as done, refused or unreachable; unfinished ones stay in `purging/` and are retried by `purge` and `sync`. From then on the session is never captured, shown or published again by this or any conforming clone (FORMATS §3.4), also when its source file is found again by a scan.
 
-**Scrub** (REQ-PRIV-003): capture the session again with the current rules, from the source file if it still exists and otherwise from the stored transcript; write Tombstones for the snapshots that the new one replaces; replace the session ref locally and on each remote that had it. Clones that sync afterwards drop the tombstoned snapshots.
+**Scrub** (REQ-PRIV-003): redact every current snapshot of the session again with the current rules, from the source file when this clone has it and it still continues that snapshot, and otherwise from the stored transcript, fetching it first if needed. A snapshot whose result differs gets a new snapshot that replaces it, and a Tombstone for the old one. A snapshot whose result is the same bytes is left alone and reported as unchanged. A current snapshot whose content cannot be obtained is tombstoned without a replacement, and the command says so. Then the session ref is replaced locally and on each remote that had it, tombstones first.
 
-What conforming clients guarantee after seeing a tombstone: they hide the content, delete their local copy at the next sync, and never upload it. What nobody can guarantee: that copies on other machines, forge storage or backups are gone. The documentation says so, with the steps to take after a real leak (rotate the secret first).
+Why a later sync cannot undo either: a client pushes a session ref only in step 7 of §5.5, after it has fetched and merged that remote's ledger in the same run, and it sends only snapshots that are current by that ledger. A tombstone is published before the ref is deleted or replaced. So a clone that was offline learns of the tombstone before it can push. The window that remains is a clone that fetched the ledger just before the tombstone arrived and pushes just after the ref was deleted; its next sync, and the purger's, delete the ref again.
+
+**Authority.** Whoever may push to a remote that a clone fetches from can add voids and tombstones there, and so withdraw links and remove shared session copies in that clone, as they could delete a branch. They cannot remove the source transcript on its author's machine, and `sync` reports what arrived. Signed ledger commits (REQ-LEDGER-004) identify who published a commit, not who made each observation in it.
+
+What conforming clients guarantee after seeing a tombstone: they hide the content, delete their local copy at the next sync, and never upload it. What nobody can guarantee: that copies on other machines, forge storage, Git packs not yet pruned, or backups are gone. The documentation says so, with the steps to take after a real leak (rotate the secret first).
 
 ### 5.7 Query
 
@@ -254,12 +299,12 @@ Drain; read the local ledger tree for the commits asked about (direct path looku
 
 | Result | Checked | Fails when |
 |---|---|---|
-| structure | Every record in the ledger tree | A record is not canonical, not valid for its type and version, or not at the path of its hash; a path of unknown shape; an object of the wrong type or mode |
+| structure | Every record in the ledger tree | A record is not canonical, not valid for its type and version, or not at the path of its hash; a path of unknown shape; an object of the wrong type or mode; two different entries for one snapshot |
 | history | Every ledger commit since `verified` (all with `--full`); each remote's ledger against its `trusted` commit | A commit removes or changes a path of a parent; a remote's ledger does not descend from the trusted one |
 | signatures | Published ledger commits, when `register.sign` or `--require-signed` | A commit has no signature, a bad one, or one from a signer Git does not accept. *Not checked* when signing is not required |
-| content | Each snapshot present locally | The transcript's size or hash differs from its manifest, the manifest's hash differs from its ID, or no SessionEntry names it. *Not checked* for sessions with no local transcript, listed by count |
+| content | Each snapshot present locally | The transcript's size or hash differs from its manifest, the manifest's hash differs from its ID, no SessionEntry names it, or its SessionEntry is not the manifest's projection. *Not checked* for sessions with no local transcript, listed by count |
 
-A record with a newer version than the reader knows passes structure if it is canonical and at the path of its hash; it is reported as "newer format" (REQ-NFR-007).
+A record of unknown format (a newer version, or a type the reader does not know) passes structure if it meets the envelope rules of FORMATS §3.0; it is counted and reported as "newer format" (REQ-NFR-007).
 
 ## 6. Redaction
 
@@ -267,19 +312,19 @@ A record with a newer version than the reader knows passes structure if it is ca
 pub struct Redacted { bytes: Vec<u8>, count: u32 }   // fields private to kernel::redact
 ```
 
-`Redacted` can only be built inside `kernel::redact`. The functions that produce blob contents for transcripts take `&Redacted`. There is no constructor, `From` impl or `pub` field that bypasses it, and a QA check greps for attempts. The type proves that bytes passed through redaction. It does not prove that every secret was found.
+`Redacted` can only be built inside `kernel::redact`. The functions that produce blob contents for transcripts take `&Redacted`. There is no constructor, `From` impl or `pub` field that bypasses it, and a QA check greps for attempts. The type proves one thing: every byte of a stored transcript went through the kernel's replacement and assembly functions. It does not prove that detection ran on every text unit, or that every secret was found. Those are properties of `core`, shown by tests: a planted secret is found in every position a JSON value can take (key, string value at any depth, array element, a line that is not JSON).
 
 Redaction has two parts with different kinds of assurance:
 
-**Detection** (`core`, tested). A detector is a hand-written scanner (no regular expression engine): given a text it returns spans `(start, end, kind)`. Each has a written grammar with a maximum length (`docs/spec/DETECTORS.md`), and fixtures of strings that must and must not match. Detectors run over *text units*: for a JSON Lines transcript, each string value and key of each line after JSON decoding; for a line that is not valid JSON, and for plain text, the line itself. So a secret is found whether or not JSON escaped part of it, and a marker can never break the JSON.
+**Detection** (`core`, tested). A detector is a hand-written scanner (no regular expression engine): given a text it returns spans `(start, end, kind)`. Each has a written grammar with a maximum length (`docs/spec/DETECTORS.md`), and fixtures of strings that must and must not match. Detectors run over *text units*: for a JSON Lines transcript, each string value and key of each line after JSON decoding, whole (a string with line breaks in it is one unit, so a PEM block inside a string is seen as a block); for a line that is not valid JSON, the line; for plain text given to `redact --check` or `redact_text`, the whole text. So a secret is found whether or not JSON escaped part of it, and a marker can never break the JSON. A secret that an agent wrote across two transcript lines is not seen as one; this is a stated limit.
 
-**Replacement** (`kernel`, model-checked, K4). Given a text and spans in any order, it sorts them, merges spans that overlap or touch into one (keeping the kind of the earliest, then longest), and writes the text with each merged span replaced by `[REDACTED:<kind>]`. Bytes outside spans are copied unchanged. A span that is empty, reversed, out of range or that splits a UTF-8 character is an error: nothing is produced, the capture fails, and the transcript stays where it was.
+**Replacement** (`kernel`, model-checked, K4). Given a text and spans in any order, it sorts them, merges spans that overlap or touch into one (keeping the kind of the earliest, then longest), and writes the text with each merged span replaced by `[REDACTED:<kind>]`. Bytes of the text unit outside spans are copied unchanged. A span that is empty, reversed, out of range or that splits a UTF-8 character is an error: nothing is produced, the capture fails, and the transcript stays where it was.
 
 **Assembly** (`kernel`). The output transcript is built by `kernel::redact::Assembler`, which accepts only three things: redacted text, redacted text to be written as a JSON string, and structural bytes from a fixed alphabet (JSON punctuation, digits and the letters of `true`, `false`, `null`, plus newline). Its result is the `Redacted` value that is stored. So no string from a transcript can reach a Git object without having passed through replacement. JSON numbers pass as structure and are not scanned; this is a stated limit.
 
-A redacted JSON line is written back with the same values, key order and structure, in compact form, with strings escaped as in FORMATS §1 (and U+0000, which transcripts may contain, as `\u0000`). A line that was not valid JSON is written back as redacted text.
+A redacted JSON line is written back in the stored form of FORMATS §5: the same values, key order and structure, in compact form. What is preserved is therefore the decoded content of every string outside the detected spans, and every number and literal; the bytes of a JSON line are not preserved (spacing and the spelling of escapes are normalized). A line that was not valid JSON is written back as redacted text, where the bytes outside the spans are unchanged.
 
-Applying redaction twice gives the same result (REQ-REDACT-004): no built-in detector matches inside a marker, a value that is exactly a marker is not a secret for the assignment detector, and user literals that occur inside any marker are refused when configuration is read. This is a property test over the detectors, not a kernel property.
+Applying redaction twice gives the same result (REQ-REDACT-004): a match that overlaps a marker in any byte is not a finding, for built-in detectors and for user literals alike; a value that is exactly a marker is not a secret for the assignment detector; and user literals that occur inside any marker are refused when configuration is read. This is a property test over the detectors, not a kernel property.
 
 The grammars, the rules that make detection bounded and stable, and the exceptions are in `docs/spec/DETECTORS.md`. Besides text, an object member whose key names a secret (`"password": "…"`) has its string value redacted whole, because key and value are separate text units.
 
@@ -309,16 +354,16 @@ Core functions return plans (values that describe the Git objects to write, refs
 Rules for running Git:
 
 - Plumbing only, never porcelain output parsing: `rev-parse`, `cat-file --batch`, `fast-import`, `commit-tree`, `update-ref --stdin`, `ls-tree -z`, `for-each-ref`, `rev-list`, `diff-tree -z`, `patch-id --stable`, `config`, `ls-remote`, `fetch`, `push`, `verify-commit`.
-- Every call names its repository (`--git-dir`). The environment variables that Git sets inside hooks (`GIT_DIR`, `GIT_INDEX_FILE`, `GIT_WORK_TREE`, `GIT_OBJECT_DIRECTORY` and the like) are removed first, so a call from a hook cannot write to the wrong repository or index.
+- Every call names its repository (`--git-dir`). The environment variables that Git sets inside hooks (`GIT_DIR`, `GIT_INDEX_FILE`, `GIT_WORK_TREE`, `GIT_OBJECT_DIRECTORY` and the like) are removed first, so a call from a hook cannot write to the wrong repository or index. The transport commands of §5.5 are the one place that sets the object-directory variables, to fixed values.
 - Arguments are an argument vector, never a shell string. Values from records or remotes are validated by the kernel (K6) and never used as options.
-- `GIT_NO_REPLACE_OBJECTS=1` always. `GIT_NO_LAZY_FETCH=1` and `GIT_TERMINAL_PROMPT=0` in hooks and the drain. Hooks disabled in store commands.
-- Writes to the store go through one `fast-import` run, or `update-ref --stdin` with expected old values, while holding `lock`.
+- `GIT_NO_REPLACE_OBJECTS=1` always. `GIT_NO_LAZY_FETCH=1` in every command except the transport commands of §5.5, so that no hook, drain or query makes Git fetch (REQ-PRIV-001). `GIT_TERMINAL_PROMPT=0` in hooks, the drain and background sync. Hooks disabled in store commands.
+- Writes to the store are objects through `fast-import` (or the transport fetch) and then refs through one `update-ref --stdin` transaction with expected old values, while holding `lock` (§5.1).
 
 ### 7.2 Untrusted input
 
 | Source | Controls |
 |---|---|
-| Fetched Git objects (ledger and session trees) | Fetched into the store, never into the code repository. Before use: object type and mode (regular blobs and trees only), path shape (exactly the patterns of §4.3 and §4.4), record size, canonical form, schema, hash = path. Counts and total bytes bounded per fetch |
+| Fetched Git objects (ledger and session trees) | Fetched into the store's object directory, never into the code repository, and with no ref until they pass (objects that fail stay unreachable and are pruned). Before use: object type and mode (regular blobs and trees only), path shape (exactly the patterns of §4.3 and §4.4), record size, canonical form, schema, hash = path. Counts and total bytes bounded per fetch |
 | Transcripts (local files, and fetched ones) | Size limit before reading; tolerant parser with nesting, line length and entry count limits; read only from the agent's known transcript folders or a file the user named; symbolic links are not followed out of those folders; a file that changes while read is read again or skipped |
 | Remote names, ref names, commit IDs from input | Kernel validators (K6); never an option; always after `--` where Git allows |
 | Text shown to people | Escaped for the medium: terminal control characters removed, Markdown and HTML escaped, JSON encoded. A transcript marked redacted is still untrusted text |
@@ -332,16 +377,16 @@ Rules for running Git:
 | Shallow clone, or commits missing from a partial clone | Direct lookups work. Lineage fallbacks, `check` and reachability-based selection report what they could not read; `check` exits 2 |
 | Ledger history missing or not fetched | Queries answer from what is local and say so; `verify` reports history as not checked or failed, never passed |
 | Transcript not local | Metadata from the ledger is shown with the availability; content commands say where it can be fetched |
-| Partial clone during a hook or drain | No operation that could make Git fetch. With Git older than 2.45 (no `GIT_NO_LAZY_FETCH`), the drain skips steps that read code objects in a partial clone and leaves the events queued for the next command the user runs |
+| Partial clone, in any hook, drain or query | No operation that could make Git fetch. With Git older than 2.45 (no `GIT_NO_LAZY_FETCH`), steps that read code objects in a partial clone are skipped: the drain leaves its events queued, and a query says what it did not check |
 | Bare repository | Everything except hooks and capture |
 
 ### 7.4 Outbound operations
 
 | Operation | When | What is sent |
 |---|---|---|
-| `git ls-remote`, `git fetch` of `refs/register/*` | `fetch`, `sync`, on-demand transcript fetch, auto-sync | Nothing but the request |
+| `git ls-remote` (register refs, branch and tag heads), `git fetch` of `refs/register/*` | `fetch`, `sync`, on-demand transcript fetch, auto-sync | Nothing but the request |
 | `git push` of `refs/register/ledger` | `sync`, auto-sync, `purge`, to a remote with `share` = `ledger` or `all` | Selected ledger records (§5.5): IDs, kinds, evidence tags, counts, times, provider and model names. No free text |
-| `git push` of `refs/register/sessions/*` | The same, to a remote with `share` = `transcripts` or `all` | Redacted transcripts and manifests of selected sessions |
+| `git push` of `refs/register/sessions/*` | The same, to a remote with `share` = `all` | Redacted transcripts and manifests of selected sessions |
 | `gh`, `glab` or `curl` to the forge API | `forge comment`, `forge sync`, only when the user runs them | Comment text made of commit IDs, session keys, providers and times; pull/merge request lookups |
 
 There is no other network use (REQ-PRIV-001).
@@ -387,11 +432,11 @@ Kani is not in nixpkgs. The first verification packet packages a pinned Kani rel
 | ID | Function group | Checked property |
 |---|---|---|
 | K1 | hex encode/decode | never panics; `decode(encode(b)) = b`; decode accepts exactly lowercase hex of even length |
-| K2 | canonical encode/decode (FORMATS §1) | never panics on any byte input; `decode(encode(v)) = v`; if `decode(b) = v` then `encode(v) = b` (the decoder accepts only canonical input) |
-| K3 | map union (§4.3) | never panics; inputs are slices of (key, value) strictly sorted by key, anything else is an error; reports a conflict exactly when a key has different values in the two inputs; otherwise commutative, associative and idempotent, every input entry is in the output and the output has no other entry |
-| K4 | span replacement (§6) | never panics; the number of steps is linear in text length plus span count; with no spans the output equals the input; bytes outside the merged spans appear unchanged and in order; each merged span becomes exactly one marker; the output is valid UTF-8; a span that is empty, reversed, out of range, or not on character boundaries is an error and nothing is produced; the assembler refuses a structural byte outside its alphabet |
-| K5 | SHA-256 | never panics; agreement with FIPS 180-4 test vectors by test; padding and length arithmetic checked for all lengths up to two blocks |
-| K6 | ref and path builders, name validators | never panics; a builder returns a name only for valid parts; a built name is its fixed prefix followed by characters from `[0-9a-f/]` (and, for remote-tracking refs, one remote name), has no `..`, no empty component and no component starting with `-`; parsing a built ledger path gives back its parts; a validator accepts exactly its grammar of §3 |
+| K2 | canonical encode/decode (FORMATS §1) | never panics on any byte input; recursion is bounded by a fixed ceiling whatever limits the caller passes; `decode(encode(v)) = v`; if `decode(b) = v` then `encode(v) = b` (the decoder accepts only canonical input) |
+| K3 | map union (§4.3) | never panics; inputs are slices of (key, value) strictly sorted by key, anything else is an error; reports a conflict exactly when a key has different values in the two inputs; otherwise (the inputs are compatible) commutative, associative and idempotent, every input entry is in the output and the output has no other entry. Values are compared with `Eq` |
+| K4 | span replacement (§6) | never panics; one pass over the text after sorting the spans (steps bounded by text length plus `s log s` for `s` spans); with no spans the output equals the input; bytes outside the merged spans appear unchanged and in order; each merged span becomes exactly one marker; the output is valid UTF-8; a span that is empty, reversed, out of range, or not on character boundaries is an error and nothing is produced; the assembler refuses a structural byte outside its alphabet |
+| K5 | SHA-256 | never panics; agreement with FIPS 180-4 test vectors by test; padding and length arithmetic checked for all lengths up to two blocks. Defined for messages shorter than 2^61 bytes |
+| K6 | ref and path builders, name validators | never panics; a builder returns a name only for valid parts; a built name matches the grammar of its builder in FORMATS §2 to §4 (fixed words, hex IDs, and for remote-tracking refs one remote name), has no `..`, no empty component and no component starting with `-`; parsing a built name gives back its parts, and a parser accepts only what its builder can build; a validator accepts exactly its grammar of FORMATS §2 |
 | K7 | limits | size and count checks cannot overflow; an accepted length is at most the limit |
 
 Every property is also a property test under cargo, so it is exercised on each `cargo test` with larger random inputs than the model checker's bound.

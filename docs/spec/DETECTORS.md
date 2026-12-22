@@ -11,9 +11,9 @@ A detector reports spans `(start, end, kind)` in bytes of the unit. All detector
 Two rules hold for every detector:
 
 - **Bounded.** A detector is a forward scan. From any start position a failed attempt reads at most 16,384 bytes. A successful match continues after its end.
-- **Stable.** A detector never reports a span that lies inside a marker `[REDACTED:<kind>]`, and a detector that redacts a *value* (rows 11 to 13 and §3) does not report a value that is exactly one marker. This is what makes redaction give the same result when applied twice (REQ-REDACT-004).
+- **Stable.** A match that shares any byte with a marker `[REDACTED:<kind>]` is not a finding: not inside one, and not across its edge. This holds for every detector and for user literals and environment values, and a detector that redacts a *value* (rows 11 to 13 and §3) does not report a value that is exactly one marker. This is what makes redaction give the same result when applied twice (REQ-REDACT-004).
 
-Notation: `ALNUM` = `[A-Za-z0-9]`; `URLSAFE` = `[A-Za-z0-9_-]`. "Left boundary" means the match starts at the start of the unit or after a byte that is not `ALNUM`. Counts are bytes. A repetition `{a,b}` is greedy: the match takes as many as there are, up to `b`; if more than `b` follow, the first `b` are still a match.
+Notation: `ALNUM` = `[A-Za-z0-9]`; `URLSAFE` = `[A-Za-z0-9_-]`. "Left boundary" means the match starts at the start of the unit or after a byte that is not `ALNUM`; the position right after a marker is never a left boundary (otherwise replacing a secret could uncover a match that was not one before, and a second pass would differ from the first). Counts are bytes. A repetition `{a,b}` is greedy: the match takes as many as there are, up to `b`; if more than `b` follow, the first `b` are still a match.
 
 ## 2. Built-in detectors
 

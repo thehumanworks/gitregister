@@ -59,14 +59,14 @@ perimeter or a contract. Only the architect adds entries. Newest last.
 **Decision.** The architect commits each accepted packet on the branch `dev`. No pushes. Agents do not commit.
 **Why.** Approved by the project owner. A commit per packet gives review baselines, rollback and bisection.
 
-## D11. The local copy is a private store inside `.git` (2026-12-22)
+## D11. The local copy is a private store inside `.git` (2026-12-22) — transport replaced by D18
 
 **Decision.** Locally, register data lives in a bare repository at `<git common dir>/register/store.git`. The code repository gets no register refs or objects. Remotes hold `refs/register/*` as in D1.
 **Why.** Design review 1 showed what sharing the code repository's ref space costs: an ordinary `git fetch` can replace an unpublished ledger, `git push --mirror` sends transcripts that were meant to stay local, fetched remote objects land in the user's object database before we can look at them, thousands of session refs slow ordinary Git commands, and `git log --all` fills with our commits. A separate store removes all five at once, makes worktrees share data without extra work, and makes uninstalling a directory removal.
-**Cost.** Transport must run in the store while using the code repository's remotes and credentials. We include the code repository's configuration in those commands (ARCHITECTURE §5.5). This is the first thing M4 tests end to end; the fallback is to push from the code repository with the store as an alternate object directory.
+**Cost.** Transport must move the store's objects while using the code repository's remotes and credentials. Revision 2 planned to include the code repository's configuration in store commands; design review 2 showed that this cannot work in general, and D18 replaces it.
 **Rejected.** Remote-tracking refs inside the code repository (fixes the fetch problem only). A store outside `.git`, for example under `~/.local/share` (loses the tie to the repository when it moves, and worktree sharing).
 
-## D12. Sharing is per remote, by consent, and limited to what the remote already has (2026-12-22)
+## D12. Sharing is per remote, by consent, and limited to what the remote already has (2026-12-22) — refined by D20
 
 **Decision.** Nothing is sent until `git register share <remote>`. What is sent to a remote is the set of records about commits reachable from that remote's branches and tags, and the sessions those records name. Each remote has its own published ledger; the local ledger is a superset of all of them. Automatic publication is opt-in, runs after a push has succeeded, and never inside the push.
 **Why.** The first design pushed transcripts to the code remote by default and from inside `pre-push`. A transcript can hold proprietary code and private conversation even with perfect secret detection; a public repository would have received it. Publishing the whole ledger also disclosed links for branches the user had not pushed. And a push started inside `pre-push` runs before the server accepts the user's push, runs on `--dry-run`, and can delay or fail the user's command. Selection by reachability also means that tentative records (an aborted rebase, an abandoned branch) are never published, without tracking them.
@@ -75,16 +75,16 @@ perimeter or a contract. Only the architect adds entries. Newest last.
 ## D13. Records are stored at the hash of their whole content; merge is plain union (2026-12-22)
 
 **Decision.** Every ledger record's path ends in the SHA-256 of its canonical bytes. Two observations of one logical link are two records. Merge is map union; the same path with different content is an integrity error. Records carry no free text and no author field.
-**Why.** The first design hashed only a link's identity, so two writers could produce different blobs at one path, and the tie-break (smaller bytes win) silently discarded one writer's evidence, which `verify` then accepted. Tombstones had the same flaw without a tie-break. With full content addressing the merge cannot lose anything, the append-only rule has no exception, and the kernel property K3 becomes simpler. Who wrote a record is the author and signature of the ledger commit that added it.
+**Why.** The first design hashed only a link's identity, so two writers could produce different blobs at one path, and the tie-break (smaller bytes win) silently discarded one writer's evidence, which `verify` then accepted. Tombstones had the same flaw without a tie-break. With full content addressing the merge cannot lose anything, the append-only rule has no exception, and the kernel property K3 becomes simpler. The author and signature of the ledger commit that added a record say who published it, which is not always who observed it: a merge commit carries records that other people made (ARCHITECTURE §5.6, "Authority").
 **Rejected.** Keeping identity hashing and merging the evidence arrays (a merge that rewrites records is no longer append-only).
 
-## D14. Sessions are sets of snapshots; session refs are replaced, not appended (2026-12-22)
+## D14. Sessions are sets of snapshots; session refs are replaced, not appended (2026-12-22) — refined by D19
 
 **Decision.** A capture is a snapshot named by the hash of its manifest. A session ref points to a parentless commit holding the current snapshots. The ledger's SessionEntry binds a snapshot ID to the transcript's size and hash. Updating a session ref is a compare-and-swap; merging two versions is the union of their snapshots minus the replaced and the tombstoned. The normalized AgentSession record is derived when read, not stored.
 **Why.** The first design ordered ledger entries and session refs by different wall-clock rules, so the ledger could describe one capture while the ref held another, and a later clock could discard a longer transcript. Snapshot IDs bind the two. Parentless commits keep storage equal to the current content, so `purge` and `scrub` remove old content at once, and fetching a session never transfers its past. The audit trail of captures is the ledger. Storing one transcript instead of two halves the size and gives redaction a single input.
-**Risk.** A host that refuses non-fast-forward updates of `refs/register/sessions/*`. The compatibility table (REQ-SYNC-009) checks this per host; the fallback is delete-then-create.
+**Risk.** A host that refuses non-fast-forward updates of `refs/register/sessions/*`. The compatibility table (REQ-SYNC-009) checks this per host; a host that refuses cannot hold transcripts, and `sync` says so (D18 dropped the delete-then-create fallback).
 
-## D15. Hooks queue events; a drain does the work (2026-12-22)
+## D15. Hooks queue events; a drain does the work (2026-12-22) — refined by D22
 
 **Decision.** A Git or agent hook writes one small event file and starts a detached `drain`. The drain takes a lock, turns queued events into one idempotent plan, and writes it with one `git fast-import` run. Every reading command drains first.
 **Why.** It makes the hook budget trivially met and failures recoverable: a crash leaves events to repeat. It gives one place for the link decision, which removes the contradictions the review found between the commit hook, session end and backfill. It serializes local writers without ref races. `fast-import` writes blobs, trees and commits in one process, which is what keeps a ledger of 100,000 records fast to append to.
@@ -125,3 +125,66 @@ The review is `docs/plan/reviews/design-review-1.md` (gpt-6.3-astra, on the firs
 | 21 to 23 Rattle | Moot: D8 |
 | 24 Gate gaps | Accepted: the perimeter check compares against the last commit, tests are the only place a requirement ID counts as covered, milestones list their requirements in `docs/plan/required.txt` |
 | 25 Dependency prohibition | Kept (D5), with the server reduced (D16). Reviewed again at the end of M2 against the time spent |
+
+## D18. Transport runs in the code repository; objects go to the store through Git's object-directory variables (2026-12-22) — replaces the transport paragraph of D11
+
+**Decision.** `ls-remote`, `fetch` and `push` for `refs/register/*` run in the code repository under the remote's name. A fetch sets `GIT_OBJECT_DIRECTORY` to the store and names an explicit source ref with no destination, so objects land in the store and no ref or `FETCH_HEAD` is written; gitregister writes the store's ref afterwards, for validated content only. A push sets `GIT_ALTERNATE_OBJECT_DIRECTORIES` to the store and pushes commit IDs to explicit refs, session refs with `--force-with-lease=<ref>:<expected>`.
+**Why.** Design review 2 showed that including the code repository's config file in store commands (`-c include.path`) cannot reproduce the user's effective configuration: `includeIf` conditions are evaluated against the store, per-worktree config is missed, and unrelated settings (`core.bare`, fetch mappings) leak into the store command. Running in the code repository uses Git's own resolution, so credentials, URL rewrites, push URLs and SSH settings are exactly those of the user's pushes. It also gives validation before reachability for free: fetched objects have no ref until they pass.
+**Evidence.** A spike on Git 2.56.1 (two clones and a bare remote, 2026-12-22): after the fetch the code repository had the same object count and refs as before and could not read the ledger commit, while the store could; create, replace, stale-lease refusal and delete of a session ref all behaved as a compare-and-swap; `receive.denyNonFastForwards` did not stop the replacement (it applies to branches only); `git push --mirror --dry-run` listed the register refs for deletion. The spike becomes the first M4 packet, extended to Git 2.34, partial clones, linked worktrees and several push URLs.
+**Consequences.** Consent is recorded for the URLs a remote name resolves to, and asked again when they change. A remote configured as a mirror is refused. The delete-then-create fallback of D14 is dropped: it had no concurrency protection, and no plain Git server needs it.
+
+## D19. The ledger alone decides which snapshots are current (2026-12-22) — refines D14
+
+**Decision.** Currency is computed from SessionEntry records and tombstones only. A session tree is content: the union of two trees is filtered by the ledger, a snapshot without an entry is ignored, and a current snapshot without content is unavailable, never replaced by an older one. Two different entries for one snapshot are an integrity error. A capture decides "unchanged" and "what it replaces" from the ledger and the new transcript (the old transcript is a prefix of the new one, tested by hash), with local state as a second source only for the case where redaction rules changed.
+**Why.** Revision 2 said "minus those replaced by a snapshot present". With A replaced by B replaced by C, a clone that still held A and merged a tree holding only C brought A back, and the result depended on merge order (design review 2, C1). Entries are in the ledger, which only grows, so the answer is the same everywhere.
+**Alternatives.** Keeping every replaced manifest in the tree as a marker: grows forever and duplicates the ledger. A hash of the unredacted source in the manifest, to recognise continuations after a rule change: it would publish a fingerprint of unredacted content.
+
+## D20. What a remote may receive (2026-12-22) — refines D12
+
+**Decision.** Sharing levels are `none`, `ledger` and `all`; there is no transcripts-only remote. A record-only repository names the code remote whose commits decide eligibility (`register.<remote>.commits`). Published commits are read from what the remote advertises at sync time, not from remote-tracking refs. `private` withholds a session's links as well as its transcript. A session with other, unpushed commits keeps its newer snapshots local until they are pushed or the user allows it. Provider fields in shared records are identifiers without spaces or slashes.
+**Why.** A transcripts-only remote had no ledger to authorise, replace or tombstone its content, and no way to say which code commits it was for (review 2, C3). Selecting links by commit alone published the existence, provider and timing of a private session; a session that continued after its first push made its later, unrelated work eligible; and the provider grammar allowed sentences (C2).
+**Cost.** Two `ls-remote` calls for a record-only remote. A session that was linked to a commit the user abandoned on a local branch is held until the branch is deleted, the link voided, or `allow` is run; `sync --dry-run` and `status` say why.
+
+## D21. A void covers the pair for everything observed; a person can link again (2026-12-22)
+
+**Decision.** A Void withdraws every Link of its commit and session, whenever recorded, except a `manual` link that lists the Void's record ID in `after`. Evidence per kind is a closed table. `tool-commit` needs a shell call of the session that overlaps the commit in time and either names `git` or printed the commit's ID; when several sessions qualify and the output does not single one out, none gets it.
+**Why.** A void that could never be undone left no way to correct a mistaken `unlink` (review 2, H7); a void listing record IDs would let the same link come back from another clone's observation. Naming the voids a manual link comes after is reversible, needs no clock and converges under union. An open evidence grammar would let two validators disagree (H1). Time overlap alone called a person's commit an agent's whenever the agent had a test run going (H2).
+**Limit, stated in the product.** `assisted` says which files a session edited, not who wrote the commit. REQ-LINK-007 is worded accordingly.
+
+## D22. Local writes: objects first, then one ref transaction; only `sync` publishes (2026-12-22) — refines D15
+
+**Decision.** The drain builds objects with `fast-import` under temporary refs, then moves the ledger and session refs in one `update-ref --stdin` transaction with expected old values. An event is deleted only when its effect is present in the store, and recovery completes whichever half is missing. The drain never uses the network. `pre-push` records only that a push was attempted; the background sync it may start decides what is eligible from what the remote advertises.
+**Why.** `fast-import` updates refs one by one and refuses the non-fast-forward update that replacing a session commit is; a crash could leave an entry without its snapshot, and the old recovery rule then stopped early (review 2, C6). Comparing pushed commits with remote-tracking refs did not prove a push succeeded, and letting every draining command publish meant a query could upload (review 2, section 3).
+
+## D23. Disposition of design review 2 (2026-12-22)
+
+The review is `docs/plan/reviews/spec-r2-formats.md` (gpt-6.3-astra, on revision 2, the formats, the vectors and packets M1-1 to M1-4).
+
+| Finding | Disposition |
+|---|---|
+| C1 Merging session trees can bring back replaced snapshots | Accepted: D19, FORMATS §3.3 and §4, ARCHITECTURE §4.4 |
+| C2 Publication can disclose private sessions and unrelated work | Accepted: D20, ARCHITECTURE §5.5, REQ-PRIV-004/005, REQ-SYNC-004 |
+| C3 Separate ledger and transcript remotes have no protocol | Accepted by removing the mode: D20, REQ-SYNC-002 |
+| C4 Purge and scrub can be undone by a later sync | Accepted: FORMATS §3.4 (a purged session is never captured again), ARCHITECTURE §5.5 step 7 and §5.6, with the remaining window stated |
+| C5 Redaction guarantees | Accepted: REQ-REDACT-004 reworded (values, not bytes, for JSON), stored form in FORMATS §5 with short escapes so an unredacted line never grows, stored lines must be readable, overlap and boundary rules in DETECTORS §1, what the type barrier does not show in ARCHITECTURE §6 |
+| C6 One `fast-import` run is not a transaction | Accepted: D22 |
+| H1 Evidence validity | Accepted: closed table in FORMATS §3.1, vectors for each refusal, an exhaustive test in packet M1-4 |
+| H2 Attribution by coincidence | Accepted: D21 |
+| H3 SessionEntry not bound to the manifest | Accepted: one entry per snapshot, projection equality (FORMATS §3.3, `verify`) |
+| H4 Snapshot identity and incremental capture | Accepted: D19, ARCHITECTURE §5.3; title derivation and times without timestamps in FORMATS §3.3 and §4 |
+| H5 Session commits not deterministic | Accepted: FORMATS §4 fixes the commit's bytes, the time, the tree shape and the empty case |
+| H6 Unknown versions and paths | Accepted: FORMATS §3.0 (envelope, unknown types, what a reader may do); a local reverse index in state |
+| H7 Void semantics, repeated observations | Accepted: D21, ARCHITECTURE §4.3 |
+| H8 Event size, push events | Accepted: FORMATS §6 (split rewrite events, no push details, order by kind) |
+| Mirror push deletes remote register refs | Accepted as a limit: warning in `pre-push`, `sync --restore`, REQ-SYNC-006 reworded |
+| Remote-tracking refs do not prove a push | Accepted: D22, D20 |
+| `--dry-run` must show transcripts; queries must not publish | Accepted: ARCHITECTURE §5.5 step 5, REQ-SYNC-003/008 |
+| Authority for fetched voids and tombstones; missing remote ledger; publisher is not author | Accepted as a stated trust model: ARCHITECTURE §5.6 "Authority", REQ-LEDGER-005, `sync --accept` |
+| Objects arrive before validation; fetch limits | Accepted in part: no ref before validation (D18). A size limit on what a fetch may download is a hardening item for M7 |
+| Lazy fetch in queries | Accepted: ARCHITECTURE §7.1 and §7.3 |
+| Forge behaviour tested too late | Accepted in part: the plain-Git spike opens M4. Live GitHub and GitLab rows still need the owner's test repositories |
+| Gate: full gate fails without Kani; requirement tracing; perimeter | Accepted: V-1 lands before M1 closes. Tracing by test name instead of text position, and comparing harness bounds, are part of V-1 |
+| Vectors: mixed ID lengths, trailer origin, version order | Accepted: origin has the commit's length; vectors regenerated with 30 more refusals, `invalid_snapshots` and unknown-type cases |
+| Packets M1-1 to M1-4 | Accepted: depth ceiling (M1-2), SHA-256 length domain (K5), `Eq` values, indexed span errors, stable tie-break, no linear-time claim, records keep their encoded bytes and never hash a fallback, `register_core::json` in tests, exact title rule, dependencies in the roadmap. `Json::Number` holding unchecked text stays: only the reader builds numbers on the path to storage |
+| Transport by `include.path` | Rejected by the review and replaced: D18 |
+| Dependency prohibition | Unchanged: reviewed at the end of M2 |

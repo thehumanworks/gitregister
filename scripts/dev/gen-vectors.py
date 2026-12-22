@@ -152,6 +152,7 @@ write_lines("canonical.txt",
 C1 = "3f786850e387550fdab836ed7e6dc881de23001b"                       # a SHA-1 commit ID
 C2 = "89e6c98d92887913cadf06b2adb97f26cde4849b"
 C256 = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"   # a SHA-256 commit ID
+C256B = "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752"
 K1 = "claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f"
 K2 = "codex:0198d000-0000-7000-8000-000000000001"
 
@@ -199,7 +200,7 @@ def sess_path(prefix, key):
     return lambda rid: "%s/%s/%s/%s" % (prefix, s[:2], s, rid)
 
 
-provider = {"agent": "Claude Code", "client": "cli", "kind": "claude-code", "model": "claude-opus-5-6", "version": "2.1.284"}
+provider = {"agent": "claude-code", "client": "cli", "kind": "claude-code", "model": "claude-opus-5-6", "version": "2.1.284"}
 transcript = {"bytes": 48211, "format": "claude-code-jsonl", "sha256": sha(b"example transcript")}
 stats = {"prompts": 4, "redactions": 1, "responses": 9, "tokens": 37043, "tools": 21}
 manifest1 = {"ended": 1766430050, "provider": provider, "replaces": [], "scope": "repo", "session": K1, "started": 1766429000,
@@ -218,14 +219,18 @@ def entry(manifest, snap):
     return e
 
 
+void1 = record("void", {"at": 1766436000, "commit": C2, "session": K2, "t": "void", "v": 1}, lambda rid: "voids/%s/%s/%s" % (C2[:2], C2, rid))
 records = [
     record("link", {"at": 1766430000, "commit": C1, "evidence": ["env:claude-code", "files:3", "tool-commit"], "kind": "agent", "session": K1, "t": "link", "v": 1}, link_path(C1)),
+    record("link", {"at": 1766430003, "commit": C1, "evidence": ["files:3", "scan", "tool-commit"], "kind": "agent", "session": K1, "t": "link", "v": 1}, link_path(C1)),
     record("link", {"at": 1766430007, "commit": C1, "evidence": ["files:3", "scan"], "kind": "assisted", "session": K1, "t": "link", "v": 1}, link_path(C1)),
+    record("link", {"at": 1766430009, "commit": C1, "evidence": ["files:99999"], "kind": "assisted", "session": K2, "t": "link", "v": 1}, link_path(C1)),
     record("link", {"at": 1766433000, "commit": C2, "evidence": ["rewrite:rebase"], "kind": "rewritten", "origin": C1, "session": K1, "t": "link", "v": 1}, link_path(C2)),
-    record("link", {"at": 1766434000, "commit": C256, "evidence": ["forge:github:128"], "kind": "derived", "origin": C2, "session": K1, "t": "link", "v": 1}, link_path(C256)),
+    record("link", {"at": 1766434000, "commit": C256, "evidence": ["forge:github:128"], "kind": "derived", "origin": C256B, "session": K1, "t": "link", "v": 1}, link_path(C256)),
     record("link", {"at": 1766434500, "commit": C2, "evidence": ["trailer"], "kind": "derived", "session": K2, "t": "link", "v": 1}, link_path(C2)),
     record("link", {"at": 1766435000, "commit": C2, "evidence": [], "kind": "manual", "session": K2, "t": "link", "v": 1}, link_path(C2)),
-    record("void", {"at": 1766436000, "commit": C2, "session": K2, "t": "void", "v": 1}, lambda rid: "voids/%s/%s/%s" % (C2[:2], C2, rid)),
+    void1,
+    record("link", {"after": [void1["record_id"]], "at": 1766437000, "commit": C2, "evidence": [], "kind": "manual", "session": K2, "t": "link", "v": 1}, link_path(C2)),
     record("session", entry(manifest1, snap1), sess_path("sessions", K1)),
     record("session", entry(manifest2, snap2), sess_path("sessions", K1)),
     record("tombstone", {"at": 1766440000, "session": K1, "snapshot": snap1, "t": "tombstone", "v": 1}, sess_path("tombstones", K1)),
@@ -246,7 +251,11 @@ def without(d, k):
 
 
 invalid = [
-    ("unknown type", {"t": "note", "v": 1}),
+    ("type with an uppercase letter", {"t": "Link", "v": 1}),
+    ("type longer than 16 characters", {"t": "a" * 17, "v": 1}),
+    ("version as a string", L(v="1")),
+    ("link of version 2 without its commit", without(L(v=2), "commit")),
+    ("tombstone of version 3 with a bad session key", {"at": 1, "session": "nokey", "t": "tombstone", "v": 3}),
     ("missing version", without(L(), "v")),
     ("version zero", L(v=0)),
     ("link: unknown key", L(author="Ada <ada@example.org>")),
@@ -260,6 +269,28 @@ invalid = [
     ("link: unknown evidence", L(evidence=["vibes"])),
     ("link: files:0", L(evidence=["files:0"])),
     ("link: files with leading zero", L(evidence=["files:03"])),
+    ("link: files:100000", L(evidence=["files:100000"])),
+    ("link: two file counts", L(evidence=["files:1", "files:2"])),
+    ("link: agent with two file counts", L(kind="agent", evidence=["files:1", "files:2", "tool-commit"])),
+    ("link: agent from a scan with env evidence", L(kind="agent", evidence=["env:claude-code", "scan", "tool-commit"])),
+    ("link: agent from a scan without tool-commit", L(kind="agent", evidence=["env:claude-code", "scan"])),
+    ("link: agent with a trailer tag", L(kind="agent", evidence=["tool-commit", "trailer"])),
+    ("link: env of another provider", L(kind="agent", evidence=["env:codex"])),
+    ("link: rewritten with a second tag", L(kind="rewritten", evidence=["files:1", "rewrite:amend"], origin=C2)),
+    ("link: rewritten with two rewrite tags", L(kind="rewritten", evidence=["rewrite:amend", "rewrite:rebase"], origin=C2)),
+    ("link: derived with two tags", L(kind="derived", evidence=["patch-id", "range"], origin=C2)),
+    ("link: derived from a trailer with an origin", L(kind="derived", evidence=["trailer"], origin=C2)),
+    ("link: derived through a forge without origin", L(kind="derived", evidence=["forge:gitlab:7"])),
+    ("link: forge number zero", L(kind="derived", evidence=["forge:github:0"], origin=C2)),
+    ("link: forge number with leading zeros", L(kind="derived", evidence=["forge:github:001"], origin=C2)),
+    ("link: unknown forge", L(kind="derived", evidence=["forge:bitbucket:1"], origin=C2)),
+    ("link: origin of another length than the commit", L(kind="rewritten", evidence=["rewrite:amend"], origin=C256)),
+    ("link: manual with an origin", L(kind="manual", evidence=[], origin=C2)),
+    ("link: after on a link that is not manual", L(after=[sha(b"v")])),
+    ("link: empty after", L(kind="manual", evidence=[], after=[])),
+    ("link: after not sorted", L(kind="manual", evidence=[], after=sorted([sha(b"x"), sha(b"y")], reverse=True))),
+    ("link: after with a short ID", L(kind="manual", evidence=[], after=["abcd"])),
+    ("link: after with 17 IDs", L(kind="manual", evidence=[], after=sorted(sha(bytes([i])) for i in range(17)))),
     ("link: agent without env or tool-commit", L(kind="agent", evidence=["files:2"])),
     ("link: assisted with env evidence", L(kind="assisted", evidence=["env:claude-code", "files:2"])),
     ("link: assisted without files", L(kind="assisted", evidence=["scan"])),
@@ -280,16 +311,36 @@ invalid = [
     ("session: replaces not sorted", dict(entry(manifest1, snap1), replaces=sorted([sha(b"x"), sha(b"y")], reverse=True))),
     ("session: replaces itself", dict(entry(manifest1, snap1), replaces=[snap1])),
     ("session: model with a control character", dict(entry(manifest1, snap1), provider=dict(provider, model="m\n"))),
+    ("session: agent with a space", dict(entry(manifest1, snap1), provider=dict(provider, agent="Claude Code"))),
+    ("session: model with a slash", dict(entry(manifest1, snap1), provider=dict(provider, model="src/private"))),
+    ("session: client starting with a dot", dict(entry(manifest1, snap1), provider=dict(provider, client=".x"))),
+    ("session: version of 65 characters", dict(entry(manifest1, snap1), provider=dict(provider, version="1" * 65))),
+    ("session: replaces with 17 IDs", dict(entry(manifest1, snap1), replaces=sorted(sha(bytes([i])) for i in range(17)))),
     ("session: transcript sha256 too short", dict(entry(manifest1, snap1), transcript=dict(transcript, sha256="abcd"))),
     ("session: unknown stats key", dict(entry(manifest1, snap1), stats=dict(stats, cost=3))),
     ("tombstone: reason text", {"at": 1, "reason": "leaked key", "session": K1, "t": "tombstone", "v": 1}),
 ]
 write("records.json", {
-    "note": "valid: value must validate, encode to canonical_text, hash to record_id and live at path. invalid: canonical but must fail validation. newer: must be kept and reported as a newer format.",
+    "note": "valid: value must validate, encode to canonical_text, hash to record_id and live at path. snapshots: manifests. invalid: canonical, and a ledger record reader must refuse it. invalid_snapshots: canonical, and a manifest reader must refuse it. newer: unknown format (FORMATS 3.0), must be kept and reported, not refused.",
     "valid": records,
     "snapshots": snapshots,
     "invalid": [{"name": n, "canonical_text": canon(v).decode()} for n, v in invalid],
-    "newer": [{"name": "link with version 2 and an unknown field", "canonical_text": canon(L(v=2, weight=7)).decode()}],
+    "invalid_snapshots": [{"name": n, "canonical_text": canon(v).decode()} for n, v in [
+        ("title with a leading space", dict(manifest1, title=" x")),
+        ("title with a trailing space", dict(manifest1, title="x ")),
+        ("empty title", dict(manifest1, title="")),
+        ("title of 201 bytes", dict(manifest1, title="x" * 201)),
+        ("title with a tab", dict(manifest1, title="a\tb")),
+        ("title with U+007F", dict(manifest1, title="a\x7fb")),
+        ("a snapshot key in a manifest", dict(manifest1, snapshot=snap1)),
+        ("type session in a manifest", dict(manifest1, t="session")),
+    ]],
+    "newer": [{"name": n, "canonical_text": canon(v).decode()} for n, v in [
+        ("link with version 2 and an unknown field", L(v=2, weight=7)),
+        ("a type this version does not know", {"t": "note", "v": 1}),
+        ("a type this version does not know, with fields", {"about": C1, "t": "note", "v": 4}),
+        ("tombstone with version 3", {"at": 1, "session": K1, "t": "tombstone", "v": 3, "why": 2}),
+    ]],
 })
 
 # ---- map union ----------------------------------------------------------------------------

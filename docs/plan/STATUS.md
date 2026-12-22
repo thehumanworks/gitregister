@@ -7,8 +7,8 @@ Updated: 2026-12-22
 | Item | State |
 |---|---|
 | Research record (`docs/research/`) | done |
-| Specification | revision 2, after design review 1: private store, sharing by consent, content-addressed records, snapshots, events and drain (DECISIONS D11 to D17) |
-| Formats and reference vectors (`docs/spec/FORMATS.md`, `docs/spec/vectors/`) | written; vectors come from `scripts/dev/gen-vectors.py`, which shares no code with the product |
+| Specification | revision 3, after design review 2 (`docs/plan/reviews/spec-r2-formats.md`): transport in the code repository with the store as object directory, ledger-only snapshot currency, sharing levels `none`/`ledger`/`all`, voids that a person can link after, closed evidence grammar, transactional local writes (DECISIONS D18 to D23) |
+| Formats and reference vectors (`docs/spec/FORMATS.md`, `docs/spec/vectors/`) | revised with the specification; vectors come from `scripts/dev/gen-vectors.py`, which shares no code with the product. Tree vectors come with packet M1-6 |
 | QA harness (`scripts/gate`, `scripts/qa/`), hooks, agents, skills | in place; a requirement now counts as covered only when a test names it |
 | Nix dev shell, `nix build`, `nix flake check` | in place |
 | Workspace (packet M0-1) | accepted: seven crates, lint policy, kernel `hex`, `gitregister --version` |
@@ -16,9 +16,17 @@ Updated: 2026-12-22
 
 ## Next
 
-1. M1 packets, in the order of `docs/plan/ROADMAP.md`: `M1-1-hash-codec`, `M1-2-names-union-replace` and `M1-3-json-reader` can run side by side; then `M1-4-records`, `M1-5-detectors`, `M1-6-trees`.
-2. Codex review of the M1 diff, then `scripts/gate full`.
-3. V-1: Kani in the dev shell and the first harnesses (K1, K5), once M1 has landed.
+| Packet | State |
+|---|---|
+| `M1-1-hash-codec` | accepted (`27d56d8`) |
+| `M1-3-json-reader` | accepted (`e8045e6`) |
+| `M1-2-names-union-replace` | packet revised after review 2; next |
+| `M1-4-records` | packet revised after review 2; after M1-2 |
+| `M1-5-detectors` | packet revised after review 2; after M1-4 (both change `core`) |
+| `M1-6-trees` | packet not written yet |
+| `V-1` | Kani in the dev shell, harnesses K1 and K5, tracing and perimeter hardening; before M1 closes |
+
+Then: codex review of the M1 diff, `scripts/gate full`, close M1.
 
 ## Open questions for the owner
 
@@ -27,4 +35,4 @@ Updated: 2026-12-22
 ## Notes
 
 - The colima profile `rattle` (stopped) is left over from the dropped Rattle plan. `colima delete rattle` removes it.
-- Revision 2 has not yet had a second-model review of its own. It is reviewed with the M1 diff, where the formats meet code.
+- Design review 2 was run on revision 2 before the formats met more code; its dispositions are DECISIONS D23. Revision 3 itself is reviewed with the M1 diff.

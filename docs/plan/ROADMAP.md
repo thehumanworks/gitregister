@@ -28,15 +28,17 @@ Task packets live in `docs/plan/tasks/`. One packet is one unit of work for one 
 5. Codex (gpt-6.3-astra) reviews the milestone diff; blocking findings become packets.
 6. Architect closes the milestone after `scripts/gate full`.
 
-The verifier (Opus 5.6, highest effort) works the V packets independently of the product milestones, starting once M1 has landed.
+The verifier (Opus 5.6, highest effort) works the V packets independently of the product milestones. The first one, V-1 (Kani in the dev shell, harnesses for K1 and K5), lands before M1 closes: `scripts/gate full` fails on a skipped model-checking step, and M1 is not closed with `GATE_ALLOW_SKIP`.
+
+M4 starts with a spike packet in `tests/e2e` against plain Git remotes, before any sharing code depends on it: fetch into the store's object directory and push through alternates (DECISIONS D18), creating, replacing and deleting session refs with an expected old value, two clones racing, a partial clone, a linked worktree, a remote with several push URLs, Git 2.34 and the current release.
 
 ## M1 packets
 
 | Packet | Content | Depends on |
 |---|---|---|
 | `M1-1-hash-codec` | kernel: `sha256`, `limits`, `canonical` (value type, encoder, strict decoder) | none |
-| `M1-2-names-union-replace` | kernel: `names` (validators, ref and path builders), `union`, `redact` (the `Redacted` type and span replacement) | none |
+| `M1-2-names-union-replace` | kernel: `names` (validators, ref and path builders), `union`, `redact` (the `Redacted` type, span replacement, the assembler); a depth ceiling for the canonical codec | M1-1 |
 | `M1-3-json-reader` | core: tolerant JSON reader and compact writer for transcripts | none |
-| `M1-4-records` | core: record model, validation and paths for Link, Void, SessionEntry, Tombstone, Manifest; logical links; current snapshots | M1-1, M1-2 |
+| `M1-4-records` | core: record model, validation and paths for Link, Void, SessionEntry, Tombstone, Manifest; the envelope for unknown formats; titles | M1-1, M1-2, M1-3 (tests read vectors with it) |
 | `M1-5-detectors` | core: secret detectors, text units for JSON Lines, the redaction pipeline | M1-2, M1-3 |
-| `M1-6-trees` | core: ledger tree and session tree as maps, merge, the append-only check, plans | M1-4 |
+| `M1-6-trees` | core: ledger tree and session tree as maps; logical links and voids; current snapshots and the one-entry-per-snapshot rule; merge; the append-only check; plans. Comes with its own reference vectors (`trees.json`: replacement chains, divergent captures, missing predecessors, tombstones, conflicting entries, merged in every order) | M1-4 |

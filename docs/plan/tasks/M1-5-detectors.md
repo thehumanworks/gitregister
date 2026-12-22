@@ -11,7 +11,7 @@ After this packet `core` can take the bytes of a transcript and return the redac
 - REQ-REDACT-001: the result is a `Redacted`, built only through the kernel's `replace` and `Assembler`.
 - REQ-REDACT-002: every kind of `docs/spec/DETECTORS.md` §2 and §3, with fixtures.
 - REQ-REDACT-003: user literals and environment values; refused literals.
-- REQ-REDACT-004: never panics, bounded work, bytes outside spans unchanged, one marker per merged span, the same result when applied twice, JSON lines stay valid JSON with the same structure.
+- REQ-REDACT-004: never panics, bounded work, one marker per merged span, the same result when applied twice; text lines keep every byte outside the spans; JSON lines stay valid JSON with the same structure, key order, numbers and string contents outside the spans; what is stored can be read back.
 - REQ-STORE-005 (pure part): input or output above the size limit is refused whole.
 - REQ-NFR-008: total on any bytes.
 
@@ -41,10 +41,10 @@ pub fn scan(text: &str, custom: &Custom) -> Vec<Finding>
 pub fn is_secret_name(key: &str) -> bool
 
 // redaction
-pub struct Options<'a> { pub custom: &'a Custom, pub max_bytes: usize }   // max_bytes applies to input and to output
+pub struct Options<'a> { pub custom: &'a Custom, pub max_bytes: usize, pub line: crate::json::Limits }   // max_bytes applies to input and to output; `line` is the reader's limit for one line (normally `Limits::TRANSCRIPT_LINE`)
 pub struct Found { pub kind: &'static str, pub line: u64, pub bytes: u64 }   // one per marker written; line counts from 1
 pub struct Outcome { pub transcript: Redacted, pub found: Vec<Found>, pub lines: u64 }
-pub enum RedactionError { InputTooLarge, OutputTooLarge, Internal(&'static str) }
+pub enum RedactionError { InputTooLarge, OutputTooLarge, LineTooLong { line: u64 }, Internal(&'static str) }
 /// The redacted form of a transcript.
 pub fn redact_transcript(input: &[u8], options: &Options<'_>) -> Result<Outcome, RedactionError>
 /// The redacted form of one piece of text that is not a transcript (a title, a commit message shown in output).
@@ -57,15 +57,19 @@ Pipeline rules (fixed):
 - A line that `crate::json::parse` accepts (with `Limits::TRANSCRIPT_LINE`) is walked without recursion beyond the reader's depth limit: structure goes to `Assembler::structural`, each key and each string value is scanned, replaced with `redact::replace`, and written with `Assembler::json_string`. Numbers, `true`, `false`, `null` are structural. Whitespace between tokens is dropped (compact form).
 - A member whose key satisfies `is_secret_name` and whose value is a string: the whole value is one `assignment` span, unless the value is one of the exceptions of DETECTORS §3 (then it is scanned like any other string).
 - Any other line (not valid JSON, or beyond the reader's limits) is one text unit: decode as UTF-8 with U+FFFD for invalid sequences, scan, replace, write with `Assembler::text`.
+- Everything stored must be readable again (FORMATS §5): if the stored form of a JSON line is longer than `options.line.max_bytes` (possible only when markers are longer than what they replace), return `LineTooLong` with the line number. A source line that is too long or too deep for the reader was already handled as text by the rule above and is not an error.
 - `SpanError` from the kernel means a detector produced a bad span: return `Internal` with the detector's kind. Never fall back to writing unredacted text.
 - `Found.bytes` is the length of the merged span that the marker replaced.
 
-Stability (DETECTORS §1): implement the "never inside a marker" rule once, in `scan`, by finding marker ranges in the unit first (a marker is `[REDACTED:` + a kind from `KINDS` + `]`) and dropping or trimming findings that fall inside one; say in the report how you handled a finding that partly overlaps a marker (it must still lead to a stable result).
+Stability (DETECTORS §1): implement the marker rules once, in `scan`, by finding marker ranges in the unit first (a marker is `[REDACTED:` + a kind from `KINDS` + `]`). A finding that shares any byte with a marker is dropped, whole; it is never trimmed. The position right after a marker is not a left boundary. Custom literals and environment values follow the same two rules.
+
+**The stored form (FORMATS §5).** `Assembler::json_string` writes the short escapes `\b`, `\f`, `\n`, `\r`, `\t`. `crate::json::write_string` (packet M1-3) still writes those five as `\u00XX`: change it to the short forms in this packet, with its tests, so that the two writers agree. After that, a JSON line with no finding is stored as exactly `json::write(&json::parse(line))`, and no stored line without a finding is longer than its source.
 
 ## Files
 
 May create or change: `crates/core/src/lib.rs` (module lines and doc comment only), `crates/core/src/detect.rs` or `detect/**` (one file per detector family is welcome), `crates/core/src/redaction.rs`, `crates/core/tests/**` including `crates/core/tests/fixtures/detect/**`.
-Must not change: `crates/kernel/**`, `crates/core/src/json*`, `crates/core/src/{ids,record}*`, other crates, `Cargo.toml` files.
+May also change: `crates/core/src/json/write.rs` and the escape expectations in `crates/core/tests/json*.rs`, for the short escapes only.
+Must not change: `crates/kernel/**`, the rest of `crates/core/src/json*`, `crates/core/src/{ids,record}*`, other crates, `Cargo.toml` files.
 
 ## Acceptance
 
@@ -80,6 +84,9 @@ Must not change: `crates/kernel/**`, `crates/core/src/json*`, `crates/core/src/{
 9. Bounded work: for each detector, 1 MiB of the worst input you can construct (say which in the report: repeated prefixes, long character runs, unterminated blocks) is scanned in under 5 seconds in a debug build, asserted by a test that measures nothing itself but would time out the gate otherwise: keep such tests few and sized so that the whole core test suite stays under about 30 seconds.
 10. `Custom::new`: each error; literals found everywhere including inside JSON keys; a literal equal to a kind name or to `REDACTED` is refused; overlapping literals give one marker.
 11. No test prints a finding's text. `Found` and `Finding` have no field that could hold it.
+12. Every text unit is scanned (this is what the type barrier cannot show, ARCHITECTURE §6): one synthetic token planted, in turn, in a key, in a string value at depth 1, 5 and 60, in an array element, in a line that is not JSON, in a line beyond the depth limit, in the last line without LF, and in a string with an escaped line break before it. Each time `Outcome.found` has exactly one entry of the right kind and line, and the token's text is absent from the output. Measure with `found`, never by counting marker-shaped substrings in the output: add a case whose input already contains the text `[REDACTED:jwt]` and assert that `found` is empty and the output equals the stored form of the input.
+13. Stability at marker edges (DETECTORS §1): a custom literal `x[RED` with the input `xabc` and the literal `abc`; a token that needs a left boundary placed directly after a secret that is replaced (`<literal><AKIA…>`); a value that is partly a marker. Redacting twice gives the same bytes in each case.
+14. Stored lines: with `line.max_bytes` set small, a JSON line that fits before redaction and not after gives `LineTooLong` with its line number; a JSON line with no finding is stored as exactly `json::write(&json::parse(line))` and is never longer than the source line (property test over random JSON text with whitespace and every escape spelling); `Assembler::json_string` and `json::write_string` give the same bytes for random text.
 
 ## Out of scope
 
