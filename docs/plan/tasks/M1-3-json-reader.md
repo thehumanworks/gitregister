@@ -9,7 +9,7 @@ After this packet `core` can read one line of an agent's transcript as JSON with
 ## Requirements
 
 - REQ-NFR-008: transcripts and everything fetched from a remote are untrusted input. Parsing is total and bounded.
-- REQ-REDACT-003 (reader part): a redacted transcript line keeps its values, key order and structure. So the reader must not lose information: key order, duplicate keys and the exact text of numbers survive a parse and a write.
+- REQ-REDACT-004 (reader part): a redacted JSON transcript stays valid JSON with the same structure. So the reader must not lose information: key order, duplicate keys and the exact text of numbers survive a parse and a write.
 
 ## Design
 
@@ -64,7 +64,7 @@ Must not change: `crates/kernel/**`, other crates, `Cargo.toml` files (no new de
 
 1. `scripts/gate fast` prints `RESULT: PASS`.
 2. A table of at least 40 accepted inputs with expected values and at least 60 rejected inputs, covering every rule above: each escape, surrogate pairs (`"\ud83d\ude00"` is U+1F600), lone high and lone low surrogates, number forms (`0`, `-0`, `1.5`, `1e10`, `1E+2`, `-1.50e-3` accepted; `01`, `+1`, `1.`, `.5`, `1e`, `0x10`, `NaN`, `Infinity`, `--1` rejected), trailing commas, missing colons, unterminated strings and containers, invalid and overlong UTF-8, comments, single quotes, a byte order mark, two values, empty input, whitespace only. Tests named for REQ-NFR-008.
-3. Order and duplicates: `{"b":1,"a":2,"b":3}` parses to three members in that order and writes back identically (REQ-REDACT-003).
+3. Order and duplicates: `{"b":1,"a":2,"b":3}` parses to three members in that order and writes back identically (REQ-REDACT-004).
 4. Numbers: `[1.0,1e3,-0,10000000000000000000000,42,-7]` writes back byte for byte. `as_u64` is `Some(42)` for `42` and `None` for the other five; `as_i64` is `Some(42)`, `Some(-7)`, `Some(0)` for `-0`, and `None` for `1.0`, `1e3` and the 23-digit number.
 5. Depth and size: depth 64 accepted, 65 refused; a line of `max_bytes + 1` refused; 100,000 nested `[` are refused quickly and without a stack overflow (run it in a test).
 6. Property tests with a seeded generator (see the skill), at least 5,000 cases each, the seed printed on failure: (a) for random `Json` values built by the generator, `parse(write(v)) == v`; (b) for random byte strings and for mutated valid documents, `parse` returns without panicking; (c) for every input that parses, `write(parse(x))` parses to the same value.
@@ -77,3 +77,5 @@ Packet M1-1 is being implemented in `crates/kernel` at the same time. While you 
 ## Out of scope
 
 Reading whole files or splitting them into lines. Agent-specific field names (adapters, M3). Redaction and the detectors (M1-5). Record schemas (M1-4). Pretty printing (render).
+
+Corrected after the report: the packet first named REQ-REDACT-003 for the structure rule; the right ID is REQ-REDACT-004, which the implementer used.
