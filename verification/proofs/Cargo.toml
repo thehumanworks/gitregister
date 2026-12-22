@@ -1,0 +1,16 @@
+# Proof harnesses for the kernel properties K1 to K7 (docs/spec/ARCHITECTURE.md §8.3),
+# run by Kani through scripts/qa/kani.sh. This crate stands alone on purpose: the
+# product workspace does not list it, depend on it or build it (DECISIONS D8).
+[package]
+name = "register-proofs"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+register-kernel = { path = "../../crates/kernel" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }

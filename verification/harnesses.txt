@@ -1,0 +1,4 @@
+# The harnesses that `scripts/gate full` requires (REQ-VER-003): property, then the
+# harness name as Kani prints it. Every line must be verified, and every harness in
+# verification/proofs must be on a line. Only the architect edits this file.
+K1 k1_hex::hex_round_trip_one_byte

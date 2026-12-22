@@ -42,6 +42,9 @@ step "requirement references"                     scripts/qa/req-trace.sh
 step "shell scripts lint"                         scripts/qa/shell-lint.sh
 if [ -f Cargo.toml ]; then
   step "cargo fmt"                                cargo fmt --all --check
+  if [ -f verification/proofs/Cargo.toml ]; then
+    step "cargo fmt (proof harnesses)"            cargo fmt --manifest-path verification/proofs/Cargo.toml --check
+  fi
   step "cargo clippy"                             cargo clippy --workspace --all-targets --locked --offline -- -D warnings
   if [ "$mode" = fast ]; then
     step "cargo test (unit, property)"            scripts/qa/test.sh fast

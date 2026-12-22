@@ -6,7 +6,7 @@
 # Without Nix the script continues with the host's tools and says so: the
 # product must stay buildable with plain cargo (REQ-TOOL-003).
 if [ -z "${GITREGISTER_DEVSHELL:-}" ]; then
-  _root="$(cd "$(dirname "${BASH_SOURCE[1]}")/.." && pwd)"
+  _root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
   if command -v nix >/dev/null 2>&1; then
     exec nix develop "$_root" --command "$0" "$@"
   fi

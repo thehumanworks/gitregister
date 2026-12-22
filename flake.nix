@@ -46,6 +46,10 @@
         pkgs.gawk
       ];
 
+      # The model checker and its own Rust toolchain (nix/kani.nix). Dev shell only:
+      # the product never builds with it, and the sandboxed fast gate does not need it.
+      kaniFor = pkgs: pkgs.callPackage ./nix/kani.nix { };
+
       # Only what cargo needs, so a change to docs or scripts does not rebuild the product.
       rustSources = lib.fileset.toSource {
         root = ./.;
@@ -78,6 +82,8 @@
       packages = forEachSupportedSystem (
         { pkgs, ... }:
         {
+          kani = kaniFor pkgs;
+
           default = pkgs.rustPlatform.buildRustPackage {
             pname = "gitregister";
             version = (lib.importTOML ./Cargo.toml).workspace.package.version;
@@ -102,7 +108,10 @@
         { pkgs, system }:
         {
           default = pkgs.mkShell {
-            packages = toolsFor pkgs ++ [ self.formatter.${system} ];
+            packages = toolsFor pkgs ++ [
+              (kaniFor pkgs)
+              self.formatter.${system}
+            ];
             # scripts/lib/devshell.sh looks for this to know it is inside the shell.
             GITREGISTER_DEVSHELL = "1";
           };
