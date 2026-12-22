@@ -36,4 +36,6 @@ Then: codex review of the M1 diff, `scripts/gate full`, close M1.
 ## Notes
 
 - The colima profile `rattle` (stopped) is left over from the dropped Rattle plan. `colima delete rattle` removes it.
+- Hardening, to settle before M1 closes: `Assembler::json_string` escapes a whole piece before it checks the size (up to six times the piece in memory for a moment); `UnionError` has no `Display`; `RecordError::Encoding` cannot be reached by a test.
+- Remote names that differ only by case can collide as loose refs on a file system that ignores case, as in Git itself. To document with `init` (M2).
 - Design review 2 was run on revision 2 before the formats met more code; its dispositions are DECISIONS D23. Revision 3 itself is reviewed with the M1 diff.
