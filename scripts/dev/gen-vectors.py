@@ -367,14 +367,17 @@ def tree_of(values, extra=()):
     """The entries of a ledger tree holding these records: path, text, sorted by path."""
     entries = {"format": LEDGER_FORMAT}
     for v in values:
-        entries[rec_path(v)] = canon(v).decode()
+        if isinstance(v, tuple):          # (path, text): a record this model does not read
+            entries[v[0]] = v[1]
+        else:
+            entries[rec_path(v)] = canon(v).decode()
     for path, text in extra:
         entries[path] = text
     return [{"path": p, "text": entries[p]} for p in sorted(entries)]
 
 
 def expect(values, unknown=()):
-    known = [v for v in values if v["v"] == 1 and v["t"] in KNOWN]
+    known = [v for v in values if not isinstance(v, tuple) and v["v"] == 1 and v["t"] in KNOWN]
     pairs = {}
     for v in known:
         if v["t"] in ("link", "void"):
@@ -471,6 +474,7 @@ s2a, e2a, m2a = snap(K2, 50, [], T0, "k2 a")
 s2b, e2b, m2b = snap(K2, 60, [sa], T0 + 1, "k2 b")     # names a snapshot of another session: no effect there
 newer_link = {"at": T0, "commit": C1, "session": K1, "t": "link", "v": 2, "weight": 7}
 note = {"about": C1, "t": "note", "v": 1}
+newer_entry = {"session": K1, "t": "session", "v": 2}
 note_path = "note/%s/%s/%s" % (C1[:2], C1, sha(canon(note)))
 
 ledger_cases = [
@@ -495,6 +499,45 @@ ledger_cases = [
     ("a tombstone for a snapshot without an entry", [ea, tomb(K1, T0 + 99, sha(b"elsewhere"))]),
     ("links and sessions together", [agent1, assisted1, copied, ea, eb, e2a]),
 ]
+C256C = sha(b"another commit")
+void_k2 = vd(C1, K2, T0 + 100)
+
+
+def search(make, ok):
+    """The first of a numbered family of snapshots that has the wanted relation of IDs."""
+    for n in range(10000):
+        x = make("search %d" % n)
+        if ok(x[0]):
+            return x
+    raise SystemExit("no snapshot found")
+
+
+s_long, e_long, _ = search(lambda tag: snap(K1, 500, [sa], T0 + 17, tag), lambda i: i > sd)            # longer than d, and a larger ID
+s_cf, e_cf, _ = search(lambda tag: snap(K1, 900, [sa], T0 + 18, tag), lambda i: i < sd)                # larger than d, a smaller ID, in conflict below
+false_cf = dict(e_cf, stats=dict(e_cf["stats"], prompts=7))
+s_cg, e_cg, _ = search(lambda tag: snap(K1, 950, [sa], T0 + 19, tag), lambda i: i > s_cf)              # in conflict too: more bytes, larger ID
+false_cg = dict(e_cg, stats=dict(e_cg["stats"], prompts=7))
+s_ind, e_ind, _ = snap(K1, 120, [], T0 + 2, "independent")
+s_dj, e_dj, _ = snap(K1, 600, [sa], T0 + 25, "disjoint")
+false_dj = dict(e_dj, replaces=[s_ind])
+ledger_cases += [
+    ("every kind for one pair, two origins of one kind, a SHA-256 commit", [
+        lk("manual", C256, K1, T0 + 9, []),
+        lk("derived", C256, K1, T0 + 8, ["forge:gitlab:5"], origin=C256B),
+        lk("derived", C256, K1, T0 + 7, ["trailer"]),
+        lk("rewritten", C256, K1, T0 + 6, ["rewrite:rebase"], origin=C256C),
+        lk("rewritten", C256, K1, T0 + 5, ["rewrite:amend"], origin=C256B),
+        lk("rewritten", C256, K1, T0 + 4, ["rewrite:rebase"], origin=C256B),
+        lk("assisted", C256, K1, T0 + 3, ["files:1"]),
+        lk("agent", C256, K1, T0 + 2, ["env:claude-code"]),
+    ]),
+    ("a manual link that names the void of another session of the same commit answers nothing",
+     [lk("assisted", C1, K2, T0, ["files:1"]), void_k2, lk("assisted", C1, K1, T0, ["files:1"]), lk("manual", C1, K1, T0 + 200, [], after=[vid(void_k2)])]),
+    ("diverged: the longer snapshot is shown although its ID is larger", [ea, ed, e_long]),
+    ("diverged: a snapshot in conflict comes last although it is longer and its ID smaller", [ea, ed, e_cf, false_cf]),
+    ("diverged: two snapshots in conflict are ranked by ID alone", [ea, e_cf, false_cf, e_cg, false_cg]),
+    ("the replaces lists of both conflicting entries count", [ea, e_ind, e_dj, false_dj]),
+]
 ledgers = [{"name": n, "entries": tree_of(vs), "expect": expect(vs)} for n, vs in ledger_cases]
 ledgers.append({"name": "records of unknown format are kept and counted", "entries": tree_of([agent1, newer_link], [(note_path, canon(note).decode())]),
                 "expect": expect([agent1, newer_link], unknown=[note])})
@@ -509,14 +552,16 @@ merge_cases = [
     ("a purge and a later capture made apart", [[ea, tomb(K1, T0 + 99)], [ea, eb]]),
     ("conflicting entries from two clones", [[ea, eb, ec], [ea, eb, ed, false_c]]),
     ("observations of one link from two clones", [[agent1], [agent2, assisted1], []]),
+    ("records of unknown format survive a merge byte for byte", [[agent1, newer_link], [agent1, (note_path, canon(note).decode())], [void_a]]),
 ]
 merges = []
 for n, parts in merge_cases:
     seen, allv = set(), []
     for part in parts:
         for v in part:
-            if canon(v) not in seen:
-                seen.add(canon(v)); allv.append(v)
+            k = v if isinstance(v, tuple) else canon(v)
+            if k not in seen:
+                seen.add(k); allv.append(v)
     merges.append({"name": n, "parts": [tree_of(p) for p in parts], "union": tree_of(allv), "expect": expect(allv)})
 
 good = tree_of([agent1, ea])
@@ -543,7 +588,8 @@ invalid_trees = [{"name": n, "entries": broken(c)} for n, c in [
     ("a link under voids", move("links/", lambda p: "voids/" + p.split("/", 1)[1])),
     ("a link under another commit", move("links/", lambda p: "links/%s/%s/%s" % (C2[:2], C2, p.rsplit("/", 1)[1]))),
     ("a name that is not the hash of the blob", move("links/", lambda p: p.rsplit("/", 1)[0] + "/" + sha(b"other"))),
-    ("a blob that is not a valid record", put(rec_path(agent1).rsplit("/", 1)[0] + "/" + sha(b'{"t":"link","v":1}'), '{"t":"link","v":1}')),
+    ("a blob that is not a valid record", put(rec_path(agent1).rsplit("/", 1)[0] + "/" + sha(canon(without(agent1, "evidence"))), canon(without(agent1, "evidence")).decode())),
+    ("a newer session entry under another session", put("sessions/%s/%s/%s" % (sid(K2)[:2], sid(K2), sha(canon(newer_entry))), canon(newer_entry).decode())),
     ("a blob that is not canonical", put(rec_path(agent1).rsplit("/", 1)[0] + "/" + sha((a1 + "\n").encode()), a1 + "\n")),
     ("an unknown type in a known class", put("links/%s/%s/%s" % (C1[:2], C1, sha(canon(note))), canon(note).decode())),
     ("a known type in a class of its own invention", put("note/%s/%s/%s" % (C1[:2], C1, sha(a1.encode())), a1)),
@@ -578,7 +624,11 @@ def do_unlink(values, commit, session, now):
     links, voids, open_ids, manual = pair_of(values, commit, session)
     if open_ids:
         return []
-    return [vd(commit, session, max([now] + [v["at"] + 1 for v in voids]))]
+    at = max([now] + [v["at"] + 1 for v in voids])
+    named = {i for l in manual for i in l.get("after", [])}
+    while vid(vd(commit, session, at)) in named:
+        at += 1
+    return [vd(commit, session, at)]
 
 
 def do_observe(values, link):
@@ -609,6 +659,8 @@ plan_cases = [
     ("unlink: after an answered void, later", [agent1, void_a, answer_a], "unlink", C1, K1, NOW),
     ("unlink: after an answered void, within the same second", [agent1, void_a, answer_a], "unlink", C1, K1, void_a["at"]),
     ("unlink: after an answered void, with a clock that is behind", [agent1, void_a, void_b, answer_a, answer_b], "unlink", C1, K1, T0),
+    ("unlink: a manual link already names the void that this second and the next would give",
+     [agent1, lk("manual", C1, K1, T0 + 9, [], after=sorted([vid(vd(C1, K1, NOW)), vid(vd(C1, K1, NOW + 1))]))], "unlink", C1, K1, NOW),
 ]
 plans = [{"name": n, "ledger": tree_of(vs), "op": op, "commit": c, "session": k, "now": now,
           "writes": [canon(v).decode() for v in (do_link if op == "link" else do_unlink)(vs, c, k, now)]}
@@ -693,6 +745,16 @@ def sbroken(change):
     entries = {e["path"]: e["text"] for e in good_s}
     change(entries)
     return [{"path": q, "text": entries[q]} for q in sorted(entries)]
+wrong_size = dict(r2["manifest"], transcript=dict(r2["manifest"]["transcript"], bytes=len(r2["text"].encode()) + 1))
+wrong_size_id = sha(canon(wrong_size))
+
+
+def as_manifest(text):
+    """Snapshot r2 with `text` as its manifest, in the directory that text hashes to."""
+    d = sha(text.encode())
+    return lambda e: (e.pop(m2), e.pop(t2), e.__setitem__("snapshots/%s/manifest" % d, text), e.__setitem__("snapshots/%s/transcript" % d, r2["text"]))
+
+
 m2 = "snapshots/%s/manifest" % r2["id"]
 t2 = "snapshots/%s/transcript" % r2["id"]
 invalid_session_trees = [{"name": n, "session": K1, "entries": sbroken(c)} for n, c in [
@@ -700,11 +762,11 @@ invalid_session_trees = [{"name": n, "session": K1, "entries": sbroken(c)} for n
     ("the ledger's format", put("format", LEDGER_FORMAT)),
     ("a manifest without its transcript", lambda e: e.pop(t2)),
     ("a transcript without its manifest", lambda e: e.pop(m2)),
-    ("a transcript with one byte more", put(t2, r2["text"] + "\n")),
+    ("a transcript one byte shorter than its manifest says", lambda e: (e.pop(m2), e.pop(t2), e.__setitem__("snapshots/%s/manifest" % wrong_size_id, canon(wrong_size).decode()), e.__setitem__("snapshots/%s/transcript" % wrong_size_id, r2["text"]))),
     ("a transcript of the same size and other content", put(t2, r2["text"].replace("hi", "ho"))),
     ("a manifest under another snapshot ID", lambda e: (e.__setitem__("snapshots/%s/manifest" % sha(b"x"), e.pop(m2)), e.__setitem__("snapshots/%s/transcript" % sha(b"x"), e.pop(t2)))),
-    ("a manifest that is not canonical", put(m2, canon(r2["manifest"]).decode() + "\n")),
-    ("a manifest that is a session entry", put(m2, canon(r2["entry"]).decode())),
+    ("a manifest that is not canonical", as_manifest(canon(r2["manifest"]).decode() + "\n")),
+    ("a manifest that is a session entry", as_manifest(canon(r2["entry"]).decode())),
     ("a third file in a snapshot", put("snapshots/%s/notes" % r2["id"], "x")),
     ("a file beside the snapshots", put("snapshots/readme", "x")),
     ("a file at the top", put("extra", "x")),
@@ -724,13 +786,44 @@ session_merges = [
         ("a scrub leaves the other continuation", [r2], [r3], led_all + [tomb(K1, T0 + 99, r2["id"])], [r3]),
         ("nothing is left: the ref is deleted", [r1], [r1], [r1["entry"], r2["entry"]], None),
         ("purged: the ref is deleted", [r2], [r3], led_all + [tomb(K1, T0 + 99)], None),
+        ("only a false entry describes the snapshot: nothing is kept", [r2], [r2], [r1["entry"], false_r2], None),
+        ("a true and a false entry describe the snapshot: it is kept", [r2], [r2], [r1["entry"], r2["entry"], false_r2], [r2]),
     ]
 ]
-TREE1, TREE256 = "4b825dc642cb6eb9a060e54bf8d69288fbee4904", sha(b"some tree")
-session_commits = [
-    {"tree": TREE1, "session": K1, "entries": stree([r2]), "commit": session_commit(TREE1, K1, [r2])},
-    {"tree": TREE256, "session": K1, "entries": stree([r2, r3]), "commit": session_commit(TREE256, K1, [r2, r3])},
-]
+def git_tree(entries, algo):
+    """The object ID Git gives a tree with these files (path -> bytes), all of mode 100644."""
+    def obj(kind, body):
+        return hashlib.new(algo, kind + b" %d\0" % len(body) + body).digest()
+
+    def build(node):
+        items = []
+        for name, v in node.items():
+            if isinstance(v, dict):
+                items.append(((name + "/").encode(), b"40000 " + name.encode() + b"\0" + build(v)))
+            else:
+                items.append((name.encode(), b"100644 " + name.encode() + b"\0" + obj(b"blob", v)))
+        return obj(b"tree", b"".join(body for _, body in sorted(items)))
+
+    root = {}
+    for e in entries:
+        node = root
+        *dirs, name = e["path"].split("/")
+        for d in dirs:
+            node = node.setdefault(d, {})
+        node[name] = e["text"].encode()
+    return build(root).hex()
+
+
+r4 = None
+for n in range(10000):
+    r4 = real_snap(K1, r1["text"] + '{"type":"assistant","text":"take %d"}\n' % n, [r1["id"]], T0 + 50, title="hello")
+    if r4["id"] > r2["id"]:
+        break
+session_commits = []
+for name, snaps, algo in [("one snapshot, SHA-1", [r2], "sha1"), ("two snapshots, the first by ID ended last, SHA-256", [r2, r3], "sha256"),
+                          ("two snapshots, the last by ID ended last, SHA-1", [r2, r4], "sha1")]:
+    tree = git_tree(stree(snaps), algo)
+    session_commits.append({"name": name, "tree": tree, "session": K1, "entries": stree(snaps), "commit": session_commit(tree, K1, snaps)})
 
 write("trees.json", {
     "note": "ledgers: the entries of a valid ledger tree (path and blob text; mode 100644 unless stated) and what a reader must conclude. "
@@ -739,7 +832,7 @@ write("trees.json", {
     "session_note": "session_trees: a valid session tree of `session` and, given the ledger, the snapshots a reader uses (current, and the ledger has the entry that is the manifest's projection), "
                     "those that are current but have no such entry (mismatched), and those it ignores. invalid_session_trees: a reader must refuse the tree. "
                     "session_merges: the tree to write after merging two valid trees under the ledger; null means there is nothing to hold and the ref is deleted. "
-                    "session_commits: the exact bytes of the commit for a tree with the given object ID.",
+                    "session_commits: the exact bytes of the commit for a tree; `tree` is the object ID that Git gives `entries` in the object format the case names.",
     "ledgers": ledgers, "merges": merges, "invalid_trees": invalid_trees,
     "plans_note": "plans: what a command adds to the ledger, as canonical record texts in the order written. op link and unlink are a person's commands at time `now`; "
                   "op observe is a hook or scan about to record `link`. An empty list means nothing is written and the command succeeds.",

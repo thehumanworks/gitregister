@@ -68,9 +68,9 @@ Must not change: the kernel, other modules of `core` (say so under "Needs a deci
 1. Every case of `session_trees`: `read` accepts and `judge` equals `expect`.
 2. Every case of `invalid_session_trees`: `read` refuses; a test names the expected problem for each case by its `name`.
 3. Every case of `session_merges`, in both argument orders: the kept snapshot IDs are those of `result`, and each `from_theirs` flag is true exactly when `ours` lacks the snapshot.
-4. Every case of `session_commits`: `commit(tree)` equals `commit` byte for byte.
+4. Every case of `session_commits`: `commit(tree)` equals `commit` byte for byte. The tree IDs in the vectors are the real Git IDs of the entries; this packet only passes them through (an end-to-end test checks later that Git computes the same).
 5. One test reads a tree whose transcripts are given as `Content::Measured` and gets the same `SessionTree` as with `Bytes`; one shows that a wrong measured size and a wrong measured hash are refused.
-6. Property tests (seeded, 10,000 cases): for random sessions with random replacement chains, tombstones and subsets of content on two sides, (a) merging is idempotent and gives the same snapshot set in both orders; (b) every kept snapshot is current by the ledger; (c) merging three copies in any order and grouping keeps the same set; (d) after adding any record to the ledger, the kept set never gains a snapshot that the earlier ledger did not call current, unless the record is that snapshot's entry.
+6. Property tests (seeded, 10,000 cases): for random sessions with random replacement chains, tombstones and subsets of content on two sides, (a) merging gives the same snapshot set in both orders, `merge(a, a)` keeps exactly what `judge` calls used in `a` (not all of `a`: a replaced snapshot is dropped), and merging a tree that holds only used snapshots with itself keeps all of it; (b) every kept snapshot is current by the ledger; (c) merging three copies in any order and grouping keeps the same set; (d) after adding any record to the ledger, the kept set never gains a snapshot that the earlier ledger did not call current, unless the record is that snapshot's entry.
 7. `scripts/gate fast` prints `RESULT: PASS`; mutation testing of the new file leaves no surviving mutant, or each survivor is listed with the reason it is equivalent.
 
 ## Out of scope
