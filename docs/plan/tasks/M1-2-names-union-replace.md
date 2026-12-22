@@ -15,7 +15,7 @@ After this packet the kernel has the remaining three primitives: validators and 
 
 ## Design
 
-Read FORMATS §1 to §4, ARCHITECTURE §6 and §8.3, and the `verifiable-rust` skill first. `crates/kernel/src/{sha256,canonical,limits}.rs` exist (packet M1-1): use `sha256::hex_digest` and `canonical::write_string`; add constants to `limits`. Signatures below are fixed; bodies, private helpers and error details are yours.
+Read FORMATS §1 to §4, ARCHITECTURE §6 and §8.3, and the `verifiable-rust` skill first. `crates/kernel/src/{sha256,canonical,limits}.rs` exist (packet M1-1): use `sha256::hex_digest`; add constants to `limits`. Signatures below are fixed; bodies, private helpers and error details are yours.
 
 **`names`**: grammar in FORMATS §2. Every function is total; nothing here allocates more than its output.
 
@@ -105,12 +105,12 @@ pub fn is_kind(kind: &str) -> bool
 /// Builds a stored transcript from redacted pieces and JSON structure.
 pub struct Assembler { /* private */ }
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AssembleError { NotStructural { offset: usize }, NulInString, TooLarge }
+pub enum AssembleError { NotStructural { offset: usize }, TooLarge }
 impl Assembler {
     pub fn new(max_bytes: usize) -> Self
     /// Appends redacted text as it is.
     pub fn text(&mut self, piece: &Redacted) -> Result<(), AssembleError>
-    /// Appends redacted text as a JSON string with its quotes, escaped as in FORMATS §1.
+    /// Appends redacted text as a JSON string with its quotes: `"` and `\` escaped, each byte below 0x20 (U+0000 included) as `\u00XX`, the rest literal.
     pub fn json_string(&mut self, piece: &Redacted) -> Result<(), AssembleError>
     /// Appends JSON structure. Every byte must be one of `{}[]:,0123456789-+.eE`, a letter of `true`, `false` or `null`, or a newline.
     pub fn structural(&mut self, bytes: &[u8]) -> Result<(), AssembleError>
@@ -122,7 +122,7 @@ Rules for `replace`: validate every span first (in input order: `Empty` when `st
 
 `Redacted` implements `Clone`, `PartialEq`, `Eq`, and a hand-written `Debug` that prints only the length and count, never the content. It implements no `From`, `Default`, `FromStr` or `Deref`, and has no public field or constructor. `SpanError` and `AssembleError` implement `Display`.
 
-`json_string` uses `canonical::write_string`; U+0000 in a piece gives `NulInString` (the caller decides what to do with such a line).
+`json_string` does its own escaping and cannot use `canonical::write_string`, because transcripts may contain U+0000 (tool output) and canonical strings may not. Keep the two escapers next to each other in tests: for text without U+0000 they must give the same bytes.
 
 ## Files
 
@@ -136,7 +136,7 @@ Must not change: `hex.rs`, `sha256.rs`, `canonical.rs`, other crates, `docs/spec
 3. K6 as property tests (seeded generator, at least 5,000 cases, seed printed on failure): for random valid parts, `parse_ledger_path(ledger_path(p)) == Some(p)` and the same for session paths and session refs; for random strings (including ones built by mutating a valid path by one byte), a parser returns `None` or a value that the builder turns back into the identical string; no built name contains `..`, an empty component, or a component starting with `-`; builders return `None` for any invalid part (table: uppercase hex, wrong length, a remote name from the `bad-remote` lines, a path with `../`).
 4. `union`: every line of `docs/spec/vectors/union.txt` passes. K3 as property tests over random sorted maps with small key and value ranges (so that overlaps and conflicts are common): commutative, associative, idempotent; the result is strictly sorted; contains every entry of both inputs and no other; `Conflict(k)` is returned exactly when some key has different values, and `k` is the smallest such key; unsorted or duplicate-key input gives `Unsorted` with the right `second`. Tests named for REQ-LEDGER-002.
 5. `replace` table tests (REQ-REDACT-001): no spans; one span; spans given out of order; overlapping; touching; nested; identical; a span covering the whole text; multi-byte characters next to span ends; each `SpanError`; a 24-character kind accepted and a 25-character kind refused. K4 as property tests: for random text (including multi-byte characters) and random valid spans, the output is valid UTF-8, has exactly as many markers as merged spans, and removing the markers from the output gives the input with the merged spans cut out, in order.
-6. `Assembler`: a line `{"k":"v"}` built from structure and two redacted strings equals those bytes; each structural byte in the alphabet is accepted and every other byte value (all 256 checked) is refused with its offset; an error leaves `finish()` equal to what it was before the failing call; `max_bytes` is enforced with `TooLarge`; counts add up.
+6. `Assembler`: a line `{"k":"v"}` built from structure and two redacted strings equals those bytes; a string with `"`, `\`, a tab, U+0000, U+007F and a non-ASCII character is written as `"\"\\\u0009\u0000` followed by the two literal characters and `"`; for random text without U+0000, `json_string` and `canonical::write_string` give the same bytes; each structural byte in the alphabet is accepted and every other byte value (all 256 checked) is refused with its offset; an error leaves `finish()` equal to what it was before the failing call; `max_bytes` is enforced with `TooLarge`; counts add up.
 7. `format!("{:?}", redacted)` for a `Redacted` holding the text `hunter2` does not contain `hunter2`.
 8. Vectors that look wrong are reported, not changed.
 

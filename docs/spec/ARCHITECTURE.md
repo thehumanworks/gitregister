@@ -277,7 +277,7 @@ Redaction has two parts with different kinds of assurance:
 
 **Assembly** (`kernel`). The output transcript is built by `kernel::redact::Assembler`, which accepts only three things: redacted text, redacted text to be written as a JSON string, and structural bytes from a fixed alphabet (JSON punctuation, digits and the letters of `true`, `false`, `null`, plus newline). Its result is the `Redacted` value that is stored. So no string from a transcript can reach a Git object without having passed through replacement. JSON numbers pass as structure and are not scanned; this is a stated limit.
 
-A redacted JSON line is written back with the same values, key order and structure, in compact form, with strings escaped as in FORMATS §1. A line that was not valid JSON is written back as redacted text.
+A redacted JSON line is written back with the same values, key order and structure, in compact form, with strings escaped as in FORMATS §1 (and U+0000, which transcripts may contain, as `\u0000`). A line that was not valid JSON is written back as redacted text.
 
 Applying redaction twice gives the same result (REQ-REDACT-004): no built-in detector matches inside a marker, a value that is exactly a marker is not a secret for the assignment detector, and user literals that occur inside any marker are refused when configuration is read. This is a property test over the detectors, not a kernel property.
 
