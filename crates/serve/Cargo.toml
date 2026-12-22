@@ -1,0 +1,9 @@
+[package]
+name = "register-serve"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+register-render.workspace = true
+register-core.workspace = true
+register-kernel.workspace = true

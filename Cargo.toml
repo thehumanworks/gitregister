@@ -1,0 +1,35 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/kernel",
+    "crates/core",
+    "crates/adapters",
+    "crates/render",
+    "crates/host",
+    "crates/serve",
+    "crates/cli",
+    "tests/e2e",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+register-kernel = { path = "crates/kernel" }
+register-core = { path = "crates/core" }
+register-adapters = { path = "crates/adapters" }
+register-render = { path = "crates/render" }
+register-host = { path = "crates/host" }
+register-serve = { path = "crates/serve" }
+
+# In debug and release builds alike, overflow is checked and a panic aborts.
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+overflow-checks = true
+lto = true
+codegen-units = 1
+strip = true

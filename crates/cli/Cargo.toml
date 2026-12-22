@@ -1,0 +1,12 @@
+[package]
+name = "gitregister"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+register-host.workspace = true
+register-serve.workspace = true
+register-render.workspace = true
+register-adapters.workspace = true
+register-core.workspace = true
+register-kernel.workspace = true

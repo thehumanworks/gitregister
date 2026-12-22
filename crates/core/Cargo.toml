@@ -1,0 +1,7 @@
+[package]
+name = "register-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+register-kernel.workspace = true

@@ -1,0 +1,15 @@
+//! The pure logic of gitregister: the model, JSON reader, SHA-256, ledger tree, linking rules, lineage,
+//! policies and planning. It turns values into plans and never touches the outside world.
+
+#![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects
+    )
+)]
