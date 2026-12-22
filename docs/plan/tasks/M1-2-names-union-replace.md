@@ -1,0 +1,145 @@
+# M1-2-names-union-replace: kernel names, map union and the redaction barrier
+
+Milestone: M1    Agent: implementer    Depends on: M1-1-hash-codec
+
+## Goal
+
+After this packet the kernel has the remaining three primitives: validators and builders for every identifier, ref name and tree path (so no other code ever formats one by hand), the union that merges ledgers, and the `Redacted` type with span replacement and the assembler, which is the only way transcript text can become bytes to store.
+
+## Requirements
+
+- REQ-STORE-006: a record's path is derived from its fields and its hash (the path builders and parsers).
+- REQ-LEDGER-002: merging two ledgers is a union that loses nothing and reports a conflict instead of choosing (K3).
+- REQ-REDACT-001: transcript bytes reach storage only through the redaction type (the type, K4, the assembler).
+- REQ-NFR-008: names from a remote or from configuration are validated before use and can never be read as an option (K6).
+
+## Design
+
+Read FORMATS §1 to §4, ARCHITECTURE §6 and §8.3, and the `verifiable-rust` skill first. `crates/kernel/src/{sha256,canonical,limits}.rs` exist (packet M1-1): use `sha256::hex_digest` and `canonical::write_string`; add constants to `limits`. Signatures below are fixed; bodies, private helpers and error details are yours.
+
+**`names`**: grammar in FORMATS §2. Every function is total; nothing here allocates more than its output.
+
+```rust
+pub fn is_commit_id(text: &str) -> bool        // 40 or 64 lowercase hex
+pub fn is_hash_id(text: &str) -> bool          // 64 lowercase hex: session, record and snapshot IDs
+pub fn is_provider(text: &str) -> bool
+pub fn is_native_id(text: &str) -> bool
+pub fn is_remote_name(text: &str) -> bool
+/// (provider, native session ID) when `key` is a valid session key.
+pub fn split_session_key(key: &str) -> Option<(&str, &str)>
+/// The session ID of a valid session key.
+pub fn session_id(key: &str) -> Option<String>
+
+pub const LEDGER_REF: &str = "refs/register/ledger";
+pub fn session_ref(session_id: &str) -> Option<String>
+pub fn remote_ledger_ref(remote: &str) -> Option<String>
+pub fn remote_session_ref(remote: &str, session_id: &str) -> Option<String>
+/// The session ID in a local session ref name, when the name is exactly what `session_ref` builds.
+pub fn parse_session_ref(name: &str) -> Option<&str>
+/// The same for `refs/register/remotes/<remote>/sessions/...` of the given remote.
+pub fn parse_remote_session_ref<'a>(remote: &str, name: &'a str) -> Option<&'a str>
+
+pub const LEDGER_FORMAT: &[u8] = b"gitregister-ledger 1\n";
+pub const SESSION_FORMAT: &[u8] = b"gitregister-session 1\n";
+pub const FORMAT_PATH: &str = "format";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LedgerPath<'a> {
+    Link { commit: &'a str, record: &'a str },
+    Void { commit: &'a str, record: &'a str },
+    Session { session: &'a str, record: &'a str },      // `session` is a session ID
+    Tombstone { session: &'a str, record: &'a str },
+}
+/// The tree path of FORMATS §3, when every part is valid.
+pub fn ledger_path(path: LedgerPath<'_>) -> Option<String>
+/// The parts of a ledger tree path, when it is exactly what `ledger_path` builds.
+pub fn parse_ledger_path(path: &str) -> Option<LedgerPath<'_>>
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionPath<'a> { Manifest { snapshot: &'a str }, Transcript { snapshot: &'a str } }
+pub fn session_path(path: SessionPath<'_>) -> Option<String>
+pub fn parse_session_path(path: &str) -> Option<SessionPath<'_>>
+```
+
+A parser accepts exactly the output of its builder: the fan-out directory must equal the first two characters of the ID that follows, and nothing may precede or follow. `FORMAT_PATH` is not a `LedgerPath`; callers handle it.
+
+**`union`**
+
+```rust
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnionError<K> {
+    /// An input is not strictly increasing by key. `second` says which input.
+    Unsorted { second: bool },
+    /// Both inputs have this key with different values. The smallest such key.
+    Conflict(K),
+}
+/// The entries of both inputs, sorted by key.
+pub fn union<K: Ord + Clone, V: PartialEq + Clone>(a: &[(K, V)], b: &[(K, V)]) -> Result<Vec<(K, V)>, UnionError<K>>
+```
+
+One merge pass over the two slices. Sortedness of `a` is checked first, then `b`, then conflicts.
+
+**`redact`**
+
+```rust
+/// Text that has been through redaction. Only this module can build one.
+pub struct Redacted { /* private: bytes: Vec<u8>, count: u32 */ }
+impl Redacted {
+    pub fn as_bytes(&self) -> &[u8]
+    pub fn as_str(&self) -> &str          // always valid UTF-8; return "" rather than panic if that were ever false
+    /// How many markers were written.
+    pub fn count(&self) -> u32
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Span<'k> { pub start: usize, pub end: usize, pub kind: &'k str }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpanError { Empty, Reversed, OutOfRange, SplitsCharacter, BadKind }   // each with the index of the offending span
+
+/// `text` with every span replaced by `[REDACTED:<kind>]`.
+pub fn replace(text: &str, spans: &[Span<'_>]) -> Result<Redacted, SpanError>
+/// True when `kind` may appear in a marker: `[a-z0-9-]{1,24}`.
+pub fn is_kind(kind: &str) -> bool
+
+/// Builds a stored transcript from redacted pieces and JSON structure.
+pub struct Assembler { /* private */ }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AssembleError { NotStructural { offset: usize }, NulInString, TooLarge }
+impl Assembler {
+    pub fn new(max_bytes: usize) -> Self
+    /// Appends redacted text as it is.
+    pub fn text(&mut self, piece: &Redacted) -> Result<(), AssembleError>
+    /// Appends redacted text as a JSON string with its quotes, escaped as in FORMATS §1.
+    pub fn json_string(&mut self, piece: &Redacted) -> Result<(), AssembleError>
+    /// Appends JSON structure. Every byte must be one of `{}[]:,0123456789-+.eE`, a letter of `true`, `false` or `null`, or a newline.
+    pub fn structural(&mut self, bytes: &[u8]) -> Result<(), AssembleError>
+    pub fn finish(self) -> Redacted
+}
+```
+
+Rules for `replace`: validate every span first (in input order: `Empty` when `start == end`, `Reversed` when `start > end`, `OutOfRange` when `end > text.len()`, `SplitsCharacter` when either end is not a character boundary, `BadKind`), then sort by start (longer first on ties), merge spans that overlap or touch into one that keeps the kind of the first, then write the output in one pass. `count` is the number of markers, saturating. With no spans the output is the input and `count` is 0. An `Assembler` adds the counts of its pieces; after an error it must not be used to produce output that contains the rejected bytes (the simplest way: an error leaves the assembler unchanged).
+
+`Redacted` implements `Clone`, `PartialEq`, `Eq`, and a hand-written `Debug` that prints only the length and count, never the content. It implements no `From`, `Default`, `FromStr` or `Deref`, and has no public field or constructor. `SpanError` and `AssembleError` implement `Display`.
+
+`json_string` uses `canonical::write_string`; U+0000 in a piece gives `NulInString` (the caller decides what to do with such a line).
+
+## Files
+
+May create or change: `crates/kernel/src/lib.rs` (module lines and the crate doc comment only), `crates/kernel/src/{names,union,redact}.rs`, `crates/kernel/src/limits.rs` (add constants only), `crates/kernel/tests/**` (new files; do not change existing tests).
+Must not change: `hex.rs`, `sha256.rs`, `canonical.rs`, other crates, `docs/spec/vectors/**`, `Cargo.toml` files.
+
+## Acceptance
+
+1. `scripts/gate fast` prints `RESULT: PASS`.
+2. `names`: every line of `docs/spec/vectors/ids.txt` passes (the file's header explains the line kinds; `session` lines check `session_id` and `session_ref`; values after `bad-` are hex of the text, `-` for empty). Tests named for REQ-STORE-006 and REQ-NFR-008.
+3. K6 as property tests (seeded generator, at least 5,000 cases, seed printed on failure): for random valid parts, `parse_ledger_path(ledger_path(p)) == Some(p)` and the same for session paths and session refs; for random strings (including ones built by mutating a valid path by one byte), a parser returns `None` or a value that the builder turns back into the identical string; no built name contains `..`, an empty component, or a component starting with `-`; builders return `None` for any invalid part (table: uppercase hex, wrong length, a remote name from the `bad-remote` lines, a path with `../`).
+4. `union`: every line of `docs/spec/vectors/union.txt` passes. K3 as property tests over random sorted maps with small key and value ranges (so that overlaps and conflicts are common): commutative, associative, idempotent; the result is strictly sorted; contains every entry of both inputs and no other; `Conflict(k)` is returned exactly when some key has different values, and `k` is the smallest such key; unsorted or duplicate-key input gives `Unsorted` with the right `second`. Tests named for REQ-LEDGER-002.
+5. `replace` table tests (REQ-REDACT-001): no spans; one span; spans given out of order; overlapping; touching; nested; identical; a span covering the whole text; multi-byte characters next to span ends; each `SpanError`; a 24-character kind accepted and a 25-character kind refused. K4 as property tests: for random text (including multi-byte characters) and random valid spans, the output is valid UTF-8, has exactly as many markers as merged spans, and removing the markers from the output gives the input with the merged spans cut out, in order.
+6. `Assembler`: a line `{"k":"v"}` built from structure and two redacted strings equals those bytes; each structural byte in the alphabet is accepted and every other byte value (all 256 checked) is refused with its offset; an error leaves `finish()` equal to what it was before the failing call; `max_bytes` is enforced with `TooLarge`; counts add up.
+7. `format!("{:?}", redacted)` for a `Redacted` holding the text `hunter2` does not contain `hunter2`.
+8. Vectors that look wrong are reported, not changed.
+
+## Out of scope
+
+Detectors and text units (M1-5). Record schemas (M1-4). Reading Git trees (M1-6, M2). Kani harnesses.

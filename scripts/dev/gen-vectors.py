@@ -168,11 +168,12 @@ for key in [K1, K2, "my-agent:run_42.b"]:
                 "remote_session_ref": "refs/register/remotes/origin/sessions/%s/%s" % (s[:2], s)})
 bad_keys = ["", "claude-code", ":abc", "claude-code:", "Claude:abc", "claude_code:abc", "a:b:c", "a:b c", "a:b/c",
             "a:" + "x" * 129, "a" * 33 + ":x", "a:b\n", "-a:b\u00e9"]
+GOOD_REMOTES = ["origin", "up.stream_2", "a-b", "_x", "a" * 64, "9", "a.lock.b"]
 bad_commits = ["", "3f78", C1.upper(), C1 + "0", C1[:-1] + "g", " " + C1, C256 + "00", "-" + C1[1:]]
-bad_remotes = ["", "-origin", "a/b", "a b", "..", "a" * 65, "or\u00edgin", "origin\n"]
+bad_remotes = ["", "-origin", ".origin", "a/b", "a b", "..", "a..b", "a.", "x.lock", "a" * 65, "or\u00edgin", "origin\n", "a:b", "a~1", "a^", "a?", "a*", "a[", "a\\b", "a@{b"]
 write("ids.json", {"sessions": ids, "invalid_session_keys": bad_keys,
                    "valid_commit_ids": [C1, C256], "invalid_commit_ids": bad_commits,
-                   "valid_remote_names": ["origin", "up.stream_2", "a-b"], "invalid_remote_names": bad_remotes})
+                   "valid_remote_names": GOOD_REMOTES, "invalid_remote_names": bad_remotes})
 
 write_lines("ids.txt",
             ["session <session key as hex> <session ID> <session ref>", "bad-session <key as hex, or ->",
@@ -180,7 +181,7 @@ write_lines("ids.txt",
             ["session %s %s %s" % (i["session_key"].encode().hex(), i["session_id"], i["session_ref"]) for i in ids]
             + ["bad-session " + hx(k.encode()) for k in bad_keys]
             + ["commit " + c for c in [C1, C256]] + ["bad-commit " + hx(c.encode()) for c in bad_commits]
-            + ["remote " + r for r in ["origin", "up.stream_2", "a-b"]] + ["bad-remote " + hx(r.encode()) for r in bad_remotes])
+            + ["remote " + r for r in GOOD_REMOTES] + ["bad-remote " + hx(r.encode()) for r in bad_remotes])
 
 # ---- records ------------------------------------------------------------------------------
 def record(kind, value, path_fmt):

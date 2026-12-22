@@ -42,7 +42,7 @@ verification/  perimeter.toml, the `proofs` crate (Kani harnesses), the accepted
 | Session ID | 64 hex = SHA-256 of the session key bytes | Used in ref names and paths: fixed length, safe characters, uniform sharding. |
 | Record ID | 64 hex = SHA-256 of a ledger record's canonical bytes | The last path component of the record. |
 | Snapshot ID | 64 hex = SHA-256 of a snapshot manifest's canonical bytes | Names one captured version of a session's transcript. |
-| Remote name | as in the code repository's configuration, restricted to the grammar of FORMATS §2 (letters, digits, `.`, `_`, `-`; at most 64; no leading `-`) | Other names are refused with a message. |
+| Remote name | as in the code repository's configuration, restricted to the grammar of FORMATS §2 (letters, digits, `.`, `_`, `-`; at most 64; always a valid ref name component) | Other names are refused with a message. |
 
 SHA-256 is used for all our own identifiers whatever object format the repository uses.
 

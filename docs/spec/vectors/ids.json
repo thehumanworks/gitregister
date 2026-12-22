@@ -51,16 +51,32 @@
  "valid_remote_names": [
   "origin",
   "up.stream_2",
-  "a-b"
+  "a-b",
+  "_x",
+  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "9",
+  "a.lock.b"
  ],
  "invalid_remote_names": [
   "",
   "-origin",
+  ".origin",
   "a/b",
   "a b",
   "..",
+  "a..b",
+  "a.",
+  "x.lock",
   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   "or\u00edgin",
-  "origin\n"
+  "origin\n",
+  "a:b",
+  "a~1",
+  "a^",
+  "a?",
+  "a*",
+  "a[",
+  "a\\b",
+  "a@{b"
  ]
 }

@@ -34,7 +34,7 @@ Transcripts are not canonical JSON. They are whatever the agent wrote, read by a
 | Session key | `<provider>:<native session id>` |
 | Session ID | lowercase hex SHA-256 of the session key's bytes |
 | Record ID, snapshot ID | lowercase hex SHA-256 of the canonical bytes of the record or manifest |
-| Remote name | `[A-Za-z0-9._][A-Za-z0-9._-]{0,63}`, and not `.` or `..` |
+| Remote name | `[A-Za-z0-9_][A-Za-z0-9._-]{0,63}`, without `..`, and not ending in `.` or `.lock` (so that it is always a valid ref name component) |
 | Time | integer seconds since 1970-01-01 UTC, 0 to 99,999,999,999 |
 
 Ref names (`<ss>` is the first two characters of the session ID):
@@ -135,7 +135,7 @@ Describes one snapshot of a session. It is the snapshot's manifest (§4) without
 
 A session with links and no SessionEntry is link-only: nothing was captured.
 
-A snapshot is **current** when no SessionEntry of the same session lists it in `replaces`, directly or through other entries, and no Tombstone names it. A session normally has one current snapshot. With more than one it has diverged; readers take the one with the most transcript bytes, then the smallest snapshot ID, and say so.
+A snapshot is **current** when no SessionEntry of the same session lists it in `replaces` and no Tombstone names it or purges the whole session. An entry counts for this even when its own snapshot has a tombstone, so scrubbing the newest snapshot does not bring back the one it replaced. A session normally has one current snapshot. With more than one it has diverged; readers take the one with the most transcript bytes, then the smallest snapshot ID, and say so.
 
 ### 3.4 Tombstone
 
