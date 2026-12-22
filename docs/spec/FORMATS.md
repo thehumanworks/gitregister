@@ -78,7 +78,7 @@ What a reader does with a record of unknown format (REQ-NFR-007):
 | Operation | Rule |
 |---|---|
 | Keep and merge | Always, byte for byte. It is never dropped, rewritten or interpreted |
-| Publish to another remote | A known type of a newer version: by the rule for its class (it has the key field). An unknown type: never by this reader; it stays where it came from |
+| Publish | Never to a remote that does not already have it. A reader that cannot read a record cannot apply the sharing rules to it (a newer Link may not even say which session it is about), so the record stays on the remotes it came from, where a later push by this reader keeps it |
 | Queries, `check`, `verify` | The record is counted and reported as "newer format". A result that such a record could change (a link shown, a session shown or shared, a policy that passed) says that it may be incomplete; `check` does not pass on it silently |
 
 ### 3.1 Link
@@ -94,16 +94,16 @@ One observation that a session produced or contributed to a commit.
 | `kind` | `agent`, `assisted`, `rewritten`, `derived` or `manual` | yes |
 | `evidence` | array of evidence tags, sorted by bytes, no repeats | yes |
 | `origin` | commit ID, different from `commit` and of the same length | see below |
-| `after` | array of Void record IDs, sorted, no repeats, 1 to 16 | only on `manual`, optional |
+| `after` | array of record IDs, sorted, no repeats, 1 to 16: the Voids this link answers (§3.2). An ID that is not a Void of the same commit and session is valid and has no effect | only on `manual`, optional |
 | `at` | time of the observation | yes |
 
-Evidence tags. Numbers are decimal without leading zeros:
+Evidence tags. A number is ASCII digits matching `[1-9][0-9]*`: no sign, no leading zero, no other digits:
 
 | Tag | States that |
 |---|---|
 | `env:<provider>` | The committing process carried that provider's marker. The provider equals the session key's provider |
-| `tool-commit` | A shell tool call of the session, in the commit's worktree, was running when the commit was made, and either its command names `git` or its output contains the commit's ID (ARCHITECTURE §5.2) |
-| `files:<n>` | `n` paths of the commit were edited by the session since the previous commit that changed them; `n` from 1 to 99999, where 99999 also stands for more |
+| `tool-commit` | A shell tool call of the session, in the commit's worktree, was running when the commit was made, and either its command runs a Git command that makes commits or its output contains the commit's ID (ARCHITECTURE §5.2) |
+| `files:<n>` | `n` paths of the commit were edited by the session since the previous commit that changed them; `n` from 1 to 99999, where 99999 also stands for more. The record says how many, not which |
 | `scan` | The observation was made by `scan` after the fact, not by a hook |
 | `trailer` | The commit message has an `Agent-Session` trailer naming this session |
 | `rewrite:amend`, `rewrite:rebase` | Copied from `origin` by the `post-rewrite` hook |
@@ -133,7 +133,17 @@ Example, at `links/3f/3f786850e387550fdab836ed7e6dc881de23001b/8e8adbe57ca2d82ce
 
 Withdraws the links between a commit and a session. Keys: `t` = `"void"`, `v`, `commit`, `session`, `at`; all required.
 
-A Link record is **void** when the ledger has a Void with the same `commit` and `session`, unless the link is `manual` and lists that Void's record ID in `after`. This holds whenever either record was written: an observation that arrives later from a hook, a scan or another clone is void too. So `unlink` is final for everything gitregister observes by itself, and a person can still correct it: `link` after `unlink` records a `manual` link whose `after` lists every Void of the pair that the ledger has, and a later `unlink` withdraws that one as well. A Void applies to one commit; links that were copied to a rewritten commit before the Void are separate.
+A Void of a pair (a commit and a session) is **answered** when some `manual` Link of the same pair lists the Void's record ID in `after`; otherwise it is **open**. The state of a pair follows from the set of its records alone, in any merge order:
+
+| The pair has | Links that count |
+|---|---|
+| no Void | all of them |
+| a Void, and at least one is open | none: the pair is **withdrawn** |
+| Voids, all answered | its `manual` links only |
+
+So `unlink` is final for everything gitregister observes by itself: an observation of a pair that has a Void never counts, whenever it was recorded and wherever it comes from. A person can still correct it, any number of times: `link` on a withdrawn pair records `manual` links whose `after` lists between them every open Void (16 per record, as many records as that takes), and a later `unlink` withdraws the pair again. A Void that a clone had not seen when it linked stays open after the merge, so the pair is withdrawn until someone answers that Void too: withdrawal wins over a correction made without knowing of it.
+
+`unlink` on a pair that is already withdrawn writes nothing. Otherwise it writes a Void whose `at` is the current time or, if that is not later, one second more than the largest `at` among the pair's Voids: a new unlink is always a new record, also within the same second as an earlier one. A Void applies to one commit; links that were copied to a rewritten commit before the Void are separate.
 
 ### 3.3 SessionEntry
 
@@ -163,7 +173,7 @@ A session with links and no SessionEntry is link-only: nothing was captured.
 
 **Current snapshots.** The ledger alone decides which snapshots of a session are current. A snapshot is current when it has a SessionEntry, no SessionEntry of the same session lists it in `replaces`, and no Tombstone names it or purges the whole session. An entry counts for this even when its own snapshot has a tombstone or its content is not present, so neither scrubbing the newest snapshot nor missing content brings back a snapshot that was replaced. A session normally has one current snapshot. With more than one it has diverged; readers take the one with the most transcript bytes, then the smallest snapshot ID, and say so. A current snapshot whose content is not present is shown as unavailable; an older one is never shown in its place.
 
-**One entry per snapshot.** Two SessionEntry records with the same `session` and `snapshot` and different bytes cannot both describe the manifest that hashes to that ID. A ledger that has both is damaged: merge refuses it and `verify` reports it under structure. When a snapshot's manifest is present, its entry must equal the manifest's projection, byte for byte.
+**One entry per snapshot.** Two SessionEntry records with the same `session` and `snapshot` and different bytes cannot both describe the manifest that hashes to that ID: at least one is false. Merging is still the plain union, which never fails (REQ-LEDGER-002); the damage is contained when the ledger is read. For replacement, the `replaces` lists of all entries of that snapshot count, so the answer needs only the ledger. For everything else, the entry that equals the projection of the snapshot's manifest, byte for byte, is the snapshot's entry and the others are ignored; while the manifest is not present the snapshot is unavailable, as any snapshot without content is. `verify` reports every such snapshot under structure, and `sync` does not publish its transcript. An entry that does not equal the projection of its manifest is reported the same way, also when it is the only one.
 
 ### 3.4 Tombstone
 
@@ -207,7 +217,7 @@ A stored transcript is the agent's own file after redaction (ARCHITECTURE §6), 
 
 Adapters read these with the tolerant JSON reader: any valid JSON per line, with limits (line length 8 MiB, nesting 64, lines 1,000,000). A line that is not valid JSON is kept as text. Unknown fields are ignored, not removed. Each adapter documents the fields it reads and has fixtures per agent version.
 
-**The stored form of a JSON line.** Redaction decodes a line, replaces secrets inside its strings, and writes the line again: the same values in the same order, with no whitespace between tokens, numbers as the source wrote them, and strings with `"` as `\"`, `\` as `\\`, the five characters U+0008, U+000C, U+000A, U+000D and U+0009 as `\b`, `\f`, `\n`, `\r` and `\t`, every other character below U+0020 as `\u00XX` with lowercase hex, and everything else literal. So the JSON values of a line are kept exactly; its bytes are not (spacing and the spelling of escapes can change). A line written this way is never longer than its source unless a marker is longer than the secret it replaces. The limits above hold for stored lines too: a capture whose redacted form breaks one is refused whole (REQ-STORE-005), so everything that is stored can be read back.
+**The stored form of a JSON line.** Redaction decodes a line, replaces secrets inside its strings, and writes the line again: the same values in the same order, with no whitespace between tokens, numbers as the source wrote them, and strings with `"` as `\"`, `\` as `\\`, the five characters U+0008, U+000C, U+000A, U+000D and U+0009 as `\b`, `\f`, `\n`, `\r` and `\t`, every other character below U+0020 as `\u00XX` with lowercase hex, and everything else literal. So the JSON values of a line are kept exactly; its bytes are not (spacing and the spelling of escapes can change). A line written this way is never longer than its source unless a marker is longer than the secret it replaces. A line that the reader does not take as JSON (longer or deeper than the limits above, or not JSON at all) is text, at capture and whenever it is read again: redaction replaces the secrets in it and changes nothing else, except that bytes that are not valid UTF-8 become U+FFFD. Two rules keep the stored form of a line independent of how often redaction ran. If the redacted form of a text line would be taken as JSON, it is processed again as a JSON line. And a JSON line whose stored form breaks a limit (possible only when markers are longer than the secrets they replace) cannot be stored: the capture is refused whole (REQ-STORE-005).
 
 ### 5.1 Generic transcript format, version 1
 
@@ -271,7 +281,7 @@ Events, `events/<time>-<pid>-<n>`: `<time>` is 20 decimal digits of nanoseconds 
 | `session` | `at`, `provider`, `native` (native session ID), `phase` (`start`, `stop`, `end`), `transcript` (absolute path), `cwd` |
 | `pushed` | `at`, `remote`. Written by `pre-push`; it only says that a push to that remote was attempted (ARCHITECTURE §5.5) |
 
-Names give an order for reading, not a promise about time: two hooks can write at once and clocks can step. The drain therefore handles all `session` events first, then `commit`, then `rewrite`, each kind in name order, and its result is the same for any order within a kind. A pair of a `rewrite` event stands for itself, so events that were split need no marker of completeness. `pushed` events are not handled by the drain.
+Names give an order for reading, not a promise about time: two hooks can write at once and clocks can step. The drain therefore handles all `session` events first, then `commit`, then `rewrite`, each kind in name order. For `session` and `commit` events the result is the same in any order. `rewrite` events build on each other (A became B, then B became C), so their name order matters; the drain applies each batch to a fixed point, copying links along chains of pairs until nothing new appears, so that the result does not depend on the order inside one batch. A chain split across two drains whose events arrived in the wrong order is completed by `scan`, which reads the reflog. A pair of a `rewrite` event stands for itself, so events that were split need no marker of completeness. `pushed` events are not handled by the drain.
 
 Paths in events and state files are strings, so a worktree or transcript whose path is not valid UTF-8 cannot be recorded: the hook logs that once and does nothing. Paths inside commits are compared as bytes and are never stored.
 

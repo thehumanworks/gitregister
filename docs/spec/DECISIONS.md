@@ -147,7 +147,7 @@ The review is `docs/plan/reviews/design-review-1.md` (gpt-6.3-astra, on the firs
 
 ## D21. A void covers the pair for everything observed; a person can link again (2026-12-22)
 
-**Decision.** A Void withdraws every Link of its commit and session, whenever recorded, except a `manual` link that lists the Void's record ID in `after`. Evidence per kind is a closed table. `tool-commit` needs a shell call of the session that overlaps the commit in time and either names `git` or printed the commit's ID; when several sessions qualify and the output does not single one out, none gets it.
+**Decision.** A Void withdraws every Link of its commit and session, whenever recorded. A `manual` link can answer Voids by listing their record IDs in `after`; when every Void of the pair is answered, the pair's manual links count again (the exact rule is D24's). Evidence per kind is a closed table. `tool-commit` needs a shell call of the session that overlaps the commit in time and either names `git` or printed the commit's ID; when several sessions qualify and the output does not single one out, none gets it.
 **Why.** A void that could never be undone left no way to correct a mistaken `unlink` (review 2, H7); a void listing record IDs would let the same link come back from another clone's observation. Naming the voids a manual link comes after is reversible, needs no clock and converges under union. An open evidence grammar would let two validators disagree (H1). Time overlap alone called a person's commit an agent's whenever the agent had a test run going (H2).
 **Limit, stated in the product.** `assisted` says which files a session edited, not who wrote the commit. REQ-LINK-007 is worded accordingly.
 
@@ -188,3 +188,26 @@ The review is `docs/plan/reviews/spec-r2-formats.md` (gpt-6.3-astra, on revision
 | Packets M1-1 to M1-4 | Accepted: depth ceiling (M1-2), SHA-256 length domain (K5), `Eq` values, indexed span errors, stable tie-break, no linear-time claim, records keep their encoded bytes and never hash a fallback, `register_core::json` in tests, exact title rule, dependencies in the roadmap. `Json::Number` holding unchecked text stays: only the reader builds numbers on the path to storage |
 | Transport by `include.path` | Rejected by the review and replaced: D18 |
 | Dependency prohibition | Unchanged: reviewed at the end of M2 |
+
+## D24. Disposition of the check of revision 3 (2026-12-22)
+
+The check is `docs/plan/reviews/spec-r3-check.md` (gpt-6.3-astra). It confirmed the classification of all 80 refusal and unknown-format vectors and found these gaps, all accepted:
+
+| Finding | Change |
+|---|---|
+| `after` holds at most 16 Voids but had to name all of them, so a seventeenth Void made a pair uncorrectable | The rule is per Void: a Void is answered when some manual link of the pair names it. Several manual links answer together; there is no ceiling (FORMATS §3.2) |
+| Two `unlink`s in one second were one record, so the second did nothing after a correction | A new Void's `at` is later than every Void of the pair |
+| The repeat check dropped a correcting `link` (its evidence is empty, so it "added nothing") | Observations and a person's `link` have separate rules (ARCHITECTURE §4.3) |
+| A newer Link need not say which session it is about, so "publish by class" could leak | Records of unknown format are never sent to a remote that lacks them |
+| A source that returned to an earlier state produced the ID of a replaced snapshot | A prefix of a current snapshot is nothing new; a snapshot ID is never captured twice (ARCHITECTURE §5.3) |
+| "Merge refuses" two entries for one snapshot, against REQ-LEDGER-002 | Merge stays the plain union; the conflict is contained at read time and reported (FORMATS §3.3) |
+| An entry already on a remote let later content through after `private` | Sharing state is checked again when snapshots are selected |
+| A scrub that leaves nothing needs the remote ref deleted even when nothing is sent | Step 7 covers refs that hold what is no longer current |
+| A text line whose redacted form parses as JSON; invalid UTF-8 | The line is processed again as JSON; the U+FFFD exception is stated (FORMATS §5, REQ-REDACT-004) |
+| An interrupted capture versus "nothing is new" | Missing content of a current snapshot is written, with no new record |
+| `echo git` counted as a Git command | The command must name a commit-making subcommand; still called a heuristic |
+| Rewrites A→B, B→C are not order-free | Stated; one batch is applied to a fixed point |
+| Third parties can also restore a pair; trailer fallback on withdrawn pairs | Authority paragraph; fallbacks skip withdrawn pairs |
+| `+1` as a number | Numbers are `[1-9][0-9]*` |
+
+Left for packet M1-6: paths for the unknown-format vectors, and tree vectors that show these rules in every merge order.
