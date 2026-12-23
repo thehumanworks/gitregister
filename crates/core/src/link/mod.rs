@@ -8,6 +8,7 @@ mod files;
 mod place;
 mod tool_commit;
 mod why;
+mod words;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -17,6 +18,7 @@ use crate::record::{Evidence, Link, LinkKind, RecordError};
 use env::Marked;
 use place::Place;
 pub use why::{NoEnv, NoFiles, NoLink, NoToolCommit};
+pub use words::HexWords;
 
 /// A commit, as Git and the hook state it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,7 +65,8 @@ pub struct Call<'a> {
     pub end: Option<Time>,
     pub cwd: Option<&'a str>,
     pub command: Option<&'a str>,
-    pub output: Option<&'a str>,
+    /// What there is of its output, when it has any.
+    pub output: Option<&'a HexWords>,
 }
 
 /// Who looks at the commit.
@@ -151,7 +154,7 @@ impl fmt::Debug for Call<'_> {
             .field("end", &self.end)
             .field("cwd", &self.cwd.map(str::len))
             .field("command", &self.command.map(str::len))
-            .field("output", &self.output.map(str::len))
+            .field("output", &self.output)
             .finish()
     }
 }

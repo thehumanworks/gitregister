@@ -7,7 +7,7 @@ use register_core::link::{Call, Commit, Edit, NoLink, NoToolCommit, Observer, Se
 use register_core::record::{Body, Link, Parsed, Record, parse};
 use register_kernel::limits::MAX_TIME;
 
-use crate::case::{Decided, ID, SHOWN, tags, time};
+use crate::case::{Decided, ID, SHOWN, tags, time, words};
 use crate::support::{Rng, check};
 
 const KEYS: [&str; 9] = [
@@ -64,7 +64,7 @@ fn session(rng: &mut Rng, size: usize, is_here: bool) -> Session<'static> {
             end: any_time(rng),
             cwd: (rng.below(9) > 0).then_some(directory),
             command: (rng.below(9) > 0).then(|| *rng.pick(&COMMANDS)),
-            output: (rng.below(3) == 0).then(|| *rng.pick(&OUTPUTS)),
+            output: (rng.below(3) == 0).then(|| words(rng.pick(&OUTPUTS))),
         });
     }
     session.last = any_time(rng);

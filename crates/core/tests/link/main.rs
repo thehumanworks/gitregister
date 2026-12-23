@@ -9,3 +9,4 @@ mod result;
 #[path = "../support/mod.rs"]
 mod support;
 mod tool_commit;
+mod words;

@@ -6,8 +6,8 @@
   "prompts": 1, "responses": 0, "tools": 4, "tokens": 7, "otherLines": 4,
   "edits": [{"at": null, "path": "/w/a.rs"}, {"at": null, "path": "/w/b.rs"}],
   "calls": [
-    {"start": 1000, "end": null, "cwd": null, "command": null, "result": "ok"},
-    {"start": 1001, "end": null, "cwd": null, "command": null, "result": null}
+    {"start": 1000, "end": null, "cwd": null, "command": null, "output": []},
+    {"start": 1001, "end": null, "cwd": null, "command": null, "output": null}
   ],
-  "directories": [], "partial": false, "firstPrompt": null
+  "directories": [], "partial": false, "title": null
 }

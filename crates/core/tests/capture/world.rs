@@ -83,7 +83,7 @@ pub fn read(format: &str, transcript: &Redacted) -> Option<Facts> {
         tokens: Some(4),
         directories: Vec::new(),
         has_more_directories: header.get("more").is_some(),
-        first_prompt: None,
+        title: None,
     };
     let directory = header.get("cwd").and_then(Json::as_str);
     facts.directories.extend(directory.map(str::to_string));
@@ -94,7 +94,7 @@ pub fn read(format: &str, transcript: &Redacted) -> Option<Facts> {
         }
         if let Some(text) = value.get("prompt").and_then(Json::as_str) {
             facts.prompts += 1;
-            facts.first_prompt.get_or_insert(text.to_string());
+            facts.title.get_or_insert(text.to_string());
         }
     }
     Some(facts)

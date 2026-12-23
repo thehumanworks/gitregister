@@ -17,14 +17,19 @@
     )
 )]
 
+mod candidate;
+mod claude;
 mod entry;
 mod error;
 mod facts;
 mod format;
 mod generic;
+mod line;
 mod moment;
 mod view;
 
+pub use candidate::{Candidate, Name};
+pub use claude::claude_transcripts;
 pub use entry::{Entry, Kind, Status, Tool};
 pub use error::AdapterError;
 pub use facts::{Bounded, Call, Edit, Facts, Times, facts};

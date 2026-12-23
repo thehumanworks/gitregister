@@ -5,5 +5,5 @@
   "cwd": null, "started": 1000, "ended": 1004,
   "prompts": 2, "responses": 1, "tools": 2, "tokens": 5, "otherLines": 2,
   "edits": [], "calls": [],
-  "directories": ["/w/sub"], "partial": false, "firstPrompt": "One\n two"
+  "directories": ["/w/sub"], "partial": false, "title": "One\n two"
 }

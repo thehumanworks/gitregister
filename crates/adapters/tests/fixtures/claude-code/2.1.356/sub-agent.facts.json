@@ -1,0 +1,36 @@
+{
+  "session": "claude-code:5b1e6f0a-1c2d-4e3f-8a9b-0c1d2e3f4a5b.a1b2c3d4e5f60718",
+  "parent": "claude-code:5b1e6f0a-1c2d-4e3f-8a9b-0c1d2e3f4a5b",
+  "provider": {
+    "kind": "claude-code",
+    "agent": "claude-code",
+    "client": "claude-desktop",
+    "model": "claude-opus-5-6",
+    "version": "2.1.356"
+  },
+  "cwd": "/work/garden",
+  "started": 1793693400,
+  "ended": 1793693405,
+  "prompts": 1,
+  "responses": 1,
+  "tools": 1,
+  "tokens": 148,
+  "otherLines": 2,
+  "edits": [],
+  "calls": [
+    {
+      "start": 1793693402,
+      "end": 1793693403,
+      "cwd": "/work/garden",
+      "command": "git commit -am beds",
+      "output": [
+        "3f78685"
+      ]
+    }
+  ],
+  "directories": [
+    "/work/garden"
+  ],
+  "partial": false,
+  "title": "Find where the beds are listed."
+}

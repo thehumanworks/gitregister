@@ -6,11 +6,12 @@ use std::sync::Arc;
 
 use register_core::ids::{SessionKey, Time};
 use register_core::json::Json;
+use register_core::link::HexWords;
 use register_core::record::Provider;
 use register_kernel::limits::MAX_INT;
 
 use crate::entry::len;
-use crate::{AdapterError, Entry, Format, Header, Kind, Limits, Moment, entries};
+use crate::{AdapterError, Entry, Format, Header, Kind, Limits, Moment, Status, Tool, entries};
 
 /// What a transcript says about its session.
 ///
@@ -43,14 +44,20 @@ pub struct Facts {
     /// The directories that the session worked in, sorted: those of the header and of the entries, not those of
     /// edited files. What was left out is a number of entries, not of directories.
     pub directories: Bounded<Arc<str>>,
-    /// The text of the first prompt, for the title.
-    pub first_prompt: Option<String>,
+    /// The tool calls whose result was not looked for (`Entries::unpaired`). What they wrote is not among the edits.
+    pub unpaired: u64,
+    /// The text that the title is derived from: that of the first prompt, or a title that the transcript states.
+    pub title: Option<String>,
 }
 
 impl Facts {
-    /// True when a list has less than the transcript says, because it was full.
+    /// True when a list has less than the transcript says, because of a limit.
     pub fn is_partial(&self) -> bool {
-        self.edits.left_out > 0 || self.calls.left_out > 0 || self.directories.left_out > 0
+        self.unpaired > 0
+            || self.edits.left_out > 0
+            || self.calls.left_out > 0
+            || self.directories.left_out > 0
+            || self.calls.items.iter().any(Call::is_cut)
     }
 }
 
@@ -99,11 +106,21 @@ pub struct Edit {
 #[derive(Clone, PartialEq, Eq)]
 pub struct Call {
     pub start: Option<Time>,
+    /// When it finished. A call without a result ends with the next prompt after it, if that has a time: by then every
+    /// earlier call is over.
     pub end: Option<Time>,
     pub cwd: Option<Arc<str>>,
     /// The string `command` of the arguments.
     pub command: Option<String>,
-    pub result: Option<String>,
+    /// Of the output only what the link decision looks at. `None` when the call has no result.
+    pub output: Option<HexWords>,
+}
+
+impl Call {
+    /// True when the output has more words than were kept.
+    fn is_cut(&self) -> bool {
+        self.output.as_ref().is_some_and(HexWords::is_cut)
+    }
 }
 
 /// The facts of a transcript in `format`.
@@ -115,6 +132,8 @@ pub fn facts(format: Format, bytes: &[u8], limits: Limits) -> Result<Facts, Adap
     }
     let mut facts = sum.finish();
     facts.other_lines = entries.other_lines();
+    facts.unpaired = entries.unpaired();
+    facts.title = entries.title(facts.title.take());
     Ok(facts)
 }
 
@@ -123,6 +142,8 @@ struct Sum {
     limits: Limits,
     facts: Facts,
     directories: BTreeSet<Arc<str>>,
+    /// Where in the list the calls without a result since the last prompt are.
+    open: Vec<usize>,
 }
 
 impl Sum {
@@ -143,9 +164,11 @@ impl Sum {
                 edits: Bounded::new(),
                 calls: Bounded::new(),
                 directories: Bounded::new(),
-                first_prompt: None,
+                unpaired: 0,
+                title: None,
             },
             directories: BTreeSet::new(),
+            open: Vec::new(),
         };
         if let Some(cwd) = &header.cwd {
             sum.add_directory(cwd);
@@ -179,6 +202,9 @@ impl Sum {
             facts.edits.push(edit, self.limits.edits);
         }
         if entry.shell {
+            if entry.end.is_none() && !has_result(entry.tool.as_ref()) {
+                self.open.push(facts.calls.items.len());
+            }
             let (args, result) = entry
                 .tool
                 .map_or((None, None), |tool| (tool.args, tool.result));
@@ -188,14 +214,19 @@ impl Sum {
                 end,
                 cwd: entry.cwd,
                 command: command.and_then(Json::as_str).map(str::to_string),
-                result,
+                output: result.as_deref().map(HexWords::of),
             };
             facts.calls.push(call, self.limits.calls);
         }
         let count = match entry.kind {
             Kind::Prompt => {
+                for index in self.open.drain(..) {
+                    if let Some(call) = facts.calls.items.get_mut(index) {
+                        call.end = at;
+                    }
+                }
                 if facts.prompts == 0 {
-                    facts.first_prompt = entry.text;
+                    facts.title = entry.text;
                 }
                 &mut facts.prompts
             }
@@ -232,6 +263,13 @@ impl Sum {
     }
 }
 
+/// True when a tool call says how it ended, or what came of it.
+fn has_result(tool: Option<&Tool>) -> bool {
+    tool.is_some_and(|tool| {
+        tool.result.is_some() || !matches!(tool.status, Status::Pending | Status::Unknown)
+    })
+}
+
 impl fmt::Debug for Facts {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Facts")
@@ -248,8 +286,9 @@ impl fmt::Debug for Facts {
             .field("edits", &self.edits.items.len())
             .field("calls", &self.calls.items.len())
             .field("directories", &self.directories.items.len())
+            .field("unpaired", &self.unpaired)
             .field("is_partial", &self.is_partial())
-            .field("first_prompt", &len(&self.first_prompt))
+            .field("title", &len(&self.title))
             .finish()
     }
 }
@@ -270,7 +309,7 @@ impl fmt::Debug for Call {
             .field("end", &self.end)
             .field("cwd", &len(&self.cwd))
             .field("command", &len(&self.command))
-            .field("result", &len(&self.result))
+            .field("output", &self.output)
             .finish()
     }
 }

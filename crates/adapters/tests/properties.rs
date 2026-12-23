@@ -268,7 +268,7 @@ fn facts_and_entries_agree() {
         ensure(facts.calls.items.len() == calls, "calls")?;
         let first = entries.iter().find(|entry| entry.kind == Kind::Prompt);
         let first = first.and_then(|entry| entry.text.as_ref());
-        ensure(facts.first_prompt.as_ref() == first, "the first prompt")?;
+        ensure(facts.title.as_ref() == first, "the title")?;
         let is_listed = |entry: &Entry| match &entry.cwd {
             Some(cwd) => facts.directories.items.contains(cwd),
             None => facts.cwd.is_none(),

@@ -5,7 +5,7 @@ use register_core::capture::{Exclude, Facts};
 use register_core::ids::SessionKey;
 use register_kernel::redact::Redacted;
 
-/// The format and the session of a file, by its first line and before redaction.
+/// The format and the session of a file, by its first lines and before redaction.
 pub fn header(bytes: &[u8], asked: Option<&str>) -> Result<(Format, SessionKey), String> {
     let limits = Limits::TRANSCRIPT;
     let format = match asked {
@@ -34,7 +34,7 @@ pub fn facts(format: &str, transcript: &Redacted) -> Option<Facts> {
         tokens: facts.tokens,
         directories: directories.map(|one| one.to_string()).collect(),
         has_more_directories: facts.directories.left_out > 0,
-        first_prompt: facts.first_prompt,
+        title: facts.title,
     })
 }
 
@@ -58,7 +58,7 @@ pub fn is_excluded(bytes: &[u8], format: Format, exclude: &Exclude, worktrees: &
 pub fn check_provider(asked: Option<&str>, stated: &str) -> Result<(), String> {
     match asked {
         Some(asked) if asked != stated => Err(format!(
-            "--provider says '{asked}', and the file says '{stated}'. Leave the option out, or correct the first line of the file."
+            "--provider says '{asked}', and the file says '{stated}'. Leave the option out, or name the file of the session that you mean."
         )),
         _ => Ok(()),
     }

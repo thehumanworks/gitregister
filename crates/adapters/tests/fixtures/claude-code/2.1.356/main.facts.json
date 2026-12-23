@@ -1,0 +1,63 @@
+{
+  "session": "claude-code:5b1e6f0a-1c2d-4e3f-8a9b-0c1d2e3f4a5b",
+  "parent": null,
+  "provider": {
+    "kind": "claude-code",
+    "agent": "claude-code",
+    "client": "cli",
+    "model": "claude-opus-5-6-1m-",
+    "version": "2.1.356"
+  },
+  "cwd": "/work/garden",
+  "started": 1793692805,
+  "ended": 1793692890,
+  "prompts": 2,
+  "responses": 2,
+  "tools": 7,
+  "tokens": 1902,
+  "otherLines": 18,
+  "edits": [
+    {
+      "at": 1793692811,
+      "path": "/work/garden/draft.txt"
+    },
+    {
+      "at": 1793692811,
+      "path": "/work/garden/plan.txt"
+    },
+    {
+      "at": 1793692820,
+      "path": "/work/garden/plan.txt"
+    },
+    {
+      "at": 1793692820,
+      "path": "/work/garden/beds/north.txt"
+    },
+    {
+      "at": 1793692875,
+      "path": "/work/garden/plan.ipynb"
+    }
+  ],
+  "calls": [
+    {
+      "start": 1793692811,
+      "end": 1793692812,
+      "cwd": "/work/garden",
+      "command": "cp notes.txt plan.txt && rm draft.txt",
+      "output": []
+    },
+    {
+      "start": 1793692840,
+      "end": 1793692850,
+      "cwd": "/work/garden/beds",
+      "command": "sleep 600",
+      "output": []
+    }
+  ],
+  "directories": [
+    "/work/garden",
+    "/work/garden/beds"
+  ],
+  "partial": false,
+  "title": "Watering plan for the garden"
+}

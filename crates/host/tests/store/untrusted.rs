@@ -536,7 +536,8 @@ fn a_session_tree_that_is_not_valid_is_refused() {
             [None, error(Hash)]
         );
 
-        // The limit for transcripts is the user's; what a manifest says about a larger one can still be read.
+        // The limit for transcripts is the user's, with the same default (REQ-STORE-005); what a manifest says about a larger one can still be read.
+        assert_eq!(Limits::default().transcript_bytes, 134_217_728);
         let small = Limits {
             transcript_bytes: SECRET.len() as u64 - 1,
             ..Limits::default()

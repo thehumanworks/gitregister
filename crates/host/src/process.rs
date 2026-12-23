@@ -7,8 +7,9 @@ use std::thread::{Builder, JoinHandle};
 
 use crate::{HostError, Output};
 
-/// The most bytes a program may write to standard output: 256 MiB. A transcript has at most 32 MiB, and
-/// the records of a ledger of 100,000 links take about 50 MiB.
+/// The most bytes a program may write to standard output: 256 MiB. The largest limit for a transcript that
+/// can be configured is 1 MiB less, which leaves room for what Git prints around it, and the records of a ledger of
+/// 100,000 links take about 50 MiB.
 pub const MAX_OUTPUT_BYTES: u64 = 256 * 1024 * 1024;
 
 /// How much of standard error is kept.

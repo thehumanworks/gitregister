@@ -39,7 +39,7 @@ for number in range(2, 1001):
         command, result = f"make {number}", f"made {number}"
         line |= {"end": text(end), "tool": {"name": "Bash", "args": {"command": command}, "result": result, "status": "success"}, "shell": True}
         seen["tool"] = {"name": "Bash", "args": {"command": command}, "summary": None, "result": result, "status": "success"}
-        calls.append({"start": seconds(at), "end": seconds(end), "cwd": "/w", "command": command, "result": result})
+        calls.append({"start": seconds(at), "end": seconds(end), "cwd": "/w", "command": command, "output": []})
     elif kind == "tool":
         path = f"/w/{number % 7}.rs"
         line |= {"tool": {"name": "Edit", "status": "failure"}, "files": [path], "cwd": f"/w/{number % 3}"}
@@ -72,7 +72,7 @@ facts = {
     "calls": calls,
     "directories": ["/w", "/w/0", "/w/1", "/w/2"],
     "partial": False,
-    "firstPrompt": "prompt 4",
+    "title": "prompt 4",
 }
 view = {
     "contractVersion": 1,

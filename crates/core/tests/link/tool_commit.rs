@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use register_core::ids::CommitId;
 use register_core::link::Call;
 
-use crate::case::{Case, ID, SHOWN, call, edit, time};
+use crate::case::{Case, ID, SHOWN, call, edit, time, words};
 
 const ONE: &str = "claude-code:one";
 const TWO: &str = "codex:two";
@@ -18,9 +18,9 @@ fn of(calls: &[Call<'_>]) -> String {
     Case::new().session(ONE, &[], calls).of(ONE)
 }
 
-fn shows<'a>(call: Call<'a>, output: &'a str) -> Call<'a> {
+fn shows<'a>(call: Call<'a>, output: &str) -> Call<'a> {
     Call {
-        output: Some(output),
+        output: Some(words(output)),
         ..call
     }
 }
@@ -165,14 +165,21 @@ fn a_command_of_a_mebibyte_is_read_in_one_pass() {
 #[test]
 fn the_output_has_the_commit_id() {
     let whole = format!("commit {ID}");
+    let longer = format!("{ID}0");
     let cases = [
         ("[main 3f78685] x", YES),
         ("3f78685", YES),
         ("[main 3f786850e387] x", YES),
         (&whole, YES),
+        (&longer, NOT_GIT),
         ("[main 3f7868] x", NOT_GIT),
         ("[main f786850e387550] x", NOT_GIT),
-        ("[main 3F78685] x", NOT_GIT),
+        // Another program may write it in capital letters.
+        ("[main 3F78685] x", YES),
+        // The word is the start of the ID, and not only its first digits.
+        ("[main 3f78684] y 3f7868500", NOT_GIT),
+        ("a3f78685", NOT_GIT),
+        ("x3f78685x", YES),
         ("[main 3f78684] x", NOT_GIT),
         ("", NOT_GIT),
     ];

@@ -8,13 +8,15 @@ use register_core::json;
 use register_core::record::Provider;
 
 use crate::entry::len;
-use crate::{AdapterError, Entry, generic};
+use crate::{AdapterError, Entry, claude, generic};
 
 /// A transcript format that this version reads (FORMATS section 5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
     /// The documented format for agents without a reader of their own (FORMATS section 5.1).
     GenericJsonl,
+    /// A session file of Claude Code (FORMATS section 5.3).
+    ClaudeCodeJsonl,
 }
 
 impl Format {
@@ -22,12 +24,13 @@ impl Format {
     pub fn as_str(self) -> &'static str {
         match self {
             Format::GenericJsonl => "generic-jsonl",
+            Format::ClaudeCodeJsonl => "claude-code-jsonl",
         }
     }
 
     /// The format with this name.
     pub fn parse(name: &str) -> Result<Format, AdapterError> {
-        [Format::GenericJsonl]
+        [Format::GenericJsonl, Format::ClaudeCodeJsonl]
             .into_iter()
             .find(|format| format.as_str() == name)
             .ok_or(AdapterError::UnsupportedFormat)
@@ -43,7 +46,8 @@ pub struct Limits {
     pub lines: u64,
     /// The edits that `facts` lists; it counts those after them.
     pub edits: usize,
-    /// The shell calls that `facts` lists; it counts those after them.
+    /// The shell calls that `facts` lists; it counts those after them. Also the tool calls whose results a reader looks
+    /// for, where a result does not stand in the line of its call.
     pub calls: usize,
     /// The directories that `facts` lists.
     pub directories: usize,
@@ -83,35 +87,73 @@ impl fmt::Debug for Header {
     }
 }
 
-/// The format of a transcript, by its first line. The version of the format is not looked at: a newer one is
-/// recognised here, and refused with that reason when it is read.
+/// The format of a transcript, by its first lines: the header of the generic format, or a message of Claude Code among
+/// the first 1,000 lines. The version of the format is not looked at: a newer one is recognised here, and refused with
+/// that reason when it is read.
 pub fn detect(bytes: &[u8], limits: Limits) -> Option<Format> {
-    generic::is_generic(bytes, limits).then_some(Format::GenericJsonl)
+    if generic::is_generic(bytes, limits) {
+        Some(Format::GenericJsonl)
+    } else {
+        claude::is_claude(bytes, limits).then_some(Format::ClaudeCodeJsonl)
+    }
 }
 
 /// Reads a transcript entry by entry.
 ///
-/// It holds one line at a time and no entry it has given. A clone goes on from the same place, so a second pass
-/// costs time and not memory.
+/// It holds a line or two at a time and no entry it has given. A clone goes on from the same place, so a second pass
+/// costs time and not memory. For Claude Code, `entries` goes over the whole transcript once to find where the results of
+/// tool calls are, and holds a few bytes for each call.
 #[derive(Clone)]
-pub struct Entries<'a>(generic::Reader<'a>);
+pub struct Entries<'a>(Reader<'a>);
+
+#[derive(Clone)]
+enum Reader<'a> {
+    Generic(generic::Reader<'a>),
+    Claude(claude::Reader<'a>),
+}
 
 /// The entries of a transcript in `format`.
 pub fn entries(format: Format, bytes: &[u8], limits: Limits) -> Result<Entries<'_>, AdapterError> {
-    match format {
-        Format::GenericJsonl => Ok(Entries(generic::Reader::new(bytes, limits)?)),
-    }
+    let reader = match format {
+        Format::GenericJsonl => Reader::Generic(generic::Reader::new(bytes, limits)?),
+        Format::ClaudeCodeJsonl => Reader::Claude(claude::Reader::new(bytes, limits)?),
+    };
+    Ok(Entries(reader))
 }
 
 impl Entries<'_> {
     /// What the transcript says about the whole session.
     pub fn header(&self) -> &Header {
-        self.0.header()
+        match &self.0 {
+            Reader::Generic(reader) => reader.header(),
+            Reader::Claude(reader) => reader.header(),
+        }
     }
 
     /// How many of the lines read so far are neither the header nor an entry.
     pub fn other_lines(&self) -> u64 {
-        self.0.other_lines()
+        match &self.0 {
+            Reader::Generic(reader) => reader.other_lines(),
+            Reader::Claude(reader) => reader.other_lines(),
+        }
+    }
+
+    /// The text that the session's title is derived from. In a format that states no title it is that of the first prompt,
+    /// which the caller passes.
+    pub(crate) fn title(&self, first_prompt: Option<String>) -> Option<String> {
+        match &self.0 {
+            Reader::Generic(_) => first_prompt,
+            Reader::Claude(reader) => reader.title().map(str::to_string),
+        }
+    }
+
+    /// How many tool calls of the transcript are past `Limits::calls`, so that no result was looked for. They are
+    /// `pending`, whether they ended or not. Always 0 for a format whose calls have their result in their own line.
+    pub fn unpaired(&self) -> u64 {
+        match &self.0 {
+            Reader::Generic(_) => 0,
+            Reader::Claude(reader) => reader.unpaired(),
+        }
     }
 }
 
@@ -119,7 +161,10 @@ impl Iterator for Entries<'_> {
     type Item = Entry;
 
     fn next(&mut self) -> Option<Entry> {
-        self.0.next()
+        match &mut self.0 {
+            Reader::Generic(reader) => reader.next(),
+            Reader::Claude(reader) => reader.next(),
+        }
     }
 }
 

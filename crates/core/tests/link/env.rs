@@ -2,7 +2,7 @@
 
 use register_core::link::{Call, Observer, decide};
 
-use crate::case::{CLAUDE, Case, SHOWN, call, edit, key, say, time};
+use crate::case::{CLAUDE, Case, SHOWN, call, edit, key, say, time, words};
 
 const ONE: &str = "claude-code:one";
 const TWO: &str = "claude-code:two";
@@ -145,7 +145,7 @@ fn the_marker_does_not_settle_who_committed() {
     assert_eq!(other.of(ONE), ENV);
     // Beside a session of its own provider that committed, the other one has nothing.
     let shown = Call {
-        output: Some(SHOWN),
+        output: Some(words(SHOWN)),
         ..commit[0]
     };
     let two = case()

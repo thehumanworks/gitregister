@@ -9,6 +9,7 @@ use std::sync::Arc;
 use register_adapters::{Bounded, Facts};
 use register_core::ids::{CommitId, Time};
 use register_core::json::{self, Json};
+use register_core::link::HexWords;
 use register_core::record::{
     Manifest, Scope, SessionBody, SessionParts, Stats, StatsParts, TranscriptInfo, derive_title,
 };
@@ -150,7 +151,7 @@ pub fn manifest(facts: &Facts) -> Manifest {
         scope: Scope::Repo,
     })
     .unwrap();
-    Manifest::new(body, facts.first_prompt.as_deref().and_then(derive_title)).unwrap()
+    Manifest::new(body, facts.title.as_deref().and_then(derive_title)).unwrap()
 }
 
 fn text_or_null(text: Option<&str>) -> Json {
@@ -159,6 +160,11 @@ fn text_or_null(text: Option<&str>) -> Json {
 
 fn number(value: u64) -> Json {
     Json::Number(value.to_string())
+}
+
+fn words(output: &HexWords) -> Json {
+    let words = output.iter().map(|word| Json::String(word.to_string()));
+    Json::Array(words.collect())
 }
 
 fn time_or_null(time: Option<Time>) -> Json {
@@ -195,7 +201,9 @@ pub fn facts_json(facts: &Facts) -> Json {
         edits,
         calls,
         directories,
-        first_prompt,
+        // Shown by `partial`.
+        unpaired: _,
+        title,
     } = facts;
     let provider = object(vec![
         ("kind", text_or_null(Some(provider.kind()))),
@@ -236,7 +244,7 @@ pub fn facts_json(facts: &Facts) -> Json {
                     ("end", time_or_null(call.end)),
                     ("cwd", text_or_null(call.cwd.as_deref())),
                     ("command", text_or_null(call.command.as_deref())),
-                    ("result", text_or_null(call.result.as_deref())),
+                    ("output", call.output.as_ref().map_or(Json::Null, words)),
                 ])
             }),
         ),
@@ -245,6 +253,6 @@ pub fn facts_json(facts: &Facts) -> Json {
             list(directories, |path: &Arc<str>| text_or_null(Some(path))),
         ),
         ("partial", Json::Bool(facts.is_partial())),
-        ("firstPrompt", text_or_null(first_prompt.as_deref())),
+        ("title", text_or_null(title.as_deref())),
     ])
 }

@@ -12,9 +12,9 @@
   "otherLines": 0,
   "edits": [{"at": 1790703510, "path": "/work/project/src/a.rs"}],
   "calls": [
-    {"start": 1790703503, "end": 1790703504, "cwd": "/work/project", "command": "git commit -m x", "result": "[main 3f78685] x"}
+    {"start": 1790703503, "end": 1790703504, "cwd": "/work/project", "command": "git commit -m x", "output": ["3f78685"]}
   ],
   "directories": ["/work/project"],
   "partial": false,
-  "firstPrompt": "Pick up issue 1."
+  "title": "Pick up issue 1."
 }

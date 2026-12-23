@@ -66,7 +66,8 @@ pub struct Facts {
     pub directories: Vec<String>,
     /// Whether it worked in others too, which are not listed.
     pub has_more_directories: bool,
-    pub first_prompt: Option<String>,
+    /// The text that the title is derived from: a title that the transcript states, or its first prompt.
+    pub title: Option<String>,
 }
 
 /// Reads the facts of a transcript in the named format, or none when it is not one. This crate has no readers, so the
@@ -215,7 +216,7 @@ pub fn prepare<'a>(
             replaces: Vec::new(),
             scope,
         },
-        title: facts.first_prompt.as_deref().and_then(derive_title),
+        title: facts.title.as_deref().and_then(derive_title),
         transcript,
         found: redacted.found,
     })

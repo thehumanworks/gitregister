@@ -2,7 +2,7 @@
 
 use register_core::link::{Call, Edit};
 
-use crate::case::{CLAUDE, Case, HERE, call, edit};
+use crate::case::{CLAUDE, Case, HERE, call, edit, words};
 
 const ONE: &str = "claude-code:one";
 const NOWHERE: &str = "NoCall NoMarker OtherWorktree";
@@ -174,11 +174,11 @@ fn debug_text_shows_no_content() {
     let call = Call {
         cwd: Some(HERE),
         command: Some("git"),
-        output: Some("se"),
+        output: Some(words("5ec2e75ec2e7 5ec2e7a")),
         ..Call::default()
     };
     assert_eq!(
         format!("{call:?}"),
-        "Call { start: None, end: None, cwd: Some(13), command: Some(3), output: Some(2) }"
+        "Call { start: None, end: None, cwd: Some(13), command: Some(3), output: Some(HexWords(2)) }"
     );
 }

@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use super::place::Place;
-use super::{Call, Commit, NoToolCommit, Session};
+use super::{Call, Commit, HexWords, NoToolCommit, Session};
 use crate::ids::{CommitId, SessionKey, Time};
 
 /// The words after `git` that make a command one that commits.
@@ -18,9 +18,6 @@ const COMMITTING: [&str; 8] = [
     "pull",
     "stash",
 ];
-
-/// How many digits of a commit ID an output has to have. It is what Git prints at least by default.
-const SHORT_ID: usize = 7;
 
 /// The calls of one session: `Ok` when one qualifies by itself, with whether the output of such a call has the commit ID.
 type Claim = Result<bool, NoToolCommit>;
@@ -87,8 +84,7 @@ fn commits(command: &str) -> bool {
     words.any(|word| word == "git") && words.any(|word| COMMITTING.contains(&word))
 }
 
-/// Whether the output has the start of the commit ID.
-fn shows(output: &str, commit: &CommitId) -> bool {
-    let short = commit.as_str().get(..SHORT_ID);
-    short.is_some_and(|short| output.contains(short))
+/// Whether a word of the output is the start of the commit ID, or all of it.
+fn shows(output: &HexWords, commit: &CommitId) -> bool {
+    output.iter().any(|word| commit.as_str().starts_with(word))
 }

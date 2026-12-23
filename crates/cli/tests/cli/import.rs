@@ -272,6 +272,42 @@ fn a_file_with_a_parent_is_stored_with_it() {
     assert_eq!(fixture.refs(), refs);
 }
 
+// REQ-CAPTURE-001, REQ-CAPTURE-010: session files of Claude Code are known by what is in them, and the file of a
+// sub-agent is a session of its own that names the one that started it. The files are those of the adapter's tests.
+#[test]
+fn session_files_of_claude_code_are_captured() {
+    let main = include_str!("../../../adapters/tests/fixtures/claude-code/2.1.356/main.jsonl");
+    let sub = include_str!("../../../adapters/tests/fixtures/claude-code/2.1.356/sub-agent.jsonl");
+    let fixture = Fixture::with_store("sha1");
+    let session = SessionKey::new("claude-code:5b1e6f0a-1c2d-4e3f-8a9b-0c1d2e3f4a5b").unwrap();
+    let agent = SessionKey::new(&format!("{}.a1b2c3d4e5f60718", session.as_str())).unwrap();
+    for (content, key, parent, counts) in [
+        (main, &session, None, (2, 2, 7)),
+        (sub, &agent, Some(&session), (1, 1, 1)),
+    ] {
+        let out = fixture.imported(content);
+        assert!(
+            out.starts_with(&format!("captured  {}  ", key.as_str())),
+            "{out}"
+        );
+        let state = fixture.ledger().session(key).unwrap();
+        let [id] = state.current() else {
+            panic!("{state:?}");
+        };
+        let [entry] = state.entries(id) else {
+            panic!("{state:?}");
+        };
+        let body = entry.body();
+        assert_eq!(body.parent(), parent);
+        assert_eq!(body.transcript().format(), "claude-code-jsonl");
+        assert_eq!(body.provider().kind(), "claude-code");
+        let stats = body.stats();
+        assert_eq!((stats.prompts(), stats.responses(), stats.tools()), counts);
+        assert_eq!(word(&fixture.imported(content)), "unchanged");
+    }
+    assert_eq!(fixture.ledger().family(&session), [&session, &agent]);
+}
+
 // REQ-CAPTURE-003, REQ-CAPTURE-005: the same facts as one JSON document.
 #[test]
 fn json_has_the_same_facts() {

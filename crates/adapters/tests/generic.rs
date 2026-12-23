@@ -349,7 +349,7 @@ fn an_error_does_not_quote_the_file() {
 fn the_formats_have_the_names_of_the_specification() {
     assert_eq!(Format::parse("generic-jsonl"), Ok(GENERIC));
     assert_eq!(GENERIC.as_str(), "generic-jsonl");
-    for name in ["claude-code-jsonl", "codex-jsonl", "", "Generic-jsonl"] {
+    for name in ["codex-jsonl", "", "Generic-jsonl"] {
         let error = Format::parse(name).expect_err("not read by this version");
         assert_eq!(error, AdapterError::UnsupportedFormat);
         assert!(error.to_string().contains("generic-jsonl"));
@@ -522,6 +522,30 @@ fn the_directory_of_the_header_is_kept_once() {
     assert_eq!(facts.directories.items.len(), 1);
 }
 
+// REQ-NFR-008 (ARCHITECTURE section 5.2, "Output"): of an output the facts have the words that can be a commit ID.
+#[test]
+fn an_output_with_too_many_words_makes_the_facts_partial() {
+    let facts_with = |words: usize| {
+        let output: String = (0..words).map(|word| format!("{word:06}AB ")).collect();
+        let output = output.repeat(2) + "other text";
+        let tool = format!(r#""tool":{{"result":"{output}"}}"#);
+        facts_of(&transcript(&[&format!(
+            r#"{{"kind":"tool","shell":true,{tool}}}"#
+        )]))
+    };
+    for (words, kept) in [(0, 0), (2, 2), (4096, 4096), (4097, 4096)] {
+        let facts = facts_with(words);
+        let output = facts.calls.items[0].output.as_ref().unwrap();
+        assert_eq!(output.iter().count(), kept);
+        assert!(
+            output
+                .iter()
+                .all(|word| word.len() == 8 && word.ends_with("ab"))
+        );
+        assert_eq!(facts.is_partial(), words > kept);
+    }
+}
+
 // REQ-NFR-008: a sum that a record cannot hold is the largest number that it can.
 #[test]
 fn the_sum_of_tokens_stops_at_the_largest_integer_of_a_record() {
@@ -540,7 +564,7 @@ fn the_sum_of_tokens_stops_at_the_largest_integer_of_a_record() {
 
 #[test]
 fn the_title_comes_from_the_first_prompt_only() {
-    let first = |lines: &[&str]| facts_of(&transcript(lines)).first_prompt;
+    let first = |lines: &[&str]| facts_of(&transcript(lines)).title;
     let (a, b, none) = (
         r#"{"kind":"prompt","text":"a"}"#,
         r#"{"kind":"prompt","text":"b"}"#,
@@ -596,6 +620,50 @@ fn an_edit_has_the_time_its_call_started_or_else_finished() {
     assert_eq!((times.started.seconds(), times.ended.seconds()), (5, 9));
 }
 
+// REQ-LINK-008 (ARCHITECTURE section 5.2): a prompt means that every call before it is over.
+#[test]
+fn a_shell_call_without_a_result_ends_with_the_next_prompt() {
+    let ends = |lines: &[&str]| -> Vec<Option<u64>> {
+        let facts = facts_of(&transcript(lines));
+        let calls = facts.calls.items.iter();
+        calls
+            .map(|call| call.end.map(|end| end.seconds()))
+            .collect()
+    };
+    let call = |tool: &str| format!(r#"{{"kind":"tool","at":5,"shell":true{tool}}}"#);
+    let open = call("");
+    let response = r#"{"kind":"response","at":20}"#;
+    let (prompt, later) = (
+        r#"{"kind":"prompt","at":30}"#,
+        r#"{"kind":"prompt","at":40}"#,
+    );
+    let timeless = r#"{"kind":"prompt"}"#;
+    let ended = r#"{"kind":"tool","at":6,"end":7,"shell":true}"#;
+    assert_eq!(ends(&[&open, prompt, later]), [Some(30)]);
+    assert_eq!(ends(&[prompt, &open, ended, response]), [None, Some(7)]);
+    assert_eq!(
+        ends(&[&open, response, &open, ended, prompt]),
+        [Some(30), Some(30), Some(7)]
+    );
+    assert_eq!(ends(&[&open, prompt, &open, later]), [Some(30), Some(40)]);
+    // The next prompt does not say when, so nobody knows.
+    assert_eq!(ends(&[&open, timeless, prompt]), [None]);
+    for (tool, end) in [
+        (r#","tool":{}"#, Some(30)),
+        (r#","tool":{"status":"pending"}"#, Some(30)),
+        (r#","tool":{"status":"odd"}"#, Some(30)),
+        // The result is there, and only its time is not.
+        (r#","tool":{"result":"r"}"#, None),
+        (r#","tool":{"status":"success"}"#, None),
+        (r#","tool":{"status":"failure"}"#, None),
+        (r#","tool":{"status":"cancelled"}"#, None),
+    ] {
+        assert_eq!(ends(&[&call(tool), prompt]), [end], "{tool}");
+    }
+    // Only the list of calls has it: the entry stays as the transcript has it.
+    assert!(entries_of(&transcript(&[&open, prompt]))[0].end.is_none());
+}
+
 #[test]
 fn of_two_members_with_one_key_the_first_counts() {
     let bytes = [
@@ -635,9 +703,9 @@ fn debug_output_shows_sizes_and_not_what_is_private() {
     assert!(shown.contains("cwd: Some(9) }, other_lines: 0, .. }"));
     let header = format!("{:?}", read.header());
     assert!(header.starts_with("Header {") && header.ends_with("cwd: Some(9) }"));
-    assert!(shown.contains("first_prompt: Some(8)"));
+    assert!(shown.contains("title: Some(8)"));
     let edit = format!("{:?}", facts.edits.items[0]);
     let call = format!("{:?}", facts.calls.items[0]);
     assert!(!edit.contains("SENTINEL") && edit.contains("path: 9"));
-    assert!(!call.contains("SENTINEL") && call.contains("result: Some(8)"));
+    assert!(!call.contains("SENTINEL") && call.contains("output: Some(HexWords(0))"));
 }

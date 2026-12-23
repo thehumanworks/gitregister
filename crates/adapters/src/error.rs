@@ -6,11 +6,14 @@ use register_core::json::JsonError;
 
 /// Why a transcript is refused. It names keys and rules, and never holds anything of the file.
 ///
-/// Only the first line can make a file unreadable: any other line that is not an entry is counted and passed over.
+/// Only the first line of a file, or of its conversation, can make it unreadable: any other line that is not an entry is
+/// counted and passed over.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AdapterError {
     /// The name of a format that has no reader here.
     UnsupportedFormat,
+    /// None of the first lines is one of a conversation with Claude Code.
+    NoConversation,
     /// The file has no line.
     Empty,
     /// The first line is not JSON within the limits of a line.
@@ -33,7 +36,11 @@ impl fmt::Display for AdapterError {
         match self {
             AdapterError::UnsupportedFormat => write!(
                 f,
-                "this version of gitregister cannot read that transcript format; it reads: generic-jsonl"
+                "this version of gitregister cannot read that transcript format; it reads: generic-jsonl, claude-code-jsonl"
+            ),
+            AdapterError::NoConversation => write!(
+                f,
+                "this is not a session file of Claude Code: none of its first 1,000 lines is a message of the conversation"
             ),
             AdapterError::Empty => write!(f, "the transcript is empty; {HEADER}"),
             AdapterError::HeaderNotJson(error) => write!(f, "{HEADER}; {error}"),
@@ -46,6 +53,10 @@ impl fmt::Display for AdapterError {
             AdapterError::WrongType(key) => {
                 write!(f, "`{key}` in the header, line 1, has the wrong type")
             }
+            AdapterError::BadValue(key @ ("sessionId" | "agentId")) => write!(
+                f,
+                "`{key}` in the first message of this session file of Claude Code cannot be part of a session ID, which has 1 to 128 letters, digits, `.`, `_` and `-`"
+            ),
             AdapterError::BadValue(key) => write!(
                 f,
                 "`{key}` in the header, line 1, has a value that the format does not allow"

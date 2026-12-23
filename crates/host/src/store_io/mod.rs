@@ -33,7 +33,7 @@ pub struct Limits {
     /// Files in the tree of a session: two for each snapshot and one. The default is what a session tree can
     /// have, 1,023.
     pub session_files: usize,
-    /// Bytes in a transcript: `register.maxTranscriptBytes`. The default is 32 MiB.
+    /// Bytes in a transcript: `register.maxTranscriptBytes`. The default is 128 MiB.
     pub transcript_bytes: u64,
 }
 
@@ -43,7 +43,7 @@ impl Default for Limits {
             ledger_files: 1_000_000,
             ledger_bytes: 512 * 1024 * 1024,
             session_files: 2 * MAX_SNAPSHOTS + 1,
-            transcript_bytes: 32 * 1024 * 1024,
+            transcript_bytes: 128 * 1024 * 1024,
         }
     }
 }

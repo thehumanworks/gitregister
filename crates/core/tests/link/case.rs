@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use register_core::ids::{CommitId, SessionKey, Time};
-use register_core::link::{Call, Commit, Edit, NoEnv, NoLink, Observer, Session, decide};
+use register_core::link::{Call, Commit, Edit, HexWords, NoEnv, NoLink, Observer, Session, decide};
 use register_core::record::{Evidence, Link};
 
 pub const ID: &str = "3f786850e387550fdab836ed7e6dc881de23001b";
@@ -27,6 +27,11 @@ pub fn edit(at: u64, path: &str) -> Edit<'_> {
         at: Some(time(at)),
         path,
     }
+}
+
+/// The words of an output, for as long as the tests run.
+pub fn words(output: &str) -> &'static HexWords {
+    Box::leak(Box::new(HexWords::of(output)))
 }
 
 /// A call in the worktree, without output.

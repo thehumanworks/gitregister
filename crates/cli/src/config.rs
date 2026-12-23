@@ -6,7 +6,7 @@ use register_host::{Host, HostError, MAX_OUTPUT_BYTES, Repo};
 use crate::VERSION;
 
 /// The most bytes of a transcript, unless the user says otherwise (REQ-STORE-005).
-const DEFAULT_MAX_BYTES: usize = 32 * 1024 * 1024;
+const DEFAULT_MAX_BYTES: usize = 128 * 1024 * 1024;
 
 /// The largest limit that can be configured. What is stored has to be read back, and one answer of Git is limited.
 const LARGEST_MAX_BYTES: u64 = MAX_OUTPUT_BYTES - 1024 * 1024;
@@ -103,7 +103,7 @@ fn from_entries(
                 max_bytes = bytes.ok_or(ConfigError::unusable(
                     MAX_BYTES,
                     format!(
-                        "{MAX_BYTES} is not a number of bytes from 1 to {LARGEST_MAX_BYTES}, such as 33554432 or 32m"
+                        "{MAX_BYTES} is not a number of bytes from 1 to {LARGEST_MAX_BYTES}, such as 134217728 or 128m"
                     ),
                 ))?;
             }
@@ -195,7 +195,7 @@ mod tests {
             let entry = [b"register.maxtranscriptbytes\n", value.as_bytes()].concat();
             config(&[&entry]).map(|config| config.max_bytes)
         };
-        assert_eq!(config(&[]).unwrap().max_bytes, 33_554_432);
+        assert_eq!(config(&[]).unwrap().max_bytes, 134_217_728);
         let sizes = [("1", 1), ("700", 700), ("2k", 2048), ("3M", 3 << 20)];
         for (text, bytes) in sizes {
             assert_eq!(limit(text), Ok(bytes));

@@ -4,5 +4,5 @@
   "provider": {"kind": "a", "agent": null, "client": null, "model": null, "version": null},
   "cwd": null, "started": 1000, "ended": 1004,
   "prompts": 1, "responses": 1, "tools": 0, "tokens": null, "otherLines": 9,
-  "edits": [], "calls": [], "directories": [], "partial": false, "firstPrompt": "a"
+  "edits": [], "calls": [], "directories": [], "partial": false, "title": "a"
 }
