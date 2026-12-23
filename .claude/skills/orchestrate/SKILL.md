@@ -21,7 +21,7 @@ Start of a session: read `docs/plan/STATUS.md`, `docs/plan/ROADMAP.md`, the late
 
 If the custom agent types are not offered by the Agent tool (they load at session start), spawn `general-purpose` with `model: "opus"` and begin the prompt with: "Read .claude/agents/<name>.md and follow it as your role." The hooks apply to every subagent either way.
 
-Run implementers in parallel only on packets whose file lists do not overlap, or give each `isolation: "worktree"` and merge the results yourself.
+Run implementers in parallel only on packets whose file lists do not overlap, or give each a copy of its own and merge the results yourself. A copy is a clone of `dev` under `.work/<packet>` in this repository (ignored by Git; the hooks' worktree isolation does not work here). Never keep a copy, a patch or an agent's output under a temporary directory: a restart of the machine empties it, and on 2026-12-23 that cost one finished packet and two half-done ones. When an agent reports, write its patch to `.work/_architect/` before anything else.
 
 ## A packet
 
