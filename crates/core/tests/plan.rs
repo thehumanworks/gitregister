@@ -1,0 +1,806 @@
+//! What a plan writes, byte for byte: the stream for `git fast-import` and the transaction for `git update-ref`. The
+//! tests of the shell crate give the same texts to Git.
+
+mod support;
+
+use std::collections::BTreeSet;
+
+use register_core::ids::{CommitId, SessionId, SessionKey, Time};
+use register_core::json::{self, Json, Limits};
+use register_core::ledger::{Content, Leaf, Ledger, MODE_FILE};
+use register_core::plan::{
+    BlobId, Decision, Moves, PlanError, Refs, Run, Snapshot, StorePlan, TempRef, Transcript, Word,
+    Written, delete_temporary,
+};
+use register_core::record::{
+    Body, Evidence, Link, LinkKind, Manifest, Provider, Record, Scope, SessionBody, SessionParts,
+    Stats, StatsParts, TranscriptInfo, Void,
+};
+use register_core::session_tree::{SessionTree, SessionTreeProblem};
+use register_kernel::names::{LEDGER_FORMAT, SESSION_FORMAT};
+use register_kernel::redact::{self, Redacted};
+use register_kernel::sha256::hex_digest;
+use support::{Rng, check};
+
+const AT: u64 = 1_766_430_000;
+
+fn id(digit: char) -> CommitId {
+    CommitId::new(&String::from(digit).repeat(40)).unwrap()
+}
+
+fn key(text: &str) -> SessionKey {
+    SessionKey::new(text).unwrap()
+}
+
+fn at(seconds: u64) -> Time {
+    Time::new(seconds).unwrap()
+}
+
+fn run() -> Run {
+    Run::new(12, 34, 5)
+}
+
+fn redacted(text: &str) -> Redacted {
+    redact::replace(text, &[]).unwrap()
+}
+
+fn link(commit: char, seconds: u64) -> Record {
+    let evidence = vec![Evidence::ToolCommit];
+    let link = Link::new(
+        id(commit),
+        key("codex:a"),
+        LinkKind::Agent,
+        evidence,
+        None,
+        vec![],
+        at(seconds),
+    );
+    Record::new(Body::Link(link.unwrap())).unwrap()
+}
+
+fn void(commit: char) -> Record {
+    Record::new(Body::Void(Void::new(id(commit), key("codex:a"), at(AT)))).unwrap()
+}
+
+fn manifest(session: &str, ended: u64, transcript: &str) -> Manifest {
+    let session = key(session);
+    let counts = StatsParts {
+        prompts: 1,
+        responses: 1,
+        tools: 0,
+        redactions: 0,
+        tokens: None,
+    };
+    let bytes = transcript.as_bytes();
+    let info = TranscriptInfo::new(bytes.len() as u64, "x", &hex_digest(bytes));
+    let body = SessionBody::new(SessionParts {
+        provider: Provider::new(session.provider(), None, None, None, None).unwrap(),
+        session,
+        started: None,
+        ended: at(ended),
+        stats: Stats::new(counts).unwrap(),
+        transcript: info.unwrap(),
+        replaces: vec![],
+        scope: Scope::Repo,
+    });
+    Manifest::new(body.unwrap(), None).unwrap()
+}
+
+fn new_snapshot<'a>(session: &str, ended: u64, transcript: &'a Redacted) -> Snapshot<'a> {
+    Snapshot {
+        manifest: manifest(session, ended, transcript.as_str()),
+        transcript: Transcript::New(transcript),
+    }
+}
+
+/// The text of a stream, which holds only text here.
+fn stream(plan: &StorePlan<'_>, present: &[&str]) -> Option<String> {
+    let present: BTreeSet<&str> = present.iter().copied().collect();
+    let import = plan.import(run(), &present);
+    let bytes = import.stream()?.to_vec();
+    Some(String::from_utf8(bytes).unwrap())
+}
+
+/// The plan after Git gave its commits these IDs.
+fn written<'p>(plan: &'p StorePlan<'p>, present: &[&str], ids: &[CommitId]) -> Written<'p> {
+    let present: BTreeSet<&str> = present.iter().copied().collect();
+    let printed: String = ids.iter().map(|id| format!("{}\n", id.as_str())).collect();
+    let import = plan.import(run(), &present);
+    import.written(printed.as_bytes()).unwrap()
+}
+
+fn refs(ledger: Option<CommitId>, sessions: &[(&str, CommitId)]) -> Refs {
+    let sessions = sessions.iter();
+    let sessions = sessions.map(|(session, commit)| (key(session).id().clone(), commit.clone()));
+    Refs {
+        ledger,
+        sessions: sessions.collect(),
+    }
+}
+
+/// The parts of a transaction.
+fn transaction(decision: Decision) -> (String, Moves) {
+    match decision {
+        Decision::Transaction { input, moves } => (String::from_utf8(input).unwrap(), moves),
+        other => panic!("no transaction but {other:?}"),
+    }
+}
+
+fn session_name(session: &str) -> String {
+    let id = key(session).id().as_str().to_string();
+    format!("refs/register/sessions/{}/{id}", &id[..2])
+}
+
+// REQ-LEDGER-001, REQ-STORE-006: only the new records are in the stream, each at the path of its hash.
+#[test]
+fn records_are_added_to_their_parent_and_nothing_else_is_said() {
+    let (one, two) = (link('a', AT), void('b'));
+    let records = vec![two.clone(), one.clone(), two.clone()];
+    let plan = StorePlan::records(Some(id('1')), at(AT + 9), Word::Records, records);
+    let text = |record: &Record| String::from_utf8(record.encode().to_vec()).unwrap();
+    let expected = format!(
+        "feature done
+commit refs/register/tmp/12-34-5/ledger
+mark :1
+author gitregister <gitregister@localhost> 1766430009 +0000
+committer gitregister <gitregister@localhost> 1766430009 +0000
+data 8
+records
+
+from {parent}
+M 100644 inline {one_path}
+data {one_size}
+{one_text}
+M 100644 inline {two_path}
+data {two_size}
+{two_text}
+get-mark :1
+done
+",
+        parent = "1".repeat(40),
+        one_path = one.path(),
+        one_size = one.encode().len(),
+        one_text = text(&one),
+        two_path = two.path(),
+        two_size = two.encode().len(),
+        two_text = text(&two),
+    );
+    assert_eq!(stream(&plan, &[]).unwrap(), expected);
+    assert!(one.path().ends_with(&hex_digest(one.encode())));
+
+    let import = plan.import(run(), &BTreeSet::new());
+    assert_eq!(import.written(b"").map(drop), None);
+    let done = written(&plan, &[], &[id('2')]);
+    assert_eq!(done.added(), [one.path(), two.path()]);
+    assert_eq!(done.ledger_commit(), Some(&id('2')));
+    assert_eq!(plan.base(), Some(&id('1')));
+    assert_eq!(plan.merged(), None);
+}
+
+// REQ-STORE-007: a record that the ledger has is not written again.
+#[test]
+fn records_that_are_present_are_left_out() {
+    let (one, two) = (link('a', AT), void('b'));
+    let records = [one.clone(), two.clone()];
+    let plan = StorePlan::records(Some(id('1')), at(AT), Word::Records, records);
+    let text = stream(&plan, &[one.path()]).unwrap();
+    assert!(!text.contains(one.path()) && text.contains(two.path()));
+    assert_eq!(
+        written(&plan, &[one.path()], &[id('2')]).added(),
+        [two.path()]
+    );
+    assert_eq!(stream(&plan, &[one.path(), two.path()]), None);
+    let all = written(&plan, &[one.path(), two.path()], &[]);
+    assert_eq!(all.added(), [""; 0]);
+    assert_eq!(all.ledger_commit(), None);
+}
+
+// REQ-STORE-002
+#[test]
+fn the_first_ledger_has_the_format_and_no_parent() {
+    let record = link('a', AT);
+    for (word, line) in [
+        (Word::Records, "\ndata 8\nrecords\n\n"),
+        (Word::Purge, "\ndata 6\npurge\n\n"),
+        (Word::Scrub, "\ndata 6\nscrub\n\n"),
+    ] {
+        let plan = StorePlan::records(None, at(AT), word, [record.clone()]);
+        let text = stream(&plan, &[]).unwrap();
+        let format = "M 100644 inline format\ndata 21\ngitregister-ledger 1\n\nM 100644 inline ";
+        assert!(text.contains(&format!("{line}{format}links/")), "{text}");
+        assert!(!text.contains("\nfrom ") && !text.contains("\nmerge "));
+    }
+}
+
+/// A ledger with a link and a record of a newer version.
+fn their_ledger() -> (Ledger, String, String) {
+    let newer = format!(
+        r#"{{"commit":"{}","more":1,"t":"link","v":2}}"#,
+        "c".repeat(40)
+    );
+    let path = format!(
+        "links/cc/{}/{}",
+        "c".repeat(40),
+        hex_digest(newer.as_bytes())
+    );
+    let known = link('a', AT);
+    let leaf = |path, bytes| Leaf {
+        path,
+        mode: MODE_FILE,
+        content: Content::Bytes(bytes),
+    };
+    let ledger = Ledger::read([
+        leaf("format", LEDGER_FORMAT),
+        leaf(known.path(), known.encode()),
+        leaf(&path, newer.as_bytes()),
+    ]);
+    (ledger.unwrap(), path, newer)
+}
+
+// REQ-LEDGER-001, REQ-NFR-007: records of unknown format are merged byte for byte.
+#[test]
+fn a_merge_has_two_parents_and_adds_what_is_new() {
+    let (theirs, path, newer) = their_ledger();
+    let plan = StorePlan::merge(Some(id('1')), at(AT), id('2'), &theirs);
+    assert_eq!(plan.merged(), Some(&id('2')));
+    let paths: Vec<&str> = plan.files().map(|(path, _)| path).collect();
+    assert_eq!(paths, [link('a', AT).path(), &path]);
+    let expected = format!(
+        "feature done
+commit refs/register/tmp/12-34-5/ledger
+mark :1
+author gitregister <gitregister@localhost> 1766430000 +0000
+committer gitregister <gitregister@localhost> 1766430000 +0000
+data 6
+merge
+
+from {}
+merge {}
+M 100644 inline {path}
+data {}
+{newer}
+get-mark :1
+done
+",
+        "1".repeat(40),
+        "2".repeat(40),
+        newer.len()
+    );
+    assert_eq!(stream(&plan, &[link('a', AT).path()]).unwrap(), expected);
+}
+
+// REQ-LEDGER-002: with nothing of its own a clone has exactly the other ledger.
+#[test]
+fn a_merge_without_a_ledger_takes_the_other_one() {
+    let (theirs, ..) = their_ledger();
+    let plan = StorePlan::merge(None, at(AT), id('2'), &theirs);
+    assert_eq!(stream(&plan, &[]), None);
+    let (input, moves) = transaction(written(&plan, &[], &[]).decide(&Refs::default()));
+    let expected = format!(
+        "start\ncreate refs/register/ledger {}\ncommit\n",
+        id('2').as_str()
+    );
+    assert_eq!(input, expected);
+    assert_eq!(moves.ledger, Some(id('2')));
+
+    let empty = Ledger::new();
+    let plan = StorePlan::merge(None, at(AT), id('2'), &empty);
+    assert!(plan.is_empty());
+    let nothing = written(&plan, &[], &[]).decide(&Refs::default());
+    assert_eq!(nothing, Decision::Nothing);
+}
+
+// REQ-STORE-002, REQ-REDACT-001
+#[test]
+fn a_session_is_one_commit_without_a_parent() {
+    let (old, new) = (
+        manifest("codex:a", AT + 7, "old"),
+        redacted("new\ndone\nD format\n"),
+    );
+    let blob = BlobId::new(&"b".repeat(40)).unwrap();
+    let snapshots = vec![
+        Snapshot {
+            manifest: old.clone(),
+            transcript: Transcript::Kept(blob),
+        },
+        new_snapshot("codex:a", AT, &new),
+    ];
+    let new_manifest = manifest("codex:a", AT, new.as_str());
+    let mut plan = StorePlan::records(Some(id('1')), at(AT), Word::Records, []);
+    assert!(plan.is_empty());
+    plan.replace_session(&key("codex:a"), Some(id('3')), snapshots)
+        .unwrap();
+    assert!(!plan.is_empty());
+    let session = key("codex:a").id().as_str().to_string();
+    let expected = format!(
+        "feature done
+commit refs/register/tmp/12-34-5/{session}
+mark :1
+author gitregister <gitregister@localhost> 1766430007 +0000
+committer gitregister <gitregister@localhost> 1766430007 +0000
+data 73
+session {session}
+
+M 100644 inline format
+data 22
+gitregister-session 1
+
+M 100644 inline snapshots/{old_id}/manifest
+data {old_size}
+{old_text}
+M 100644 {blob} snapshots/{old_id}/transcript
+M 100644 inline snapshots/{new_id}/manifest
+data {new_size}
+{new_text}
+M 100644 inline snapshots/{new_id}/transcript
+data 18
+new
+done
+D format
+
+get-mark :1
+done
+",
+        blob = "b".repeat(40),
+        old_id = old.snapshot_id().as_str(),
+        old_size = old.encode().len(),
+        old_text = String::from_utf8(old.encode().to_vec()).unwrap(),
+        new_id = new_manifest.snapshot_id().as_str(),
+        new_size = new_manifest.encode().len(),
+        new_text = String::from_utf8(new_manifest.encode().to_vec()).unwrap(),
+    );
+    assert_eq!(stream(&plan, &[]).unwrap(), expected);
+    assert_eq!(written(&plan, &[], &[id('4')]).ledger_commit(), None);
+    let of_plan: Vec<(&SessionId, &str)> = plan.session_refs().collect();
+    let name = session_name("codex:a");
+    assert_eq!(of_plan, [(key("codex:a").id(), name.as_str())]);
+}
+
+// REQ-STORE-002: the author, the committer and the message are those of the vectors.
+#[test]
+fn a_session_commit_says_what_the_vectors_say() {
+    const VECTORS: &str = include_str!("../../../docs/spec/vectors/trees.json");
+    let limits = Limits {
+        max_bytes: VECTORS.len(),
+        ..Limits::TRANSCRIPT_LINE
+    };
+    let file = json::parse(VECTORS.as_bytes(), limits).unwrap();
+    let cases = file.get("session_commits").unwrap().as_array().unwrap();
+    assert!(!cases.is_empty());
+    let text = |value: &Json, key: &str| value.get(key).unwrap().as_str().unwrap().to_string();
+    for case in cases {
+        let entries = case.get("entries").unwrap().as_array().unwrap();
+        let content = |end: &str| -> Vec<String> {
+            let of_kind = entries
+                .iter()
+                .filter(|one| text(one, "path").ends_with(end));
+            of_kind.map(|one| text(one, "text")).collect()
+        };
+        let transcripts: Vec<Redacted> = content("/transcript")
+            .iter()
+            .map(|text| redacted(text))
+            .collect();
+        let manifests = content("/manifest").into_iter();
+        let snapshots = manifests
+            .zip(&transcripts)
+            .map(|(manifest, transcript)| Snapshot {
+                manifest: Manifest::parse(manifest.as_bytes()).unwrap(),
+                transcript: Transcript::New(transcript),
+            });
+        let mut plan = StorePlan::records(None, at(AT), Word::Records, []);
+        plan.replace_session(&key(&text(case, "session")), None, snapshots.collect())
+            .unwrap();
+        let commit = text(case, "commit");
+        let (_, rest) = commit.split_once('\n').unwrap();
+        let (people, message) = rest.split_once("\n\n").unwrap();
+        let expected = format!("mark :1\n{people}\ndata {}\n{message}\nM ", message.len());
+        assert!(stream(&plan, &[]).unwrap().contains(&expected));
+    }
+}
+
+// REQ-REDACT-001, REQ-CAPTURE-005: a plan cannot hold a tree that a reader refuses.
+#[test]
+fn a_session_that_is_not_valid_is_not_planned() {
+    let (one, other) = (redacted("one"), redacted("two"));
+    let mut plan = StorePlan::records(None, at(AT), Word::Records, []);
+    let problem = |session: &str, snapshots: Vec<Snapshot<'_>>| {
+        let mut plan = StorePlan::records(None, at(AT), Word::Records, []);
+        match plan.replace_session(&key(session), None, snapshots) {
+            Err(PlanError::Session(error)) => error.problem,
+            other => panic!("{other:?}"),
+        }
+    };
+    let good = new_snapshot("codex:a", AT, &one);
+    let wrong = Snapshot {
+        transcript: Transcript::New(&other),
+        ..good.clone()
+    };
+    assert_eq!(problem("codex:a", vec![wrong]), SessionTreeProblem::Hash);
+    let foreign = problem("codex:b", vec![good.clone()]);
+    assert_eq!(foreign, SessionTreeProblem::OtherSession);
+    let twice = problem("codex:a", vec![good.clone(), good.clone()]);
+    assert_eq!(twice, SessionTreeProblem::Repeated);
+
+    let session = key("codex:a");
+    let empty = plan.replace_session(&session, None, vec![]);
+    assert_eq!(empty, Err(PlanError::NoSnapshot));
+    assert!(
+        plan.is_empty(),
+        "a refused change leaves the plan as it was"
+    );
+    plan.replace_session(&session, None, vec![good.clone()])
+        .unwrap();
+    let again = plan.replace_session(&session, None, vec![good]);
+    assert_eq!(again, Err(PlanError::SessionTwice));
+    let deleted = plan.delete_session(&session, id('1'));
+    assert_eq!(deleted, Err(PlanError::SessionTwice));
+    for (error, says) in [
+        (PlanError::NoSnapshot, "deleted"),
+        (PlanError::SessionTwice, "twice"),
+        (PlanError::NoName, "bug"),
+    ] {
+        assert!(error.to_string().contains(says));
+    }
+}
+
+// REQ-STORE-007: every ref moves from the value that the plan was computed from, in one transaction.
+#[test]
+fn the_transaction_names_every_old_value_and_the_temporary_refs() {
+    let transcript = redacted("x");
+    let mut plan = StorePlan::records(Some(id('1')), at(AT), Word::Records, [link('a', AT)]);
+    for (session, old) in [("codex:a", Some(id('3'))), ("codex:b", None)] {
+        let snapshots = vec![new_snapshot(session, AT, &transcript)];
+        plan.replace_session(&key(session), old, snapshots).unwrap();
+    }
+    plan.delete_session(&key("codex:c"), id('5')).unwrap();
+
+    // Sessions are in the order of their IDs.
+    let mut of_sessions: Vec<(String, &str)> = ["codex:a", "codex:b", "codex:c"]
+        .map(|session| (key(session).id().as_str().to_string(), session))
+        .to_vec();
+    of_sessions.sort();
+    let new_id = |session: &str| {
+        if session == "codex:a" {
+            id('7')
+        } else {
+            id('8')
+        }
+    };
+    let mut ids = vec![id('6')];
+    let written_ones = of_sessions
+        .iter()
+        .filter(|(_, session)| *session != "codex:c");
+    ids.extend(written_ones.clone().map(|(_, session)| new_id(session)));
+    let written = written(&plan, &[], &ids);
+    assert_eq!(written.ledger_commit(), Some(&id('6')));
+
+    let line = |digit: char| id(digit).as_str().to_string();
+    let mut expected = format!(
+        "start\nupdate refs/register/ledger {} {}\n",
+        line('6'),
+        line('1')
+    );
+    for (_, session) in &of_sessions {
+        let name = session_name(session);
+        expected += &match *session {
+            "codex:a" => format!("update {name} {} {}\n", line('7'), line('3')),
+            "codex:b" => format!("create {name} {}\n", line('8')),
+            _ => format!("delete {name} {}\n", line('5')),
+        };
+    }
+    let mut deletions = format!("delete refs/register/tmp/12-34-5/ledger {}\n", line('6'));
+    for (session_id, session) in written_ones {
+        let new = new_id(session);
+        deletions += &format!(
+            "delete refs/register/tmp/12-34-5/{session_id} {}\n",
+            new.as_str()
+        );
+    }
+    expected += &deletions;
+    let current = refs(Some(id('1')), &[("codex:a", id('3')), ("codex:c", id('5'))]);
+    let (input, moves) = transaction(written.decide(&current));
+    assert_eq!(input, expected + "commit\n");
+    assert_eq!(moves.ledger, Some(id('6')));
+    let of = |session: &str| moves.sessions[key(session).id()].clone();
+    assert_eq!(
+        [of("codex:a"), of("codex:b"), of("codex:c")],
+        [Some(id('7')), Some(id('8')), None]
+    );
+    assert_eq!(moves.sessions.len(), 3);
+
+    let discard = String::from_utf8(written.discard().unwrap()).unwrap();
+    assert_eq!(discard, format!("start\n{deletions}commit\n"));
+}
+
+// REQ-STORE-007
+#[test]
+fn a_plan_goes_on_only_from_the_store_that_it_was_computed_from() {
+    let transcript = redacted("x");
+    let snapshots = || vec![new_snapshot("codex:a", AT, &transcript)];
+    let session = key("codex:a");
+    let (base, old, new) = (id('1'), id('3'), id('7'));
+
+    // Only a session: the ledger stays, and the transaction makes sure of that.
+    let mut plan = StorePlan::records(Some(base.clone()), at(AT), Word::Records, []);
+    plan.replace_session(&session, Some(old.clone()), snapshots())
+        .unwrap();
+    let one = written(&plan, &[], std::slice::from_ref(&new));
+    let current =
+        |ledger: &CommitId, at: &CommitId| refs(Some(ledger.clone()), &[("codex:a", at.clone())]);
+    let (input, moves) = transaction(one.decide(&current(&base, &old)));
+    let start = format!(
+        "start\nverify refs/register/ledger {}\nupdate ",
+        base.as_str()
+    );
+    assert!(input.starts_with(&start), "{input}");
+    assert_eq!(moves.ledger, None);
+    for (ledger, at, decision) in [
+        (&base, &new, Decision::Nothing),
+        (&id('2'), &new, Decision::Nothing),
+        (&id('2'), &old, Decision::Moved),
+        (&base, &id('4'), Decision::Moved),
+    ] {
+        assert_eq!(one.decide(&current(ledger, at)), decision);
+    }
+    assert_eq!(one.decide(&refs(Some(base.clone()), &[])), Decision::Moved);
+    assert_eq!(
+        one.decide(&refs(None, &[("codex:a", old.clone())])),
+        Decision::Moved
+    );
+
+    // The same without a ledger, and with a session that must not exist yet.
+    let mut plan = StorePlan::records(None, at(AT), Word::Records, []);
+    plan.replace_session(&session, None, snapshots()).unwrap();
+    let first = written(&plan, &[], std::slice::from_ref(&new));
+    let (input, _) = transaction(first.decide(&Refs::default()));
+    assert!(input.starts_with("start\nverify refs/register/ledger\ncreate "));
+    let taken = first.decide(&refs(None, &[("codex:a", old.clone())]));
+    assert_eq!(taken, Decision::Moved);
+
+    // A deletion.
+    let mut plan = StorePlan::records(Some(base.clone()), at(AT), Word::Records, []);
+    plan.delete_session(&session, old.clone()).unwrap();
+    let gone = written(&plan, &[], &[]);
+    assert_eq!(gone.discard(), None);
+    assert_eq!(gone.decide(&refs(Some(id('2')), &[])), Decision::Nothing);
+    assert_eq!(gone.decide(&current(&base, &new)), Decision::Moved);
+    let (input, moves) = transaction(gone.decide(&current(&base, &old)));
+    assert!(input.contains(&format!("delete {} ", session_name("codex:a"))));
+    assert_eq!(moves.sessions[session.id()], None);
+
+    // Records and a session that is done already: only the ledger moves.
+    let mut plan = StorePlan::records(Some(base.clone()), at(AT), Word::Records, [link('a', AT)]);
+    plan.replace_session(&session, Some(old.clone()), snapshots())
+        .unwrap();
+    let both = written(&plan, &[], &[id('6'), new.clone()]);
+    let (input, moves) = transaction(both.decide(&current(&base, &new)));
+    assert!(!input.contains("refs/register/sessions/"));
+    assert_eq!((moves.ledger, moves.sessions.len()), (Some(id('6')), 0));
+    assert_eq!(both.decide(&current(&id('2'), &new)), Decision::Moved);
+}
+
+// REQ-NFR-008: what Git printed is taken only when it is one ID for each commit.
+#[test]
+fn the_answer_of_git_is_checked() {
+    let plan = StorePlan::records(None, at(AT), Word::Records, [link('a', AT)]);
+    let hex = "1".repeat(40);
+    let good = [format!("{hex}\n"), "1".repeat(64) + "\n"];
+    for printed in &good {
+        let import = plan.import(run(), &BTreeSet::new());
+        assert!(import.written(printed.as_bytes()).is_some());
+    }
+    let bad = [
+        "".into(),
+        "\n".into(),
+        format!("{hex}\n{hex}\n"),
+        "1".repeat(39),
+        format!(" {hex}"),
+    ];
+    for printed in &bad {
+        let import = plan.import(run(), &BTreeSet::new());
+        assert!(import.written(printed.as_bytes()).is_none(), "{printed:?}");
+    }
+    let import = plan.import(run(), &BTreeSet::new());
+    assert!(import.written(b"\xff").is_none());
+}
+
+// REQ-STORE-007: only a ref that this program made is taken for a leftover of it.
+#[test]
+fn a_temporary_ref_is_read_back_only_from_its_own_name() {
+    let session = key("codex:a").id().as_str().to_string();
+    for of in ["ledger", &session] {
+        for run in [
+            "0-0-0",
+            "18446744073709551615-4294967295-4294967295",
+            "12-34-5",
+        ] {
+            let name = format!("refs/register/tmp/{run}/{of}");
+            assert_eq!(TempRef::parse(&name).unwrap().name(), name);
+        }
+    }
+    let parsed = TempRef::parse("refs/register/tmp/12-34-5/ledger").unwrap();
+    assert_eq!((parsed.run(), parsed.run().nanoseconds()), (run(), 12));
+    for name in [
+        "refs/register/ledger",
+        "refs/register/tmp/12-34-5",
+        "refs/register/tmp/12-34-5/",
+        "refs/register/tmp/12-34-5/other",
+        "refs/register/tmp/12-34-5/ledger/x",
+        "refs/register/tmp/12-34/ledger",
+        "refs/register/tmp/12-34-5-6/ledger",
+        "refs/register/tmp/+12-34-5/ledger",
+        "refs/register/tmp/012-34-5/ledger",
+        "refs/register/tmp/12-34-4294967296/ledger",
+        "refs/register/tmp/18446744073709551616-1-1/ledger",
+        "refs/register/tmp/a-34-5/ledger",
+        "x/refs/register/tmp/12-34-5/ledger",
+    ] {
+        assert_eq!(TempRef::parse(name), None, "{name}");
+    }
+    assert_eq!(delete_temporary(&[]), None);
+    let input = delete_temporary(&[(parsed, id('1'))]).unwrap();
+    let line = format!(
+        "delete refs/register/tmp/12-34-5/ledger {}",
+        id('1').as_str()
+    );
+    assert_eq!(
+        String::from_utf8(input).unwrap(),
+        format!("start\n{line}\ncommit\n")
+    );
+}
+
+// REQ-NFR-008
+#[test]
+fn a_blob_id_is_hex_of_one_of_two_lengths() {
+    for (text, is_id) in [
+        ("a".repeat(40), true),
+        ("0".repeat(64), true),
+        ("a".repeat(41), false),
+        ("A".repeat(40), false),
+        (format!("{}\n", "a".repeat(39)), false),
+        (String::new(), false),
+    ] {
+        let blob = BlobId::new(&text);
+        assert_eq!(blob.is_some(), is_id, "{text:?}");
+        assert!(blob.is_none_or(|blob| blob.as_str() == text));
+    }
+}
+
+/// One commit of a stream as this test reads it: its ref, its parents and its files.
+type Commit = (String, usize, Vec<(String, Vec<u8>)>);
+
+/// Reads a stream by the grammar of `git fast-import`, as far as a plan may use it. None for anything else.
+fn read_stream(mut rest: &[u8]) -> Option<Vec<Commit>> {
+    fn line<'a>(rest: &mut &'a [u8]) -> Option<&'a str> {
+        let end = rest.iter().position(|byte| *byte == b'\n')?;
+        let (line, after) = (&rest[..end], &rest[end + 1..]);
+        *rest = after;
+        std::str::from_utf8(line).ok()
+    }
+    fn data<'a>(rest: &mut &'a [u8]) -> Option<&'a [u8]> {
+        let size = line(rest)?.strip_prefix("data ")?.parse().ok()?;
+        let (data, after) = rest.split_at_checked(size)?;
+        *rest = after.strip_prefix(b"\n")?;
+        Some(data)
+    }
+    let mut commits: Vec<Commit> = Vec::new();
+    (line(&mut rest)? == "feature done").then_some(())?;
+    loop {
+        let next = line(&mut rest)?;
+        if next == "done" {
+            return rest.is_empty().then_some(commits);
+        } else if let Some(name) = next.strip_prefix("commit ") {
+            commits.push((name.to_string(), 0, vec![]));
+            let marked = line(&mut rest)? == format!("mark :{}", commits.len());
+            let written = line(&mut rest)?.starts_with("author ");
+            let committed = line(&mut rest)?.starts_with("committer ");
+            (marked && written && committed).then_some(())?;
+            data(&mut rest)?;
+        } else if next.starts_with("from ") || next.starts_with("merge ") {
+            commits.last_mut()?.1 += 1;
+        } else if let Some(path) = next.strip_prefix("M 100644 inline ") {
+            let bytes = data(&mut rest)?.to_vec();
+            commits.last_mut()?.2.push((path.to_string(), bytes));
+        } else {
+            (next == format!("get-mark :{}", commits.len())).then_some(())?;
+        }
+    }
+}
+
+/// Lines that mean something in a stream, and other bytes that could confuse a reader.
+const PIECES: [&str; 10] = [
+    "done\n",
+    "D format\n",
+    "\n",
+    "data 5\n",
+    "M 100644 inline x\n",
+    "\0",
+    "é",
+    "\"",
+    "reset refs/x\n",
+    "a",
+];
+
+// REQ-REDACT-001, REQ-LEDGER-001: whatever a transcript says, the stream has exactly the files of the plan.
+#[test]
+fn no_content_can_change_what_a_stream_means() {
+    #[derive(Debug)]
+    struct Input {
+        base: bool,
+        links: Vec<u64>,
+        transcripts: Vec<Vec<String>>,
+    }
+    let generate = |rng: &mut Rng, size: usize| Input {
+        base: rng.below(2) == 0,
+        links: (0..rng.below(4))
+            .map(|_| AT + rng.below(3) as u64)
+            .collect(),
+        transcripts: (0..rng.below(3))
+            .map(|_| {
+                let texts = 0..1 + rng.below(2);
+                let text = |_| {
+                    (0..rng.below(size + 1))
+                        .map(|_| *rng.pick(&PIECES))
+                        .collect()
+                };
+                texts.map(text).collect()
+            })
+            .collect(),
+    };
+    check(3000, 12, generate, |input| {
+        let texts: Vec<Vec<Redacted>> = input
+            .transcripts
+            .iter()
+            .map(|texts| texts.iter().map(|text| redacted(text)).collect())
+            .collect();
+        let base = input.base.then(|| id('1'));
+        let links = input.links.iter().map(|seconds| link('a', *seconds));
+        let mut plan = StorePlan::records(base, at(AT), Word::Records, links.clone());
+        let mut expected: Vec<Commit> = vec![];
+        let mut sessions = vec![];
+        for (number, texts) in texts.iter().enumerate() {
+            let session = format!("codex:{number}");
+            let of_each = texts.iter().zip(AT..);
+            let snapshots: Vec<_> = of_each
+                .map(|(text, ended)| new_snapshot(&session, ended, text))
+                .collect();
+            let mut files = vec![("format".to_string(), SESSION_FORMAT.to_vec())];
+            for (one, text) in snapshots.iter().zip(texts) {
+                let directory = format!("snapshots/{}", one.manifest.snapshot_id().as_str());
+                files.push((
+                    format!("{directory}/manifest"),
+                    one.manifest.encode().to_vec(),
+                ));
+                files.push((format!("{directory}/transcript"), text.as_bytes().to_vec()));
+            }
+            plan.replace_session(&key(&session), None, snapshots)
+                .unwrap();
+            // What is written can be read.
+            let leaves = files.iter().map(|(path, bytes)| Leaf {
+                path,
+                mode: MODE_FILE,
+                content: Content::Bytes(bytes),
+            });
+            assert!(SessionTree::read(&key(&session), leaves).is_ok());
+            let name = format!("refs/register/tmp/12-34-5/{}", key(&session).id().as_str());
+            sessions.push((name, 0, files));
+        }
+        sessions.sort();
+        let mut added: Vec<_> = links
+            .map(|record| (record.path().to_string(), record.encode().to_vec()))
+            .collect();
+        added.sort();
+        added.dedup();
+        if !added.is_empty() {
+            let format = [("format".to_string(), LEDGER_FORMAT.to_vec())];
+            let format = format.into_iter().filter(|_| !input.base);
+            let name = "refs/register/tmp/12-34-5/ledger".to_string();
+            expected.push((name, usize::from(input.base), format.chain(added).collect()));
+        }
+        expected.extend(sessions);
+        match plan.import(run(), &BTreeSet::new()).stream() {
+            Some(stream) => read_stream(stream) == Some(expected),
+            None => expected.is_empty() && plan.is_empty(),
+        }
+    });
+}

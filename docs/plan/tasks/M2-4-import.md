@@ -17,7 +17,7 @@ After this packet a person can run `gitregister import run.jsonl --provider my-a
 - REQ-PRIV-005: nothing free-text reaches the ledger (the entry is the manifest's projection).
 - REQ-NFR-004 (measured here): capturing a 30 MiB transcript takes under 2 s.
 
-Read: ARCHITECTURE §5.3 (the nine steps; this packet is those steps), §4.5 (`captured/<session id>`, configuration keys), §5.1 (write steps), §6, §7.5; FORMATS §3.3, §4, §5; DECISIONS D14, D20 to D22; the reports of M2-2, M2-3 and M2-4-adapter-generic, and the notes "For the capture packet" in `docs/plan/STATUS.md` (four of them are rules for this packet).
+Read: ARCHITECTURE §5.3 (the nine steps; this packet is those steps), §4.5 (`captured/<session id>`, configuration keys), §5.1 (write steps), §6, §7.5; FORMATS §3.3, §4, §5; DECISIONS D14, D20 to D22, D29; the reports of M2-2, M2-3 and M2-4-adapter-generic, and the notes "For the capture packet" in `docs/plan/STATUS.md` (four of them are rules for this packet).
 
 ## Design
 
@@ -53,9 +53,11 @@ Read through `git config` on the code repository (reading forms only, with `-z`)
 2. Read the file through the host with the size limit; detect or take the format; `--provider` must agree with the header of a generic file when both are there (status 2 and which two values, escaped), and is required when the format has none.
 3. Take the lock (bounded wait as §5.1 says; busy past it: status 2, "another gitregister command is running; try again").
 4. Read the ledger part for the session, decide, build the `StorePlan` of M2-2 (the new session tree with the snapshots that stay and the new one; the SessionEntry), apply it. `Moved`: read again and decide again, at most three times.
-5. Write `captured/`, release the lock, print one or two lines: what happened (`captured`, `unchanged`, `already recorded`, `purged: not captured`), the session key, the size, the number of redactions by kind, and what it replaced. `--json` gives the same facts. Never a byte of the transcript.
+5. Write `captured/`, release the lock, print one or two lines: what happened (`captured`, `completed`, `unchanged`, `already recorded`, `purged: not captured`), the session key, the size, the number of redactions by kind, and what it replaced. `--json` gives the same facts. Never a byte of the transcript.
 
-Crash test as in M2-2: the host wrapper stops at every call; the next `import` of the same file leaves exactly the state of an undisturbed run.
+Crash test as in M2-2: the host wrapper stops at every call; the next `import` of the same file leaves exactly the state of an undisturbed run. Two more starting states, built by hand with plain Git, are the halves that a killed Git can leave (DECISIONS D29): the ledger has the SessionEntry and the session ref is still at its old commit (or absent), and the session ref has the new tree while the ledger lacks the entry. One `import` of the same file completes each, adds no second record, and prints `captured` or `completed` and not `unchanged`.
+
+The store API as built (report of M2-2): `Store::read_session` gives the manifests and `SessionManifests::kept` the snapshots that stay; `Store::read_session_content(session, chosen)` checks every transcript against its manifest and returns one; `StorePlan::records(base, at, Word::Records, records)` then `replace_session(session, old, snapshots)`; new transcript bytes enter only as `Transcript::New(&Redacted)`. `StoreError::Session` and `StoreError::SessionCommit` name the commit of a session ref that is not valid: a capture that has a tree to write replaces that commit (FORMATS §4, "Invalid trees"), unless the error says the tree is of a newer format, which stops the import with status 2 and "update gitregister".
 
 ### `redact --check <file> [--json]`
 

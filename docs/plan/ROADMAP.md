@@ -54,6 +54,6 @@ M4 starts with a spike packet in `tests/e2e` against plain Git remotes, before a
 | `M2-4-adapter-generic` | adapters: the reader interface, the generic transcript format, the facts of a session, the AgentSession v1 view | M1 (beside M2-2) |
 | `M2-4-import` | core: the capture plan (redact, manifest, entry, what it replaces). cli: `import`, `redact --check` | M2-2, M2-3, M2-4-adapter-generic |
 | `M2-5-queries` | render: text, Markdown, JSON, HTML. cli: `link`, `unlink`, `show`, `sessions`, `transcript`, each with `--json` | M2-4 |
-| `M2-6-verify-repair` | `verify` (structure, history, signatures as not checked, content), with a ledger check that reports every problem and not only the first; `repair` | M2-5 |
+| `M2-6-verify-repair` | `verify` (structure, history, signatures as not checked, content), with a ledger check that reports every problem and not only the first; `repair`, which also packs (D30). Host: `remove_dir`, the store created with the `files` ref format on every Git that has the option, code commands refuse `--textconv`, `--ext-diff` and `--filters` | M2-5 |
 | `M2-7-e2e` | acceptance tester: the footprint, repository and crash rows of the scenario matrix, written from the specification alone | M2-3 onwards, beside the others |
 

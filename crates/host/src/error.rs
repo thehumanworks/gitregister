@@ -27,6 +27,8 @@ pub enum HostError {
         operation: &'static str,
         status: i32,
     },
+    /// A command that is not on the list of those that read was meant for the user's repository.
+    NotReading { command: String },
     /// The repository has no store yet.
     NoStore,
     /// There is no such program on `PATH`.
@@ -105,6 +107,10 @@ impl fmt::Display for HostError {
             HostError::GitFailed { operation, status } => write!(
                 f,
                 "`git {operation}` failed with status {status}. Check the repository with `git fsck`, and its configuration with `git config --list`."
+            ),
+            HostError::NotReading { command } => write!(
+                f,
+                "`git {command}` was not run, because it is not known to leave the repository as it is. This is a bug of gitregister; please report it."
             ),
             HostError::NoStore => write!(
                 f,

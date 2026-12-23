@@ -14,7 +14,7 @@ After this packet `gitregister` is a real command-line program: it parses argume
 - REQ-STORE-001, REQ-STORE-003: `init` creates the store; nothing else in the repository changes.
 - REQ-NFR-006, REQ-NFR-008: no content in messages; foreign text is escaped for the terminal.
 
-Read: ARCHITECTURE §4.1, §4.5, §7.1, §7.3, §7.5 (new: commands, output and exit status); DECISIONS D26, D27; the reports of M2-1 and M2-2.
+Read: ARCHITECTURE §4.1, §4.5, §7.1, §7.3, §7.5 (new: commands, output and exit status); DECISIONS D26, D27, D29, D30; the reports of M2-1 and M2-2. The store is read through `register_host::Store` (`ledger_head`, `read_ledger_part`, `read_ledger`); `StoreError::Damaged` carries what the `ledger` check of `doctor` prints. The empty directories under `refs/register/tmp/` that a killed Git can leave are not leftovers for `doctor` (nothing can remove them before M2-6).
 
 ## Design
 
@@ -67,6 +67,7 @@ One line per check: `ok`, `warn` or `fail`, the check's name, and for anything b
 | permissions | `register/` readable or writable by others (warn, with the `chmod` to run) |
 | lock | the filesystem has no advisory locks (warn, D26); held right now (ok, says so) |
 | leftovers | refs under `refs/register/tmp/`, `fast_import_crash_*` files, temporary files of an interrupted write (warn, fix `gitregister repair`; `repair` itself is M2-6) |
+| objects | more than about 6,700 loose objects in the store, counted as Git does it (the files of `objects/17` times 256) (warn, fix `gitregister repair`, which packs; DECISIONS D30) |
 | ledger | `refs/register/ledger` does not resolve to a commit with a readable tree (fail, fix `gitregister verify`) |
 | binary | `git register` on `PATH` is not this binary, or not found (warn, with what to add) |
 

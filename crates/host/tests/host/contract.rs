@@ -168,14 +168,17 @@ fn the_fake_answers_expected_calls_in_order_and_remembers_others() {
     fake.expect(Call::run("ps", &["-p"], b""), Ok(output("2")));
 
     assert!(fake.run("ps", &["-p"], b"").is_err(), "too early");
-    assert!(fake.git(Repo::Code, &["a"], b"in").is_err());
+    assert!(fake.git(Repo::Code, &["rev-parse"], b"in").is_err());
     assert_eq!(fake.git(Repo::Store, &["a"], b"in"), Ok(output("1")));
     assert_eq!(fake.missing(), 1);
     assert_eq!(fake.run("ps", &["-p"], b""), Ok(output("2")));
     assert_eq!(fake.missing(), 0);
     assert!(fake.run("ps", &["-p"], b"").is_err(), "one answer each");
     assert_eq!(fake.unexpected().len(), 3);
-    assert_eq!(fake.unexpected()[1], Call::git(Repo::Code, &["a"], b"in"));
+    assert_eq!(
+        fake.unexpected()[1],
+        Call::git(Repo::Code, &["rev-parse"], b"in")
+    );
 
     fake.spawn_detached(&["drain"]).unwrap();
     assert_eq!(fake.spawned, [["drain"]]);

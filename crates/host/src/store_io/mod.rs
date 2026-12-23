@@ -1,0 +1,85 @@
+//! Reading the store as the values of the core, and writing a plan to it. This is the only code that reads or writes
+//! objects of the register (ARCHITECTURE sections 4.2 to 4.4, 5.1 and 7.2).
+//!
+//! What is read is not trusted, because it can come from a remote: Git says of what kind and how large an object is
+//! before its content is asked for, and the core checks the content. Reading changes nothing and takes no lock.
+
+mod apply;
+mod error;
+mod ledger;
+mod leftovers;
+mod objects;
+mod refs;
+mod session;
+
+pub use apply::Applied;
+pub use error::{Damage, ObjectKind, StoreError};
+pub use ledger::LedgerPart;
+pub use session::{SessionContent, SessionManifests};
+
+use crate::{Host, HostError, Layout, Output, Repo};
+
+/// How much one read accepts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// Files in the part of a ledger that is read. The default is 1,000,000.
+    pub ledger_files: usize,
+    /// Bytes in those files together. The default is 512 MiB.
+    pub ledger_bytes: u64,
+    /// Files in the tree of a session: two for each snapshot and one. The default is 1,024.
+    pub session_files: usize,
+    /// Bytes in a transcript: `register.maxTranscriptBytes`. The default is 32 MiB.
+    pub transcript_bytes: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Limits {
+        Limits {
+            ledger_files: 1_000_000,
+            ledger_bytes: 512 * 1024 * 1024,
+            session_files: 1024,
+            transcript_bytes: 32 * 1024 * 1024,
+        }
+    }
+}
+
+/// The store of a repository. It has to exist (`RealHost::ensure_store`).
+pub struct Store<'h, H: Host> {
+    host: &'h mut H,
+    /// The directory of the store.
+    directory: String,
+    limits: Limits,
+}
+
+impl<'h, H: Host> Store<'h, H> {
+    /// The store in `layout`.
+    pub fn new(host: &'h mut H, layout: &Layout, limits: Limits) -> Store<'h, H> {
+        Store {
+            host,
+            directory: layout.store(),
+            limits,
+        }
+    }
+
+    fn git(&mut self, args: &[&str], stdin: &[u8]) -> Result<Output, StoreError> {
+        Ok(self.host.git(Repo::Store, args, stdin)?)
+    }
+
+    /// What a command printed that has to succeed.
+    fn ask(
+        &mut self,
+        operation: &'static str,
+        args: &[&str],
+        stdin: &[u8],
+    ) -> Result<Vec<u8>, StoreError> {
+        let output = self.git(args, stdin)?;
+        match output.status {
+            0 => Ok(output.stdout),
+            status => Err(failed(operation, status)),
+        }
+    }
+}
+
+fn failed(operation: &'static str, status: i32) -> StoreError {
+    StoreError::Host(HostError::GitFailed { operation, status })
+}

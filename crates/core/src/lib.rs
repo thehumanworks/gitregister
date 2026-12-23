@@ -18,6 +18,7 @@ pub mod detect;
 pub mod ids;
 pub mod json;
 pub mod ledger;
+pub mod plan;
 pub mod record;
 pub mod redaction;
 pub mod session_tree;

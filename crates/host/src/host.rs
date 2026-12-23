@@ -5,7 +5,7 @@ use crate::HostError;
 /// The repository that a Git command works on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Repo {
-    /// The user's repository. Nothing writes to it.
+    /// The user's repository. Nothing writes to it: only the commands of [`crate::CODE_COMMANDS`] run on it.
     Code,
     /// The private repository `register/store.git` inside it.
     Store,

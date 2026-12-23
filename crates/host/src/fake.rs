@@ -7,7 +7,10 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::ErrorKind;
 
-use crate::{DirEntry, EntryKind, Host, HostError, Listing, Locked, MAX_DIR_ENTRIES, Output, Repo};
+use crate::{
+    DirEntry, EntryKind, Host, HostError, Listing, Locked, MAX_DIR_ENTRIES, Output, Repo,
+    code_commands,
+};
 
 /// A call of a program.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,7 +77,7 @@ impl FakeHost {
         self.expected.push_back((call, answer));
     }
 
-    /// The calls that came and were not the next one expected. Each got an error.
+    /// The calls that came and were not the next one expected, or that no host runs. Each got an error.
     pub fn unexpected(&self) -> &[Call] {
         &self.unexpected
     }
@@ -133,7 +136,12 @@ impl FakeHost {
 
 impl Host for FakeHost {
     fn git(&mut self, repo: Repo, args: &[&str], stdin: &[u8]) -> Result<Output, HostError> {
-        self.answer(Call::git(repo, args, stdin), "git")
+        let call = Call::git(repo, args, stdin);
+        if let Err(refused) = code_commands::check(repo, args) {
+            self.unexpected.push(call);
+            return Err(refused);
+        }
+        self.answer(call, "git")
     }
 
     fn run(&mut self, program: &str, args: &[&str], stdin: &[u8]) -> Result<Output, HostError> {

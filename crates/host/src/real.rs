@@ -11,8 +11,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::environment::{Environment, git_dir_option, store_options};
 use crate::process::capture;
 use crate::{
-    Host, HostError, Layout, Listing, Locked, MAX_DIR_ENTRIES, Mode, Output, Repo, discover, files,
-    store,
+    Host, HostError, Layout, Listing, Locked, MAX_DIR_ENTRIES, Mode, Output, Repo, code_commands,
+    discover, files, store,
 };
 
 /// The machine, seen from one working directory with one environment.
@@ -95,6 +95,7 @@ impl Drop for RealHost {
 
 impl Host for RealHost {
     fn git(&mut self, repo: Repo, args: &[&str], stdin: &[u8]) -> Result<Output, HostError> {
+        code_commands::check(repo, args)?;
         let (git, layout) = self.find()?;
         let mut command = Command::new(git);
         match repo {

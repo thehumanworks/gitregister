@@ -4,10 +4,13 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use register_host::{Host, HostError, LOCAL_ENV_VARS, Mode, RealHost, Repo};
+use register_host::fake::FakeHost;
+use register_host::{
+    CODE_COMMANDS, CONFIG_READS, Host, HostError, LOCAL_ENV_VARS, Mode, RealHost, Repo,
+};
 
-use crate::support::{Footprint, git, make_repository, plain_env};
-use crate::{host, host_with, with_repository};
+use crate::support::{Footprint, TempDir, git, make_repository, plain_env};
+use crate::{fake_git, host, host_with, real_git, with_repository};
 
 /// The output of a Git command that has to succeed.
 fn ask(host: &mut RealHost, repo: Repo, args: &[&str], stdin: &[u8]) -> String {
@@ -21,15 +24,17 @@ fn status(host: &mut RealHost, repo: Repo, args: &[&str]) -> i32 {
     host.git(repo, args, b"").unwrap().status
 }
 
-/// The environment that a Git command itself runs in: an alias starts the program `env` from it.
+/// The environment that a Git command itself runs in. `print_env` puts a Git first on `PATH` that prints it.
 fn environment_of(host: &mut RealHost, repo: Repo) -> Vec<String> {
-    let text = ask(
-        host,
-        repo,
-        &["-c", "alias.print-env=!env", "print-env"],
-        b"",
-    );
+    let text = ask(host, repo, &["cat-file", "--print-env"], b"");
     text.lines().map(str::to_string).collect()
+}
+
+/// A Git that prints its environment for `cat-file --print-env`, and else is the one of the tests.
+fn print_env(dir: &TempDir) -> String {
+    let git = real_git();
+    let body = format!("case \"$*\" in *--print-env) exec env;; *) exec '{git}' \"$@\";; esac");
+    fake_git(dir, &body)
 }
 
 /// Puts a hook at `path` that leaves a mark, and gives the path of the mark.
@@ -119,8 +124,11 @@ fn a_code_command_uses_the_repository_that_was_found_and_no_other() {
             ("GIT_PREFIX", "sub/"),
         ],
     );
-    let files = ask(&mut host, Repo::Code, &["ls-files"], b"");
-    assert_eq!(files, "file\nstaged\n");
+    // `:<path>` is an entry of the index.
+    for (entry, is_there) in [(":file", true), (":staged", true), (":f", false)] {
+        let found = status(&mut host, Repo::Code, &["cat-file", "-e", entry]);
+        assert_eq!(found == 0, is_there, "{entry}");
+    }
     assert_ne!(
         status(&mut host, Repo::Code, &["cat-file", "-e", blob.trim_end()]),
         0
@@ -150,7 +158,10 @@ fn a_code_command_in_a_linked_worktree_sees_that_worktree() {
     let mut host = host(&linked);
     let head = ask(&mut host, Repo::Code, &["rev-parse", "HEAD"], b"");
     assert_eq!(head, git(&code, &["rev-parse", "side"]));
-    assert_eq!(ask(&mut host, Repo::Code, &["ls-files"], b""), "file\n");
+    for (entry, is_there) in [(":file", true), (":staged", false)] {
+        let found = status(&mut host, Repo::Code, &["cat-file", "-e", entry]);
+        assert_eq!(found == 0, is_there, "{entry}");
+    }
 }
 
 // REQ-STORE-001: neither the user, nor the system, nor the store itself makes a store command do more.
@@ -334,22 +345,21 @@ fn replacements_are_not_followed() {
     let (head, parent) = ids.trim_end().split_once('\n').unwrap();
     git(&code, &["replace", head, parent]);
     let mut host = host_with(&code, &[("GIT_NO_REPLACE_OBJECTS", "0")]);
-    let body = ask(
-        &mut host,
-        Repo::Code,
-        &["log", "-1", "--format=%s", head],
-        b"",
-    );
-    assert_eq!(body, "two\n");
-    assert_eq!(git(&code, &["log", "-1", "--format=%s", head]), "one\n");
+    let show = ["cat-file", "commit", head];
+    let commit = ask(&mut host, Repo::Code, &show, b"");
+    assert!(commit.ends_with("\n\ntwo\n"), "{commit}");
+    assert!(git(&code, &show).ends_with("\n\none\n"));
 }
 
 // REQ-PRIV-001, REQ-CAPTURE-008: nothing that runs behind a user's back may stop for a question.
 #[test]
 fn a_background_host_never_asks_and_every_host_forbids_fetching() {
-    let (_dir, code) = with_repository();
+    let (dir, code) = with_repository();
+    let path = format!("{}:{}", print_env(&dir), std::env::var("PATH").unwrap());
     for (mode, asks) in [(Mode::Foreground, true), (Mode::Background, false)] {
-        let env = plain_env(Path::new("/dev/null"));
+        let mut env = plain_env(Path::new("/dev/null"));
+        env.retain(|(name, _)| name != "PATH");
+        env.push(("PATH".into(), path.clone().into()));
         let mut host = RealHost::new(code.clone().into(), env, "/bin/sh".into(), mode);
         host.ensure_store().unwrap();
         for repo in [Repo::Code, Repo::Store] {
@@ -395,4 +405,90 @@ fn a_status_other_than_zero_is_an_answer() {
             0
         );
     }
+}
+
+// REQ-STORE-004: the list is closed. A new command needs a look at what it can write, and a change here.
+#[test]
+fn only_commands_that_read_run_on_the_code_repository() {
+    assert_eq!(
+        CODE_COMMANDS,
+        [
+            "cat-file",
+            "config",
+            "diff-tree",
+            "for-each-ref",
+            "ls-tree",
+            "merge-base",
+            "patch-id",
+            "rev-list",
+            "rev-parse"
+        ]
+    );
+    assert_eq!(
+        CONFIG_READS,
+        [
+            "--get",
+            "--get-all",
+            "--get-regexp",
+            "--get-urlmatch",
+            "--list"
+        ]
+    );
+
+    let (_dir, code) = with_repository();
+    let before = Footprint::of(&code);
+    let mut host = host(&code);
+    let mut fake = FakeHost::new();
+    let refused: [&[&str]; 18] = [
+        &[],
+        &["update-ref", "refs/heads/x", "HEAD"],
+        &["fast-import"],
+        &["hash-object", "-w", "--stdin"],
+        &["fetch"],
+        &["push"],
+        &["log"],
+        &["gc"],
+        // No option before the subcommand, where an alias could be given a name.
+        &["-c", "alias.rev-parse=!touch x", "rev-parse"],
+        &["--git-dir=x", "rev-parse"],
+        &["config"],
+        &["config", "user.name", "x"],
+        &["config", "user.name", "x", "--get"],
+        &["config", "--add", "user.name", "x"],
+        &["config", "--unset", "core.bare"],
+        &["config", "set", "user.name", "x"],
+        &["diff-tree", "--output=written", "HEAD"],
+        &["rev-list", "--output", "written", "HEAD"],
+    ];
+    for args in refused {
+        let command = args.first().copied().unwrap_or_default().to_string();
+        let refusal = Err(HostError::NotReading { command });
+        assert_eq!(host.git(Repo::Code, args, b""), refusal, "{args:?}");
+        assert_eq!(fake.git(Repo::Code, args, b""), refusal, "{args:?}");
+    }
+    assert_eq!(fake.unexpected().len(), refused.len());
+    // A second action beside one that reads is refused by Git.
+    let both = ["config", "--get", "--add", "user.name", "x"];
+    assert_ne!(status(&mut host, Repo::Code, &both), 0);
+    assert_eq!(Footprint::of(&code), before);
+
+    // Each of the others does run.
+    let tree = "HEAD^{tree}";
+    let accepted: [&[&str]; 11] = [
+        &["cat-file", "-e", "HEAD"],
+        &["config", "--get", "core.bare"],
+        &["config", "--get-all", "-z", "core.bare"],
+        &["config", "--get-regexp", "core"],
+        &["config", "--list", "-z"],
+        &["diff-tree", "HEAD~1", "HEAD"],
+        &["for-each-ref"],
+        &["ls-tree", "-z", tree],
+        &["merge-base", "HEAD", "side"],
+        &["patch-id", "--stable"],
+        &["rev-list", "HEAD"],
+    ];
+    for args in accepted {
+        assert_eq!(status(&mut host, Repo::Code, args), 0, "{args:?}");
+    }
+    assert_eq!(Footprint::of(&code), before);
 }

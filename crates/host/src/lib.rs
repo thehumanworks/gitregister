@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
+mod code_commands;
 mod discover;
 mod environment;
 mod error;
@@ -17,7 +18,9 @@ pub mod log;
 mod process;
 mod real;
 mod store;
+mod store_io;
 
+pub use code_commands::{CODE_COMMANDS, CONFIG_READS};
 pub use discover::{GitVersion, Layout, ObjectFormat};
 pub use environment::{LOCAL_ENV_VARS, Mode};
 pub use error::HostError;
@@ -25,3 +28,7 @@ pub use files::MAX_DIR_ENTRIES;
 pub use host::{DirEntry, EntryKind, Host, Listing, Locked, Output, Repo};
 pub use process::MAX_OUTPUT_BYTES;
 pub use real::RealHost;
+pub use store_io::{
+    Applied, Damage, LedgerPart, Limits, ObjectKind, SessionContent, SessionManifests, Store,
+    StoreError,
+};

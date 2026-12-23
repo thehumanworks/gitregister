@@ -120,6 +120,7 @@ impl Entry {
             | HostError::UnsupportedPath { .. } => (Kind::Repository, "", None),
             HostError::NoStore => (Kind::NoStore, "", None),
             HostError::ProgramNotFound { .. } => (Kind::ProgramNotFound, "", None),
+            HostError::NotReading { .. } => (Kind::ProgramFailed, "", None),
             HostError::GitFailed { status, .. } => (Kind::ProgramFailed, "status", Some(*status)),
             HostError::Killed { signal, .. } => (Kind::Killed, "signal", Some(*signal)),
             HostError::OutputTooLarge { .. }

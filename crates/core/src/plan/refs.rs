@@ -1,0 +1,211 @@
+//! The refs of a plan (ARCHITECTURE section 5.1, step 2): the temporary ones that hold new commits, and the one
+//! transaction that moves the real ones.
+
+use std::collections::BTreeMap;
+
+use register_kernel::names::LEDGER_REF;
+
+use super::{SessionChange, Written};
+use crate::ids::{CommitId, SessionId};
+
+/// Where the temporary refs are. Nothing reads them.
+const TEMP_REFS: &str = "refs/register/tmp/";
+
+/// One attempt to write to the store. It names the temporary refs, so no two attempts may be equal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Run {
+    nanoseconds: u64,
+    process: u32,
+    number: u32,
+}
+
+impl Run {
+    /// The attempt that `process` starts at this time, in nanoseconds since 1970, as its `number`th.
+    pub fn new(nanoseconds: u64, process: u32, number: u32) -> Run {
+        Run {
+            nanoseconds,
+            process,
+            number,
+        }
+    }
+
+    /// When it started, in nanoseconds since 1970.
+    pub fn nanoseconds(self) -> u64 {
+        self.nanoseconds
+    }
+}
+
+/// A temporary ref.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TempRef {
+    pub(super) run: Run,
+    /// The session whose new commit it holds, or none for the ledger.
+    pub(super) session: Option<SessionId>,
+}
+
+impl TempRef {
+    /// The name of the ref: numbers, and the word `ledger` or a session ID.
+    pub fn name(&self) -> String {
+        let Run {
+            nanoseconds,
+            process,
+            number,
+        } = self.run;
+        let of = self.session.as_ref().map_or("ledger", SessionId::as_str);
+        format!("{TEMP_REFS}{nanoseconds}-{process}-{number}/{of}")
+    }
+
+    /// The ref with this name, when the name is exactly what [`TempRef::name`] gives.
+    pub fn parse(name: &str) -> Option<TempRef> {
+        let (run, of) = name.strip_prefix(TEMP_REFS)?.split_once('/')?;
+        let (nanoseconds, rest) = run.split_once('-')?;
+        let (process, number) = rest.split_once('-')?;
+        let run = Run {
+            nanoseconds: nanoseconds.parse().ok()?,
+            process: process.parse().ok()?,
+            number: number.parse().ok()?,
+        };
+        let found = TempRef {
+            run,
+            session: SessionId::new(of),
+        };
+        // Refuses other spellings of a number, and every word but `ledger`.
+        (found.name() == name).then_some(found)
+    }
+
+    /// The attempt that made it.
+    pub fn run(&self) -> Run {
+        self.run
+    }
+}
+
+/// The refs that a plan is about, as they are in the store.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Refs {
+    /// The commit of the ledger.
+    pub ledger: Option<CommitId>,
+    /// The commit of each session that has one. Sessions that the plan does not change are not looked at.
+    pub sessions: BTreeMap<SessionId, CommitId>,
+}
+
+/// The refs that a transaction moves.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Moves {
+    /// The new ledger, when it moves.
+    pub ledger: Option<CommitId>,
+    /// Each session that changes with its new commit, or none when its ref is deleted.
+    pub sessions: BTreeMap<SessionId, Option<CommitId>>,
+}
+
+/// What is left to do once the objects are in the store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Decision {
+    /// Everything that the plan asks for is there already.
+    Nothing,
+    /// The store is not as it was when the plan was computed.
+    Moved,
+    /// The input of `git update-ref --stdin`, and what it moves.
+    Transaction { input: Vec<u8>, moves: Moves },
+}
+
+impl Written<'_> {
+    /// What to do with the refs, given how they are now.
+    pub fn decide(&self, current: &Refs) -> Decision {
+        let commits = self.commits.iter();
+        let of_sessions: BTreeMap<&SessionId, &CommitId> = commits
+            .filter_map(|(place, id)| Some((place.session.as_ref()?, id)))
+            .collect();
+        let sessions = self.plan.sessions.iter();
+        let open: Vec<(&SessionId, &SessionChange<'_>, Option<&CommitId>)> = sessions
+            .map(|(id, change)| (id, change, of_sessions.get(id).copied()))
+            .filter(|(id, _, new)| current.sessions.get(*id) != *new)
+            .collect();
+        if self.added.is_empty() && open.is_empty() {
+            return Decision::Nothing;
+        }
+        let is_as_planned = current.ledger.as_ref() == self.plan.base()
+            && open
+                .iter()
+                .all(|(id, change, _)| current.sessions.get(*id) == change.old.as_ref());
+        if !is_as_planned {
+            return Decision::Moved;
+        }
+
+        let ledger = if self.added.is_empty() {
+            None
+        } else {
+            // Without a commit of its own the plan takes the merged ledger as it is.
+            self.ledger_commit().or(self.plan.merged())
+        };
+        let mut transaction = Transaction::new();
+        match ledger {
+            Some(new) => transaction.change(LEDGER_REF, Some(new), self.plan.base()),
+            // The sessions were planned from this ledger, so it must still be there.
+            None => transaction.verify(LEDGER_REF, self.plan.base()),
+        }
+        for (_, change, new) in &open {
+            transaction.change(&change.name, *new, change.old.as_ref());
+        }
+        for (place, id) in &self.commits {
+            transaction.change(&place.name(), None, Some(id));
+        }
+        let moved = |(id, _, new): (&SessionId, _, Option<&CommitId>)| (id.clone(), new.cloned());
+        Decision::Transaction {
+            input: transaction.finish(),
+            moves: Moves {
+                ledger: ledger.cloned(),
+                sessions: open.into_iter().map(moved).collect(),
+            },
+        }
+    }
+
+    /// The input of `git update-ref --stdin` that deletes the temporary refs and does nothing else, or none when there
+    /// is no temporary ref.
+    pub fn discard(&self) -> Option<Vec<u8>> {
+        delete_temporary(&self.commits)
+    }
+}
+
+/// The input of `git update-ref --stdin` that deletes these temporary refs, each only while it has this commit. None
+/// when there are none.
+pub fn delete_temporary(refs: &[(TempRef, CommitId)]) -> Option<Vec<u8>> {
+    let mut transaction = Transaction::new();
+    for (place, id) in refs {
+        transaction.change(&place.name(), None, Some(id));
+    }
+    (!refs.is_empty()).then(|| transaction.finish())
+}
+
+/// The text of a transaction. It starts and commits explicitly, so that Git drops one that breaks off.
+struct Transaction(String);
+
+impl Transaction {
+    fn new() -> Transaction {
+        Transaction("start\n".to_string())
+    }
+
+    /// Moves a ref from `old` to `new`, where none is a ref that does not exist.
+    fn change(&mut self, name: &str, new: Option<&CommitId>, old: Option<&CommitId>) {
+        let line = match (new, old) {
+            (Some(new), Some(old)) => format!("update {name} {} {}\n", new.as_str(), old.as_str()),
+            (Some(new), None) => format!("create {name} {}\n", new.as_str()),
+            (None, Some(old)) => format!("delete {name} {}\n", old.as_str()),
+            (None, None) => format!("verify {name}\n"),
+        };
+        self.0.push_str(&line);
+    }
+
+    /// Refuses the transaction unless a ref is at `old`.
+    fn verify(&mut self, name: &str, old: Option<&CommitId>) {
+        let line = match old {
+            Some(old) => format!("verify {name} {}\n", old.as_str()),
+            None => format!("verify {name}\n"),
+        };
+        self.0.push_str(&line);
+    }
+
+    fn finish(mut self) -> Vec<u8> {
+        self.0.push_str("commit\n");
+        self.0.into_bytes()
+    }
+}

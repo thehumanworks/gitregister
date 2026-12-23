@@ -74,6 +74,12 @@ fn of_an_error_only_its_kind_and_its_number_are_logged() {
         ),
         (HostError::NoStore, "no-store"),
         (
+            HostError::NotReading {
+                command: "push".to_string(),
+            },
+            "program-failed",
+        ),
+        (
             HostError::ProgramNotFound { program: secret() },
             "program-not-found",
         ),

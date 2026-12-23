@@ -1,0 +1,285 @@
+//! Reading the ledger: all of it, or the directories of some commits and sessions.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use register_core::ids::{CommitId, SessionId};
+use register_core::ledger::{Content, Leaf, Ledger, MODE_FILE, TreeError, TreeProblem};
+use register_kernel::limits::MAX_CANONICAL_BYTES;
+use register_kernel::names::{self, FORMAT_PATH, LEDGER_REF, LedgerPath};
+
+use super::objects::{MODE_TREE, Object, TreeEntry, TreeFile, check_commit, read_tree, tree_of};
+use super::refs::damaged;
+use super::{Damage, ObjectKind, Store, StoreError};
+use crate::Host;
+
+/// The class directories that this version knows (FORMATS section 3).
+const KNOWN_CLASSES: [&str; 4] = ["links", "sessions", "tombstones", "voids"];
+
+/// Some of the records of a ledger. For the commits and sessions that were asked for it answers like the whole ledger;
+/// about others it says nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LedgerPart {
+    /// The records of those commits and sessions.
+    pub ledger: Ledger,
+    /// Whether the ledger has a class of records that this version does not know. An answer may then be incomplete
+    /// (FORMATS section 3.0).
+    pub has_unknown_classes: bool,
+}
+
+/// The directories by path that Git found, each with its entries.
+type Directories = BTreeMap<String, Vec<TreeEntry>>;
+
+impl<H: Host> Store<'_, H> {
+    /// The commit of the ledger, or none when nothing was recorded yet. Read everything else from this commit, so that
+    /// it fits together whatever another process writes meanwhile.
+    pub fn ledger_head(&mut self) -> Result<Option<CommitId>, StoreError> {
+        self.resolve(LEDGER_REF)
+    }
+
+    /// The whole ledger of a commit.
+    pub fn read_ledger(&mut self, commit: &CommitId) -> Result<Ledger, StoreError> {
+        let (_, tree) = self.commit_and_tree(commit)?;
+        let files = self.files_below(commit, &tree, self.limits.ledger_files)?;
+        self.ledger_of(commit, files)
+    }
+
+    /// The part of the ledger of a commit that is about `commits` and `sessions`. It reads the directories on the way
+    /// to them and nothing else, so its cost does not follow the size of the ledger.
+    pub fn read_ledger_part(
+        &mut self,
+        commit: &CommitId,
+        commits: &[CommitId],
+        sessions: &[SessionId],
+    ) -> Result<LedgerPart, StoreError> {
+        let wanted: BTreeSet<String> = commits
+            .iter()
+            .flat_map(directories_of_commit)
+            .chain(sessions.iter().flat_map(directories_of_session))
+            .collect();
+        let mut on_the_way = BTreeSet::new();
+        for directory in &wanted {
+            let ends = directory.match_indices('/').map(|(end, _)| end);
+            on_the_way.extend(ends.filter_map(|end| directory.get(..end)));
+            on_the_way.insert(directory.as_str());
+        }
+
+        let directories = self.read_directories(commit, &on_the_way)?;
+        let refuse = |path: &str, problem| {
+            let path = path.to_string();
+            let error = TreeError { path, problem };
+            let commit = commit.clone();
+            StoreError::Ledger { commit, error }
+        };
+        let root = directories.get("").map(Vec::as_slice).unwrap_or_default();
+        let has_unknown_classes =
+            check_top(root).map_err(|(path, problem)| refuse(&path, problem))?;
+        for path in &on_the_way {
+            let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
+            let entries = directories.get(parent).into_iter().flatten();
+            // A name twice is refused below when it is a record. Two directories of one name cannot both be found by
+            // Git, so the second would be overlooked.
+            let mut same = entries.filter(|entry| entry.name == name.as_bytes());
+            let (first, second) = (same.next(), same.next());
+            if second.is_some() {
+                return Err(refuse(path, TreeProblem::Repeated));
+            }
+            match first {
+                Some(entry) if entry.mode == MODE_FILE => {
+                    return Err(refuse(path, TreeProblem::Shape));
+                }
+                Some(entry) if entry.mode != MODE_TREE => {
+                    return Err(refuse(path, TreeProblem::Mode));
+                }
+                Some(entry) if !directories.contains_key(*path) => {
+                    return Err(damaged(path, Some(&entry.id), Damage::Missing));
+                }
+                _ => {}
+            }
+        }
+
+        let format = root
+            .iter()
+            .filter(|entry| entry.name == FORMAT_PATH.as_bytes());
+        let mut found: Vec<(Vec<u8>, &TreeEntry)> =
+            format.map(|entry| (entry.name.clone(), entry)).collect();
+        for directory in &wanted {
+            for entry in directories.get(directory).into_iter().flatten() {
+                let path = [directory.as_bytes(), b"/", &entry.name].concat();
+                found.push((path, entry));
+            }
+        }
+        if found.len() > self.limits.ledger_files {
+            return Err(StoreError::TooLarge {
+                commit: commit.clone(),
+                limit: self.limits.ledger_files as u64,
+            });
+        }
+        let ids: Vec<String> = found.iter().map(|(_, entry)| entry.id.clone()).collect();
+        let sizes = self.measure(&ids)?;
+        let files = found.into_iter().zip(sizes).map(|((path, entry), object)| {
+            let blob = object.filter(|object| object.kind == ObjectKind::Blob);
+            TreeFile {
+                path,
+                mode: entry.mode,
+                id: entry.id.clone(),
+                size: blob.map(|blob| blob.size),
+            }
+        });
+        let ledger = self.ledger_of(commit, files.collect())?;
+        Ok(LedgerPart {
+            ledger,
+            has_unknown_classes,
+        })
+    }
+
+    /// The top directory of a ledger under the name "", and those of `paths` that Git finds.
+    fn read_directories(
+        &mut self,
+        commit: &CommitId,
+        paths: &BTreeSet<&str>,
+    ) -> Result<Directories, StoreError> {
+        let mut names = vec![commit.as_str().to_string(), tree_of(commit)];
+        names.extend(paths.iter().map(|path| at(commit, path)));
+        let mut found = self.measure(&names)?.into_iter();
+        let (_, top) = check_commit(commit, found.next().flatten(), found.next().flatten())?;
+        let is_tree = |object: &Object| object.kind == ObjectKind::Tree;
+        let below = paths
+            .iter()
+            .zip(found)
+            .filter_map(|(path, object)| Some((path.to_string(), object.filter(is_tree)?)));
+        let trees: Vec<(String, Object)> =
+            [(String::new(), top)].into_iter().chain(below).collect();
+        let sizes = trees.iter().map(|(_, tree)| tree.size);
+        self.check_bytes(commit, sizes)?;
+        let (paths, trees): (Vec<String>, Vec<Object>) = trees.into_iter().unzip();
+        let contents = self.load(&trees)?;
+        let mut directories = Directories::new();
+        for ((path, tree), content) in paths.into_iter().zip(&trees).zip(&contents) {
+            directories.insert(path, read_tree(tree, content)?);
+        }
+        Ok(directories)
+    }
+
+    /// The ledger in these files, whose kinds and sizes are known. Only the content of regular files that can be records
+    /// is read; the core refuses the others by their mode or size.
+    fn ledger_of(&mut self, commit: &CommitId, files: Vec<TreeFile>) -> Result<Ledger, StoreError> {
+        let refuse = |error| {
+            let commit = commit.clone();
+            StoreError::Ledger { commit, error }
+        };
+        let mut paths = Vec::with_capacity(files.len());
+        let mut wanted = Vec::new();
+        for file in &files {
+            let path = std::str::from_utf8(&file.path).map_err(|_| {
+                let path = String::from_utf8_lossy(&file.path).into_owned();
+                let problem = TreeProblem::Shape;
+                refuse(TreeError { path, problem })
+            })?;
+            let blob = readable(path, file, MAX_CANONICAL_BYTES as u64)?;
+            paths.push((path, file.mode, blob.is_some()));
+            wanted.extend(blob);
+        }
+        self.check_bytes(commit, wanted.iter().map(|blob| blob.size))?;
+        let mut contents = self.load(&wanted)?.into_iter();
+        let contents: Vec<Option<Vec<u8>>> = paths
+            .iter()
+            .map(|(_, _, is_read)| if *is_read { contents.next() } else { None })
+            .collect();
+        let leaves = paths
+            .iter()
+            .zip(&contents)
+            .map(|((path, mode, _), content)| Leaf {
+                path,
+                mode: *mode,
+                content: content.as_deref().map_or(NOT_READ, Content::Bytes),
+            });
+        Ledger::read(leaves).map_err(refuse)
+    }
+
+    /// Refuses to read more bytes than a ledger may have.
+    fn check_bytes(
+        &self,
+        commit: &CommitId,
+        sizes: impl Iterator<Item = u64>,
+    ) -> Result<(), StoreError> {
+        let limit = self.limits.ledger_bytes;
+        if sizes.fold(0, u64::saturating_add) > limit {
+            let commit = commit.clone();
+            return Err(StoreError::TooLarge { commit, limit });
+        }
+        Ok(())
+    }
+}
+
+/// Stands for content that was not read. The core refuses such a file by its mode or because it is large.
+pub(super) const NOT_READ: Content<'static> = Content::Measured {
+    bytes: u64::MAX,
+    sha256: "",
+};
+
+/// The blob of a file whose content may be read: that of a regular file of at most `limit` bytes. The error is that it
+/// is not in the store.
+pub(super) fn readable(
+    path: &str,
+    file: &TreeFile,
+    limit: u64,
+) -> Result<Option<Object>, StoreError> {
+    if file.mode != MODE_FILE {
+        return Ok(None);
+    }
+    let Some(size) = file.size else {
+        return Err(damaged(path, Some(&file.id), Damage::Missing));
+    };
+    Ok((size <= limit).then(|| Object {
+        id: file.id.clone(),
+        kind: ObjectKind::Blob,
+        size,
+    }))
+}
+
+/// The name of a path in the tree of a commit.
+pub(super) fn at(commit: &CommitId, path: &str) -> String {
+    format!("{}:{path}", commit.as_str())
+}
+
+/// Checks the top directory of a ledger. True when it has a class that this version does not know.
+fn check_top(entries: &[TreeEntry]) -> Result<bool, (String, TreeProblem)> {
+    let mut has_unknown = false;
+    for entry in entries {
+        let name = String::from_utf8_lossy(&entry.name).into_owned();
+        // A name that is not UTF-8 is no class either.
+        let is_directory = entry.mode == MODE_TREE && names::is_class(&name) && name != FORMAT_PATH;
+        if is_directory {
+            has_unknown |= !KNOWN_CLASSES.contains(&name.as_str());
+        } else if !matches!(entry.mode, MODE_FILE | MODE_TREE) {
+            return Err((name, TreeProblem::Mode));
+        } else if entry.mode == MODE_TREE || name != FORMAT_PATH {
+            return Err((name, TreeProblem::Shape));
+        }
+    }
+    Ok(has_unknown)
+}
+
+/// Any record ID, for building the path of a directory of records.
+const RECORD: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+
+/// The directory of a path that the kernel built.
+fn directory(path: LedgerPath<'_>) -> Option<String> {
+    let path = names::ledger_path(path)?;
+    path.rsplit_once('/')
+        .map(|(directory, _)| directory.to_string())
+}
+
+fn directories_of_commit(commit: &CommitId) -> impl Iterator<Item = String> + use<> {
+    let (commit, record) = (commit.as_str(), RECORD);
+    let link = directory(LedgerPath::Link { commit, record });
+    let void = directory(LedgerPath::Void { commit, record });
+    link.into_iter().chain(void)
+}
+
+fn directories_of_session(session: &SessionId) -> impl Iterator<Item = String> + use<> {
+    let (session, record) = (session.as_str(), RECORD);
+    let entry = directory(LedgerPath::Session { session, record });
+    let tombstone = directory(LedgerPath::Tombstone { session, record });
+    entry.into_iter().chain(tombstone)
+}

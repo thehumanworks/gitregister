@@ -216,7 +216,7 @@ A later version raises the number in `format` for every change that this version
 
 Vectors: `trees.json` (trees a reader uses and refuses, merges under a ledger, commit bytes).
 
-**The commit.** So that the same snapshots give the same commit on every machine, its bytes are fixed: the tree; no parents; `author` and `committer` both `gitregister <gitregister@localhost>` at the largest `ended` of the manifests in the tree, with time zone `+0000`; no other header and no signature; the message `session <session id>` followed by one newline.
+**The commit.** So that the same snapshots give the same commit on every machine, its bytes are fixed: the tree; no parents; `author` and `committer` both `gitregister <gitregister@localhost>` at the largest `ended` of the manifests in the tree, with time zone `+0000`; no other header and no signature; the message `session <session id>` followed by one newline. A reader accepts no other commit for a session ref: one with a parent, another name, another time or another message is an invalid tree in the sense above, even when its tree is valid. A parent would keep content reachable that was replaced or scrubbed, and any other text is text that no redaction saw. The `format` file is looked at first, so a session of a newer format is reported as newer and not as invalid.
 
 ## 5. Transcripts
 

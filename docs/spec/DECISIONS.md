@@ -251,3 +251,23 @@ The review of M1 (`docs/plan/reviews/M1-ledger-session.md`, finding 1) showed th
 **Alternatives.** A random part in each Void, as the review proposed: it makes the two withdrawals two records and would also make the search of D25 unnecessary. But the tool has no source of randomness and needs none anywhere else; equal facts would stop being equal records, in the one record type where two machines are most likely to write the same thing on purpose (a scheduled job that withdraws the links of a session on every clone); and the person who linked would have to link a second time after the next sync, for a withdrawal that says nothing the first one did not. A per-clone identity in the Void: the same, and it puts an identifier of a machine into shared records, which REQ-PRIV-005 keeps out. Time in nanoseconds for Voids: a random part by another name.
 
 **Cost.** In this one-second coincidence a withdrawal made on one clone is corrected by a link whose writer saw only the other clone's. `show --all` still shows the Void and the link that answered it.
+
+## D29. A killed Git may leave a transaction half done; every half is valid and the next writer completes it (2026-12-23) — refines D22
+
+Packet M2-2 killed writers at spread moments (`crates/host/tests/store/killed.rs`). Git takes every lock of a ref transaction first and then moves the refs one after another. A Git that is killed in between leaves some refs moved and others not, with their lock files. D22 said that a transaction changes all refs or none; that holds for every failure except this one.
+
+**Decision.** The design does not need more than Git gives. Each ref alone is at a valid value, old or new, because objects are complete before any ref moves. A ledger that has a SessionEntry whose snapshot is not in the session tree is the ordinary state of a clone that has the ledger and not the content, so readers handle it already. A session tree with a snapshot that the ledger does not name is ignored by readers (FORMATS §4). The next writer reads each ref as it is and plans from that: the capture decision writes the missing half (ARCHITECTURE §5.3 names both cases), and an event is deleted only when both halves are there (§5.1). A writer that holds the store lock removes the lock files of refs that a killed Git left; nothing else can hold them then.
+
+**Alternatives.** The `reftable` backend, whose transactions are one append: not in Git 2.34, and the store would then not be readable by the oldest supported Git. One ref for everything (ledger and sessions in one tree): fetching the ledger would then fetch transcripts (REQ-STORE-002). A journal of our own beside Git's: a second mechanism for a state that is valid without it.
+
+**Cost.** Between the kill and the next write, `show` can name a session whose content is "not here yet" on the machine that recorded it. The next drain or command that writes ends that.
+
+## D30. gitregister packs its store itself, in the drain (2026-12-23) — refines D27
+
+Store commands run with `gc.auto=0` and `maintenance.auto=false`, so that Git never starts maintenance inside a hook or leaves a detached process behind (D27). Packet M2-2 pointed out the other side: nothing ever packs. Each write adds loose objects (six for one link), and the timings of REQ-NFR-005 are for a packed store.
+
+**Decision.** The drain, after its write and under the store lock, runs `git gc --auto` in the store with fixed thresholds and no detaching. It is the one place that already runs in the background, holds the lock, and has just written. `repair` packs without thresholds. Unreachable objects are kept two weeks, as Git does; `purge` and `scrub` prune what they remove themselves. Because a running `gc`, `fetch` or `fast-import` has unfinished files that look like a killed one's, every program that writes into the store holds the lock while it does.
+
+**Alternatives.** Leaving `gc.auto` on: Git would then pack from whichever command crosses the threshold, including one a person waits for, and detach. Packing in every writing command: tens of milliseconds added to `link`, which has 100 ms in all. A separate `gitregister maintenance` command: one more thing to remember, for work the tool can do unasked.
+
+**Cost.** A store that only ever sees foreground commands (hooks never installed, `link` typed by hand) is packed only by `repair`. `doctor` reports the number of loose objects.
