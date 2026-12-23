@@ -366,6 +366,8 @@ The counting run of M3-3 over the owner's Codex sessions found 3,657 of 3,728 ro
 
 **Why.** Measured in packet M3-4 (release build, 200 runs, macOS): starting the process 3.9 ms, one `git rev-parse` 8.1 ms, one file with a full sync 5.0 ms. With the sync `post-commit` took 14.9 ms at the 95th percentile, `post-rewrite` with 1,000 pairs (four event files) 30.8 ms and `prepare-commit-msg` with the trailer 22.9 ms, against the 20 ms of REQ-NFR-004. The sync buys nothing that matters: the commit that an event tells of is not flushed that way by Git, a damaged event file is already handled (it is set aside and shown by `status`), and `scan` recovers what no event told of. Rust's std offers a full flush or none on macOS; an ordinary `fsync` would need a foreign call, which the product does not make.
 
+**Extended the same day to the drain's state files** (`session-state`, `captured/`, `facts/`, `tried`), after packet M3-5b measured 22 of 25 seconds in their syncs for 1,000 sessions captured at once. They hold nothing that cannot be made again: a missing or cut file costs one more look at a transcript, and a session whose remembered start is lost is found again by its next event or by `scan`. They are still replaced in one step, so a reader never sees half a file from a writer that is alive.
+
 **Alternatives.** Keep the sync and raise the limit: every commit of every user pays for a guarantee that the commit itself does not have. One event file for all pairs of a rewrite: possible up to 256 pairs by the format, and a rebase of 1,000 commits would still be over. Sync in the drain instead: the drain reads the events at once and deletes them; there is nothing left to sync.
 
 ## D40. The start of the first prompt is kept in the manifest (2026-12-23)
