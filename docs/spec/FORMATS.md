@@ -167,12 +167,15 @@ Describes one snapshot of a session. It is the snapshot's manifest (§4) without
 | `transcript` | object: `bytes` (integer), `format` (`[a-z0-9-]{1,32}`), `sha256` (64 hex) of the stored, redacted transcript | yes |
 | `replaces` | array of snapshot IDs, sorted, no repeats, at most 16, not containing `snapshot` | yes |
 | `scope` | `repo` (the session worked only in this repository) or `mixed` | yes |
+| `parent` | native session ID of the session that started this one (REQ-CAPTURE-010); the provider is the same. Different from this session's own native ID | no |
 
 The optional provider fields are identifiers, not text: an adapter takes them only from the fields where the agent program states its own name, model, client and version, replaces each character outside the set with `-`, and omits a field that is then empty, too long or does not start with a letter or digit. Nothing a person typed in a session goes there.
 
 `started` and `ended` are the earliest and latest time in the transcript. A transcript without any time has no `started`, and its `ended` is the time of the session's last hook event, or the source file's modification time when there was no event (`scan`, `import`).
 
 A session with links and no SessionEntry is link-only: nothing was captured.
+
+**Sub-sessions.** `parent` is taken by the adapter from where the agent program itself records which session started this one; nothing a person typed goes there. It is part of the manifest, so every machine that captures the same file states the same parent. A reader follows `parent` from session to session to find the *root*: the first session without a `parent`, or whose parent this ledger has no entry for. It stops after 16 steps and at a session it has seen (a cycle can only come from a false entry), and takes the session it stopped at as the root. When the current snapshots of a session disagree about the parent, the one the reader chose (above) counts.
 
 **Replacement.** `replaces` lists the snapshots that a capture continues (ARCHITECTURE §5.3 says how a capture chooses them). It only ever concerns snapshots of the same session; an ID that is not a snapshot of that session has no effect.
 
@@ -242,7 +245,7 @@ Line 1, the header:
 {"gitregister":"transcript","v":1,"provider":"my-agent","session":"run_42","agent":"My Agent","model":"m-1","client":"cli","version":"0.3","cwd":"/work/project"}
 ```
 
-`gitregister`, `v`, `provider` and `session` are required. Each later line is an entry:
+`gitregister`, `v`, `provider` and `session` are required. An optional `parent` is the native session ID of the session that started this one (§3.3). Each later line is an entry:
 
 ```json
 {"kind":"prompt","at":"2026-09-29T17:38:18Z","text":"Pick up issue 1."}

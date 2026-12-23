@@ -285,3 +285,14 @@ The same review (finding 1) showed a transaction that did not name a session ref
 **Alternatives.** Waiting for the child's process ID to disappear: the ID can be another process by then. A second lock file that Git children take themselves: Git has no such option. Ending the child from the parent on every exit path: a kill has no exit path. Removing leftovers by age everywhere: an hour of failed writes after every kill, on the file systems where the exact answer is available.
 
 **Cost.** Standard error of Git's writers is not available for diagnosis; their exit status and what they print on standard output still are. A Git writer that hangs keeps the store locked until someone ends it; `doctor` shows the lock as held.
+
+## D32. A sub-agent's transcript is a session of its own that names its parent (2026-12-23)
+
+Looking at what Claude Code and Codex write today (by key names and counts only, `scripts/dev/transcript-shape.py`) showed that a sub-agent's work is not in the transcript of the session that started it. Claude Code writes each sub-agent to a file of its own beside the session's file, with the same session ID and an agent ID; the session's own file has only the call that started it and its last message. Codex gives a sub-agent a thread and a rollout file of its own. In an orchestrated session nearly every edit and many commits are made there. Reading only the main file would give such commits no `files` evidence and often no link, and would store none of the work that led to the code.
+
+**Decision.** Each such file is captured as a session of its own (REQ-CAPTURE-010). Its key is formed by the adapter from what the agent program wrote (Claude Code: `<session ID>.<agent ID>`; Codex: the sub-agent's own thread ID), and its manifest has the optional key `parent` with the native ID of the session that started it. Links are decided per session as before, so a link says which transcript has the evidence; only the marker of the committing process, which cannot tell sessions of one program apart, goes to the root of the family (ARCHITECTURE §5.2). A sub-session is shared and kept private with its root (§5.5).
+
+**Alternatives.** One session whose snapshot holds several files: a change of the session tree and of every reader, and a transcript that grows in several places at once breaks the rule by which a capture continues another (the first bytes of the file). Folding the sub-agents' edits into the parent's facts and storing only the parent's file: the link would name a transcript that does not show the edit. A naming convention in the key alone: Codex's sub-agents have IDs of their own, so the key cannot carry the relation for every provider.
+
+**Cost.** A session with many sub-agents is many session refs (one fetch and one ref each); the limit of 1,000 per session is a guess that the first large stores will test. Outputs must group by root, or a commit of one orchestrated session looks like the work of twenty.
+

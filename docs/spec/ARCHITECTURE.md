@@ -188,12 +188,12 @@ One pure function in `core`, used by the drain, by session end and by `scan` (RE
 
 - the commit: ID, time, worktree, changed paths (against its first parent), and for each changed path the time of the previous commit that changed it;
 - the agent markers in the committing process (empty for `scan`);
-- for each session known to have worked in that worktree: its provider, the times and absolute paths of its file edits, and the start and end times of its shell tool calls, all taken from its transcript by the adapter. The time of an edit is the start of its tool call (the end when the transcript has no start): with the end, an edit and a commit made by one call would put the edit after the commit.
+- for each session known to have worked in that worktree: its provider, the session that started it if there is one (FORMATS §3.3), the times and absolute paths of its file edits, and the start and end times of its shell tool calls, all taken from its transcript by the adapter. The time of an edit is the start of its tool call (the end when the transcript has no start): with the end, an edit and a commit made by one call would put the edit after the commit.
 
 | Evidence | Holds when |
 |---|---|
 | `tool-commit` | One of the session's shell tool calls ran in this worktree with call start ≤ commit time ≤ call end, and either the call's command has the word `git` followed, anywhere later, by one of the words `commit`, `merge`, `cherry-pick`, `revert`, `rebase`, `am`, `pull` or `stash` (words are split at whitespace and at `;`, `&`, `|`, `(`, `)`, quotes and backticks), or the call's output contains the first 7 or more characters of the commit ID. This is a heuristic and is named as one: a command that only mentions those words qualifies, which is why the tag alone never makes a link when two sessions qualify. If this holds for more than one session, it holds only for those whose output has the commit ID; if that is still more than one, it holds for none |
-| `env:<provider>` | The committing process carried that provider's marker (for example `CLAUDECODE=1`), the session is of that provider, and either `tool-commit` holds for it or it is the only session of that provider working in the worktree at that time |
+| `env:<provider>` | The committing process carried that provider's marker (for example `CLAUDECODE=1`), the session is of that provider, and either `tool-commit` holds for it, or `tool-commit` holds for no session of its family and it is the root of the only family of that provider working in the worktree at that time. A family is a session with the sessions it started, and those they started (REQ-CAPTURE-010); a session works in the worktree at a time that lies between its first and its last entry there, ends included |
 | `files:<n>` | `n` ≥ 1 changed paths were edited by the session in this worktree, after the previous commit that changed the path and not after this commit |
 
 | Result | Condition |
@@ -204,6 +204,8 @@ One pure function in `core`, used by the drain, by session end and by `scan` (RE
 
 What the evidence does and does not establish is part of the contract. `env` and `tool-commit` say that the commit came out of a command the session ran: a marker in the committing process, or a Git command of the session at that moment. An agent that merely had a long command running (a test run, a build) while a person committed in the same worktree gets neither, because that command does not name `git` and the person's shell has no marker. `files` is weaker and says only what it counts: the session edited those files since they were last committed. A person may have changed them again before committing, so `assisted` reads as "this session worked on these files", not "wrote this commit", and every output shows the evidence next to the kind (REQ-LINK-006).
 
+A sub-session is a session like any other here: `tool-commit` and `files` hold for the session whose own transcript has the call or the edit, so a commit that a sub-agent made is linked to the sub-agent's session, and outputs name the session that started it beside it. Only the marker, which says which program committed and not which of its sessions, goes to the root of the family.
+
 `scan` adds the evidence `scan` and uses the committer time, so its results say that they were found afterwards. Each row and each boundary (equal times, the same relative path in two worktrees, two sessions at once, two overlapping shell calls, a long-running command without `git` during a person's commit, a path edited before an intervening commit, more than 99,999 paths) has a table-driven test.
 
 `prepare-commit-msg` adds the trailer (when `register.trailer` is true) only if the marker is present and `state/sessions` shows exactly one session of that provider active in the worktree. It reads small state files and nothing else.
@@ -211,6 +213,8 @@ What the evidence does and does not establish is part of the contract. `env` and
 ### 5.3 Capture
 
 Triggered by `session` events with phase stop or end, by a commit that links to the session, and by `scan` and `sync`.
+
+**Sub-sessions** (REQ-CAPTURE-010). An adapter says, as a pure function of a transcript's path and its first lines, where the transcripts of the sessions it started lie (Claude Code: the files `subagents/agent-*.jsonl` in the directory named after the session, beside the session's file; Codex: rollout files whose first line names this session as the one that started them). Whatever captures a session captures those too, each by the steps below as a session of its own, with at most 1,000 per session and 16 levels; more are counted and reported, not captured. `import` captures the one file it is given.
 
 1. If the ledger has a purge tombstone for the session, stop: a purged session is never captured again.
 2. Read the transcript file up to the size limit. Larger: refuse whole (REQ-STORE-005).
@@ -263,6 +267,8 @@ Patch equivalence maps a patch ID to a set of commits, never to one. Git's stabl
 | Record of unknown format | FORMATS §3.0 |
 
 A session has *pending work* for R when one of its links that is not void names a commit that the code repository has, that is reachable from a local branch or from `HEAD` of any worktree (a detached `HEAD` included), and that is not published for R. Its transcript describes that work too, so its new snapshots wait until the work is pushed (or dropped, unlinked or explicitly allowed). Snapshots that were published earlier stay. `private <session>` therefore keeps everything about a session local: its links as well as its transcript.
+
+A sub-session (FORMATS §3.3) goes with its root. For the rules of this table and for pending work, the links of its root and of every session between count as its own, so the transcript of a sub-agent that only read and reported is shared when the session that started it is; and where the user set no sharing state for it, the state of the nearest session above it that has one applies, so `private` on a session covers what it started.
 
 For each remote with `fetch` or `share` enabled:
 

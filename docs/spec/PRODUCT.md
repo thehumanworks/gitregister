@@ -70,6 +70,7 @@ Every requirement has an ID and a level. **MUST** requirements block the release
 - **REQ-CAPTURE-007** (MUST) `git register scan` finds sessions that the hooks missed by reading the agents' transcript folders for sessions that worked in this repository. Sessions that began before `git register init` are captured only when the user asks (`--since`). A session that also worked outside this repository is captured but marked as mixed and is not shared automatically.
 - **REQ-CAPTURE-008** (MUST) Capture and hooks fail open: an error is logged and shown by `git register status`, and the user's commit, push or agent session continues. `register.strict` makes `scan`, `sync` and `check` fail on errors, for CI. A hook never fails a commit.
 - **REQ-CAPTURE-009** (MUST) A hook only records a small event and returns. Reading transcripts, deciding links and writing Git objects happen afterwards, outside the user's command, and again before any query, so results are current.
+- **REQ-CAPTURE-010** (MUST) A session that an agent starts from inside another session (a sub-agent) is captured as a session of its own, which names the session that started it. Its edits and commands are evidence for its own links, and every output that shows one of the two shows that they belong together. Without this, the work that sub-agents do, which in an orchestrated session is nearly all of it, would be in no record.
 
 ### Redaction (REDACT)
 
