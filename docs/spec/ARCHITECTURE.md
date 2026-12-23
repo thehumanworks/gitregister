@@ -54,7 +54,7 @@ SHA-256 is used for all our own identifiers whatever object format the repositor
 <git common dir>/register/
   store.git/                  bare repository, same object format as the code repository
   events/<time>-<pid>-<n>     queued hook events (§5.1)
-  lock                        held by the one process that is changing the store
+  lock                        locked by the one process that is changing the store (an advisory lock of the operating system on this file, DECISIONS D26)
   state/                      small local files (§4.5)
   log                         one line per failure (no transcript content, REQ-NFR-006)
 ```
@@ -166,7 +166,7 @@ Hooks do one thing: write an event file and start `gitregister drain` detached, 
 2. **Refs.** One `git update-ref --stdin` transaction moves `refs/register/ledger` and each session ref to its new commit, each with the old value the plan was computed from, and deletes the temporary refs. Git takes all of the locks before it changes any ref, so a transaction that cannot go through changes nothing.
 3. **State and events.** State files are replaced atomically. An event is deleted only when what it asked for is true of the store: its links are in the ledger (or need not be written, §4.3), and its capture has both its SessionEntry in the ledger and its snapshot in the session tree, or is no longer current.
 
-A crash anywhere leaves events in the queue, and the next drain works from the store as it is: it adds what is missing, whichever half that is. A SessionEntry without its snapshot, or a snapshot without its entry, is completed and not taken as done; temporary refs left behind are deleted; a `lock` whose holder is gone is taken over after the holder's process is confirmed dead or the lock is older than a bound (REQ-STORE-007). `repair` does the same on request.
+A crash anywhere leaves events in the queue, and the next drain works from the store as it is: it adds what is missing, whichever half that is. A SessionEntry without its snapshot, or a snapshot without its entry, is completed and not taken as done; temporary refs left behind are deleted; and the operating system releases `lock` when its holder ends, however it ends, so there is no stale lock to find or take over (REQ-STORE-007, DECISIONS D26). `repair` does the same on request.
 
 The drain never uses the network. Every command that reads drains first, waiting for the lock, so its answer is current; only `sync`, `fetch`, `purge` and `scrub` contact a remote.
 
@@ -349,7 +349,9 @@ pub trait Host {
     fn spawn_detached(&mut self, args: &[&str]) -> Result<(), HostError>;                         // this binary, streams closed
     fn read_file(&mut self, path: &str, limit: u64) -> Result<Vec<u8>, HostError>;
     fn write_file_atomic(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError>;
-    fn create_exclusive(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError>;          // the lock
+    fn create_exclusive(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError>;          // an event file: whole or not at all; false when the name is taken
+    fn try_lock(&mut self, path: &str) -> Result<Locked, HostError>;                              // Held, Busy, or Unsupported by this filesystem
+    fn unlock(&mut self, path: &str) -> Result<(), HostError>;
     fn remove_file(&mut self, path: &str) -> Result<(), HostError>;
     fn list_dir(&mut self, path: &str) -> Result<Vec<DirEntry>, HostError>;
     fn env(&self, name: &str) -> Option<String>;
@@ -365,6 +367,9 @@ Rules for running Git:
 - Every call names its repository (`--git-dir`). The environment variables that Git sets inside hooks (`GIT_DIR`, `GIT_INDEX_FILE`, `GIT_WORK_TREE`, `GIT_OBJECT_DIRECTORY` and the like) are removed first, so a call from a hook cannot write to the wrong repository or index. The transport commands of §5.5 are the one place that sets the object-directory variables, to fixed values.
 - Arguments are an argument vector, never a shell string. Values from records or remotes are validated by the kernel (K6) and never used as options.
 - `GIT_NO_REPLACE_OBJECTS=1` always. `GIT_NO_LAZY_FETCH=1` in every command except the transport commands of §5.5, so that no hook, drain or query makes Git fetch (REQ-PRIV-001). `GIT_TERMINAL_PROMPT=0` in hooks, the drain and background sync. Hooks disabled in store commands.
+- Git 2.34 or newer. An older Git is refused by every command with one line that says so; the hooks stay silent (REQ-CAPTURE-008).
+- Commands on the store read no system and no user configuration (`GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL` set to the null device), so an alias, a hooks path, a signing or fsync setting or a `transfer.fsckObjects` of the user cannot change what the store does. They run with automatic maintenance off and a hooks path that holds no hooks. Because Git reads `safe.directory` only from the configuration that these commands leave out, they name the store as safe on the command line; the store is inside a Git directory that Git accepted when the repository was found. Commands on the code repository keep the user's configuration (DECISIONS D27).
+- Finding the repository is the one call that keeps the environment as it is, because inside a hook `GIT_DIR` is how Git names the repository. Every later call names its repository explicitly.
 - Writes to the store are objects through `fast-import` (or the transport fetch) and then refs through one `update-ref --stdin` transaction with expected old values, while holding `lock` (§5.1).
 
 ### 7.2 Untrusted input

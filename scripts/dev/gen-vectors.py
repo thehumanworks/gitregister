@@ -551,6 +551,7 @@ merge_cases = [
     ("link, void and answer from three clones", [[agent1], [agent1, void_a], [agent1, void_a, answer_a]]),
     ("a void that the answering clone never saw", [[agent1, void_a, answer_a], [agent1, void_b]]),
     ("two clones answer different voids", [[void_a, void_b, answer_a], [void_a, void_b, answer_b]]),
+    ("two clones withdraw in the same second, and one of them links again", [[agent1, void_a, answer_a], [agent1, void_a]]),
     ("a scrub and a continuation made apart", [[ea, eb, tomb(K1, T0 + 99, sb)], [ea, eb, ec]]),
     ("a purge and a later capture made apart", [[ea, tomb(K1, T0 + 99)], [ea, eb]]),
     ("conflicting entries from two clones", [[ea, eb, ec], [ea, eb, ed, false_c]]),
@@ -600,6 +601,7 @@ invalid_trees = [{"name": n, "entries": broken(c)} for n, c in [
     ("a newer link whose commit is not the one of its path", put("links/%s/%s/%s" % (C2[:2], C2, sha(canon(newer_link))), canon(newer_link).decode())),
     ("a session entry under another session", move("sessions/", lambda p: "sessions/%s/%s/%s" % (sid(K2)[:2], sid(K2), p.rsplit("/", 1)[1]))),
     ("a key that is neither a commit ID nor a session ID", put("note/ab/abcdef/%s" % sha(canon(note)), canon(note).decode())),
+    ("a class named like the format file", put("format/%s/%s/%s" % (C1[:2], C1, sha(canon(note))), canon(note).decode())),
 ]]
 invalid_trees.append({"name": "a record with the executable bit", "entries": [dict(e, mode="100755") if e["path"].startswith("links/") else e for e in good]})
 invalid_trees.append({"name": "a symbolic link", "entries": [dict(e, mode="120000") if e["path"].startswith("links/") else e for e in good]})
@@ -692,7 +694,7 @@ SESSION_FORMAT = "gitregister-session 1\n"
 
 def real_snap(session, text, replaces, ended, title=None):
     m = {"ended": ended, "provider": {"kind": session.split(":")[0]}, "replaces": sorted(replaces), "scope": "repo", "session": session,
-         "stats": {"prompts": 1, "redactions": 0, "responses": 1, "tokens": 0, "tools": 0}, "t": "snapshot",
+         "stats": {"prompts": text.count('"type":"user"'), "redactions": 0, "responses": text.count('"type":"assistant"'), "tokens": 0, "tools": 0}, "t": "snapshot",
          "transcript": {"bytes": len(text.encode()), "format": "claude-code-jsonl", "sha256": sha(text.encode())}, "v": 1}
     if title:
         m["title"] = title

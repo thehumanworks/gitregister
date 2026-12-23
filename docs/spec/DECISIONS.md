@@ -221,3 +221,33 @@ Packet M1-6 found that the rule "a new Void's `at` is later than every Void of t
 **Alternatives.** Keep the rule and raise the time limit: the same hole one step further. Give a Void a counter or a random part: a new field in a record format for something a rule can do. Refuse Voids with a time far in the future: a clock rule in a format that otherwise has none, and it breaks merging (a record valid on one machine and not on another).
 
 **Cost.** A Void's time no longer orders the Voids of a pair. Nothing depended on that: which links count is decided by which Voids are named, not by times.
+
+## D26. The store lock is an advisory lock of the operating system (2026-12-23) — refines D22
+
+Revision 3 described `lock` as a file that exists while a process holds it, taken over "after the holder's process is confirmed dead or the lock is older than a bound". Each half is weak. A process ID can belong to another process by the time it is checked, an age bound either interrupts a long capture or leaves a repository stuck for that long, and two processes that find the same dead holder can both take over unless a second lock guards the first.
+
+**Decision.** `register/lock` is a file that stays in place, and the holder has an exclusive advisory lock on it from the standard library (`File::try_lock`, which is `flock` on macOS and Linux). The operating system releases it when the holder ends, also when it is killed. There is nothing to take over and nothing a person has to remove. Where a filesystem does not support such locks, commands run without it and `doctor` says so; this is safe, because the lock was never what protects the store: every ref moves in a transaction with the old value that the plan was computed from (D22), so of two writers that overlap one finds its transaction refused and starts again from the store as it is.
+
+**Alternatives.** A lock file with a process ID and a time: above. A lock directory with a heartbeat file: a thread or timer in a tool that otherwise has neither. Git's own `*.lock` files alone: they protect one ref update, not the read, plan and write of a drain, so two drains would do the same capture twice before one of them fails.
+
+**Cost.** Advisory locks do not work on some network filesystems; there the ref transactions alone carry correctness, at the price of repeated work when two drains overlap.
+
+## D27. Store commands use no user or system Git configuration; Git 2.34 is the oldest supported (2026-12-23)
+
+**Decision.** Every Git command that names the store runs without the system and the user configuration, with maintenance and hooks off, and names the store as a safe directory on the command line (ARCHITECTURE §7.1). Commands that name the code repository, the transport commands of §5.5 among them, keep the user's configuration, because there the point is to behave exactly as the user's own Git does (D18). What gitregister needs from the user's configuration for the store (whether to sign, and with which key) it reads from the code repository and passes explicitly.
+
+Git 2.34 (November 2021) is the oldest version that every command accepts. It is what Ubuntu 22.04 ships, it has SHA-256 repositories, reference transactions on standard input and `--path-format=absolute`. `GIT_NO_LAZY_FETCH` needs 2.45, and ARCHITECTURE §7.3 says what is skipped below that.
+
+**Alternatives.** Let the store follow the user's configuration: then a `core.hooksPath`, an alias or `gc.auto` of the user changes a private repository that the user never works in, and a bug report cannot be reproduced without their configuration. Write the settings into the store's own `config` file: a user or system setting that the store does not override would still apply, and there is no end to that list.
+
+**Cost.** A user who wants to change how Git treats the store (for example its `core.fsync` level) cannot do it through their Git configuration. No requirement asks for that.
+
+## D28. Two withdrawals of one pair in the same second are one record (2026-12-23) — refines D21, D25
+
+The review of M1 (`docs/plan/reviews/M1-ledger-session.md`, finding 1) showed this case: two clones withdraw the same pair in the same second, each offline. Their Voids have the same bytes, so they are one record. One of the two people then links the pair again. After the merge the pair is linked, although the other person's withdrawal was never seen by the one who linked. REQ-LINK-009 said that between clones that do not know of each other the withdrawal stands.
+
+**Decision.** The format stays. A Void states that a pair is withdrawn as of a second; two people who state that in the same second state one fact, and one record holds it, as for every other record (REQ-STORE-006). A person who links afterwards has answered that fact. The result is also what the order of the clock gives: a withdrawal at a time, and a link by a person at that time or later. REQ-LINK-009 and FORMATS §3.2 now say so, and a merge vector fixes it.
+
+**Alternatives.** A random part in each Void, as the review proposed: it makes the two withdrawals two records and would also make the search of D25 unnecessary. But the tool has no source of randomness and needs none anywhere else; equal facts would stop being equal records, in the one record type where two machines are most likely to write the same thing on purpose (a scheduled job that withdraws the links of a session on every clone); and the person who linked would have to link a second time after the next sync, for a withdrawal that says nothing the first one did not. A per-clone identity in the Void: the same, and it puts an identifier of a machine into shared records, which REQ-PRIV-005 keeps out. Time in nanoseconds for Voids: a random part by another name.
+
+**Cost.** In this one-second coincidence a withdrawal made on one clone is corrected by a link whose writer saw only the other clone's. `show --all` still shows the Void and the link that answered it.

@@ -64,7 +64,7 @@ Every entry is a regular file (mode 100644) or a directory (mode 40000). A recor
 
 ### 3.0 The envelope, and records a reader does not know
 
-Every record of every version is a canonical object with a type `t` (a string, `[a-z]{1,16}`) and a version `v` (an integer, 1 or more), stored at `<class>/<kk>/<key>/<record id>`, where `<record id>` is the SHA-256 of the blob, `<key>` is a commit ID or a session ID and `<kk>` its first two characters. Future versions of the four types above keep their class, and keep the key field (`commit` for links and voids, `session` for session entries and tombstones) with the meaning it has here. A future type gets a class directory of its own, named `[a-z]{1,16}`.
+Every record of every version is a canonical object with a type `t` (a string, `[a-z]{1,16}`) and a version `v` (an integer, 1 or more), stored at `<class>/<kk>/<key>/<record id>`, where `<record id>` is the SHA-256 of the blob, `<key>` is a commit ID or a session ID and `<kk>` its first two characters. Future versions of the four types above keep their class, and keep the key field (`commit` for links and voids, `session` for session entries and tombstones) with the meaning it has here. A future type gets a class directory of its own, named `[a-z]{1,16}` and not `format`: that name is the file at the top of the tree, and a tree cannot hold a file and a directory of one name. A path under `format/` is invalid.
 
 A reader checks a blob in this order, and stops at the first rule that decides:
 
@@ -145,6 +145,8 @@ A Void of a pair (a commit and a session) is **answered** when some `manual` Lin
 So `unlink` is final for everything gitregister observes by itself: an observation of a pair that has a Void never counts, whenever it was recorded and wherever it comes from. A person can still correct it, any number of times: `link` on a withdrawn pair records `manual` links whose `after` lists between them every open Void (the open Void IDs in sorted order, 16 per record, as many records as that takes), and a later `unlink` withdraws the pair again. A Void that a clone had not seen when it linked stays open after the merge, so the pair is withdrawn until someone answers that Void too: withdrawal wins over a correction made without knowing of it.
 
 `unlink` on a pair that is already withdrawn writes nothing. Otherwise it writes a Void whose `at` is the first time, from the current time on, for which no `manual` link of the pair names the ID that the Void would have. Such a Void is always a new record and always open: a Void of the pair that exists and that no manual link names would have made the pair withdrawn. So a second `unlink` within the same second as an answered one takes the next second, and so does one whose ID an `after` list names in advance (an `after` list may name records that do not exist). The `at` of a Void is when it was written by its writer's clock and nothing else: no rule compares it with the `at` of another record, and a Void may carry an earlier time than an older one. A Void applies to one commit; links that were copied to a rewritten commit before the Void are separate.
+
+Two clones that withdraw one pair in the same second write the same Void: it is one fact, and one record (REQ-STORE-006). A `manual` link that answers it answers it for both, also when its writer knew of one of the two only (DECISIONS D28).
 
 ### 3.3 SessionEntry
 

@@ -1776,6 +1776,79 @@
    }
   },
   {
+   "name": "two clones withdraw in the same second, and one of them links again",
+   "parts": [
+    [
+     {
+      "path": "format",
+      "text": "gitregister-ledger 1\n"
+     },
+     {
+      "path": "links/3f/3f786850e387550fdab836ed7e6dc881de23001b/717731b629dad5480311d07f2c769769736e0ea738503405210b7ec94ab8fd54",
+      "text": "{\"after\":[\"da6fbe88be8cb1b8923231797c13decdc6350ffd77934069aa84abee49390881\"],\"at\":1766430200,\"commit\":\"3f786850e387550fdab836ed7e6dc881de23001b\",\"evidence\":[],\"kind\":\"manual\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"t\":\"link\",\"v\":1}"
+     },
+     {
+      "path": "links/3f/3f786850e387550fdab836ed7e6dc881de23001b/8be96617ecd8ca5cf4bfcb870f40630764bda247001428193e293858f76fd26f",
+      "text": "{\"at\":1766430000,\"commit\":\"3f786850e387550fdab836ed7e6dc881de23001b\",\"evidence\":[\"env:claude-code\",\"tool-commit\"],\"kind\":\"agent\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"t\":\"link\",\"v\":1}"
+     },
+     {
+      "path": "voids/3f/3f786850e387550fdab836ed7e6dc881de23001b/da6fbe88be8cb1b8923231797c13decdc6350ffd77934069aa84abee49390881",
+      "text": "{\"at\":1766430100,\"commit\":\"3f786850e387550fdab836ed7e6dc881de23001b\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"t\":\"void\",\"v\":1}"
+     }
+    ],
+    [
+     {
+      "path": "format",
+      "text": "gitregister-ledger 1\n"
+     },
+     {
+      "path": "links/3f/3f786850e387550fdab836ed7e6dc881de23001b/8be96617ecd8ca5cf4bfcb870f40630764bda247001428193e293858f76fd26f",
+      "text": "{\"at\":1766430000,\"commit\":\"3f786850e387550fdab836ed7e6dc881de23001b\",\"evidence\":[\"env:claude-code\",\"tool-commit\"],\"kind\":\"agent\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"t\":\"link\",\"v\":1}"
+     },
+     {
+      "path": "voids/3f/3f786850e387550fdab836ed7e6dc881de23001b/da6fbe88be8cb1b8923231797c13decdc6350ffd77934069aa84abee49390881",
+      "text": "{\"at\":1766430100,\"commit\":\"3f786850e387550fdab836ed7e6dc881de23001b\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"t\":\"void\",\"v\":1}"
+     }
+    ]
+   ],
+   "union": [
+    {
+     "path": "format",
+     "text": "gitregister-ledger 1\n"
+    },
+    {
+     "path": "links/3f/3f786850e387550fdab836ed7e6dc881de23001b/717731b629dad5480311d07f2c769769736e0ea738503405210b7ec94ab8fd54",
+     "text": "{\"after\":[\"da6fbe88be8cb1b8923231797c13decdc6350ffd77934069aa84abee49390881\"],\"at\":1766430200,\"commit\":\"3f786850e387550fdab836ed7e6dc881de23001b\",\"evidence\":[],\"kind\":\"manual\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"t\":\"link\",\"v\":1}"
+    },
+    {
+     "path": "links/3f/3f786850e387550fdab836ed7e6dc881de23001b/8be96617ecd8ca5cf4bfcb870f40630764bda247001428193e293858f76fd26f",
+     "text": "{\"at\":1766430000,\"commit\":\"3f786850e387550fdab836ed7e6dc881de23001b\",\"evidence\":[\"env:claude-code\",\"tool-commit\"],\"kind\":\"agent\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"t\":\"link\",\"v\":1}"
+    },
+    {
+     "path": "voids/3f/3f786850e387550fdab836ed7e6dc881de23001b/da6fbe88be8cb1b8923231797c13decdc6350ffd77934069aa84abee49390881",
+     "text": "{\"at\":1766430100,\"commit\":\"3f786850e387550fdab836ed7e6dc881de23001b\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"t\":\"void\",\"v\":1}"
+    }
+   ],
+   "expect": {
+    "pairs": [
+     {
+      "commit": "3f786850e387550fdab836ed7e6dc881de23001b",
+      "session": "claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f",
+      "withdrawn": false,
+      "links": [
+       {
+        "kind": "manual",
+        "evidence": [],
+        "at": 1766430200
+       }
+      ]
+     }
+    ],
+    "sessions": [],
+    "unknown_format": 0
+   }
+  },
+  {
    "name": "a scrub and a continuation made apart",
    "parts": [
     [
@@ -2531,6 +2604,27 @@
     {
      "path": "note/ab/abcdef/1af88df1ba946a83e9fb855dfe25b763ed189619aa394f50274d17bf5519ba41",
      "text": "{\"about\":\"3f786850e387550fdab836ed7e6dc881de23001b\",\"t\":\"note\",\"v\":1}"
+    },
+    {
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/e09e7c716001484c8cd6455c238c4d93693fd2b40764030f1420f29c80eb447d",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"77047a03f2501adfa8b19b8a081d495907558a1bcb25edec7fc87956688880f7\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":100,\"format\":\"claude-code-jsonl\",\"sha256\":\"ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb\"},\"v\":1}"
+    }
+   ]
+  },
+  {
+   "name": "a class named like the format file",
+   "entries": [
+    {
+     "path": "format",
+     "text": "gitregister-ledger 1\n"
+    },
+    {
+     "path": "format/3f/3f786850e387550fdab836ed7e6dc881de23001b/1af88df1ba946a83e9fb855dfe25b763ed189619aa394f50274d17bf5519ba41",
+     "text": "{\"about\":\"3f786850e387550fdab836ed7e6dc881de23001b\",\"t\":\"note\",\"v\":1}"
+    },
+    {
+     "path": "links/3f/3f786850e387550fdab836ed7e6dc881de23001b/8be96617ecd8ca5cf4bfcb870f40630764bda247001428193e293858f76fd26f",
+     "text": "{\"at\":1766430000,\"commit\":\"3f786850e387550fdab836ed7e6dc881de23001b\",\"evidence\":[\"env:claude-code\",\"tool-commit\"],\"kind\":\"agent\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"t\":\"link\",\"v\":1}"
     },
     {
      "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/e09e7c716001484c8cd6455c238c4d93693fd2b40764030f1420f29c80eb447d",
@@ -3323,11 +3417,11 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/transcript",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
     }
    ],
@@ -3337,17 +3431,17 @@
      "text": "gitregister-ledger 1\n"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/1cdf6d0469c3397a425748c87832f936326cad533ffa5cd2ebe87164aa2fcfda",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/f013c1311c13462760b0e5386ef7984da09b27b49c55ba4814963df003ecadb0",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/dfebc06589f0dfb5a2fd6450781e4e233d03ebd1dc4321e3319ae0230cc37490",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/f1e03b9936caeeccfeb03f6132b5b2389608afb62bdcf2b4e5140c53dde0cdfd",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
     }
    ],
    "expect": {
     "used": [
-     "963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0"
+     "09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f"
     ],
     "mismatched": [],
     "ignored": []
@@ -3362,20 +3456,20 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/manifest",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/transcript",
-     "text": "{\"type\":\"user\",\"text\":\"hello\"}\n"
-    },
-    {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
-    },
-    {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/transcript",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
+    },
+    {
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/manifest",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+    },
+    {
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/transcript",
+     "text": "{\"type\":\"user\",\"text\":\"hello\"}\n"
     }
    ],
    "ledger": [
@@ -3384,21 +3478,21 @@
      "text": "gitregister-ledger 1\n"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/1cdf6d0469c3397a425748c87832f936326cad533ffa5cd2ebe87164aa2fcfda",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/f013c1311c13462760b0e5386ef7984da09b27b49c55ba4814963df003ecadb0",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/dfebc06589f0dfb5a2fd6450781e4e233d03ebd1dc4321e3319ae0230cc37490",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/f1e03b9936caeeccfeb03f6132b5b2389608afb62bdcf2b4e5140c53dde0cdfd",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
     }
    ],
    "expect": {
     "used": [
-     "963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0"
+     "09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f"
     ],
     "mismatched": [],
     "ignored": [
-     "2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0"
+     "ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af"
     ]
    }
   },
@@ -3411,20 +3505,20 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/12a45c23c60221eeaaebafb885108e5617ddacef8e7dcb2bf94b34906080118d/manifest",
-     "text": "{\"ended\":1766430012,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":70,\"format\":\"claude-code-jsonl\",\"sha256\":\"15417339702408a0c5b61f9b4b789c9948855e3a1b8d05646482c1b3efd7603c\"},\"v\":1}"
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/12a45c23c60221eeaaebafb885108e5617ddacef8e7dcb2bf94b34906080118d/transcript",
-     "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"good day\"}\n"
-    },
-    {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
-    },
-    {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/transcript",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
+    },
+    {
+     "path": "snapshots/c3bb9bd504880a77d86aace546c19f6c473d977b5cd7c650aefada6321712413/manifest",
+     "text": "{\"ended\":1766430012,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":70,\"format\":\"claude-code-jsonl\",\"sha256\":\"15417339702408a0c5b61f9b4b789c9948855e3a1b8d05646482c1b3efd7603c\"},\"v\":1}"
+    },
+    {
+     "path": "snapshots/c3bb9bd504880a77d86aace546c19f6c473d977b5cd7c650aefada6321712413/transcript",
+     "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"good day\"}\n"
     }
    ],
    "ledger": [
@@ -3433,22 +3527,22 @@
      "text": "gitregister-ledger 1\n"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/1cdf6d0469c3397a425748c87832f936326cad533ffa5cd2ebe87164aa2fcfda",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/bf779cf6ce4ab20a9a4b513cc91594d57e9f24ff4aac20cfc35068d3ad050eca",
+     "text": "{\"ended\":1766430012,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"c3bb9bd504880a77d86aace546c19f6c473d977b5cd7c650aefada6321712413\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":70,\"format\":\"claude-code-jsonl\",\"sha256\":\"15417339702408a0c5b61f9b4b789c9948855e3a1b8d05646482c1b3efd7603c\"},\"v\":1}"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/4ea3f61741f17e33ece191501a7be01080a8bbf4dd4b26c8c05de0dab0d6d116",
-     "text": "{\"ended\":1766430012,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"12a45c23c60221eeaaebafb885108e5617ddacef8e7dcb2bf94b34906080118d\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":70,\"format\":\"claude-code-jsonl\",\"sha256\":\"15417339702408a0c5b61f9b4b789c9948855e3a1b8d05646482c1b3efd7603c\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/f013c1311c13462760b0e5386ef7984da09b27b49c55ba4814963df003ecadb0",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/dfebc06589f0dfb5a2fd6450781e4e233d03ebd1dc4321e3319ae0230cc37490",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/f1e03b9936caeeccfeb03f6132b5b2389608afb62bdcf2b4e5140c53dde0cdfd",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
     }
    ],
    "expect": {
     "used": [
-     "12a45c23c60221eeaaebafb885108e5617ddacef8e7dcb2bf94b34906080118d",
-     "963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0"
+     "09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f",
+     "c3bb9bd504880a77d86aace546c19f6c473d977b5cd7c650aefada6321712413"
     ],
     "mismatched": [],
     "ignored": []
@@ -3463,20 +3557,20 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/manifest",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/transcript",
-     "text": "{\"type\":\"user\",\"text\":\"hello\"}\n"
-    },
-    {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
-    },
-    {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/transcript",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
+    },
+    {
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/manifest",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+    },
+    {
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/transcript",
+     "text": "{\"type\":\"user\",\"text\":\"hello\"}\n"
     }
    ],
    "ledger": [
@@ -3485,17 +3579,17 @@
      "text": "gitregister-ledger 1\n"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/1cdf6d0469c3397a425748c87832f936326cad533ffa5cd2ebe87164aa2fcfda",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/f1e03b9936caeeccfeb03f6132b5b2389608afb62bdcf2b4e5140c53dde0cdfd",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
     }
    ],
    "expect": {
     "used": [
-     "2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0"
+     "ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af"
     ],
     "mismatched": [],
     "ignored": [
-     "963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0"
+     "09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f"
     ]
    }
   },
@@ -3508,11 +3602,11 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/transcript",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
     }
    ],
@@ -3522,23 +3616,23 @@
      "text": "gitregister-ledger 1\n"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/1cdf6d0469c3397a425748c87832f936326cad533ffa5cd2ebe87164aa2fcfda",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/f013c1311c13462760b0e5386ef7984da09b27b49c55ba4814963df003ecadb0",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/dfebc06589f0dfb5a2fd6450781e4e233d03ebd1dc4321e3319ae0230cc37490",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/f1e03b9936caeeccfeb03f6132b5b2389608afb62bdcf2b4e5140c53dde0cdfd",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
     },
     {
-     "path": "tombstones/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/db18946b9d0252597d502f93429c164fd135b5aa37b1c846c641556b80764469",
-     "text": "{\"at\":1766430099,\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0\",\"t\":\"tombstone\",\"v\":1}"
+     "path": "tombstones/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/ba59dfe08a6175a4894decca3def883f4698365adeafd41663d213b6a587d0c1",
+     "text": "{\"at\":1766430099,\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f\",\"t\":\"tombstone\",\"v\":1}"
     }
    ],
    "expect": {
     "used": [],
     "mismatched": [],
     "ignored": [
-     "963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0"
+     "09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f"
     ]
    }
   },
@@ -3551,11 +3645,11 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/transcript",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
     }
    ],
@@ -3565,12 +3659,12 @@
      "text": "gitregister-ledger 1\n"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/1cdf6d0469c3397a425748c87832f936326cad533ffa5cd2ebe87164aa2fcfda",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/f013c1311c13462760b0e5386ef7984da09b27b49c55ba4814963df003ecadb0",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/dfebc06589f0dfb5a2fd6450781e4e233d03ebd1dc4321e3319ae0230cc37490",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/f1e03b9936caeeccfeb03f6132b5b2389608afb62bdcf2b4e5140c53dde0cdfd",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
     },
     {
      "path": "tombstones/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/f5cec3cd7a24b3ca1ea5ff77d44b5cf10317260af03b19e49aaf87e2448d26b7",
@@ -3581,7 +3675,7 @@
     "used": [],
     "mismatched": [],
     "ignored": [
-     "963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0"
+     "09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f"
     ]
    }
   },
@@ -3594,11 +3688,11 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/transcript",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
     }
    ],
@@ -3608,18 +3702,18 @@
      "text": "gitregister-ledger 1\n"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/1cdf6d0469c3397a425748c87832f936326cad533ffa5cd2ebe87164aa2fcfda",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/54ef9ca729057adaac1bdcc356f3c7e744d20d1f1969c6666c1b24f4690cedec",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f\",\"stats\":{\"prompts\":2,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/e0d4b958e97ac9f64b2dd8b9e7e408c18035c18e5ef904284d7ac437ff385136",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0\",\"stats\":{\"prompts\":2,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/f1e03b9936caeeccfeb03f6132b5b2389608afb62bdcf2b4e5140c53dde0cdfd",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
     }
    ],
    "expect": {
     "used": [],
     "mismatched": [
-     "963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0"
+     "09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f"
     ],
     "ignored": []
    }
@@ -3633,11 +3727,11 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/transcript",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
     }
    ],
@@ -3647,21 +3741,21 @@
      "text": "gitregister-ledger 1\n"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/1cdf6d0469c3397a425748c87832f936326cad533ffa5cd2ebe87164aa2fcfda",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/54ef9ca729057adaac1bdcc356f3c7e744d20d1f1969c6666c1b24f4690cedec",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f\",\"stats\":{\"prompts\":2,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/dfebc06589f0dfb5a2fd6450781e4e233d03ebd1dc4321e3319ae0230cc37490",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/f013c1311c13462760b0e5386ef7984da09b27b49c55ba4814963df003ecadb0",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/e0d4b958e97ac9f64b2dd8b9e7e408c18035c18e5ef904284d7ac437ff385136",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0\",\"stats\":{\"prompts\":2,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/f1e03b9936caeeccfeb03f6132b5b2389608afb62bdcf2b4e5140c53dde0cdfd",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
     }
    ],
    "expect": {
     "used": [
-     "963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0"
+     "09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f"
     ],
     "mismatched": [],
     "ignored": []
@@ -3674,20 +3768,20 @@
    "session": "claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f",
    "entries": [
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/manifest",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/transcript",
-     "text": "{\"type\":\"user\",\"text\":\"hello\"}\n"
-    },
-    {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
-    },
-    {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/transcript",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
+    },
+    {
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/manifest",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+    },
+    {
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/transcript",
+     "text": "{\"type\":\"user\",\"text\":\"hello\"}\n"
     }
    ]
   },
@@ -3700,20 +3794,20 @@
      "text": "gitregister-ledger 1\n"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/manifest",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/transcript",
-     "text": "{\"type\":\"user\",\"text\":\"hello\"}\n"
-    },
-    {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
-    },
-    {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/transcript",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
+    },
+    {
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/manifest",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+    },
+    {
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/transcript",
+     "text": "{\"type\":\"user\",\"text\":\"hello\"}\n"
     }
    ]
   },
@@ -3726,16 +3820,16 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/manifest",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/transcript",
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/manifest",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+    },
+    {
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n"
-    },
-    {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     }
    ]
   },
@@ -3748,16 +3842,16 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/manifest",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
-    },
-    {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/transcript",
-     "text": "{\"type\":\"user\",\"text\":\"hello\"}\n"
-    },
-    {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/transcript",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
+    },
+    {
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/manifest",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+    },
+    {
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/transcript",
+     "text": "{\"type\":\"user\",\"text\":\"hello\"}\n"
     }
    ]
   },
@@ -3770,20 +3864,20 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/manifest",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+     "path": "snapshots/cf590c4ad567558bfa9f01f3f3327420ea20ccbaffafabe683e0c493a349e1ad/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":65,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/transcript",
-     "text": "{\"type\":\"user\",\"text\":\"hello\"}\n"
-    },
-    {
-     "path": "snapshots/4b6849f1150b1abf30ebf8e68a7fda79de3fe37a7be81bbacb235c7b0495b9b7/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":65,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
-    },
-    {
-     "path": "snapshots/4b6849f1150b1abf30ebf8e68a7fda79de3fe37a7be81bbacb235c7b0495b9b7/transcript",
+     "path": "snapshots/cf590c4ad567558bfa9f01f3f3327420ea20ccbaffafabe683e0c493a349e1ad/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
+    },
+    {
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/manifest",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+    },
+    {
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/transcript",
+     "text": "{\"type\":\"user\",\"text\":\"hello\"}\n"
     }
    ]
   },
@@ -3796,20 +3890,20 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/manifest",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/transcript",
-     "text": "{\"type\":\"user\",\"text\":\"hello\"}\n"
-    },
-    {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
-    },
-    {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/transcript",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"ho\"}\n"
+    },
+    {
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/manifest",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+    },
+    {
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/transcript",
+     "text": "{\"type\":\"user\",\"text\":\"hello\"}\n"
     }
    ]
   },
@@ -3823,18 +3917,18 @@
     },
     {
      "path": "snapshots/2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
      "path": "snapshots/2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/manifest",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/manifest",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/transcript",
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n"
     }
    ]
@@ -3848,19 +3942,19 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/1ef4a9ede282c4577d987dae651f306a4620ec422f650753d8f0cb116968d50f/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}\n"
+     "path": "snapshots/33017d2a7602664ee102311330a1ffac44ae044c30b3d19580d216c4db6090df/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}\n"
     },
     {
-     "path": "snapshots/1ef4a9ede282c4577d987dae651f306a4620ec422f650753d8f0cb116968d50f/transcript",
+     "path": "snapshots/33017d2a7602664ee102311330a1ffac44ae044c30b3d19580d216c4db6090df/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/manifest",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/manifest",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/transcript",
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n"
     }
    ]
@@ -3874,20 +3968,20 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/manifest",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+     "path": "snapshots/f013c1311c13462760b0e5386ef7984da09b27b49c55ba4814963df003ecadb0/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/transcript",
-     "text": "{\"type\":\"user\",\"text\":\"hello\"}\n"
-    },
-    {
-     "path": "snapshots/dfebc06589f0dfb5a2fd6450781e4e233d03ebd1dc4321e3319ae0230cc37490/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
-    },
-    {
-     "path": "snapshots/dfebc06589f0dfb5a2fd6450781e4e233d03ebd1dc4321e3319ae0230cc37490/transcript",
+     "path": "snapshots/f013c1311c13462760b0e5386ef7984da09b27b49c55ba4814963df003ecadb0/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
+    },
+    {
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/manifest",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+    },
+    {
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/transcript",
+     "text": "{\"type\":\"user\",\"text\":\"hello\"}\n"
     }
    ]
   },
@@ -3900,24 +3994,24 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/manifest",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/transcript",
-     "text": "{\"type\":\"user\",\"text\":\"hello\"}\n"
-    },
-    {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
-    },
-    {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/notes",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/notes",
      "text": "x"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/transcript",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
+    },
+    {
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/manifest",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+    },
+    {
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/transcript",
+     "text": "{\"type\":\"user\",\"text\":\"hello\"}\n"
     }
    ]
   },
@@ -3930,20 +4024,20 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/manifest",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/transcript",
-     "text": "{\"type\":\"user\",\"text\":\"hello\"}\n"
-    },
-    {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
-    },
-    {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/transcript",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
+    },
+    {
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/manifest",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+    },
+    {
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/transcript",
+     "text": "{\"type\":\"user\",\"text\":\"hello\"}\n"
     },
     {
      "path": "snapshots/readme",
@@ -3964,20 +4058,20 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/manifest",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/transcript",
-     "text": "{\"type\":\"user\",\"text\":\"hello\"}\n"
-    },
-    {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
-    },
-    {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/transcript",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
+    },
+    {
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/manifest",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+    },
+    {
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/transcript",
+     "text": "{\"type\":\"user\",\"text\":\"hello\"}\n"
     }
    ]
   },
@@ -3990,24 +4084,24 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/manifest",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/transcript",
-     "text": "{\"type\":\"user\",\"text\":\"hello\"}\n"
-    },
-    {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
-    },
-    {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/transcript",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
     },
     {
      "path": "snapshots/a1fce4363854ff888cff4b8e7875d600c2682390412a8cf79b37d0b11148b0fa/transcript/part",
      "text": "x"
+    },
+    {
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/manifest",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+    },
+    {
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/transcript",
+     "text": "{\"type\":\"user\",\"text\":\"hello\"}\n"
     }
    ]
   },
@@ -4020,28 +4114,28 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/manifest",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/transcript",
-     "text": "{\"type\":\"user\",\"text\":\"hello\"}\n"
-    },
-    {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
-    },
-    {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/transcript",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
     },
     {
-     "path": "snapshots/a6fcd0e8146986953c9f60bfadc95b09ee853ffd01a4295333758a62d5af8e05/manifest",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"codex\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"codex:0198d000-0000-7000-8000-000000000001\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"transcript\":{\"bytes\":35,\"format\":\"claude-code-jsonl\",\"sha256\":\"5abec3f073e55633eedf3b59d530ee01e95c92016f63ed2f59bfdd6b9ae46034\"},\"v\":1}"
+     "path": "snapshots/fc4baf81e07cb06d2098832ba46853f4ab9f7117fe951229b028d9fd6ec028bf/manifest",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"codex\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"codex:0198d000-0000-7000-8000-000000000001\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"transcript\":{\"bytes\":35,\"format\":\"claude-code-jsonl\",\"sha256\":\"5abec3f073e55633eedf3b59d530ee01e95c92016f63ed2f59bfdd6b9ae46034\"},\"v\":1}"
     },
     {
-     "path": "snapshots/a6fcd0e8146986953c9f60bfadc95b09ee853ffd01a4295333758a62d5af8e05/transcript",
+     "path": "snapshots/fc4baf81e07cb06d2098832ba46853f4ab9f7117fe951229b028d9fd6ec028bf/transcript",
      "text": "{\"type\":\"user\",\"text\":\"elsewhere\"}\n"
+    },
+    {
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/manifest",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+    },
+    {
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/transcript",
+     "text": "{\"type\":\"user\",\"text\":\"hello\"}\n"
     }
    ]
   },
@@ -4054,21 +4148,21 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/manifest",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/transcript",
-     "text": "{\"type\":\"user\",\"text\":\"hello\"}\n"
-    },
-    {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
-    },
-    {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/transcript",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n",
      "mode": "100755"
+    },
+    {
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/manifest",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+    },
+    {
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/transcript",
+     "text": "{\"type\":\"user\",\"text\":\"hello\"}\n"
     }
    ]
   }
@@ -4083,11 +4177,11 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/transcript",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
     }
    ],
@@ -4097,11 +4191,11 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/transcript",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
     }
    ],
@@ -4111,12 +4205,12 @@
      "text": "gitregister-ledger 1\n"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/1cdf6d0469c3397a425748c87832f936326cad533ffa5cd2ebe87164aa2fcfda",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/f013c1311c13462760b0e5386ef7984da09b27b49c55ba4814963df003ecadb0",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/dfebc06589f0dfb5a2fd6450781e4e233d03ebd1dc4321e3319ae0230cc37490",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/f1e03b9936caeeccfeb03f6132b5b2389608afb62bdcf2b4e5140c53dde0cdfd",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
     }
    ],
    "result": [
@@ -4125,11 +4219,11 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/transcript",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
     }
    ]
@@ -4143,11 +4237,11 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/manifest",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/manifest",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/transcript",
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n"
     }
    ],
@@ -4157,11 +4251,11 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/transcript",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
     }
    ],
@@ -4171,12 +4265,12 @@
      "text": "gitregister-ledger 1\n"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/1cdf6d0469c3397a425748c87832f936326cad533ffa5cd2ebe87164aa2fcfda",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/f013c1311c13462760b0e5386ef7984da09b27b49c55ba4814963df003ecadb0",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/dfebc06589f0dfb5a2fd6450781e4e233d03ebd1dc4321e3319ae0230cc37490",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/f1e03b9936caeeccfeb03f6132b5b2389608afb62bdcf2b4e5140c53dde0cdfd",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
     }
    ],
    "result": [
@@ -4185,11 +4279,11 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/transcript",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
     }
    ]
@@ -4203,11 +4297,11 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/transcript",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
     }
    ],
@@ -4217,11 +4311,11 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/12a45c23c60221eeaaebafb885108e5617ddacef8e7dcb2bf94b34906080118d/manifest",
-     "text": "{\"ended\":1766430012,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":70,\"format\":\"claude-code-jsonl\",\"sha256\":\"15417339702408a0c5b61f9b4b789c9948855e3a1b8d05646482c1b3efd7603c\"},\"v\":1}"
+     "path": "snapshots/c3bb9bd504880a77d86aace546c19f6c473d977b5cd7c650aefada6321712413/manifest",
+     "text": "{\"ended\":1766430012,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":70,\"format\":\"claude-code-jsonl\",\"sha256\":\"15417339702408a0c5b61f9b4b789c9948855e3a1b8d05646482c1b3efd7603c\"},\"v\":1}"
     },
     {
-     "path": "snapshots/12a45c23c60221eeaaebafb885108e5617ddacef8e7dcb2bf94b34906080118d/transcript",
+     "path": "snapshots/c3bb9bd504880a77d86aace546c19f6c473d977b5cd7c650aefada6321712413/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"good day\"}\n"
     }
    ],
@@ -4231,16 +4325,16 @@
      "text": "gitregister-ledger 1\n"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/1cdf6d0469c3397a425748c87832f936326cad533ffa5cd2ebe87164aa2fcfda",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/bf779cf6ce4ab20a9a4b513cc91594d57e9f24ff4aac20cfc35068d3ad050eca",
+     "text": "{\"ended\":1766430012,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"c3bb9bd504880a77d86aace546c19f6c473d977b5cd7c650aefada6321712413\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":70,\"format\":\"claude-code-jsonl\",\"sha256\":\"15417339702408a0c5b61f9b4b789c9948855e3a1b8d05646482c1b3efd7603c\"},\"v\":1}"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/4ea3f61741f17e33ece191501a7be01080a8bbf4dd4b26c8c05de0dab0d6d116",
-     "text": "{\"ended\":1766430012,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"12a45c23c60221eeaaebafb885108e5617ddacef8e7dcb2bf94b34906080118d\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":70,\"format\":\"claude-code-jsonl\",\"sha256\":\"15417339702408a0c5b61f9b4b789c9948855e3a1b8d05646482c1b3efd7603c\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/f013c1311c13462760b0e5386ef7984da09b27b49c55ba4814963df003ecadb0",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/dfebc06589f0dfb5a2fd6450781e4e233d03ebd1dc4321e3319ae0230cc37490",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/f1e03b9936caeeccfeb03f6132b5b2389608afb62bdcf2b4e5140c53dde0cdfd",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
     }
    ],
    "result": [
@@ -4249,20 +4343,20 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/12a45c23c60221eeaaebafb885108e5617ddacef8e7dcb2bf94b34906080118d/manifest",
-     "text": "{\"ended\":1766430012,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":70,\"format\":\"claude-code-jsonl\",\"sha256\":\"15417339702408a0c5b61f9b4b789c9948855e3a1b8d05646482c1b3efd7603c\"},\"v\":1}"
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/12a45c23c60221eeaaebafb885108e5617ddacef8e7dcb2bf94b34906080118d/transcript",
-     "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"good day\"}\n"
-    },
-    {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
-    },
-    {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/transcript",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
+    },
+    {
+     "path": "snapshots/c3bb9bd504880a77d86aace546c19f6c473d977b5cd7c650aefada6321712413/manifest",
+     "text": "{\"ended\":1766430012,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":70,\"format\":\"claude-code-jsonl\",\"sha256\":\"15417339702408a0c5b61f9b4b789c9948855e3a1b8d05646482c1b3efd7603c\"},\"v\":1}"
+    },
+    {
+     "path": "snapshots/c3bb9bd504880a77d86aace546c19f6c473d977b5cd7c650aefada6321712413/transcript",
+     "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"good day\"}\n"
     }
    ]
   },
@@ -4275,11 +4369,11 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/transcript",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
     }
    ],
@@ -4289,11 +4383,11 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/manifest",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/manifest",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/transcript",
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n"
     }
    ],
@@ -4303,12 +4397,12 @@
      "text": "gitregister-ledger 1\n"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/1cdf6d0469c3397a425748c87832f936326cad533ffa5cd2ebe87164aa2fcfda",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/f013c1311c13462760b0e5386ef7984da09b27b49c55ba4814963df003ecadb0",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/dfebc06589f0dfb5a2fd6450781e4e233d03ebd1dc4321e3319ae0230cc37490",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/f1e03b9936caeeccfeb03f6132b5b2389608afb62bdcf2b4e5140c53dde0cdfd",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
     }
    ],
    "result": [
@@ -4317,11 +4411,11 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/transcript",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
     }
    ]
@@ -4335,11 +4429,11 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/transcript",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
     }
    ],
@@ -4349,11 +4443,11 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/12a45c23c60221eeaaebafb885108e5617ddacef8e7dcb2bf94b34906080118d/manifest",
-     "text": "{\"ended\":1766430012,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":70,\"format\":\"claude-code-jsonl\",\"sha256\":\"15417339702408a0c5b61f9b4b789c9948855e3a1b8d05646482c1b3efd7603c\"},\"v\":1}"
+     "path": "snapshots/c3bb9bd504880a77d86aace546c19f6c473d977b5cd7c650aefada6321712413/manifest",
+     "text": "{\"ended\":1766430012,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":70,\"format\":\"claude-code-jsonl\",\"sha256\":\"15417339702408a0c5b61f9b4b789c9948855e3a1b8d05646482c1b3efd7603c\"},\"v\":1}"
     },
     {
-     "path": "snapshots/12a45c23c60221eeaaebafb885108e5617ddacef8e7dcb2bf94b34906080118d/transcript",
+     "path": "snapshots/c3bb9bd504880a77d86aace546c19f6c473d977b5cd7c650aefada6321712413/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"good day\"}\n"
     }
    ],
@@ -4363,20 +4457,20 @@
      "text": "gitregister-ledger 1\n"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/1cdf6d0469c3397a425748c87832f936326cad533ffa5cd2ebe87164aa2fcfda",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/bf779cf6ce4ab20a9a4b513cc91594d57e9f24ff4aac20cfc35068d3ad050eca",
+     "text": "{\"ended\":1766430012,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"c3bb9bd504880a77d86aace546c19f6c473d977b5cd7c650aefada6321712413\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":70,\"format\":\"claude-code-jsonl\",\"sha256\":\"15417339702408a0c5b61f9b4b789c9948855e3a1b8d05646482c1b3efd7603c\"},\"v\":1}"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/4ea3f61741f17e33ece191501a7be01080a8bbf4dd4b26c8c05de0dab0d6d116",
-     "text": "{\"ended\":1766430012,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"12a45c23c60221eeaaebafb885108e5617ddacef8e7dcb2bf94b34906080118d\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":70,\"format\":\"claude-code-jsonl\",\"sha256\":\"15417339702408a0c5b61f9b4b789c9948855e3a1b8d05646482c1b3efd7603c\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/f013c1311c13462760b0e5386ef7984da09b27b49c55ba4814963df003ecadb0",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/dfebc06589f0dfb5a2fd6450781e4e233d03ebd1dc4321e3319ae0230cc37490",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/f1e03b9936caeeccfeb03f6132b5b2389608afb62bdcf2b4e5140c53dde0cdfd",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
     },
     {
-     "path": "tombstones/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/db18946b9d0252597d502f93429c164fd135b5aa37b1c846c641556b80764469",
-     "text": "{\"at\":1766430099,\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0\",\"t\":\"tombstone\",\"v\":1}"
+     "path": "tombstones/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/ba59dfe08a6175a4894decca3def883f4698365adeafd41663d213b6a587d0c1",
+     "text": "{\"at\":1766430099,\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f\",\"t\":\"tombstone\",\"v\":1}"
     }
    ],
    "result": [
@@ -4385,11 +4479,11 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/12a45c23c60221eeaaebafb885108e5617ddacef8e7dcb2bf94b34906080118d/manifest",
-     "text": "{\"ended\":1766430012,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":70,\"format\":\"claude-code-jsonl\",\"sha256\":\"15417339702408a0c5b61f9b4b789c9948855e3a1b8d05646482c1b3efd7603c\"},\"v\":1}"
+     "path": "snapshots/c3bb9bd504880a77d86aace546c19f6c473d977b5cd7c650aefada6321712413/manifest",
+     "text": "{\"ended\":1766430012,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":70,\"format\":\"claude-code-jsonl\",\"sha256\":\"15417339702408a0c5b61f9b4b789c9948855e3a1b8d05646482c1b3efd7603c\"},\"v\":1}"
     },
     {
-     "path": "snapshots/12a45c23c60221eeaaebafb885108e5617ddacef8e7dcb2bf94b34906080118d/transcript",
+     "path": "snapshots/c3bb9bd504880a77d86aace546c19f6c473d977b5cd7c650aefada6321712413/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"good day\"}\n"
     }
    ]
@@ -4403,11 +4497,11 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/manifest",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/manifest",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/transcript",
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n"
     }
    ],
@@ -4417,11 +4511,11 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/manifest",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/manifest",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
     },
     {
-     "path": "snapshots/2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0/transcript",
+     "path": "snapshots/ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n"
     }
    ],
@@ -4431,12 +4525,12 @@
      "text": "gitregister-ledger 1\n"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/1cdf6d0469c3397a425748c87832f936326cad533ffa5cd2ebe87164aa2fcfda",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/f013c1311c13462760b0e5386ef7984da09b27b49c55ba4814963df003ecadb0",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/dfebc06589f0dfb5a2fd6450781e4e233d03ebd1dc4321e3319ae0230cc37490",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/f1e03b9936caeeccfeb03f6132b5b2389608afb62bdcf2b4e5140c53dde0cdfd",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
     }
    ],
    "result": null
@@ -4450,11 +4544,11 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/transcript",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
     }
    ],
@@ -4464,11 +4558,11 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/12a45c23c60221eeaaebafb885108e5617ddacef8e7dcb2bf94b34906080118d/manifest",
-     "text": "{\"ended\":1766430012,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":70,\"format\":\"claude-code-jsonl\",\"sha256\":\"15417339702408a0c5b61f9b4b789c9948855e3a1b8d05646482c1b3efd7603c\"},\"v\":1}"
+     "path": "snapshots/c3bb9bd504880a77d86aace546c19f6c473d977b5cd7c650aefada6321712413/manifest",
+     "text": "{\"ended\":1766430012,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":70,\"format\":\"claude-code-jsonl\",\"sha256\":\"15417339702408a0c5b61f9b4b789c9948855e3a1b8d05646482c1b3efd7603c\"},\"v\":1}"
     },
     {
-     "path": "snapshots/12a45c23c60221eeaaebafb885108e5617ddacef8e7dcb2bf94b34906080118d/transcript",
+     "path": "snapshots/c3bb9bd504880a77d86aace546c19f6c473d977b5cd7c650aefada6321712413/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"good day\"}\n"
     }
    ],
@@ -4478,16 +4572,16 @@
      "text": "gitregister-ledger 1\n"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/1cdf6d0469c3397a425748c87832f936326cad533ffa5cd2ebe87164aa2fcfda",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/bf779cf6ce4ab20a9a4b513cc91594d57e9f24ff4aac20cfc35068d3ad050eca",
+     "text": "{\"ended\":1766430012,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"c3bb9bd504880a77d86aace546c19f6c473d977b5cd7c650aefada6321712413\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":70,\"format\":\"claude-code-jsonl\",\"sha256\":\"15417339702408a0c5b61f9b4b789c9948855e3a1b8d05646482c1b3efd7603c\"},\"v\":1}"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/4ea3f61741f17e33ece191501a7be01080a8bbf4dd4b26c8c05de0dab0d6d116",
-     "text": "{\"ended\":1766430012,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"12a45c23c60221eeaaebafb885108e5617ddacef8e7dcb2bf94b34906080118d\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":70,\"format\":\"claude-code-jsonl\",\"sha256\":\"15417339702408a0c5b61f9b4b789c9948855e3a1b8d05646482c1b3efd7603c\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/f013c1311c13462760b0e5386ef7984da09b27b49c55ba4814963df003ecadb0",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/dfebc06589f0dfb5a2fd6450781e4e233d03ebd1dc4321e3319ae0230cc37490",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/f1e03b9936caeeccfeb03f6132b5b2389608afb62bdcf2b4e5140c53dde0cdfd",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
     },
     {
      "path": "tombstones/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/f5cec3cd7a24b3ca1ea5ff77d44b5cf10317260af03b19e49aaf87e2448d26b7",
@@ -4505,11 +4599,11 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/transcript",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
     }
    ],
@@ -4519,11 +4613,11 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/transcript",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
     }
    ],
@@ -4533,12 +4627,12 @@
      "text": "gitregister-ledger 1\n"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/1cdf6d0469c3397a425748c87832f936326cad533ffa5cd2ebe87164aa2fcfda",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/54ef9ca729057adaac1bdcc356f3c7e744d20d1f1969c6666c1b24f4690cedec",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f\",\"stats\":{\"prompts\":2,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/e0d4b958e97ac9f64b2dd8b9e7e408c18035c18e5ef904284d7ac437ff385136",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0\",\"stats\":{\"prompts\":2,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/f1e03b9936caeeccfeb03f6132b5b2389608afb62bdcf2b4e5140c53dde0cdfd",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
     }
    ],
    "result": null
@@ -4552,11 +4646,11 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/transcript",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
     }
    ],
@@ -4566,11 +4660,11 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/transcript",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
     }
    ],
@@ -4580,16 +4674,16 @@
      "text": "gitregister-ledger 1\n"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/1cdf6d0469c3397a425748c87832f936326cad533ffa5cd2ebe87164aa2fcfda",
-     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/54ef9ca729057adaac1bdcc356f3c7e744d20d1f1969c6666c1b24f4690cedec",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f\",\"stats\":{\"prompts\":2,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/dfebc06589f0dfb5a2fd6450781e4e233d03ebd1dc4321e3319ae0230cc37490",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/f013c1311c13462760b0e5386ef7984da09b27b49c55ba4814963df003ecadb0",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/e0d4b958e97ac9f64b2dd8b9e7e408c18035c18e5ef904284d7ac437ff385136",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0\",\"stats\":{\"prompts\":2,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/f1e03b9936caeeccfeb03f6132b5b2389608afb62bdcf2b4e5140c53dde0cdfd",
+     "text": "{\"ended\":1766430000,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":0,\"tokens\":0,\"tools\":0},\"t\":\"session\",\"transcript\":{\"bytes\":31,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2e2e4cc2e2fbdae3f62c6ce254b9c0412e7a49d58e905d84ffcf1180dd712f4\"},\"v\":1}"
     }
    ],
    "result": [
@@ -4598,11 +4692,11 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/transcript",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
     }
    ]
@@ -4611,7 +4705,7 @@
  "session_commits": [
   {
    "name": "one snapshot, SHA-1",
-   "tree": "b05c4994cf00bad89ddf521d5e33b1b169482f52",
+   "tree": "d165b6d8573a66243b25bb0dae408b4374e8cd46",
    "session": "claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f",
    "entries": [
     {
@@ -4619,19 +4713,19 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/transcript",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
     }
    ],
-   "commit": "tree b05c4994cf00bad89ddf521d5e33b1b169482f52\nauthor gitregister <gitregister@localhost> 1766430010 +0000\ncommitter gitregister <gitregister@localhost> 1766430010 +0000\n\nsession d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404\n"
+   "commit": "tree d165b6d8573a66243b25bb0dae408b4374e8cd46\nauthor gitregister <gitregister@localhost> 1766430010 +0000\ncommitter gitregister <gitregister@localhost> 1766430010 +0000\n\nsession d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404\n"
   },
   {
    "name": "two snapshots, the first by ID ended last, SHA-256",
-   "tree": "7d748aaa7a67a6bc0b4767ab26d97767ef247a59edd030f00a715ad14953b42d",
+   "tree": "924a935b85f1408d0dcb7b77fe7454ceb7054fdd4b83deacaf1eb0fa8535835a",
    "session": "claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f",
    "entries": [
     {
@@ -4639,27 +4733,27 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/12a45c23c60221eeaaebafb885108e5617ddacef8e7dcb2bf94b34906080118d/manifest",
-     "text": "{\"ended\":1766430012,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":70,\"format\":\"claude-code-jsonl\",\"sha256\":\"15417339702408a0c5b61f9b4b789c9948855e3a1b8d05646482c1b3efd7603c\"},\"v\":1}"
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/12a45c23c60221eeaaebafb885108e5617ddacef8e7dcb2bf94b34906080118d/transcript",
-     "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"good day\"}\n"
-    },
-    {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
-    },
-    {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/transcript",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
+    },
+    {
+     "path": "snapshots/c3bb9bd504880a77d86aace546c19f6c473d977b5cd7c650aefada6321712413/manifest",
+     "text": "{\"ended\":1766430012,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":70,\"format\":\"claude-code-jsonl\",\"sha256\":\"15417339702408a0c5b61f9b4b789c9948855e3a1b8d05646482c1b3efd7603c\"},\"v\":1}"
+    },
+    {
+     "path": "snapshots/c3bb9bd504880a77d86aace546c19f6c473d977b5cd7c650aefada6321712413/transcript",
+     "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"good day\"}\n"
     }
    ],
-   "commit": "tree 7d748aaa7a67a6bc0b4767ab26d97767ef247a59edd030f00a715ad14953b42d\nauthor gitregister <gitregister@localhost> 1766430012 +0000\ncommitter gitregister <gitregister@localhost> 1766430012 +0000\n\nsession d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404\n"
+   "commit": "tree 924a935b85f1408d0dcb7b77fe7454ceb7054fdd4b83deacaf1eb0fa8535835a\nauthor gitregister <gitregister@localhost> 1766430012 +0000\ncommitter gitregister <gitregister@localhost> 1766430012 +0000\n\nsession d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404\n"
   },
   {
    "name": "two snapshots, the last by ID ended last, SHA-1",
-   "tree": "77ce7c7c3e92b46e4a8a0f177dba04b366ce1b6d",
+   "tree": "cf15793c87192c77303528cfa29780f10468c6d4",
    "session": "claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f",
    "entries": [
     {
@@ -4667,23 +4761,23 @@
      "text": "gitregister-session 1\n"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/manifest",
-     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/manifest",
+     "text": "{\"ended\":1766430010,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":64,\"format\":\"claude-code-jsonl\",\"sha256\":\"eaced853e9414cec7944df81f2e7522f22e567d9fb432633704d38bc970ee6ae\"},\"v\":1}"
     },
     {
-     "path": "snapshots/963221cea7f6f78bbc460e00cd67091b912d1644a4de4836b31f92e2f2b6fcc0/transcript",
+     "path": "snapshots/09129d8900310fd28dbb625900bddd52ffa4413e805518e44fb58dcd9a088a0f/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"hi\"}\n"
     },
     {
-     "path": "snapshots/ffbfd90f7bc7790bc6362805c7bb5f78dd30a56369d4b8e5584e989773dcbe8c/manifest",
-     "text": "{\"ended\":1766430050,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"2e3a72e56691d6d8c90f93d775364ee8d0a73071858450f1d5cfadb19fa8c6b0\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":68,\"format\":\"claude-code-jsonl\",\"sha256\":\"3d81f2518cf27c550264ceea998c30c91b086dc611a0f0c04b201ebc0e6ab4f9\"},\"v\":1}"
+     "path": "snapshots/e88cbf6ca52eb8b6073962b3e5ee03e24c777211b3d10e7f367cc5c9f0a9f702/manifest",
+     "text": "{\"ended\":1766430050,\"provider\":{\"kind\":\"claude-code\"},\"replaces\":[\"ff1d293c3b24ef306b6fbf12a76375e4c602b2a5c9678af337325634182ec9af\"],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":1,\"tokens\":0,\"tools\":0},\"t\":\"snapshot\",\"title\":\"hello\",\"transcript\":{\"bytes\":68,\"format\":\"claude-code-jsonl\",\"sha256\":\"3d81f2518cf27c550264ceea998c30c91b086dc611a0f0c04b201ebc0e6ab4f9\"},\"v\":1}"
     },
     {
-     "path": "snapshots/ffbfd90f7bc7790bc6362805c7bb5f78dd30a56369d4b8e5584e989773dcbe8c/transcript",
+     "path": "snapshots/e88cbf6ca52eb8b6073962b3e5ee03e24c777211b3d10e7f367cc5c9f0a9f702/transcript",
      "text": "{\"type\":\"user\",\"text\":\"hello\"}\n{\"type\":\"assistant\",\"text\":\"take 0\"}\n"
     }
    ],
-   "commit": "tree 77ce7c7c3e92b46e4a8a0f177dba04b366ce1b6d\nauthor gitregister <gitregister@localhost> 1766430050 +0000\ncommitter gitregister <gitregister@localhost> 1766430050 +0000\n\nsession d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404\n"
+   "commit": "tree cf15793c87192c77303528cfa29780f10468c6d4\nauthor gitregister <gitregister@localhost> 1766430050 +0000\ncommitter gitregister <gitregister@localhost> 1766430050 +0000\n\nsession d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404\n"
   }
  ]
 }

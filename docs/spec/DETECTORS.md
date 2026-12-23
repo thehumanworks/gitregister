@@ -85,7 +85,7 @@ The value is the first of these that applies. It has at least 1 byte; an empty q
 - an object that has a member `name` (this key exactly, in lower case) whose value is a string that is a name as above, and a member `value` (likewise) whose value is a string (an environment entry, as Kubernetes and many tools write it): that string is the value, kind `assignment`;
 - an object member whose key, in any letter case, is `authorization` or ends in `-authorization`, and whose value is a string: the whole string, with its line breaks and quotes if it has any, is the value of row 12 (the scheme stays; trailing blanks are part of it here), kind `authorization`.
 
-Numbers, `true`, `false` and `null` under such keys are not changed (REQ-REDACT-004 keeps the structure of a line). The exceptions below hold for these values too, except the first; a value of these rules is unquoted for the purposes of this file, and a marker cuts it like any other.
+Numbers, `true`, `false` and `null` under such keys are not changed (REQ-REDACT-004 keeps the structure of a line). The exceptions below hold for the values of the first two rules, except the first exception; the value of the third rule is a value of row 12, which has no exceptions (the string `null` under an `authorization` key is replaced). A value of these rules is unquoted for the purposes of this file, and a marker cuts it like any other.
 
 A value is not reported when:
 
@@ -109,6 +109,8 @@ These exceptions keep ordinary prose and templates readable. They do not apply t
 | `literal` | `register.redact.literal` (multi-valued) | every occurrence of the exact bytes |
 | `env` | the values of the environment variables named in `register.redact.env`, read when a capture starts | every occurrence of the exact bytes |
 
+What the detector reports for these two kinds are spans that together cover every occurrence and no byte outside one. It need not report each occurrence by itself: in a run of one repeated byte an occurrence starts at every place, and occurrences that overlap or touch may be told as one span. Of two searched texts that end at the same place the longer one is told, and it gives the span its kind; of equal ones `literal` comes before `env`. A span that stands for several occurrences has the kind of the first of them.
+
 A literal must be 4 to 1,024 bytes of valid UTF-8 and must not occur inside any marker of a kind in this file (for example `REDACTED` and `token]` are refused); otherwise reading the configuration fails with a message that names the key, not the value. An environment value that is shorter than 4 bytes, longer than 1,024, not valid UTF-8, or that occurs inside a marker is skipped, and `doctor` says so. At most 256 literals and 256 environment names; more is a configuration error. The same text given twice is one literal.
 
 ## 5. Fixtures
@@ -128,4 +130,5 @@ Stated so that nobody assumes more (the README repeats them in plain words):
 - In a text that already holds markers, what stands after a marker inside a value stays, and so does a password in a URL when a marker stands inside it. A text that was never redacted has no markers except those that somebody typed.
 - After `:` or a flag, an unquoted value shorter than 6 bytes stays (`password: admin`), so that prose such as "token: none yet" stays readable.
 - Source code is redacted where it looks like an assignment to a secret name: `token = getToken()` loses `getToken(`. This is noise, not a leak; how much of it real transcripts hold is measured with the adapters (M3) before the rule is touched.
+- A line of a transcript that is not valid JSON, or is over a limit of the reader, is redacted as text, and the result is read once more as JSON. When a user literal or an environment value took the secret name of an environment entry in the first pass (`{"name":"…PASSWORD","value":"…"}` in a line that only then fits the limits), the second pass sees a marker where the name was and leaves the value. The name must itself be configured as a secret for this to happen.
 - A token glued to a following secret with no separator (`AKIA…` directly followed by a user literal that starts with a capital letter) is not a token by its grammar, and stays.
