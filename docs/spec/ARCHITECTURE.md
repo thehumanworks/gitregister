@@ -405,6 +405,20 @@ Rules for running Git:
 
 There is no other network use (REQ-PRIV-001).
 
+### 7.5 Commands, output and exit status
+
+The binary is `gitregister`; `git-register` is the same file under a second name, so that `git register …` finds it. Both names take the same arguments and behave alike, and `--help` shows the name it was called by.
+
+| Exit | Meaning |
+|---|---|
+| 0 | The command did what was asked, or the answer is yes |
+| 1 | The command ran and the answer is no: `verify`, `doctor`, `check` or `redact --check` found a failure |
+| 2 | The command could not do it: wrong arguments, not a Git repository, no store, Git missing or too old, something it needed is missing (§7.3), an I/O error |
+
+Results go to standard output; messages about a failure go to standard error and end with what to do next (REQ-INST-005). An error names the operation and a path or ref, never content (REQ-NFR-006). Every text that did not come from this program (a path, a ref, a remote name, a title, a provider name, Git's own words) is escaped for the terminal before it is printed: control characters, including escape and the C1 range, and the bidirectional formatting characters are shown as `\u{…}` (REQ-NFR-008). Colour is used only when standard output is a terminal, `NO_COLOR` is unset and `TERM` is not `dumb`; no meaning depends on it. With `--json` a command prints one JSON document and nothing else on standard output, also when it fails (then with an `error` member), and the exit status is unchanged.
+
+A closed pipe on standard output ends a command quietly with status 0 (`git register sessions | head`). Unknown commands and options are refused with status 2 and the nearest known name; nothing is guessed. A hook entry point (M3) never uses status 1 or 2 towards Git: it exits 0 whatever happened, unless `register.strict` says otherwise for the commands it covers (REQ-CAPTURE-008).
+
 ## 8. Verification
 
 ### 8.1 Levels
