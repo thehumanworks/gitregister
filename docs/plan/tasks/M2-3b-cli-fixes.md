@@ -54,6 +54,12 @@ The rule is in §7.5 now: failed checks give 1 and the document is the answer, w
 
 The count of waiting events counts confirmed event files (the name shape of FORMATS §6), bounded after the filter; entries of another shape are not counted and, when there are any, one line says how many; a name that is not UTF-8 is such an entry. "At least" only when the bound was reached.
 
+### 8. From M2-4-import: paths
+
+- `Host::absolute(path)`: the host says what a relative path means (it alone knows the working directory); `Machine::absolute` in cli goes away.
+- A transcript file that is a symbolic link: its time is the time of the file that was read (the target), not of the link. `Host::metadata` stays as it is (it does not follow, and the checks of 4 need that); add the following form.
+- Scope: a working directory in a transcript and a worktree are compared after the host resolved the links in both (`/tmp/x` and `/private/tmp/x` on macOS are one directory). A directory that does not exist any more is compared as it is written. `core::capture` stays pure: decide how the resolved names reach it and say why.
+
 ## Not taken
 
 - The review asked for unexpected arguments to be named by position only. A message that does not say which word was wrong is of little use, and the word comes from the person's own command line. It is escaped and cut instead (5).
@@ -61,8 +67,8 @@ The count of waiting events counts confirmed event files (the name shape of FORM
 
 ## Files
 
-May create or change: `crates/cli/**`, `crates/render/src/terminal*`, `crates/render/src/visible.rs`, `crates/render/src/markdown*`, `crates/render/src/html*` (only for `json` blocks), `crates/render/tests/**`, a new module in `crates/core/src/` for the counting with its line in `lib.rs` and its tests, `crates/host/src/{store,files,layout,real,fake,host}.rs` and `crates/host/tests/host/**` (only for 4), `crates/core/src/json/**` only if the JSON writer needs an escaping form for 3 (say so).
-Must not change: kernel, adapters, `core::ledger`, `core::plan`, `core::session_tree`, `core::capture`, `crates/host/src/store_io/**`, specification, vectors, scripts.
+May create or change: `crates/cli/**`, `crates/render/src/terminal*`, `crates/render/src/visible.rs`, `crates/render/src/markdown*`, `crates/render/src/html*` (only for `json` blocks), `crates/render/tests/**`, a new module in `crates/core/src/` for the counting with its line in `lib.rs` and its tests, `crates/host/src/{store,files,layout,real,fake,host}.rs` and `crates/host/tests/host/**` (only for 4 and 8), `crates/core/src/capture/**` (only for the scope rule of 8), `crates/core/src/json/**` only if the JSON writer needs an escaping form for 3 (say so).
+Must not change: kernel, adapters, `core::ledger`, `core::plan`, `core::session_tree`, the rest of `core::capture`, `crates/host/src/store_io/**`, specification, vectors, scripts.
 
 ## Acceptance
 
