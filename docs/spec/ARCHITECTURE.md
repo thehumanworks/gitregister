@@ -134,6 +134,8 @@ Git configuration of the code repository:
 
 ```
 sessions/<session id>       what the agent hooks told us: session key, transcript path, working directories, first and last event time
+facts/<session id>          what the link decision needs of the transcript at its last capture: parent, times, edited paths, shell calls (a cache, §5.2; FORMATS §6)
+tried                       how often the handling of an event failed (§5.1)
 captured/<session id>       source path, size and modification time at the last capture, a name for the redaction rules used, the snapshot it produced, and whether that snapshot is the file byte for byte (a cache, §5.3)
 sharing/<session id>        `never` (`private`) or `allow` (`allow`); absent means the default: shared, except a session of mixed scope
 index/                      which commits each session is linked to, built from the ledger commit it names; rebuilt when the ledger moved
@@ -180,7 +182,7 @@ The drain never uses the network. Every command that reads drains first, waiting
 
 Events of a worktree that is in the middle of a rebase, cherry-pick sequence or `git am` wait until it ends. When a `commit` event is processed and its commit is no longer reachable from `HEAD` or any ref, the event is dropped: this is what an aborted rebase leaves (REQ-LINEAGE-001).
 
-A failed event (unreadable transcript, a Git error) is logged, kept for a bounded number of retries, then moved to `events/failed/` where `status` shows it and `repair` retries it.
+A failed event (unreadable transcript, a Git error) is logged, tried again by the next two drains (`state/tried` counts), then moved to `events/failed/` where `status` shows it and `repair` retries it.
 
 ### 5.2 Link decision
 
@@ -211,6 +213,7 @@ A sub-session is a session like any other here: `tool-commit` and `files` hold f
 What the table leaves open is settled as follows.
 
 - **Place.** A path belongs to the innermost worktree of the repository that contains it, so a call or an edit in a worktree that lies inside this one (for example under `.claude/worktrees/`) is not in this one; the caller gives the other worktrees. A path that is relative or has a `..` component is no evidence.
+- **What is read.** The link decision reads a transcript as it is stored, after redaction: what the hook, a later drain, `scan` and `verify` decide from is the same bytes, and nothing that was redacted can come back through a file of local state. A redacted path or commit ID is evidence for nothing.
 - **Output.** Of a call's output the link decision gets only what it looks at: the words of 7 to 64 hexadecimal digits, at most 4,096 for a call (more make the session's facts incomplete). No other text of a transcript is kept beside the stored transcript itself.
 - **Files of a shell call.** A program that reports which files a shell call changed can say that it cannot tell them from the changes of others (Claude Code: `bashEditDiff` with `shared: true`, which is written when sub-agents work in the same directory at that time, or with `unavailable: true`). Such a report names no file for the link decision, and neither does one whose list was cut short; the session's edit calls still do.
 - **Time.** A call that has no end in the transcript counts as running until the session's last time. The adapter gives a call without a result the time of the next prompt after it as its end, when there is one: a new prompt means that every earlier call is over, so a call that was interrupted in the morning does not claim the commits of the afternoon. A call with only one of its two times counts at that time. An edit without a time counts for nothing. The commit ID is looked for only in the output of a call that was running at the commit's time: a later `git log` does not claim the commit.
