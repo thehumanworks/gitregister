@@ -627,7 +627,7 @@ def do_unlink(values, commit, session, now):
     links, voids, open_ids, manual = pair_of(values, commit, session)
     if open_ids:
         return []
-    at = max([now] + [v["at"] + 1 for v in voids])
+    at = now
     named = {i for l in manual for i in l.get("after", [])}
     while vid(vd(commit, session, at)) in named:
         at += 1
@@ -662,6 +662,8 @@ plan_cases = [
     ("unlink: after an answered void, later", [agent1, void_a, answer_a], "unlink", C1, K1, NOW),
     ("unlink: after an answered void, within the same second", [agent1, void_a, answer_a], "unlink", C1, K1, void_a["at"]),
     ("unlink: after an answered void, with a clock that is behind", [agent1, void_a, void_b, answer_a, answer_b], "unlink", C1, K1, T0),
+    ("unlink: a void at the latest time there is, answered",
+     [agent1, vd(C1, K1, 99999999999), lk("manual", C1, K1, T0 + 9, [], after=[vid(vd(C1, K1, 99999999999))])], "unlink", C1, K1, NOW),
     ("unlink: a manual link already names the void that this second and the next would give",
      [agent1, lk("manual", C1, K1, T0 + 9, [], after=sorted([vid(vd(C1, K1, NOW)), vid(vd(C1, K1, NOW + 1))]))], "unlink", C1, K1, NOW),
 ]

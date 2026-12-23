@@ -211,3 +211,13 @@ The check is `docs/plan/reviews/spec-r3-check.md` (gpt-6.3-astra). It confirmed 
 | `+1` as a number | Numbers are `[1-9][0-9]*` |
 
 Left for packet M1-6: paths for the unknown-format vectors, and tree vectors that show these rules in every merge order.
+
+## D25. The time of a new Void starts at the clock, not after the latest Void (2026-12-23) — refines D21
+
+Packet M1-6 found that the rule "a new Void's `at` is later than every Void of the pair" lets anybody who can push to the remote make a pair impossible to unlink: a Void at the latest time that the format allows, and a manual link that answers it. The next Void would need a time that does not exist. REQ-LINK-009 promises any number of corrections.
+
+**Decision.** `unlink` takes the first time from the current time on whose Void no manual link of the pair names (FORMATS §3.2). That Void is new and open, by the same argument as before, and the search is as long as the `after` lists of the pair at most.
+
+**Alternatives.** Keep the rule and raise the time limit: the same hole one step further. Give a Void a counter or a random part: a new field in a record format for something a rule can do. Refuse Voids with a time far in the future: a clock rule in a format that otherwise has none, and it breaks merging (a record valid on one machine and not on another).
+
+**Cost.** A Void's time no longer orders the Voids of a pair. Nothing depended on that: which links count is decided by which Voids are named, not by times.

@@ -40,5 +40,6 @@ Then: codex review of the M1 diff, `scripts/gate full`, close M1.
 - Hardening, to settle before M1 closes: `Assembler::json_string` escapes a whole piece before it checks the size (up to six times the piece in memory for a moment); `UnionError` has no `Display`; `RecordError::Encoding` cannot be reached by a test.
 - The core test suite takes about 28 s of the gate's 30 s (detector fixtures 11 s, redaction properties 10 s). To settle before M1-6 and M1-7 add theirs: a larger limit, or fewer generated cases in the gate with the long run moved to `gate full`.
 - The branch `dev` is on the owner's GitLab remote since 2026-12-23 (one push, on request). Later commits are local until the owner asks again.
+- For the `verify` packet (M2): `ledger::read` stops at the first problem, and REQ-LEDGER-003 wants each one named. For queries (M2): the count of records of unknown format is for the whole ledger; REQ-NFR-007 needs to know whether the commit or session asked about is affected.
 - Remote names that differ only by case can collide as loose refs on a file system that ignores case, as in Git itself. To document with `init` (M2).
 - Design review 2 was run on revision 2 before the formats met more code; its dispositions are DECISIONS D23. Revision 3 itself is reviewed with the M1 diff.
