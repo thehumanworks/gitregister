@@ -51,7 +51,8 @@ Updated: 2026-12-23
 | `M2-5a-render-pages` | accepted, after two rounds: a session as Markdown and as an HTML page (`render::markdown`, `render::html`), every untrusted string through one place per format, compared with `cmark-gfm` and Python's parser on each test run. It found that GitHub's reader stops honouring long backtick delimiters (ARCHITECTURE §7.6 now limits a run to 79). I looked at the page in a browser at two widths, dark scheme; the first filter bar lay over the entries and was rebuilt. 30 MiB of transcript becomes a page in about 0.2 s. Not seen: the light scheme, printing, any browser but Chrome |
 | `M2-4-adapter-generic` | accepted, after two rounds: the generic reader, the facts of a session, the AgentSession v1 view (active time, label, links and the summary form were settled in FORMATS §5.2 on the way) |
 | `V-1-kani-k1-k5-k7` | accepted: 13 harnesses for K1, K5 and K7, each shown to fail on broken code; all verified in 12 minutes; limits in ARCHITECTURE §8.4; SHA-256 vectors for every length from 0 to 200 bytes added |
-| `V-2-kani-k2-k3-k4-k6` | reported: 59 harnesses (K2 19, K3 4, K4 7, K6 23, stand-ins 6), 72 in all, 63 minutes. Stand-ins restated as D38; ARCHITECTURE 8.4 lists what each property's proof does not reach. The clean-copy run of all 72 is in progress |
+| `V-2-kani-k2-k3-k4-k6` | accepted (`3740471`): 59 harnesses (K2 19, K3 4, K4 7, K6 23, stand-ins 6), 72 in all. In a clean copy: fast gate PASS, `scripts/qa/kani.sh` "72 successfully verified harnesses, 0 failures" (about 70 minutes beside other work); with the conflict check of `union` broken, its harness fails. Stand-ins are D38; ARCHITECTURE 8.4 lists what each proof does not reach (K2 is the thinnest: no object with two entries, covered by the exhaustive test of M1-9). Report: `docs/plan/reports/V-2-kani-k2-k3-k4-k6.md` |
+| `M1-9-kernel-hardening` | running |
 
 Then: codex review of the M1 diff, `scripts/gate full`, close M1.
 
