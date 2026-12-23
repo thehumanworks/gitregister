@@ -315,4 +315,4 @@ State files are described in ARCHITECTURE §4.5; each packet that introduces one
 
 ## 7. Commit trailer
 
-`Agent-Session: <session key>`, one trailer per session, added only by `prepare-commit-msg` when `register.trailer` is true (REQ-LINK-005). Readers accept the trailer name in any letter case and ignore values that are not valid session keys.
+`Agent-Session: <session key>`, one trailer per session, added only by `prepare-commit-msg` when `register.trailer` is true and the committing process names its session (REQ-LINK-005, ARCHITECTURE §5.2). It is added as the last line of the message: after a blank line, or directly after the last line when the message's last paragraph already consists of trailers (lines of the form `Token: value`, the token of letters, digits and `-`). Readers accept the trailer name in any letter case and ignore values that are not valid session keys.
