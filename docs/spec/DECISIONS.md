@@ -368,3 +368,11 @@ The counting run of M3-3 over the owner's Codex sessions found 3,657 of 3,728 ro
 
 **Alternatives.** Keep the sync and raise the limit: every commit of every user pays for a guarantee that the commit itself does not have. One event file for all pairs of a rewrite: possible up to 256 pairs by the format, and a rebase of 1,000 commits would still be over. Sync in the drain instead: the drain reads the events at once and deletes them; there is nothing left to sync.
 
+## D40. The start of the first prompt is kept in the manifest (2026-12-23)
+
+**Decision.** A snapshot's manifest gets, beside the optional `title`, the start of the redacted text of the first prompt that a person typed, and that prompt's whole length. Like the title it is covered by the snapshot ID, is not part of the SessionEntry (the ledger holds no free text), and goes where the transcript goes. `show` prints it from the manifest and opens no transcript. FORMATS 4 and the vectors change with the packet that builds it (M2-8), after the packets that are running on today's format have landed; until then `show` reads the transcript for it.
+
+**Why.** REQ-QUERY-001 wants the first prompt in `show`, REQ-NFR-005 wants `show` to open no transcript. Measured in packet M2-5b: the first prompt of a 30 MiB transcript costs 130 to 150 ms, of which 77 ms is the SHA-256 of the whole transcript that must be right before one byte of it is shown, and the rest is Git handing it over. A commit with five sessions pays that five times. The title does not replace the prompt: for Claude Code it is usually a name that the program made up. Nothing has been released, so the format can still change at no cost to anyone.
+
+**Alternatives.** Show the title only: loses what was asked for exactly where the title is a made-up name. Read the transcript only when it is small: two behaviours, and still a transcript read in a command that promises none. A cache outside the store: one more thing that can be stale, and it does not travel with the session.
+
