@@ -34,6 +34,7 @@
         pkgs.rust-analyzer
         pkgs.cargo-mutants
         pkgs.git
+        pkgs.glab
         pkgs.jq
         pkgs.shellcheck
         pkgs.python3 # scripts/dev only: the reference vector generator
