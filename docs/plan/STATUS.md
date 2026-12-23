@@ -30,6 +30,7 @@ Updated: 2026-12-23
 | `M2-2-store-io` | accepted: `core::plan` (what to write, as a value: the `fast-import` stream and the ref transaction) and the host's `Store` (reading a ledger whole or in part, a session with or without transcripts, applying a plan). Interrupted at every host call and killed for real, two writers raced, objects planted by plain Git refused. With 100,000 links: a commit's records in 27 ms, one new link in 48 ms (medians; packed store, macOS, Git 2.56.1). Its questions are DECISIONS D29 (a killed Git can leave a transaction half done) and D30 (the drain packs the store) |
 | `M2-3-cli` | running |
 | `M2-4-import` | packet written; starts when M2-3 is accepted |
+| `M2-5a-render-pages` | running, in a copy of its own (`render` only) |
 | `M2-4-adapter-generic` | accepted, after two rounds: the generic reader, the facts of a session, the AgentSession v1 view (active time, label, links and the summary form were settled in FORMATS §5.2 on the way) |
 | `V-1-kani-k1-k5-k7` | accepted: 13 harnesses for K1, K5 and K7, each shown to fail on broken code; all verified in 12 minutes; limits in ARCHITECTURE §8.4; SHA-256 vectors for every length from 0 to 200 bytes added |
 | `V-2-kani-k2-k3-k4-k6` | running |

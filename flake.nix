@@ -37,7 +37,8 @@
         pkgs.glab
         pkgs.jq
         pkgs.shellcheck
-        pkgs.python3 # scripts/dev only: the reference vector generator
+        pkgs.python3 # scripts/dev: the reference vector generator; tests of render: an independent HTML parser
+        pkgs.cmark-gfm # tests of render: the Markdown reader of the forges, as a reference
         pkgs.bashInteractive
         pkgs.coreutils
         pkgs.findutils
@@ -95,7 +96,11 @@
               "gitregister"
             ];
             # The end-to-end tests drive real git.
-            nativeCheckInputs = [ pkgs.git ];
+            nativeCheckInputs = [
+              pkgs.git
+              pkgs.cmark-gfm
+              pkgs.python3
+            ];
             # `git register …` finds the tool under this name.
             postInstall = ''
               ln -s gitregister "$out/bin/git-register"

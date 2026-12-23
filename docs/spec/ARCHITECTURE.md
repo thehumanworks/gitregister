@@ -430,6 +430,20 @@ Results go to standard output; messages about a failure go to standard error and
 
 A closed pipe on standard output ends a command quietly with status 0 (`git register sessions | head`). Unknown commands and options are refused with status 2 and the nearest known name; nothing is guessed. A hook entry point (M3) never uses status 1 or 2 towards Git: it exits 0 whatever happened, unless `register.strict` says otherwise for the commands it covers (REQ-CAPTURE-008).
 
+### 7.6 Markdown and HTML
+
+`render` writes a session as Markdown and as an HTML page (REQ-QUERY-005). Both are functions of the same values as the AgentSession view (FORMATS §5.2): the manifest, the commits the session is linked to, and the entries of the stored transcript, or none when the content is not local, which gives a summary. They show the same facts as the view and compute nothing of their own (active time comes from the same function). Output is written piece by piece, so a transcript of 32 MiB is never held twice.
+
+Every string that comes from a transcript, a record or Git is untrusted here too, although it was redacted (§7.2). The two formats share one rule for characters that a reader cannot see or that change how neighbours are shown: C0 controls other than line feed and tab, U+007F, the C1 controls, U+2028, U+2029, and the direction controls U+061C, U+200E, U+200F, U+202A to U+202E and U+2066 to U+2069 are written as `\u{…}` with their hex number; CR LF and a lone CR become a line feed. Joiners (U+200C, U+200D) stay, because scripts and emoji need them.
+
+**Markdown** is read by GitHub and GitLab as well as by people, and both forges change text after CommonMark has done its part: `@name` notifies a person, `#12` and `!12` become references, bare addresses become links, raw HTML is kept in part. Escaping character by character does not stop all of that. So an untrusted string stands only inside code: a code span for one line (line breaks and tabs become spaces; delimited by more backticks than its longest run of them; padded with a space where CommonMark needs it), or a fenced block (fence of backticks, longer than the longest run of backticks in the content and at least three; info string `text`, or `json` for the arguments of a tool call). Headings, labels and lists are ours. No table cell, link, image or heading holds an untrusted string outside a code span, and no table holds one at all, because a `|` in a cell ends it even inside code. An empty string is shown by a word of ours, not by an empty span. A caller can give a size per block; a longer string is cut at a character boundary and a line of ours says how many bytes were left out (forge comments have size limits, M6).
+
+**HTML** is one self-contained document: UTF-8, no script, no external resource, styles in one `style` element, and a `Content-Security-Policy` in a `meta` element (`default-src 'none'; style-src 'unsafe-inline'`), so that a mistake in escaping still cannot run code or load anything. Untrusted strings appear only as text content, with `&`, `<` and `>` as entities, or in no attribute at all: element names, attribute names, `id`, `class`, `style` and `href` are never made from them (entry anchors are numbers). Nothing in a transcript becomes a link. U+0000 is written as its `\u{0}` form. The page reads without its styles (headings, a definition list for the facts, `pre` for texts), prints, follows the light or dark setting of the reader, opens from a file, shows tool arguments and results folded (`details`), and filters prompts, tool calls and responses with three checkboxes and style rules alone.
+
+The kind filter of `transcript` (`prompt`, `tool`, `response`) leaves entries out of both formats; the facts at the top stay those of the whole session, and a line says that a filter is on.
+
+Tests compare with programs that share no code with `render`: the Markdown is given to `cmark-gfm` (with its extensions and raw HTML allowed) and the HTML to the parser of Python's standard library, and what they find must be our structure with each untrusted string exactly once as text, whatever the string is.
+
 ## 8. Verification
 
 ### 8.1 Levels
