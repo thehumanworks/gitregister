@@ -21,10 +21,18 @@ if [ "$packet" -eq 0 ]; then
 fi
 printf '%s\n' "$last" | grep -qE '^GATE-BLOCKED:[[:space:]]*[^[:space:]]' && exit 0
 
-cd "$root" || exit 0
+# An agent that works in a copy under .work/ names it in its report; the gate runs
+# there, on the agent's own tree. Without such a path it runs in the main checkout.
+where="$root"
+copy="$(printf '%s\n' "$last" | grep -oE "$root/\.work/[A-Za-z0-9._-]+" | head -n 1)"
+if [ -n "$copy" ] && [ "${copy##*/}" != "_architect" ] && [ -x "$copy/scripts/gate" ]; then
+  where="$copy"
+fi
+if [ -n "${GATE_HOOK_WHERE_ONLY:-}" ]; then printf '%s\n' "$where"; exit 0; fi
+cd "$where" || exit 0
 out="$(GATE_TAIL=40 scripts/gate fast 2>&1)"
 if [ $? -ne 0 ]; then
-  block "scripts/gate fast fails, so the packet is not done. Fix the failures. If you cannot (for example the failure comes from outside your packet), end your report with a line 'GATE-BLOCKED: <the reason>' and describe what you tried. Gate output:
+  block "scripts/gate fast fails in $where, so the packet is not done. Fix the failures. If you cannot (for example the failure comes from outside your packet), end your report with a line 'GATE-BLOCKED: <the reason>' and describe what you tried. Gate output:
 $(printf '%s\n' "$out" | tail -60)"
 fi
 exit 0
