@@ -1,0 +1,57 @@
+//! Why a file is not a transcript that this version reads.
+
+use std::fmt;
+
+use register_core::json::JsonError;
+
+/// Why a transcript is refused. It names keys and rules, and never holds anything of the file.
+///
+/// Only the first line can make a file unreadable: any other line that is not an entry is counted and passed over.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AdapterError {
+    /// The name of a format that has no reader here.
+    UnsupportedFormat,
+    /// The file has no line.
+    Empty,
+    /// The first line is not JSON within the limits of a line.
+    HeaderNotJson(JsonError),
+    /// The first line is not an object with `"gitregister":"transcript"`.
+    NotAHeader,
+    /// The header is of a version that this program does not know.
+    Newer,
+    /// The header lacks a key.
+    MissingKey(&'static str),
+    /// A key of the header has a value of the wrong JSON type.
+    WrongType(&'static str),
+    /// A key of the header has a value outside its grammar.
+    BadValue(&'static str),
+}
+
+impl fmt::Display for AdapterError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        const HEADER: &str = r#"line 1 must be the header of the generic format, {"gitregister":"transcript","v":1,"provider":…,"session":…}"#;
+        match self {
+            AdapterError::UnsupportedFormat => write!(
+                f,
+                "this version of gitregister cannot read that transcript format; it reads: generic-jsonl"
+            ),
+            AdapterError::Empty => write!(f, "the transcript is empty; {HEADER}"),
+            AdapterError::HeaderNotJson(error) => write!(f, "{HEADER}; {error}"),
+            AdapterError::NotAHeader => write!(f, "{HEADER}"),
+            AdapterError::Newer => write!(
+                f,
+                "line 1 states a newer version of the transcript format; update gitregister to read it"
+            ),
+            AdapterError::MissingKey(key) => write!(f, "`{key}` is missing in the header, line 1"),
+            AdapterError::WrongType(key) => {
+                write!(f, "`{key}` in the header, line 1, has the wrong type")
+            }
+            AdapterError::BadValue(key) => write!(
+                f,
+                "`{key}` in the header, line 1, has a value that the format does not allow"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for AdapterError {}

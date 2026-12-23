@@ -1,0 +1,43 @@
+{
+  "contractVersion": 1,
+  "id": "cf9f558cb6723c0b6f7851928e82ee8bcc33fc6467200384c7ae86e91eccabd0",
+  "title": "a",
+  "status": "finished",
+  "statusLabel": "Finished",
+  "provider": {"kind": "a", "label": "a", "agent": null, "model": null, "client": null, "version": null},
+  "actor": null,
+  "startedAt": "1970-01-01T00:16:40Z",
+  "endedAt": "1970-01-01T00:50:20Z",
+  "summary": null,
+  "links": [
+    {"type": "commit", "ref": "3f786850e387550fdab836ed7e6dc881de23001b", "title": null, "url": null},
+    {"type": "commit", "ref": "89e6c98d92887913cadf06b2adb97f26cde4849b89e6c98d92887913cadf06b2", "title": null, "url": null}
+  ],
+  "metrics": {"steps": 22, "tokens": null, "costUsd": null, "activeDurationMs": 739999},
+  "transcript": [
+    {"id": "2", "kind": "prompt", "at": "1970-01-01T00:16:40Z", "actor": null, "text": "a", "tool": null, "subType": null},
+    {"id": "3", "kind": "response", "at": "1970-01-01T00:21:40Z", "actor": null, "text": "", "tool": null, "subType": null},
+    {"id": "4", "kind": "response", "at": "1970-01-01T00:26:41Z", "actor": null, "text": "", "tool": null, "subType": null},
+    {"id": "5", "kind": "prompt", "at": "1970-01-01T00:26:41.001Z", "actor": null, "text": "", "tool": null, "subType": null},
+    {"id": "6", "kind": "response", "at": "1970-01-01T00:31:41.002Z", "actor": null, "text": "", "tool": null, "subType": null},
+    {"id": "7", "kind": "tool", "at": "1970-01-01T00:31:42Z", "actor": null, "text": "", "tool": null, "subType": null},
+    {"id": "8", "kind": "tool", "at": "1970-01-01T00:31:43Z", "actor": null, "text": "", "tool": null, "subType": null},
+    {"id": "9", "kind": "response", "at": null, "actor": null, "text": "", "tool": null, "subType": null},
+    {"id": "10", "kind": "response", "at": "1970-01-01T00:31:50Z", "actor": null, "text": "", "tool": null, "subType": null},
+    {"id": "11", "kind": "tool", "at": null, "actor": null, "text": "", "tool": null, "subType": null},
+    {"id": "12", "kind": "tool", "at": "1970-01-01T00:32:00Z", "actor": null, "text": "", "tool": null, "subType": null},
+    {"id": "13", "kind": "response", "at": "1970-01-01T00:32:01Z", "actor": null, "text": "", "tool": null, "subType": null},
+    {"id": "14", "kind": "tool", "at": "1970-01-01T00:32:01Z", "actor": null, "text": "", "tool": null, "subType": null},
+    {"id": "15", "kind": "prompt", "at": "1970-01-01T00:38:21Z", "actor": null, "text": "", "tool": null, "subType": null},
+    {"id": "16", "kind": "tool", "at": "1970-01-01T00:38:22Z", "actor": null, "text": "", "tool": null, "subType": null},
+    {"id": "17", "kind": "tool", "at": "1970-01-01T00:38:25Z", "actor": null, "text": "", "tool": null, "subType": null},
+    {"id": "18", "kind": "response", "at": "1970-01-01T00:25:00Z", "actor": null, "text": "", "tool": null, "subType": null},
+    {"id": "19", "kind": "prompt", "at": "1970-01-01T00:38:41Z", "actor": null, "text": "", "tool": null, "subType": null},
+    {"id": "20", "kind": "tool", "at": "1970-01-01T00:50:00Z", "actor": null, "text": "", "tool": null, "subType": null},
+    {"id": "21", "kind": "response", "at": null, "actor": null, "text": "", "tool": null, "subType": null},
+    {"id": "22", "kind": "response", "at": "1970-01-01T00:50:12Z", "actor": null, "text": "", "tool": null, "subType": null},
+    {"id": "23", "kind": "tool", "at": "1970-01-01T00:48:20Z", "actor": null, "text": "", "tool": null, "subType": null}
+  ],
+  "access": {"level": "full", "reason": "local", "transcriptAvailable": true, "redacted": []},
+  "origin": {"adapter": "gitregister", "nativeId": "s", "url": null}
+}

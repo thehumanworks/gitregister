@@ -1,0 +1,272 @@
+//! What capture and the link decision need to know about a session, in one pass over its transcript.
+
+use std::collections::BTreeSet;
+use std::fmt;
+use std::sync::Arc;
+
+use register_core::ids::{SessionKey, Time};
+use register_core::json::Json;
+use register_core::record::Provider;
+use register_kernel::limits::MAX_INT;
+
+use crate::entry::len;
+use crate::{AdapterError, Entry, Format, Header, Kind, Limits, Moment, entries};
+
+/// What a transcript says about its session.
+///
+/// Facts are only as clean as the bytes that they were read from: a title, or anything else that is stored or
+/// shown, needs the facts of the redacted transcript.
+///
+/// Times are whole seconds, as those of records and commits are. A time after the last one that a record can hold
+/// (in the year 5138) counts as none.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Facts {
+    pub session: SessionKey,
+    /// The agent program, as the identifiers that a record can hold.
+    pub provider: Provider,
+    /// The directory of the header.
+    pub cwd: Option<Arc<str>>,
+    /// `None` when no entry has a time. Then the caller has to know when the session ended (FORMATS section 3.3).
+    pub times: Option<Times>,
+    pub prompts: u64,
+    pub responses: u64,
+    pub tools: u64,
+    /// The sum over all entries, at most the largest integer of a record. `None` when no entry states any.
+    pub tokens: Option<u64>,
+    /// The lines after the header that are not entries: of another kind, not JSON, or beyond the limits.
+    pub other_lines: u64,
+    pub edits: Bounded<Edit>,
+    /// The tool calls that ran a shell command.
+    pub calls: Bounded<Call>,
+    /// The directories that the session worked in, sorted: those of the header and of the entries, not those of
+    /// edited files. What was left out is a number of entries, not of directories.
+    pub directories: Bounded<Arc<str>>,
+    /// The text of the first prompt, for the title.
+    pub first_prompt: Option<String>,
+}
+
+impl Facts {
+    /// True when a list has less than the transcript says, because it was full.
+    pub fn is_partial(&self) -> bool {
+        self.edits.left_out > 0 || self.calls.left_out > 0 || self.directories.left_out > 0
+    }
+}
+
+/// The first and the last time in a transcript.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Times {
+    pub started: Time,
+    /// Not before `started`.
+    pub ended: Time,
+}
+
+/// A list with a limit, and how many items there were after it was full.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bounded<T> {
+    pub items: Vec<T>,
+    pub left_out: u64,
+}
+
+impl<T> Bounded<T> {
+    fn new() -> Bounded<T> {
+        Bounded {
+            items: Vec::new(),
+            left_out: 0,
+        }
+    }
+
+    fn push(&mut self, item: T, limit: usize) {
+        if self.items.len() < limit {
+            self.items.push(item);
+        } else {
+            self.left_out = self.left_out.saturating_add(1);
+        }
+    }
+}
+
+/// A file that a tool call wrote.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Edit {
+    /// When the call started, or else when it finished.
+    pub at: Option<Time>,
+    /// The path as the transcript has it; the format asks for an absolute one.
+    pub path: String,
+}
+
+/// A tool call that ran a shell command.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Call {
+    pub start: Option<Time>,
+    pub end: Option<Time>,
+    pub cwd: Option<Arc<str>>,
+    /// The string `command` of the arguments.
+    pub command: Option<String>,
+    pub result: Option<String>,
+}
+
+/// The facts of a transcript in `format`.
+pub fn facts(format: Format, bytes: &[u8], limits: Limits) -> Result<Facts, AdapterError> {
+    let mut entries = entries(format, bytes, limits)?;
+    let mut sum = Sum::new(entries.header(), limits);
+    for entry in &mut entries {
+        sum.add(entry);
+    }
+    let mut facts = sum.finish();
+    facts.other_lines = entries.other_lines();
+    Ok(facts)
+}
+
+/// The facts of the entries so far.
+struct Sum {
+    limits: Limits,
+    facts: Facts,
+    directories: BTreeSet<Arc<str>>,
+}
+
+impl Sum {
+    fn new(header: &Header, limits: Limits) -> Sum {
+        let mut sum = Sum {
+            limits,
+            facts: Facts {
+                session: header.session.clone(),
+                provider: header.provider.clone(),
+                cwd: header.cwd.clone(),
+                times: None,
+                prompts: 0,
+                responses: 0,
+                tools: 0,
+                tokens: None,
+                other_lines: 0,
+                edits: Bounded::new(),
+                calls: Bounded::new(),
+                directories: Bounded::new(),
+                first_prompt: None,
+            },
+            directories: BTreeSet::new(),
+        };
+        if let Some(cwd) = &header.cwd {
+            sum.add_directory(cwd);
+        }
+        sum
+    }
+
+    fn add(&mut self, entry: Entry) {
+        let [at, end] = [entry.at, entry.end].map(|time| time.and_then(Moment::time));
+        for time in [at, end].into_iter().flatten() {
+            self.add_time(time);
+        }
+        if let Some(cwd) = &entry.cwd {
+            // Most entries share the directory of the header, which is in the list. Its text can be megabytes long,
+            // so it is not compared for each of them.
+            let header = self.facts.cwd.as_ref();
+            if !header.is_some_and(|header| Arc::ptr_eq(header, cwd)) {
+                self.add_directory(cwd);
+            }
+        }
+        let facts = &mut self.facts;
+        if let Some(tokens) = entry.tokens {
+            let sum = facts.tokens.unwrap_or(0).saturating_add(tokens);
+            facts.tokens = Some(sum.min(MAX_INT));
+        }
+        for path in entry.files {
+            let edit = Edit {
+                at: at.or(end),
+                path,
+            };
+            facts.edits.push(edit, self.limits.edits);
+        }
+        if entry.shell {
+            let (args, result) = entry
+                .tool
+                .map_or((None, None), |tool| (tool.args, tool.result));
+            let command = args.as_ref().and_then(|args| args.get("command"));
+            let call = Call {
+                start: at,
+                end,
+                cwd: entry.cwd,
+                command: command.and_then(Json::as_str).map(str::to_string),
+                result,
+            };
+            facts.calls.push(call, self.limits.calls);
+        }
+        let count = match entry.kind {
+            Kind::Prompt => {
+                if facts.prompts == 0 {
+                    facts.first_prompt = entry.text;
+                }
+                &mut facts.prompts
+            }
+            Kind::Tool => &mut facts.tools,
+            Kind::Response => &mut facts.responses,
+        };
+        *count = count.saturating_add(1);
+    }
+
+    fn add_time(&mut self, time: Time) {
+        let times = self.facts.times.get_or_insert(Times {
+            started: time,
+            ended: time,
+        });
+        times.started = times.started.min(time);
+        times.ended = times.ended.max(time);
+    }
+
+    fn add_directory(&mut self, path: &Arc<str>) {
+        if self.directories.contains(path) {
+            return;
+        }
+        if self.directories.len() < self.limits.directories {
+            self.directories.insert(Arc::clone(path));
+        } else {
+            let left_out = &mut self.facts.directories.left_out;
+            *left_out = left_out.saturating_add(1);
+        }
+    }
+
+    fn finish(mut self) -> Facts {
+        self.facts.directories.items = self.directories.into_iter().collect();
+        self.facts
+    }
+}
+
+impl fmt::Debug for Facts {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Facts")
+            .field("session", &self.session)
+            .field("provider", &self.provider)
+            .field("cwd", &len(&self.cwd))
+            .field("times", &self.times)
+            .field("prompts", &self.prompts)
+            .field("responses", &self.responses)
+            .field("tools", &self.tools)
+            .field("tokens", &self.tokens)
+            .field("other_lines", &self.other_lines)
+            .field("edits", &self.edits.items.len())
+            .field("calls", &self.calls.items.len())
+            .field("directories", &self.directories.items.len())
+            .field("is_partial", &self.is_partial())
+            .field("first_prompt", &len(&self.first_prompt))
+            .finish()
+    }
+}
+
+impl fmt::Debug for Edit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Edit")
+            .field("at", &self.at)
+            .field("path", &self.path.len())
+            .finish()
+    }
+}
+
+impl fmt::Debug for Call {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Call")
+            .field("start", &self.start)
+            .field("end", &self.end)
+            .field("cwd", &len(&self.cwd))
+            .field("command", &len(&self.command))
+            .field("result", &len(&self.result))
+            .finish()
+    }
+}

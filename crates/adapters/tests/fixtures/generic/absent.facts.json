@@ -1,0 +1,9 @@
+{
+  "session": "a:s",
+  "provider": {"kind": "a", "agent": null, "client": null, "model": null, "version": null},
+  "cwd": null, "started": null, "ended": null,
+  "prompts": 1, "responses": 1, "tools": 3, "tokens": null, "otherLines": 0,
+  "edits": [],
+  "calls": [{"start": null, "end": null, "cwd": null, "command": null, "result": null}],
+  "directories": [], "partial": false, "firstPrompt": null
+}

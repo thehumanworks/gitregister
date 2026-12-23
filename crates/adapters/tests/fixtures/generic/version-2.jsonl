@@ -1,0 +1,5 @@
+{"gitregister":"transcript","v":2,"provider":"my-agent","session":"run_42","agent":"My Agent","model":"m-1","client":"cli","version":"0.3","cwd":"/work/project"}
+{"kind":"prompt","at":"2026-09-29T17:38:18Z","text":"Pick up issue 1."}
+{"kind":"tool","at":"2026-09-29T17:38:23Z","end":"2026-09-29T17:38:24Z","tool":{"name":"Bash","args":{"command":"git commit -m x"},"result":"[main 3f78685] x","status":"success"},"shell":true,"cwd":"/work/project"}
+{"kind":"tool","at":"2026-09-29T17:38:30Z","tool":{"name":"Edit","args":{"path":"src/a.rs"},"status":"success"},"files":["/work/project/src/a.rs"]}
+{"kind":"response","at":"2026-09-29T17:39:12Z","text":"Done.","tokens":1200}

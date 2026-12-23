@@ -1,5 +1,8 @@
-//! Transcript readers for the supported agents (Claude Code, Codex and others) and the AgentSession v1
-//! writer. They turn a transcript's bytes into the model of `register-core`.
+//! Transcript readers for the supported agents and the AgentSession v1 writer.
+//!
+//! A reader turns the bytes of a transcript into entries, one at a time: what a person sees of the session.
+//! `facts` sums them up for capture and for the link decision, and `write_view` writes them as the record that
+//! viewers read. Nothing here redacts: what comes out is only as clean as the bytes that went in.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -13,3 +16,18 @@
         clippy::arithmetic_side_effects
     )
 )]
+
+mod entry;
+mod error;
+mod facts;
+mod format;
+mod generic;
+mod moment;
+mod view;
+
+pub use entry::{Entry, Kind, Status, Tool};
+pub use error::AdapterError;
+pub use facts::{Bounded, Call, Edit, Facts, Times, facts};
+pub use format::{Entries, Format, Header, Limits, detect, entries};
+pub use moment::Moment;
+pub use view::write_view;

@@ -1,0 +1,2 @@
+# The bytes of the transcripts matter: line ends, byte order marks, invalid UTF-8.
+* -text

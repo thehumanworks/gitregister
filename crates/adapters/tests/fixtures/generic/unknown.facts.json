@@ -1,0 +1,8 @@
+{
+  "session": "a:s",
+  "provider": {"kind": "a", "agent": "Gr--e-9", "client": null, "model": null, "version": "1.0-beta"},
+  "cwd": null, "started": 1000, "ended": 1004,
+  "prompts": 2, "responses": 1, "tools": 2, "tokens": 5, "otherLines": 2,
+  "edits": [], "calls": [],
+  "directories": ["/w/sub"], "partial": false, "firstPrompt": "One\n two"
+}

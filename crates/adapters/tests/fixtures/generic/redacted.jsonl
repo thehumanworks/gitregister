@@ -1,0 +1,3 @@
+{"gitregister":"transcript","v":1,"provider":"a","session":"s","agent":"[REDACTED:jwt]","version":"1[REDACTED:env]","cwd":"/w/[REDACTED:literal]"}
+{"kind":"prompt","at":1000,"text":"use [REDACTED:github-token] now"}
+{"kind":"tool","at":1001,"end":1002,"tool":{"name":"Bash","args":{"command":"git commit -m [REDACTED:literal]","[REDACTED:env]":1},"summary":"[REDACTED:env]","result":"[REDACTED:private-key]","status":"[REDACTED:literal]"},"shell":true,"files":["/w/[REDACTED:env].rs"]}

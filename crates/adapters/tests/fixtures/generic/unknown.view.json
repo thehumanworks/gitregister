@@ -1,0 +1,26 @@
+{
+  "contractVersion": 1,
+  "id": "cf9f558cb6723c0b6f7851928e82ee8bcc33fc6467200384c7ae86e91eccabd0",
+  "title": "One two",
+  "status": "finished",
+  "statusLabel": "Finished",
+  "provider": {"kind": "a", "label": "Gr--e-9", "agent": "Gr--e-9", "model": null, "client": null, "version": "1.0-beta"},
+  "actor": null,
+  "startedAt": "1970-01-01T00:16:40Z",
+  "endedAt": "1970-01-01T00:16:44Z",
+  "summary": null,
+  "links": [
+    {"type": "commit", "ref": "3f786850e387550fdab836ed7e6dc881de23001b", "title": null, "url": null},
+    {"type": "commit", "ref": "89e6c98d92887913cadf06b2adb97f26cde4849b89e6c98d92887913cadf06b2", "title": null, "url": null}
+  ],
+  "metrics": {"steps": 5, "tokens": 5, "costUsd": null, "activeDurationMs": 4000},
+  "transcript": [
+    {"id": "2", "kind": "prompt", "at": "1970-01-01T00:16:40Z", "actor": null, "text": "One\n two", "tool": null, "subType": null},
+    {"id": "5", "kind": "tool", "at": "1970-01-01T00:16:41Z", "actor": null, "text": "a note", "tool": {"name": "Read", "args": [1.50, {"b": 1, "a": -0}], "summary": "reads", "result": null, "status": "pending"}, "subType": null},
+    {"id": "6", "kind": "tool", "at": "1970-01-01T00:16:42Z", "actor": null, "text": "", "tool": {"name": "Read", "args": null, "summary": null, "result": null, "status": "failure"}, "subType": null},
+    {"id": "7", "kind": "response", "at": "1970-01-01T00:16:43Z", "actor": null, "text": "Two", "tool": null, "subType": null},
+    {"id": "8", "kind": "prompt", "at": "1970-01-01T00:16:44Z", "actor": null, "text": "Three", "tool": null, "subType": null}
+  ],
+  "access": {"level": "full", "reason": "local", "transcriptAvailable": true, "redacted": []},
+  "origin": {"adapter": "gitregister", "nativeId": "s", "url": null}
+}

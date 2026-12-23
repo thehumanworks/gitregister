@@ -1,0 +1,19 @@
+{
+  "session": "my-agent:run_42",
+  "provider": {"kind": "my-agent", "agent": "My-Agent", "client": "cli", "model": "m-1", "version": "0.3"},
+  "cwd": "/work/project",
+  "started": 1790703498,
+  "ended": 1790703552,
+  "prompts": 1,
+  "responses": 1,
+  "tools": 2,
+  "tokens": 1200,
+  "otherLines": 0,
+  "edits": [{"at": 1790703510, "path": "/work/project/src/a.rs"}],
+  "calls": [
+    {"start": 1790703503, "end": 1790703504, "cwd": "/work/project", "command": "git commit -m x", "result": "[main 3f78685] x"}
+  ],
+  "directories": ["/work/project"],
+  "partial": false,
+  "firstPrompt": "Pick up issue 1."
+}

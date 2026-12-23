@@ -1,0 +1,8 @@
+{"gitregister":"transcript","v":1,"provider":"a","session":"s","color":"red","agent":"Größe 9","model":"-m","client":"","version":"1.0 beta","extra":{"provider":"b"}}
+{"id":"x1","kind":"prompt","at":1000,"text":"One\n two","mood":"good","end":5000,"files":["/w/p"],"shell":true,"tool":{"name":"Bash"}}
+{"kind":"step","at":1,"text":"a step","tokens":100,"cwd":"/elsewhere","files":["/elsewhere/a"]}
+{"kind":"Prompt","at":2,"text":"capital"}
+{"kind":"tool","at":1001,"text":"a note","tool":{"name":"Read","args":[1.50,{"b":1,"a":-0}],"summary":"reads","status":"pending","secret":true},"subType":"x"}
+{"kind":"tool","at":1002,"tool":{"name":"Read","status":"failure"},"cwd":"/w/sub"}
+{"kind":"response","at":1003,"text":"Two","end":9000,"shell":true,"tokens":5}
+{"kind":"prompt","at":1004,"text":"Three"}

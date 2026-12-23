@@ -1,0 +1,4 @@
+{"gitregister":"transcript","v":1,"provider":"a","session":"s"}
+{"kind":"prompt","at":1000,"text":"a"}
+
+{"kind":"response","at":1001,"text":"b\r\n"}

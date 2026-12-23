@@ -1,0 +1,26 @@
+{
+  "contractVersion": 1,
+  "id": "cf9f558cb6723c0b6f7851928e82ee8bcc33fc6467200384c7ae86e91eccabd0",
+  "title": null,
+  "status": "finished",
+  "statusLabel": "Finished",
+  "provider": {"kind": "a", "label": "a", "agent": null, "model": null, "client": null, "version": null},
+  "actor": null,
+  "startedAt": null,
+  "endedAt": "2025-12-22T19:00:00Z",
+  "summary": null,
+  "links": [
+    {"type": "commit", "ref": "3f786850e387550fdab836ed7e6dc881de23001b", "title": null, "url": null},
+    {"type": "commit", "ref": "89e6c98d92887913cadf06b2adb97f26cde4849b89e6c98d92887913cadf06b2", "title": null, "url": null}
+  ],
+  "metrics": {"steps": 5, "tokens": null, "costUsd": null, "activeDurationMs": null},
+  "transcript": [
+    {"id": "2", "kind": "prompt", "at": null, "actor": null, "text": "", "tool": null, "subType": null},
+    {"id": "3", "kind": "tool", "at": null, "actor": null, "text": "", "tool": null, "subType": null},
+    {"id": "4", "kind": "tool", "at": null, "actor": null, "text": "", "tool": {"name": null, "args": null, "summary": null, "result": null, "status": "unknown"}, "subType": null},
+    {"id": "5", "kind": "tool", "at": null, "actor": null, "text": "", "tool": null, "subType": null},
+    {"id": "6", "kind": "response", "at": null, "actor": null, "text": "", "tool": null, "subType": null}
+  ],
+  "access": {"level": "full", "reason": "local", "transcriptAvailable": true, "redacted": []},
+  "origin": {"adapter": "gitregister", "nativeId": "s", "url": null}
+}

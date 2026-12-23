@@ -1,0 +1,10 @@
+{"gitregister":"transcript","v":1,"provider":"a","session":"s","agent":5,"model":null,"client":["cli"],"version":0.3,"cwd":{"path":"/w"}}
+{"kind":"prompt","at":true,"text":5,"tokens":"12","cwd":7}
+{"kind":"tool","at":[1],"end":{},"text":null,"tool":{"name":1,"args":null,"summary":[],"result":{"a":"b"},"status":3},"files":"/w/a.rs","shell":"true","cwd":null,"tokens":-1}
+{"kind":"tool","tool":"Bash","files":["/w/a.rs",5,null,"/w/b.rs"],"shell":1,"tokens":1.0}
+{"kind":"tool","at":1000,"tool":{"name":"Bash","args":"git commit","result":"ok","status":"SUCCESS"},"shell":true,"tokens":7}
+{"kind":"tool","at":1001,"tool":{"name":"Bash","args":{"command":["git","commit"]},"status":"cancelled"},"shell":true,"tokens":0}
+{"kind":5,"text":"not an entry"}
+{"kind":["prompt"]}
+{"kind":null}
+{"text":"no kind"}
