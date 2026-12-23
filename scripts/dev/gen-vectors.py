@@ -1048,12 +1048,15 @@ facts_state = {"t": "facts", "v": 1, "snapshot": SNAP, "parent": "claude-code:0a
                "edits": [{"path": "/home/u/w/src/a.rs", "at": T0 + 10}, {"path": "/home/u/w/src/b.rs"}],
                "calls": [{"cwd": "/home/u/w", "start": T0 + 20, "end": T0 + 21, "commits": True, "words": ["1f1f1f1", "abcdef0123"]},
                          {"commits": False, "words": []}]}
-tried_state = {"t": "tried", "v": 1, "events": {ename(T0 * 10**9, 4242, 0): 1, ename(T0 * 10**9, 4242, 1): 2}}
+DECIDED = [ename(T0 * 10**9 + 5, 4242, 2), ename(T0 * 10**9 + 7, 4141, 3)]
+tried_state = {"t": "tried", "v": 1, "events": {ename(T0 * 10**9, 4242, 0): 1, ename(T0 * 10**9, 4242, 1): 2}, "decided": sorted(DECIDED)}
 states_ok = [
     ev("the facts of a transcript: an edit with and one without a time, a call that names a commit, a call of which nothing is known", facts_state),
     ev("the facts of an empty transcript", {"t": "facts", "v": 1, "snapshot": SNAP, "partial": False, "edits": [], "calls": []}),
-    ev("two events whose handling failed", tried_state),
-    ev("no event failed", {"t": "tried", "v": 1, "events": {}}),
+    ev("two events whose handling failed, and two waiting commits that were decided", tried_state),
+    ev("no event failed and no commit waits", {"t": "tried", "v": 1, "events": {}, "decided": []}),
+    ev("a waiting commit that was decided, and no failure", {"t": "tried", "v": 1, "events": {}, "decided": DECIDED[:1]}),
+    ev("an event that failed once and is a decided commit too", {"t": "tried", "v": 1, "events": {DECIDED[0]: 1}, "decided": DECIDED[:1]}),
 ]
 call = lambda **kw: change(facts_state, calls=[{"commits": False, "words": [], **kw}])
 states_bad = [
@@ -1070,6 +1073,11 @@ states_bad = [
     bad("a failure count of 0", change(tried_state, events={ename(0, 0, 0): 0})),
     bad("a failure count of 3", change(tried_state, events={ename(0, 0, 0): 3})),
     bad("a key that is not the name of an event", change(tried_state, events={"x": 1})),
+    bad("no list of decided commits", without(tried_state, "decided")),
+    bad("decided commits not sorted", change(tried_state, decided=sorted(DECIDED, reverse=True))),
+    bad("a decided commit twice", change(tried_state, decided=[DECIDED[0], DECIDED[0]])),
+    bad("a decided commit that is not the name of an event", change(tried_state, decided=["x"])),
+    bad("decided commits that are no list", change(tried_state, decided={})),
     bad("a session state with directories not sorted", change(fold([sev(T0, "start")]), dirs=["/b", "/a"])),
     bad("a session state with a directory twice", change(fold([sev(T0, "start")]), dirs=["/a", "/a"])),
     bad("a session state with 65 directories", change(fold([sev(T0, "start")]), dirs=["/d%02d" % i for i in range(65)])),
