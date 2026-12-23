@@ -1,10 +1,11 @@
-//! Kernel properties K2, K5 and K7 of ARCHITECTURE section 8.3 over random inputs.
+//! Kernel properties K1, K2, K5 and K7 of ARCHITECTURE section 8.3 over random inputs.
 //!
 //! Each case has its own seed. A failure prints the seed and the smallest failing case.
 
 mod support;
 
 use register_kernel::canonical::{Value, decode, encode};
+use register_kernel::hex;
 use register_kernel::limits::{MAX_INT, bounded_add};
 use register_kernel::sha256::{Sha256, digest};
 use support::{Rng, check, smaller_bytes};
@@ -155,6 +156,98 @@ fn accepts_only_canonical(bytes: &[u8]) -> bool {
         Ok(value) => encode(&value).as_deref() == Ok(bytes),
         Err(_) => true,
     }
+}
+
+/// The digits of lowercase hex; the place of each is its value.
+const DIGITS: &str = "0123456789abcdef";
+
+/// The values of the digits, when every character of `text` is one.
+fn digits(text: &str) -> Option<Vec<usize>> {
+    text.chars().map(|c| DIGITS.find(c)).collect()
+}
+
+/// What `text` stands for: any number of pairs of digits, the high one first.
+fn pairs(text: &str) -> Option<Vec<u8>> {
+    let digits = digits(text).filter(|digits| digits.len() % 2 == 0)?;
+    let pair = |pair: &[usize]| u8::try_from(16 * pair[0] + pair[1]).unwrap();
+    Some(digits.chunks(2).map(pair).collect())
+}
+
+/// Digits, with up to two characters among them that may be something else.
+fn almost_hex(rng: &mut Rng) -> String {
+    // Most are short, so that the edges come up often; some are as long as those of the first property.
+    let max = rng.pick(&[4, 80, 80, 600]);
+    let len = rng.below(max);
+    let digit = |rng: &mut Rng| char::from(rng.pick(DIGITS.as_bytes()));
+    let mut text: Vec<char> = (0..len).map(|_| digit(rng)).collect();
+    for _ in 0..rng.below(3) {
+        let other = match rng.below(5) {
+            0 => digit(rng),
+            1 => rng.pick(&['A', 'B', 'C', 'D', 'E', 'F']),
+            // The neighbours of the digits in ASCII.
+            2 => rng.pick(&['/', ':', '@', 'G', '`', 'g']),
+            3 => char::from(rng.byte() % 128),
+            // The low byte of some of these is a digit.
+            _ => rng.pick(&['\u{80}', 'é', '\u{130}', '\u{661}', '\u{ff11}', '\u{1d7d8}']),
+        };
+        let at = rng.below(text.len() + 1);
+        if rng.below(2) == 0 || at == text.len() {
+            text.insert(at, other);
+        } else {
+            text[at] = other;
+        }
+    }
+    text.into_iter().collect()
+}
+
+// REQ-STORE-006, REQ-VER-002
+#[test]
+fn k1_bytes_survive_encoding_as_lowercase_hex() {
+    for seed in 0..CASES {
+        let rng = &mut Rng::new(seed);
+        let bytes: Vec<u8> = (0..rng.below(4_097)).map(|_| rng.byte()).collect();
+        check(
+            seed,
+            bytes,
+            |bytes| smaller_bytes(bytes),
+            |bytes| {
+                let text = hex::encode(bytes);
+                text.len() == 2 * bytes.len()
+                    && text.bytes().all(|c| DIGITS.as_bytes().contains(&c))
+                    && hex::decode(&text).as_ref() == Some(bytes)
+            },
+        );
+    }
+}
+
+// REQ-STORE-006, REQ-NFR-008, REQ-VER-002
+#[test]
+fn k1_only_the_grammar_of_hex_is_read() {
+    let (mut read, mut odd) = (0, 0);
+    for seed in 0..CASES {
+        let rng = &mut Rng::new(seed);
+        let text = almost_hex(rng);
+        let near = rng.below(3);
+        read += u32::from(pairs(&text).is_some_and(|bytes| !bytes.is_empty()));
+        odd += u32::from(digits(&text).is_some_and(|digits| digits.len() % 2 == 1));
+        let smaller = |text: &String| {
+            let variants = smaller_bytes(text.as_bytes()).into_iter();
+            variants.filter_map(|v| String::from_utf8(v).ok()).collect()
+        };
+        check(seed, text, smaller, |text| {
+            let is_hex = |len: usize| {
+                !text.is_empty() && digits(text).is_some_and(|digits| digits.len() == len)
+            };
+            // The length in bytes and in characters, one that is near, and none.
+            let lens = [text.len(), text.chars().count(), text.len() + near, 0];
+            hex::decode(text) == pairs(text)
+                && lens
+                    .into_iter()
+                    .all(|len| hex::is_lower_hex(text, len) == is_hex(len))
+        });
+    }
+    assert!(read > 1_000, "only {read} texts are hex");
+    assert!(odd > 1_000, "only {odd} have digits only, one too many");
 }
 
 // REQ-STORE-006, REQ-VER-002

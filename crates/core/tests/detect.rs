@@ -1,4 +1,5 @@
-//! The detectors against the grammars of `docs/spec/DETECTORS.md`. No failure message shows a finding's text.
+//! The detectors against the grammars of `docs/spec/DETECTORS.md`. No failure message shows a finding's text or a
+//! literal: a message has the number of the case, kinds, places and lengths.
 
 use std::fs;
 use std::path::Path;
@@ -181,8 +182,11 @@ fn every_prefix_counts() {
                 end: before.len() + token.len(),
                 kind,
             };
-            let prefix = &token[..5];
-            assert!(scan(&text, &Custom::none()) == [expected], "{prefix}");
+            let len = token.len();
+            assert!(
+                scan(&text, &Custom::none()) == [expected],
+                "{kind}, {len} bytes"
+            );
         }
     }
     for letter in ('a'..='z').filter(|c| !"pousr".contains(*c)) {
@@ -355,21 +359,23 @@ fn literals_that_cannot_be_used_are_refused() {
     assert_eq!(custom(&[""], &[]).err(), Some(TooShort { index: 0 }));
     assert!(custom(&["é1x", &longest], &[]).is_ok());
     assert_eq!(custom(&[&too_long], &[]).err(), Some(TooLong { index: 0 }));
-    for literal in [
+    let inside = [
         "REDACTED",
         "[REDACTED:",
         "token]",
         "D:jwt]",
         "[REDACTED:env]",
-    ] {
-        let refused = custom(&["fine", literal], &[]);
-        assert_eq!(refused.err(), Some(InsideMarker { index: 1 }), "{literal}");
+    ];
+    for (case, literal) in inside.into_iter().enumerate() {
+        let refused = custom(&["fine", literal], &[]).err();
+        assert_eq!(refused, Some(InsideMarker { index: 1 }), "case {case}");
     }
     for kind in KINDS.iter().filter(|kind| kind.len() >= 4) {
         assert_eq!(custom(&[kind], &[]).err(), Some(InsideMarker { index: 0 }));
     }
-    for literal in ["redacted", "x[REDACTED", "jwt]x", "[REDACTED:other]"] {
-        assert!(custom(&[literal], &[]).is_ok(), "{literal}");
+    let outside = ["redacted", "x[REDACTED", "jwt]x", "[REDACTED:other]"];
+    for (case, literal) in outside.into_iter().enumerate() {
+        assert!(custom(&[literal], &[]).is_ok(), "case {case}");
     }
     assert!(custom(&["abcd"; 256], &["abcd"; 256]).is_ok());
     assert_eq!(custom(&["abcd"; 257], &[]).err(), Some(TooMany));
@@ -383,12 +389,12 @@ fn errors_name_the_setting_and_not_the_value() {
     for (literal, reason) in [("hun", "shorter"), (&long, "longer"), ("REDACT", "marker")] {
         let message = custom(&["fine", literal], &[]).unwrap_err().to_string();
         assert!(message.contains("value 2 of register.redact.literal"));
-        assert!(message.contains(reason), "{message}");
+        assert!(message.contains(reason), "{reason}");
         assert!(!message.contains("hun"));
     }
     assert!(CustomError::TooMany.to_string().contains("256"));
     let debug = format!("{:?}", custom(&["hunter2"], &["abc"]).unwrap());
-    assert_eq!(debug, "Custom { skipped_env: [0], .. }");
+    assert!(debug == "Custom { skipped_env: [0], .. }");
 }
 
 // REQ-REDACT-003
@@ -461,7 +467,7 @@ fn literals_that_share_parts_are_all_found() {
         });
     }
     let mut expected = vec![false; text.len()];
-    for literal in literals {
+    for (case, literal) in literals.into_iter().enumerate() {
         let mut hits = 0;
         for start in 0..text.len() {
             if text[start..].starts_with(literal) {
@@ -469,7 +475,7 @@ fn literals_that_share_parts_are_all_found() {
                 expected[start..start + literal.len()].fill(true);
             }
         }
-        assert!(hits > 10, "{literal} occurs {hits} times only");
+        assert!(hits > 10, "literal {case} occurs {hits} times only");
     }
     let mut actual = vec![false; text.len()];
     for finding in scan(&text, &custom) {

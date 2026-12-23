@@ -75,3 +75,20 @@ fn the_smallest_conflicting_key_is_named() {
     let b = [(0, 'b'), (2, 'a'), (3, 'b'), (4, 'b')];
     assert_eq!(union(&a, &b), Err(UnionError::Conflict(3)));
 }
+
+// REQ-LEDGER-002
+#[test]
+fn an_error_says_what_is_wrong_with_which_map() {
+    let unsorted = |second| UnionError::<&str>::Unsorted { second }.to_string();
+    let first = unsorted(false);
+    assert!(first.contains("the first map is not sorted"), "{first}");
+    let second = unsorted(true);
+    assert!(second.contains("the second map is not sorted"), "{second}");
+    let conflict = UnionError::Conflict("a/b").to_string();
+    assert!(conflict.contains("different values"), "{conflict}");
+    assert!(conflict.contains("the key \"a/b\","), "{conflict}");
+    // A key can come from a tree that anybody wrote, and the message goes to a terminal.
+    let hostile = UnionError::Conflict("a\u{1b}[2J\nb\u{202e}").to_string();
+    let is_plain = hostile.chars().all(|c| c == ' ' || c.is_ascii_graphic());
+    assert!(is_plain, "{hostile:?}");
+}

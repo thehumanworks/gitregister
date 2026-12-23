@@ -1,10 +1,10 @@
 //! The envelope, the session values, titles and errors of `register_core::record`, by example.
 
-use register_core::ids::{CommitId, SessionKey, SnapshotId, Time};
+use register_core::ids::{CommitId, RecordId, SessionKey, SnapshotId, Time};
 use register_core::record::{
-    Body, EnvelopeKey, Manifest, Parsed, Provider, Record, RecordError, Scope, SessionBody,
-    SessionEntry, SessionParts, Stats, StatsParts, Tombstone, TranscriptInfo, Void, derive_title,
-    parse,
+    Body, EnvelopeKey, Evidence, Forge, Link, LinkKind, Manifest, Parsed, Provider, Record,
+    RecordError, Scope, SessionBody, SessionEntry, SessionParts, Stats, StatsParts, Tombstone,
+    TranscriptInfo, Void, derive_title, parse,
 };
 use register_kernel::canonical;
 
@@ -504,6 +504,7 @@ fn a_title_is_one_line_of_1_to_200_bytes() {
     assert_eq!(Manifest::new(body(), None).unwrap().title(), None);
 }
 
+// REQ-QUERY-001
 #[test]
 fn a_title_is_derived_from_the_first_prompt() {
     let x = |count| "x".repeat(count);
@@ -540,6 +541,7 @@ fn a_title_is_derived_from_the_first_prompt() {
     }
 }
 
+// REQ-QUERY-001
 #[test]
 fn exactly_the_listed_characters_separate_the_words_of_a_title() {
     // The two lists of FORMATS section 4, as it writes them. Not from `char`: its answers can change with
@@ -589,6 +591,67 @@ fn exactly_the_listed_characters_separate_the_words_of_a_title() {
     assert_eq!(separators, 65 + 19);
 }
 
+// REQ-STORE-006, REQ-NFR-008: values that the types accept always have canonical bytes, an ID and a path, so there is no
+// error for a record that cannot be encoded.
+#[test]
+fn the_largest_values_of_every_kind_have_a_canonical_form() {
+    // The longest provider kind and session key, the longest names, and the characters that take the most bytes.
+    let kind = "p".repeat(32);
+    let session = key(&format!("{kind}:{}", "s".repeat(128)));
+    let field = "f".repeat(64);
+    let field = Some(field.as_str());
+    let ids = |prefix: char| (0..16).map(move |n| format!("{prefix}{n:063x}"));
+    let commit = |digit: &str| CommitId::new(&digit.repeat(64)).unwrap();
+    let last = time(99_999_999_999);
+    let body = SessionBody::new(SessionParts {
+        session: session.clone(),
+        provider: Provider::new(&kind, field, field, field, field).unwrap(),
+        started: Some(last),
+        ended: last,
+        stats: Stats::new(StatsParts {
+            prompts: MAX_INT,
+            responses: MAX_INT,
+            tools: MAX_INT,
+            redactions: MAX_INT,
+            tokens: Some(MAX_INT),
+        })
+        .unwrap(),
+        transcript: TranscriptInfo::new(MAX_INT, &"f".repeat(32), HASH).unwrap(),
+        replaces: ids('a').map(|id| SnapshotId::new(&id).unwrap()).collect(),
+        scope: Scope::Mixed,
+    })
+    .unwrap();
+    for title in ["\\".repeat(200), "\"".repeat(200), "\u{1f980}".repeat(50)] {
+        let manifest = Manifest::new(body.clone(), Some(title)).unwrap();
+        assert_eq!(Manifest::parse(manifest.encode()), Ok(manifest));
+    }
+
+    let after: Vec<RecordId> = ids('b').map(|id| RecordId::new(&id).unwrap()).collect();
+    let evidence = vec![
+        Evidence::Env(kind.clone()),
+        Evidence::Files(99_999),
+        Evidence::ToolCommit,
+    ];
+    let forge = vec![Evidence::Forge(Forge::GitLab, MAX_INT)];
+    let link = |kind, origin, evidence, after| {
+        let (commit, session) = (commit("a"), session.clone());
+        Body::Link(Link::new(commit, session, kind, evidence, origin, after, last).unwrap())
+    };
+    let bodies = [
+        link(LinkKind::Agent, None, evidence, vec![]),
+        link(LinkKind::Derived, Some(commit("b")), forge, vec![]),
+        link(LinkKind::Manual, None, vec![], after),
+        Body::Void(Void::new(commit("a"), session.clone(), last)),
+        Body::Session(SessionEntry::new(snapshot('f'), body).unwrap()),
+        Body::Tombstone(Tombstone::new(session.clone(), Some(snapshot('f')), last)),
+    ];
+    for body in bodies {
+        let record = Record::new(body).unwrap();
+        assert!(record.path().ends_with(record.id().as_str()));
+        assert_eq!(parse(record.encode()), Ok(Parsed::Known(record)));
+    }
+}
+
 // REQ-NFR-008
 #[test]
 fn errors_say_what_is_wrong_and_hold_no_content() {
@@ -610,7 +673,6 @@ fn errors_say_what_is_wrong_and_hold_no_content() {
         (RecordError::BadVersion, "version 0".to_string()),
         (RecordError::NewerVersion, "update gitregister".to_string()),
         (RecordError::Rule("the rule"), "the rule".to_string()),
-        (RecordError::Encoding, "cannot be encoded".to_string()),
     ];
     for (error, part) in cases {
         let message = error.to_string();

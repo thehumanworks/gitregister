@@ -380,6 +380,54 @@ fn hostile_nesting_is_refused_without_reading_on() {
     }
 }
 
+// REQ-NFR-008: FORMATS section 5. Dropping a value recurses, so no caller can ask for a deeper one.
+#[test]
+fn no_limit_of_a_caller_allows_more_than_64_levels() {
+    for max_depth in [65, 1_000, usize::MAX] {
+        let limits = Limits {
+            max_depth,
+            ..LIMITS
+        };
+        let deepest = parse(nested(64).as_bytes(), limits).unwrap();
+        assert_eq!(write(&deepest), nested(64));
+        assert_eq!(
+            parse(nested(65).as_bytes(), limits),
+            Err(JsonError::TooDeep(64))
+        );
+        let around = |depth: usize| "{\"a\":".repeat(depth) + "1" + &"}".repeat(depth);
+        assert!(parse(around(63).as_bytes(), limits).is_ok());
+        assert_eq!(
+            parse(around(64).as_bytes(), limits),
+            Err(JsonError::TooDeep(5 * 64))
+        );
+    }
+}
+
+// REQ-NFR-008: the same with so many levels that dropping the value would overflow this stack.
+#[test]
+fn hostile_nesting_is_refused_on_a_small_stack_whatever_limit_is_passed() {
+    let refuse_all = || {
+        let limits = Limits {
+            max_depth: usize::MAX,
+            ..LIMITS
+        };
+        for (open, close) in [("[", "]"), ("{\"\":", "}"), ("[{\"\":", "}]")] {
+            for value in ["", "0"] {
+                for end in [close, ""] {
+                    for trailing in ["", "x"] {
+                        let [open, end] = [open, end].map(|piece| piece.repeat(100_000));
+                        let text = open + value + &end + trailing;
+                        let refused = parse(text.as_bytes(), limits);
+                        assert!(matches!(refused, Err(JsonError::TooDeep(at)) if at < 400));
+                    }
+                }
+            }
+        }
+    };
+    let small = std::thread::Builder::new().stack_size(256 * 1024);
+    small.spawn(refuse_all).unwrap().join().unwrap();
+}
+
 // REQ-NFR-008
 #[test]
 fn input_longer_than_the_limit_is_refused() {

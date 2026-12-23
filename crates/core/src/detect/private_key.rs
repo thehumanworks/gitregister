@@ -9,17 +9,15 @@ const MAX_LABEL: usize = 57;
 
 pub(super) fn find(unit: &Unit) -> Vec<Finding> {
     let mut found = Vec::new();
-    let mut lines = None;
+    // Where the end lines of the whole unit stand: one behind a marker still says that this is a block. The begin
+    // lines come in the order of the text too, so an end line that one of them has passed is of no use to the next.
+    let mut ends = key_lines(unit.text, "-----END ").peekable();
     for gap in &unit.gaps {
         let mut body = Memo::new();
         for (start, after) in key_lines(gap.text, "-----BEGIN ") {
-            // Where the end lines of the whole unit stand: one behind a marker still says that this is a block.
-            let ends = lines.get_or_insert_with(|| -> Vec<(usize, usize)> {
-                key_lines(unit.text, "-----END ").collect()
-            });
             let after_in_unit = gap.offset.saturating_add(after);
-            let next = ends.partition_point(|line| line.0 < after_in_unit);
-            let end = match ends.get(next) {
+            while ends.next_if(|line| line.0 < after_in_unit).is_some() {}
+            let end = match ends.peek() {
                 Some((start, end)) if *start <= after_in_unit.saturating_add(MAX_BLOCK) => {
                     end.saturating_sub(gap.offset)
                 }
@@ -37,7 +35,7 @@ pub(super) fn find(unit: &Unit) -> Vec<Finding> {
     found
 }
 
-/// Start and end of every line that begins with `prefix` and names a private key.
+/// Start and end of every line that begins with `prefix` and names a private key, in the order of the text.
 fn key_lines(text: &str, prefix: &'static str) -> impl Iterator<Item = (usize, usize)> {
     text.match_indices(prefix).filter_map(move |(start, _)| {
         let after = text.get(start.saturating_add(prefix.len())..)?;

@@ -51,6 +51,24 @@ fn a_new_hash_is_that_of_no_bytes() {
     assert_eq!(Sha256::default().finish(), digest(b""));
 }
 
+// REQ-REDACT-001
+#[test]
+fn debug_output_has_the_number_of_bytes_and_nothing_of_them() {
+    let shown = |byte: u8, len: usize| {
+        let mut hash = Sha256::new();
+        // In two pieces: the count is that of the whole message.
+        hash.update(&vec![byte; len / 3]);
+        hash.update(&vec![byte; len - len / 3]);
+        format!("{hash:?}")
+    };
+    // Within a block, at its end, and with whole blocks behind it.
+    for len in [0, 1, 7, 63, 64, 65, 1_000] {
+        let expected = format!("Sha256 {{ bytes: {len}, .. }}");
+        assert_eq!(shown(b'a', len), expected);
+        assert_eq!(shown(b'b', len), expected);
+    }
+}
+
 // REQ-STORE-006
 #[test]
 fn every_cut_of_two_blocks_gives_the_same_digest() {

@@ -1,4 +1,5 @@
-//! Examples for `register_core::redaction`. No failure message shows a finding's text.
+//! Examples for `register_core::redaction`. No failure message shows an input or an output, because in real use both
+//! can hold a secret: a message has the number of the case, kinds and lengths.
 
 use register_core::detect::Custom;
 use register_core::json::{Json, Limits, parse, write};
@@ -86,7 +87,7 @@ fn a_json_line_keeps_its_structure() {
 // REQ-REDACT-002: DETECTORS section 3, "In JSON structure" and the exceptions.
 #[test]
 fn a_member_with_the_name_of_a_secret_is_redacted_whole() {
-    for value in [
+    for (case, value) in [
         "k",
         " ",
         "a b",
@@ -96,7 +97,10 @@ fn a_member_with_the_name_of_a_secret_is_redacted_whole() {
         "{x}",
         "[REDACTED:other]",
         "é\n\"",
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let line = write(&Json::Object(vec![
             ("Db.Password".to_string(), Json::String(value.to_string())),
             ("note".to_string(), Json::String(value.to_string())),
@@ -104,10 +108,11 @@ fn a_member_with_the_name_of_a_secret_is_redacted_whole() {
         let outcome = stable(&line, &options(&Custom::none()));
         let rest = write(&Json::String(value.to_string()));
         let expected = format!(r#"{{"Db.Password":"[REDACTED:assignment]","note":{rest}}}"#);
-        assert!(outcome.transcript.as_str() == expected, "{value:?}");
-        assert_eq!(outcome.found, [found("assignment", 1, value.len())]);
+        assert!(outcome.transcript.as_str() == expected, "case {case}");
+        let expected = [found("assignment", 1, value.len())];
+        assert_eq!(outcome.found, expected, "case {case}");
     }
-    for value in [
+    for (case, value) in [
         "\"\"",
         "\"true\"",
         "\"Required\"",
@@ -130,11 +135,14 @@ fn a_member_with_the_name_of_a_secret_is_redacted_whole() {
         "null",
         "[\"abcdefgh\"]",
         "{\"a\":\"abcdefgh\"}",
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let line = format!(r#"{{"password":{value}}}"#);
         let outcome = stable(&line, &options(&Custom::none()));
-        assert!(outcome.transcript.as_str() == line, "{value}");
-        assert_eq!(outcome.found, []);
+        assert!(outcome.transcript.as_str() == line, "case {case}");
+        assert_eq!(outcome.found, [], "case {case}");
     }
     // What is no secret by its name is still searched.
     let line = format!(
@@ -171,7 +179,7 @@ fn a_member_with_the_name_of_a_secret_is_redacted_whole() {
 #[test]
 fn a_value_beside_the_name_of_a_secret_is_redacted() {
     let marker = r#""[REDACTED:assignment]""#;
-    for (line, output) in [
+    for (case, (line, output)) in [
         (
             r#"{"name":"DB_PASSWORD","value":"abc","x":"abc"}"#,
             format!(r#"{{"name":"DB_PASSWORD","value":{marker},"x":"abc"}}"#),
@@ -190,12 +198,16 @@ fn a_value_beside_the_name_of_a_secret_is_redacted() {
             r#"{"name":"token","value":"abc[REDACTED:jwt]d"}"#,
             r#"{"name":"token","value":"[REDACTED:assignment][REDACTED:jwt]d"}"#.to_string(),
         ),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let outcome = stable(line, &options(&Custom::none()));
-        assert!(outcome.transcript.as_str() == output, "{line}");
-        assert_eq!(outcome.found, [found("assignment", 1, 3)]);
+        assert!(outcome.transcript.as_str() == output, "case {case}");
+        let expected = [found("assignment", 1, 3)];
+        assert_eq!(outcome.found, expected, "case {case}");
     }
-    for line in [
+    for (case, line) in [
         r#"{"name":"DB_HOST","value":"abc"}"#,
         r#"{"name":"my token","value":"abc"}"#,
         r#"{"name":["token"],"value":"abc"}"#,
@@ -211,9 +223,12 @@ fn a_value_beside_the_name_of_a_secret_is_redacted() {
         r#"{"name":"[REDACTED:jwt]token","value":"abc"}"#,
         r#"{"name":"token","x":{"value":"abc"}}"#,
         r#"[{"name":"token"},{"value":"abc"}]"#,
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let outcome = stable(line, &options(&Custom::none()));
-        assert!(outcome.transcript.as_str() == line, "{line}");
+        assert!(outcome.transcript.as_str() == line, "case {case}");
     }
 }
 
@@ -221,13 +236,14 @@ fn a_value_beside_the_name_of_a_secret_is_redacted() {
 #[test]
 fn a_member_with_the_name_of_the_header_loses_its_credential() {
     let marker = "[REDACTED:authorization]";
-    for key in [
+    let names = [
         "authorization",
         "Authorization",
         "Proxy-AUTHORIZATION",
         "-authorization",
-    ] {
-        for (value, output, bytes) in [
+    ];
+    for (n, key) in names.into_iter().enumerate() {
+        for (case, (value, output, bytes)) in [
             ("Bearer abc", format!("Bearer {marker}"), 3),
             ("abc", marker.to_string(), 3),
             ("Basic a b", format!("Basic {marker}"), 3),
@@ -245,14 +261,21 @@ fn a_member_with_the_name_of_the_header_loses_its_credential() {
                 format!(r"Bearer {marker}\\[REDACTED:jwt]"),
                 1,
             ),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let line = format!(r#"{{"{key}":"{value}","x":"Bearer abc"}}"#);
             let outcome = stable(line, &options(&Custom::none()));
             let expected = format!(r#"{{"{key}":"{output}","x":"Bearer abc"}}"#);
-            assert!(outcome.transcript.as_str() == expected, "{value}");
-            assert_eq!(outcome.found, [found("authorization", 1, bytes)], "{value}");
+            assert!(
+                outcome.transcript.as_str() == expected,
+                "name {n}, case {case}"
+            );
+            let expected = [found("authorization", 1, bytes)];
+            assert_eq!(outcome.found, expected, "name {n}, case {case}");
         }
-        for value in [
+        for (case, value) in [
             r#""""#,
             "1234",
             r#"["Bearer abc"]"#,
@@ -266,21 +289,25 @@ fn a_member_with_the_name_of_the_header_loses_its_credential() {
             r#""Bearer %a-b[REDACTED:jwt]""#,
             r#""Bearer <a b[REDACTED:jwt]""#,
             r#""Bearer {a[REDACTED:jwt]""#,
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let line = format!(r#"{{"{key}":{value}}}"#);
             let outcome = stable(&line, &options(&Custom::none()));
-            assert!(outcome.transcript.as_str() == line, "{value}");
+            assert!(outcome.transcript.as_str() == line, "name {n}, case {case}");
         }
     }
-    for key in [
+    let others = [
         "authorizations",
         "xauthorization",
         "x_authorization",
         "authorizatio",
         "[REDACTED:jwt]authorization",
-    ] {
+    ];
+    for (n, key) in others.into_iter().enumerate() {
         let line = format!(r#"{{"{key}":"Bearer abc"}}"#);
-        assert!(redact(&line).transcript.as_str() == line, "{key}");
+        assert!(redact(&line).transcript.as_str() == line, "other name {n}");
     }
 }
 
@@ -350,10 +377,8 @@ fn a_secret_is_found_wherever_it_stands() {
     let input = "{\"a\" : \"[REDACTED:jwt]\"}\n[REDACTED:jwt]\n";
     let outcome = stable(input, &options(&Custom::none()));
     assert_eq!(outcome.found, []);
-    assert_eq!(
-        outcome.transcript.as_str(),
-        "{\"a\":\"[REDACTED:jwt]\"}\n[REDACTED:jwt]\n"
-    );
+    let expected = "{\"a\":\"[REDACTED:jwt]\"}\n[REDACTED:jwt]\n";
+    assert!(outcome.transcript.as_str() == expected);
 }
 
 // REQ-REDACT-003
@@ -376,7 +401,7 @@ fn literals_are_found_in_keys_values_and_text() {
 // REQ-REDACT-004: lines are split at LF, and nothing but secrets changes in text.
 #[test]
 fn lines_keep_their_ends() {
-    for (input, output, lines) in [
+    for (case, (input, output, lines)) in [
         ("", "", 0),
         ("\n", "\n", 1),
         ("\n\n", "\n\n", 2),
@@ -389,11 +414,14 @@ fn lines_keep_their_ends() {
         (" [1 , 2]\r\n", "[1,2]\n", 1),
         ("[1] [2]\r\n", "[1] [2]\r\n", 1),
         ("\u{feff}{ }\n", "\u{feff}{ }\n", 1),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let outcome = stable(input, &options(&Custom::none()));
-        assert_eq!(outcome.transcript.as_str(), output);
-        assert_eq!(outcome.lines, lines, "{input:?}");
-        assert_eq!(outcome.found, []);
+        assert!(outcome.transcript.as_str() == output, "case {case}");
+        assert_eq!(outcome.lines, lines, "case {case}");
+        assert_eq!(outcome.found, [], "case {case}");
     }
 }
 
@@ -403,28 +431,78 @@ fn strange_input_is_taken() {
     let none = Custom::none();
     let options = options(&none);
     let outcome = stable(b"a\xff\xfeb \xe2\x82\n\0\0\n\xc3", &options);
-    assert_eq!(
-        outcome.transcript.as_str(),
-        "a\u{fffd}\u{fffd}b \u{fffd}\n\0\0\n\u{fffd}"
-    );
+    let expected = "a\u{fffd}\u{fffd}b \u{fffd}\n\0\0\n\u{fffd}";
+    assert!(outcome.transcript.as_str() == expected);
     // The replacement can turn a line into JSON, which is then stored as such.
     let outcome = stable(b"{ \"password\" : \"\xff\" }", &options);
-    assert_eq!(
-        outcome.transcript.as_str(),
-        r#"{"password":"[REDACTED:assignment]"}"#
-    );
+    assert!(outcome.transcript.as_str() == r#"{"password":"[REDACTED:assignment]"}"#);
     assert_eq!(outcome.found, [found("assignment", 1, 3)]);
     // 1 MiB without a line feed.
     let long = "x \u{0}é".repeat(200_000);
     assert!(stable(&long, &options).transcript.as_str() == long);
     // Deeper than the reader goes: text, with its spaces.
     let deep = format!("{} {}", "[".repeat(65), "]".repeat(65));
-    assert_eq!(stable(&deep, &options).transcript.as_str(), deep);
+    assert!(stable(&deep, &options).transcript.as_str() == deep);
     let deepest = format!("{} {}", "[".repeat(64), "]".repeat(64));
-    assert_eq!(
-        stable(deepest, &options).transcript.as_str(),
-        "[".repeat(64) + &"]".repeat(64)
-    );
+    let expected = "[".repeat(64) + &"]".repeat(64);
+    assert!(stable(deepest, &options).transcript.as_str() == expected);
+}
+
+/// A string with `literals(&["a\u{1}bc"])` in it: no JSON until a marker takes the control character away.
+const NOT_YET_JSON: &str = "\"a\u{1}bc\"";
+
+// REQ-REDACT-004, REQ-NFR-008: FORMATS section 5. A line of more than 64 levels is text, whatever limit is passed.
+#[test]
+fn no_limit_of_a_caller_makes_a_deeper_line_json() {
+    let custom = literals(&["a\u{1}bc"]);
+    let options = Options {
+        line: Limits {
+            max_depth: usize::MAX,
+            ..LIMITS
+        },
+        ..options(&custom)
+    };
+    // The scalar is one level deeper than the arrays. JSON loses its spaces, and text keeps them. The second line
+    // is JSON only when it is read for the second time.
+    for (value, stored) in [("0", "0"), (NOT_YET_JSON, "\"[REDACTED:literal]\"")] {
+        for (arrays, space) in [(63, ""), (64, " "), (65, " ")] {
+            let line = |value: &str, space: &str| {
+                let [open, close] = ["[", "]"].map(|bracket| bracket.repeat(arrays));
+                format!("{open}{space}{value}{space}{close}")
+            };
+            let outcome = stable(line(value, " "), &options);
+            assert!(
+                outcome.transcript.as_str() == line(stored, space),
+                "{arrays}"
+            );
+        }
+    }
+}
+
+// REQ-REDACT-004, REQ-NFR-008: the same with so many levels that dropping the value would overflow this stack.
+#[test]
+fn hostile_nesting_is_redacted_as_text_on_a_small_stack() {
+    let redact_all = || {
+        let custom = literals(&["a\u{1}bc"]);
+        let options = Options {
+            line: Limits {
+                max_depth: usize::MAX,
+                ..LIMITS
+            },
+            ..options(&custom)
+        };
+        for (value, stored) in [("0", "0"), (NOT_YET_JSON, "\"[REDACTED:literal]\"")] {
+            for end in ["", "x"] {
+                let [open, close] = ["[", "]"].map(|bracket| bracket.repeat(100_000));
+                let input = format!("{open} {value}{close}{end}");
+                let outcome = redact_transcript(input.as_bytes(), &options).unwrap();
+                let expected = format!("{open} {stored}{close}{end}");
+                assert!(outcome.transcript.as_str() == expected);
+            }
+        }
+    };
+    let small = std::thread::Builder::new().stack_size(256 * 1024);
+    small.spawn(redact_all).unwrap().join().unwrap();
 }
 
 // REQ-STORE-005
@@ -519,9 +597,44 @@ fn a_line_that_becomes_json_is_stored_as_json() {
         &options,
     );
     let output = r#"{"password":"[REDACTED:assignment]","x":"[REDACTED:literal]"}"#;
-    assert_eq!(outcome.transcript.as_str(), output);
+    assert!(outcome.transcript.as_str() == output);
     let expected = [found("literal", 1, 4), found("assignment", 1, 3)];
     assert_eq!(outcome.found, expected);
+}
+
+// REQ-REDACT-004: a known limit that DETECTORS section 6 states, not a wish. A line over the reader's limit is searched
+// as text first. When that takes the name of an environment entry, the JSON rules no longer see a name in it, and the
+// value stays.
+#[test]
+fn known_limit_a_replaced_name_no_longer_gives_its_value_away() {
+    let name = format!("{}_PASSWORD", "A".repeat(60));
+    let filler = "b".repeat(60);
+    let custom = literals(&[&name, &filler]);
+    let line = |name: &str, value: &str, note: &str| {
+        format!(r#"{{"name":"{name}","value":"{value}","note":"{note}"}}"#)
+    };
+    let store = |input: &str, max_bytes: usize| {
+        let options = Options {
+            line: Limits {
+                max_bytes,
+                ..LIMITS
+            },
+            ..options(&custom)
+        };
+        stable(input, &options).transcript
+    };
+    let (literal, value) = ("[REDACTED:literal]", "[REDACTED:assignment]");
+
+    let input = line(&name, "abc", "");
+    let kept = store(&input, input.len() - 1);
+    assert!(kept.as_str() == line(literal, "abc", ""));
+    // One byte more, and the line is JSON from the start.
+    let gone = store(&input, input.len());
+    assert!(gone.as_str() == line(literal, value, ""));
+    // The limit is about the name alone: when another literal is replaced in the text, the value goes.
+    let input = line("DB_PASSWORD", "abc", &filler);
+    let gone = store(&input, input.len() - 1);
+    assert!(gone.as_str() == line("DB_PASSWORD", value, literal));
 }
 
 // REQ-REDACT-004: DETECTORS section 1, replacing one secret never makes another match.
@@ -531,7 +644,7 @@ fn markers_do_not_uncover_matches() {
     let options = options(&custom);
     let access = format!("AK{}{}", "IA", "A1B2".repeat(4));
     let marker = "[REDACTED:literal]";
-    for (input, output) in [
+    for (case, (input, output)) in [
         ("qwxyz".to_string(), format!("q{marker}")),
         ("q[REDACTED:jwt]".to_string(), "q[REDACTED:jwt]".to_string()),
         ("q[REDACTED".to_string(), marker.to_string()),
@@ -554,13 +667,17 @@ fn markers_do_not_uncover_matches() {
             "password=wxyz".to_string(),
             "password=[REDACTED:assignment]".to_string(),
         ),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let outcome = stable(&input, &options);
-        assert!(outcome.transcript.as_str() == output, "{output}");
+        assert!(outcome.transcript.as_str() == output, "case {case}");
         let in_json = stable(format!("[\"{input}\"]"), &options);
-        assert!(in_json.transcript.as_str() == format!("[\"{output}\"]"));
+        let expected = format!("[\"{output}\"]");
+        assert!(in_json.transcript.as_str() == expected, "case {case}");
         let text = redact_text(&input, &custom).unwrap();
-        assert!(text.as_str() == output);
+        assert!(text.as_str() == output, "case {case}");
     }
 }
 
@@ -598,7 +715,7 @@ fn a_literal_can_swallow_a_quote() {
                         let once = redact_text(&text, &custom).unwrap();
                         let twice = redact_text(once.as_str(), &custom).unwrap();
                         assert!(once.as_bytes() == twice.as_bytes(), "{n}");
-                        assert_eq!(twice.count(), 0, "{n} {name} {start} {end}");
+                        assert_eq!(twice.count(), 0, "{n} {start} {end}");
                         cases += 1;
                     }
                 }
@@ -627,8 +744,8 @@ fn a_literal_can_swallow_a_quote() {
     ] {
         let custom = literals(&[literal]);
         let once = redact_text(input, &custom).unwrap();
-        assert_eq!(once.as_str(), output);
-        assert_eq!(redact_text(output, &custom).unwrap().as_str(), output);
+        assert!(once.as_str() == output);
+        assert!(redact_text(output, &custom).unwrap().as_str() == output);
     }
 }
 
@@ -686,9 +803,9 @@ fn a_literal_can_swallow_a_line_break() {
         for n in 0..=7 {
             let before = format!("token={}{quote}", "\\".repeat(n));
             for line_break in ["\r\n", "\r", "\n", "\r\r\n"] {
-                for value in kept {
+                for (case, value) in kept.into_iter().enumerate() {
                     let text = format!("{before}{value}{line_break}abcd");
-                    assert_eq!(redact_text(&text, &none).unwrap().count(), 0, "{value}");
+                    assert_eq!(redact_text(&text, &none).unwrap().count(), 0, "case {case}");
                     let start = before.len() + value.len();
                     let place = start..start + line_break.len();
                     // A literal that starts in the line break leaves the value alone.
@@ -713,7 +830,7 @@ fn a_literal_can_swallow_a_line_break() {
         ("password=\"abc\r\n", "password=\"[REDACTED:assignment]\r\n"),
         ("password=\"true\r\n", "password=\"true\r\n"),
     ] {
-        assert_eq!(stable(line, &options(&none)).transcript.as_str(), output);
+        assert!(stable(line, &options(&none)).transcript.as_str() == output);
     }
 }
 
@@ -725,7 +842,7 @@ fn a_literal_can_swallow_the_start_of_a_line() {
     let marker = "[REDACTED:jwt]";
     let mut cases = 0;
     // What a value starts with, and whether it is left alone when a stopper follows and later a marker.
-    for (value, is_kept) in [
+    for (case, (value, is_kept)) in [
         ("$", false),
         ("%", false),
         ("<", true),
@@ -741,7 +858,10 @@ fn a_literal_can_swallow_the_start_of_a_line() {
         ("${A", true),
         ("${A:-", true),
         ("${A:-b", false),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         for stopper in ["\"", "'", "`", ";", ",", "&", ")", "}", "]", "<", ">"] {
             for start in ["a b\nexport ", "a b\n ", "a b\r\n\texport \t", "\n\n   "] {
                 let line_break = start.rfind('\n').unwrap();
@@ -755,7 +875,7 @@ fn a_literal_can_swallow_the_start_of_a_line() {
                         format!("{before}[REDACTED:assignment]{marker}")
                     };
                     let once = redact_text(&text, &none).unwrap();
-                    assert!(once.as_str() == expected, "{value}{stopper}{rest}");
+                    assert!(once.as_str() == expected, "case {case} before {stopper}");
                     cases += every_literal_is_stable(&text, place.clone(), 4..=12);
                     // Without the marker.
                     let text = format!("{before}{value}{stopper}{rest}\n");
@@ -779,7 +899,12 @@ fn a_text_is_one_unit() {
     let expected = "a\n[REDACTED:private-key]\n{\"password\": \"[REDACTED:assignment]\"}\r\n";
     assert!(redacted.as_str() == expected);
     assert_eq!(redacted.count(), 2);
-    assert_eq!(redact_text("", &Custom::none()).unwrap().as_str(), "");
+    assert!(
+        redact_text("", &Custom::none())
+            .unwrap()
+            .as_str()
+            .is_empty()
+    );
 }
 
 // REQ-NFR-006

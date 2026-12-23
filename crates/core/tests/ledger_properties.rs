@@ -766,7 +766,9 @@ fn any_tree(rng: &mut Rng, size: usize) -> Vec<AnyFile> {
                 .path
                 .push_str(rng.pick(&["/x", "0", "/", "\0", "\u{e9}"])),
             6 => {
-                let class = rng.pick(&["links", "voids", "sessions", "note", "A", "", "\u{e9}"]);
+                let class = rng.pick(&[
+                    "links", "voids", "sessions", "note", "format", "A", "", "\u{e9}",
+                ]);
                 file.path = match file.path.split_once('/') {
                     Some((_, rest)) => format!("{class}/{rest}"),
                     None => class.to_string(),
@@ -806,7 +808,13 @@ fn any_tree_is_read_whole_or_refused_at_its_first_problem() {
                 let mut sorted: Vec<&AnyFile> = tree.iter().collect();
                 sorted.sort_by(|a, b| a.path.cmp(&b.path));
                 let files = sorted.iter().map(|file| (&*file.path, &*file.bytes));
+                // Git can store it: no file is where a directory is.
+                let is_directory = |f: &AnyFile| {
+                    let inside = format!("{}/", f.path);
+                    tree.iter().any(|other| other.path.starts_with(&inside))
+                };
                 return tree.iter().all(|f| f.is_loaded && f.mode == MODE_FILE)
+                    && !tree.iter().any(is_directory)
                     && ledger.files().eq(files);
             }
             Err(error) => error,

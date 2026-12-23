@@ -143,7 +143,7 @@ struct Node {
     next: Vec<(u8, usize)>,
     /// The node of the longest shorter start that this one ends with.
     shorter: usize,
-    /// Length and kind of the longest searched text that this one ends with.
+    /// Length and kind of the longest searched text that this one ends with; of equal ones, of the one added first.
     longest: Option<(usize, &'static str)>,
 }
 
@@ -215,7 +215,11 @@ impl Matcher {
         }
     }
 
-    /// Reports, for every place in `text` where searched texts end, the longest. The others lie inside it.
+    /// Adds findings that together cover every occurrence of a searched text in `text`, and no byte outside one.
+    ///
+    /// For every place where searched texts end, the longest is told, with its kind; the others lie inside it. It may
+    /// be told as a part of the finding before it, when it overlaps or touches that one. Such a finding stands for
+    /// several occurrences and keeps the kind of the first of them.
     fn find(&self, offset: usize, text: &[u8], found: &mut Vec<Finding>) {
         let mut node = 0;
         for (at, byte) in text.iter().enumerate() {

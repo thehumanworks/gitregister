@@ -139,7 +139,8 @@ fn check(leaf: &Leaf<'_>) -> Result<Option<Stored>, TreeProblem> {
         return Err(TreeProblem::Mode);
     }
     let is_format = leaf.path == FORMAT_PATH;
-    let place = names::parse_record_path(leaf.path);
+    // `format` is not a class: a tree cannot hold a file and a directory of one name.
+    let place = names::parse_record_path(leaf.path).filter(|place| place.class != FORMAT_PATH);
     if place.is_none() && !is_format {
         return Err(TreeProblem::Shape);
     }

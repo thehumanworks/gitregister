@@ -29,8 +29,9 @@ impl Manifest {
             ("v", Some(Value::Int(1))),
             ("title", title.as_deref().map(to_text)),
         ]);
-        let bytes = canonical::encode(&value).map_err(|_| RecordError::Encoding)?;
-        let snapshot = SnapshotId::new(&hex_digest(&bytes)).ok_or(RecordError::Encoding)?;
+        let bytes = canonical::encode(&value).map_err(|_| RecordError::NO_CANONICAL_FORM)?;
+        let snapshot =
+            SnapshotId::new(&hex_digest(&bytes)).ok_or(RecordError::NO_CANONICAL_FORM)?;
         let entry = SessionEntry::new(snapshot, body)?;
         Ok(Manifest {
             title,

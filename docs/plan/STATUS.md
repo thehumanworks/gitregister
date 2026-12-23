@@ -25,7 +25,7 @@ Updated: 2026-12-23
 | `M1-5-detectors` | accepted, after three rounds: the detector grammar is at version 2 (`docs/spec/DETECTORS.md`), attacked by the second model (`docs/plan/reviews/detectors-v2.md`) and by a long generated run (6,000,000 texts, 1,500,000 transcripts) |
 | `M1-6-ledger` | accepted, after two rounds: it found that a pair could be made impossible to unlink, which changed the format (DECISIONS D25) |
 | `M1-7-session-tree` | accepted. Its report raised six questions about what `sync` may bring back, keep or lose; all are decided in FORMATS §3.0, §3.3, §4 and ARCHITECTURE §5.5 |
-| `M1-8-review-fixes` | running: the fixes from the second-model review of M1 (`docs/plan/reviews/M1-*.md`). `cargo test` is red on two vector tests until it lands |
+| `M1-8-review-fixes` | accepted: the 13 fixes from the second-model review of M1 (`docs/plan/reviews/M1-*.md`) |
 | `M2-1-host` | running (the first packet of M2; it touches `crates/host` only, so it runs beside the M1 fixes) |
 | `V-1-kani-k1-k5-k7` | accepted: 13 harnesses for K1, K5 and K7, each shown to fail on broken code; all verified in 12 minutes; limits in ARCHITECTURE §8.4; SHA-256 vectors for every length from 0 to 200 bytes added |
 | `V-2-kani-k2-k3-k4-k6` | running |
@@ -43,7 +43,7 @@ Then: codex review of the M1 diff, `scripts/gate full`, close M1.
 - Test time is settled: tests are built with `opt-level = 1` (`[profile.test]` in `Cargo.toml`), which takes the kernel and core suites from 39 s to 7 s with the same checks on. No generated run was made smaller.
 - The branch `dev` is on the owner's GitLab remote since 2026-12-23 (one push, on request). Later commits are local until the owner asks again.
 - For the capture packet (M2): a title, and every other fact of a manifest, is computed from the redacted bytes; no public path builds the manifest of a new capture from text that did not go through redaction (review of M1, kernel question 1), with a test that a secret in the first prompt gives a title with the marker.
-- After V-2: a kernel packet for the canonical writer and the assembler, which build the whole escaped string before they check the size limit (review of M1, kernel finding 3).
+- After V-2: a kernel packet for the canonical writer and the assembler, which build the whole escaped string before they check the size limit (review of M1, kernel finding 3). The same packet: `impl std::error::Error for UnionError`; `names::parse_record_path` refuses `format` as a class itself (today the ledger reader does); the K4 property tests print their smallest failing case, which is generated text, and should print lengths.
 - For the sync packet (M4): the four cases where step 7 of ARCHITECTURE §5.5 holds back, each with an end-to-end test; `Ledger` needs a query for "this session has a record of unknown format among its entries or tombstones"; a session-tree function that tells a snapshot without any entry from a replaced one.
 - For the `verify` packet (M2): `ledger::read` stops at the first problem, and REQ-LEDGER-003 wants each one named. For queries (M2): the count of records of unknown format is for the whole ledger; REQ-NFR-007 needs to know whether the commit or session asked about is affected.
 - Remote names that differ only by case can collide as loose refs on a file system that ignores case, as in Git itself. To document with `init` (M2).

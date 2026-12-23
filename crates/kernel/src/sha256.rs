@@ -3,6 +3,8 @@
 //! The standard defines its additions modulo 2^32. They are the `wrapping_add` calls in this module;
 //! nothing else here wraps.
 
+use std::fmt;
+
 use crate::hex;
 
 /// Bytes in a block.
@@ -29,7 +31,7 @@ const ROUNDS: [u32; 64] = [
 ];
 
 /// A SHA-256 computation that takes its message in pieces.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Sha256 {
     state: [u32; 8],
     /// The start of a block that is not complete yet; zero from `filled` on.
@@ -103,6 +105,16 @@ impl Sha256 {
         self.state = compress(self.state, &self.block);
         self.block = [0; BLOCK];
         self.filled = 0;
+    }
+}
+
+// Not derived: the block holds a part of the message, which can be a transcript.
+impl fmt::Debug for Sha256 {
+    /// The number of bytes taken so far and nothing else.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Sha256")
+            .field("bytes", &(self.bits / 8))
+            .finish_non_exhaustive()
     }
 }
 

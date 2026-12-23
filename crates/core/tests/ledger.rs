@@ -308,6 +308,25 @@ fn a_record_of_an_unknown_type_belongs_in_a_class_that_is_not_known() {
     assert_eq!(found, (wrong_id, TreeProblem::NotAtItsPath));
 }
 
+// REQ-LEDGER-003, REQ-NFR-007: FORMATS section 3.0, a tree cannot hold a file and a directory of one name.
+#[test]
+fn the_name_of_the_format_file_is_not_a_class() {
+    let bytes = note(40);
+    for key in [COMMIT, &hex_digest(b"any")] {
+        // Whatever the blob is: one that no record is, a record of an unknown type, one of a known type.
+        for blob in [&b"x"[..], &bytes, void(1).encode()] {
+            let at = path("format", key, blob);
+            let found = problem(&[FORMAT, file(&at, blob)]);
+            assert_eq!(found, (at, TreeProblem::Shape));
+        }
+        for class in ["forma", "formats", "xformat"] {
+            let at = path(class, key, &bytes);
+            let ledger = Ledger::read([FORMAT, file(&at, &bytes)]).unwrap();
+            assert_eq!(ledger.unknown_format(), 1, "{class}");
+        }
+    }
+}
+
 // REQ-LEDGER-001
 #[test]
 fn a_record_is_added_once() {

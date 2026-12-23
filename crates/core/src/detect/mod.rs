@@ -109,9 +109,16 @@ impl Role {
     }
 }
 
-/// All findings in one text unit, unmerged, in the order of `KINDS` and for each kind in the order found.
+/// The findings in one text unit, in the order of `KINDS` and for each kind in the order found.
 ///
-/// That order decides which kind a marker names when two findings cover the same bytes.
+/// That order decides which kind a marker names when two findings cover the same bytes. Findings of different kinds
+/// are not merged, and those of the built-in kinds not at all.
+///
+/// The findings of the kinds `literal` and `env` together cover every occurrence of a searched text, and no byte
+/// outside one (DETECTORS section 4). They need not tell each occurrence by itself:
+/// - Of two searched texts that end at the same place the longer one is told, and it gives the finding its kind. Of
+///   two equal ones that is `literal`.
+/// - Occurrences that overlap or touch may be told as one finding, which has the kind of the first of them.
 pub fn scan(text: &str, custom: &Custom) -> Vec<Finding> {
     scan_member(text, custom, Role::Plain)
 }

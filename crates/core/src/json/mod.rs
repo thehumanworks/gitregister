@@ -14,8 +14,8 @@ pub use write::{write, write_string};
 
 /// A JSON value that loses nothing of its input but whitespace and the way strings were escaped.
 ///
-/// Dropping, cloning and comparing a value are recursive. That is safe because `parse` bounds the depth (64
-/// for a transcript line); code that builds values itself has to stay near that depth too.
+/// Dropping, cloning and comparing a value are recursive. That is safe because `parse` gives no value deeper than
+/// 64, whatever limit it is given; code that builds values itself has to stay near that depth too.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Json {
     Null,
@@ -90,6 +90,9 @@ pub struct Limits {
     /// The longest input, in bytes, whitespace included.
     pub max_bytes: usize,
     /// The deepest value. The top value is at depth 1, and what a container holds is one deeper than it.
+    ///
+    /// More than 64, the depth of `TRANSCRIPT_LINE`, counts as 64: dropping a value recurses once per level, so a
+    /// deeper one could overflow the stack.
     pub max_depth: usize,
 }
 
@@ -108,7 +111,7 @@ impl Limits {
 pub enum JsonError {
     /// The input is longer than `max_bytes`; the offset is the first byte too many.
     TooLong(usize),
-    /// A value is nested deeper than `max_depth`.
+    /// A value is nested deeper than `max_depth`, or than 64.
     TooDeep(usize),
     InvalidUtf8(usize),
     ByteOrderMark(usize),

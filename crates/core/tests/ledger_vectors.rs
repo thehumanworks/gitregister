@@ -8,6 +8,11 @@ use register_core::ledger::{
 use register_core::record::{Body, Evidence, Link, Parsed, Record, RecordError, parse};
 use register_kernel::canonical::DecodeError;
 
+#[path = "support/trees.rs"]
+mod trees;
+
+use trees::{changed_path, usual_files};
+
 const VECTORS: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../docs/spec/vectors/trees.json"
@@ -156,7 +161,7 @@ fn every_ledger_gives_the_stated_pairs_and_sessions() {
     }
 }
 
-/// Where each invalid tree is refused, and why, so that none is refused by accident.
+/// Where each invalid tree is refused, by the start of the path, and why, so that none is refused by accident.
 fn refusal(name: &str) -> Option<(&'static str, TreeProblem)> {
     use TreeProblem::{BadFormat, Mode, NoFormat, NotAtItsPath, Shape};
     Some(match name {
@@ -164,23 +169,24 @@ fn refusal(name: &str) -> Option<(&'static str, TreeProblem)> {
         "another format version" | "format without its newline" => ("format", BadFormat),
         "a file at the top that is not a class" => ("README", Shape),
         "a class name with an uppercase letter" => ("Note/", Shape),
-        "a record directly under its class" => ("links/8be9", Shape),
-        "a path of five parts" => ("links/3f/", Shape),
+        "a class named like the format file" => ("format/", Shape),
+        "a record directly under its class" => ("links/", Shape),
+        "a path of five parts" => ("links/", Shape),
         "the wrong fan-out directory" => ("links/00/", Shape),
         "a key that is neither a commit ID nor a session ID" => ("note/ab/", Shape),
-        "a link under voids" => ("voids/3f/", NotAtItsPath),
-        "a link under another commit" => ("links/89/", NotAtItsPath),
-        "a name that is not the hash of the blob" => ("links/3f/", NotAtItsPath),
-        "a known type in a class of its own invention" => ("note/3f/", NotAtItsPath),
-        "an unknown type in a known class" => ("links/3f/", NotAtItsPath),
-        "a newer link whose commit is not the one of its path" => ("links/89/", NotAtItsPath),
-        "a session entry under another session" => ("sessions/77/", NotAtItsPath),
-        "a newer session entry under another session" => ("sessions/77/", NotAtItsPath),
+        "a link under voids" => ("voids/", NotAtItsPath),
+        "a link under another commit" => ("links/", NotAtItsPath),
+        "a name that is not the hash of the blob" => ("links/", NotAtItsPath),
+        "a known type in a class of its own invention" => ("note/", NotAtItsPath),
+        "an unknown type in a known class" => ("links/", NotAtItsPath),
+        "a newer link whose commit is not the one of its path" => ("links/", NotAtItsPath),
+        "a session entry under another session" => ("sessions/", NotAtItsPath),
+        "a newer session entry under another session" => ("sessions/", NotAtItsPath),
         "a blob that is not a valid record" => (
-            "links/3f/",
+            "links/",
             TreeProblem::Record(RecordError::MissingKey("evidence")),
         ),
-        "a record with the executable bit" | "a symbolic link" => ("links/3f/", Mode),
+        "a record with the executable bit" | "a symbolic link" => ("links/", Mode),
         _ => return None,
     })
 }
@@ -188,21 +194,29 @@ fn refusal(name: &str) -> Option<(&'static str, TreeProblem)> {
 // REQ-LEDGER-003, REQ-NFR-008
 #[test]
 fn every_invalid_tree_is_refused_for_its_own_reason() {
-    for case in vectors("invalid_trees") {
-        let name = text(&case, "name");
-        let TreeError { path, problem } =
-            Ledger::read(leaves(list(&case, "entries"))).expect_err(name);
-        if name == "a blob that is not canonical" {
+    let cases = vectors("invalid_trees");
+    let trees = cases.iter().map(|case| leaves(list(case, "entries")));
+    let trees: Vec<Vec<Leaf<'_>>> = trees.collect();
+    let valid = usual_files(&trees);
+    assert_eq!(Ledger::read(valid.iter().copied()).unwrap().len(), 2);
+    for (case, tree) in cases.iter().zip(&trees) {
+        let name = text(case, "name");
+        let TreeError { path, problem } = Ledger::read(tree.iter().copied()).expect_err(name);
+        let start = if name == "a blob that is not canonical" {
             let is_expected = matches!(
                 problem,
                 TreeProblem::Record(RecordError::NotCanonical(DecodeError::TrailingBytes { .. }))
             );
-            assert!(is_expected && path.starts_with("links/3f/"), "{problem:?}");
-            continue;
-        }
-        let (start, expected) = refusal(name).unwrap_or_else(|| panic!("no reason for: {name}"));
-        assert_eq!(problem, expected, "{name}");
-        assert!(path.starts_with(start), "{name}: {path}");
+            assert!(is_expected, "{name}: {problem:?}");
+            "links/"
+        } else {
+            let (start, expected) =
+                refusal(name).unwrap_or_else(|| panic!("no reason for: {name}"));
+            assert_eq!(problem, expected, "{name}");
+            start
+        };
+        let expected = changed_path(&valid, tree, (start, ""), name);
+        assert_eq!(path, expected, "{name}");
     }
 }
 

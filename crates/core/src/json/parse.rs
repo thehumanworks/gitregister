@@ -15,7 +15,9 @@ pub fn parse(text: &[u8], limits: Limits) -> Result<Json, JsonError> {
         len: text.len(),
         rest: text,
     };
-    reader.document(limits.max_depth)
+    // The ceiling of `Limits::max_depth`.
+    let max_depth = limits.max_depth.min(Limits::TRANSCRIPT_LINE.max_depth);
+    reader.document(max_depth)
 }
 
 /// A container whose end has not been read yet.

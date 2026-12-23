@@ -6,6 +6,11 @@ use register_core::ledger::{Content, Leaf, Ledger, MODE_FILE};
 use register_core::record::RecordError;
 use register_core::session_tree::{Judged, SessionTree, SessionTreeError, SessionTreeProblem};
 
+#[path = "support/trees.rs"]
+mod trees;
+
+use trees::{changed_path, usual_files};
+
 const VECTORS: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../docs/spec/vectors/trees.json"
@@ -95,32 +100,28 @@ fn every_valid_tree_is_read_and_judged_as_stated() {
     }
 }
 
-/// Where each invalid tree is refused, and why, so that none is refused by accident.
+/// Where each invalid tree is refused, by the start and the end of the path, and why, so that none is refused by
+/// accident.
 fn refusal(name: &str) -> Option<(&'static str, &'static str, SessionTreeProblem)> {
     use SessionTreeProblem::*;
+    let (snapshots, manifest, transcript) = ("snapshots/", "/manifest", "/transcript");
     Some(match name {
         "no format file" => ("format", "", NoFormat),
         "the ledger's format" => ("format", "", BadFormat),
-        "a manifest without its transcript" => ("snapshots/9632", "/transcript", NoTranscript),
-        "a transcript without its manifest" => ("snapshots/9632", "/manifest", NoManifest),
-        "a transcript one byte shorter than its manifest says" => {
-            ("snapshots/4b68", "/transcript", Size)
+        "a manifest without its transcript" => (snapshots, transcript, NoTranscript),
+        "a transcript without its manifest" => (snapshots, manifest, NoManifest),
+        "a transcript one byte shorter than its manifest says" => (snapshots, transcript, Size),
+        "a transcript of the same size and other content" => (snapshots, transcript, Hash),
+        "a manifest under another snapshot ID" => (snapshots, manifest, NotItsId),
+        "a manifest that is a session entry" => {
+            (snapshots, manifest, Manifest(RecordError::UnknownType))
         }
-        "a transcript of the same size and other content" => {
-            ("snapshots/9632", "/transcript", Hash)
-        }
-        "a manifest under another snapshot ID" => ("snapshots/2d71", "/manifest", NotItsId),
-        "a manifest that is a session entry" => (
-            "snapshots/dfeb",
-            "/manifest",
-            Manifest(RecordError::UnknownType),
-        ),
-        "a third file in a snapshot" => ("snapshots/9632", "/notes", Shape),
+        "a third file in a snapshot" => (snapshots, "/notes", Shape),
         "a file beside the snapshots" => ("snapshots/readme", "", Shape),
         "a file at the top" => ("extra", "", Shape),
-        "a directory level too many" => ("snapshots/a1fc", "/transcript/part", Shape),
-        "a snapshot of another session" => ("snapshots/a6fc", "/manifest", OtherSession),
-        "an executable transcript" => ("snapshots/9632", "/transcript", Mode),
+        "a directory level too many" => (snapshots, "/transcript/part", Shape),
+        "a snapshot of another session" => (snapshots, manifest, OtherSession),
+        "an executable transcript" => (snapshots, transcript, Mode),
         _ => return None,
     })
 }
@@ -128,28 +129,49 @@ fn refusal(name: &str) -> Option<(&'static str, &'static str, SessionTreeProblem
 // REQ-LEDGER-003, REQ-NFR-008
 #[test]
 fn every_invalid_tree_is_refused_for_its_own_reason() {
-    for case in vectors("invalid_session_trees") {
-        let name = text(&case, "name");
-        let SessionTreeError { path, problem } = try_read(&case, "entries").expect_err(name);
-        if name == "a manifest that is not canonical" {
+    let cases = vectors("invalid_session_trees");
+    let trees = cases.iter().map(|case| leaves(list(case, "entries")));
+    let trees: Vec<Vec<Leaf<'_>>> = trees.collect();
+    let valid = usual_files(&trees);
+    let session = SessionKey::new(text(&cases[0], "session")).unwrap();
+    let tree = SessionTree::read(&session, valid.iter().copied()).unwrap();
+    assert_eq!(tree.snapshots().len(), 2);
+    for (case, tree) in cases.iter().zip(&trees) {
+        let name = text(case, "name");
+        let SessionTreeError { path, problem } = try_read(case, "entries").expect_err(name);
+        let place = if name == "a manifest that is not canonical" {
             let is_expected = matches!(
                 problem,
                 SessionTreeProblem::Manifest(RecordError::NotCanonical(_))
             );
-            assert!(
-                is_expected && path.starts_with("snapshots/1ef4"),
-                "{problem:?}"
-            );
-            continue;
-        }
-        let (start, end, expected) =
-            refusal(name).unwrap_or_else(|| panic!("no reason for: {name}"));
-        assert_eq!(problem, expected, "{name}");
-        assert!(
-            path.starts_with(start) && path.ends_with(end),
-            "{name}: {path}"
-        );
+            assert!(is_expected, "{name}: {problem:?}");
+            ("snapshots/", "/manifest")
+        } else {
+            let (start, end, expected) =
+                refusal(name).unwrap_or_else(|| panic!("no reason for: {name}"));
+            assert_eq!(problem, expected, "{name}");
+            (start, end)
+        };
+        assert_eq!(path, changed_path(&valid, tree, place, name), "{name}");
     }
+}
+
+/// The files that a merge leaves, sorted by path: the format and each kept snapshot from its side.
+fn merged_files<'a>(
+    kept: &[(SnapshotId, bool)],
+    ours: &'a Json,
+    theirs: &'a Json,
+) -> Vec<Leaf<'a>> {
+    let format = leaves(ours.as_array().unwrap()).into_iter();
+    let mut files: Vec<Leaf<'a>> = format.filter(|leaf| leaf.path == "format").collect();
+    for (id, is_theirs) in kept {
+        let side = if *is_theirs { theirs } else { ours };
+        let directory = format!("snapshots/{}/", id.as_str());
+        let side = leaves(side.as_array().unwrap()).into_iter();
+        files.extend(side.filter(|leaf| leaf.path.starts_with(&directory)));
+    }
+    files.sort_by_key(|leaf| leaf.path);
+    files
 }
 
 // REQ-CAPTURE-005, REQ-PRIV-002, REQ-STORE-002
@@ -158,17 +180,32 @@ fn every_merge_keeps_the_stated_snapshots_in_both_orders() {
     for case in vectors("session_merges") {
         let name = text(&case, "name");
         let ledger = ledger(&case);
-        let result = case.get("result").unwrap();
-        // `null` when nothing is left.
-        let expected = result.as_array().map_or(vec![], directories);
-        let sides = [read(&case, "ours"), read(&case, "theirs")];
-        for (ours, theirs) in [(&sides[0], &sides[1]), (&sides[1], &sides[0])] {
-            let kept = ours.merge(theirs, &ledger);
-            let expected: Vec<(SnapshotId, bool)> = expected
-                .iter()
-                .map(|id| (id.clone(), ours.manifest(id).is_none()))
-                .collect();
-            assert_eq!(kept, expected, "{name}");
+        // `null` when nothing is left, and the ref is deleted.
+        let expected = match case.get("result").unwrap() {
+            Json::Null => None,
+            Json::Array(entries) => Some((read(&case, "result"), leaves(entries))),
+            other => panic!("{name}: the result is neither null nor a tree but {other:?}"),
+        };
+        for [ours, theirs] in [["ours", "theirs"], ["theirs", "ours"]] {
+            let (our_tree, their_tree) = (read(&case, ours), read(&case, theirs));
+            let kept = our_tree.merge(&their_tree, &ledger);
+            let Some((tree, files)) = &expected else {
+                assert_eq!(kept, [], "{name}");
+                continue;
+            };
+            assert!(!kept.is_empty(), "{name}");
+            let ids: Vec<&SnapshotId> = kept.iter().map(|(id, _)| id).collect();
+            assert_eq!(ids, tree.snapshots(), "{name}");
+            for (id, is_theirs) in &kept {
+                // From ours when both have it.
+                assert_eq!(*is_theirs, our_tree.manifest(id).is_none(), "{name}");
+                let side = if *is_theirs { &their_tree } else { &our_tree };
+                assert_eq!(side.manifest(id), tree.manifest(id), "{name}");
+            }
+            // Transcripts too, which a `SessionTree` does not hold.
+            let sides = [ours, theirs].map(|side| case.get(side).unwrap());
+            let merged = merged_files(&kept, sides[0], sides[1]);
+            assert_eq!(&merged, files, "{name}");
         }
     }
 }

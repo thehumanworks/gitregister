@@ -54,8 +54,8 @@ impl Record {
             Body::Session(entry) => entry.to_value(),
             Body::Tombstone(tombstone) => tombstone.to_value(),
         };
-        let bytes = canonical::encode(&value).map_err(|_| RecordError::Encoding)?;
-        let id = RecordId::new(&hex_digest(&bytes)).ok_or(RecordError::Encoding)?;
+        let bytes = canonical::encode(&value).map_err(|_| RecordError::NO_CANONICAL_FORM)?;
+        let id = RecordId::new(&hex_digest(&bytes)).ok_or(RecordError::NO_CANONICAL_FORM)?;
         let record = id.as_str();
         let path = names::ledger_path(match &body {
             Body::Link(link) => LedgerPath::Link {
@@ -75,7 +75,7 @@ impl Record {
                 record,
             },
         })
-        .ok_or(RecordError::Encoding)?;
+        .ok_or(RecordError::NO_CANONICAL_FORM)?;
         Ok(Record {
             body,
             bytes,

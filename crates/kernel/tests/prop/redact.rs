@@ -198,7 +198,7 @@ fn k4_assembly_writes_a_whole_piece_or_nothing() {
             };
             if let Err(AssembleError::NotStructural { offset }) = result {
                 let foreign = structure.find(['x', '"', ' ']);
-                assert_eq!(foreign, Some(offset), "seed {seed}: {structure:?}");
+                assert_eq!(foreign, Some(offset), "seed {seed}");
                 refused[0] += 1;
             } else if expected.len() + written.len() > max_bytes {
                 assert_eq!(result, Err(AssembleError::TooLarge), "seed {seed}");
@@ -210,7 +210,7 @@ fn k4_assembly_writes_a_whole_piece_or_nothing() {
             }
         }
         let output = assembler.finish();
-        assert_eq!(output.as_str(), expected, "seed {seed}");
+        assert!(output.as_str() == expected, "seed {seed}");
         assert_eq!(output.count(), count, "seed {seed}");
     }
     assert!(refused.iter().all(|&count| count > 1_000), "{refused:?}");

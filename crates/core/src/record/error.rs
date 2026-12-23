@@ -27,8 +27,13 @@ pub enum RecordError {
     NewerVersion,
     /// Values that are each valid break a rule together.
     Rule(&'static str),
-    /// The record has no canonical encoding or no path.
-    Encoding,
+}
+
+impl RecordError {
+    /// Stands where the kernel can refuse a value and the types here hold none that it refuses: their integers are
+    /// at most 2^53 - 1, their texts have no U+0000, and a record is a few kilobytes and three levels deep at most.
+    pub(super) const NO_CANONICAL_FORM: RecordError =
+        RecordError::Rule("it has no canonical form; please report this as a bug");
 }
 
 impl fmt::Display for RecordError {
@@ -58,12 +63,6 @@ impl fmt::Display for RecordError {
                 )
             }
             RecordError::Rule(rule) => write!(f, "invalid record: {rule}"),
-            RecordError::Encoding => {
-                write!(
-                    f,
-                    "the record cannot be encoded; please report this as a bug"
-                )
-            }
         }
     }
 }

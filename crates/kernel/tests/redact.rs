@@ -117,8 +117,9 @@ fn spans_become_markers() {
     ];
     for &(name, text, spans, expected, count) in cases {
         let redacted = replace(text, spans).unwrap();
-        assert_eq!(redacted.as_str(), expected, "{name}");
-        assert_eq!(redacted.as_bytes(), expected.as_bytes(), "{name}");
+        // A failure names the case and shows no text, as in every test about redaction.
+        assert!(redacted.as_str() == expected, "{name}");
+        assert!(redacted.as_bytes() == expected.as_bytes(), "{name}");
         assert_eq!(redacted.count(), count, "{name}");
     }
 }
@@ -174,12 +175,18 @@ fn a_kind_is_up_to_24_lowercase_letters_digits_and_dashes() {
 #[test]
 fn debug_output_hides_the_text() {
     let shown = format!("{:?}", plain("hunter2"));
-    assert!(!shown.contains("hunter2"), "{shown}");
-    assert!(!shown.contains("104"), "the bytes as numbers: {shown}");
-    let marked = replace("hunter2 x", &[span(0, 7, "k")]).unwrap();
+    assert!(shown.contains("len: 7,"), "no length");
+    assert!(shown.contains("count: 0,"), "no count");
+    assert!(!shown.contains("hunter2"), "the text");
+    assert!(!shown.contains("104"), "the bytes as numbers");
+    let marked = replace("hunter2 xyz", &[span(0, 7, "k")]).unwrap();
     let shown = format!("{marked:?}");
-    assert!(shown.contains("14") && shown.contains('1'), "{shown}");
-    assert!(!shown.contains("REDACTED"), "{shown}");
+    assert!(shown.contains("len: 16,"), "no length");
+    assert!(shown.contains("count: 1,"), "no count");
+    assert!(!shown.contains("hunter2"), "what the marker replaced");
+    assert!(!shown.contains("REDACTED"), "the marker");
+    assert!(!shown.contains("xyz"), "the text beside the marker");
+    assert!(!shown.contains("120"), "the bytes as numbers");
 }
 
 // REQ-REDACT-001
@@ -192,7 +199,7 @@ fn a_line_is_assembled_from_structure_and_redacted_text() {
     line.json_string(&plain("v")).unwrap();
     line.structural(b"}").unwrap();
     let line = line.finish();
-    assert_eq!(line.as_str(), r#"{"k":"v"}"#);
+    assert!(line.as_str() == r#"{"k":"v"}"#);
     assert_eq!(line.count(), 0);
 
     let mut empty = Assembler::new(0);
@@ -212,7 +219,7 @@ fn text_is_appended_as_it_is_and_counts_add_up() {
     assembler.text(&plain("\0\n")).unwrap();
     let whole = assembler.finish();
     let expected = "[REDACTED:k]\"b\n\"[REDACTED:k]-[REDACTED:k]\"\0\n";
-    assert_eq!(whole.as_str(), expected);
+    assert!(whole.as_str() == expected);
     assert_eq!(whole.count(), 3);
 
     // What was assembled can be a piece of the next one.
@@ -283,7 +290,7 @@ fn an_error_leaves_the_assembler_as_it_was() {
     let refused = Err(AssembleError::NotStructural { offset: 1 });
     assert_eq!(assembler.structural(b"1x"), refused);
     let after = assembler.finish();
-    assert_eq!(after.as_str(), "[1]");
+    assert!(after.as_str() == "[1]");
     assert_eq!(after.count(), 0);
 }
 
@@ -299,11 +306,11 @@ fn the_size_limit_is_exact() {
     assert_eq!(assembler.structural(b"1"), Err(AssembleError::TooLarge));
     assert_eq!(assembler.text(&piece), Err(AssembleError::TooLarge));
     assert_eq!(assembler.structural(b""), Ok(()));
-    assert_eq!(assembler.finish().as_str(), "\n\"\\n\"1");
+    assert!(assembler.finish().as_str() == "\n\"\\n\"1");
 
     let mut small = Assembler::new(3);
     assert_eq!(small.json_string(&piece), Err(AssembleError::TooLarge));
-    assert_eq!(small.finish().as_str(), "");
+    assert!(small.finish().as_str().is_empty());
 }
 
 // REQ-REDACT-001

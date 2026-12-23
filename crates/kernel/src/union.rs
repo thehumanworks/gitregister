@@ -1,5 +1,7 @@
 //! The union of two sorted maps, which is how ledgers merge: nothing is lost and nothing is chosen.
 
+use std::fmt;
+
 /// Why two maps have no union.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UnionError<K> {
@@ -7,6 +9,25 @@ pub enum UnionError<K> {
     Unsorted { second: bool },
     /// Both inputs have this key with different values. The smallest such key.
     Conflict(K),
+}
+
+impl<K: fmt::Debug> fmt::Display for UnionError<K> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            UnionError::Unsorted { second } => {
+                let which = if *second { "second" } else { "first" };
+                write!(
+                    f,
+                    "the {which} map is not sorted by key, so nothing was merged; this is a bug in gitregister, please report it"
+                )
+            }
+            // `Debug` escapes control characters, which a key from elsewhere can have.
+            UnionError::Conflict(key) => write!(
+                f,
+                "the two maps have different values for the key {key:?}, so nothing was merged; one of them is damaged or was not written by gitregister"
+            ),
+        }
+    }
 }
 
 /// The entries of both inputs, sorted by key.

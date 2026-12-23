@@ -4,9 +4,10 @@
 mod support;
 
 use std::cell::Cell;
+use std::cmp::Reverse;
 use std::fmt;
 
-use register_core::detect::{Custom, Finding, KINDS, is_secret_name, scan};
+use register_core::detect::{Custom, Finding, KINDS, scan};
 use register_core::json::{Json, Limits, parse, write, write_string};
 use register_core::redaction::{Options, RedactionError, redact_text, redact_transcript};
 use register_kernel::redact::{Assembler, replace};
@@ -530,6 +531,16 @@ fn literals_of(rng: &mut Rng, text: &str) -> Custom {
     Custom::new(&literals, &env).unwrap()
 }
 
+/// Keys that are the name of the header, and some that are not.
+const HEADER_KEYS: &[&str] = &[
+    "Authorization",
+    "Authorization",
+    "x-authorization",
+    "xauthorization",
+    "x_authorization",
+    "authorizations",
+];
+
 fn json(rng: &mut Rng, size: usize, depth: usize) -> Json {
     let kinds = if depth == 0 { 2 } else { 6 };
     match rng.below(kinds) {
@@ -553,7 +564,7 @@ fn json(rng: &mut Rng, size: usize, depth: usize) -> Json {
                     0 => "password".to_string(),
                     1 => "Api_Key".to_string(),
                     2 => "note".to_string(),
-                    3 => "Authorization".to_string(),
+                    3 => rng.pick::<&str>(HEADER_KEYS).to_string(),
                     4 | 5 => "value".to_string(),
                     6 => {
                         let name = rng.pick::<&str>(NAMES).to_string();
@@ -809,50 +820,152 @@ fn text_outside_the_findings_is_unchanged() {
     });
 }
 
-/// True when `after` is `before` with some strings redacted and nothing else changed.
-fn only_strings_with_findings_differ(
-    before: &Json,
-    after: &Json,
-    by_key: bool,
-    custom: &Custom,
-) -> bool {
-    let same = |before: &str, after: &str| before == after || !scan(before, custom).is_empty();
-    match (before, after) {
-        (Json::String(before), Json::String(after)) => {
-            let markers = |text: &str| {
-                let kinds = ["[REDACTED:assignment]", "[REDACTED:authorization]"];
-                kinds
-                    .map(|kind| text.matches(kind).count())
-                    .iter()
-                    .sum::<usize>()
-            };
-            let is_replaced = markers(after) > markers(before);
-            same(before, after) || (by_key && is_replaced)
+/// `text` with one marker for each stretch of findings, and every byte outside them as it was.
+fn with_markers(text: &str, mut findings: Vec<Finding>) -> String {
+    let row = |finding: &Finding| KINDS.iter().position(|kind| *kind == finding.kind);
+    findings.sort_by_key(|finding| (finding.start, Reverse(finding.end), row(finding)));
+    let mut findings = findings.into_iter().peekable();
+    let (mut out, mut written) = (String::new(), 0);
+    while let Some(first) = findings.next() {
+        let mut end = first.end;
+        while let Some(next) = findings.next_if(|next| next.start <= end) {
+            end = end.max(next.end);
         }
-        (Json::Array(before), Json::Array(after)) => {
-            before.len() == after.len()
-                && before
-                    .iter()
-                    .zip(after)
-                    .all(|(a, b)| only_strings_with_findings_differ(a, b, false, custom))
-        }
-        (Json::Object(before), Json::Object(after)) => {
-            let is_entry = before
-                .iter()
-                .any(|(name, value)| name == "name" && value.as_str().is_some_and(is_secret_name));
-            before.len() == after.len()
-                && before.iter().zip(after).all(|((name, a), (key, b))| {
-                    let by_key = is_secret_name(name)
-                        || name.to_ascii_lowercase().ends_with("authorization")
-                        || (is_entry && name == "value");
-                    same(name, key) && only_strings_with_findings_differ(a, b, by_key, custom)
-                })
-        }
-        _ => before == after,
+        out.push_str(&text[written..first.start]);
+        out.push_str(&format!("[REDACTED:{}]", first.kind));
+        written = end;
+    }
+    out + &text[written..]
+}
+
+/// What a key says about the string beside it (DETECTORS section 3, "In JSON structure").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Member {
+    Plain,
+    Secret,
+    Header,
+}
+
+/// The names of DETECTORS section 3.
+fn is_name_of_a_secret(name: &str) -> bool {
+    let is_run = name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c));
+    let name = name.to_ascii_lowercase();
+    let ends = |words: &str| words.split(' ').any(|word| name.ends_with(word));
+    let before_key = name.strip_suffix("key").map(|before| {
+        let before = before.strip_suffix(['_', '-']).unwrap_or(before);
+        let words = "api access private secret signing encryption auth master";
+        words.split(' ').any(|word| before.ends_with(word))
+    });
+    is_run
+        && (ends("token secret password passwd passphrase _pass -pass _pwd -pwd")
+            || before_key == Some(true))
+}
+
+/// The role of the member `key` of an object, which is an environment entry or not.
+fn member(key: &str, is_entry: bool) -> Member {
+    let lower = key.to_ascii_lowercase();
+    if is_name_of_a_secret(key) || (is_entry && key == "value") {
+        Member::Secret
+    } else if lower == "authorization" || lower.ends_with("-authorization") {
+        Member::Header
+    } else {
+        Member::Plain
     }
 }
 
-// REQ-REDACT-004: in JSON, every string without a finding keeps its content, and everything else stays.
+/// The references of DETECTORS section 3.
+fn is_reference(value: &str) -> bool {
+    let is_name = |name: &str| {
+        !name.starts_with(|c: char| c.is_ascii_digit())
+            && !name.is_empty()
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    };
+    let has_default = |rest: &str| {
+        let name = rest.bytes().take(64);
+        let name = name.take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'_');
+        let rest = &rest[name.count()..];
+        let rest = rest.strip_prefix(':').unwrap_or(rest);
+        let default = rest.strip_prefix(['-', '=', '+']);
+        default.is_some_and(|default| !default.is_empty() && !default.starts_with('}'))
+    };
+    let between = |start: &str, end: &str| value.strip_prefix(start)?.strip_suffix(end);
+    value.strip_prefix('$').is_some_and(is_name)
+        || between("%", "%").is_some_and(is_name)
+        || between("<", ">").is_some()
+        || value.starts_with("$(")
+        || value.starts_with("{{")
+        || value
+            .strip_prefix("${")
+            .is_some_and(|rest| !has_default(rest))
+}
+
+/// The finding that the role of a string adds, by the grammar as DETECTORS sections 1 to 3 write it.
+fn finding_of_member(text: &str, member: Member) -> Option<Finding> {
+    let markers = KINDS.iter().map(|kind| format!("[REDACTED:{kind}]"));
+    let marker = markers.filter_map(|marker| text.find(&marker)).min();
+    let value = marker.map_or(text, |at| text[..at].trim_end_matches('\\'));
+    let is_scheme = |word: &str| {
+        word.starts_with(|c: char| c.is_ascii_alphabetic())
+            && word.len() <= 20
+            && word.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    };
+    let words = "true false null none nil undefined required optional string await new";
+    let (start, kind, is_kept) = match member {
+        Member::Plain => return None,
+        Member::Secret => {
+            let is_word = words
+                .split(' ')
+                .any(|word| value.eq_ignore_ascii_case(word));
+            let is_kept = is_word || (marker.is_some() && is_kept_before_a_marker(value));
+            (0, "assignment", is_kept)
+        }
+        Member::Header => {
+            let start = match value.split_once(' ') {
+                Some((scheme, rest)) if is_scheme(scheme) && !rest.is_empty() => scheme.len() + 1,
+                _ => 0,
+            };
+            let is_scheme_alone = is_scheme(value.strip_suffix(' ').unwrap_or(value));
+            let is_unsure = value[start..].starts_with(['$', '%', '<', '{']);
+            let is_kept = marker.is_some() && (is_scheme_alone || is_unsure);
+            (start, "authorization", is_kept)
+        }
+    };
+    let end = value.len();
+    let is_found = start < end && !is_kept && !is_reference(&value[start..]);
+    is_found.then_some(Finding { start, end, kind })
+}
+
+/// What `value` is once it is redacted: other strings where there are findings, and nothing else changed.
+fn redacted_json(value: &Json, member_of: Member, custom: &Custom, added: &Cell<usize>) -> Json {
+    match value {
+        Json::String(text) => {
+            let mut findings = scan(text, custom);
+            let by_member = finding_of_member(text, member_of);
+            added.set(added.get() + usize::from(by_member.is_some()));
+            findings.extend(by_member);
+            Json::String(with_markers(text, findings))
+        }
+        Json::Array(items) => {
+            let item = |item| redacted_json(item, Member::Plain, custom, added);
+            Json::Array(items.iter().map(item).collect())
+        }
+        Json::Object(members) => {
+            let is_entry = members.iter().any(|(key, value)| {
+                key == "name" && value.as_str().is_some_and(is_name_of_a_secret)
+            });
+            let redacted = members.iter().map(|(key, value)| {
+                let value = redacted_json(value, member(key, is_entry), custom, added);
+                (with_markers(key, scan(key, custom)), value)
+            });
+            Json::Object(redacted.collect())
+        }
+        other => other.clone(),
+    }
+}
+
+// REQ-REDACT-004: in JSON, what a string holds outside its findings stays byte for byte, and so does everything else.
 #[test]
 fn json_outside_the_findings_is_unchanged() {
     let custom = custom();
@@ -861,6 +974,7 @@ fn json_outside_the_findings_is_unchanged() {
         max_bytes: 1 << 20,
         line: Limits::TRANSCRIPT_LINE,
     };
+    let by_member = Cell::new(0);
     let generate = hidden(|rng, size| {
         let value = json(rng, size, 4);
         let mut line = String::new();
@@ -868,12 +982,128 @@ fn json_outside_the_findings_is_unchanged() {
         (value, line)
     });
     check(10_000, 6, generate, |Hidden((value, line))| {
+        let expected = redacted_json(value, Member::Plain, &custom, &by_member);
         let outcome = redact_transcript(line.as_bytes(), &options).unwrap();
         let stored = outcome.transcript.as_str();
-        let after = parse(stored.as_bytes(), Limits::TRANSCRIPT_LINE).unwrap();
-        write(&after) == stored
-            && only_strings_with_findings_differ(value, &after, false, &custom)
-            && (!outcome.found.is_empty() || (write(value) == stored && stored.len() <= line.len()))
+        parse(stored.as_bytes(), Limits::TRANSCRIPT_LINE).as_ref() == Ok(&expected)
+            && write(&expected) == stored
+            && (!outcome.found.is_empty() || stored.len() <= line.len())
+    });
+    let by_member = by_member.get();
+    assert!(by_member > 500, "{by_member} findings by their member");
+}
+
+/// Text without a secret, that can stand beside one.
+fn plain(rng: &mut Rng) -> String {
+    let len = rng.below(8);
+    chars(rng, "ab \"'\\/[]\u{0}\u{8}\n\r\t\u{7f}é€😀", len)
+}
+
+/// A text with a secret of some kind in the middle, and what must be left of it.
+fn planted(rng: &mut Rng) -> (String, String) {
+    // An AWS secret key is one only behind an access key, which is a secret too.
+    let kinds: Vec<&str> = KINDS
+        .iter()
+        .copied()
+        .filter(|k| *k != "aws-secret-key")
+        .collect();
+    let kind = *rng.pick(&kinds);
+    let len = 1 + rng.below(9);
+    let value = chars(rng, ALNUM, len);
+    let (before, secret, after) = match kind {
+        "authorization" => ("Authorization: Bearer ", value, "\n"),
+        "url-password" => ("https://user:", value, "@host"),
+        "assignment" => ("DB_PASSWORD=", value, ""),
+        "literal" => ("", "wxyz".to_string(), ""),
+        "env" => ("", "ENVVALUE".to_string(), ""),
+        _ => ("", secret(rng, kind), ""),
+    };
+    let (start, end) = (
+        plain(rng) + " " + before,
+        after.to_string() + " " + &plain(rng),
+    );
+    (
+        format!("{start}{secret}{end}"),
+        format!("{start}[REDACTED:{kind}]{end}"),
+    )
+}
+
+/// JSON with planted secrets and plain text, and what must be left of it.
+fn planted_json(rng: &mut Rng, depth: usize) -> (Json, Json) {
+    let strings = |(before, after)| (Json::String(before), Json::String(after));
+    match rng.below(if depth == 0 { 2 } else { 4 }) {
+        0 => strings(planted(rng)),
+        1 => {
+            let text = plain(rng);
+            strings((text.clone(), text))
+        }
+        2 => {
+            let items = (0..rng.below(4)).map(|_| planted_json(rng, depth - 1));
+            let (before, after) = items.unzip();
+            (Json::Array(before), Json::Array(after))
+        }
+        _ => {
+            let (mut before, mut after) = (Vec::new(), Vec::new());
+            let mut add = |keys: (String, String), values: (Json, Json)| {
+                before.push((keys.0, values.0));
+                after.push((keys.1, values.1));
+            };
+            let same = |key: &str| (key.to_string(), key.to_string());
+            let marker = |kind: &str| format!("[REDACTED:{kind}]");
+            for _ in 0..rng.below(4) {
+                // A value that nothing but its key gives away.
+                let value = plain(rng) + "b";
+                match rng.below(6) {
+                    0 => add(planted(rng), planted_json(rng, depth - 1)),
+                    1 => add(same("note"), planted_json(rng, depth - 1)),
+                    2 => {
+                        let key = same(rng.pick(&["password", "Api-Key", "db.token"]));
+                        add(key, strings((value, marker("assignment"))));
+                    }
+                    3 => {
+                        let key = same(rng.pick(&["authorization", "X-AUTHORIZATION"]));
+                        let kept = format!("Bearer {}", marker("authorization"));
+                        add(key, strings((format!("Bearer {value}"), kept)));
+                    }
+                    4 => {
+                        // Not quite the name of a secret or of the header.
+                        let key = same(rng.pick(&["xauthorization", "my_authorization", "tokens"]));
+                        let value = format!("Bearer {value}");
+                        add(key, strings((value.clone(), value)));
+                    }
+                    _ => {
+                        let entry = |value| {
+                            let name = Json::String("DB_PASS".into());
+                            let value = Json::String(value);
+                            Json::Object(vec![("name".into(), name), ("value".into(), value)])
+                        };
+                        add(same("env"), (entry(value), entry(marker("assignment"))));
+                    }
+                }
+            }
+            (Json::Object(before), Json::Object(after))
+        }
+    }
+}
+
+// REQ-REDACT-002, REQ-REDACT-004: here nothing of the expected text comes from the detectors.
+#[test]
+fn a_secret_goes_and_the_text_around_it_stays() {
+    let custom = Custom::new(&["wxyz".to_string()], &["ENVVALUE".to_string()]).unwrap();
+    let options = Options {
+        custom: &custom,
+        max_bytes: 1 << 20,
+        line: Limits::TRANSCRIPT_LINE,
+    };
+    let generate = hidden(|rng, size| {
+        let (value, expected) = planted_json(rng, size);
+        let mut line = String::new();
+        loose(rng, &value, &mut line);
+        (line, expected)
+    });
+    check(6_000, 4, generate, |Hidden((line, expected))| {
+        let outcome = redact_transcript(line.as_bytes(), &options).unwrap();
+        outcome.transcript.as_str() == write(expected)
     });
 }
 
@@ -912,13 +1142,13 @@ fn a_line_without_a_finding_is_stored_in_its_shortest_form() {
         max_bytes: 1 << 20,
         line: Limits::TRANSCRIPT_LINE,
     };
-    let generate = |rng: &mut Rng, _| {
+    let generate = hidden(|rng, _| {
         let mut line = String::new();
         let value = harmless(rng, 3);
         loose(rng, &value, &mut line);
         line
-    };
-    check(10_000, 1, generate, |line| {
+    });
+    check(10_000, 1, generate, |Hidden(line)| {
         let outcome = redact_transcript(line.as_bytes(), &options).unwrap();
         let stored = outcome.transcript.as_str();
         let value = parse(line.as_bytes(), Limits::TRANSCRIPT_LINE).unwrap();
@@ -937,7 +1167,7 @@ fn both_writers_of_strings_give_the_same_bytes() {
         };
         (0..size).map(|_| any(rng)).collect()
     };
-    check(10_000, 40, text, |text| {
+    check(10_000, 40, hidden(text), |Hidden(text)| {
         let mut out = Assembler::new(usize::MAX);
         out.json_string(&replace(text, &[]).unwrap()).unwrap();
         let mut written = String::new();
@@ -1116,7 +1346,7 @@ fn no_input_makes_redaction_fail() {
         };
         (0..size).map(|_| any(rng)).collect()
     };
-    check(10_000, 80, bytes, |bytes| {
+    check(10_000, 80, hidden(bytes), |Hidden(bytes)| {
         let once = redact_transcript(bytes, &options).unwrap();
         let twice = redact_transcript(once.transcript.as_bytes(), &options).unwrap();
         str::from_utf8(once.transcript.as_bytes()).is_ok()
