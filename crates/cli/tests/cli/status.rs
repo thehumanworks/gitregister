@@ -378,7 +378,7 @@ fn an_empty_register_costs_one_question() {
     let args = [
         "for-each-ref",
         "--format=%(objectname) %(objecttype)",
-        LEDGER_REF,
+        "refs/register/ledge[r]",
     ];
     host.expect(Call::git(Repo::Store, &args, b""), printed(""));
     let mut machine = fake(host, Ok(layout()));

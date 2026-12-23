@@ -49,14 +49,18 @@ pub(crate) fn ensure(
     match lock_within(patience, &directory) {
         // Left by creators that were killed. Best effort: the Git of a killed creator can still be at
         // work, and then the next call takes away what it leaves.
-        Locked::Held => {
+        Ok(Locked::Held) => {
             for path in unfinished(&register) {
                 let _ = fs::remove_dir_all(path);
             }
         }
-        Locked::Busy if !is_whole => return Err(failed("lock")(io::ErrorKind::WouldBlock.into())),
+        Ok(Locked::Busy) if !is_whole => {
+            return Err(failed("lock")(io::ErrorKind::WouldBlock.into()));
+        }
+        // Somebody else can get the lock, and would take what is built here for a leftover (DECISIONS D35).
+        Err(error) if !is_whole => return Err(failed("lock")(error)),
         // Without locks the unique name and the rename are enough. Only leftovers stay.
-        Locked::Busy | Locked::Unsupported => {}
+        Ok(Locked::Busy | Locked::Unsupported) | Err(_) => {}
     }
     if exists(layout) {
         return Ok(false);

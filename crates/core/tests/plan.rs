@@ -486,14 +486,17 @@ fn the_transaction_names_every_old_value_and_the_temporary_refs() {
         expected += &match *session {
             "codex:a" => format!("update {name} {} {}\n", line('7'), line('3')),
             "codex:b" => format!("create {name} {}\n", line('8')),
-            _ => format!("delete {name} {}\n", line('5')),
+            _ => format!("option no-deref\ndelete {name} {}\n", line('5')),
         };
     }
-    let mut deletions = format!("delete refs/register/tmp/12-34-5/ledger {}\n", line('6'));
+    let mut deletions = format!(
+        "option no-deref\ndelete refs/register/tmp/12-34-5/ledger {}\n",
+        line('6')
+    );
     for (session_id, session) in written_ones {
         let new = new_id(session);
         deletions += &format!(
-            "delete refs/register/tmp/12-34-5/{session_id} {}\n",
+            "option no-deref\ndelete refs/register/tmp/12-34-5/{session_id} {}\n",
             new.as_str()
         );
     }
@@ -566,7 +569,8 @@ fn a_plan_goes_on_only_from_the_store_that_it_was_computed_from() {
     assert_eq!(gone.decide(&refs(Some(id('2')), &[])), Decision::Nothing);
     assert_eq!(gone.decide(&current(&base, &new)), Decision::Moved);
     let (input, moves) = transaction(gone.decide(&current(&base, &old)));
-    assert!(input.contains(&format!("delete {} ", session_name("codex:a"))));
+    let line = format!("\noption no-deref\ndelete {} ", session_name("codex:a"));
+    assert!(input.contains(&line));
     assert_eq!(moves.sessions[session.id()], None);
 }
 
@@ -748,7 +752,7 @@ fn a_temporary_ref_is_read_back_only_from_its_own_name() {
     assert_eq!(delete_temporary(&[]), None);
     let input = delete_temporary(&[(parsed, id('1'))]).unwrap();
     let line = format!(
-        "delete refs/register/tmp/12-34-5/ledger {}",
+        "option no-deref\ndelete refs/register/tmp/12-34-5/ledger {}",
         id('1').as_str()
     );
     assert_eq!(

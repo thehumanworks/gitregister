@@ -1,4 +1,5 @@
-//! What a writer that was killed leaves in the store, and taking it away (ARCHITECTURE section 5.1, DECISIONS D31).
+//! What a writer that was killed leaves in the store, and taking it away (ARCHITECTURE section 5.1, DECISIONS D31
+//! and D35).
 //!
 //! Finding and removing are apart, so that a check says exactly what the next writer would remove. What stays does no
 //! harm to a reader, and the next call finds it again: each kind is looked for where Git puts it, whatever else is
@@ -21,7 +22,11 @@ const REFS: &str = "refs/register";
 const CRASH_FILE: &str = "fast_import_crash_";
 
 /// What Git puts beside `packed-refs` while it writes that file.
-pub(super) const PACKED_REFS: [&str; 2] = ["packed-refs.lock", "packed-refs.new"];
+pub(super) const PACKED_REFS: [&str; 2] = [PACKED_REFS_LOCK, "packed-refs.new"];
+
+/// The one that every transaction needs which deletes a ref, so every write. The other is in the way only when a ref goes
+/// that is in `packed-refs`.
+pub(super) const PACKED_REFS_LOCK: &str = "packed-refs.lock";
 
 /// The start of the names of unfinished packs, and of what belongs to one.
 const UNFINISHED_PACK: &str = "tmp_";
@@ -56,6 +61,17 @@ pub enum Leftover {
     Keep,
     /// What `fast-import` wrote about its own failure.
     CrashReport,
+    /// A ref among the temporary ones whose name this version does not make, whether it is text or not. It can belong to
+    /// a newer version, so no writer removes it, at any age: only the person who says that nothing else is running.
+    StrangeRef,
+}
+
+impl Leftover {
+    /// Whether later writers use the same name again. Without locks, a file with such a name can have become that of a
+    /// writer at work since it was looked at, so only the person who says that there is none may have it removed.
+    pub fn has_fixed_name(self) -> bool {
+        matches!(self, Leftover::RefLock | Leftover::PackedRefsLock)
+    }
 }
 
 /// How many there are of each kind.
@@ -84,6 +100,8 @@ pub struct Tidied {
     pub removed: Leftovers,
     /// Entries that were not looked at because their names are not UTF-8. No name of Git's or of ours is like that.
     pub not_utf8: usize,
+    /// How many there are of [`Leftover::StrangeRef`] that stay.
+    pub strange_refs: usize,
     /// The first thing that could not be looked at or removed. The rest was gone through all the same.
     pub problem: Option<StoreError>,
 }
@@ -105,6 +123,13 @@ impl Others {
     }
 }
 
+/// The input of `git update-ref --stdin` that deletes a ref with any name that Git allows, while it has this value. Such a
+/// ref can be a symbolic one. Without the option Git would then delete the ref that it stands for, be it the ledger.
+fn delete_strange(name: &[u8], id: &CommitId) -> Vec<u8> {
+    let start = b"start\noption no-deref\ndelete ";
+    [start, name, b" ", id.as_str().as_bytes(), b"\ncommit\n"].concat()
+}
+
 /// What one look at the files of the store found. Paths start in the store.
 #[derive(Default)]
 struct Seen {
@@ -124,7 +149,7 @@ impl Seen {
 impl<H: Host> Store<'_, H> {
     /// Removes what killed writers left. `lock` is what [`Host::try_lock`] answered for the lock of the store. Every
     /// Git that writes has that lock until it ends, so whoever holds it knows that nothing here is in use. On a
-    /// filesystem without locks only what is older than an hour goes.
+    /// filesystem without locks only what is older than an hour goes, and nothing that has a fixed name.
     ///
     /// The error is that the refs of the store cannot be read, or that somebody else holds the lock.
     pub fn tidy(&mut self, lock: Locked) -> Result<Tidied, StoreError> {
@@ -133,13 +158,30 @@ impl<H: Host> Store<'_, H> {
     }
 
     /// The same without the lock and at any age, for a person who says that no other gitregister and no Git is at work
-    /// in the store.
+    /// in the store. The strange refs go too.
     pub fn tidy_undisturbed(&mut self) -> Result<Tidied, StoreError> {
-        Ok(self.tidy_and_find(Others::Excluded, &[])?.1)
+        let (found, mut tidied, _) = self.tidy_and_find(Others::Excluded, &[])?;
+        tidied.strange_refs = 0;
+        // Each by itself: Git makes a lock file with the name of the ref, and not every filesystem takes every name.
+        for (name, id) in &found.strange {
+            let problem = match self.update_refs(&delete_strange(name, id)) {
+                Ok(0) => {
+                    tidied.removed.add(Leftover::StrangeRef);
+                    continue;
+                }
+                Ok(status) => failed("update-ref", status),
+                Err(error) => error,
+            };
+            tidied.strange_refs += 1;
+            tidied.problem.get_or_insert(problem);
+        }
+        Ok(tidied)
     }
 
-    /// What [`Store::tidy`] would remove now. When the lock is busy, that is what it would remove if whoever holds it
-    /// were gone. The error is the first thing that cannot be looked at.
+    /// What killed writers left, as far as that can be known: without locks, only what is older than an hour.
+    /// [`Store::tidy`] removes it, except for the strange refs and, without locks, for the kinds with a fixed name. When
+    /// the lock is busy, this is what would be left if whoever holds it were gone. The error is the first thing that
+    /// cannot be looked at.
     pub fn leftovers(&mut self, lock: Locked) -> Result<Leftovers, StoreError> {
         let others = Others::with(lock).unwrap_or(Others::Excluded);
         let mut seen = self.look();
@@ -151,17 +193,28 @@ impl<H: Host> Store<'_, H> {
         for _ in self.left_refs(&found, others) {
             leftovers.add(Leftover::TemporaryRef);
         }
+        for _ in &found.strange {
+            leftovers.add(Leftover::StrangeRef);
+        }
         seen.problem.map_or(Ok(leftovers), Err)
     }
 
-    /// Tidies up, and gives the refs that have one of `names`. One command reads both kinds of refs.
+    /// Tidies up, and gives the refs that have one of `names`. One command reads both kinds of refs. The last answer is
+    /// whether a file with a fixed name was seen that stays because there are no locks.
     pub(super) fn tidy_and_find(
         &mut self,
         others: Others,
         names: &[&str],
-    ) -> Result<(Found, Tidied), StoreError> {
+    ) -> Result<(Found, Tidied, bool), StoreError> {
         let mut seen = self.look();
         let mut removed = Leftovers::default();
+        let mut stays = false;
+        if others == Others::Possible {
+            // Whatever is found out about such a file is about the one that was there a moment ago (DECISIONS D35).
+            let count = seen.files.len();
+            seen.files.retain(|(kind, _)| !kind.has_fixed_name());
+            stays = seen.files.len() < count;
+        }
         // Locks go first, because one of them can be in the way of deleting the refs.
         for (kind, path) in self.left_behind(&mut seen, others) {
             match self.host.remove_file(&self.path(&path)) {
@@ -193,9 +246,10 @@ impl<H: Host> Store<'_, H> {
         let tidied = Tidied {
             removed,
             not_utf8: seen.not_utf8,
+            strange_refs: found.strange.len(),
             problem: seen.problem,
         };
-        Ok((found, tidied))
+        Ok((found, tidied, stays))
     }
 
     /// Removes the reports of crashes at any age. Nothing ever reads one.
@@ -297,6 +351,7 @@ impl<H: Host> Store<'_, H> {
     /// Those of the refs that are temporary and that no writer uses any more.
     fn left_refs(&self, found: &Found, others: Others) -> Vec<(TempRef, CommitId)> {
         let temporary = found
+            .refs
             .iter()
             .filter_map(|(name, id)| Some((TempRef::parse(name)?, id.clone())));
         let is_left =

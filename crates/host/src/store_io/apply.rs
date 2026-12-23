@@ -12,7 +12,7 @@ use register_core::plan::{Decision, Moves, Refs, Run, StorePlan, Written};
 use register_kernel::names::{FORMAT_PATH, LEDGER_REF};
 
 use super::ledger::at;
-use super::leftovers::{Others, PACKED_REFS};
+use super::leftovers::{Others, PACKED_REFS, PACKED_REFS_LOCK};
 use super::objects::Object;
 use super::refs::Found;
 use super::{ObjectKind, Store, StoreError, failed};
@@ -43,7 +43,7 @@ impl<H: Host> Store<'_, H> {
             return Ok(Applied::Done(Moves::default()));
         }
         // Best effort: what stays is looked for again by the next call.
-        let (found, _) = self.tidy_and_find(others, &names_of(plan))?;
+        let (found, _, is_locked) = self.tidy_and_find(others, &names_of(plan))?;
         let current = refs_of(plan, found);
         let files: BTreeMap<&str, &[u8]> = plan.files().collect();
         let present = match &current.ledger {
@@ -55,6 +55,14 @@ impl<H: Host> Store<'_, H> {
         }
 
         let import = plan.import(self.new_run(), &present);
+        // Without locks a lock of Git stays until a person removes it, and each write that fails because of it would add
+        // its objects to the store. That of a writer at work is most likely gone by now.
+        if is_locked
+            && import.stream().is_some()
+            && let Some(path) = self.lock_of_git(plan, &[PACKED_REFS_LOCK])?
+        {
+            return Err(StoreError::LockedByGit { path });
+        }
         let printed = match import.stream() {
             Some(stream) => self.fast_import(stream)?,
             None => Vec::new(),
@@ -100,7 +108,7 @@ impl<H: Host> Store<'_, H> {
             // Another writer was faster, or a ref cannot be locked. The refs tell which.
             let now = refs_of(plan, self.find(&names_of(plan))?);
             if now == current {
-                let in_the_way = self.lock_of_git(plan)?;
+                let in_the_way = self.lock_of_git(plan, &PACKED_REFS)?;
                 return Err(in_the_way.map_or(failed(UPDATE_REF, status), |path| {
                     StoreError::LockedByGit { path }
                 }));
@@ -109,12 +117,16 @@ impl<H: Host> Store<'_, H> {
         }
     }
 
-    /// The file with which some Git locks a ref of the plan, if there is one. Git waited for it before it gave up.
-    fn lock_of_git(&mut self, plan: &StorePlan<'_>) -> Result<Option<String>, StoreError> {
+    /// The file with which some Git locks a ref of the plan, or else the first one of `of_all`, if there is one.
+    fn lock_of_git(
+        &mut self,
+        plan: &StorePlan<'_>,
+        of_all: &[&str],
+    ) -> Result<Option<String>, StoreError> {
         let refs = names_of(plan)
             .into_iter()
             .map(|name| format!("{name}.lock"));
-        for name in refs.chain(PACKED_REFS.map(str::to_string)) {
+        for name in refs.chain(of_all.iter().map(|name| name.to_string())) {
             let path = format!("{}/{name}", self.directory);
             match self.host.metadata(&path) {
                 Ok(_) => return Ok(Some(path)),
@@ -249,9 +261,9 @@ fn names_of<'p>(plan: &'p StorePlan<'_>) -> Vec<&'p str> {
 fn refs_of(plan: &StorePlan<'_>, mut found: Found) -> Refs {
     let sessions = plan.session_refs();
     Refs {
-        ledger: found.remove(LEDGER_REF),
+        ledger: found.refs.remove(LEDGER_REF),
         sessions: sessions
-            .filter_map(|(id, name)| Some((id.clone(), found.remove(name)?)))
+            .filter_map(|(id, name)| Some((id.clone(), found.refs.remove(name)?)))
             .collect(),
     }
 }

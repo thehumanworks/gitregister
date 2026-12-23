@@ -237,7 +237,7 @@ fn a_large_ledger_is_not_opened() {
         .iter()
         .map(|call| call.strip_prefix("Store: git ").unwrap())
         .collect();
-    let ledger = "for-each-ref --format=%(objectname) %(objecttype) refs/register/ledger";
+    let ledger = "for-each-ref --format=%(objectname) %(objecttype) refs/register/ledge[r]";
     let sessions = "for-each-ref --format=%(refname) %(objectname) refs/register/sessions";
     assert_eq!(git[..3], [ledger, sessions, ledger]);
     assert!(git[3].starts_with("ls-tree -r -z "));
@@ -510,7 +510,7 @@ fn a_git_that_fails_is_an_error_and_not_a_count() {
     let args = [
         "for-each-ref",
         "--format=%(objectname) %(objecttype)",
-        LEDGER_REF,
+        "refs/register/ledge[r]",
     ];
     let answer = |status: i32, text: String| {
         Ok(Output {
@@ -538,7 +538,7 @@ fn a_git_that_fails_is_an_error_and_not_a_count() {
     let args = [
         "for-each-ref",
         "--format=%(objectname) %(objecttype)",
-        LEDGER_REF,
+        "refs/register/ledge[r]",
     ];
     host.expect(
         Call::git(Repo::Store, &args, b""),

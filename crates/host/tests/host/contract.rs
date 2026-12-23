@@ -441,3 +441,34 @@ fn the_fake_answers_expected_calls_in_order_and_remembers_others() {
     assert_eq!(fake.try_lock("/lock"), Ok(Locked::Unsupported));
     assert_eq!(fake.probe_lock("/lock"), Ok(Some(Locked::Unsupported)));
 }
+
+// REQ-STORE-007: what the fake can do to a caller: a request for a lock that fails, and another process in between.
+#[test]
+fn the_fake_fails_a_lock_and_lets_another_process_act_at_a_chosen_call() {
+    let mut fake = FakeHost::new();
+    fake.lock_errors.push_back(ErrorKind::OutOfMemory);
+    let error = fake.try_lock("/lock").unwrap_err();
+    assert_eq!(error.to_string(), "Cannot lock \"/lock\": out of memory.");
+    assert_eq!(fake.try_lock("/lock"), Ok(Locked::Held), "the next one");
+    fake.lock_errors.push_back(ErrorKind::OutOfMemory);
+    assert_eq!(fake.probe_lock("/other"), Ok(None), "nothing to ask for");
+    assert_eq!(fake.probe_lock("/lock"), Err(error));
+    assert_eq!(fake.probe_lock("/lock"), Ok(Some(Locked::Busy)));
+
+    fake.calls = 2;
+    fake.append("/file", b"old").unwrap();
+    let old = Metadata {
+        mode: 0o600,
+        modified: 1,
+        size: 3,
+        kind: EntryKind::File,
+    };
+    fake.metadata.insert("/file".to_string(), old);
+    fake.now = 9;
+    assert_eq!(fake.calls, 3);
+    fake.meanwhile = Some((5, "/file".to_string(), b"new".to_vec()));
+    assert_eq!(fake.metadata("/file"), Ok(old));
+    assert_eq!(fake.metadata("/file").unwrap().modified, 9);
+    assert_eq!(fake.file("/file"), Some(&b"new"[..]));
+    assert_eq!((fake.calls, &fake.meanwhile), (5, &None));
+}

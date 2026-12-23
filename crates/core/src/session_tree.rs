@@ -1,7 +1,7 @@
 //! The tree of a session ref as a value (FORMATS section 4): what it holds, which of its snapshots a reader uses
 //! under a ledger, what a merge keeps, and the commit that holds the tree.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 
 use register_kernel::limits::MAX_CANONICAL_BYTES;
@@ -123,57 +123,36 @@ pub struct Judged {
 impl SessionTree {
     /// The snapshots that a Git tree holds, if it is a valid tree of `session`. Otherwise what a newer version
     /// wrote, or else the first problem in path order; a missing file counts at its own path.
+    ///
+    /// The snapshots are counted first. Of a tree with too many, no manifest is read and no transcript is compared: only
+    /// what the file `format`, the paths, the modes and the sizes show can be a problem that comes before that one.
     pub fn read<'a>(
         session: &SessionKey,
         leaves: impl IntoIterator<Item = Leaf<'a>>,
     ) -> Result<SessionTree, SessionTreeError> {
         let mut leaves: Vec<Leaf<'a>> = leaves.into_iter().collect();
         leaves.sort_by_key(|leaf| leaf.path);
-        let mut manifests = BTreeMap::new();
-        let mut transcripts = BTreeMap::new();
-        let mut has_format = false;
-        let mut broken = None;
-        let mut rest = leaves.as_slice();
-        while let [leaf, tail @ ..] = rest {
-            let is_repeated = tail.first().is_some_and(|next| next.path == leaf.path);
-            // A file that is there is not missing, also when it is broken.
-            has_format |= leaf.path == FORMAT_PATH;
-            if let Some(SessionPath::Transcript { snapshot }) = names::parse_session_path(leaf.path)
-            {
-                transcripts.insert(snapshot, leaf.content);
-            }
-            match check(session, leaf, is_repeated) {
-                Ok(Some((snapshot, manifest))) => {
-                    manifests.insert(snapshot, manifest);
-                }
-                Ok(None) => {}
-                Err(SessionTreeProblem::Newer) => {
-                    return Err(error(leaf.path, SessionTreeProblem::Newer));
-                }
-                // Go on, because something newer can follow.
-                Err(problem) => {
-                    broken.get_or_insert_with(|| error(leaf.path, problem));
-                }
-            }
-            rest = tail;
+        if let Some(snapshot) = one_too_many(&leaves, MAX_SNAPSHOTS) {
+            let files = Files::sort(&leaves, |_, _| Ok(()))?;
+            let earlier = files.first_problem(|_, _| None);
+            let path = names::session_path(SessionPath::Manifest { snapshot }).unwrap_or_default();
+            let too_many = error(&path, SessionTreeProblem::TooManySnapshots);
+            return Err(match earlier {
+                // At the same path a missing file comes first.
+                Some(earlier) if earlier.path <= too_many.path => earlier,
+                _ => too_many,
+            });
         }
-        let no_format = (!has_format).then(|| error(FORMAT_PATH, SessionTreeProblem::NoFormat));
-        // The first of two problems at one path is taken, so a broken file is called broken before anything else.
-        let problems = [
-            broken,
-            no_format,
-            without_manifest(&manifests, &transcripts),
-            wrong_transcript(&manifests, &transcripts),
-            one_too_many(&leaves),
-        ];
-        let by_path = |a: &SessionTreeError, b: &SessionTreeError| a.path.cmp(&b.path);
-        if let Some(first) = problems.into_iter().flatten().min_by(by_path) {
+        let files = Files::sort(&leaves, |snapshot, bytes| {
+            read_manifest(session, snapshot, bytes)
+        })?;
+        if let Some(first) = files.first_problem(compare) {
             return Err(first);
         }
         let by_id = |manifest: Manifest| (manifest.snapshot_id().clone(), manifest);
         Ok(SessionTree {
             session: session.clone(),
-            snapshots: manifests.into_values().map(by_id).collect(),
+            snapshots: files.manifests.into_values().map(by_id).collect(),
         })
     }
 
@@ -246,14 +225,111 @@ fn error(path: &str, problem: SessionTreeProblem) -> SessionTreeError {
     SessionTreeError { path, problem }
 }
 
-/// The manifest in a leaf and the snapshot that its path names, or `None` for another file that is valid by
-/// itself.
-fn check<'a>(
-    session: &SessionKey,
+/// The files of a tree by what they are, with `M` for what is known of a manifest, and what is wrong with them.
+struct Files<'a, M> {
+    manifests: BTreeMap<&'a str, M>,
+    transcripts: BTreeMap<&'a str, Content<'a>>,
+    has_format: bool,
+    /// The first file that is not valid by itself.
+    broken: Option<SessionTreeError>,
+}
+
+impl<'a, M> Files<'a, M> {
+    /// Goes through the leaves, which are in path order. `open` is given the snapshot in the path of each manifest and
+    /// its bytes. The error is a file that a newer version wrote.
+    fn sort(
+        leaves: &[Leaf<'a>],
+        open: impl Fn(&str, &[u8]) -> Result<M, SessionTreeProblem>,
+    ) -> Result<Files<'a, M>, SessionTreeError> {
+        let mut files = Files {
+            manifests: BTreeMap::new(),
+            transcripts: BTreeMap::new(),
+            has_format: false,
+            broken: None,
+        };
+        let mut rest = leaves;
+        while let [leaf, tail @ ..] = rest {
+            let is_repeated = tail.first().is_some_and(|next| next.path == leaf.path);
+            // A file that is there is not missing, also when it is broken.
+            files.has_format |= leaf.path == FORMAT_PATH;
+            if let Some(SessionPath::Transcript { snapshot }) = names::parse_session_path(leaf.path)
+            {
+                files.transcripts.insert(snapshot, leaf.content);
+            }
+            match check(leaf, is_repeated, &open) {
+                Ok(Some((snapshot, manifest))) => {
+                    files.manifests.insert(snapshot, manifest);
+                }
+                Ok(None) => {}
+                Err(SessionTreeProblem::Newer) => {
+                    return Err(error(leaf.path, SessionTreeProblem::Newer));
+                }
+                // Go on, because something newer can follow.
+                Err(problem) => {
+                    let broken = &mut files.broken;
+                    broken.get_or_insert_with(|| error(leaf.path, problem));
+                }
+            }
+            rest = tail;
+        }
+        Ok(files)
+    }
+
+    /// The first problem in path order. `compare` says how a transcript differs from its manifest.
+    fn first_problem(
+        &self,
+        compare: impl Fn(&M, &Content<'_>) -> Option<SessionTreeProblem>,
+    ) -> Option<SessionTreeError> {
+        let no_format = || error(FORMAT_PATH, SessionTreeProblem::NoFormat);
+        // The first of two problems at one path is taken, so a broken file is called broken before anything else.
+        let problems = [
+            self.broken.clone(),
+            (!self.has_format).then(no_format),
+            self.without_manifest(),
+            self.wrong_transcript(compare),
+        ];
+        let by_path = |a: &SessionTreeError, b: &SessionTreeError| a.path.cmp(&b.path);
+        problems.into_iter().flatten().min_by(by_path)
+    }
+
+    /// The first transcript that has no manifest.
+    fn without_manifest(&self) -> Option<SessionTreeError> {
+        let mut snapshots = self.transcripts.keys();
+        let snapshot = snapshots.find(|id| !self.manifests.contains_key(*id))?;
+        // The path parser gave the ID, so the path exists. Without one this is still a problem.
+        let path = names::session_path(SessionPath::Manifest { snapshot }).unwrap_or_default();
+        Some(error(&path, SessionTreeProblem::NoManifest))
+    }
+
+    /// The first manifest whose transcript is missing or is not the one that it describes.
+    fn wrong_transcript(
+        &self,
+        compare: impl Fn(&M, &Content<'_>) -> Option<SessionTreeProblem>,
+    ) -> Option<SessionTreeError> {
+        self.manifests.iter().find_map(|(snapshot, manifest)| {
+            let problem = match self.transcripts.get(snapshot) {
+                None => SessionTreeProblem::NoTranscript,
+                Some(content) => compare(manifest, content)?,
+            };
+            let path =
+                names::session_path(SessionPath::Transcript { snapshot }).unwrap_or_default();
+            Some(error(&path, problem))
+        })
+    }
+}
+
+/// The snapshot that the path of a manifest names, with what `open` makes of its bytes, or `None` for another file that
+/// is valid by itself.
+fn check<'a, M>(
     leaf: &Leaf<'a>,
     is_repeated: bool,
-) -> Result<Option<(&'a str, Manifest)>, SessionTreeProblem> {
-    match parse(session, leaf) {
+    open: impl Fn(&str, &[u8]) -> Result<M, SessionTreeProblem>,
+) -> Result<Option<(&'a str, M)>, SessionTreeProblem> {
+    let opened = manifest_bytes(leaf).and_then(|found| match found {
+        Some((snapshot, bytes)) => open(snapshot, bytes).map(|manifest| Some((snapshot, manifest))),
+        None => Ok(None),
+    });
+    match opened {
         // Whatever else is wrong with the leaf: this version cannot tell what a newer one allows.
         Err(SessionTreeProblem::Newer) => Err(SessionTreeProblem::Newer),
         _ if is_repeated => Err(SessionTreeProblem::Repeated),
@@ -262,11 +338,9 @@ fn check<'a>(
     }
 }
 
-/// What `check` gives for the path and the content alone.
-fn parse<'a>(
-    session: &SessionKey,
-    leaf: &Leaf<'a>,
-) -> Result<Option<(&'a str, Manifest)>, SessionTreeProblem> {
+/// The bytes of a manifest and the snapshot in its path, or `None` for a transcript and for the file `format`, which is
+/// checked here.
+fn manifest_bytes<'a>(leaf: &Leaf<'a>) -> Result<Option<(&'a str, &'a [u8])>, SessionTreeProblem> {
     if leaf.path == FORMAT_PATH {
         return match leaf.content {
             Content::Bytes(SESSION_FORMAT) => Ok(None),
@@ -280,10 +354,18 @@ fn parse<'a>(
         Some(SessionPath::Transcript { .. }) => return Ok(None),
         None => return Err(SessionTreeProblem::Shape),
     };
-    let bytes = match leaf.content {
-        Content::Bytes(bytes) if bytes.len() <= MAX_CANONICAL_BYTES => bytes,
-        Content::Bytes(_) | Content::Measured { .. } => return Err(SessionTreeProblem::TooLarge),
-    };
+    match leaf.content {
+        Content::Bytes(bytes) if bytes.len() <= MAX_CANONICAL_BYTES => Ok(Some((snapshot, bytes))),
+        Content::Bytes(_) | Content::Measured { .. } => Err(SessionTreeProblem::TooLarge),
+    }
+}
+
+/// The manifest with these bytes, if it is the one of `snapshot` and of the session.
+fn read_manifest(
+    session: &SessionKey,
+    snapshot: &str,
+    bytes: &[u8],
+) -> Result<Manifest, SessionTreeProblem> {
     let manifest = Manifest::parse(bytes).map_err(|error| match error {
         RecordError::NewerVersion => SessionTreeProblem::Newer,
         error => SessionTreeProblem::Manifest(error),
@@ -294,7 +376,7 @@ fn parse<'a>(
     if manifest.body().session() != session {
         return Err(SessionTreeProblem::OtherSession);
     }
-    Ok(Some((snapshot, manifest)))
+    Ok(manifest)
 }
 
 /// True for the name of the format with a version `[1-9][0-9]*` above 1, however long the number is.
@@ -306,35 +388,9 @@ fn is_newer_format(bytes: &[u8]) -> bool {
     }
 }
 
-/// The first transcript that has no manifest.
-fn without_manifest(
-    manifests: &BTreeMap<&str, Manifest>,
-    transcripts: &BTreeMap<&str, Content<'_>>,
-) -> Option<SessionTreeError> {
-    let mut snapshots = transcripts.keys();
-    let snapshot = snapshots.find(|id| !manifests.contains_key(*id))?;
-    // The path parser gave the ID, so the path exists. Without one this is still a problem.
-    let path = names::session_path(SessionPath::Manifest { snapshot }).unwrap_or_default();
-    Some(error(&path, SessionTreeProblem::NoManifest))
-}
-
-/// The first manifest whose transcript is missing or is not the one that it describes.
-fn wrong_transcript(
-    manifests: &BTreeMap<&str, Manifest>,
-    transcripts: &BTreeMap<&str, Content<'_>>,
-) -> Option<SessionTreeError> {
-    manifests.iter().find_map(|(snapshot, manifest)| {
-        let problem = match transcripts.get(snapshot) {
-            None => SessionTreeProblem::NoTranscript,
-            Some(content) => compare(manifest, content)?,
-        };
-        let path = names::session_path(SessionPath::Transcript { snapshot }).unwrap_or_default();
-        Some(error(&path, problem))
-    })
-}
-
-/// The first snapshot in path order that is one too many, whatever its directory holds.
-fn one_too_many(leaves: &[Leaf<'_>]) -> Option<SessionTreeError> {
+/// The first snapshot beyond `limit`, whatever its directory holds. The leaves are in path order, and so the files of
+/// one snapshot are beside each other.
+fn one_too_many<'a>(leaves: &[Leaf<'a>], limit: usize) -> Option<&'a str> {
     let snapshots = leaves
         .iter()
         .filter_map(|leaf| match names::parse_session_path(leaf.path)? {
@@ -342,10 +398,9 @@ fn one_too_many(leaves: &[Leaf<'_>]) -> Option<SessionTreeError> {
                 Some(snapshot)
             }
         });
-    let snapshots: BTreeSet<&str> = snapshots.collect();
-    let snapshot = snapshots.into_iter().nth(MAX_SNAPSHOTS)?;
-    let path = names::session_path(SessionPath::Manifest { snapshot }).unwrap_or_default();
-    Some(error(&path, SessionTreeProblem::TooManySnapshots))
+    let mut snapshots: Vec<&str> = snapshots.collect();
+    snapshots.dedup();
+    snapshots.get(limit).copied()
 }
 
 /// How a transcript differs from what its manifest states, if it does.

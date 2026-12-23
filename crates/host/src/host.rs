@@ -31,7 +31,7 @@ pub enum Locked {
     Held,
     /// It is taken, by another host or by this one.
     Busy,
-    /// The filesystem has no such locks.
+    /// The filesystem has no such locks: the system said that this is not supported.
     Unsupported,
 }
 
@@ -131,6 +131,7 @@ pub trait Host {
     fn read_link(&mut self, path: &str) -> Result<String, HostError>;
     /// Takes the lock on a file, which it creates and which stays. It never waits. The operating system
     /// releases the lock when this process ends, however it ends, and every Git that was given it has ended too.
+    /// An error says nothing about others, who can have the lock or get it: whoever gets one must not write.
     fn try_lock(&mut self, path: &str) -> Result<Locked, HostError>;
     /// What [`Host::try_lock`] would answer now, or none when there is no such file. It creates nothing and has no lock
     /// afterwards. A lock of this host counts as taken.

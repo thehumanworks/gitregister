@@ -4,7 +4,7 @@
 //! Who writes under that name holds the lock on it. A name that is there and not locked was left by a
 //! writer that was killed, and the next writer in that directory takes it away. So at most one such
 //! file is left, and no write has to search for it. Only a writer that waited too long for its turn, or
-//! that has no locks, uses a name of its own.
+//! that gets no lock, uses a name of its own.
 
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
@@ -248,8 +248,9 @@ fn arrange(found: Vec<(OsString, EntryKind, u64)>) -> Listing {
     listing
 }
 
-/// Opens the lock file at `at` for reading only and asks for its lock. The lock lasts as long as the file is open, here
-/// or in a process that was given it.
+/// Opens the lock file at `at` for reading only and asks for its lock, without waiting for whoever has it. The lock lasts
+/// as long as the file is open, here or in a process that was given it. A request that fails for any reason but that
+/// there are no locks is an error (DECISIONS D35).
 pub(crate) fn open_lock(at: &Path) -> io::Result<(File, Locked)> {
     let file = match File::open(at) {
         Err(error) if error.kind() == ErrorKind::NotFound => {
@@ -259,7 +260,7 @@ pub(crate) fn open_lock(at: &Path) -> io::Result<(File, Locked)> {
         }
         opened => opened,
     }?;
-    let locked = answer(file.try_lock());
+    let locked = request(PATIENCE, false, || file.try_lock())?;
     Ok((file, locked))
 }
 
@@ -279,29 +280,52 @@ pub(crate) fn probe_lock(at: &Path, path: &str) -> Result<Option<Locked>, HostEr
         Ok(_) => {}
     }
     let file = File::open(at).map_err(failed)?;
-    Ok(Some(answer(file.try_lock())))
+    let locked = request(PATIENCE, false, || file.try_lock());
+    locked.map(Some).map_err(HostError::io("lock", path))
 }
 
 /// Locks `file`, and waits a bounded time for whoever has the lock.
-pub(crate) fn lock_within(patience: Duration, file: &File) -> Locked {
+pub(crate) fn lock_within(patience: Duration, file: &File) -> io::Result<Locked> {
+    request(patience, true, || file.try_lock())
+}
+
+/// Asks for a lock. A request that was interrupted is made again, and with `waits` also one that came while somebody had
+/// the lock, both for no longer than `patience`.
+fn request(
+    patience: Duration,
+    waits: bool,
+    mut ask: impl FnMut() -> Result<(), TryLockError>,
+) -> io::Result<Locked> {
     let start = Instant::now();
     loop {
-        let locked = answer(file.try_lock());
-        if locked != Locked::Busy || start.elapsed() > patience {
-            return locked;
+        let answer = answer(ask());
+        let is_open = match &answer {
+            Ok(locked) => waits && *locked == Locked::Busy,
+            Err(error) => error.kind() == ErrorKind::Interrupted,
+        };
+        if !is_open || start.elapsed() > patience {
+            return answer;
         }
         std::thread::sleep(PAUSE);
     }
 }
 
-/// The file is open, so an error other than "somebody has it" says that this filesystem has no locks.
-/// The systems give different numbers for that, and Rust has no name for most of them.
-fn answer(result: Result<(), TryLockError>) -> Locked {
+/// Only a system that says so has no locks. Whoever takes another failure for that goes on without a lock that somebody
+/// else can get.
+fn answer(result: Result<(), TryLockError>) -> io::Result<Locked> {
     match result {
-        Ok(()) => Locked::Held,
-        Err(TryLockError::WouldBlock) => Locked::Busy,
-        Err(TryLockError::Error(_)) => Locked::Unsupported,
+        Ok(()) => Ok(Locked::Held),
+        Err(TryLockError::WouldBlock) => Ok(Locked::Busy),
+        Err(TryLockError::Error(error)) if is_unsupported(&error) => Ok(Locked::Unsupported),
+        Err(TryLockError::Error(error)) => Err(error),
     }
+}
+
+/// Whether the system says "operation not supported". Apple's systems have two numbers for that, and Rust gives a kind
+/// only to the one for sockets. The one for files is 45, `ENOTSUP`.
+fn is_unsupported(error: &io::Error) -> bool {
+    let is_apple = cfg!(target_vendor = "apple");
+    error.kind() == ErrorKind::Unsupported || (is_apple && error.raw_os_error() == Some(45))
 }
 
 /// Creates the directory at `dir` and those above it, as far as they are missing, for their owner only.
@@ -355,7 +379,7 @@ impl Temporary {
     }
 
     /// An empty file that nobody else writes to.
-    fn open(at: &Path, lock: impl Fn(&File) -> Locked) -> io::Result<Temporary> {
+    fn open(at: &Path, lock: impl Fn(&File) -> io::Result<Locked>) -> io::Result<Temporary> {
         let path = at.with_file_name(TEMPORARY);
         let start = Instant::now();
         while start.elapsed() <= PATIENCE {
@@ -365,9 +389,11 @@ impl Temporary {
             }
             let file = open_or_create(&path)?;
             match lock(&file) {
-                Locked::Held => {}
-                Locked::Busy => break,
-                Locked::Unsupported => {
+                Ok(Locked::Held) => {}
+                // After a failure the file stays as well, because another writer can have its lock. An event is
+                // written all the same: it waits until the store can be locked.
+                Ok(Locked::Busy) | Err(_) => break,
+                Ok(Locked::Unsupported) => {
                     fs::remove_file(&path)?;
                     break;
                 }

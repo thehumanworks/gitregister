@@ -214,7 +214,11 @@ impl Transaction {
         let line = match (new, old) {
             (Some(new), Some(old)) => format!("update {name} {} {}\n", new.as_str(), old.as_str()),
             (Some(new), None) => format!("create {name} {}\n", new.as_str()),
-            (None, Some(old)) => format!("delete {name} {}\n", old.as_str()),
+            // Anybody who has access to the store can make a symbolic ref of this name. Without the option Git deletes
+            // what it stands for, be it the ledger.
+            (None, Some(old)) => {
+                format!("option no-deref\ndelete {name} {}\n", old.as_str())
+            }
             (None, None) => format!("verify {name}\n"),
         };
         self.0.push_str(&line);

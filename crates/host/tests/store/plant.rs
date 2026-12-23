@@ -119,3 +119,20 @@ pub fn object(store: &str, kind: &str, bytes: &[u8]) -> String {
     let args = ["hash-object", "-t", kind, "-w", "--stdin", "--literally"];
     git_with(store, &args, bytes)
 }
+
+/// Adds a ref whose name can have any bytes that Git allows. Not every filesystem takes such a name for a file, so it is
+/// written into the file with all refs, as `pack-refs` would.
+pub fn point_packed(store: &str, name: &[u8], id: &str) {
+    git_with(store, &["pack-refs", "--all"], b"");
+    let path = format!("{store}/packed-refs");
+    let packed = std::fs::read(&path).unwrap_or_default();
+    // Without the first line, which says that the names are sorted.
+    let lines = packed.split_inclusive(|byte| *byte == b'\n');
+    let mut lines: Vec<u8> = lines
+        .filter(|line| line[0] != b'#')
+        .flatten()
+        .copied()
+        .collect();
+    lines.extend([id.as_bytes(), b" ", name, b"\n"].concat());
+    std::fs::write(&path, lines).unwrap();
+}

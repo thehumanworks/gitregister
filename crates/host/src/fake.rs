@@ -66,6 +66,15 @@ pub struct FakeHost {
     pub links: BTreeMap<String, String>,
     /// The arguments of each background start, in order.
     pub spawned: Vec<Vec<String>>,
+    /// Why the next requests for a lock fail, in order: with an error, which is not the answer that there are no locks.
+    /// Asking how a lock is that is there counts as a request.
+    pub lock_errors: VecDeque<ErrorKind>,
+    /// How many calls came that ask or change something: all but those of [`Host::env`], [`Host::now`] and
+    /// [`Host::absolute`].
+    pub calls: usize,
+    /// What another process does just before the call with this number, from 1 on: it replaces the file at this path by
+    /// a new one with this content.
+    pub meanwhile: Option<(usize, String, Vec<u8>)>,
     files: BTreeMap<String, Vec<u8>>,
     dirs: BTreeSet<String>,
     locks: BTreeSet<String>,
@@ -97,6 +106,17 @@ impl FakeHost {
     /// The content of a file, if it is there.
     pub fn file(&self, path: &str) -> Option<&[u8]> {
         self.files.get(path).map(Vec::as_slice)
+    }
+
+    /// Counts a call, and lets the other process act before it.
+    fn begin(&mut self) {
+        self.calls += 1;
+        let calls = self.calls;
+        if let Some((_, path, bytes)) = self.meanwhile.take_if(|(at, ..)| *at == calls) {
+            // The time of the old file says nothing about the new one.
+            self.metadata.remove(&path);
+            self.files.insert(path, bytes);
+        }
     }
 
     fn answer(&mut self, call: Call, program: &str) -> Result<Output, HostError> {
@@ -203,6 +223,7 @@ impl FakeHost {
 
 impl Host for FakeHost {
     fn git(&mut self, repo: Repo, args: &[&str], stdin: &[u8]) -> Result<Output, HostError> {
+        self.begin();
         let call = Call::git(repo, args, stdin);
         if let Err(refused) = code_commands::check(repo, args) {
             self.unexpected.push(call);
@@ -212,15 +233,18 @@ impl Host for FakeHost {
     }
 
     fn run(&mut self, program: &str, args: &[&str], stdin: &[u8]) -> Result<Output, HostError> {
+        self.begin();
         self.answer(Call::run(program, args, stdin), program)
     }
 
     fn spawn_detached(&mut self, args: &[&str]) -> Result<(), HostError> {
+        self.begin();
         self.spawned.push(strings(args));
         Ok(())
     }
 
     fn read_file(&mut self, path: &str, limit: u64) -> Result<Vec<u8>, HostError> {
+        self.begin();
         let path_string = path.to_string();
         let target = self.follow(path);
         match self.files.get(&target) {
@@ -235,10 +259,12 @@ impl Host for FakeHost {
     }
 
     fn write_file_atomic(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {
+        self.begin();
         self.put("write", path, bytes.to_vec())
     }
 
     fn create_exclusive(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError> {
+        self.begin();
         if self.files.contains_key(path) || self.dirs.contains(path) {
             return Ok(false);
         }
@@ -246,12 +272,14 @@ impl Host for FakeHost {
     }
 
     fn append(&mut self, path: &str, line: &[u8]) -> Result<(), HostError> {
+        self.begin();
         let mut bytes = self.files.get(path).cloned().unwrap_or_default();
         bytes.extend_from_slice(line);
         self.put("append to", path, bytes)
     }
 
     fn rename(&mut self, from: &str, to: &str) -> Result<(), HostError> {
+        self.begin();
         let Some(bytes) = self.files.remove(from) else {
             return Err(refusal("rename", from, ErrorKind::NotFound));
         };
@@ -261,11 +289,13 @@ impl Host for FakeHost {
     }
 
     fn remove_file(&mut self, path: &str) -> Result<(), HostError> {
+        self.begin();
         self.files.remove(path);
         Ok(())
     }
 
     fn remove_dir(&mut self, path: &str) -> Result<(), HostError> {
+        self.begin();
         if self.files.contains_key(path) {
             return Err(refusal("remove", path, ErrorKind::NotADirectory));
         }
@@ -279,6 +309,7 @@ impl Host for FakeHost {
     }
 
     fn list_dir(&mut self, path: &str) -> Result<Listing, HostError> {
+        self.begin();
         let entries = self.entries(path)?;
         if entries.len() > MAX_DIR_ENTRIES {
             return Err(HostError::TooManyEntries {
@@ -297,6 +328,7 @@ impl Host for FakeHost {
         path: &str,
         see: &mut dyn FnMut(Option<&str>, EntryKind) -> bool,
     ) -> Result<(), HostError> {
+        self.begin();
         let mut entries = self.entries(path)?.into_iter();
         // `all` stops at the first false.
         entries.all(|entry| see(Some(&entry.name), entry.kind));
@@ -304,6 +336,7 @@ impl Host for FakeHost {
     }
 
     fn metadata(&mut self, path: &str) -> Result<Metadata, HostError> {
+        self.begin();
         match self.links.contains_key(path) {
             true => self.describe(path, path),
             false => self.describe(&self.follow(path), path),
@@ -311,6 +344,7 @@ impl Host for FakeHost {
     }
 
     fn target_metadata(&mut self, path: &str) -> Result<Metadata, HostError> {
+        self.begin();
         self.describe(&self.follow(path), path)
     }
 
@@ -319,6 +353,7 @@ impl Host for FakeHost {
     }
 
     fn resolve(&mut self, path: &str) -> Result<String, HostError> {
+        self.begin();
         let target = self.follow(&self.absolute(path)?);
         match self.files.contains_key(&target) || self.dirs.contains(&target) {
             true => Ok(target),
@@ -327,6 +362,7 @@ impl Host for FakeHost {
     }
 
     fn read_link(&mut self, path: &str) -> Result<String, HostError> {
+        self.begin();
         let refused = |kind| Err(refusal("read the symbolic link", path, kind));
         match self.links.get(path) {
             Some(target) => Ok(target.clone()),
@@ -338,8 +374,12 @@ impl Host for FakeHost {
     }
 
     fn try_lock(&mut self, path: &str) -> Result<Locked, HostError> {
+        self.begin();
         if !self.files.contains_key(path) {
             self.put("lock", path, Vec::new())?;
+        }
+        if let Some(kind) = self.lock_errors.pop_front() {
+            return Err(refusal("lock", path, kind));
         }
         Ok(if self.without_locks {
             Locked::Unsupported
@@ -351,6 +391,12 @@ impl Host for FakeHost {
     }
 
     fn probe_lock(&mut self, path: &str) -> Result<Option<Locked>, HostError> {
+        self.begin();
+        if self.files.contains_key(path)
+            && let Some(kind) = self.lock_errors.pop_front()
+        {
+            return Err(refusal("lock", path, kind));
+        }
         Ok(match self.files.contains_key(path) {
             false => None,
             true if self.without_locks => Some(Locked::Unsupported),
@@ -362,6 +408,7 @@ impl Host for FakeHost {
     }
 
     fn unlock(&mut self, path: &str) -> Result<(), HostError> {
+        self.begin();
         self.locks.remove(path);
         Ok(())
     }

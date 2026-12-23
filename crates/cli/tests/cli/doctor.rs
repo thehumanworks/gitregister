@@ -528,6 +528,95 @@ fn things_of_others_are_no_leftovers() {
     expect(&fixture.run(&["doctor"]), "leftovers", "warn", &found, fix);
 }
 
+// REQ-INST-003, DECISIONS D35: without locks no write removes a lock of Git, so the fix is the one command that does.
+#[test]
+fn without_locks_only_the_word_of_a_person_removes_a_lock_of_git() {
+    let fixture = Fixture::with_store("sha1");
+    let store = fixture.store();
+    write(&format!("{}/lock", fixture.register()), b"");
+    let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    for path in ["refs/register/ledger.lock", "packed-refs.lock"] {
+        leave(&store, path);
+        let file = fs::File::options()
+            .write(true)
+            .open(format!("{store}/{path}"));
+        file.unwrap().set_modified(old).unwrap();
+        let mut machine = watched(real(&fixture.code));
+        machine.without_locks = true;
+        let ran = run_on(&["doctor"], &mut machine);
+        let found = leftovers_say([0, 1, 0, 0]) + "; without locks no write removes the locks";
+        let fix = "when no other gitregister or Git is at work here: gitregister repair --nothing-running";
+        expect(&ran, "leftovers", "warn", &found, Some(fix));
+        // Where there are locks, the next write removes it.
+        let ran = fixture.run(&["doctor"]);
+        let found = leftovers_say([0, 1, 0, 0]);
+        expect(
+            &ran,
+            "leftovers",
+            "warn",
+            &found,
+            Some("gitregister repair"),
+        );
+        assert!(!ran.out.contains("no write removes"), "{}", ran.out);
+        fs::remove_file(format!("{store}/{path}")).unwrap();
+    }
+}
+
+// REQ-INST-003, REQ-NFR-008: a ref among the temporary ones that this version did not make, whether its name is text or
+// not, stays until a person says otherwise. That is said, and asks for nothing.
+#[test]
+fn a_ref_with_a_strange_name_is_mentioned() {
+    let fixture = Fixture::with_store("sha1");
+    let store = fixture.store();
+    let blob = plant::object(&store, "blob", b"x");
+    let not_text = [blob.as_bytes(), b" refs/register/tmp/a\xff\n"].concat();
+    let text = format!("{blob} refs/register/tmp/a/b\n").into_bytes();
+    let says = |count: usize| {
+        format!(
+            "{count} refs under refs/register/tmp/ that this version did not make, which do no harm; when no other gitregister or Git is at work here, gitregister repair --nothing-running removes them"
+        )
+    };
+    for (lines, count) in [
+        (&not_text, 1),
+        (&text, 1),
+        (&[&*text, &not_text].concat(), 2),
+    ] {
+        fs::write(format!("{store}/packed-refs"), lines).unwrap();
+        let ran = fixture.run(&["doctor"]);
+        expect(
+            &ran,
+            "leftovers",
+            "ok",
+            &format!("none; {}", says(count)),
+            None,
+        );
+    }
+    leave(&store, "refs/register/ledger.lock");
+    let found = format!("{}; {}", leftovers_say([0, 1, 0, 0]), says(2));
+    let ran = fixture.run(&["doctor"]);
+    expect(
+        &ran,
+        "leftovers",
+        "warn",
+        &found,
+        Some("gitregister repair"),
+    );
+}
+
+// REQ-INST-003, DECISIONS D35: a lock that cannot be taken is neither free nor taken nor missing. Nothing is written
+// then, and this says why.
+#[test]
+fn a_lock_that_cannot_be_taken_is_a_failure_with_its_reason() {
+    let mut host = with_git("git version 2.50.0\n");
+    host.append("/code/.git/register/lock", b"").unwrap();
+    host.lock_errors.push_back(std::io::ErrorKind::OutOfMemory);
+    let ran = run_on(&["doctor"], &mut fake(host, Ok(layout())));
+    let found = "the lock cannot be taken, and nothing is recorded until it can: Cannot lock \"/code/.git/register/lock\": out of memory";
+    let fix = "try again; if it stays, check the permissions of that path, the disk, and that its filesystem has locks to give";
+    expect(&ran, "lock", "fail", found, Some(fix));
+    assert_eq!(ran.status, 1);
+}
+
 // REQ-INST-003, DECISIONS D29: an empty directory that a killed Git left is no leftover.
 #[test]
 fn an_empty_directory_for_temporary_refs_is_none() {

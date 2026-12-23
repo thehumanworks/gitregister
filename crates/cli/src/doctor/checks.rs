@@ -226,6 +226,14 @@ fn quoted(path: &str) -> String {
 /// `fact` is none when there is no lock file.
 pub fn lock(fact: &Result<Option<Locked>, HostError>) -> Outcome {
     match fact {
+        Err(
+            error @ HostError::Io {
+                operation: "lock", ..
+            },
+        ) => fail(
+            format!("the lock cannot be taken, and nothing is recorded until it can: {error}"),
+            "try again; if it stays, check the permissions of that path, the disk, and that its filesystem has locks to give",
+        ),
         Err(error) => unreadable(error),
         Ok(None) => ok("not used yet"),
         Ok(Some(Locked::Held)) => ok("free"),
@@ -237,28 +245,47 @@ pub fn lock(fact: &Result<Option<Locked>, HostError>) -> Outcome {
     }
 }
 
-/// What interrupted writes left in the store: what the next write removes.
-pub fn leftovers(fact: &Result<Leftovers, StoreError>, program: &str) -> Outcome {
-    match fact {
-        Err(error) => unreadable(error),
-        Ok(left) if left.is_empty() => ok("none"),
-        Ok(left) => {
-            let of = |kinds: &[Leftover]| kinds.iter().map(|kind| left.of(*kind)).sum::<usize>();
-            let refs = of(&[Leftover::TemporaryRef]);
-            let locks = of(&[Leftover::RefLock, Leftover::PackedRefsLock]);
-            let crash_reports = of(&[Leftover::CrashReport]);
-            let files = of(&[
-                Leftover::UnfinishedPack,
-                Leftover::UnfinishedObject,
-                Leftover::Keep,
-            ]);
-            warn(
-                format!(
-                    "from an interrupted write, or from one that is running: {refs} temporary refs, {locks} locks, {crash_reports} crash reports, {files} unfinished files"
-                ),
-                format!("{program} repair"),
-            )
-        }
+/// What interrupted writes left in the store. The next write removes it, except for locks of Git on a filesystem
+/// without locks (DECISIONS D35).
+pub fn leftovers(
+    fact: &Result<Leftovers, StoreError>,
+    lock: &Result<Option<Locked>, HostError>,
+    program: &str,
+) -> Outcome {
+    let left = match fact {
+        Err(error) => return unreadable(error),
+        Ok(left) => left,
+    };
+    let of = |kinds: &[Leftover]| kinds.iter().map(|kind| left.of(*kind)).sum::<usize>();
+    let refs = of(&[Leftover::TemporaryRef]);
+    let locks = of(&[Leftover::RefLock, Leftover::PackedRefsLock]);
+    let crash_reports = of(&[Leftover::CrashReport]);
+    let files = of(&[
+        Leftover::UnfinishedPack,
+        Leftover::UnfinishedObject,
+        Leftover::Keep,
+    ]);
+    let strange = match of(&[Leftover::StrangeRef]) {
+        0 => String::new(),
+        strange => format!(
+            "; {strange} refs under refs/register/tmp/ that this version did not make, which do no harm; when no other gitregister or Git is at work here, {program} repair --nothing-running removes them"
+        ),
+    };
+    if refs + locks + crash_reports + files == 0 {
+        return ok(format!("none{strange}"));
+    }
+    let found = format!(
+        "from an interrupted write, or from one that is running: {refs} temporary refs, {locks} locks, {crash_reports} crash reports, {files} unfinished files"
+    );
+    if locks > 0 && *lock == Ok(Some(Locked::Unsupported)) {
+        warn(
+            format!("{found}; without locks no write removes the locks{strange}"),
+            format!(
+                "when no other gitregister or Git is at work here: {program} repair --nothing-running"
+            ),
+        )
+    } else {
+        warn(format!("{found}{strange}"), format!("{program} repair"))
     }
 }
 

@@ -7,6 +7,8 @@ mod killed;
 mod leftovers;
 mod make;
 mod measure;
+mod names;
+mod passing;
 mod plant;
 mod race;
 mod read;

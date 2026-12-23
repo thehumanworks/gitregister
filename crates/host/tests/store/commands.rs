@@ -65,7 +65,7 @@ fn the_store_runs_these_commands_and_no_other() {
         "cat-file --batch-check",
         "diff-tree -r -z --raw --no-renames <id> <id>",
         "for-each-ref --format=%(objectname) %(objecttype) <session ref>",
-        "for-each-ref --format=%(objectname) %(objecttype) refs/register/ledger",
+        "for-each-ref --format=%(objectname) %(objecttype) refs/register/ledge[r]",
         "for-each-ref --format=%(refname) %(objectname) refs/register/sessions",
         "for-each-ref --format=%(refname) %(objectname) refs/register/tmp",
         "for-each-ref --format=%(refname) %(objectname) refs/register/tmp refs/register/ledger",

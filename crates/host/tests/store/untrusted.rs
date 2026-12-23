@@ -641,7 +641,7 @@ fn an_answer_that_git_would_not_give_is_an_error() {
         let head = [
             "for-each-ref",
             "--format=%(objectname) %(objecttype)",
-            LEDGER_REF,
+            "refs/register/ledge[r]",
         ];
         fake.expect(Call::git(Repo::Store, &head, b""), output(answer));
         let mut store = Store::new(&mut fake, &layout, Limits::default());

@@ -7,7 +7,7 @@ use std::time::Duration;
 use register_host::{EntryKind, Host, HostError};
 
 use crate::support::TempDir;
-use crate::{child, host, wait_until};
+use crate::{child, host};
 
 const TEMPORARY: &str = ".gitregister.tmp";
 
@@ -21,25 +21,27 @@ fn names(dir: &TempDir) -> Vec<String> {
     names
 }
 
-// REQ-STORE-007: a real process that is killed while it writes.
+// REQ-STORE-007: a real process that is killed while it replaces a file.
 #[test]
 fn a_writer_that_is_killed_leaves_the_old_content_or_the_new() {
     let dir = TempDir::new();
     let path = dir.at("state");
+    let old = vec![b'o'; child::WRITTEN];
     let mut left = 0;
     let mut round = 0;
     // On a busy machine many kills can come between two writes. Then there are more of them.
     while round < 25 || (left == 0 && round < 1000) {
-        let _ = fs::remove_file(&path);
+        // Not written by the code under test. What an earlier round left stays, for this writer to deal with.
+        fs::write(&path, &old).unwrap();
+        // The writer of this round says itself when it begins.
         let writer = child::start("write", &path);
-        wait_until("the first write", || !names(&dir).is_empty());
         std::thread::sleep(Duration::from_millis(round % 25));
         child::kill(writer);
         round += 1;
-        if let Ok(bytes) = fs::read(&path) {
-            assert_eq!(bytes.len(), child::WRITTEN);
-            assert!(bytes.iter().all(|byte| *byte == bytes[0]));
-        }
+        let bytes = fs::read(&path).expect("the file is there at every moment");
+        assert_eq!(bytes.len(), child::WRITTEN);
+        assert!(b"oab".contains(&bytes[0]));
+        assert!(bytes.iter().all(|byte| *byte == bytes[0]));
         left += usize::from(names(&dir).contains(&TEMPORARY.to_string()));
         assert!(names(&dir).len() <= 2, "leftovers pile up");
     }

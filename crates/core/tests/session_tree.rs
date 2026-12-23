@@ -443,6 +443,60 @@ fn a_tree_with_more_snapshots_than_the_limit_is_refused() {
     assert_eq!(twice.refused(), (manifest_path(&all[510].0), Repeated));
 }
 
+// REQ-NFR-008: a tree with too many snapshots is refused before a manifest is read or a transcript is compared, so what
+// is wrong with their content is not found. What the paths, the modes, the sizes and the file `format` show comes as it always does.
+#[test]
+fn the_content_of_a_tree_with_too_many_snapshots_is_not_looked_at() {
+    let all = many(512);
+    let more = files_of(&all);
+    let too_many = (manifest_path(&all[511].0), TooManySnapshots);
+    let (first, transcript) = (manifest_path(&all[0].0), transcript_path(&all[0].0));
+    let with = |path: &str, bytes: &[u8]| more.clone().without(path).add(path, bytes);
+    let of_other = manifest("codex:b", 7, b"one");
+    for files in [
+        with(&first, b"nonsense"),
+        with(&first, all[1].0.encode()),
+        with(&first, of_other.encode()),
+        // A newer version that has more snapshots says so in the file `format` (FORMATS section 4).
+        with(&first, NEWER_MANIFEST),
+        with(&transcript, b"another size"),
+        with(&transcript, &vec![b'x'; all[0].1.len()]),
+    ] {
+        assert_eq!(files.refused(), too_many);
+    }
+    // One snapshot less, and the content counts again.
+    let full = files_of(&all[..511]).without(&first);
+    let full = full.add(&first, NEWER_MANIFEST);
+    assert_eq!(full.refused(), (first.clone(), Newer));
+
+    let last = transcript_path(&all[511].0);
+    let cases = [
+        (more.clone().add("a", b""), "a", Shape),
+        (more.clone().add("snapshots/z", b""), "snapshots/z", Shape),
+        (more.clone().with_mode(&transcript, 0), &transcript, Mode),
+        (more.clone().add(&first, b""), &first, Repeated),
+        (more.clone().without(&first), &first, NoManifest),
+        (more.clone().without("format"), "format", NoFormat),
+        (with("format", b"x"), "format", BadFormat),
+        (
+            with(&first, &vec![b' '; MAX_CANONICAL_BYTES + 1]),
+            &first,
+            TooLarge,
+        ),
+    ];
+    for (files, path, problem) in cases {
+        let expected = match path {
+            // Behind the first that is too many.
+            "snapshots/z" => too_many.clone(),
+            path => (path.to_string(), problem),
+        };
+        assert_eq!(files.refused(), expected);
+    }
+    for files in [more.clone().with_mode(&last, 0), more.without(&last)] {
+        assert_eq!(files.refused(), too_many);
+    }
+}
+
 // REQ-CAPTURE-005: FORMATS section 4, "at most 511 snapshots".
 #[test]
 fn a_merge_keeps_the_smallest_ids_up_to_the_limit() {

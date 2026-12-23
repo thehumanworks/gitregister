@@ -43,15 +43,93 @@ fn reading_stops_at_the_limit_whatever_the_size_was_before() {
     assert_eq!(read_limited(&b"ab"[..], u64::MAX).unwrap().unwrap(), b"ab");
 }
 
-// REQ-STORE-007, DECISIONS D26: the numbers that macOS and Linux give for "no locks here".
+fn failure(code: i32) -> io::Result<Locked> {
+    answer(Err(TryLockError::Error(io::Error::from_raw_os_error(code))))
+}
+
+// REQ-STORE-007, DECISIONS D35: only "not supported" means that there are no locks. The numbers are those of macOS and of
+// Linux: an interrupted call, a broken disk, no memory, a wrong argument, and no lock record left (77 and 37).
 #[test]
-fn every_refusal_to_lock_an_open_file_means_unsupported() {
-    for code in [22, 37, 45, 77, 95] {
-        let refusal = TryLockError::Error(io::Error::from_raw_os_error(code));
-        assert_eq!(answer(Err(refusal)), Locked::Unsupported, "{code}");
+fn only_a_system_that_says_so_has_no_locks() {
+    let unsupported = if cfg!(target_vendor = "apple") {
+        [45, 102, 78]
+    } else {
+        [95, 95, 38]
+    };
+    for code in unsupported {
+        assert_eq!(failure(code).unwrap(), Locked::Unsupported, "{code}");
     }
-    assert_eq!(answer(Err(TryLockError::WouldBlock)), Locked::Busy);
-    assert_eq!(answer(Ok(())), Locked::Held);
+    let no_records = if cfg!(target_vendor = "apple") {
+        77
+    } else {
+        37
+    };
+    for code in [4, 5, 12, 22, no_records] {
+        let error = failure(code).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(code));
+    }
+    if !cfg!(target_vendor = "apple") {
+        assert!(failure(45).is_err(), "another error there");
+    }
+    assert_eq!(answer(Err(TryLockError::WouldBlock)).unwrap(), Locked::Busy);
+    assert_eq!(answer(Ok(())).unwrap(), Locked::Held);
+}
+
+/// Requests that are answered like this in turn, the last one for ever, and how many were made.
+fn requests(
+    patience: Duration,
+    waits: bool,
+    answers: &[fn() -> Result<(), TryLockError>],
+) -> (io::Result<Locked>, usize) {
+    let mut made = 0;
+    let locked = request(patience, waits, || {
+        made += 1;
+        answers[(made - 1).min(answers.len() - 1)]()
+    });
+    (locked, made)
+}
+
+// REQ-STORE-007, DECISIONS D35
+#[test]
+fn an_interrupted_request_for_a_lock_is_made_again_and_no_other_failure_is() {
+    let interrupted = || Err(TryLockError::Error(ErrorKind::Interrupted.into()));
+    let broken = || Err(TryLockError::Error(ErrorKind::OutOfMemory.into()));
+    let busy = || Err(TryLockError::WouldBlock);
+    let long = Duration::from_secs(60);
+    for waits in [false, true] {
+        let (locked, made) = requests(long, waits, &[interrupted, interrupted, || Ok(())]);
+        assert_eq!((locked.unwrap(), made), (Locked::Held, 3));
+        let (locked, made) = requests(long, waits, &[broken]);
+        assert_eq!(locked.unwrap_err().kind(), ErrorKind::OutOfMemory);
+        assert_eq!(made, 1);
+        // It ends all the same.
+        let start = Instant::now();
+        let (locked, made) = requests(Duration::from_millis(20), waits, &[interrupted]);
+        assert_eq!(locked.unwrap_err().kind(), ErrorKind::Interrupted);
+        assert!(made > 1 && start.elapsed() > Duration::from_millis(20));
+    }
+    // Whoever has the lock is only waited for when that was asked for.
+    let (locked, made) = requests(long, false, &[busy]);
+    assert_eq!((locked.unwrap(), made), (Locked::Busy, 1));
+    let (locked, made) = requests(long, true, &[busy, busy, || Ok(())]);
+    assert_eq!((locked.unwrap(), made), (Locked::Held, 3));
+}
+
+// REQ-STORE-007, DECISIONS D35: an event is written also when nothing can be locked. The file that another writer may
+// have the lock on stays, and the next writer takes it over.
+#[test]
+fn a_writer_whose_lock_fails_has_its_own_name_and_removes_nothing() {
+    let dir = Dir::new();
+    let target = dir.0.join("event");
+    let other = Temporary::open(&target, |file| lock_within(PATIENCE, file)).unwrap();
+    let failing = |_: &File| Err(ErrorKind::OutOfMemory.into());
+    let mine = Temporary::open(&target, failing).unwrap();
+    assert_ne!(mine.path, other.path);
+    assert!(fs::exists(&other.path).unwrap());
+    mine.remove();
+    drop(other);
+    write_atomic(&target, b"x").unwrap();
+    assert_eq!(dir.names(), ["event"]);
 }
 
 // REQ-STORE-007: without locks two writers must not share a temporary file.
@@ -59,7 +137,7 @@ fn every_refusal_to_lock_an_open_file_means_unsupported() {
 fn without_locks_every_writer_has_its_own_temporary_file() {
     let dir = Dir::new();
     let target = dir.0.join("state");
-    let open = || Temporary::open(&target, |_| Locked::Unsupported).unwrap();
+    let open = || Temporary::open(&target, |_| Ok(Locked::Unsupported)).unwrap();
     let (one, two) = (open(), open());
     assert_ne!(one.path, two.path);
     for temporary in [&one, &two] {

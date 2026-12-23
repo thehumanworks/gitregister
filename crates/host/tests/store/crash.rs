@@ -1,11 +1,13 @@
 //! A writer that is interrupted at every point (REQ-STORE-007).
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::process::Command;
 
 use register_core::ids::CommitId;
 use register_core::plan::StorePlan;
-use register_host::{Applied, Host, Layout, Limits, Locked, Store};
+use register_host::Leftover::*;
+use register_host::{Applied, Host, Layout, Limits, Locked, Store, StoreError};
 use register_kernel::redact::Redacted;
 
 use crate::apply::leftovers;
@@ -69,8 +71,9 @@ enum Start {
     WithLeftovers,
 }
 
-/// Interrupts a writer at each of its calls in each way, and lets a new one follow. `calls` is how many there are.
-fn interrupt_everywhere(format: &str, start: Start, calls: usize) {
+/// Interrupts a writer at each of its calls in each way, and lets a new one follow. `calls` is how many there are. With
+/// [`Locked::Unsupported`] there are no locks, and what the writer leaves stays until it is old.
+fn interrupt_everywhere(format: &str, start: Start, lock: Locked, calls: usize) {
     let mut fixture = Fixture::new(format);
     let texts = [redacted("new text\n"), redacted("other text\n")];
     let old_text = redacted("old text\n");
@@ -91,7 +94,7 @@ fn interrupt_everywhere(format: &str, start: Start, calls: usize) {
     let apply = |fault, plan: &StorePlan<'_>| {
         let mut watched = Watched::new(host(&code));
         watched.fault = fault;
-        let applied = watched.apply(&layout, plan, Locked::Held);
+        let applied = watched.apply(&layout, plan, lock);
         (applied, watched)
     };
     if start == Start::WithLeftovers {
@@ -133,6 +136,7 @@ fn interrupt_everywhere(format: &str, start: Start, calls: usize) {
     assert_ne!(refs_after, refs_before);
 
     let mut both = [false, false];
+    let mut left = BTreeSet::new();
     for (kind, fault) in [Fault::Fails, Fault::EndsWithin, Fault::EndsAfter]
         .into_iter()
         .enumerate()
@@ -162,6 +166,27 @@ fn interrupt_everywhere(format: &str, start: Start, calls: usize) {
                     false => first_plan.clone(),
                 };
                 moves(apply(None, &next_plan).0);
+                if lock == Locked::Unsupported {
+                    // The next one cannot know that what is left is of no use.
+                    assert_eq!(real_refs(&fixture), refs_after, "{name}");
+                    let mut late = Watched::new(host(&code));
+                    late.time = Some(late.inner.now() + 7_200_000_000_000);
+                    let mut store = Store::new(&mut late, &layout, Limits::default());
+                    let found = store.leftovers(lock).unwrap();
+                    let kinds = [
+                        TemporaryRef,
+                        RefLock,
+                        PackedRefsLock,
+                        UnfinishedPack,
+                        UnfinishedObject,
+                        Keep,
+                        CrashReport,
+                    ];
+                    let some = kinds.into_iter().filter(|kind| found.of(*kind) > 0);
+                    left.extend(some.map(|kind| (at, kind)));
+                    let tidied = store.tidy(lock).unwrap();
+                    assert_eq!((tidied.removed, tidied.problem), (found, None), "{name}");
+                }
                 assert_eq!(fixture.refs(), refs_after, "{name}");
                 assert_eq!(leftovers(&fixture), [""; 0], "{name}");
             }
@@ -169,6 +194,18 @@ fn interrupt_everywhere(format: &str, start: Start, calls: usize) {
         }
     }
     assert_eq!(both, [true, true]);
+    // The tenth call makes the objects under temporary refs, and these are there until the twelfth, the transaction, is
+    // done. The report is that of a `fast-import` whose input breaks off.
+    let expected: &[_] = match lock {
+        Locked::Unsupported => &[
+            (10, TemporaryRef),
+            (10, CrashReport),
+            (11, TemporaryRef),
+            (12, TemporaryRef),
+        ],
+        _ => &[],
+    };
+    assert_eq!(left, expected.iter().copied().collect());
 }
 
 // REQ-STORE-007: seven listings for tidying up (the store, the register's refs, those of sessions and two directories in
@@ -176,18 +213,71 @@ fn interrupt_everywhere(format: &str, start: Start, calls: usize) {
 // the new ledger, moving the refs.
 #[test]
 fn an_interruption_at_any_call_loses_nothing_and_repeats_nothing() {
-    interrupt_everywhere("sha1", Start::Clean, 12);
+    interrupt_everywhere("sha1", Start::Clean, Locked::Held, 12);
 }
 
 // REQ-STORE-007
 #[test]
 fn an_interruption_at_any_call_loses_nothing_in_a_sha256_repository() {
-    interrupt_everywhere("sha256", Start::Clean, 12);
+    interrupt_everywhere("sha256", Start::Clean, Locked::Held, 12);
 }
 
 // REQ-STORE-007: also while what an earlier interruption left is taken away. Beside the calls above that takes three more
 // listings, reading one `.keep` file, removing seven files, deleting the refs and removing their directory.
 #[test]
 fn an_interruption_while_tidying_up_loses_nothing() {
-    interrupt_everywhere("sha1", Start::WithLeftovers, 25);
+    interrupt_everywhere("sha1", Start::WithLeftovers, Locked::Held, 25);
+}
+
+// REQ-STORE-007, DECISIONS D35: without locks the next writer works as well, on what the killed one left.
+#[test]
+fn without_locks_an_interruption_at_any_call_loses_nothing() {
+    interrupt_everywhere("sha1", Start::Clean, Locked::Unsupported, 12);
+}
+
+// REQ-STORE-007, DECISIONS D35: without locks, and with the locks of a killed Git in the way. Wherever a writer ends, it
+// has not removed one of them, however old they are, and has moved nothing. The next one fails with the reason.
+#[test]
+fn without_locks_no_interrupted_writer_removes_a_lock_of_git() {
+    let mut fixture = Fixture::new("sha1");
+    moves(fixture.apply(&adding(None, vec![link(1, 1, 0)])));
+    let store = fixture.layout.store();
+    let locks = [
+        "refs/register/ledger.lock",
+        "packed-refs.lock",
+        "packed-refs.new",
+    ];
+    let locks = locks.map(|name| format!("{store}/{name}"));
+    for lock in &locks {
+        fs::write(lock, "of somebody").unwrap();
+    }
+    let plan = adding(fixture.head(), vec![link(2, 1, 0)]);
+    let refs = real_refs(&fixture);
+    let time = fixture.host.now() + 1000 * 3_600_000_000_000;
+    let write = |fault| {
+        let mut watched = Watched::new(host(&fixture.code));
+        (watched.fault, watched.time) = (fault, Some(time));
+        let applied = watched.apply(&fixture.layout, &plan, Locked::Unsupported);
+        for lock in &locks {
+            assert_eq!(fs::read(lock).unwrap(), b"of somebody", "{fault:?}");
+        }
+        assert_eq!(real_refs(&fixture), refs, "{fault:?}");
+        (applied, watched.calls)
+    };
+    let in_the_way = Err(StoreError::LockedByGit {
+        path: locks[0].clone(),
+    });
+    let (applied, calls) = write(None);
+    assert_eq!(applied, in_the_way);
+    for at in 1..=calls {
+        // Each call in one of the ways: Git waits a second for a lock.
+        let ways = [Fault::Fails, Fault::EndsWithin, Fault::EndsAfter];
+        assert!(write(Some((at, ways[at % 3]))).0.is_err(), "{at}");
+    }
+    assert_eq!(write(None).0, in_the_way);
+
+    let tidied = fixture.store().tidy_undisturbed().unwrap();
+    assert_eq!(tidied.problem, None);
+    moves(fixture.store().apply(&plan, Locked::Unsupported));
+    assert_eq!(leftovers(&fixture), [""; 0]);
 }

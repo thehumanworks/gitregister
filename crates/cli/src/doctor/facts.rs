@@ -72,7 +72,7 @@ impl Facts {
                 outcomes.push(checks::lock(&inside.lock));
                 match &inside.content {
                     Some(content) => outcomes.extend([
-                        checks::leftovers(&content.leftovers, program),
+                        checks::leftovers(&content.leftovers, &inside.lock, program),
                         checks::objects(&content.loose, program),
                         checks::ledger(&content.ledger, program),
                     ]),
@@ -153,7 +153,7 @@ fn store(host: &mut impl Host, layout: &Layout) -> Result<StoreFact, HostError> 
     })
 }
 
-/// What the next writer would remove. Without an answer about the lock it is taken for one that can be had.
+/// What interrupted writes left. Without an answer about the lock it is taken for one that can be had.
 fn leftovers<H: Host>(
     host: &mut H,
     layout: &Layout,
