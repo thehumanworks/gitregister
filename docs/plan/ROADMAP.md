@@ -60,3 +60,17 @@ M4 starts with a spike packet in `tests/e2e` against plain Git remotes, before a
 | `M2-2b-store-hardening` | The findings of the second-model review of M2-2 (D31): Git writers hold the lock, every ref a plan depends on is in its transaction, leftovers do not depend on the next plan, age decides without locks, 511 snapshots per session at most. Host: `remove_dir`, the store created with the `files` ref format on every Git that has the option, code commands refuse `--textconv`, `--ext-diff` and `--filters` | M2-3 (both change `crates/host`) |
 | `M2-7-e2e` | acceptance tester: the footprint, repository and crash rows of the scenario matrix, written from the specification alone | M2-3 onwards, beside the others |
 
+## M3 packets
+
+| Packet | Content | Depends on |
+|---|---|---|
+| `M3-0-parent` | core, adapters: the optional `parent` of a session (DECISIONS D32), the root of a session as a function of a ledger; vectors `families.json` | M2-4-import |
+| `M3-1-link-decision` | core: which sessions a commit is linked to, on what evidence, and for each other session why not (ARCHITECTURE §5.2) | M1 |
+| `M3-2-adapter-claude` | adapters: Claude Code session files, sub-agent files included; a counting run over real files | M3-0 |
+| `M3-3-adapter-codex` | adapters: Codex rollout files, in the pattern M3-2 sets | M3-2 |
+| `M3-4-events-hooks` | host, cli: the event files, the `hook` entry points for Git (`post-commit`, `post-rewrite`, `pre-push`, `prepare-commit-msg`) and for the agents, inside the 20 ms budget; fail open | M2-3b |
+| `M3-5-drain` | core, cli: events into one plan (links by M3-1, captures by `core::capture` with the files of sub-sessions, state), written in the three steps of §5.1; `Store::tidy` and packing (D30, D31) | M3-1, M3-2, M3-4, M2-6 |
+| `M3-6-install` | cli: `init` installs and `uninstall` removes the Git hooks and the agents' hook settings beside what is there; `pause`, `resume`, `private`, `register.exclude` | M3-4 |
+| `M3-7-rewrites-scan` | core, cli: `post-rewrite` and the lineage of §5.4; `scan` with `--since` | M3-5 |
+| `M3-8-e2e` | acceptance tester: the attribution, rewrite and hook rows of the scenario matrix; a real Claude Code session and a real Codex session, when the owner allows the run | M3-5 onwards |
+
