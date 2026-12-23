@@ -112,6 +112,15 @@ impl Ledger {
         self.records.get(path)
     }
 
+    /// The records whose paths begin with `start`, also those of unknown format, sorted by path. Every path begins with
+    /// the empty text.
+    pub fn records_under(&self, start: &str) -> impl Iterator<Item = (&str, &Stored)> {
+        self.records
+            .range::<str, _>((Included(start), Unbounded))
+            .take_while(move |(path, _)| path.starts_with(start))
+            .map(|(path, stored)| (path.as_str(), stored))
+    }
+
     /// Adds a record. False when the ledger has it already.
     pub fn insert(&mut self, record: Record) -> bool {
         match self.records.entry(record.path().to_string()) {

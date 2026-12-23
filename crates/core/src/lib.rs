@@ -27,4 +27,5 @@ pub mod plan;
 pub mod record;
 pub mod redaction;
 pub mod session_tree;
+pub mod sync;
 pub mod trailer;
