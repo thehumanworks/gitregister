@@ -74,6 +74,19 @@ Must not change: the kernel, other modules of `core` (say so under "Needs a deci
 6. Property tests (seeded, 10,000 cases): for random sessions with random replacement chains, tombstones and subsets of content on two sides, (a) merging gives the same snapshot set in both orders, `merge(a, a)` keeps exactly what `judge` calls used in `a` (not all of `a`: a replaced snapshot is dropped), and merging a tree that holds only used snapshots with itself keeps all of it; (b) every kept snapshot is current by the ledger; (c) merging three copies in any order and grouping keeps the same set; (d) after adding any record to the ledger, the kept set never gains a snapshot that the earlier ledger did not call current, unless the record is that snapshot's entry.
 7. `scripts/gate fast` prints `RESULT: PASS`; mutation testing of the new file leaves no surviving mutant, or each survivor is listed with the reason it is equivalent.
 
+## Revision 2 (after the first report)
+
+The six questions of the report are decided. Five are about `sync` and are now in FORMATS §3.0, §3.3 and §4 and in ARCHITECTURE §5.5 step 7; they change nothing in this module, which is accepted as reported.
+
+1. A session with a record of unknown format among its entries or tombstones is not published and its ref on a remote is not touched (FORMATS §3.0). The ledger query that `sync` needs for this comes with the sync packet.
+2. A readable purge Tombstone deletes the ref whole, whoever wrote it, also when the tree is of a newer format (FORMATS §4).
+3. A snapshot in a remote's tree with no entry at all sends `sync` back to step 1 (ARCHITECTURE §5.5).
+4. A snapshot with conflicting entries is kept by `merge`, as the vector says, and not sent to a remote that lacks it (FORMATS §3.3).
+5. `merge` with a tree of another session ignores that tree. Confirmed. The host never has such a pair: both trees come from refs of one session.
+6. An invalid tree on a remote is replaced by a writer that has a tree to write, and otherwise left and reported (FORMATS §4).
+
+REQ-NFR-007 belongs to this packet's list for the newer formats, as the report says.
+
 ## Out of scope
 
 Reading Git or computing Git object IDs. Fetching, pushing, compare-and-swap. Capture (which snapshot to create, `replaces`). Reading or rendering transcripts.

@@ -24,7 +24,7 @@ Updated: 2026-12-23
 | `M1-4-records` | accepted |
 | `M1-5-detectors` | accepted, after three rounds: the detector grammar is at version 2 (`docs/spec/DETECTORS.md`), attacked by the second model (`docs/plan/reviews/detectors-v2.md`) and by a long generated run (6,000,000 texts, 1,500,000 transcripts) |
 | `M1-6-ledger` | accepted, after two rounds: it found that a pair could be made impossible to unlink, which changed the format (DECISIONS D25) |
-| `M1-7-session-tree` | running |
+| `M1-7-session-tree` | accepted. Its report raised six questions about what `sync` may bring back, keep or lose; all are decided in FORMATS §3.0, §3.3, §4 and ARCHITECTURE §5.5 |
 | `V-1-kani-k1-k5-k7` | accepted: 13 harnesses for K1, K5 and K7, each shown to fail on broken code; all verified in 12 minutes; limits in ARCHITECTURE §8.4; SHA-256 vectors for every length from 0 to 200 bytes added |
 | `V-2-kani-k2-k3-k4-k6` | running |
 
@@ -40,6 +40,7 @@ Then: codex review of the M1 diff, `scripts/gate full`, close M1.
 - Hardening, to settle before M1 closes: `Assembler::json_string` escapes a whole piece before it checks the size (up to six times the piece in memory for a moment); `UnionError` has no `Display`; `RecordError::Encoding` cannot be reached by a test.
 - The core test suite takes about 28 s of the gate's 30 s (detector fixtures 11 s, redaction properties 10 s). To settle before M1-6 and M1-7 add theirs: a larger limit, or fewer generated cases in the gate with the long run moved to `gate full`.
 - The branch `dev` is on the owner's GitLab remote since 2026-12-23 (one push, on request). Later commits are local until the owner asks again.
+- For the sync packet (M4): the four cases where step 7 of ARCHITECTURE §5.5 holds back, each with an end-to-end test; `Ledger` needs a query for "this session has a record of unknown format among its entries or tombstones"; a session-tree function that tells a snapshot without any entry from a replaced one.
 - For the `verify` packet (M2): `ledger::read` stops at the first problem, and REQ-LEDGER-003 wants each one named. For queries (M2): the count of records of unknown format is for the whole ledger; REQ-NFR-007 needs to know whether the commit or session asked about is affected.
 - Remote names that differ only by case can collide as loose refs on a file system that ignores case, as in Git itself. To document with `init` (M2).
 - Design review 2 was run on revision 2 before the formats met more code; its dispositions are DECISIONS D23. Revision 3 itself is reviewed with the M1 diff.

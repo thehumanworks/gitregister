@@ -20,3 +20,4 @@ pub mod json;
 pub mod ledger;
 pub mod record;
 pub mod redaction;
+pub mod session_tree;
