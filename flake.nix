@@ -120,6 +120,15 @@
             ];
             # scripts/lib/devshell.sh looks for this to know it is inside the shell.
             GITREGISTER_DEVSHELL = "1";
+            # cargo looks for `cargo-clippy`, `cargo-fmt` and other subcommands in
+            # $CARGO_HOME/bin before PATH, so with the user's own ~/.cargo the gate ran
+            # the host's clippy and rustfmt, not the pinned ones (REQ-TOOL-001). A cargo
+            # home of our own has no bin directory; the product has no dependencies, so
+            # nothing is ever downloaded into it.
+            shellHook = ''
+              export CARGO_HOME="''${XDG_CACHE_HOME:-$HOME/.cache}/gitregister/cargo-home"
+              mkdir -p "$CARGO_HOME"
+            '';
           };
         }
       );
