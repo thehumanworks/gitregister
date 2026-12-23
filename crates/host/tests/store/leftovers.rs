@@ -1,0 +1,575 @@
+//! What killed writers leave, and who may take it away when (REQ-STORE-007, DECISIONS D31).
+
+use std::fs::{self, File};
+use std::io::Write;
+use std::process::{Command, Stdio};
+use std::time::{Duration, UNIX_EPOCH};
+
+use register_core::plan::StorePlan;
+use register_host::Leftover::{self, *};
+use register_host::{
+    Host, HostError, Leftovers, Limits, Locked, Output, Store, StoreError, Tidied,
+};
+use register_kernel::names::{LEDGER_REF, session_ref};
+
+use crate::apply::leftovers;
+use crate::make::{adding, link, redacted, session, snapshot};
+use crate::watched::{Fault, Watched, denied};
+use crate::{Fixture, host, moves, plant, wait_until};
+
+const HOUR: u64 = 3_600_000_000_000;
+/// When everything here was left behind.
+const LEFT: u64 = 1_766_430_000_000_000_000;
+
+/// Everything that an interrupted Git leaves, by kind.
+const LEFT_FILES: [(Leftover, &str); 14] = [
+    (RefLock, "refs/register/ledger.lock"),
+    (RefLock, "refs/register/sessions/ab/codex_1.lock"),
+    (RefLock, "refs/register/tmp/5-6-7/ledger.lock"),
+    (RefLock, "refs/register/tmp/other.lock"),
+    (RefLock, "refs/register/a/b/c/d.lock"),
+    (PackedRefsLock, "packed-refs.lock"),
+    (PackedRefsLock, "packed-refs.new"),
+    (UnfinishedPack, "objects/pack/tmp_pack_Ab12"),
+    (UnfinishedPack, "objects/pack/tmp_idx_Ab12"),
+    (UnfinishedObject, "objects/ab/tmp_obj_Ab12"),
+    (UnfinishedObject, "objects/tmp_obj_Ab12"),
+    (Keep, "objects/pack/pack-1.keep"),
+    (CrashReport, "fast_import_crash_77"),
+    (
+        TemporaryRef,
+        "refs/register/tmp/1766430000000000000-2-3/ledger",
+    ),
+];
+
+/// What looks like it and is not.
+const OTHER_FILES: [(&str, &str); 13] = [
+    ("objects/pack/pack-2.keep", ""),
+    ("objects/pack/pack-3.keep", "reason\n"),
+    ("objects/pack/pack-4.keep", "fast-import\n"),
+    (
+        "objects/pack/pack-5.keep",
+        "fast-import, and many more words that say why somebody keeps this pack",
+    ),
+    ("objects/pack/pack-2.pack", "fast-import"),
+    ("objects/pack/keep", "fast-import"),
+    ("objects/ab/keep.keep", "fast-import"),
+    ("objects/ab/lock.lock", ""),
+    ("objects/info/tmp_obj_Ab12", ""),
+    ("hooks/tmp_pack_Ab12", ""),
+    ("refs/other.lock", ""),
+    ("config.lock", ""),
+    ("old_fast_import_crash_7", ""),
+];
+
+fn put(store: &str, path: &str, content: &str) -> String {
+    let path = format!("{store}/{path}");
+    fs::create_dir_all(path.rsplit_once('/').unwrap().0).unwrap();
+    fs::write(&path, content).unwrap();
+    let time = UNIX_EPOCH + Duration::from_nanos(LEFT);
+    let file = File::options().write(true).open(&path).unwrap();
+    file.set_modified(time).unwrap();
+    path
+}
+
+/// A host whose clock shows this.
+fn at(fixture: &Fixture, time: u64) -> Watched {
+    let mut watched = Watched::new(host(&fixture.code));
+    watched.time = Some(time);
+    watched
+}
+
+/// How many there are of each kind.
+fn counts(found: &Leftovers) -> Vec<(Leftover, usize)> {
+    let all = [
+        TemporaryRef,
+        RefLock,
+        PackedRefsLock,
+        UnfinishedPack,
+        UnfinishedObject,
+        Keep,
+        CrashReport,
+    ];
+    let counts = all.map(|kind| (kind, found.of(kind)));
+    let some: Vec<_> = counts.into_iter().filter(|(_, count)| *count > 0).collect();
+    assert_eq!(found.is_empty(), some.is_empty());
+    some
+}
+
+/// Who asks for tidying up.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Who {
+    WithLock,
+    WithoutLocks,
+    /// A person who says that nothing else is running.
+    Person,
+}
+
+fn tidy(watched: &mut Watched, fixture: &Fixture, who: Who) -> Tidied {
+    let mut store = Store::new(watched, &fixture.layout, Limits::default());
+    let tidied = match who {
+        Who::WithLock => store.tidy(Locked::Held),
+        Who::WithoutLocks => store.tidy(Locked::Unsupported),
+        Who::Person => store.tidy_undisturbed(),
+    };
+    tidied.unwrap()
+}
+
+// REQ-STORE-007: each alone, so that none is found only beside another.
+#[test]
+fn each_kind_is_found_and_removed() {
+    let mut fixture = Fixture::new("sha1");
+    let first = moves(fixture.apply(&adding(None, vec![link(1, 1, 0)])));
+    let (store, commit) = (fixture.layout.store(), first.ledger.unwrap());
+    let refs = fixture.refs();
+    for (kind, path) in LEFT_FILES {
+        for who in [Who::WithLock, Who::WithoutLocks, Who::Person] {
+            let full = match kind {
+                TemporaryRef => {
+                    plant::point(&store, path, commit.as_str());
+                    format!("{store}/{path}")
+                }
+                Keep => put(&store, path, "fast-import"),
+                _ => put(&store, path, ""),
+            };
+            // An hour is not more than an hour, and a time that is still to come is no age at all.
+            for time in [LEFT - 1, LEFT + HOUR] {
+                let mut early = at(&fixture, time);
+                let lock = match who {
+                    Who::WithoutLocks => Locked::Unsupported,
+                    Who::WithLock => Locked::Held,
+                    Who::Person => Locked::Busy,
+                };
+                let mut reader = Store::new(&mut early, &fixture.layout, Limits::default());
+                let found = reader.leftovers(lock).unwrap();
+                if who != Who::WithoutLocks {
+                    assert_eq!(counts(&found), [(kind, 1)], "{path} {who:?}");
+                    continue;
+                }
+                assert_eq!(counts(&found), [], "{path}");
+                assert_eq!(tidy(&mut early, &fixture, who), Tidied::default(), "{path}");
+                assert!(fs::exists(&full).unwrap(), "{path}");
+            }
+            let mut late = at(&fixture, LEFT + HOUR + 1);
+            let mut reader = Store::new(&mut late, &fixture.layout, Limits::default());
+            let found = reader.leftovers(Locked::Unsupported).unwrap();
+            assert_eq!(counts(&found), [(kind, 1)], "{path}");
+            assert!(fs::exists(&full).unwrap(), "looking removes nothing");
+            let expected = Tidied {
+                removed: found,
+                ..Tidied::default()
+            };
+            // Only without locks the time matters.
+            let time = LEFT + u64::from(who == Who::WithoutLocks) * (HOUR + 1);
+            assert_eq!(
+                tidy(&mut at(&fixture, time), &fixture, who),
+                expected,
+                "{path}"
+            );
+            assert!(!fs::exists(&full).unwrap(), "{path} {who:?}");
+            assert_eq!(leftovers(&fixture), [""; 0], "{path} {who:?}");
+            assert_eq!(fixture.refs(), refs);
+            let mut after = Store::new(&mut late, &fixture.layout, Limits::default());
+            assert!(after.leftovers(Locked::Held).unwrap().is_empty());
+        }
+    }
+}
+
+// REQ-STORE-007: the things of others stay, whoever asks and however old they are.
+#[test]
+fn what_no_killed_writer_left_stays() {
+    let mut fixture = Fixture::new("sha1");
+    let first = moves(fixture.apply(&adding(None, vec![link(1, 1, 0)])));
+    let store = fixture.layout.store();
+    let mut paths: Vec<String> = OTHER_FILES
+        .iter()
+        .map(|(path, content)| put(&store, path, content))
+        .collect();
+    let foreign = "refs/register/tmp/other/ledger";
+    plant::point(&store, foreign, first.ledger.unwrap().as_str());
+    paths.push(format!("{store}/{foreign}"));
+    // Names of leftovers on things that are no files.
+    for path in [
+        "refs/register/x.lock",
+        "objects/pack/tmp_x",
+        "packed-refs.new",
+    ] {
+        let path = format!("{store}/{path}");
+        fs::create_dir_all(&path).unwrap();
+        paths.push(path);
+    }
+    let link_to_lock = format!("{store}/refs/register/link.lock");
+    std::os::unix::fs::symlink("/nowhere", &link_to_lock).unwrap();
+    let refs = fixture.refs();
+    for who in [Who::WithLock, Who::WithoutLocks, Who::Person] {
+        let mut late = at(&fixture, LEFT + 1000 * HOUR);
+        let mut reader = Store::new(&mut late, &fixture.layout, Limits::default());
+        assert!(reader.leftovers(Locked::Held).unwrap().is_empty());
+        assert_eq!(tidy(&mut late, &fixture, who), Tidied::default());
+        for path in &paths {
+            assert!(fs::exists(path).unwrap(), "{path}");
+        }
+        assert!(fs::symlink_metadata(&link_to_lock).is_ok());
+        assert_eq!(fixture.refs(), refs);
+    }
+}
+
+// REQ-STORE-007: together they are counted by kind, and an attempt's empty directory goes too.
+#[test]
+fn everything_goes_at_once_and_is_counted() {
+    let mut fixture = Fixture::new("sha256");
+    let first = moves(fixture.apply(&adding(None, vec![link(1, 1, 0)])));
+    let store = fixture.layout.store();
+    for (kind, path) in LEFT_FILES {
+        match kind {
+            TemporaryRef => plant::point(&store, path, first.ledger.as_ref().unwrap().as_str()),
+            _ => drop(put(&store, path, "fast-import")),
+        }
+    }
+    let run = |time: u64| format!("{store}/refs/register/tmp/{time}-1-2");
+    let (old, new) = (run(LEFT), run(LEFT + HOUR));
+    let odd = format!("{store}/refs/register/tmp/odd");
+    let make = || [&old, &new, &odd].map(|run| fs::create_dir_all(run).unwrap());
+    let expected = [
+        (TemporaryRef, 1),
+        (RefLock, 5),
+        (PackedRefsLock, 2),
+        (UnfinishedPack, 2),
+        (UnfinishedObject, 2),
+        (Keep, 1),
+        (CrashReport, 1),
+    ];
+    make();
+    let mut late = at(&fixture, LEFT + HOUR + 1);
+    late.not_utf8 = Some(format!("{store}/refs/register"));
+    let tidied = tidy(&mut late, &fixture, Who::WithoutLocks);
+    assert_eq!(counts(&tidied.removed), expected);
+    assert_eq!((tidied.not_utf8, tidied.problem), (1, None));
+    let are_there = || [&old, &new, &odd].map(|run| fs::exists(run).unwrap());
+    // Another writer can be about to put a ref into the new one, and the name of the third says nothing.
+    assert_eq!(are_there(), [false, true, true]);
+    make();
+    assert_eq!(tidy(&mut late, &fixture, Who::WithLock).problem, None);
+    assert_eq!(are_there(), [false, false, false]);
+}
+
+// REQ-STORE-007: whoever does not have the lock although there are locks does nothing at all.
+#[test]
+fn a_busy_store_is_not_tidied() {
+    let fixture = Fixture::new("sha1");
+    let mut watched = at(&fixture, LEFT);
+    let mut store = Store::new(&mut watched, &fixture.layout, Limits::default());
+    assert_eq!(store.tidy(Locked::Busy), Err(StoreError::Busy));
+    assert_eq!(watched.calls, 0);
+}
+
+// REQ-STORE-007, REQ-NFR-006: one thing that fails is reported and does not keep the others from going.
+#[test]
+fn a_failure_does_not_stop_the_rest() {
+    let mut fixture = Fixture::new("sha1");
+    moves(fixture.apply(&adding(None, vec![link(1, 1, 0)])));
+    fixture.git(&["repack", "-a", "-d", "-q"]);
+    let store = fixture.layout.store();
+    let paths = [
+        "packed-refs.lock",
+        "refs/register/ledger.lock",
+        "objects/pack/pack-1.keep",
+        "objects/tmp_obj_x",
+    ];
+    let failure = Some(StoreError::Host(HostError::Killed {
+        program: "test".to_string(),
+        signal: 9,
+    }));
+    for who in [Who::WithLock, Who::WithoutLocks] {
+        let mut calls = 1;
+        let mut failed = 0;
+        for call in 1.. {
+            if call > calls {
+                break;
+            }
+            for path in paths {
+                put(&store, path, "fast-import");
+            }
+            let mut watched = at(&fixture, LEFT + 2 * HOUR);
+            watched.fault = Some((call, Fault::Fails));
+            let mut store = Store::new(&mut watched, &fixture.layout, Limits::default());
+            let lock = match who {
+                Who::WithLock => Locked::Held,
+                _ => Locked::Unsupported,
+            };
+            let tidied = store.tidy(lock);
+            calls = watched.calls;
+            // Only the refs have to be readable.
+            let Ok(tidied) = tidied else {
+                failed += 1;
+                assert_eq!(leftovers(&fixture), [""; 0]);
+                continue;
+            };
+            assert_eq!(tidied.problem, failure, "{who:?} {call}");
+            let left = leftovers(&fixture).len();
+            assert!(left < paths.len(), "{who:?} {call}");
+            let removed: usize = counts(&tidied.removed).iter().map(|(_, count)| count).sum();
+            assert_eq!(removed + left, paths.len(), "{who:?} {call}");
+            // The check says that it cannot say, instead of saying that there is nothing.
+            let mut watched = at(&fixture, LEFT + 2 * HOUR);
+            watched.fault = Some((call.min(5), Fault::Fails));
+            let mut store = Store::new(&mut watched, &fixture.layout, Limits::default());
+            assert_eq!(store.leftovers(lock).err(), failure);
+        }
+        assert_eq!(failed, 1);
+    }
+}
+
+/// A plan with a record and a session.
+fn plan_of(fixture: &mut Fixture, number: u64) -> StorePlan<'static> {
+    adding(fixture.head(), vec![link(number, 1, 0)])
+}
+
+// REQ-STORE-007: the next plan has nothing to do with what the killed one was about, and still leaves nothing behind.
+#[test]
+fn a_write_about_something_else_takes_the_locks_away() {
+    let mut fixture = Fixture::new("sha1");
+    let store = fixture.layout.store();
+    let (of, text) = (session(1), redacted("text"));
+    let plan = plan_of(&mut fixture, 1);
+    moves(fixture.apply(&plan));
+    let mut plan = adding(fixture.head(), vec![]);
+    plan.replace_session(&of, None, vec![snapshot(&of, 1, &text)])
+        .unwrap();
+    moves(fixture.apply(&plan));
+    // Git was killed while it replaced the session.
+    let name = session_ref(of.id().as_str()).unwrap();
+    for path in [
+        &*format!("{name}.lock"),
+        "packed-refs.lock",
+        "packed-refs.new",
+    ] {
+        put(&store, path, "");
+    }
+    let plan = plan_of(&mut fixture, 2);
+    moves(fixture.apply(&plan));
+    assert_eq!(leftovers(&fixture), [""; 0]);
+    // The session can be replaced at once.
+    let mut plan = adding(fixture.head(), vec![]);
+    let old = crate::session_head(&mut fixture.host, &fixture.layout, &of);
+    plan.replace_session(&of, old, vec![snapshot(&of, 2, &text)])
+        .unwrap();
+    assert_eq!(moves(fixture.apply(&plan)).sessions.len(), 1);
+}
+
+// REQ-STORE-007, REQ-NFR-006: on a filesystem without locks, all the way. Each lock alone is in the way for an hour.
+#[test]
+fn without_locks_a_write_goes_through_after_an_hour() {
+    let of = session(1);
+    let text = redacted("text");
+    let session_lock = format!("{}.lock", session_ref(of.id().as_str()).unwrap());
+    let ledger_lock = format!("{LEDGER_REF}.lock");
+    let all = [
+        &ledger_lock,
+        &session_lock,
+        "packed-refs.lock",
+        "packed-refs.new",
+    ];
+    // What is reported when all are there is the first of them.
+    for stale in [&all[..], &all[1..2], &all[2..3], &all[3..]] {
+        let mut fixture = Fixture::new("sha1");
+        let store = fixture.layout.store();
+        let gone = session(2);
+        let mut plan = adding(None, vec![link(1, 1, 0)]);
+        plan.replace_session(&gone, None, vec![snapshot(&gone, 1, &text)])
+            .unwrap();
+        let first = moves(fixture.store().apply(&plan, Locked::Unsupported));
+        // To delete a ref from here, Git writes the whole file anew.
+        fixture.git(&["pack-refs", "--all"]);
+        let mut plan = adding(first.ledger, vec![link(2, 1, 0)]);
+        plan.replace_session(&of, None, vec![snapshot(&of, 1, &text)])
+            .unwrap();
+        plan.delete_session(&gone, first.sessions[gone.id()].clone().unwrap())
+            .unwrap();
+        let refs = fixture.refs();
+        let locks: Vec<String> = stale.iter().map(|path| put(&store, path, "")).collect();
+        for time in [LEFT + 1, LEFT + HOUR] {
+            let mut watched = at(&fixture, time);
+            let error = watched.apply(&fixture.layout, &plan, Locked::Unsupported);
+            let error = error.unwrap_err();
+            let path = locks[0].clone();
+            assert_eq!(error, StoreError::LockedByGit { path });
+            let text = error.to_string();
+            for part in [&*locks[0], "after an hour", "git register repair"] {
+                assert!(text.contains(part), "{text}");
+            }
+            assert!(locks.iter().all(|lock| fs::exists(lock).unwrap()));
+            // No ref that somebody reads moved.
+            let now = fixture.refs();
+            let real = now.lines().filter(|line| !line.contains("/tmp/"));
+            assert!(real.eq(refs.lines()));
+        }
+        // The temporary refs of the two writes were made when that clock said it, and are an hour old as well.
+        let mut later = at(&fixture, LEFT + 2 * HOUR + 1);
+        let moved = moves(later.apply(&fixture.layout, &plan, Locked::Unsupported));
+        assert!(moved.ledger.is_some() && moved.sessions.len() == 2);
+        assert_eq!(leftovers(&fixture), [""; 0]);
+    }
+}
+
+// REQ-STORE-007, REQ-NFR-006: with the lock, a Git lock that comes after tidying up belongs to somebody at work.
+#[test]
+fn a_lock_that_comes_during_the_write_is_reported_and_stays() {
+    let mut fixture = Fixture::new("sha1");
+    let store = fixture.layout.store();
+    let plan = plan_of(&mut fixture, 1);
+    moves(fixture.apply(&plan));
+    let plan = plan_of(&mut fixture, 2);
+    let path = format!("{store}/{LEDGER_REF}.lock");
+    let mut watched = Watched::new(host(&fixture.code));
+    let of_somebody = path.clone();
+    watched.before = Some((
+        "update-ref",
+        Box::new(move || fs::write(of_somebody, "").unwrap()),
+    ));
+    let error = watched.apply(&fixture.layout, &plan, Locked::Held);
+    assert_eq!(error, Err(StoreError::LockedByGit { path: path.clone() }));
+    assert!(fs::exists(&path).unwrap());
+    moves(fixture.apply(&plan));
+    assert_eq!(leftovers(&fixture), [""; 0]);
+}
+
+// REQ-STORE-007: a pack that somebody keeps on purpose is kept, and can be read.
+#[test]
+fn a_pack_that_somebody_keeps_stays() {
+    let mut fixture = Fixture::new("sha1");
+    let store = fixture.layout.store();
+    let blob = plant::object(&store, "blob", b"kept on purpose");
+    let pack = Command::new("git")
+        .args(["pack-objects", "--stdout", "-q"])
+        .current_dir(&store)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .and_then(|mut git| {
+            git.stdin
+                .take()
+                .unwrap()
+                .write_all(format!("{blob}\n").as_bytes())?;
+            git.wait_with_output()
+        });
+    let pack = pack.unwrap().stdout;
+    let printed = plant::git_with(&store, &["index-pack", "--stdin", "--keep=reason"], &pack);
+    let name = printed.trim_end().strip_prefix("keep\t").unwrap();
+    let keep = format!("{store}/objects/pack/pack-{name}.keep");
+    assert!(fs::exists(&keep).unwrap());
+    // From now on only the pack has it.
+    fs::remove_file(format!("{store}/objects/{}/{}", &blob[..2], &blob[2..])).unwrap();
+    for number in 1..3 {
+        let plan = plan_of(&mut fixture, number);
+        moves(fixture.apply(&plan));
+        assert_eq!(fs::read(&keep).unwrap(), b"reason\n");
+        fixture.git(&["repack", "-a", "-d", "-q"]);
+        assert_eq!(fixture.git(&["cat-file", "blob", &blob]), "kept on purpose");
+    }
+}
+
+// REQ-STORE-007: the word in the file is Git's, so a real `fast-import` has to show it.
+#[test]
+fn the_file_with_which_fast_import_keeps_its_pack_is_known() {
+    let mut fixture = Fixture::new("sha1");
+    let store = fixture.layout.store();
+    let mut git = Command::new("git")
+        .args(["-c", "fastimport.unpackLimit=0", "fast-import", "--quiet"])
+        .current_dir(&store)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = git.stdin.take().unwrap();
+    // At a checkpoint the pack is finished and kept. The next one is begun.
+    input
+        .write_all(b"blob\nmark :1\ndata 4\nkept\ncheckpoint\nblob\ndata 4\nmore\n")
+        .unwrap();
+    input.flush().unwrap();
+    let packs = format!("{store}/objects/pack");
+    let names = || -> Vec<String> {
+        let entries = fs::read_dir(&packs).unwrap();
+        let names = entries.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+        names.collect()
+    };
+    let is_there = |test: &dyn Fn(&str) -> bool| names().iter().any(|name| test(name));
+    wait_until("a kept pack and one that is not finished", || {
+        is_there(&|name| name.ends_with(".idx") && !name.starts_with("tmp_"))
+            && is_there(&|name| name.ends_with(".keep"))
+            && is_there(&|name| name.starts_with("tmp_pack_"))
+    });
+    git.kill().unwrap();
+    git.wait().unwrap();
+    let found = fixture.store().leftovers(Locked::Held).unwrap();
+    assert_eq!(counts(&found), [(UnfinishedPack, 1), (Keep, 1)]);
+    let tidied = fixture.store().tidy(Locked::Held).unwrap();
+    assert_eq!(tidied.removed, found);
+    assert_eq!(leftovers(&fixture), [""; 0]);
+    let of_blob = plant::git_with(&store, &["hash-object", "--stdin"], b"kept");
+    assert_eq!(
+        fixture.git(&["cat-file", "blob", of_blob.trim_end()]),
+        "kept"
+    );
+}
+
+// REQ-STORE-007: a real file and the real clock, which a wrong unit of either would show.
+#[test]
+fn the_age_is_that_of_the_file_and_the_clock_of_the_host() {
+    let fixture = Fixture::new("sha1");
+    let path = format!("{}/packed-refs.lock", fixture.layout.store());
+    fs::write(&path, "").unwrap();
+    let mut watched = Watched::new(host(&fixture.code));
+    assert_eq!(
+        tidy(&mut watched, &fixture, Who::WithoutLocks),
+        Tidied::default()
+    );
+    watched.time = Some(watched.inner.now() + HOUR + HOUR / 60);
+    let tidied = tidy(&mut watched, &fixture, Who::WithoutLocks);
+    assert_eq!(counts(&tidied.removed), [(PackedRefsLock, 1)]);
+}
+
+// REQ-STORE-007: a file that somebody else takes away while this looks is no problem.
+#[test]
+fn what_vanishes_meanwhile_is_no_problem() {
+    let fixture = Fixture::new("sha1");
+    for who in [Who::WithLock, Who::WithoutLocks] {
+        let store = fixture.layout.store();
+        let path = put(&store, "objects/pack/pack-1.keep", "fast-import");
+        let mut watched = at(&fixture, LEFT + 2 * HOUR);
+        watched.vanishes = Some(path);
+        assert_eq!(tidy(&mut watched, &fixture, who), Tidied::default());
+        assert_eq!(watched.vanishes, None);
+    }
+    let path = put(&fixture.layout.store(), "packed-refs.lock", "");
+    let mut watched = at(&fixture, LEFT + 2 * HOUR);
+    watched.vanishes = Some(path);
+    let tidied = tidy(&mut watched, &fixture, Who::WithoutLocks);
+    assert_eq!(tidied, Tidied::default());
+    assert_eq!(watched.vanishes, None);
+}
+
+// REQ-STORE-007: a transaction that fails is explained by a lock only when there is one, and what cannot be looked at is
+// said.
+#[test]
+fn a_transaction_that_fails_for_no_reason_that_can_be_seen() {
+    let fixture = Fixture::new("sha1");
+    let lock = format!("{}/refs/register/ledger.lock", fixture.layout.store());
+    let failed = HostError::GitFailed {
+        operation: "update-ref",
+        status: 128,
+    };
+    for (path, expected) in [(None, failed), (Some(lock.clone()), denied(&lock))] {
+        let mut watched = at(&fixture, LEFT);
+        watched.denied = path;
+        let printed = Output {
+            status: 128,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+        };
+        watched.answer = Some(("update-ref", printed));
+        let plan = adding(None, vec![link(1, 1, 0)]);
+        let applied = watched.apply(&fixture.layout, &plan, Locked::Held);
+        assert_eq!(applied, Err(StoreError::Host(expected)));
+        assert_eq!(fixture.refs(), "");
+    }
+}

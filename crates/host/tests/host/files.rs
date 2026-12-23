@@ -7,7 +7,7 @@ use std::time::Duration;
 use register_host::{EntryKind, Host, HostError};
 
 use crate::support::TempDir;
-use crate::{child, host};
+use crate::{child, host, wait_until};
 
 const TEMPORARY: &str = ".gitregister.tmp";
 
@@ -27,10 +27,15 @@ fn a_writer_that_is_killed_leaves_the_old_content_or_the_new() {
     let dir = TempDir::new();
     let path = dir.at("state");
     let mut left = 0;
-    for round in 0..25 {
+    let mut round = 0;
+    // On a busy machine many kills can come between two writes. Then there are more of them.
+    while round < 25 || (left == 0 && round < 1000) {
+        let _ = fs::remove_file(&path);
         let writer = child::start("write", &path);
-        std::thread::sleep(Duration::from_millis(10 + round));
+        wait_until("the first write", || !names(&dir).is_empty());
+        std::thread::sleep(Duration::from_millis(round % 25));
         child::kill(writer);
+        round += 1;
         if let Ok(bytes) = fs::read(&path) {
             assert_eq!(bytes.len(), child::WRITTEN);
             assert!(bytes.iter().all(|byte| *byte == bytes[0]));
@@ -38,7 +43,7 @@ fn a_writer_that_is_killed_leaves_the_old_content_or_the_new() {
         left += usize::from(names(&dir).contains(&TEMPORARY.to_string()));
         assert!(names(&dir).len() <= 2, "leftovers pile up");
     }
-    assert!(left > 0, "no writer was killed in time");
+    assert!(left > 0, "no writer was killed while it wrote");
     host("/").write_file_atomic(&path, b"after").unwrap();
     assert_eq!(names(&dir), ["state"]);
     assert_eq!(fs::read(&path).unwrap(), b"after");

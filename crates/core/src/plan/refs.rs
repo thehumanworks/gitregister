@@ -108,6 +108,16 @@ pub enum Decision {
     Transaction { input: Vec<u8>, moves: Moves },
 }
 
+/// What a plan wants of the ref of a session.
+struct Step<'a> {
+    id: &'a SessionId,
+    change: &'a SessionChange<'a>,
+    /// Where the ref is to point, or none when it is to be deleted.
+    new: Option<&'a CommitId>,
+    /// Whether it is like that already.
+    is_done: bool,
+}
+
 impl Written<'_> {
     /// What to do with the refs, given how they are now.
     pub fn decide(&self, current: &Refs) -> Decision {
@@ -116,18 +126,25 @@ impl Written<'_> {
             .filter_map(|(place, id)| Some((place.session.as_ref()?, id)))
             .collect();
         let sessions = self.plan.sessions.iter();
-        let open: Vec<(&SessionId, &SessionChange<'_>, Option<&CommitId>)> = sessions
-            .map(|(id, change)| (id, change, of_sessions.get(id).copied()))
-            .filter(|(id, _, new)| current.sessions.get(*id) != *new)
+        let sessions: Vec<Step<'_>> = sessions
+            .map(|(id, change)| {
+                let new = of_sessions.get(id).copied();
+                let is_done = current.sessions.get(id) == new;
+                Step {
+                    id,
+                    change,
+                    new,
+                    is_done,
+                }
+            })
             .collect();
-        if self.added.is_empty() && open.is_empty() {
+        if self.added.is_empty() && sessions.iter().all(|step| step.is_done) {
             return Decision::Nothing;
         }
-        let is_as_planned = current.ledger.as_ref() == self.plan.base()
-            && open
-                .iter()
-                .all(|(id, change, _)| current.sessions.get(*id) == change.old.as_ref());
-        if !is_as_planned {
+        let is_as_planned = |step: &Step<'_>| {
+            step.is_done || current.sessions.get(step.id) == step.change.old.as_ref()
+        };
+        if current.ledger.as_ref() != self.plan.base() || !sessions.iter().all(is_as_planned) {
             return Decision::Moved;
         }
 
@@ -143,18 +160,26 @@ impl Written<'_> {
             // The sessions were planned from this ledger, so it must still be there.
             None => transaction.verify(LEDGER_REF, self.plan.base()),
         }
-        for (_, change, new) in &open {
-            transaction.change(&change.name, *new, change.old.as_ref());
+        for step in &sessions {
+            let name = &step.change.name;
+            if step.is_done {
+                // The rest was planned with this session in place. Another writer can move it until Git has its lock.
+                transaction.verify(name, step.new);
+            } else {
+                transaction.change(name, step.new, step.change.old.as_ref());
+            }
         }
         for (place, id) in &self.commits {
             transaction.change(&place.name(), None, Some(id));
         }
-        let moved = |(id, _, new): (&SessionId, _, Option<&CommitId>)| (id.clone(), new.cloned());
+        let moving = sessions.into_iter().filter(|step| !step.is_done);
         Decision::Transaction {
             input: transaction.finish(),
             moves: Moves {
                 ledger: ledger.cloned(),
-                sessions: open.into_iter().map(moved).collect(),
+                sessions: moving
+                    .map(|step| (step.id.clone(), step.new.cloned()))
+                    .collect(),
             },
         }
     }

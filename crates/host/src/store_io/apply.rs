@@ -12,8 +12,9 @@ use register_core::plan::{Decision, Moves, Refs, Run, StorePlan, Written};
 use register_kernel::names::{FORMAT_PATH, LEDGER_REF};
 
 use super::ledger::at;
+use super::leftovers::{Others, PACKED_REFS};
 use super::objects::Object;
-use super::refs::TEMP_REFS;
+use super::refs::Found;
 use super::{ObjectKind, Store, StoreError, failed};
 use crate::{Host, Locked};
 
@@ -37,16 +38,13 @@ impl<H: Host> Store<'_, H> {
     /// Writes `plan`. `lock` is what [`Host::try_lock`] answered for the lock of the store: the caller holds the lock
     /// from before it read the store until this returns, or the filesystem has no locks.
     pub fn apply(&mut self, plan: &StorePlan<'_>, lock: Locked) -> Result<Applied, StoreError> {
-        let is_alone = match lock {
-            Locked::Held => true,
-            Locked::Unsupported => false,
-            Locked::Busy => return Err(StoreError::Busy),
-        };
+        let others = Others::with(lock)?;
         if plan.is_empty() {
             return Ok(Applied::Done(Moves::default()));
         }
-        self.remove_leftover_files(is_alone);
-        let current = self.refs_of(plan, Some(is_alone))?;
+        // Best effort: what stays is looked for again by the next call.
+        let (found, _) = self.tidy_and_find(others, &names_of(plan))?;
+        let current = refs_of(plan, found);
         let files: BTreeMap<&str, &[u8]> = plan.files().collect();
         let present = match &current.ledger {
             Some(head) => self.present(head, &files)?,
@@ -64,12 +62,12 @@ impl<H: Host> Store<'_, H> {
         let written = import.written(&printed).ok_or(StoreError::Unexpected {
             operation: FAST_IMPORT,
         })?;
-        let applied = self.move_refs(plan, &written, current, is_alone);
+        let applied = self.move_refs(plan, &written, current);
         let is_committed =
             matches!(&applied, Ok(Applied::Done(moves)) if *moves != Moves::default());
         if !is_committed && let Some(input) = written.discard() {
             // Best effort: what stays is removed by a later call.
-            self.delete_refs(&input, Vec::new(), is_alone);
+            let _ = self.update_refs(&input);
         }
         applied
     }
@@ -79,7 +77,6 @@ impl<H: Host> Store<'_, H> {
         plan: &StorePlan<'_>,
         written: &Written<'_>,
         mut current: Refs,
-        is_alone: bool,
     ) -> Result<Applied, StoreError> {
         if let Some(new) = written.ledger_commit() {
             if let Some(base) = plan.base() {
@@ -90,7 +87,6 @@ impl<H: Host> Store<'_, H> {
                 self.check_addition(merged, new, |_| true)?;
             }
         }
-        let mut may_unlock = is_alone;
         loop {
             let (input, moves) = match written.decide(&current) {
                 Decision::Nothing => return Ok(Applied::Done(Moves::default())),
@@ -102,37 +98,31 @@ impl<H: Host> Store<'_, H> {
                 return Ok(Applied::Done(moves));
             }
             // Another writer was faster, or a ref cannot be locked. The refs tell which.
-            let now = self.refs_of(plan, None)?;
+            let now = refs_of(plan, self.find(&names_of(plan))?);
             if now == current {
-                if !may_unlock {
-                    return Err(failed(UPDATE_REF, status));
-                }
-                may_unlock = false;
-                let refs = plan.session_refs().map(|(_, name)| name);
-                self.remove_ref_locks(refs.chain([LEDGER_REF]).map(str::to_string));
+                let in_the_way = self.lock_of_git(plan)?;
+                return Err(in_the_way.map_or(failed(UPDATE_REF, status), |path| {
+                    StoreError::LockedByGit { path }
+                }));
             }
             current = now;
         }
     }
 
-    /// The refs of the plan as they are. With `clean`, temporary refs that earlier calls left are deleted: all of them
-    /// when it is true, and otherwise only old ones, because another writer may be at work.
-    fn refs_of(&mut self, plan: &StorePlan<'_>, clean: Option<bool>) -> Result<Refs, StoreError> {
-        let mut names = vec![LEDGER_REF];
-        names.extend(clean.map(|_| TEMP_REFS));
-        names.extend(plan.session_refs().map(|(_, name)| name));
-        let mut found = self.find(&names)?;
-        let refs = Refs {
-            ledger: found.remove(LEDGER_REF),
-            sessions: plan
-                .session_refs()
-                .filter_map(|(id, name)| Some((id.clone(), found.remove(name)?)))
-                .collect(),
-        };
-        if let Some(is_alone) = clean {
-            self.delete_leftover_refs(found, is_alone);
+    /// The file with which some Git locks a ref of the plan, if there is one. Git waited for it before it gave up.
+    fn lock_of_git(&mut self, plan: &StorePlan<'_>) -> Result<Option<String>, StoreError> {
+        let refs = names_of(plan)
+            .into_iter()
+            .map(|name| format!("{name}.lock"));
+        for name in refs.chain(PACKED_REFS.map(str::to_string)) {
+            let path = format!("{}/{name}", self.directory);
+            match self.host.metadata(&path) {
+                Ok(_) => return Ok(Some(path)),
+                Err(error) if error.is_not_found() => {}
+                Err(error) => return Err(error.into()),
+            }
         }
-        Ok(refs)
+        Ok(None)
     }
 
     /// The paths among `files` that the ledger of `head` has, with the same content.
@@ -246,6 +236,23 @@ impl<H: Host> Store<'_, H> {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         Run::new(self.host.now(), std::process::id(), number)
+    }
+}
+
+/// The names of the refs that a plan is about.
+fn names_of<'p>(plan: &'p StorePlan<'_>) -> Vec<&'p str> {
+    let sessions = plan.session_refs().map(|(_, name)| name);
+    [LEDGER_REF].into_iter().chain(sessions).collect()
+}
+
+/// The refs that a plan is about, among those that were found.
+fn refs_of(plan: &StorePlan<'_>, mut found: Found) -> Refs {
+    let sessions = plan.session_refs();
+    Refs {
+        ledger: found.remove(LEDGER_REF),
+        sessions: sessions
+            .filter_map(|(id, name)| Some((id.clone(), found.remove(name)?)))
+            .collect(),
     }
 }
 

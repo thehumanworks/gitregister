@@ -6,8 +6,8 @@ use std::path::Path;
 use register_core::ids::{CommitId, SessionId};
 use register_core::ledger::{Content, Leaf, Ledger, MODE_FILE};
 use register_core::record::Record;
-use register_host::{LedgerPart, Limits, Store};
-use register_kernel::names::LEDGER_REF;
+use register_host::{LedgerPart, Limits, Object, ObjectKind, Output, Store, StoreError};
+use register_kernel::names::{LEDGER_REF, session_ref};
 
 use crate::make::{self, link, manifest, session, tombstone, void};
 use crate::plant::{self, File, file, ledger_format, record_path};
@@ -206,4 +206,167 @@ fn a_reader_stays_with_the_commit_that_it_started_from() {
         assert_eq!(fixture.store().read_ledger(&now).unwrap().len(), 2);
         assert_eq!(files(&store), before);
     }
+}
+
+// REQ-NFR-005, REQ-NFR-008: the names are those of the ledger itself, and the file `format` counts against the limit.
+#[test]
+fn the_paths_of_a_ledger_are_those_of_its_files() {
+    for format in FORMATS {
+        let mut fixture = Fixture::new(format);
+        let store = fixture.layout.store();
+        let mut numbers = Numbers::new(7);
+        let records = (0..40).map(|_| any_record(&mut numbers));
+        let mut files: BTreeMap<String, File> = records
+            .map(|record| {
+                let path = record.path().to_string();
+                (path.clone(), file(path, record.encode()))
+            })
+            .collect();
+        for newer in newer_files() {
+            files.insert(String::from_utf8(newer.path.clone()).unwrap(), newer);
+        }
+        files.insert("format".to_string(), ledger_format());
+        let all: Vec<File> = files.values().cloned().collect();
+        let commit = plant::commit(&store, &all);
+        let expected: Vec<String> = files.into_keys().collect();
+        let mut paths_with = |ledger_files| {
+            let limits = Limits {
+                ledger_files,
+                ..Limits::default()
+            };
+            fixture.store_with(limits).ledger_paths(&commit)
+        };
+        assert_eq!(paths_with(1_000_000), Ok(expected.clone()));
+        assert_eq!(paths_with(expected.len()), Ok(expected.clone()));
+        let limit = expected.len() - 1;
+        let commit = commit.clone();
+        let error = StoreError::TooLarge {
+            commit,
+            limit: limit as u64,
+        };
+        assert_eq!(paths_with(limit), Err(error));
+    }
+}
+
+// REQ-NFR-008
+#[test]
+fn a_listing_that_git_would_not_give_is_an_error() {
+    let fixture = Fixture::new("sha1");
+    let good = format!("100644 blob {}\tformat\0", "1".repeat(40));
+    for (listing, is_good) in [
+        (good.clone(), true),
+        (String::new(), true),
+        ("x\0".to_string(), false),
+        (good.clone() + "100644 blob 1 format\0", false),
+    ] {
+        let mut watched = Watched::new(host(&fixture.code));
+        let printed = Output {
+            status: 0,
+            stdout: listing.clone().into_bytes(),
+            stderr: Vec::new(),
+        };
+        watched.answer = Some(("ls-tree", printed));
+        let mut store = Store::new(&mut watched, &fixture.layout, Limits::default());
+        let paths = store.ledger_paths(&make::commit(1));
+        let operation = "ls-tree";
+        match is_good {
+            true => assert!(paths.is_ok()),
+            false => assert_eq!(
+                paths,
+                Err(StoreError::Unexpected { operation }),
+                "{listing}"
+            ),
+        }
+    }
+}
+
+// REQ-NFR-008: an object is missing, or it is of a kind and a size. Nothing else counts as being there.
+#[test]
+fn objects_are_measured_by_name() {
+    for format in FORMATS {
+        let mut fixture = Fixture::new(format);
+        let store = fixture.layout.store();
+        let blob = plant::object(&store, "blob", b"12345");
+        let nobody = "1".repeat(blob.len());
+        let files = [
+            file("a/b c", b"12345"),
+            plant::with_mode("160000", "module", &nobody),
+        ];
+        let commit = plant::commit(&store, &files);
+        let id = commit.as_str();
+        let names = [
+            blob.clone(),
+            id.to_string(),
+            format!("{id}:a"),
+            format!("{id}:a/b c"),
+            format!("{id}:a/none"),
+            format!("{id}:module"),
+            nobody,
+        ];
+        let found = fixture.store().measure(&names).unwrap();
+        let shape = |object: &Option<Object>| {
+            let object = object.as_ref()?;
+            Some((object.kind, object.size, object.id == blob))
+        };
+        let commit_size = fixture.git(&["cat-file", "-s", id]);
+        let tree_size = fixture.git(&["cat-file", "-s", &names[2]]);
+        let size = |text: &str| text.trim_end().parse::<u64>().unwrap();
+        let expected = [
+            Some((ObjectKind::Blob, 5, true)),
+            Some((ObjectKind::Commit, size(&commit_size), false)),
+            Some((ObjectKind::Tree, size(&tree_size), false)),
+            Some((ObjectKind::Blob, 5, true)),
+            None,
+            None,
+            None,
+        ];
+        assert_eq!(found.iter().map(shape).collect::<Vec<_>>(), expected);
+        assert_eq!(fixture.store().measure(&[]), Ok(vec![]));
+    }
+
+    let fixture = Fixture::new("sha1");
+    for odd in ["x\n", "x blob\n", "x thing 5\n", "", "x ambiguous\n"] {
+        let mut watched = Watched::new(host(&fixture.code));
+        let printed = Output {
+            status: 0,
+            stdout: odd.as_bytes().to_vec(),
+            stderr: Vec::new(),
+        };
+        watched.answer = Some(("cat-file", printed));
+        let mut store = Store::new(&mut watched, &fixture.layout, Limits::default());
+        let operation = "cat-file";
+        let found = store.measure(&["x".to_string()]);
+        assert_eq!(found, Err(StoreError::Unexpected { operation }), "{odd:?}");
+    }
+}
+
+// REQ-QUERY-009, REQ-NFR-008: the refs of sessions, and only those that are.
+#[test]
+fn the_refs_of_all_sessions_are_read_at_once() {
+    let mut fixture = Fixture::new("sha1");
+    assert_eq!(fixture.store().session_refs(), Ok(BTreeMap::new()));
+    let store = fixture.layout.store();
+    let commit = plant::commit(&store, &[ledger_format()]);
+    let ids = [1, 2, 3].map(|number| session(number).id().clone());
+    let names = ids.clone().map(|id| session_ref(id.as_str()).unwrap());
+    for name in [
+        &*names[0],
+        &names[1],
+        "refs/register/sessions/ab/other",
+        LEDGER_REF,
+    ] {
+        plant::point(&store, name, commit.as_str());
+    }
+    // One that is damaged, which Git leaves out.
+    let broken = format!("{store}/{}", names[2]);
+    std::fs::create_dir_all(broken.rsplit_once('/').unwrap().0).unwrap();
+    std::fs::write(&broken, "nonsense").unwrap();
+    let mut watched = Watched::new(host(&fixture.code));
+    let mut reader = Store::new(&mut watched, &fixture.layout, Limits::default());
+    let expected: BTreeMap<SessionId, CommitId> = ids[..2]
+        .iter()
+        .map(|id| (id.clone(), commit.clone()))
+        .collect();
+    assert_eq!(reader.session_refs(), Ok(expected));
+    assert_eq!(watched.calls, 1);
 }

@@ -1,8 +1,11 @@
 //! The checks: each a function from a fact to an outcome.
 
+use std::fmt::Display;
+
 use register_core::ledger::TreeProblem;
 use register_host::{
-    Damage, GitVersion, HostError, Layout, Locked, ObjectFormat, ObjectKind, StoreError,
+    Damage, GitVersion, HostError, Layout, Leftover, Leftovers, Locked, OLDEST_GIT, ObjectFormat,
+    ObjectKind, StoreError,
 };
 
 /// What a check found out.
@@ -56,7 +59,7 @@ fn fail(found: impl Into<String>, fix: impl Into<String>) -> Outcome {
 }
 
 /// The outcome of a check whose fact could not be read.
-fn unreadable(error: &HostError) -> Outcome {
+fn unreadable(error: &impl Display) -> Outcome {
     fail(
         error.to_string(),
         "check the permissions of that path, and that its disk works",
@@ -73,12 +76,6 @@ const SAFE_DIRECTORY: GitVersion = GitVersion {
 const NO_LAZY_FETCH: GitVersion = GitVersion {
     major: 2,
     minor: 45,
-};
-
-/// The oldest Git that works.
-const OLDEST: GitVersion = GitVersion {
-    major: 2,
-    minor: 34,
 };
 
 pub fn git(version: &Result<GitVersion, HostError>) -> Outcome {
@@ -99,9 +96,9 @@ pub fn git(version: &Result<GitVersion, HostError>) -> Outcome {
         Err(error) => return fail(error.to_string(), "check which git is first on PATH"),
     };
     let update = format!("install Git {NO_LAZY_FETCH} or later");
-    if version < OLDEST {
+    if version < OLDEST_GIT {
         fail(
-            format!("Git {version} is older than {OLDEST}, the oldest that works"),
+            format!("Git {version} is older than {OLDEST_GIT}, the oldest that works"),
             update,
         )
     } else if version < SAFE_DIRECTORY {
@@ -227,25 +224,28 @@ pub fn lock(fact: &Result<Option<Locked>, HostError>) -> Outcome {
     }
 }
 
-/// What interrupted writes left in the store.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Leftovers {
-    pub refs: usize,
-    pub crash_reports: usize,
-    pub files: usize,
-}
-
-pub fn leftovers(fact: &Result<Leftovers, HostError>, program: &str) -> Outcome {
+/// What interrupted writes left in the store: what the next write removes.
+pub fn leftovers(fact: &Result<Leftovers, StoreError>, program: &str) -> Outcome {
     match fact {
         Err(error) => unreadable(error),
-        Ok(left) if *left == Leftovers::default() => ok("none"),
-        Ok(left) => warn(
-            format!(
-                "from an interrupted write, or from one that is running: {} temporary refs, {} crash reports, {} unfinished files",
-                left.refs, left.crash_reports, left.files
-            ),
-            format!("{program} repair"),
-        ),
+        Ok(left) if left.is_empty() => ok("none"),
+        Ok(left) => {
+            let of = |kinds: &[Leftover]| kinds.iter().map(|kind| left.of(*kind)).sum::<usize>();
+            let refs = of(&[Leftover::TemporaryRef]);
+            let locks = of(&[Leftover::RefLock, Leftover::PackedRefsLock]);
+            let crash_reports = of(&[Leftover::CrashReport]);
+            let files = of(&[
+                Leftover::UnfinishedPack,
+                Leftover::UnfinishedObject,
+                Leftover::Keep,
+            ]);
+            warn(
+                format!(
+                    "from an interrupted write, or from one that is running: {refs} temporary refs, {locks} locks, {crash_reports} crash reports, {files} unfinished files"
+                ),
+                format!("{program} repair"),
+            )
+        }
     }
 }
 

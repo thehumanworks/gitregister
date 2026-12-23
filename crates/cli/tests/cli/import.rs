@@ -9,6 +9,7 @@ use register_core::ids::{SessionKey, SnapshotId};
 use register_core::json::Json;
 use register_core::ledger::{Ledger, SessionState};
 use register_core::record::{Body, Record, SessionBody, SessionEntry, SessionParts, Tombstone};
+use register_core::session_tree::MAX_SNAPSHOTS;
 use register_host::{Host, Limits, Locked, SessionManifests, Store};
 use register_kernel::names::{LEDGER_REF, session_ref};
 
@@ -192,6 +193,43 @@ fn a_file_is_captured_as_it_changes() {
         assert!(fixture.state().diverged());
         assert_eq!(Footprint::of(&fixture.code), before);
     }
+}
+
+// REQ-CAPTURE-005, FORMATS section 4: a session that is full takes no other capture, and says so. One that replaces an
+// old capture still has room.
+#[test]
+fn a_capture_beside_511_others_is_not_stored() {
+    let fixture = Fixture::with_store("sha1");
+    let texts: Vec<_> = (0..MAX_SNAPSHOTS)
+        .map(|number| make::redacted(&format!("state {number}\n")))
+        .collect();
+    // All but one, and then one that `import` can go on from.
+    let snapshots: Vec<_> = texts[1..]
+        .iter()
+        .map(|text| make::snapshot(&key(), 1, text))
+        .collect();
+    let entries = snapshots.iter().map(|one| make::entry(&one.manifest));
+    let mut plan = adding(None, entries.collect());
+    plan.replace_session(&key(), None, snapshots).unwrap();
+    let (mut host, layout) = (real(&fixture.code), fixture.layout());
+    let mut store = Store::new(&mut host, &layout, Limits::default());
+    store.apply(&plan, Locked::Unsupported).unwrap();
+    assert_eq!(word(&fixture.imported(EXAMPLE)), "captured");
+    assert_eq!(fixture.state().current().len(), 511);
+
+    let before = fixture.everything();
+    fixture.put(EXAMPLE.replace("Pick up", "Leave"));
+    let ran = fixture.import();
+    assert_eq!((ran.status, ran.out.as_str()), (2, ""));
+    let says = "my-agent:run_42 has 511 captures that stand beside each other";
+    assert!(ran.err.contains(says), "{}", ran.err);
+    assert!(ran.err.contains("this one is not stored"), "{}", ran.err);
+    assert!(ran.err.contains("new session") && ran.err.contains("`scrub`"));
+    assert_eq!(fixture.everything(), before);
+
+    let out = fixture.imported(&[EXAMPLE, MORE].concat());
+    assert_eq!(word(&out), "captured");
+    assert_eq!(fixture.session().snapshots().len(), 511);
 }
 
 // REQ-CAPTURE-010, REQ-CAPTURE-003: a file that names its parent is stored with it, in the manifest and in the ledger,
@@ -706,7 +744,12 @@ fn a_busy_lock_is_waited_for_and_not_for_ever() {
     // The lock is free again.
     let mut other = real(&fixture.code);
     let lock = format!("{}/lock", fixture.register());
-    assert_eq!(other.try_lock(&lock).unwrap(), Locked::Held);
+    // A program that another test is starting has every open file of this process for a moment, and so the lock.
+    let start = std::time::Instant::now();
+    while other.try_lock(&lock) != Ok(Locked::Held) {
+        assert!(start.elapsed().as_secs() < 120, "it was not let go of");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 // REQ-STORE-007, REQ-CAPTURE-005: without locks another writer can come between. The capture is then decided again on

@@ -16,10 +16,16 @@ const MAX_STDERR_BYTES: u64 = 64 * 1024;
 
 /// Runs `command` with `stdin` as its input and gives what it wrote. When there is no answer the program
 /// is ended before this returns.
-pub(crate) fn capture(
+pub(crate) fn capture(command: Command, program: &str, stdin: &[u8]) -> Result<Output, HostError> {
+    capture_with(command, program, stdin, Stdio::piped())
+}
+
+/// The same with a standard error of the caller's choice. What goes to another place than a pipe is not kept.
+pub(crate) fn capture_with(
     mut command: Command,
     program: &str,
     stdin: &[u8],
+    stderr: Stdio,
 ) -> Result<Output, HostError> {
     let input = if stdin.is_empty() {
         Stdio::null()
@@ -29,7 +35,7 @@ pub(crate) fn capture(
     let mut child = command
         .stdin(input)
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(stderr)
         .spawn()
         .map_err(HostError::io("start", program))?;
     let output = converse(&mut child, program, stdin);

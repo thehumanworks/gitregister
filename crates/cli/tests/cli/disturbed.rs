@@ -199,6 +199,10 @@ impl Host for &mut Disturbed {
         self.whole(|host| host.remove_file(path))
     }
 
+    fn remove_dir(&mut self, path: &str) -> Result<(), HostError> {
+        self.whole(|host| host.remove_dir(path))
+    }
+
     fn list_dir(&mut self, path: &str) -> Result<Listing, HostError> {
         self.whole(|host| host.list_dir(path))
     }

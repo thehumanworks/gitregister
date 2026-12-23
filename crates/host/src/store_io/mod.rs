@@ -15,7 +15,11 @@ mod session;
 pub use apply::Applied;
 pub use error::{Damage, ObjectKind, StoreError};
 pub use ledger::LedgerPart;
+pub use leftovers::{Leftover, Leftovers, Tidied};
+pub use objects::Object;
 pub use session::{SessionContent, SessionManifests};
+
+use register_core::session_tree::MAX_SNAPSHOTS;
 
 use crate::{Host, HostError, Layout, Output, Repo};
 
@@ -26,7 +30,8 @@ pub struct Limits {
     pub ledger_files: usize,
     /// Bytes in those files together. The default is 512 MiB.
     pub ledger_bytes: u64,
-    /// Files in the tree of a session: two for each snapshot and one. The default is 1,024.
+    /// Files in the tree of a session: two for each snapshot and one. The default is what a session tree can
+    /// have, 1,023.
     pub session_files: usize,
     /// Bytes in a transcript: `register.maxTranscriptBytes`. The default is 32 MiB.
     pub transcript_bytes: u64,
@@ -37,7 +42,7 @@ impl Default for Limits {
         Limits {
             ledger_files: 1_000_000,
             ledger_bytes: 512 * 1024 * 1024,
-            session_files: 1024,
+            session_files: 2 * MAX_SNAPSHOTS + 1,
             transcript_bytes: 32 * 1024 * 1024,
         }
     }

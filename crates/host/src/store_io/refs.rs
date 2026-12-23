@@ -2,7 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use register_core::ids::CommitId;
+use register_core::ids::{CommitId, SessionId};
+use register_kernel::names::parse_session_ref;
 
 use super::{Damage, ObjectKind, Store, StoreError, failed};
 use crate::{Host, Output};
@@ -15,6 +16,9 @@ const NAMES: usize = 500;
 
 /// Where the temporary refs are. A broken one is harmless, because nothing reads it.
 pub(super) const TEMP_REFS: &str = "refs/register/tmp";
+
+/// Where the refs of the sessions are.
+const SESSION_REFS: &str = "refs/register/sessions";
 
 /// Refs by name, with their object IDs.
 pub(super) type Found = BTreeMap<String, CommitId>;
@@ -53,6 +57,17 @@ impl<H: Host> Store<'_, H> {
         }
     }
 
+    /// Where the refs of all sessions point, read at once. A ref that holds no object ID is not there, and what the ID
+    /// names was not looked at.
+    pub fn session_refs(&mut self) -> Result<BTreeMap<SessionId, CommitId>, StoreError> {
+        let found = self.find(&[SESSION_REFS])?;
+        let of = |name: &str| SessionId::new(parse_session_ref(name)?);
+        let sessions = found.into_iter();
+        Ok(sessions
+            .filter_map(|(name, id)| Some((of(&name)?, id)))
+            .collect())
+    }
+
     /// The refs that have one of these names or are below one of them.
     pub(super) fn find(&mut self, names: &[&str]) -> Result<Found, StoreError> {
         let mut found = Found::new();
@@ -73,7 +88,7 @@ impl<H: Host> Store<'_, H> {
             }
             // Git complains about some ref. It matters only when it is one of these.
             for name in names.iter().filter(|name| !found.contains_key(**name)) {
-                if *name != TEMP_REFS {
+                if ![TEMP_REFS, SESSION_REFS].contains(name) {
                     let alone = self.find_some(&[name])?;
                     check_absent(name, &alone)?;
                 }

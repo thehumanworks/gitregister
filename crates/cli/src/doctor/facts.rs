@@ -1,11 +1,11 @@
 //! Finding out the facts for the checks. The lock is the only thing that is touched, and only when its file is there.
 
 use register_host::{
-    EntryKind, GitVersion, Host, HostError, Layout, Limits, Locked, ObjectFormat, Repo, Store,
-    StoreError,
+    EntryKind, GitVersion, Host, HostError, Layout, Leftovers, Limits, Locked, ObjectFormat, Repo,
+    Store, StoreError,
 };
 
-use super::checks::{self, BinaryFact, Check, Leftovers, NAMES, Outcome, StoreFact};
+use super::checks::{self, BinaryFact, Check, NAMES, Outcome, StoreFact};
 use crate::VERSION;
 use crate::machine::Machine;
 use crate::place::{StoreState, list, store_state};
@@ -30,7 +30,7 @@ struct Inside {
 
 /// What is looked at in a store.
 struct Content {
-    leftovers: Result<Leftovers, HostError>,
+    leftovers: Result<Leftovers, StoreError>,
     loose: Result<usize, HostError>,
     ledger: Result<bool, StoreError>,
 }
@@ -88,11 +88,11 @@ fn git_version(host: &mut impl Host) -> Result<GitVersion, HostError> {
 fn inside(host: &mut impl Host, layout: &Layout) -> Inside {
     let register = layout.register();
     let permissions = there(host.metadata(&register)).map(|found| found.map(|found| found.mode));
-    let lock = lock(host, &format!("{register}/lock"));
+    let lock = lock(host, &layout.lock());
     let mut store = store(host, layout);
     let is_readable = matches!(store, Ok(StoreFact::Repository { .. }));
     let content = is_readable.then(|| Content {
-        leftovers: leftovers(host, layout),
+        leftovers: leftovers(host, layout, &lock),
         loose: loose(host, layout),
         ledger: ledger(host, layout),
     });
@@ -155,25 +155,14 @@ fn store(host: &mut impl Host, layout: &Layout) -> Result<StoreFact, HostError> 
     })
 }
 
-fn leftovers(host: &mut impl Host, layout: &Layout) -> Result<Leftovers, HostError> {
-    let args = ["for-each-ref", "--format=%(refname)", "refs/register/tmp/"];
-    let output = host.git(Repo::Store, &args, b"")?;
-    if output.status != 0 {
-        return Err(HostError::GitFailed {
-            operation: "for-each-ref",
-            status: output.status,
-        });
-    }
-    let store = layout.store();
-    Ok(Leftovers {
-        // Git ends each name with a line break.
-        refs: output.stdout.iter().filter(|byte| **byte == b'\n').count(),
-        crash_reports: files(host, &store, |name| name.starts_with("fast_import_crash_"))?,
-        // An unfinished single object always comes with an unfinished pack.
-        files: files(host, &format!("{store}/objects/pack"), |name| {
-            name.starts_with("tmp_") || name.ends_with(".keep")
-        })?,
-    })
+/// What the next writer would remove. Without an answer about the lock it is taken for one that can be had.
+fn leftovers<H: Host>(
+    host: &mut H,
+    layout: &Layout,
+    lock: &Result<Option<Locked>, HostError>,
+) -> Result<Leftovers, StoreError> {
+    let lock = lock.as_ref().ok().copied().flatten();
+    Store::new(host, layout, Limits::default()).leftovers(lock.unwrap_or(Locked::Held))
 }
 
 fn loose(host: &mut impl Host, layout: &Layout) -> Result<usize, HostError> {

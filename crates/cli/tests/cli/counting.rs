@@ -5,14 +5,14 @@ use register_cli::tally::{Opening, Paths, Tally};
 use register_core::ledger::{Content, Leaf, Ledger, MODE_FILE};
 use register_core::record::{Body, Link, LinkKind, Record};
 use register_host::{Applied, HostError, Locked, RealHost, Store, StoreError};
-use register_kernel::names::LEDGER_REF;
+use register_kernel::names::{LEDGER_REF, session_ref};
 
 use crate::machines::watched;
 use crate::make::{
     adding, at, commit, entry, link, manifest, redacted, session, snapshot, tombstone, void,
 };
 use crate::plant::{self, File, file, ledger_format, record_path};
-use crate::{Fixture, real};
+use crate::{Fixture, real, write};
 
 /// Files of a tree by path, as Git lists them.
 fn listed(files: &[File]) -> Vec<u8> {
@@ -362,6 +362,102 @@ fn the_transcripts_that_are_here_are_counted() {
     }
 }
 
+// REQ-QUERY-009, REQ-NFR-008: something else than a transcript in its place is no transcript, and something else than a
+// commit under the ref of a session is no session.
+#[test]
+fn only_a_transcript_in_a_commit_counts() {
+    for format in ["sha1", "sha256"] {
+        let fixture = Fixture::with_store(format);
+        let store = fixture.store();
+        let of = session(1);
+        let one = manifest(&of, 1, b"text");
+        let records = [entry(&one), link(1, 1, 0)];
+        let files = files_of(&records);
+        let ledger = plant::commit(&store, &files);
+        plant::point(&store, LEDGER_REF, ledger.as_str());
+        let name = session_ref(of.id().as_str()).unwrap();
+        let path = format!("snapshots/{}/transcript", one.snapshot_id().as_str());
+        let good = plant::commit(&store, &[file(&path, "text")]);
+        let good = good.as_str();
+        let tree = crate::git(&store, &["rev-parse", &format!("{good}^{{tree}}")]);
+        let blob = plant::object(&store, "blob", b"text");
+        let tag = format!("object {good}\ntype commit\ntag x\ntagger a <a@b> 1 +0000\n\nx\n");
+        let tag = plant::object(&store, "tag", tag.as_bytes());
+        let nobody = "1".repeat(good.len());
+        let with = |files: &[File]| plant::commit(&store, files).as_str().to_string();
+        let link_to_it = plant::with_mode("160000", &path, &nobody);
+        // What the ref names, and whether it counts when the snapshot is known and when it is not.
+        for (what, id, by_snapshot, by_name) in [
+            ("a transcript", good.to_string(), true, true),
+            (
+                "a directory",
+                with(&[file(format!("{path}/x"), "")]),
+                false,
+                true,
+            ),
+            ("a submodule", with(&[link_to_it]), false, true),
+            ("nothing there", with(&[file("format", "")]), false, true),
+            ("a tree", tree.trim_end().to_string(), false, false),
+            ("a blob", blob, false, false),
+            ("a tag", tag, false, false),
+            ("no object", nobody.clone(), false, false),
+            ("no ID", "nonsense".to_string(), false, false),
+        ] {
+            write(&format!("{store}/{name}"), format!("{id}\n").as_bytes());
+            for (limit, counts) in [(2, by_snapshot), (1, by_name)] {
+                let read = read(&fixture, limit).unwrap();
+                assert_eq!(read.tally.sessions.len(), 1);
+                let without = usize::from(!counts);
+                assert_eq!(read.without_transcript, without, "{format} {what} {limit}");
+                // Without the snapshot only what is missing is certain.
+                let is_open = limit == 1 && counts;
+                assert_eq!(read.more_without_transcript, is_open, "{what} {limit}");
+            }
+        }
+    }
+}
+
+// REQ-QUERY-009: the refs of the sessions are read once, before anything else but the ledger's own, and then only commits
+// are asked for. So a session that moves meanwhile is counted as it was.
+#[test]
+fn a_session_that_moves_while_it_is_counted_is_seen_in_one_state() {
+    let fixture = Fixture::with_store("sha1");
+    let of = [session(1), session(2)];
+    let text = redacted("text");
+    let one = |number: usize| snapshot(&of[number], 1, &text);
+    let entries = [0, 1].map(|number| entry(&one(number).manifest));
+    let mut plan = adding(None, entries.to_vec());
+    for (number, of) in of.iter().enumerate() {
+        plan.replace_session(of, None, vec![one(number)]).unwrap();
+    }
+    apply(&fixture, &plan);
+    let mut machine = watched(real(&fixture.code));
+    let layout = fixture.layout();
+    let read = recorded::read(&mut &mut machine, &layout, 5).unwrap();
+    assert_eq!((read.without_transcript, read.tally.sessions.len()), (0, 2));
+    let refs: Vec<usize> = machine
+        .calls
+        .iter()
+        .enumerate()
+        .filter(|(_, call)| call.contains("refs/register/"))
+        .map(|(at, _)| at)
+        .collect();
+    assert_eq!(refs, [0, 1], "{:?}", machine.calls);
+}
+
+// REQ-NFR-008: the ceiling of the store and its look at the modes hold here too.
+#[test]
+fn a_ledger_with_another_mode_is_not_counted() {
+    let fixture = Fixture::with_store("sha1");
+    let store = fixture.store();
+    let record = link(1, 1, 0);
+    let bad = plant::with_mode("120000", record.path(), "/etc/passwd");
+    let id = plant::commit(&store, &[bad, ledger_format()]);
+    plant::point(&store, LEDGER_REF, id.as_str());
+    let error = read(&fixture, 0).unwrap_err().to_string();
+    assert!(error.contains(record.path()) && error.contains("regular file"));
+}
+
 // REQ-NFR-005: the records that are settled by their names are not read, and the others are.
 #[test]
 fn only_what_the_names_do_not_settle_is_opened() {
@@ -377,12 +473,14 @@ fn only_what_the_names_do_not_settle_is_opened() {
     assert_eq!(numbers(&read.tally), [0, 20, 1, 0, 18, 0]);
     let git: Vec<&str> = machine.calls.iter().map(|call| call.as_str()).collect();
     let head = "for-each-ref --format=%(objectname) %(objecttype) refs/register/ledger";
-    assert_eq!(git.len(), 6, "{git:?}");
+    assert_eq!(git.len(), 7, "{git:?}");
     assert_eq!(git[0], format!("Store: git {head}"));
-    assert!(git[1].starts_with("Store: git ls-tree -r -z --name-only "));
+    let sessions = "for-each-ref --format=%(refname) %(objectname) refs/register/sessions";
+    assert_eq!(git[1], format!("Store: git {sessions}"));
+    assert!(git[2].starts_with("Store: git ls-tree -r -z "));
     let rest = ["--batch-check", "--batch", "--batch-check", "--batch"];
     assert_eq!(
-        git[2..],
+        git[3..],
         rest.map(|option| format!("Store: git cat-file {option}"))
     );
 }
@@ -479,7 +577,18 @@ fn a_git_that_fails_is_an_error_and_not_a_count() {
         Call::git(Repo::Store, &args, b""),
         answer(0, format!("{head} commit\n")),
     );
-    let args = ["ls-tree", "-r", "-z", "--name-only", &head];
+    let args = [
+        "for-each-ref",
+        "--format=%(refname) %(objectname)",
+        "refs/register/sessions",
+    ];
+    let none = Output {
+        status: 0,
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+    };
+    host.expect(Call::git(Repo::Store, &args, b""), Ok(none));
+    let args = ["ls-tree", "-r", "-z", &head];
     host.expect(
         Call::git(Repo::Store, &args, b""),
         answer(128, String::new()),

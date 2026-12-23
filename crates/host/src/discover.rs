@@ -9,7 +9,7 @@ use crate::process::capture;
 use crate::{HostError, Output};
 
 /// The oldest Git that has everything the program needs (DECISIONS D27).
-pub(crate) const OLDEST_GIT: GitVersion = GitVersion {
+pub const OLDEST_GIT: GitVersion = GitVersion {
     major: 2,
     minor: 34,
 };
@@ -93,6 +93,11 @@ impl Layout {
     /// The private repository in it.
     pub fn store(&self) -> String {
         format!("{}/register/store.git", self.common_dir)
+    }
+
+    /// The file whose lock the one process has that changes the store.
+    pub fn lock(&self) -> String {
+        format!("{}/register/lock", self.common_dir)
     }
 }
 

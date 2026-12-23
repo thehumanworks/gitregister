@@ -20,7 +20,7 @@ use register_kernel::redact::Redacted;
 use crate::ids::{CommitId, SessionId, SessionKey, Time};
 use crate::ledger::{Content, Leaf, Ledger, MODE_FILE};
 use crate::record::{Manifest, Record};
-use crate::session_tree::{SessionTree, SessionTreeError};
+use crate::session_tree::{MAX_SNAPSHOTS, SessionTree, SessionTreeError};
 
 /// Why records are added: the message of the ledger commit (FORMATS section 3, "The commit").
 ///
@@ -171,13 +171,17 @@ impl<'a> StorePlan<'a> {
     }
 
     /// Adds that `session`, whose ref was at `old`, holds exactly `snapshots`. The error is that they are not a valid
-    /// session tree: for example, a new transcript is not the one that its manifest describes.
+    /// session tree: for example, a new transcript is not the one that its manifest describes, or there are more of them
+    /// than a tree holds.
     pub fn replace_session(
         &mut self,
         session: &SessionKey,
         old: Option<CommitId>,
         snapshots: Vec<Snapshot<'a>>,
     ) -> Result<(), PlanError> {
+        if snapshots.len() > MAX_SNAPSHOTS {
+            return Err(PlanError::TooManySnapshots);
+        }
         let new = Some(session_commit(session, snapshots)?);
         self.change_session(session, old, new)
     }
@@ -314,6 +318,8 @@ pub enum PlanError {
     Session(SessionTreeError),
     /// There is no snapshot to hold. Such a session has no commit, and its ref is deleted.
     NoSnapshot,
+    /// There are more snapshots than a session tree holds.
+    TooManySnapshots,
     /// The plan changes this session already.
     SessionTwice,
     /// An ID has no name in the store. It cannot happen, because the types hold only valid IDs.
@@ -327,6 +333,10 @@ impl fmt::Display for PlanError {
             PlanError::NoSnapshot => write!(
                 f,
                 "a session without snapshots cannot be written; its ref has to be deleted"
+            ),
+            PlanError::TooManySnapshots => write!(
+                f,
+                "a session holds at most {MAX_SNAPSHOTS} snapshots; remove those that are not wanted with `git register scrub`"
             ),
             PlanError::SessionTwice => {
                 write!(f, "one plan cannot change a session twice")

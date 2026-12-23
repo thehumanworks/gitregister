@@ -19,6 +19,8 @@ pub struct With<H> {
     pub refused: String,
     /// A directory with an entry whose name is not UTF-8. Some filesystems do not take such a name.
     pub not_utf8: String,
+    /// Whether the filesystem has no locks.
+    pub without_locks: bool,
 }
 
 /// The layout of a repository that is not there.
@@ -44,6 +46,7 @@ pub fn fake(host: FakeHost, layout: Result<Layout, HostError>) -> With<FakeHost>
         calls: Vec::new(),
         refused: String::new(),
         not_utf8: String::new(),
+        without_locks: false,
     }
 }
 
@@ -55,6 +58,7 @@ pub fn watched(mut host: RealHost) -> With<RealHost> {
         calls: Vec::new(),
         refused: String::new(),
         not_utf8: String::new(),
+        without_locks: false,
     }
 }
 
@@ -145,6 +149,10 @@ impl<H: Host> Host for &mut With<H> {
         panic!("removed {path}")
     }
 
+    fn remove_dir(&mut self, path: &str) -> Result<(), HostError> {
+        panic!("removed {path}")
+    }
+
     fn list_dir(&mut self, path: &str) -> Result<Listing, HostError> {
         let not_utf8 = usize::from(path == self.not_utf8);
         let mut listing = self.look("list", path)?.list_dir(path)?;
@@ -157,7 +165,12 @@ impl<H: Host> Host for &mut With<H> {
     }
 
     fn try_lock(&mut self, path: &str) -> Result<Locked, HostError> {
-        self.note(format!("try_lock {path}")).try_lock(path)
+        let without_locks = self.without_locks;
+        let host = self.note(format!("try_lock {path}"));
+        match without_locks {
+            true => Ok(Locked::Unsupported),
+            false => host.try_lock(path),
+        }
     }
 
     fn unlock(&mut self, path: &str) -> Result<(), HostError> {

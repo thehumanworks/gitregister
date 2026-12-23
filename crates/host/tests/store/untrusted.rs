@@ -15,13 +15,27 @@ const SECRET: &str = "top-secret-text";
 
 const NOBODY: &str = "1111111111111111111111111111111111111111111111111111111111111111";
 
-/// The one error that reading the whole ledger and reading the part about commit 1 and session 1 give.
+/// The one error that reading the whole ledger and reading the part about commit 1 and session 1 give, and also listing
+/// the paths, unless it is about content.
 fn refused(fixture: &mut Fixture, commit: &CommitId, limits: Limits) -> StoreError {
     let whole = fixture.store_with(limits).read_ledger(commit).unwrap_err();
     let (commits, sessions) = ([make::commit(1)], [session(1).id().clone()]);
     let mut store = fixture.store_with(limits);
     let part = store.read_ledger_part(commit, &commits, &sessions);
     assert_eq!(part.unwrap_err(), whole);
+    let is_about_paths = match &whole {
+        StoreError::Ledger { error, .. } => matches!(
+            error.problem,
+            TreeProblem::Mode | TreeProblem::Shape | TreeProblem::Repeated
+        ),
+        StoreError::TooLarge { limit, .. } => *limit == limits.ledger_files as u64,
+        _ => false,
+    };
+    let paths = fixture.store_with(limits).ledger_paths(commit);
+    match is_about_paths {
+        true => assert_eq!(paths.unwrap_err(), whole),
+        false => drop(paths),
+    }
     checked(whole)
 }
 
@@ -323,11 +337,11 @@ fn a_ref_that_does_not_lead_to_a_whole_commit_is_a_damaged_store() {
         let error = fixture.store().read_session(&of).err();
         assert_eq!(error, Some(unreadable(&session_name)));
         let mut plan = make::adding(None, vec![link(1, 1, 0)]);
-        let error = fixture.store().apply(&plan, register_host::Locked::Held);
+        let error = fixture.apply(&plan);
         assert_eq!(error, Err(unreadable(LEDGER_REF)), "damaged is not empty");
         std::fs::remove_file(format!("{store}/{LEDGER_REF}")).unwrap();
         plan.delete_session(&of, good.clone()).unwrap();
-        let error = fixture.store().apply(&plan, register_host::Locked::Held);
+        let error = fixture.apply(&plan);
         assert_eq!(error, Err(unreadable(&session_name)));
 
         // A commit without its tree.

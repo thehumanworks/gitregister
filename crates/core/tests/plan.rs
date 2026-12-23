@@ -16,7 +16,7 @@ use register_core::record::{
     Body, Evidence, Link, LinkKind, Manifest, Provider, Record, Scope, SessionBody, SessionParts,
     Stats, StatsParts, TranscriptInfo, Void,
 };
-use register_core::session_tree::{SessionTree, SessionTreeProblem};
+use register_core::session_tree::{MAX_SNAPSHOTS, SessionTree, SessionTreeProblem};
 use register_kernel::names::{LEDGER_FORMAT, SESSION_FORMAT};
 use register_kernel::redact::{self, Redacted};
 use register_kernel::sha256::hex_digest;
@@ -568,16 +568,123 @@ fn a_plan_goes_on_only_from_the_store_that_it_was_computed_from() {
     let (input, moves) = transaction(gone.decide(&current(&base, &old)));
     assert!(input.contains(&format!("delete {} ", session_name("codex:a"))));
     assert_eq!(moves.sessions[session.id()], None);
+}
 
-    // Records and a session that is done already: only the ledger moves.
+// REQ-STORE-007: a ref that is where the plan wants it does not move, and the rest goes through only while it stays there.
+#[test]
+fn a_session_that_is_done_already_is_checked_by_the_transaction() {
+    let transcript = redacted("x");
+    let (base, old, new) = (id('1'), id('3'), id('7'));
+    let (stays, moves_on, gone) = (key("codex:a"), key("codex:b"), key("codex:c"));
     let mut plan = StorePlan::records(Some(base.clone()), at(AT), Word::Records, [link('a', AT)]);
-    plan.replace_session(&session, Some(old.clone()), snapshots())
+    let snapshots = vec![new_snapshot("codex:a", AT, &transcript)];
+    plan.replace_session(&stays, Some(old.clone()), snapshots)
         .unwrap();
-    let both = written(&plan, &[], &[id('6'), new.clone()]);
-    let (input, moves) = transaction(both.decide(&current(&base, &new)));
-    assert!(!input.contains("refs/register/sessions/"));
+    plan.delete_session(&gone, old.clone()).unwrap();
+    let ids = [id('6'), new.clone()];
+    let of = |ledger: &CommitId, session: &CommitId| {
+        refs(Some(ledger.clone()), &[("codex:a", session.clone())])
+    };
+    let temporary = |plan: &StorePlan<'_>, ids: &[CommitId]| {
+        let discard = written(plan, &[], ids).discard().unwrap();
+        let discard = String::from_utf8(discard).unwrap();
+        discard.strip_prefix("start\n").unwrap().to_string()
+    };
+    // In the order of the session IDs.
+    let in_order = |mut lines: Vec<(&SessionKey, String)>| -> String {
+        lines.sort_by_key(|(session, _)| session.id().clone());
+        lines.into_iter().map(|(_, line)| line).collect()
+    };
+    let check_stays = format!("verify {} {}\n", session_name("codex:a"), new.as_str());
+    let check_gone = format!("verify {}\n", session_name("codex:c"));
+
+    // Only the ledger moves. The one session is there and the other is deleted.
+    let both = written(&plan, &[], &ids);
+    let (input, moves) = transaction(both.decide(&of(&base, &new)));
+    let ledger = format!(
+        "update refs/register/ledger {} {}\n",
+        id('6').as_str(),
+        base.as_str()
+    );
+    let checks = in_order(vec![(&stays, check_stays.clone()), (&gone, check_gone)]);
+    let end = temporary(&plan, &ids);
+    assert_eq!(input, format!("start\n{ledger}{checks}{end}"));
     assert_eq!((moves.ledger, moves.sessions.len()), (Some(id('6')), 0));
-    assert_eq!(both.decide(&current(&id('2'), &new)), Decision::Moved);
+    assert_eq!(both.decide(&of(&id('2'), &new)), Decision::Moved);
+    assert_eq!(both.decide(&of(&base, &id('4'))), Decision::Moved);
+
+    // Only another session moves.
+    let mut plan = StorePlan::records(Some(base.clone()), at(AT), Word::Records, []);
+    for (session, of) in [("codex:a", &stays), ("codex:b", &moves_on)] {
+        let snapshots = vec![new_snapshot(session, AT, &transcript)];
+        plan.replace_session(of, Some(old.clone()), snapshots)
+            .unwrap();
+    }
+    // Equal IDs do not matter here.
+    let ids = [new.clone(), new.clone()];
+    let one = written(&plan, &[], &ids);
+    let current = refs(
+        Some(base.clone()),
+        &[("codex:a", new.clone()), ("codex:b", old.clone())],
+    );
+    let (input, moves) = transaction(one.decide(&current));
+    let update = format!(
+        "update {} {} {}\n",
+        session_name("codex:b"),
+        new.as_str(),
+        old.as_str()
+    );
+    let lines = in_order(vec![(&stays, check_stays), (&moves_on, update)]);
+    let ledger = format!("verify refs/register/ledger {}\n", base.as_str());
+    let end = temporary(&plan, &ids);
+    assert_eq!(input, format!("start\n{ledger}{lines}{end}"));
+    assert_eq!(
+        moves.sessions,
+        [(moves_on.id().clone(), Some(new.clone()))].into()
+    );
+
+    // Nothing is left to do, so there is nothing to check either.
+    let all = refs(
+        Some(base),
+        &[("codex:a", new.clone()), ("codex:b", new.clone())],
+    );
+    assert_eq!(one.decide(&all), Decision::Nothing);
+}
+
+// REQ-CAPTURE-005: FORMATS section 4. What is written can be read.
+#[test]
+fn a_session_with_more_snapshots_than_a_reader_takes_is_not_planned() {
+    let texts: Vec<Redacted> = (0..=MAX_SNAPSHOTS)
+        .map(|number| redacted(&number.to_string()))
+        .collect();
+    let snapshots: Vec<Snapshot<'_>> = texts
+        .iter()
+        .map(|text| new_snapshot("codex:a", AT, text))
+        .collect();
+    assert_eq!(snapshots.len(), 512);
+    let session = key("codex:a");
+    let plan_with = |snapshots: Vec<Snapshot<'_>>| {
+        let mut plan = StorePlan::records(None, at(AT), Word::Records, []);
+        let planned = plan.replace_session(&session, None, snapshots);
+        assert_eq!(plan.is_empty(), planned.is_err());
+        planned
+    };
+    assert_eq!(plan_with(snapshots[1..].to_vec()), Ok(()));
+    let refused = plan_with(snapshots.clone());
+    assert_eq!(refused, Err(PlanError::TooManySnapshots));
+
+    // The same when all but one are in the store.
+    let kept = snapshots[1..].iter().map(|one| Snapshot {
+        manifest: one.manifest.clone(),
+        transcript: Transcript::Kept(BlobId::new(&"b".repeat(40)).unwrap()),
+    });
+    let kept: Vec<Snapshot<'_>> = kept.collect();
+    let one_more = |count: usize| [&kept[..count], &snapshots[..1]].concat();
+    assert_eq!(plan_with(one_more(510)), Ok(()));
+    let refused = plan_with(one_more(511)).unwrap_err();
+    assert_eq!(refused, PlanError::TooManySnapshots);
+    let text = refused.to_string();
+    assert!(text.contains("511") && text.contains("scrub"), "{text}");
 }
 
 // REQ-NFR-008: what Git printed is taken only when it is one ID for each commit.

@@ -1,18 +1,22 @@
 //! Edges of `register_core::session_tree` that the vectors do not have.
 
+use std::collections::BTreeSet;
+
 use register_core::ids::{SessionKey, SnapshotId, Time};
 use register_core::ledger::{Content, Leaf, Ledger, MODE_FILE};
 use register_core::record::{
     Body, Manifest, Provider, Record, RecordError, Scope, SessionBody, SessionParts, Stats,
     StatsParts, TranscriptInfo,
 };
-use register_core::session_tree::{Judged, SessionTree, SessionTreeError, SessionTreeProblem};
+use register_core::session_tree::{
+    Judged, MAX_SNAPSHOTS, SessionTree, SessionTreeError, SessionTreeProblem,
+};
 use register_kernel::limits::{MAX_CANONICAL_BYTES, MAX_TIME};
 use register_kernel::sha256::hex_digest;
 
 use SessionTreeProblem::{
     BadFormat, Hash, Mode, Newer, NoFormat, NoManifest, NoTranscript, NotItsId, Repeated, Shape,
-    Size, TooLarge,
+    Size, TooLarge, TooManySnapshots,
 };
 
 const SESSION: &str = "codex:a";
@@ -386,6 +390,113 @@ fn a_tree_of_another_session_adds_nothing_to_a_merge() {
     assert_eq!(theirs.merge(&ours, &ledger), theirs.merge(&theirs, &ledger));
 }
 
+/// This many snapshots of the session, sorted by ID, with their transcripts.
+fn many(count: usize) -> Vec<(Manifest, Vec<u8>)> {
+    let one = |number: usize| {
+        let transcript = number.to_string().into_bytes();
+        (manifest(SESSION, 7, &transcript), transcript)
+    };
+    let mut all: Vec<_> = (0..count).map(one).collect();
+    all.sort_by_key(|(manifest, _)| manifest.snapshot_id().clone());
+    all
+}
+
+fn files_of(snapshots: &[(Manifest, Vec<u8>)]) -> Files {
+    let empty = Files::new(FORMAT);
+    snapshots
+        .iter()
+        .fold(empty, |files, (manifest, transcript)| {
+            files.snapshot(manifest, transcript)
+        })
+}
+
+// REQ-NFR-008, REQ-CAPTURE-005
+#[test]
+fn a_tree_with_more_snapshots_than_the_limit_is_refused() {
+    assert_eq!(MAX_SNAPSHOTS, 511);
+    let all = many(513);
+    let full = files_of(&all[..511]);
+    assert_eq!(full.read().unwrap().snapshots().len(), 511);
+    // Any 511 are too few, wherever the missing one would be.
+    assert!(files_of(&all[1..512]).read().is_ok());
+
+    let more = files_of(&all[..512]);
+    let last = manifest_path(&all[511].0);
+    assert_eq!(more.refused(), (last.clone(), TooManySnapshots));
+    // The first that is too many, and not the last.
+    assert_eq!(files_of(&all).refused(), (last.clone(), TooManySnapshots));
+
+    // A directory counts whatever is in it, and the first problem in path order is reported.
+    let second = transcript_path(&all[1].0);
+    let broken = more.clone().without(&second);
+    assert_eq!(broken.refused(), (second, NoTranscript));
+    let halves = more.clone().without(&last);
+    assert_eq!(halves.refused(), (last.clone(), NoManifest));
+    let halves = more.clone().without(&transcript_path(&all[511].0));
+    assert_eq!(halves.refused(), (last.clone(), TooManySnapshots));
+    // A later version may allow more.
+    let newer = files_of(&all[..512]).without("format");
+    let newer = newer.add("format", b"gitregister-session 2\n");
+    assert_eq!(newer.refused(), ("format".into(), Newer));
+    // Not a snapshot twice.
+    let twice = full.add(&manifest_path(&all[510].0), b"");
+    assert_eq!(twice.refused(), (manifest_path(&all[510].0), Repeated));
+}
+
+// REQ-CAPTURE-005: FORMATS section 4, "at most 511 snapshots".
+#[test]
+fn a_merge_keeps_the_smallest_ids_up_to_the_limit() {
+    let all = many(700);
+    let manifests: Vec<&Manifest> = all.iter().map(|(manifest, _)| manifest).collect();
+    let ledger = ledger_of(&manifests);
+    let tree = |chosen: &dyn Fn(usize) -> bool| {
+        let some = (0..700).filter(|at| chosen(*at)).map(|at| all[at].clone());
+        files_of(&some.collect::<Vec<_>>()).read().unwrap()
+    };
+    let first = |count: usize| -> Vec<SnapshotId> {
+        let ids = manifests.iter().map(|one| one.snapshot_id().clone());
+        ids.take(count).collect()
+    };
+    let ids = |kept: Vec<(SnapshotId, bool)>| -> Vec<SnapshotId> {
+        kept.into_iter().map(|(id, _)| id).collect()
+    };
+    // Exactly full, and one more, whichever side has it.
+    let (even, odd) = (tree(&|at| at % 2 == 0), tree(&|at| at % 2 == 1));
+    let odd_below = |end: usize| tree(&move |at| at % 2 == 1 && at < end);
+    let even_below = |end: usize| tree(&move |at| at % 2 == 0 && at < end);
+    assert_eq!(
+        ids(even_below(511).merge(&odd_below(511), &ledger)),
+        first(511)
+    );
+    assert_eq!(
+        ids(even_below(512).merge(&odd_below(512), &ledger)),
+        first(511)
+    );
+    for (ours, theirs) in [(&even, &odd), (&odd, &even)] {
+        let kept = ours.merge(theirs, &ledger);
+        for (at, (_, from_theirs)) in kept.iter().enumerate() {
+            let is_ours = std::ptr::eq(ours, &even) == (at % 2 == 0);
+            assert_eq!(*from_theirs, !is_ours);
+        }
+        assert_eq!(ids(kept), first(511));
+    }
+
+    // In whatever order three copies meet, the same is left. What the ledger removed takes no place.
+    let third = |rest: usize| tree(&move |at| at % 3 == rest);
+    let (a, b, c) = (third(0), third(1), third(2));
+    let joined = |one: &SessionTree, other: &SessionTree| {
+        let kept: BTreeSet<SnapshotId> = ids(one.merge(other, &ledger)).into_iter().collect();
+        tree(&|at| kept.contains(manifests[at].snapshot_id()))
+    };
+    for (one, two, three) in [(&a, &b, &c), (&c, &a, &b), (&b, &c, &a)] {
+        assert_eq!(ids(joined(one, two).merge(three, &ledger)), first(511));
+        assert_eq!(ids(one.merge(&joined(two, three), &ledger)), first(511));
+    }
+    let fewer = ledger_of(&manifests[100..]);
+    let expected: Vec<SnapshotId> = first(611)[100..].to_vec();
+    assert_eq!(ids(even.merge(&odd, &fewer)), expected);
+}
+
 // REQ-STORE-002
 #[test]
 fn a_commit_needs_a_commit_style_id_and_takes_any_time() {
@@ -439,6 +550,7 @@ fn an_error_names_the_path_escaped_and_says_what_is_wrong() {
         (Size, "size"),
         (Hash, "hash"),
         (Repeated, "more than once"),
+        (TooManySnapshots, "at most 511 snapshots"),
     ];
     for (problem, words) in all {
         let is_newer = problem == Newer;

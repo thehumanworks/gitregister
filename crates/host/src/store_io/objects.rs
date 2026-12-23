@@ -7,7 +7,7 @@ use super::{Damage, ObjectKind, Store, StoreError};
 use crate::Host;
 
 const CAT_FILE: &str = "cat-file";
-const LS_TREE: &str = "ls-tree";
+pub(super) const LS_TREE: &str = "ls-tree";
 
 /// The mode that Git has for a directory.
 pub(super) const MODE_TREE: u32 = 0o040000;
@@ -16,12 +16,13 @@ pub(super) const MODE_TREE: u32 = 0o040000;
 /// host takes from a program.
 const BYTES_AT_ONCE: u64 = 64 * 1024 * 1024;
 
-/// An object, before its content is read.
+/// An object that is in the store, before its content is read.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Object {
-    pub(super) id: String,
-    pub(super) kind: ObjectKind,
-    pub(super) size: u64,
+pub struct Object {
+    pub id: String,
+    pub kind: ObjectKind,
+    /// How many bytes its content has.
+    pub size: u64,
 }
 
 /// A file of a tree, before its content is read.
@@ -43,19 +44,26 @@ pub(super) struct TreeEntry {
     pub(super) id: String,
 }
 
-fn unexpected(operation: &'static str) -> StoreError {
+pub(super) fn unexpected(operation: &'static str) -> StoreError {
     StoreError::Unexpected { operation }
 }
 
 impl<H: Host> Store<'_, H> {
-    /// What each name stands for: an object ID, or an ID and a path in it. None for an object that is not there.
-    pub(super) fn measure(&mut self, names: &[String]) -> Result<Vec<Option<Object>>, StoreError> {
+    /// What each name stands for: an object ID, or the ID of a commit or tree, a colon and a path in it. None for an
+    /// object that is not there.
+    pub fn measure(&mut self, names: &[String]) -> Result<Vec<Option<Object>>, StoreError> {
         if names.is_empty() {
             return Ok(Vec::new());
         }
         let printed = self.ask(CAT_FILE, &[CAT_FILE, "--batch-check"], &lines(names))?;
         let text = std::str::from_utf8(&printed).map_err(|_| unexpected(CAT_FILE))?;
-        let found: Vec<Option<Object>> = text.lines().map(read_object).collect();
+        // An entry for a submodule names a commit of another repository, so it is not here either.
+        let is_absent = |line: &str| line.ends_with(" missing") || line.ends_with(" submodule");
+        let one = |line: &str| match read_object(line) {
+            None if !is_absent(line) => Err(unexpected(CAT_FILE)),
+            object => Ok(object),
+        };
+        let found: Vec<Option<Object>> = text.lines().map(one).collect::<Result<_, _>>()?;
         if found.len() != names.len() {
             return Err(unexpected(CAT_FILE));
         }
@@ -99,20 +107,31 @@ impl<H: Host> Store<'_, H> {
         let args = [LS_TREE, "-r", "-z", "-l", &tree.id];
         let printed = self.ask(LS_TREE, &args, b"")?;
         let mut files = Vec::new();
-        for line in printed.split(|byte| *byte == 0) {
-            if line.is_empty() {
-                continue;
-            }
-            if files.len() >= limit {
-                return Err(StoreError::TooLarge {
-                    commit: commit.clone(),
-                    limit: limit as u64,
-                });
-            }
-            files.push(read_file(line).ok_or(unexpected(LS_TREE))?);
+        for line in listed(&printed, commit, limit) {
+            files.push(read_file(line?).ok_or(unexpected(LS_TREE))?);
         }
         Ok(files)
     }
+}
+
+/// The lines of a listing of the files below `commit`, and the error in the place of the first beyond `limit`.
+pub(super) fn listed<'a>(
+    printed: &'a [u8],
+    commit: &CommitId,
+    limit: usize,
+) -> impl Iterator<Item = Result<&'a [u8], StoreError>> {
+    let lines = printed
+        .split(|byte| *byte == 0)
+        .filter(|line| !line.is_empty());
+    lines.enumerate().map(move |(number, line)| {
+        if number >= limit {
+            return Err(StoreError::TooLarge {
+                commit: commit.clone(),
+                limit: limit as u64,
+            });
+        }
+        Ok(line)
+    })
 }
 
 /// The name of the tree of a commit.

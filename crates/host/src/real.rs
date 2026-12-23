@@ -4,12 +4,12 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::environment::{Environment, git_dir_option, store_options};
-use crate::process::capture;
+use crate::process::{capture, capture_with};
 use crate::{
     Host, HostError, Layout, Listing, Locked, MAX_DIR_ENTRIES, Metadata, Mode, Output, Repo,
     code_commands, discover, files, store,
@@ -23,6 +23,8 @@ pub struct RealHost {
     self_exe: PathBuf,
     /// Git and the repository, once they were looked for.
     found: Option<(PathBuf, Layout)>,
+    /// Open files with a lock. A lock is only given up by closing its file: every Git that was given it shares this one
+    /// open file, so that asking for a release here would take the lock from that Git too.
     locks: BTreeMap<String, File>,
 }
 
@@ -81,15 +83,18 @@ impl RealHost {
     fn at(&self, path: &str) -> PathBuf {
         self.cwd.join(path)
     }
-}
 
-impl Drop for RealHost {
-    /// Closing the files is not enough: a child that another thread is starting at this moment has them
-    /// open too, until its program runs.
-    fn drop(&mut self) {
-        for file in self.locks.values() {
-            let _ = file.unlock();
-        }
+    /// What a Git that writes to the store gets as its standard error: the open lock of the store, while this host has
+    /// it. So the lock lasts until that Git has ended, also when this process is killed before (DECISIONS D31). The
+    /// file is open for reading only, so nothing that Git prints gets into it.
+    fn errors_of_a_writer(&self, layout: &Layout) -> Result<Stdio, HostError> {
+        let of_store = layout.lock();
+        let mut locks = self.locks.iter();
+        let held = locks.find(|(path, _)| self.at(path) == Path::new(&of_store));
+        held.map_or(Ok(Stdio::piped()), |(path, file)| {
+            let shared = file.try_clone().map_err(HostError::io("share", path))?;
+            Ok(Stdio::from(shared))
+        })
     }
 }
 
@@ -98,6 +103,7 @@ impl Host for RealHost {
         code_commands::check(repo, args)?;
         let (git, layout) = self.find()?;
         let mut command = Command::new(git);
+        let mut errors = Stdio::piped();
         match repo {
             Repo::Code => {
                 self.environment.without_repository(&mut command);
@@ -113,10 +119,13 @@ impl Host for RealHost {
                 command
                     .args(store_options(&layout.store()))
                     .current_dir(layout.store());
+                if code_commands::writes(args) {
+                    errors = self.errors_of_a_writer(&layout)?;
+                }
             }
         }
         command.args(args);
-        capture(command, "git", stdin)
+        capture_with(command, "git", stdin, errors)
     }
 
     fn run(&mut self, program: &str, args: &[&str], stdin: &[u8]) -> Result<Output, HostError> {
@@ -181,6 +190,10 @@ impl Host for RealHost {
         files::remove(&self.at(path)).map_err(HostError::io("remove", path))
     }
 
+    fn remove_dir(&mut self, path: &str) -> Result<(), HostError> {
+        files::remove_dir(&self.at(path)).map_err(HostError::io("remove", path))
+    }
+
     fn list_dir(&mut self, path: &str) -> Result<Listing, HostError> {
         files::list(&self.at(path), path, MAX_DIR_ENTRIES)
     }
@@ -199,10 +212,9 @@ impl Host for RealHost {
     }
 
     fn unlock(&mut self, path: &str) -> Result<(), HostError> {
-        match self.locks.remove(path) {
-            Some(file) => file.unlock().map_err(HostError::io("unlock", path)),
-            None => Ok(()),
-        }
+        // Closes the file.
+        self.locks.remove(path);
+        Ok(())
     }
 
     fn env(&self, name: &str) -> Option<String> {

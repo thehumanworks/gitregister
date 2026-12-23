@@ -5,7 +5,7 @@
 
 use std::time::{Duration, Instant};
 
-use register_host::{Limits, Locked, Store};
+use register_host::{Limits, Locked, Store, Tidied};
 use register_kernel::names::LEDGER_REF;
 
 use crate::make::{self, adding, link, session};
@@ -53,7 +53,7 @@ fn measure() {
     };
     report(
         "ledger_head",
-        time(&mut |_| drop(fixture.store().ledger_head())),
+        time(&mut |_| assert_eq!(fixture.head().as_ref(), Some(&commit))),
     );
     report(
         "read_ledger_part, one commit",
@@ -79,9 +79,16 @@ fn measure() {
         "apply, one new link",
         time(&mut |number| {
             let plan = adding(Some(head.clone()), vec![link(number, LINKS, 0)]);
-            head = moves(fixture.store().apply(&plan, Locked::Held))
-                .ledger
-                .unwrap();
+            let new = moves(fixture.apply(&plan)).ledger.unwrap();
+            assert_ne!(new, head);
+            head = new;
+        }),
+    );
+    report(
+        "tidy, nothing to remove",
+        time(&mut |_| {
+            let tidied = fixture.store().tidy_undisturbed().unwrap();
+            assert_eq!(tidied, Tidied::default());
         }),
     );
     let start = Instant::now();
@@ -92,10 +99,9 @@ fn measure() {
     println!("read_ledger, all: {:?}", start.elapsed());
 
     let mut watched = Watched::new(host(&fixture.code));
-    let mut store = Store::new(&mut watched, &fixture.layout, Limits::default());
     let plan = adding(Some(head), vec![link(1, LINKS + 1, 0)]);
-    moves(store.apply(&plan, Locked::Held));
-    store
+    moves(watched.apply(&fixture.layout, &plan, Locked::Held));
+    Store::new(&mut watched, &fixture.layout, Limits::default())
         .read_ledger_part(&commit, &[make::commit(1)], &[])
         .unwrap();
     for (args, input) in watched.git {

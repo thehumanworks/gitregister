@@ -1,5 +1,7 @@
-//! A writer that is really killed, at any moment and also in the middle of what Git does (REQ-STORE-007).
+//! A writer that is really killed, at known points of its write and at any moment, alone or with the Git that it
+//! started (REQ-STORE-007).
 
+use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
@@ -8,12 +10,12 @@ use std::time::{Duration, Instant};
 
 use register_core::plan::Moves;
 use register_core::record::Record;
-use register_host::{Applied, Limits, Locked, RealHost, Store};
+use register_host::{Host, Limits, Locked, RealHost, Store};
 use register_kernel::redact::Redacted;
 
 use crate::apply::{check_history, leftovers};
 use crate::make::{adding, entry, link, redacted, session, snapshot};
-use crate::{Fixture, host, session_head};
+use crate::{Fixture, hold, host, moves, session_head, wait_until};
 
 const PLACE: &str = "GITREGISTER_TEST_PLACE";
 const ROUND: &str = "GITREGISTER_TEST_ROUND";
@@ -28,16 +30,19 @@ fn records(round: u64) -> Vec<Record> {
     vec![entry(&manifest), link(round, 1, 0), link(round, 2, 0)]
 }
 
-/// Reads the store, plans the round and applies the plan.
-fn write(host: &mut RealHost, round: u64) -> Applied {
+/// Takes the lock, reads the store, plans the round and applies the plan. Nobody can come between.
+fn write(host: &mut RealHost, round: u64) -> Moves {
     let layout = host.discover().unwrap();
+    let lock = hold(host, &layout);
     let (of, text) = (session(1), text(round));
     let old = session_head(host, &layout, &of);
     let mut store = Store::new(host, &layout, Limits::default());
     let mut plan = adding(store.ledger_head().unwrap(), records(round));
     let new = vec![snapshot(&of, round, &text)];
     plan.replace_session(&of, old, new).unwrap();
-    store.apply(&plan, Locked::Held).unwrap()
+    let applied = store.apply(&plan, lock);
+    host.unlock(&layout.lock()).unwrap();
+    moves(applied)
 }
 
 /// Not a test of its own: the body of the process that is killed. Without a place it does nothing.
@@ -50,39 +55,26 @@ fn child() {
     println!("ready");
     std::io::stdout().flush().unwrap();
     write(&mut host(&place), round);
-    sleep(Duration::from_secs(60));
+    sleep(Duration::from_secs(600));
 }
 
-fn start(place: &str, round: u64) -> Child {
-    let mut child = Command::new(std::env::current_exe().unwrap())
+/// Starts a writer in a second process. With a stand-in, that is the Git which it finds.
+fn start(place: &str, round: u64, stand_in: Option<&StandIn>) -> Child {
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
         .args(["--exact", "killed::child", "--nocapture"])
         .env(PLACE, place)
         .env(ROUND, round.to_string())
         .stdout(Stdio::piped())
-        .process_group(0)
-        .spawn()
-        .unwrap();
+        .process_group(0);
+    if let Some(stand_in) = stand_in {
+        let path = std::env::var("PATH").unwrap();
+        command.env("PATH", format!("{}/bin:{path}", stand_in.at));
+    }
+    let mut child = command.spawn().unwrap();
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
     assert!(lines.any(|line| line.unwrap().contains("ready")));
     child
-}
-
-/// How long this machine needs for a write now. The kills are steered from there.
-fn measured() -> Duration {
-    let mut fixture = Fixture::new("sha1");
-    let start = Instant::now();
-    write(&mut fixture.host, 1);
-    start.elapsed()
-}
-
-/// True when a killed Git left work half done: a pack that `fast-import` had not finished, or temporary refs, which are
-/// there from its end until the transaction. Only names are read, so a file that vanishes meanwhile does no harm.
-fn is_half_done(fixture: &Fixture) -> bool {
-    let packs = format!("{}/objects/pack", fixture.layout.store());
-    let names = std::fs::read_dir(packs).unwrap();
-    let mut names = names.map(|entry| entry.unwrap().file_name().into_string().unwrap());
-    names.any(|name| name.starts_with("tmp_") || name.ends_with(".keep"))
-        || fixture.refs().contains("refs/register/tmp/")
 }
 
 /// Ends the child at once, like `kill -9`, and with it the Git that it started, or not.
@@ -97,10 +89,153 @@ fn kill(mut child: Child, with_git: bool) {
     child.wait().unwrap();
 }
 
-// REQ-STORE-007, REQ-LEDGER-001
+/// Where in a write the Git stops and waits.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum When {
+    Before,
+    /// With what the real Git has open and locked in the middle of its work.
+    Within,
+    After,
+}
+
+/// A `git` that stops at one command until it is told to go on, or its directory is gone. All others are the real one.
+struct StandIn {
+    at: String,
+}
+
+impl StandIn {
+    fn new(at: String, word: &str, when: When) -> StandIn {
+        let path = std::env::var_os("PATH").unwrap();
+        let git = std::env::split_paths(&path).map(|dir| dir.join("git"));
+        let git = git.into_iter().find(|git| git.is_file()).unwrap();
+        let git = git.to_str().unwrap();
+        let stop = match (when, word) {
+            (When::Before, _) => format!("hold; exec '{git}' \"$@\""),
+            (When::After, _) => format!("'{git}' \"$@\"; status=$?; hold; exit $status"),
+            // Half of the objects are in an unfinished pack.
+            (When::Within, "fast-import") => format!(
+                "cat > '{at}/in'; half=$(($(wc -c < '{at}/in') / 2))
+                {{ head -c $half '{at}/in'; hold; }} | '{git}' \"$@\""
+            ),
+            // Every ref is locked, and none has moved.
+            (When::Within, _) => {
+                format!("{{ sed 's/^commit$/prepare/'; hold; }} | '{git}' \"$@\"")
+            }
+        };
+        let script = format!(
+            "#!/bin/sh
+            hold() {{ echo > '{at}/waits'; while [ -d '{at}' ] && [ ! -e '{at}/go' ]; do sleep 0.01; done; }}
+            for arg; do [ \"$arg\" = {word} ] && stop=yes; done
+            [ -z \"$stop\" ] && exec '{git}' \"$@\"
+            {stop}
+            "
+        );
+        // A second process writes it: Linux does not start a file that is open for writing, and a child of another
+        // test could still have it open.
+        let write = "mkdir -p \"$2\" && printf '%s' \"$1\" > \"$2/git\" && chmod +x \"$2/git\"";
+        let bin = format!("{at}/bin");
+        let done = Command::new("/bin/sh")
+            .args(["-c", write, "sh", &script, &bin])
+            .status();
+        assert!(done.unwrap().success());
+        StandIn { at }
+    }
+
+    fn is_waiting(&self) -> bool {
+        fs::exists(format!("{}/waits", self.at)).unwrap()
+    }
+
+    fn go_on(&self) {
+        fs::write(format!("{}/go", self.at), "").unwrap();
+    }
+}
+
+/// Whether a round is in the ledger.
+fn is_written(fixture: &mut Fixture, round: u64) -> bool {
+    fixture.head().is_some_and(|head| {
+        let ledger = fixture.store().read_ledger(&head).unwrap();
+        ledger.get(link(round, 1, 0).path()).is_some()
+    })
+}
+
+/// Checks that the rounds are all there, each once.
+fn check_rounds(fixture: &mut Fixture, rounds: u64) {
+    let head = fixture.head().unwrap();
+    let ledger = fixture.store().read_ledger(&head).unwrap();
+    assert_eq!(ledger.len() as u64, 3 * rounds);
+    for record in (1..=rounds).flat_map(records) {
+        assert!(ledger.get(record.path()).is_some());
+    }
+    assert_eq!(check_history(fixture, &head) as u64, rounds);
+    fixture.git(&["fsck", "--strict"]);
+}
+
+// REQ-STORE-007, REQ-LEDGER-001, DECISIONS D31: killed at known points. While a Git that lost its writer is at work,
+// nobody gets the lock, and whoever gets it afterwards finds the store at rest.
+#[test]
+fn a_git_that_lost_its_writer_keeps_the_lock_until_it_ends() {
+    let mut fixture = Fixture::new("sha1");
+    let mut round = 0;
+    for word in ["fast-import", "update-ref"] {
+        for when in [When::Before, When::Within, When::After] {
+            for with_git in [true, false] {
+                round += 1;
+                let name = format!("{word} {when:?}, killed with Git: {with_git}");
+                let at = fixture.dir.at(&format!("stand-in-{round}"));
+                let stand_in = StandIn::new(at, word, when);
+                let writer = start(&fixture.code, round, Some(&stand_in));
+                wait_until(&name, || stand_in.is_waiting());
+                let store = fixture.layout.store();
+                match (when, word) {
+                    (When::Within, "fast-import") => wait_until("a pack", || {
+                        let names = fs::read_dir(format!("{store}/objects/pack")).unwrap();
+                        let mut names = names.map(|entry| entry.unwrap().file_name());
+                        names.any(|name| name.to_str().unwrap().starts_with("tmp_pack_"))
+                    }),
+                    (When::Within, _) => wait_until("locks", || {
+                        let names = ["refs/register/ledger", "packed-refs"];
+                        let is_locked = |name| fs::exists(format!("{store}/{name}.lock"));
+                        names.into_iter().all(|name| is_locked(name).unwrap())
+                    }),
+                    _ => {}
+                }
+                kill(writer, with_git);
+                if with_git {
+                    let is_done = (word, when) == ("update-ref", When::After);
+                    assert_eq!(is_written(&mut fixture, round), is_done, "{name}");
+                    let is_clean = is_done || (word, when) == ("fast-import", When::Before);
+                    assert_eq!(leftovers(&fixture).is_empty(), is_clean, "{name}");
+                } else {
+                    let lock = fixture.layout.lock();
+                    for _ in 0..3 {
+                        assert_eq!(fixture.host.try_lock(&lock), Ok(Locked::Busy), "{name}");
+                    }
+                    stand_in.go_on();
+                }
+                // It waits for the lock, and nothing else has to be waited for.
+                write(&mut fixture.host, round);
+                assert!(is_written(&mut fixture, round));
+                assert_eq!(leftovers(&fixture), [""; 0], "{name}");
+                assert_eq!(fs::read(fixture.layout.lock()).unwrap(), b"", "{name}");
+            }
+        }
+    }
+    check_rounds(&mut fixture, round);
+}
+
+/// How long this machine needs for a write now. The kills are steered from there.
+fn measured() -> Duration {
+    let mut fixture = Fixture::new("sha1");
+    let start = Instant::now();
+    write(&mut fixture.host, 1);
+    start.elapsed()
+}
+
+// REQ-STORE-007, REQ-LEDGER-001: killed at moments that nobody chose. The test above has the points that have to be
+// seen; which ones are seen here depends on the machine.
 #[test]
 fn a_writer_that_is_killed_loses_nothing_and_the_next_one_tidies_up() {
-    const ROUNDS: u64 = 40;
+    const ROUNDS: u64 = 24;
     let mut fixture = Fixture::new("sha1");
     let mut seen = [0, 0];
     let mut half_done = 0;
@@ -108,49 +243,28 @@ fn a_writer_that_is_killed_loses_nothing_and_the_next_one_tidies_up() {
     // that came after it moves it down. No fixed time would do, because the load of the machine decides.
     let mut moment = measured();
     for round in 1..=ROUNDS {
-        // The last rounds leave Git alive, which then goes on beside the next writer.
-        let with_git = round <= ROUNDS * 3 / 4;
-        let child = start(&fixture.code, round);
+        // Every third round leaves Git alive.
+        let with_git = round % 3 != 0;
+        let child = start(&fixture.code, round, None);
         // From the start of the write to well after it, in steps that alternate between early and late.
         let delay = moment * (round * 37 % 150) as u32 / 100;
         sleep(delay);
         kill(child, with_git);
-        half_done += u32::from(with_git && is_half_done(&fixture));
-        let is_written = fixture.head().is_some_and(|head| {
-            let ledger = fixture.store().read_ledger(&head).unwrap();
-            ledger.get(link(round, 1, 0).path()).is_some()
-        });
-        seen[usize::from(is_written)] += 1;
-        moment = if is_written {
-            moment.min(delay)
-        } else {
-            moment.max(delay)
-        };
-
-        while write(&mut fixture.host, round) == Applied::Moved {}
         if with_git {
-            assert_eq!(leftovers(&fixture), [""; 0], "round {round}");
+            half_done += u32::from(!leftovers(&fixture).is_empty());
+            let is_written = is_written(&mut fixture, round);
+            seen[usize::from(is_written)] += 1;
+            moment = if is_written {
+                moment.min(delay)
+            } else {
+                moment.max(delay)
+            };
         }
+        write(&mut fixture.host, round);
+        assert_eq!(leftovers(&fixture), [""; 0], "round {round}");
     }
     eprintln!(
         "kills: {seen:?} before and after the write, {half_done} in the middle of Git's work"
     );
-    assert!(!seen.contains(&0), "killed too early or too late: {seen:?}");
-
-    let start = Instant::now();
-    while !leftovers(&fixture).is_empty() {
-        assert!(start.elapsed() < Duration::from_secs(5));
-        assert_eq!(
-            write(&mut fixture.host, ROUNDS),
-            Applied::Done(Moves::default())
-        );
-    }
-    let head = fixture.head().unwrap();
-    let ledger = fixture.store().read_ledger(&head).unwrap();
-    assert_eq!(ledger.len() as u64, 3 * ROUNDS);
-    for record in (1..=ROUNDS).flat_map(records) {
-        assert!(ledger.get(record.path()).is_some());
-    }
-    assert_eq!(check_history(&mut fixture, &head) as u64, ROUNDS);
-    fixture.git(&["fsck", "--strict"]);
+    check_rounds(&mut fixture, ROUNDS);
 }

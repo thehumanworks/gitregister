@@ -4,6 +4,7 @@ mod apply;
 mod commands;
 mod crash;
 mod killed;
+mod leftovers;
 mod make;
 mod measure;
 mod plant;
@@ -16,10 +17,11 @@ mod untrusted;
 mod watched;
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use register_core::ids::{CommitId, SessionKey};
-use register_core::plan::Moves;
-use register_host::{Applied, Host, Layout, Limits, Mode, RealHost, Store, StoreError};
+use register_core::plan::{Moves, StorePlan};
+use register_host::{Applied, Host, Layout, Limits, Locked, Mode, RealHost, Store, StoreError};
 use support::{Footprint, TempDir, git, make_repository, plain_env};
 
 /// The two kinds of repositories. Every test runs in both, unless it says why not.
@@ -57,6 +59,14 @@ impl Fixture {
         self.store_with(Limits::default())
     }
 
+    /// Applies a plan like a command that a person runs: with the lock.
+    fn apply(&mut self, plan: &StorePlan<'_>) -> Result<Applied, StoreError> {
+        let lock = hold(&mut self.host, &self.layout);
+        let applied = self.store().apply(plan, lock);
+        self.host.unlock(&self.layout.lock()).unwrap();
+        applied
+    }
+
     fn store_with(&mut self, limits: Limits) -> Store<'_, RealHost> {
         Store::new(&mut self.host, &self.layout, limits)
     }
@@ -87,6 +97,26 @@ impl Drop for Fixture {
 fn host(code: &str) -> RealHost {
     let env = plain_env(Path::new("/dev/null"));
     RealHost::new(code.into(), env, "/bin/sh".into(), Mode::Background)
+}
+
+/// How long a test waits for what has to come at some time. Only a test that fails waits that long.
+const PATIENCE: Duration = Duration::from_secs(120);
+
+/// Waits until `is_so`.
+fn wait_until(what: &str, mut is_so: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !is_so() {
+        assert!(start.elapsed() < PATIENCE, "waited for: {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Takes the lock of the store, and waits as long as another has it: a writer, or for a moment a program that another
+/// thread of the tests is starting, which has every open file of this process until it runs.
+fn hold(host: &mut RealHost, layout: &Layout) -> Locked {
+    let lock = layout.lock();
+    wait_until("the lock", || host.try_lock(&lock).unwrap() == Locked::Held);
+    Locked::Held
 }
 
 /// What a plan moved.

@@ -1,25 +1,17 @@
 //! Programs: no shell, no deadlock, no inherited environment, no endless output.
 
 use std::fs;
-use std::time::{Duration, Instant};
 
 use register_host::{Host, HostError, MAX_OUTPUT_BYTES, Repo};
 
 use crate::support::{TempDir, git};
-use crate::{child, host, host_with, with_repository};
+use crate::{child, host, host_with, wait_until, with_repository};
 
 /// Waits until the detached process has written `path`, and gives its lines.
 fn lines_of(path: &str) -> Vec<String> {
-    let start = Instant::now();
-    loop {
-        if let Ok(text) = fs::read_to_string(path)
-            && text.ends_with("end\n")
-        {
-            return text.lines().map(str::to_string).collect();
-        }
-        assert!(start.elapsed() < Duration::from_secs(10), "{path}");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    let text = || fs::read_to_string(path).unwrap_or_default();
+    wait_until(path, || text().ends_with("end\n"));
+    text().lines().map(str::to_string).collect()
 }
 
 // REQ-STORE-007
@@ -53,11 +45,10 @@ fn a_program_that_writes_too_much_is_ended() {
 
     // Also one that would go on after nobody reads any more.
     let dir = TempDir::new();
-    let script = "trap '' PIPE; echo $$ > pid; yes 2>/dev/null; exec sleep 30";
+    let script = "trap '' PIPE; echo $$ > pid; yes 2>/dev/null; sleep 30; echo > waited";
     let mut host = host(dir.path());
-    let start = Instant::now();
     assert!(host.run("/bin/sh", &["-c", script], b"").is_err());
-    assert!(start.elapsed() < Duration::from_secs(20));
+    assert!(!fs::exists(dir.at("waited")).unwrap(), "it came to its end");
     let pid = fs::read_to_string(dir.at("pid")).unwrap();
     let check = "kill -s 0 \"$0\" 2>/dev/null";
     let alive = host
@@ -128,19 +119,17 @@ fn another_program_gets_the_given_environment_without_the_repository() {
 #[test]
 fn a_detached_process_has_no_streams_and_a_group_of_its_own() {
     let dir = TempDir::new();
-    let script = "sleep 0.3
+    // It is told to go on when the call is over. If the call waited for it, it would give up and say so.
+    let script = "n=0; while [ ! -e go ] && [ $n -lt 1000 ]; do sleep 0.02; n=$((n + 1)); done
+        [ -e go ] || echo waited for > out
         null=; for fd in 0 1 2; do [ /dev/fd/$fd -ef /dev/null ] && null=\"$null $fd\"; done
-        echo $null > out
+        echo $null >> out
         kill -s 0 -- -$$ && echo leader >> out
         pwd >> out; echo \"$1\" >> out; echo end >> out";
-    let start = Instant::now();
     let mut host = host(dir.path());
     host.spawn_detached(&["-c", script, "sh", "an argument; $x"])
         .unwrap();
-    assert!(
-        start.elapsed() < Duration::from_millis(250),
-        "it was waited for"
-    );
+    fs::write(dir.at("go"), "").unwrap();
     let here = dir.path().to_str().unwrap();
     let expected = ["0 1 2", "leader", here, "an argument; $x", "end"];
     assert_eq!(lines_of(&dir.at("out")), expected);

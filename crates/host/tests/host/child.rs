@@ -86,5 +86,5 @@ fn child() {
         }
         job => panic!("no job {job}"),
     }
-    std::thread::sleep(Duration::from_secs(60));
+    std::thread::sleep(Duration::from_secs(600));
 }

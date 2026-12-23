@@ -7,7 +7,10 @@ use register_core::ledger::{Content, Leaf, Ledger, MODE_FILE, TreeError, TreePro
 use register_kernel::limits::MAX_CANONICAL_BYTES;
 use register_kernel::names::{self, FORMAT_PATH, LEDGER_REF, LedgerPath};
 
-use super::objects::{MODE_TREE, Object, TreeEntry, TreeFile, check_commit, read_tree, tree_of};
+use super::objects::{
+    LS_TREE, MODE_TREE, Object, TreeEntry, TreeFile, check_commit, listed, read_tree, tree_of,
+    unexpected,
+};
 use super::refs::damaged;
 use super::{Damage, ObjectKind, Store, StoreError};
 use crate::Host;
@@ -41,6 +44,42 @@ impl<H: Host> Store<'_, H> {
         let (_, tree) = self.commit_and_tree(commit)?;
         let files = self.files_below(commit, &tree, self.limits.ledger_files)?;
         self.ledger_of(commit, files)
+    }
+
+    /// The paths of all files in the ledger of a commit, `format` among them, in the order in which Git has them. Only
+    /// names are read, and what is at a path was not looked at: each is one that a record can have, and has a regular
+    /// file.
+    pub fn ledger_paths(&mut self, commit: &CommitId) -> Result<Vec<String>, StoreError> {
+        let printed = self.ask(LS_TREE, &[LS_TREE, "-r", "-z", commit.as_str()], b"")?;
+        let mut paths = Vec::new();
+        for line in listed(&printed, commit, self.limits.ledger_files) {
+            // `<mode> <kind> <id><tab><path>`
+            let line = line?;
+            let tab = line.iter().position(|byte| *byte == b'\t');
+            let (facts, path) = tab
+                .and_then(|tab| Some((line.get(..tab)?, line.get(tab + 1..)?)))
+                .ok_or(unexpected(LS_TREE))?;
+            let text = String::from_utf8_lossy(path);
+            let is_record =
+                names::parse_record_path(&text).is_some_and(|at| at.class != FORMAT_PATH);
+            let problem = if !facts.starts_with(b"100644 blob ") {
+                Some(TreeProblem::Mode)
+            } else if text.as_bytes() != path || !(is_record || text == FORMAT_PATH) {
+                Some(TreeProblem::Shape)
+            } else if paths.last().is_some_and(|last| *last == text) {
+                Some(TreeProblem::Repeated)
+            } else {
+                None
+            };
+            let path = text.into_owned();
+            if let Some(problem) = problem {
+                let error = TreeError { path, problem };
+                let commit = commit.clone();
+                return Err(StoreError::Ledger { commit, error });
+            }
+            paths.push(path);
+        }
+        Ok(paths)
     }
 
     /// The part of the ledger of a commit that is about `commits` and `sessions`. It reads the directories on the way

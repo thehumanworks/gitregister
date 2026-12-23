@@ -81,7 +81,9 @@ fn interrupt_everywhere(format: &str, start: Start, calls: usize) {
             .replace_session(&of, None, vec![snapshot(&of, 1, &old_text)])
             .unwrap();
     }
-    moves(fixture.store().apply(&before, Locked::Held));
+    moves(fixture.apply(&before));
+    // With all objects in one pack there are few directories to look through.
+    fixture.git(&["repack", "-a", "-d", "-q"]);
     let refs_before = real_refs(&fixture);
     let (layout, code) = (fixture.layout.clone(), fixture.code.clone());
     let store = layout.store();
@@ -89,24 +91,30 @@ fn interrupt_everywhere(format: &str, start: Start, calls: usize) {
     let apply = |fault, plan: &StorePlan<'_>| {
         let mut watched = Watched::new(host(&code));
         watched.fault = fault;
-        let mut store = Store::new(&mut watched, &layout, Limits::default());
-        let applied = store.apply(plan, Locked::Held);
+        let applied = watched.apply(&layout, plan, Locked::Held);
         (applied, watched)
     };
     if start == Start::WithLeftovers {
-        // The sixth call is the one that makes the objects.
-        let (ended, _) = apply(Some((6, Fault::EndsAfter)), &first_plan);
-        assert!(ended.is_err());
+        // It ends after the call that makes the objects. No call before that one changes anything.
+        let mut at = 0;
+        while !fixture.refs().contains("refs/register/tmp/") {
+            at += 1;
+            let (ended, _) = apply(Some((at, Fault::EndsAfter)), &first_plan);
+            assert!(ended.is_err());
+        }
         assert_eq!(fixture.refs().matches("refs/register/tmp/").count(), 3);
-        // With all objects in one pack there are few directories to look through.
         fixture.git(&["repack", "-a", "-d", "-q"]);
         fs::create_dir_all(format!("{store}/objects/ab")).unwrap();
         for name in [
             "fast_import_crash_7",
             "objects/pack/tmp_pack_x",
+            "objects/pack/pack-x.keep",
             "objects/ab/tmp_obj_x",
+            "refs/register/ledger.lock",
+            "packed-refs.lock",
+            "packed-refs.new",
         ] {
-            fs::write(format!("{store}/{name}"), "rest").unwrap();
+            fs::write(format!("{store}/{name}"), "fast-import").unwrap();
         }
     }
     let saved = fixture.dir.path().join("saved");
@@ -120,12 +128,7 @@ fn interrupt_everywhere(format: &str, start: Start, calls: usize) {
     // Without an interruption.
     let (undisturbed, watched) = apply(None, &first_plan);
     moves(undisturbed);
-    let names: Vec<&[String]> = watched
-        .git
-        .iter()
-        .map(|(args, _)| args.as_slice())
-        .collect();
-    assert_eq!(watched.calls, calls, "{names:?}");
+    assert_eq!(watched.calls, calls, "{:#?}", watched.log);
     let refs_after = fixture.refs();
     assert_ne!(refs_after, refs_before);
 
@@ -168,21 +171,23 @@ fn interrupt_everywhere(format: &str, start: Start, calls: usize) {
     assert_eq!(both, [true, true]);
 }
 
-// REQ-STORE-007: three listings for tidying up, and five commands: reading the refs, looking for the records, making the
-// objects, checking the new ledger, moving the refs.
+// REQ-STORE-007: seven listings for tidying up (the store, the register's refs, those of sessions and two directories in
+// it, the packs, the objects), and five commands: reading the refs, looking for the records, making the objects, checking
+// the new ledger, moving the refs.
 #[test]
 fn an_interruption_at_any_call_loses_nothing_and_repeats_nothing() {
-    interrupt_everywhere("sha1", Start::Clean, 8);
+    interrupt_everywhere("sha1", Start::Clean, 12);
 }
 
 // REQ-STORE-007
 #[test]
 fn an_interruption_at_any_call_loses_nothing_in_a_sha256_repository() {
-    interrupt_everywhere("sha256", Start::Clean, 8);
+    interrupt_everywhere("sha256", Start::Clean, 12);
 }
 
-// REQ-STORE-007: also while what an earlier interruption left is taken away.
+// REQ-STORE-007: also while what an earlier interruption left is taken away. Beside the calls above that takes three more
+// listings, reading one `.keep` file, removing seven files, deleting the refs and removing their directory.
 #[test]
 fn an_interruption_while_tidying_up_loses_nothing() {
-    interrupt_everywhere("sha1", Start::WithLeftovers, 15);
+    interrupt_everywhere("sha1", Start::WithLeftovers, 25);
 }

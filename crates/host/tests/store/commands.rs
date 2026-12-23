@@ -28,21 +28,27 @@ fn shape(args: &[String]) -> String {
 fn the_store_runs_these_commands_and_no_other() {
     let fixture = Fixture::new("sha1");
     let mut watched = Watched::new(host(&fixture.code));
-    let mut store = Store::new(&mut watched, &fixture.layout, Limits::default());
+    let layout = &fixture.layout;
     let (of, text) = (session(1), redacted("text"));
     let mut plan = adding(None, vec![link(1, 1, 0)]);
     plan.replace_session(&of, None, vec![snapshot(&of, 1, &text)])
         .unwrap();
-    let first = moves(store.apply(&plan, Locked::Held)).ledger.unwrap();
-    let second = moves(store.apply(
-        &adding(Some(first.clone()), vec![link(2, 1, 0)]),
-        Locked::Held,
-    ));
+    let first = moves(watched.apply(layout, &plan, Locked::Held));
+    let first = first.ledger.unwrap();
+    let next = adding(Some(first.clone()), vec![link(2, 1, 0)]);
+    let second = moves(watched.apply(layout, &next, Locked::Held));
     let second = second.ledger.unwrap();
+    let mut store = Store::new(&mut watched, layout, Limits::default());
     let ledger = store.read_ledger(&first).unwrap();
     let late = StorePlan::merge(Some(first.clone()), at(0), second, &ledger);
-    moves(store.apply(&late, Locked::Held));
+    moves(watched.apply(layout, &late, Locked::Held));
+    let mut store = Store::new(&mut watched, layout, Limits::default());
     store.ledger_head().unwrap();
+    store.session_refs().unwrap();
+    store.ledger_paths(&first).unwrap();
+    store.tidy(Locked::Unsupported).unwrap();
+    store.tidy_undisturbed().unwrap();
+    store.leftovers(Locked::Held).unwrap();
     store
         .read_ledger_part(&first, &[make::commit(1)], &[])
         .unwrap();
@@ -60,9 +66,12 @@ fn the_store_runs_these_commands_and_no_other() {
         "diff-tree -r -z --raw --no-renames <id> <id>",
         "for-each-ref --format=%(objectname) %(objecttype) <session ref>",
         "for-each-ref --format=%(objectname) %(objecttype) refs/register/ledger",
-        "for-each-ref --format=%(refname) %(objectname) refs/register/ledger refs/register/tmp",
-        "for-each-ref --format=%(refname) %(objectname) refs/register/ledger refs/register/tmp <session ref>",
+        "for-each-ref --format=%(refname) %(objectname) refs/register/sessions",
+        "for-each-ref --format=%(refname) %(objectname) refs/register/tmp",
+        "for-each-ref --format=%(refname) %(objectname) refs/register/tmp refs/register/ledger",
+        "for-each-ref --format=%(refname) %(objectname) refs/register/tmp refs/register/ledger <session ref>",
         "ls-tree -r -z -l <id>",
+        "ls-tree -r -z <id>",
     ];
     assert_eq!(seen, expected.map(str::to_string).into());
 }

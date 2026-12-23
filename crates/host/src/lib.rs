@@ -20,8 +20,8 @@ mod real;
 mod store;
 mod store_io;
 
-pub use code_commands::{CODE_COMMANDS, CONFIG_READS};
-pub use discover::{GitVersion, Layout, ObjectFormat};
+pub use code_commands::{CODE_COMMANDS, CONFIG_READS, STORE_WRITERS};
+pub use discover::{GitVersion, Layout, OLDEST_GIT, ObjectFormat};
 pub use environment::{LOCAL_ENV_VARS, Mode};
 pub use error::HostError;
 pub use files::MAX_DIR_ENTRIES;
@@ -29,6 +29,6 @@ pub use host::{DirEntry, EntryKind, Host, Listing, Locked, Metadata, Output, Rep
 pub use process::MAX_OUTPUT_BYTES;
 pub use real::RealHost;
 pub use store_io::{
-    Applied, Damage, LedgerPart, Limits, ObjectKind, SessionContent, SessionManifests, Store,
-    StoreError,
+    Applied, Damage, LedgerPart, Leftover, Leftovers, Limits, Object, ObjectKind, SessionContent,
+    SessionManifests, Store, StoreError, Tidied,
 };

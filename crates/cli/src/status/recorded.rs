@@ -1,17 +1,16 @@
 //! What the ledger says, counted (REQ-QUERY-009, REQ-NFR-005).
 
-use register_core::ids::SessionId;
+use std::collections::BTreeMap;
+
+use register_core::ids::{CommitId, SessionId};
 use register_core::ledger::{Ledger, TreeError, TreeProblem};
-use register_host::{Host, HostError, Layout, Limits, Repo, Store, StoreError};
-use register_kernel::names::{SessionPath, session_path, session_ref};
+use register_host::{Host, Layout, Limits, Object, ObjectKind, Store, StoreError};
+use register_kernel::names::{SessionPath, session_path};
 
 use crate::tally::{Opening, Paths, Tally};
 
 /// The most records that are opened. A larger ledger is counted by the paths of its records.
 pub const MAX_OPENED: usize = 10_000;
-
-const LS_TREE: &str = "ls-tree";
-const CAT_FILE: &str = "cat-file";
 
 /// What is recorded, and what of it is here.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -25,12 +24,15 @@ pub struct Recorded {
 
 /// Counts what the ledger holds now, and opens at most `limit` of its records.
 pub fn read<H: Host>(host: &mut H, layout: &Layout, limit: usize) -> Result<Recorded, StoreError> {
-    let Some(head) = Store::new(host, layout, Limits::default()).ledger_head()? else {
+    let mut store = Store::new(host, layout, Limits::default());
+    let Some(head) = store.ledger_head()? else {
         return Ok(Recorded::default());
     };
-    let args = [LS_TREE, "-r", "-z", "--name-only", head.as_str()];
-    let printed = ask(host, LS_TREE, &args, b"")?;
-    let paths = Paths::read(&printed).map_err(|path| StoreError::Ledger {
+    // Right after the ledger, so that another writer hardly comes between the two. From here on only commits are read,
+    // and they do not change.
+    let refs = store.session_refs()?;
+    let listing = store.ledger_paths(&head)?.join("\0");
+    let paths = Paths::read(listing.as_bytes()).map_err(|path| StoreError::Ledger {
         commit: head.clone(),
         error: TreeError {
             path,
@@ -38,7 +40,6 @@ pub fn read<H: Host>(host: &mut H, layout: &Layout, limit: usize) -> Result<Reco
         },
     })?;
     let opening = paths.opening(limit);
-    let mut store = Store::new(host, layout, Limits::default());
     // The second also checks the format of the ledger when there is nothing to open.
     let opened: Ledger = match &opening {
         Opening::All => store.read_ledger(&head)?,
@@ -48,7 +49,7 @@ pub fn read<H: Host>(host: &mut H, layout: &Layout, limit: usize) -> Result<Reco
         }
     };
     let tally = paths.tally(&opening, &opened);
-    let (without_transcript, is_exact) = without_transcript(host, &tally)?;
+    let (without_transcript, is_exact) = without_transcript(&mut store, &refs, &tally)?;
     Ok(Recorded {
         without_transcript,
         more_without_transcript: !is_exact || tally.more_sessions,
@@ -58,61 +59,41 @@ pub fn read<H: Host>(host: &mut H, layout: &Layout, limit: usize) -> Result<Reco
 
 /// How many sessions lack the transcript of the snapshot that a reader shows. Where the ledger was not opened that
 /// snapshot is not known. Any content of the session counts then, and the number is a lower bound (false).
-fn without_transcript(host: &mut impl Host, tally: &Tally) -> Result<(usize, bool), StoreError> {
-    let mut names = String::new();
+fn without_transcript<H: Host>(
+    store: &mut Store<'_, H>,
+    refs: &BTreeMap<SessionId, CommitId>,
+    tally: &Tally,
+) -> Result<(usize, bool), StoreError> {
+    // Two for each session: its commit, and the transcript in it. Where that is not known, the commit stands for it.
+    let mut names = Vec::new();
     for (session, shown) in &tally.sessions {
-        let snapshot = shown.as_ref().map(|snapshot| snapshot.as_str());
-        names.extend(transcript(session, snapshot));
-        names.push('\n');
+        if let Some(commit) = refs.get(session) {
+            let commit = commit.as_str();
+            let path = shown.as_ref().and_then(|snapshot| {
+                let snapshot = snapshot.as_str();
+                session_path(SessionPath::Transcript { snapshot })
+            });
+            let content = path.map_or(commit.to_string(), |path| format!("{commit}:{path}"));
+            names.extend([commit.to_string(), content]);
+        }
     }
-    if names.is_empty() {
-        return Ok((0, true));
-    }
-    let printed = ask(
-        host,
-        CAT_FILE,
-        &[CAT_FILE, "--batch-check"],
-        names.as_bytes(),
-    )?;
-    let lines = printed.split(|byte| *byte == b'\n');
-    let lines: Vec<&[u8]> = lines.filter(|line| !line.is_empty()).collect();
-    if lines.len() != tally.sessions.len() {
-        return Err(StoreError::Unexpected {
-            operation: CAT_FILE,
-        });
-    }
+    let objects = store.measure(&names)?;
+    let mut objects = objects.as_chunks::<2>().0.iter();
     let (mut missing, mut is_exact) = (0, true);
-    for (line, shown) in lines.iter().zip(tally.sessions.values()) {
-        if line.ends_with(b" missing") {
-            missing += 1;
-        } else {
+    for (session, shown) in &tally.sessions {
+        let found = refs.get(session).and_then(|_| objects.next());
+        let kinds = found.map(|pair| {
+            let kind = |object: &Option<Object>| object.as_ref().map(|object| object.kind);
+            pair.iter().map(kind).collect::<Option<Vec<_>>>()
+        });
+        let content = shown
+            .as_ref()
+            .map_or(ObjectKind::Commit, |_| ObjectKind::Blob);
+        if kinds.flatten() == Some(vec![ObjectKind::Commit, content]) {
             is_exact &= shown.is_some();
+        } else {
+            missing += 1;
         }
     }
     Ok((missing, is_exact))
-}
-
-/// The name of an object that is there when the transcript is.
-fn transcript(session: &SessionId, snapshot: Option<&str>) -> Option<String> {
-    let name = session_ref(session.as_str())?;
-    Some(match snapshot {
-        Some(snapshot) => {
-            let path = session_path(SessionPath::Transcript { snapshot })?;
-            format!("{name}:{path}")
-        }
-        None => name,
-    })
-}
-
-fn ask(
-    host: &mut impl Host,
-    operation: &'static str,
-    args: &[&str],
-    input: &[u8],
-) -> Result<Vec<u8>, StoreError> {
-    let output = host.git(Repo::Store, args, input)?;
-    match output.status {
-        0 => Ok(output.stdout),
-        status => Err(HostError::GitFailed { operation, status }.into()),
-    }
 }

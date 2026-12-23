@@ -3,14 +3,16 @@
 use register_core::ids::{SessionKey, SnapshotId};
 use register_core::json::{self, Json, Limits as JsonLimits};
 use register_core::ledger::Ledger;
-use register_core::plan::{Snapshot, Transcript};
+use register_core::plan::{PlanError, Snapshot, Transcript};
 use register_core::record::Manifest;
-use register_host::{Limits, Locked, Store};
+use register_core::session_tree::MAX_SNAPSHOTS;
+use register_host::{Limits, Store, StoreError};
+use register_kernel::names::session_ref;
 
-use crate::make::{adding, entry, redacted, session, snapshot};
-use crate::plant::git_with;
+use crate::make::{AT, adding, entry, redacted, session, snapshot};
+use crate::plant::{commit_at, file, git_with, point, session_format};
 use crate::watched::Watched;
-use crate::{FORMATS, Fixture, host, moves};
+use crate::{FORMATS, Fixture, host, moves, session_head};
 
 // REQ-STORE-002, REQ-CAPTURE-005
 #[test]
@@ -30,7 +32,7 @@ fn a_session_is_read_by_its_manifests_or_whole() {
         };
         let mut plan = adding(None, records);
         plan.replace_session(&of, None, snapshots.to_vec()).unwrap();
-        let moved = moves(fixture.store().apply(&plan, Locked::Held));
+        let moved = moves(fixture.apply(&plan));
         let commit = moved.sessions[of.id()].clone().unwrap();
 
         let mut watched = Watched::new(host(&fixture.code));
@@ -119,7 +121,7 @@ fn git_gives_a_session_commit_the_id_of_its_vector() {
         let mut plan = adding(None, vec![]);
         plan.replace_session(&of, None, snapshots.collect())
             .unwrap();
-        let moved = moves(fixture.store().apply(&plan, Locked::Held));
+        let moved = moves(fixture.apply(&plan));
         let store = fixture.layout.store();
         let args = ["hash-object", "-t", "commit", "--stdin"];
         let expected = git_with(&store, &args, commit.as_bytes());
@@ -131,4 +133,86 @@ fn git_gives_a_session_commit_the_id_of_its_vector() {
         );
     }
     assert!(seen[0] > 0 && seen[1] > 0, "{seen:?}");
+}
+
+// REQ-CAPTURE-005, FORMATS section 4: a session as large as a writer makes it can be read and written again, and a larger
+// one is refused by both, before a file of it is read.
+#[test]
+fn the_writer_makes_no_session_that_the_reader_refuses() {
+    let limits = Limits::default();
+    assert_eq!((MAX_SNAPSHOTS, limits.session_files), (511, 1023));
+    let mut fixture = Fixture::new("sha1");
+    let of = session(1);
+    let texts: Vec<_> = (0..=MAX_SNAPSHOTS)
+        .map(|number| redacted(&number.to_string()))
+        .collect();
+    let one = |number: usize| snapshot(&of, number as u64, &texts[number]);
+    let plan_of = |fixture: &mut Fixture, kept: Vec<Snapshot<'static>>, new: Vec<usize>| {
+        let old = session_head(&mut fixture.host, &fixture.layout, &of);
+        let snapshots = kept.into_iter().chain(new.into_iter().map(one)).collect();
+        let mut plan = adding(None, vec![]);
+        plan.replace_session(&of, old, snapshots).map(|()| plan)
+    };
+    let kept_of = |fixture: &mut Fixture| -> Vec<Snapshot<'static>> {
+        let read = fixture.store().read_session(&of).unwrap().unwrap();
+        let ids = read.snapshots().into_iter();
+        ids.map(|id| read.kept(id).unwrap()).collect()
+    };
+
+    // A new tree that is full, and one that becomes full with one more.
+    for new in [0..511, 0..510, 510..511] {
+        let is_new = new.start == 0;
+        let kept = if is_new {
+            vec![]
+        } else {
+            kept_of(&mut fixture)
+        };
+        let count = kept.len() + new.len();
+        let plan = plan_of(&mut fixture, kept, new.collect()).unwrap();
+        moves(fixture.apply(&plan));
+        let content = fixture.store().read_session_content(&of, None).unwrap();
+        assert_eq!(content.unwrap().tree().snapshots().len(), count);
+    }
+    let refs = fixture.refs();
+    let kept = kept_of(&mut fixture);
+    let more = plan_of(&mut fixture, kept, vec![511]);
+    assert_eq!(more.err(), Some(PlanError::TooManySnapshots));
+    let more = plan_of(&mut fixture, vec![], (0..512).collect());
+    assert_eq!(more.err(), Some(PlanError::TooManySnapshots));
+    assert_eq!(fixture.refs(), refs);
+
+    // One that somebody else made, whole and without one transcript.
+    let mut files = vec![session_format()];
+    for (number, text) in texts.iter().enumerate() {
+        let manifest = one(number).manifest;
+        let directory = format!("snapshots/{}", manifest.snapshot_id().as_str());
+        files.push(file(format!("{directory}/manifest"), manifest.encode()));
+        files.push(file(format!("{directory}/transcript"), text.as_bytes()));
+    }
+    let id = of.id().as_str().to_string();
+    let message = format!("session {id}\n");
+    for count in [files.len(), files.len() - 1] {
+        let store = fixture.layout.store();
+        let commit = commit_at(&store, AT + 511, &message, None, &files[..count]);
+        point(&store, &session_ref(&id).unwrap(), commit.as_str());
+        let mut watched = Watched::new(host(&fixture.code));
+        let mut reader = Store::new(&mut watched, &fixture.layout, limits);
+        let error = reader.read_session(&of).err();
+        let too_large = StoreError::TooLarge {
+            commit: commit.clone(),
+            limit: 1023,
+        };
+        assert_eq!(error, Some(too_large));
+        assert_eq!(watched.asked("--batch"), [""; 0]);
+        // A caller that allows more files still gets no session of that size.
+        let wide = Limits {
+            session_files: 5000,
+            ..limits
+        };
+        let error = fixture.store_with(wide).read_session(&of).err().unwrap();
+        assert!(
+            error.to_string().contains("not a valid session tree"),
+            "{error}"
+        );
+    }
 }

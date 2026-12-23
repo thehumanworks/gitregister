@@ -166,7 +166,9 @@ fn the_version_of_git_decides() {
 fn the_oldest_git_is_the_one_of_the_host() {
     let version = register_host::GitVersion { major: 1, minor: 0 };
     let refusal = HostError::GitTooOld(version).to_string();
-    assert!(refusal.contains("Install Git 2.34 or later"), "{refusal}");
+    let oldest = format!("Install Git {} or later", register_host::OLDEST_GIT);
+    assert!(refusal.contains(&oldest), "{refusal}");
+    assert_eq!(register_host::OLDEST_GIT.to_string(), "2.34");
 }
 
 // REQ-INST-003: outside a repository every other check is there and skipped.
@@ -426,7 +428,12 @@ fn the_lock_is_free_or_held_or_not_supported() {
         [format!("try_lock {lock}"), format!("unlock {lock}")]
     );
     let mut other = real(&fixture.code);
-    assert_eq!(other.try_lock(&lock), Ok(Locked::Held), "it was let go of");
+    // A program that another test is starting has every open file of this process for a moment, and so the lock.
+    let start = std::time::Instant::now();
+    while other.try_lock(&lock) != Ok(Locked::Held) {
+        assert!(start.elapsed().as_secs() < 120, "it was not let go of");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 
     let mut machine = watched(real(&fixture.code));
     let ran = run_on(&["doctor"], &mut machine);
@@ -444,7 +451,34 @@ fn the_lock_is_free_or_held_or_not_supported() {
     assert_eq!(ran.status, 0);
 }
 
-// REQ-INST-003
+/// What is found in the store when there is only this, and its count: temporary refs, locks, crash reports, files.
+const LEFTOVERS: [(&str, [usize; 4]); 9] = [
+    ("refs/register/ledger.lock", [0, 1, 0, 0]),
+    ("refs/register/sessions/ab/codex_1.lock", [0, 1, 0, 0]),
+    ("packed-refs.lock", [0, 1, 0, 0]),
+    ("packed-refs.new", [0, 1, 0, 0]),
+    ("fast_import_crash_12", [0, 0, 1, 0]),
+    ("objects/pack/tmp_pack_x", [0, 0, 0, 1]),
+    ("objects/pack/pack-1.keep", [0, 0, 0, 1]),
+    ("objects/ab/tmp_obj_x", [0, 0, 0, 1]),
+    ("refs/register/tmp/1-2-3/ledger", [1, 0, 0, 0]),
+];
+
+fn leftovers_say([refs, locks, reports, files]: [usize; 4]) -> String {
+    format!(
+        "{refs} temporary refs, {locks} locks, {reports} crash reports, {files} unfinished files"
+    )
+}
+
+fn leave(store: &str, path: &str) {
+    if path.contains("/tmp/") {
+        plant::point(store, path, &plant::object(store, "blob", b"x"));
+    } else {
+        write(&format!("{store}/{path}"), b"fast-import");
+    }
+}
+
+// REQ-INST-003: each kind alone, and all of them.
 #[test]
 fn leftovers_are_counted_by_kind() {
     let fixture = Fixture::with_store("sha1");
@@ -454,21 +488,52 @@ fn leftovers_are_counted_by_kind() {
         assert_eq!(ran.status, 0);
         expect(&ran, "leftovers", "warn", found, Some("gitregister repair"));
     };
-    write(&format!("{store}/fast_import_crash_12"), b"secret");
-    warns("0 temporary refs, 1 crash reports, 0 unfinished files");
-    write(&format!("{store}/objects/pack/tmp_pack_x"), b"");
-    write(&format!("{store}/objects/pack/pack-1.keep"), b"");
-    write(&format!("{store}/objects/pack/pack-1.pack"), b"");
-    warns("0 temporary refs, 1 crash reports, 2 unfinished files");
-    let blob = plant::object(&store, "blob", b"x");
-    for name in [
-        "refs/register/tmp/a/b",
-        "refs/register/tmp/a/c",
-        "refs/register/tmp/d",
-    ] {
-        plant::point(&store, name, &blob);
+    for (path, count) in LEFTOVERS {
+        leave(&store, path);
+        warns(&leftovers_say(count));
+        if path.contains("/tmp/") {
+            git(&store, &["update-ref", "-d", path]);
+        } else {
+            fs::remove_file(format!("{store}/{path}")).unwrap();
+        }
+        expect(&fixture.run(&["doctor"]), "leftovers", "ok", "none", None);
     }
-    warns("3 temporary refs, 1 crash reports, 2 unfinished files");
+    for (path, _) in LEFTOVERS {
+        leave(&store, path);
+    }
+    warns(&leftovers_say([1, 4, 1, 3]));
+}
+
+// REQ-INST-003, DECISIONS D31: what the next write would leave alone gives no warning.
+#[test]
+fn things_of_others_are_no_leftovers() {
+    let fixture = Fixture::with_store("sha1");
+    let store = fixture.store();
+    write(&format!("{store}/objects/pack/pack-1.keep"), b"");
+    write(&format!("{store}/objects/pack/pack-2.keep"), b"reason\n");
+    plant::point(
+        &store,
+        "refs/register/tmp/a/b",
+        &plant::object(&store, "blob", b"x"),
+    );
+    expect(&fixture.run(&["doctor"]), "leftovers", "ok", "none", None);
+
+    // Without locks somebody else can be at work, so what is new is not counted.
+    write(&format!("{}/lock", fixture.register()), b"");
+    leave(&store, "packed-refs.lock");
+    leave(&store, "objects/pack/tmp_pack_x");
+    let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    let path = format!("{store}/objects/pack/tmp_pack_x");
+    let file = fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(old).unwrap();
+    let mut machine = watched(real(&fixture.code));
+    machine.without_locks = true;
+    let ran = run_on(&["doctor"], &mut machine);
+    let fix = Some("gitregister repair");
+    let found = leftovers_say([0, 0, 0, 1]);
+    expect(&ran, "leftovers", "warn", &found, fix);
+    let found = leftovers_say([0, 1, 0, 1]);
+    expect(&fixture.run(&["doctor"]), "leftovers", "warn", &found, fix);
 }
 
 // REQ-INST-003, DECISIONS D29: an empty directory that a killed Git left is no leftover.

@@ -13,8 +13,9 @@ mod store;
 mod support;
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 
-use register_host::{Mode, RealHost};
+use register_host::{Host, Locked, Mode, RealHost};
 use support::{TempDir, make_repository, plain_env};
 
 /// A host in `cwd` of a user without configuration, with extra variables.
@@ -39,6 +40,24 @@ fn with_repository() -> (TempDir, String) {
     let code = dir.at("code");
     make_repository(&code, "sha1");
     (dir, code)
+}
+
+/// Waits until `is_so`. Only a test that fails waits for all of this time.
+fn wait_until(what: &str, mut is_so: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !is_so() {
+        assert!(
+            start.elapsed() < Duration::from_secs(120),
+            "waited for: {what}"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Takes a lock that was just given up. A program that another thread of the tests is starting has every open file of
+/// this process until it runs, so the lock can come a moment later.
+fn take(host: &mut (impl Host + ?Sized), lock: &str) {
+    wait_until("the lock", || host.try_lock(lock) == Ok(Locked::Held));
 }
 
 /// Puts a program `git` with this shell script as its body into `bin` below `dir`, and gives the `PATH`

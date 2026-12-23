@@ -90,6 +90,14 @@ pub(crate) fn remove(at: &Path) -> io::Result<()> {
     }
 }
 
+/// Removes the directory at `at`, if there is one. One that is not empty is an error.
+pub(crate) fn remove_dir(at: &Path) -> io::Result<()> {
+    match fs::remove_dir(at) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        removed => removed,
+    }
+}
+
 /// The permission bits and the time of what is at `at` itself, also when that is a symbolic link.
 pub(crate) fn metadata(at: &Path) -> io::Result<Metadata> {
     let metadata = fs::symlink_metadata(at)?;
@@ -145,10 +153,17 @@ fn arrange(found: Vec<(OsString, EntryKind, u64)>) -> Listing {
     listing
 }
 
-/// Opens the lock file at `at` and asks for its lock. The lock lasts as long as the file is open.
+/// Opens the lock file at `at` for reading only and asks for its lock. The lock lasts as long as the file is open, here
+/// or in a process that was given it.
 pub(crate) fn open_lock(at: &Path) -> io::Result<(File, Locked)> {
-    create_parent(at)?;
-    let file = open_or_create(at)?;
+    let file = match File::open(at) {
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            create_parent(at)?;
+            open_or_create(at)?;
+            File::open(at)
+        }
+        opened => opened,
+    }?;
     let locked = answer(file.try_lock());
     Ok((file, locked))
 }

@@ -86,6 +86,8 @@ pub enum StoreError {
     Conflict { path: String },
     /// The new ledger commit would not keep everything of `parent`, or not add what was planned. Nothing was moved.
     NotAnAddition { parent: CommitId },
+    /// A file with which Git locks a ref, or all of them, is in the way. Nothing was moved.
+    LockedByGit { path: String },
     /// Somebody else holds the lock of the store.
     Busy,
 }
@@ -143,6 +145,11 @@ impl fmt::Display for StoreError {
                 f,
                 "The new ledger would not keep all of {}, so nothing was written. Run `git register verify`.",
                 parent.as_str()
+            ),
+            StoreError::LockedByGit { path } => write!(
+                f,
+                "A Git lock is in the way of the write: {}. If a write that crashed left it, it is removed automatically after an hour. If no other Git or gitregister is running here, `git register repair --nothing-running` removes it now.",
+                path.escape_debug()
             ),
             StoreError::Busy => write!(
                 f,

@@ -1,7 +1,7 @@
 //! The tree of a session ref as a value (FORMATS section 4): what it holds, which of its snapshots a reader uses
 //! under a ledger, what a merge keeps, and the commit that holds the tree.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use register_kernel::limits::MAX_CANONICAL_BYTES;
@@ -14,6 +14,9 @@ use crate::record::{Manifest, RecordError};
 
 /// The start of the file `format`, before the version.
 const FORMAT_NAME: &[u8] = b"gitregister-session ";
+
+/// The most snapshots that a session tree holds (FORMATS section 4).
+pub const MAX_SNAPSHOTS: usize = 511;
 
 /// The snapshots of one session in a valid tree. Each manifest describes the transcript beside it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +66,8 @@ pub enum SessionTreeProblem {
     Hash,
     /// The tree has the path more than once.
     Repeated,
+    /// The snapshot is the first beyond [`MAX_SNAPSHOTS`].
+    TooManySnapshots,
 }
 
 impl fmt::Display for SessionTreeError {
@@ -91,6 +96,12 @@ impl fmt::Display for SessionTreeError {
             SessionTreeProblem::Size => "the transcript has another size than its manifest says",
             SessionTreeProblem::Hash => "the transcript has another hash than its manifest says",
             SessionTreeProblem::Repeated => "the tree has this path more than once",
+            SessionTreeProblem::TooManySnapshots => {
+                return write!(
+                    f,
+                    "not a valid session tree: {path}: a session tree holds at most {MAX_SNAPSHOTS} snapshots"
+                );
+            }
         };
         write!(f, "not a valid session tree: {path}: {text}")
     }
@@ -153,6 +164,7 @@ impl SessionTree {
             no_format,
             without_manifest(&manifests, &transcripts),
             wrong_transcript(&manifests, &transcripts),
+            one_too_many(&leaves),
         ];
         let by_path = |a: &SessionTreeError, b: &SessionTreeError| a.path.cmp(&b.path);
         if let Some(first) = problems.into_iter().flatten().min_by(by_path) {
@@ -199,7 +211,8 @@ impl SessionTree {
     }
 
     /// The snapshots to hold after merging two copies of the session under the ledger: `(snapshot, from_theirs)`,
-    /// sorted by ID; `from_theirs` is false when `self` has the snapshot. Empty means the ref is deleted.
+    /// sorted by ID; `from_theirs` is false when `self` has the snapshot. Empty means the ref is deleted. Of more than
+    /// [`MAX_SNAPSHOTS`] those with the smallest IDs are held, so that every order of merges ends with the same ones.
     ///
     /// A tree of another session adds nothing, because no tree can hold the snapshots of both.
     pub fn merge(&self, theirs: &SessionTree, ledger: &Ledger) -> Vec<(SnapshotId, bool)> {
@@ -210,7 +223,7 @@ impl SessionTree {
         }
         let used = self.judge(ledger).used;
         kept.extend(used.into_iter().map(|id| (id, false)));
-        kept.into_iter().collect()
+        kept.into_iter().take(MAX_SNAPSHOTS).collect()
     }
 
     /// The bytes of the commit for this tree (FORMATS section 4, "The commit"), given the object ID that Git gave
@@ -318,6 +331,21 @@ fn wrong_transcript(
         let path = names::session_path(SessionPath::Transcript { snapshot }).unwrap_or_default();
         Some(error(&path, problem))
     })
+}
+
+/// The first snapshot in path order that is one too many, whatever its directory holds.
+fn one_too_many(leaves: &[Leaf<'_>]) -> Option<SessionTreeError> {
+    let snapshots = leaves
+        .iter()
+        .filter_map(|leaf| match names::parse_session_path(leaf.path)? {
+            SessionPath::Manifest { snapshot } | SessionPath::Transcript { snapshot } => {
+                Some(snapshot)
+            }
+        });
+    let snapshots: BTreeSet<&str> = snapshots.collect();
+    let snapshot = snapshots.into_iter().nth(MAX_SNAPSHOTS)?;
+    let path = names::session_path(SessionPath::Manifest { snapshot }).unwrap_or_default();
+    Some(error(&path, SessionTreeProblem::TooManySnapshots))
 }
 
 /// How a transcript differs from what its manifest states, if it does.

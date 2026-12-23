@@ -1,6 +1,10 @@
 //! The real host with every call written down, and with one fault if a test asks for it.
 
-use register_host::{Host, HostError, Listing, Locked, Metadata, Output, RealHost, Repo};
+use register_core::plan::StorePlan;
+use register_host::{
+    Applied, Host, HostError, Layout, Limits, Listing, Locked, Metadata, Output, RealHost, Repo,
+    Store, StoreError,
+};
 
 /// How a call goes wrong.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,13 +19,38 @@ pub enum Fault {
     EndsAfter,
 }
 
+/// The error for a path that may not be looked at.
+pub fn denied(path: &str) -> HostError {
+    HostError::Io {
+        operation: "look at",
+        path: path.to_string(),
+        kind: std::io::ErrorKind::PermissionDenied,
+        code: Some(13),
+    }
+}
+
+/// What another process does.
+type Happens = Box<dyn FnOnce()>;
+
 pub struct Watched {
     pub inner: RealHost,
     /// The fault, and at which call from 1 on.
     pub fault: Option<(usize, Fault)>,
     pub calls: usize,
+    /// Each call in short.
+    pub log: Vec<String>,
     /// An answer that is given for a Git command with this word, once, without running it.
     pub answer: Option<(&'static str, Output)>,
+    /// What happens in another process just before a Git command with this word, once.
+    pub before: Option<(&'static str, Happens)>,
+    /// The time, if it is not that of the clock.
+    pub time: Option<u64>,
+    /// A directory that has one more entry, with a name that is not UTF-8. Some filesystems do not take such a name.
+    pub not_utf8: Option<String>,
+    /// A file that somebody else removes just before it is looked at.
+    pub vanishes: Option<String>,
+    /// A path that may not be looked at.
+    pub denied: Option<String>,
     /// The arguments and the input of each Git command.
     pub git: Vec<(Vec<String>, Vec<u8>)>,
 }
@@ -32,9 +61,30 @@ impl Watched {
             inner,
             fault: None,
             calls: 0,
+            log: Vec::new(),
             answer: None,
+            before: None,
+            time: None,
+            not_utf8: None,
+            vanishes: None,
+            denied: None,
             git: Vec::new(),
         }
+    }
+
+    /// Applies a plan. With [`Locked::Held`] it has the lock from before the plan until after it.
+    pub fn apply(
+        &mut self,
+        layout: &Layout,
+        plan: &StorePlan<'_>,
+        lock: Locked,
+    ) -> Result<Applied, StoreError> {
+        if lock == Locked::Held {
+            crate::hold(&mut self.inner, layout);
+        }
+        let applied = Store::new(self, layout, Limits::default()).apply(plan, lock);
+        self.inner.unlock(&layout.lock()).unwrap();
+        applied
     }
 
     /// The lines that `cat-file` was asked, with or without the content of the objects.
@@ -45,12 +95,25 @@ impl Watched {
         lines.map(str::to_string).collect()
     }
 
+    /// What happens when a file is looked at.
+    fn meets(&mut self, path: &str) -> Result<(), HostError> {
+        if self.vanishes.take_if(|gone| gone == path).is_some() {
+            std::fs::remove_file(path).unwrap();
+        }
+        if self.denied.as_deref() == Some(path) {
+            return Err(denied(path));
+        }
+        Ok(())
+    }
+
     /// Passes a call on, unless the fault says otherwise. It is given how much of its input to use.
     fn pass<T>(
         &mut self,
+        what: String,
         call: impl FnOnce(&mut RealHost, bool) -> Result<T, HostError>,
     ) -> Result<T, HostError> {
         self.calls += 1;
+        self.log.push(what);
         let gone = Err(HostError::Killed {
             program: "test".to_string(),
             signal: 9,
@@ -87,7 +150,10 @@ impl Host for Watched {
         if let Some((_, output)) = self.answer.take_if(|(word, _)| args.contains(word)) {
             return Ok(output);
         }
-        self.pass(|host, whole| {
+        if let Some((_, happens)) = self.before.take_if(|(word, _)| args.contains(word)) {
+            happens();
+        }
+        self.pass(format!("git {}", args.join(" ")), |host, whole| {
             let end = if whole { stdin.len() } else { stdin.len() / 2 };
             if !whole && stdin.is_empty() {
                 return Err(HostError::NoStore);
@@ -104,8 +170,16 @@ impl Host for Watched {
         panic!("the store starts nothing in the background")
     }
 
-    fn read_file(&mut self, _: &str, _: u64) -> Result<Vec<u8>, HostError> {
-        panic!("the store reads no file itself, a report of a crash least of all")
+    fn read_file(&mut self, path: &str, limit: u64) -> Result<Vec<u8>, HostError> {
+        let is_keep = path.contains("/objects/pack/") && path.ends_with(".keep") && limit <= 64;
+        assert!(
+            is_keep,
+            "the store reads {path}, and a report of a crash least of all"
+        );
+        self.meets(path)?;
+        self.pass(format!("read {path}"), |host, _| {
+            host.read_file(path, limit)
+        })
     }
 
     fn write_file_atomic(&mut self, _: &str, _: &[u8]) -> Result<(), HostError> {
@@ -125,18 +199,32 @@ impl Host for Watched {
     }
 
     fn remove_file(&mut self, path: &str) -> Result<(), HostError> {
-        self.pass(|host, whole| match whole {
+        self.pass(format!("remove {path}"), |host, whole| match whole {
             true => host.remove_file(path),
             false => Ok(()),
         })
     }
 
     fn list_dir(&mut self, path: &str) -> Result<Listing, HostError> {
-        self.pass(|host, _| host.list_dir(path))
+        let not_utf8 = usize::from(self.not_utf8.as_deref() == Some(path));
+        let mut listing = self.pass(format!("list {path}"), |host, _| host.list_dir(path))?;
+        listing.not_utf8 += not_utf8;
+        Ok(listing)
     }
 
-    fn metadata(&mut self, _: &str) -> Result<Metadata, HostError> {
-        panic!("the store looks at no permissions and no times")
+    fn remove_dir(&mut self, path: &str) -> Result<(), HostError> {
+        self.pass(
+            format!("remove directory {path}"),
+            |host, whole| match whole {
+                true => host.remove_dir(path),
+                false => Ok(()),
+            },
+        )
+    }
+
+    fn metadata(&mut self, path: &str) -> Result<Metadata, HostError> {
+        self.meets(path)?;
+        self.pass(format!("metadata {path}"), |host, _| host.metadata(path))
     }
 
     fn try_lock(&mut self, _: &str) -> Result<Locked, HostError> {
@@ -152,6 +240,6 @@ impl Host for Watched {
     }
 
     fn now(&self) -> u64 {
-        self.inner.now()
+        self.time.unwrap_or(self.inner.now())
     }
 }

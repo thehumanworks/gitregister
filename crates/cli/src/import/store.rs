@@ -11,7 +11,7 @@ use register_core::ids::{CommitId, SessionId, SessionKey, SnapshotId, Time};
 use register_core::ledger::{Ledger, SessionState};
 use register_core::plan::PlanError;
 use register_core::record::Manifest;
-use register_core::session_tree::SessionTreeProblem;
+use register_core::session_tree::{MAX_SNAPSHOTS, SessionTreeProblem};
 use register_host::{
     Applied, Host, Layout, LedgerPart, Limits, Locked, SessionManifests, Store, StoreError,
 };
@@ -359,6 +359,12 @@ fn of_store(error: &StoreError, session: &SessionKey, program: &str) -> String {
 /// The words for a plan that cannot be made.
 fn refused(error: &PlanError, session: &SessionKey) -> String {
     let next = match error {
+        PlanError::TooManySnapshots => {
+            return format!(
+                "{} has {MAX_SNAPSHOTS} captures that stand beside each other, the most that a session can have, and this one is not stored. Import it as a new session, or remove captures that are not needed with `scrub`, which a later version of gitregister has.",
+                session.as_str()
+            );
+        }
         PlanError::Session(_) => "This is a bug of gitregister; please report it.",
         PlanError::NoSnapshot => "This is a bug of gitregister; please report it.",
         PlanError::SessionTwice => "This is a bug of gitregister; please report it.",

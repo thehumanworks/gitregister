@@ -1,125 +1,341 @@
-//! Taking away what an interrupted call left in the store. All of it is best effort: nothing reads these files and
-//! refs, so one that stays does no harm, and the next call tries again.
+//! What a writer that was killed leaves in the store, and taking it away (ARCHITECTURE section 5.1, DECISIONS D31).
+//!
+//! Finding and removing are apart, so that a check says exactly what the next writer would remove. What stays does no
+//! harm to a reader, and the next call finds it again: each kind is looked for where Git puts it, whatever else is
+//! there.
+
+use std::collections::BTreeMap;
 
 use register_core::ids::CommitId;
 use register_core::plan::{TempRef, delete_temporary};
 
-use super::Store;
 use super::refs::{Found, TEMP_REFS};
-use crate::{EntryKind, Host, HostError};
+use super::{Store, StoreError, failed};
+use crate::{DirEntry, EntryKind, Host, HostError, Locked};
+
+/// The directory of the refs of the register.
+const REFS: &str = "refs/register";
 
 /// The start of the names of the files that `git fast-import` writes when it fails. They hold parts of its input, so
 /// they are removed unread.
 const CRASH_FILE: &str = "fast_import_crash_";
 
-/// How old a temporary ref has to be, in nanoseconds, to count as left behind when other writers cannot be excluded:
-/// one hour.
+/// What Git puts beside `packed-refs` while it writes that file.
+pub(super) const PACKED_REFS: [&str; 2] = ["packed-refs.lock", "packed-refs.new"];
+
+/// The start of the names of unfinished packs, and of what belongs to one.
+const UNFINISHED_PACK: &str = "tmp_";
+const UNFINISHED_OBJECT: &str = "tmp_obj_";
+
+/// A file with this ending keeps Git from replacing a pack.
+const KEEP: &str = ".keep";
+
+/// What `fast-import` writes into such a file while it works. Anything else is the reason of somebody else.
+const KEPT_BY_IMPORT: &[u8] = b"fast-import";
+
+/// How much of such a file is read.
+const KEEP_BYTES: u64 = 64;
+
+/// How old a thing has to be, in nanoseconds, to count as left behind when other writers cannot be excluded: one hour.
 const OLD: u64 = 3_600_000_000_000;
 
+/// A kind of thing that a killed writer leaves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Leftover {
+    /// A ref that held new objects until the transaction.
+    TemporaryRef,
+    /// The lock of a ref.
+    RefLock,
+    /// `packed-refs.lock` or `packed-refs.new`.
+    PackedRefsLock,
+    /// A pack, or a file that belongs to one, that was not finished.
+    UnfinishedPack,
+    /// A single object that was not finished.
+    UnfinishedObject,
+    /// The file with which `fast-import` kept its pack while it worked. The pack itself is good.
+    Keep,
+    /// What `fast-import` wrote about its own failure.
+    CrashReport,
+}
+
+/// How many there are of each kind.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Leftovers(BTreeMap<Leftover, usize>);
+
+impl Leftovers {
+    /// How many there are of a kind.
+    pub fn of(&self, kind: Leftover) -> usize {
+        self.0.get(&kind).copied().unwrap_or_default()
+    }
+
+    /// True when there is nothing of any kind.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn add(&mut self, kind: Leftover) {
+        *self.0.entry(kind).or_default() += 1;
+    }
+}
+
+/// What a call of [`Store::tidy`] did.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Tidied {
+    pub removed: Leftovers,
+    /// Entries that were not looked at because their names are not UTF-8. No name of Git's or of ours is like that.
+    pub not_utf8: usize,
+    /// The first thing that could not be looked at or removed. The rest was gone through all the same.
+    pub problem: Option<StoreError>,
+}
+
+/// Whether somebody else can be writing to the store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Others {
+    Excluded,
+    Possible,
+}
+
+impl Others {
+    pub(super) fn with(lock: Locked) -> Result<Others, StoreError> {
+        match lock {
+            Locked::Held => Ok(Others::Excluded),
+            Locked::Unsupported => Ok(Others::Possible),
+            Locked::Busy => Err(StoreError::Busy),
+        }
+    }
+}
+
+/// What one look at the files of the store found. Paths start in the store.
+#[derive(Default)]
+struct Seen {
+    files: Vec<(Leftover, String)>,
+    /// The names of the directories for temporary refs, one for each attempt to write.
+    runs: Vec<String>,
+    not_utf8: usize,
+    problem: Option<StoreError>,
+}
+
+impl Seen {
+    fn note(&mut self, error: impl Into<StoreError>) {
+        self.problem.get_or_insert(error.into());
+    }
+}
+
 impl<H: Host> Store<'_, H> {
-    /// Removes the files that a killed Git left. Without the lock another Git may be writing its own, so then only
-    /// reports of a crash go, which are never in use.
-    pub(super) fn remove_leftover_files(&mut self, is_alone: bool) {
-        self.remove_crash_files();
-        if is_alone {
-            let _ = self.remove_unfinished_objects();
-        }
+    /// Removes what killed writers left. `lock` is what [`Host::try_lock`] answered for the lock of the store. Every
+    /// Git that writes has that lock until it ends, so whoever holds it knows that nothing here is in use. On a
+    /// filesystem without locks only what is older than an hour goes.
+    ///
+    /// The error is that the refs of the store cannot be read, or that somebody else holds the lock.
+    pub fn tidy(&mut self, lock: Locked) -> Result<Tidied, StoreError> {
+        let others = Others::with(lock)?;
+        Ok(self.tidy_and_find(others, &[])?.1)
     }
 
-    pub(super) fn remove_crash_files(&mut self) {
-        let store = self.directory.clone();
-        let _ = self.remove_files(&store, |name| name.starts_with(CRASH_FILE));
+    /// The same without the lock and at any age, for a person who says that no other gitregister and no Git is at work
+    /// in the store.
+    pub fn tidy_undisturbed(&mut self) -> Result<Tidied, StoreError> {
+        Ok(self.tidy_and_find(Others::Excluded, &[])?.1)
     }
 
-    /// `fast-import` writes a pack first, keeps it with a `.keep` file while it works, and then takes a small one apart
-    /// into single objects. So wherever a single object is unfinished there is an unfinished pack too. The pack goes
-    /// last, and only when the rest is gone: until then the next call sees that there is something to look for.
-    fn remove_unfinished_objects(&mut self) -> Result<(), HostError> {
-        let objects = format!("{}/objects", self.directory);
-        let packs = format!("{objects}/pack");
-        let is_unfinished = |name: &str| name.starts_with("tmp_") || name.ends_with(".keep");
-        let files = self.names(&packs, EntryKind::File)?;
-        if !files.iter().any(|name| is_unfinished(name)) {
-            return Ok(());
+    /// What [`Store::tidy`] would remove now. When the lock is busy, that is what it would remove if whoever holds it
+    /// were gone. The error is the first thing that cannot be looked at.
+    pub fn leftovers(&mut self, lock: Locked) -> Result<Leftovers, StoreError> {
+        let others = Others::with(lock).unwrap_or(Others::Excluded);
+        let mut seen = self.look();
+        let mut leftovers = Leftovers::default();
+        for (kind, _) in self.left_behind(&mut seen, others) {
+            leftovers.add(kind);
         }
-        for name in self.names(&objects, EntryKind::Dir)? {
-            if name.len() == 2 {
-                let directory = format!("{objects}/{name}");
-                self.remove_files(&directory, |name| name.starts_with("tmp_obj_"))?;
-            }
+        let found = self.find(&[TEMP_REFS])?;
+        for _ in self.left_refs(&found, others) {
+            leftovers.add(Leftover::TemporaryRef);
         }
-        self.remove_files(&packs, is_unfinished)
+        seen.problem.map_or(Ok(leftovers), Err)
     }
 
-    /// Deletes the temporary refs among `found` that no call uses any more.
-    pub(super) fn delete_leftover_refs(&mut self, found: Found, is_alone: bool) {
-        let now = self.host.now();
-        let is_left =
-            |place: &TempRef| is_alone || now.saturating_sub(place.run().nanoseconds()) > OLD;
-        let left: Vec<(TempRef, CommitId)> = found
-            .into_iter()
-            .filter_map(|(name, id)| Some((TempRef::parse(&name)?, id)))
-            .filter(|(place, _)| is_left(place))
-            .collect();
-        if let Some(input) = delete_temporary(&left) {
-            let names = left.iter().map(|(place, _)| place.name());
-            self.delete_refs(&input, names.collect(), is_alone);
-        }
-        if is_alone {
-            let _ = self.remove_temporary_locks();
-        }
-    }
-
-    /// Runs a transaction that only deletes temporary refs, as far as that is possible.
-    pub(super) fn delete_refs(&mut self, input: &[u8], names: Vec<String>, is_alone: bool) {
-        let is_done = matches!(self.update_refs(input), Ok(0));
-        if !is_done && is_alone {
-            // A Git that was killed while it moved refs also had locks on the temporary ones and on `packed-refs`.
-            self.remove_ref_locks(names.into_iter());
-            let _ = self.update_refs(input);
-        }
-    }
-
-    /// Removes the locks on temporary refs that are not there themselves: Git was killed before it made them, or after
-    /// it deleted them. Nobody will ever ask for such a ref again, so nothing else would find its lock.
-    fn remove_temporary_locks(&mut self) -> Result<(), HostError> {
-        let directory = format!("{}/{TEMP_REFS}", self.directory);
-        for run in self.names(&directory, EntryKind::Dir)? {
-            self.remove_files(&format!("{directory}/{run}"), |name| {
-                let of = name.strip_suffix(".lock").unwrap_or_default();
-                TempRef::parse(&format!("{TEMP_REFS}/{run}/{of}")).is_some()
-            })?;
-        }
-        Ok(())
-    }
-
-    /// Removes the lock files of refs. Git creates them for the moment of a change, and one that is there although Git
-    /// waited for it was left by a Git that was killed. Only for a caller that has the lock of the store, so that no
-    /// other Git is at work.
-    pub(super) fn remove_ref_locks(&mut self, names: impl Iterator<Item = String>) {
-        for name in names.chain(["packed-refs".to_string()]) {
-            let lock = format!("{}/{name}.lock", self.directory);
-            let _ = self.host.remove_file(&lock);
-        }
-    }
-
-    /// Removes the files in a directory whose names are `unwanted`.
-    fn remove_files(
+    /// Tidies up, and gives the refs that have one of `names`. One command reads both kinds of refs.
+    pub(super) fn tidy_and_find(
         &mut self,
-        directory: &str,
-        unwanted: impl Fn(&str) -> bool,
-    ) -> Result<(), HostError> {
-        for name in self.names(directory, EntryKind::File)? {
-            if unwanted(&name) {
-                self.host.remove_file(&format!("{directory}/{name}"))?;
+        others: Others,
+        names: &[&str],
+    ) -> Result<(Found, Tidied), StoreError> {
+        let mut seen = self.look();
+        let mut removed = Leftovers::default();
+        // Locks go first, because one of them can be in the way of deleting the refs.
+        for (kind, path) in self.left_behind(&mut seen, others) {
+            match self.host.remove_file(&self.path(&path)) {
+                Ok(()) => removed.add(kind),
+                Err(error) => seen.note(error),
             }
         }
-        Ok(())
+
+        let found = self.find(&[&[TEMP_REFS], names].concat())?;
+        let left = self.left_refs(&found, others);
+        if let Some(input) = delete_temporary(&left) {
+            match self.update_refs(&input) {
+                Ok(0) => left
+                    .iter()
+                    .for_each(|_| removed.add(Leftover::TemporaryRef)),
+                Ok(status) => seen.note(failed("update-ref", status)),
+                Err(error) => seen.note(error),
+            }
+        }
+        for run in std::mem::take(&mut seen.runs) {
+            let name = format!("{TEMP_REFS}/{run}");
+            let place = TempRef::parse(&format!("{name}/ledger"));
+            let is_old = place.is_some_and(|place| self.is_old(place.run().nanoseconds()));
+            if others == Others::Excluded || is_old {
+                // One that is not empty stays, and an empty one is in nobody's way.
+                let _ = self.host.remove_dir(&self.path(&name));
+            }
+        }
+        let tidied = Tidied {
+            removed,
+            not_utf8: seen.not_utf8,
+            problem: seen.problem,
+        };
+        Ok((found, tidied))
     }
 
-    fn names(&mut self, directory: &str, kind: EntryKind) -> Result<Vec<String>, HostError> {
-        let entries = self.host.list_dir(directory)?.entries;
-        let of_kind = entries.into_iter().filter(|entry| entry.kind == kind);
-        Ok(of_kind.map(|entry| entry.name).collect())
+    /// Removes the reports of crashes at any age. Nothing ever reads one.
+    pub(super) fn remove_crash_files(&mut self) {
+        for entry in self.entries("", &mut Seen::default()) {
+            if entry.name.starts_with(CRASH_FILE) {
+                let _ = self.host.remove_file(&self.path(&entry.name));
+            }
+        }
+    }
+
+    /// Finds every file that is of one of the kinds, however old it is.
+    fn look(&mut self) -> Seen {
+        let mut seen = Seen::default();
+        for name in self.files("", &mut seen) {
+            if name.starts_with(CRASH_FILE) {
+                seen.files.push((Leftover::CrashReport, name));
+            } else if PACKED_REFS.contains(&name.as_str()) {
+                seen.files.push((Leftover::PackedRefsLock, name));
+            }
+        }
+
+        // Git takes no ref with a name that ends like this, so each of these is a lock.
+        let mut directories = vec![REFS.to_string()];
+        while let Some(directory) = directories.pop() {
+            for entry in self.entries(&directory, &mut seen) {
+                let path = format!("{directory}/{}", entry.name);
+                match entry.kind {
+                    EntryKind::File if path.ends_with(".lock") => {
+                        seen.files.push((Leftover::RefLock, path));
+                    }
+                    EntryKind::Dir => {
+                        directories.push(path);
+                        if directory == TEMP_REFS {
+                            seen.runs.push(entry.name);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        for name in self.files("objects/pack", &mut seen) {
+            let path = format!("objects/pack/{name}");
+            if name.starts_with(UNFINISHED_PACK) {
+                seen.files.push((Leftover::UnfinishedPack, path));
+            } else if name.ends_with(KEEP) && self.is_kept_by_import(&path, &mut seen) {
+                seen.files.push((Leftover::Keep, path));
+            }
+        }
+        // A very large object is begun beside the directories for the first two digits, and any other in one of them.
+        let objects = self.entries("objects", &mut seen);
+        let is_fan = |entry: &&DirEntry| entry.kind == EntryKind::Dir && entry.name.len() == 2;
+        let mut places = vec![("objects".to_string(), objects.clone())];
+        for fan in objects.iter().filter(is_fan) {
+            let directory = format!("objects/{}", fan.name);
+            let entries = self.entries(&directory, &mut seen);
+            places.push((directory, entries));
+        }
+        for (directory, entries) in places {
+            for entry in entries {
+                if entry.kind == EntryKind::File && entry.name.starts_with(UNFINISHED_OBJECT) {
+                    let path = format!("{directory}/{}", entry.name);
+                    seen.files.push((Leftover::UnfinishedObject, path));
+                }
+            }
+        }
+        seen
+    }
+
+    fn is_kept_by_import(&mut self, path: &str, seen: &mut Seen) -> bool {
+        match self.host.read_file(&self.path(path), KEEP_BYTES) {
+            Ok(content) => content == KEPT_BY_IMPORT,
+            Err(HostError::FileTooLarge { .. }) => false,
+            Err(error) if error.is_not_found() => false,
+            Err(error) => {
+                seen.note(error);
+                false
+            }
+        }
+    }
+
+    /// Those of the files that were seen that no writer uses any more.
+    fn left_behind(&mut self, seen: &mut Seen, others: Others) -> Vec<(Leftover, String)> {
+        let mut files = std::mem::take(&mut seen.files);
+        if others == Others::Possible {
+            files.retain(|(_, path)| match self.host.metadata(&self.path(path)) {
+                Ok(found) => self.is_old(found.modified),
+                Err(error) if error.is_not_found() => false,
+                Err(error) => {
+                    seen.note(error);
+                    false
+                }
+            });
+        }
+        files
+    }
+
+    /// Those of the refs that are temporary and that no writer uses any more.
+    fn left_refs(&self, found: &Found, others: Others) -> Vec<(TempRef, CommitId)> {
+        let temporary = found
+            .iter()
+            .filter_map(|(name, id)| Some((TempRef::parse(name)?, id.clone())));
+        let is_left =
+            |place: &TempRef| others == Others::Excluded || self.is_old(place.run().nanoseconds());
+        temporary.filter(|(place, _)| is_left(place)).collect()
+    }
+
+    /// Whether a time, in nanoseconds since 1970, is more than an hour ago.
+    fn is_old(&self, time: u64) -> bool {
+        self.host.now().saturating_sub(time) > OLD
+    }
+
+    fn path(&self, path: &str) -> String {
+        format!("{}/{path}", self.directory)
+    }
+
+    /// The names of the files in a directory of the store.
+    fn files(&mut self, directory: &str, seen: &mut Seen) -> Vec<String> {
+        let entries = self.entries(directory, seen).into_iter();
+        let files = entries.filter(|entry| entry.kind == EntryKind::File);
+        files.map(|entry| entry.name).collect()
+    }
+
+    /// What a directory of the store has. One that is not there has nothing.
+    fn entries(&mut self, directory: &str, seen: &mut Seen) -> Vec<DirEntry> {
+        let path = match directory {
+            "" => self.directory.clone(),
+            directory => self.path(directory),
+        };
+        match self.host.list_dir(&path) {
+            Ok(listing) => {
+                seen.not_utf8 += listing.not_utf8;
+                listing.entries
+            }
+            Err(error) if error.is_not_found() => Vec::new(),
+            Err(error) => {
+                seen.note(error);
+                Vec::new()
+            }
+        }
     }
 }

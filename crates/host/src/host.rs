@@ -77,7 +77,9 @@ pub struct Metadata {
 /// directory of the host. The methods that write a file create the directories above it, readable by
 /// their owner only.
 pub trait Host {
-    /// Runs `git` on one of the two repositories, with the rules of ARCHITECTURE section 7.1.
+    /// Runs `git` on one of the two repositories, with the rules of ARCHITECTURE section 7.1. While this host holds the
+    /// lock of the store, a command of [`crate::STORE_WRITERS`] on the store keeps that lock until it has ended, and
+    /// what it prints as errors is lost.
     fn git(&mut self, repo: Repo, args: &[&str], stdin: &[u8]) -> Result<Output, HostError>;
     /// Runs another program: `gh`, `glab`, `curl`, `ps`.
     fn run(&mut self, program: &str, args: &[&str], stdin: &[u8]) -> Result<Output, HostError>;
@@ -96,14 +98,17 @@ pub trait Host {
     fn rename(&mut self, from: &str, to: &str) -> Result<(), HostError>;
     /// Removes a file. One that is not there counts as removed.
     fn remove_file(&mut self, path: &str) -> Result<(), HostError>;
+    /// Removes a directory that is empty. One that is not there counts as removed.
+    fn remove_dir(&mut self, path: &str) -> Result<(), HostError>;
     /// What a directory holds, unless it has more than [`crate::MAX_DIR_ENTRIES`] entries.
     fn list_dir(&mut self, path: &str) -> Result<Listing, HostError>;
     /// What the filesystem says about a file or a directory. A symbolic link is not followed.
     fn metadata(&mut self, path: &str) -> Result<Metadata, HostError>;
     /// Takes the lock on a file, which it creates and which stays. It never waits. The operating system
-    /// releases the lock when this process ends, however it ends.
+    /// releases the lock when this process ends, however it ends, and every Git that was given it has ended too.
     fn try_lock(&mut self, path: &str) -> Result<Locked, HostError>;
-    /// Releases a lock of this host. One that it does not hold counts as released.
+    /// Gives up a lock of this host. One that it does not hold counts as released. A Git that was given the lock and is
+    /// still at work keeps it.
     fn unlock(&mut self, path: &str) -> Result<(), HostError>;
     /// A variable of the environment the program was started with, if it is there and is UTF-8.
     fn env(&self, name: &str) -> Option<String>;

@@ -9,13 +9,19 @@ use std::time::Duration;
 use crate::environment::{Environment, store_options};
 use crate::files::{create_dir, lock_within, unique_name};
 use crate::process::capture;
-use crate::{HostError, Layout, Locked};
+use crate::{GitVersion, HostError, Layout, Locked};
 
 /// How long to wait for another process that creates the store.
 const PATIENCE: Duration = Duration::from_secs(10);
 
 /// The start of the names under which a store is built before it gets its own.
 const UNFINISHED: &str = "store.git.new";
+
+/// From here on `git init` can be told how to keep refs. Before, there is only one way.
+const REF_FORMAT: GitVersion = GitVersion {
+    major: 2,
+    minor: 45,
+};
 
 /// True when the store is there. It gets its name only when it is complete.
 pub(crate) fn exists(layout: &Layout) -> bool {
@@ -88,6 +94,10 @@ fn build(
         .args(["init", "--quiet", "--bare", "--template="])
         .arg(format!("--object-format={}", layout.object_format.as_str()))
         .current_dir(path);
+    if layout.git_version >= REF_FORMAT {
+        // What a killed Git leaves is looked for where refs are files (DECISIONS D31), whatever a later Git prefers.
+        command.arg("--ref-format=files");
+    }
     let output = capture(command, "git", b"")?;
     if output.status != 0 {
         return Err(HostError::GitFailed {

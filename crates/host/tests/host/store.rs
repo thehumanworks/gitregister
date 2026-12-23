@@ -4,12 +4,12 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use register_host::{Host, HostError, Locked, Repo};
 
 use crate::support::{Footprint, TempDir, collect, git, make_repository};
-use crate::{child, fake_git, host, host_with, real_git, with_repository};
+use crate::{child, fake_git, host, host_with, real_git, wait_until, with_repository};
 
 /// The names in `register/`, sorted.
 fn names(register: &str) -> Vec<String> {
@@ -63,6 +63,57 @@ fn the_store_is_created_and_the_code_repository_stays_byte_for_byte() {
         assert_eq!(mode & 0o777, 0o700, "transcripts are private");
         assert_whole(&register, object_format);
     }
+}
+
+// REQ-STORE-007, DECISIONS D31: what a killed Git leaves is looked for where refs are files, so the store has them
+// whatever Git would choose by itself. A Git before 2.45 does not know the option and has nothing else.
+#[test]
+fn the_refs_of_the_store_are_files() {
+    let (dir, code) = with_repository();
+    let store = format!("{code}/.git/register/store.git");
+    let bin = |version: &str| {
+        let body = format!(
+            "[ \"$1\" = version ] && {{ echo 'git version {version}'; exit; }}
+            for arg; do case $arg in --ref-format=*) echo \"$arg\" >> '{}' ;; esac; done
+            exec '{}' \"$@\"",
+            dir.at("asked"),
+            real_git(),
+        );
+        fake_git(&dir, &body)
+    };
+    let asked = || fs::read_to_string(dir.at("asked")).unwrap_or_default();
+    for (version, says) in [
+        ("2.44.9", ""),
+        ("2.45.0", "--ref-format=files\n"),
+        ("3.0.0", "--ref-format=files\n"),
+    ] {
+        let default = ("GIT_DEFAULT_REF_FORMAT", "files");
+        let mut host = host_with(&code, &[("PATH", &bin(version)), default]);
+        assert_eq!(
+            host.discover().unwrap().git_version.to_string(),
+            version[..version.len() - 2]
+        );
+        assert_eq!(host.ensure_store(), Ok(true));
+        assert_eq!(asked(), says, "{version}");
+        let _ = fs::remove_file(dir.at("asked"));
+        fs::remove_dir_all(format!("{code}/.git/register")).unwrap();
+    }
+
+    // The real one, told by its environment and by the configuration of the user to do it in another way.
+    let config = dir.at("config");
+    fs::write(&config, "[init]\n\tdefaultRefFormat = reftable\n").unwrap();
+    let other = [
+        ("GIT_DEFAULT_REF_FORMAT", "reftable"),
+        ("GIT_CONFIG_GLOBAL", &config),
+    ];
+    assert_eq!(host_with(&code, &other).ensure_store(), Ok(true));
+    let all = git(&store, &["config", "--list"]);
+    let kept = all
+        .lines()
+        .find(|line| line.starts_with("extensions.refstorage"));
+    assert!(kept.is_none_or(|line| line.ends_with("=files")), "{all}");
+    assert!(fs::metadata(format!("{store}/refs")).unwrap().is_dir());
+    assert!(!fs::exists(format!("{store}/reftable")).unwrap());
 }
 
 // REQ-STORE-007
@@ -155,8 +206,11 @@ fn what_an_interrupted_creation_left_is_repaired_and_taken_away() {
 
     // Also when it appears beside a store that is whole.
     fs::create_dir(format!("{register}/store.git.new.3.0")).unwrap();
-    assert_eq!(host.ensure_store(), Ok(false));
-    assert_eq!(names(&register), ["lock", "store.git"]);
+    // It goes when the directory is not locked, and a program that another test is starting has that lock for a moment.
+    wait_until("only the store", || {
+        assert_eq!(host.ensure_store(), Ok(false));
+        names(&register) == ["lock", "store.git"]
+    });
 }
 
 // REQ-STORE-007: a Git that stops half way sees that the store does not have its name yet.
@@ -191,9 +245,12 @@ fn a_creator_that_is_killed_leaves_a_whole_store_or_none() {
     let register = format!("{code}/.git/register");
     let before = Footprint::of(&code);
     let mut absent = 0;
-    for round in 0..25 {
+    let mut round = 0;
+    // On a busy machine many creators can be done before the kill comes. Then there are more of them.
+    while round < 25 || (absent == 0 && round < 1000) {
+        round += 1;
         let creator = child::start("store", &code);
-        std::thread::sleep(Duration::from_millis(2 * round));
+        std::thread::sleep(Duration::from_millis(2 * (round % 25)));
         if round % 2 == 0 {
             child::kill(creator);
         } else {
@@ -207,11 +264,10 @@ fn a_creator_that_is_killed_leaves_a_whole_store_or_none() {
         host(&code).ensure_store().unwrap();
         assert_whole(&register, "sha1");
         // The Git that the killed process had started may still be at work for a moment.
-        let start = Instant::now();
-        while names(&register) != ["store.git"] {
-            assert!(start.elapsed() < Duration::from_secs(5), "round {round}");
+        wait_until("only the store", || {
             assert_eq!(host(&code).ensure_store(), Ok(false));
-        }
+            names(&register) == ["store.git"]
+        });
         fs::remove_dir_all(&register).unwrap();
     }
     assert!(absent > 0, "no creator was killed in time");

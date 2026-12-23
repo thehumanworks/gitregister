@@ -439,7 +439,7 @@ fn only_commands_that_read_run_on_the_code_repository() {
     let before = Footprint::of(&code);
     let mut host = host(&code);
     let mut fake = FakeHost::new();
-    let refused: [&[&str]; 18] = [
+    let refused: [&[&str]; 26] = [
         &[],
         &["update-ref", "refs/heads/x", "HEAD"],
         &["fast-import"],
@@ -459,6 +459,15 @@ fn only_commands_that_read_run_on_the_code_repository() {
         &["config", "set", "user.name", "x"],
         &["diff-tree", "--output=written", "HEAD"],
         &["rev-list", "--output", "written", "HEAD"],
+        // These run programs that the configuration names. `cat-file` also takes the start of an option.
+        &["cat-file", "--textconv", "HEAD:file"],
+        &["cat-file", "--textconv", "--batch"],
+        &["cat-file", "--text", "HEAD:file"],
+        &["cat-file", "--filters", "--path=file", "HEAD:file"],
+        &["cat-file", "--filters", "--batch"],
+        &["diff-tree", "-p", "--textconv", "HEAD~1", "HEAD"],
+        &["diff-tree", "-p", "--ext-diff", "HEAD~1", "HEAD"],
+        &["rev-list", "--ext-diff", "HEAD"],
     ];
     for args in refused {
         let command = args.first().copied().unwrap_or_default().to_string();
@@ -472,10 +481,21 @@ fn only_commands_that_read_run_on_the_code_repository() {
     assert_ne!(status(&mut host, Repo::Code, &both), 0);
     assert_eq!(Footprint::of(&code), before);
 
+    // Each of the refused options would do it, in this Git and in whatever command it stands.
+    for command in CODE_COMMANDS {
+        for option in ["--textconv", "--ext-diff", "--filters"] {
+            let answer = fake.git(Repo::Code, &[command, "HEAD", option], b"");
+            let command = command.to_string();
+            assert_eq!(answer, Err(HostError::NotReading { command }), "{option}");
+        }
+    }
+
     // Each of the others does run.
     let tree = "HEAD^{tree}";
-    let accepted: [&[&str]; 11] = [
+    let accepted: [&[&str]; 13] = [
         &["cat-file", "-e", "HEAD"],
+        &["cat-file", "--batch-check", "--buffer"],
+        &["diff-tree", "-p", "--text", "HEAD~1", "HEAD"],
         &["config", "--get", "core.bare"],
         &["config", "--get-all", "-z", "core.bare"],
         &["config", "--get-regexp", "core"],

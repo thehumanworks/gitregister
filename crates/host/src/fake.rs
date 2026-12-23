@@ -200,6 +200,19 @@ impl Host for FakeHost {
         Ok(())
     }
 
+    fn remove_dir(&mut self, path: &str) -> Result<(), HostError> {
+        if self.files.contains_key(path) {
+            return Err(refusal("remove", path, ErrorKind::NotADirectory));
+        }
+        let start = format!("{path}/");
+        let mut below = self.files.keys().chain(&self.dirs);
+        if below.any(|entry| entry.starts_with(&start)) {
+            return Err(refusal("remove", path, ErrorKind::DirectoryNotEmpty));
+        }
+        self.dirs.remove(path);
+        Ok(())
+    }
+
     fn list_dir(&mut self, path: &str) -> Result<Listing, HostError> {
         if !self.dirs.contains(path) {
             return Err(refusal("list", path, ErrorKind::NotFound));

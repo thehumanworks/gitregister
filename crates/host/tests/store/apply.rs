@@ -8,7 +8,7 @@ use register_core::ledger::Ledger;
 use register_core::plan::{BlobId, Moves, Snapshot, StorePlan, Transcript, Word};
 use register_core::record::Record;
 use register_host::{Applied, HostError, Limits, Locked, Output, Store, StoreError};
-use register_kernel::names::{LEDGER_REF, session_ref};
+use register_kernel::names::LEDGER_REF;
 
 use crate::make::{self, adding, at, entry, link, redacted, session, snapshot, tombstone};
 use crate::plant::{self, file, ledger_format, record_path};
@@ -19,7 +19,7 @@ use crate::{FORMATS, Fixture, host, moves, session_head};
 /// Adds records to the ledger as it is now.
 fn add(fixture: &mut Fixture, records: Vec<Record>) -> Option<CommitId> {
     let plan = adding(fixture.head(), records);
-    moves(fixture.store().apply(&plan, Locked::Held)).ledger
+    moves(fixture.apply(&plan)).ledger
 }
 
 /// The records of the ledger as it is now.
@@ -102,29 +102,20 @@ fn what_is_there_already_is_not_written_again() {
         let one = snapshot(&of, 1, &text);
         let mut plan = adding(None, vec![link(1, 1, 0), entry(&one.manifest)]);
         plan.replace_session(&of, None, vec![one.clone()]).unwrap();
-        let first = moves(fixture.store().apply(&plan, Locked::Held));
+        let first = moves(fixture.apply(&plan));
         assert!(first.ledger.is_some() && first.sessions.len() == 1);
         let refs = fixture.refs();
 
         // The same plan, which was computed when there was no ledger.
-        assert_eq!(
-            moves(fixture.store().apply(&plan, Locked::Held)),
-            Moves::default()
-        );
+        assert_eq!(moves(fixture.apply(&plan)), Moves::default());
         assert_eq!(fixture.refs(), refs);
         // Another process went on.
         let second = add(&mut fixture, vec![link(2, 1, 0)]).unwrap();
-        assert_eq!(
-            moves(fixture.store().apply(&plan, Locked::Held)),
-            Moves::default()
-        );
+        assert_eq!(moves(fixture.apply(&plan)), Moves::default());
         assert_eq!(fixture.head(), Some(second.clone()));
         // Only a part is there: the plan is out of date.
         let more = adding(first.ledger, vec![link(1, 1, 0), link(3, 1, 0)]);
-        assert_eq!(
-            fixture.store().apply(&more, Locked::Held),
-            Ok(Applied::Moved)
-        );
+        assert_eq!(fixture.apply(&more), Ok(Applied::Moved));
         assert_eq!(fixture.head(), Some(second));
 
         // More paths than are looked up one by one.
@@ -165,12 +156,12 @@ fn a_plan_from_another_state_moves_nothing() {
         let one = |number: usize| snapshot(&of, number as u64, &texts[number]);
         let mut plan = adding(None, vec![link(1, 1, 0)]);
         plan.replace_session(&of, None, vec![one(0)]).unwrap();
-        let first = moves(fixture.store().apply(&plan, Locked::Held));
+        let first = moves(fixture.apply(&plan));
         let (ledger, old) = (first.ledger, first.sessions[of.id()].clone());
         let mut plan = adding(ledger.clone(), vec![]);
         plan.replace_session(&of, old.clone(), vec![one(1)])
             .unwrap();
-        let second = moves(fixture.store().apply(&plan, Locked::Held));
+        let second = moves(fixture.apply(&plan));
         assert_eq!(second.ledger, None);
         let new = second.sessions[of.id()].clone();
         let refs = fixture.refs();
@@ -194,9 +185,12 @@ fn a_plan_from_another_state_moves_nothing() {
         deletion.delete_session(&of, old.clone().unwrap()).unwrap();
         late.push(deletion);
         // A session that is planned as new, and is there.
-        for lock in [Locked::Held, Locked::Unsupported] {
-            for plan in &late {
-                assert_eq!(fixture.store().apply(plan, lock), Ok(Applied::Moved));
+        for plan in &late {
+            for applied in [
+                fixture.apply(plan),
+                fixture.store().apply(plan, Locked::Unsupported),
+            ] {
+                assert_eq!(applied, Ok(Applied::Moved));
                 assert_eq!(fixture.refs(), refs, "no temporary ref stays either");
             }
         }
@@ -207,10 +201,7 @@ fn a_plan_from_another_state_moves_nothing() {
         assert_eq!(moved.sessions[of.id()], None);
         let gone = session_head(&mut fixture.host, &fixture.layout, &of);
         assert_eq!(gone, None);
-        assert_eq!(
-            moves(fixture.store().apply(&plan, Locked::Held)),
-            Moves::default()
-        );
+        assert_eq!(moves(fixture.apply(&plan)), Moves::default());
     }
 }
 
@@ -224,7 +215,7 @@ fn a_session_is_replaced_and_not_appended_to() {
         let mut plan = adding(None, vec![]);
         plan.replace_session(&of, None, vec![snapshots[0].clone()])
             .unwrap();
-        let first = moves(fixture.store().apply(&plan, Locked::Held));
+        let first = moves(fixture.apply(&plan));
         let old = first.sessions[of.id()].clone().unwrap();
 
         // Once with the old snapshot kept as it is, and once without it.
@@ -233,15 +224,12 @@ fn a_session_is_replaced_and_not_appended_to() {
         let mut plan = adding(None, vec![]);
         let both = vec![kept, snapshots[1].clone()];
         plan.replace_session(&of, Some(old.clone()), both).unwrap();
-        let second = moves(fixture.store().apply(&plan, Locked::Held));
+        let second = moves(fixture.apply(&plan));
         let both = second.sessions[of.id()].clone().unwrap();
         let mut plan = adding(None, vec![]);
         // The commit that new content for both would give, too.
         plan.replace_session(&of, None, snapshots.to_vec()).unwrap();
-        assert_eq!(
-            moves(fixture.store().apply(&plan, Locked::Held)),
-            Moves::default()
-        );
+        assert_eq!(moves(fixture.apply(&plan)), Moves::default());
         for (one, text) in snapshots.iter().zip(&texts) {
             let id = one.manifest.snapshot_id();
             let content = fixture.store().read_session_content(&of, Some(id));
@@ -253,7 +241,7 @@ fn a_session_is_replaced_and_not_appended_to() {
         let mut plan = adding(None, vec![]);
         plan.replace_session(&of, Some(both.clone()), vec![snapshots[1].clone()])
             .unwrap();
-        let third = moves(fixture.store().apply(&plan, Locked::Held));
+        let third = moves(fixture.apply(&plan));
         let new = third.sessions[of.id()].clone().unwrap();
 
         assert_eq!(
@@ -279,7 +267,7 @@ fn a_failed_import_leaves_nothing_behind() {
     };
     let mut plan = adding(None, vec![link(1, 1, 0)]);
     plan.replace_session(&of, None, vec![kept]).unwrap();
-    let error = fixture.store().apply(&plan, Locked::Held).unwrap_err();
+    let error = fixture.apply(&plan).unwrap_err();
     let (operation, status) = ("fast-import", 128);
     let expected = StoreError::Host(HostError::GitFailed { operation, status });
     assert_eq!(error, expected);
@@ -295,12 +283,6 @@ pub fn leftovers(fixture: &Fixture) -> Vec<String> {
     let names = files.keys().map(|path| path.to_str().unwrap().to_string());
     names
         .filter(|path| {
-            // An empty directory of a run is no ref. The host cannot remove directories.
-            if path.contains("/refs/register/tmp/")
-                && fs::metadata(path).is_ok_and(|it| it.is_dir())
-            {
-                return false;
-            }
             let name = path.rsplit('/').next().unwrap();
             name.starts_with("fast_import_crash_")
                 || name.contains("tmp_")
@@ -327,16 +309,14 @@ fn a_merge_has_the_records_of_both_ledgers() {
 
         // Without a ledger the other one is taken as it is.
         let plan = StorePlan::merge(None, at(0), other.clone(), &their_ledger);
-        let taken = moves(fixture.store().apply(&plan, Locked::Held));
+        let taken = moves(fixture.apply(&plan));
         assert_eq!(taken.ledger, Some(other.clone()));
         assert_eq!(fixture.head(), Some(other.clone()));
         plant::git_with(&store, &["update-ref", "-d", LEDGER_REF], b"");
 
         let base = add(&mut fixture, vec![both.clone(), ours.clone()]).unwrap();
         let plan = StorePlan::merge(Some(base.clone()), at(0), other.clone(), &their_ledger);
-        let merged = moves(fixture.store().apply(&plan, Locked::Held))
-            .ledger
-            .unwrap();
+        let merged = moves(fixture.apply(&plan)).ledger.unwrap();
         let parents = format!("{} {} {}", merged.as_str(), base.as_str(), other.as_str());
         let line = fixture.git(&["rev-list", "--parents", "-1", merged.as_str()]);
         assert_eq!(line.trim_end(), parents);
@@ -354,10 +334,7 @@ fn a_merge_has_the_records_of_both_ledgers() {
 
         // Nothing new in it now, so no commit.
         let again = StorePlan::merge(Some(merged.clone()), at(0), other, &their_ledger);
-        assert_eq!(
-            moves(fixture.store().apply(&again, Locked::Held)),
-            Moves::default()
-        );
+        assert_eq!(moves(fixture.apply(&again)), Moves::default());
         assert_eq!(fixture.head(), Some(merged));
     }
 }
@@ -379,7 +356,7 @@ fn a_plan_that_would_take_something_away_is_refused() {
         for (end, _) in path.match_indices('/') {
             let parent = plant(&[file(&path[..end], "in the way")]);
             let plan = adding(Some(parent.clone()), vec![record.clone()]);
-            let error = fixture.store().apply(&plan, Locked::Held);
+            let error = fixture.apply(&plan);
             assert_eq!(
                 error,
                 Err(StoreError::NotAnAddition {
@@ -397,7 +374,7 @@ fn a_plan_that_would_take_something_away_is_refused() {
         for content in [other.as_slice(), b"short"] {
             let parent = plant(&[file(path, content)]);
             let plan = adding(Some(parent.clone()), vec![record.clone()]);
-            let error = fixture.store().apply(&plan, Locked::Held);
+            let error = fixture.apply(&plan);
             let path = path.to_string();
             assert_eq!(error, Err(StoreError::Conflict { path }));
             assert_eq!(fixture.head(), Some(parent));
@@ -405,9 +382,7 @@ fn a_plan_that_would_take_something_away_is_refused() {
         // The same when so many are planned that the ledger is listed.
         let parent = plant(&[file(path, &other)]);
         let many = (0..1100).map(|number| link(number, 1, 0)).collect();
-        let error = fixture
-            .store()
-            .apply(&adding(Some(parent), many), Locked::Held);
+        let error = fixture.apply(&adding(Some(parent), many));
         assert_eq!(
             error,
             Err(StoreError::Conflict {
@@ -424,7 +399,7 @@ fn a_plan_that_would_take_something_away_is_refused() {
         let mut less = Ledger::new();
         less.insert(link(2, 1, 0));
         let plan = StorePlan::merge(Some(base.clone()), at(0), theirs.clone(), &less);
-        let error = fixture.store().apply(&plan, Locked::Held);
+        let error = fixture.apply(&plan);
         assert_eq!(error, Err(StoreError::NotAnAddition { parent: theirs }));
         assert_eq!(fixture.refs(), format!("{LEDGER_REF} {}\n", base.as_str()));
     }
@@ -460,7 +435,7 @@ fn a_ledger_only_grows() {
                 let store = fixture.layout.store();
                 let other = plant::commit_at(&store, 1, "records\n", Some(&start), &files);
                 let plan = StorePlan::merge(head, at(0), other, &ledger);
-                moves(fixture.store().apply(&plan, Locked::Held));
+                moves(fixture.apply(&plan));
             } else {
                 let word = [Word::Records, Word::Purge, Word::Scrub][numbers.below(3) as usize];
                 let mut plan = StorePlan::records(head, at(0), word, new.clone());
@@ -471,7 +446,7 @@ fn a_ledger_only_grows() {
                         plan.replace_session(&of, old, vec![one]).unwrap();
                     }
                 }
-                moves(fixture.store().apply(&plan, Locked::Held));
+                moves(fixture.apply(&plan));
             }
             expected.extend(new.iter().map(|record| record.path().to_string()));
             let head = fixture.head();
@@ -513,16 +488,19 @@ fn leftovers_of_a_killed_writer_are_removed() {
         let in_use = [
             "objects/pack/tmp_pack_Ab12",
             "objects/pack/tmp_idx_Ab12",
-            "objects/pack/pack-12.keep",
             "objects/ab/tmp_obj_Ab12",
+            "fast_import_crash_77",
         ];
         fs::create_dir_all(format!("{store}/objects/ab")).unwrap();
-        for name in in_use.iter().chain(&["fast_import_crash_77"]) {
+        for name in in_use {
             fs::write(format!("{store}/{name}"), "rest").unwrap();
         }
         let plan = adding(Some(base), vec![link(2, 1, 0)]);
-        moves(fixture.store().apply(&plan, lock));
         let is_alone = lock == Locked::Held;
+        moves(match is_alone {
+            true => fixture.apply(&plan),
+            false => fixture.store().apply(&plan, lock),
+        });
         let refs = fixture.refs();
         assert!(!refs.contains(&old) && refs.contains(&foreign));
         assert_eq!(refs.contains(&new), !is_alone);
@@ -530,61 +508,7 @@ fn leftovers_of_a_killed_writer_are_removed() {
             let is_there = fs::exists(format!("{store}/{name}")).unwrap();
             assert_eq!(is_there, !is_alone, "{name}");
         }
-        assert!(!fs::exists(format!("{store}/fast_import_crash_77")).unwrap());
     }
-}
-
-// REQ-STORE-007: Git killed in the middle of a transaction leaves the locks on its refs.
-#[test]
-fn locks_on_refs_that_a_killed_git_left_do_not_stop_the_next_writer() {
-    let mut fixture = Fixture::new("sha1");
-    let store = fixture.layout.store();
-    let of = session(1);
-    let text = redacted("text");
-    let base = add(&mut fixture, vec![link(1, 1, 0)]);
-    let mut plan = adding(base, vec![link(2, 1, 0)]);
-    plan.replace_session(&of, None, vec![snapshot(&of, 1, &text)])
-        .unwrap();
-    let name = session_ref(of.id().as_str()).unwrap();
-    let directory = name.rsplit_once('/').unwrap().0;
-    fs::create_dir_all(format!("{store}/{directory}")).unwrap();
-    let locks = [LEDGER_REF, &name, "packed-refs"].map(|name| format!("{store}/{name}.lock"));
-    locks.iter().for_each(|lock| fs::write(lock, "").unwrap());
-
-    // Without the lock of the store it may be somebody who is at work.
-    let refs = fixture.refs();
-    let error = fixture
-        .store()
-        .apply(&plan, Locked::Unsupported)
-        .unwrap_err();
-    assert!(matches!(
-        error,
-        StoreError::Host(HostError::GitFailed {
-            operation: "update-ref",
-            ..
-        })
-    ));
-    assert!(locks.iter().all(|lock| fs::exists(lock).unwrap()));
-    let real = |refs: &str| -> Vec<String> {
-        let lines = refs.lines().filter(|line| !line.contains("/tmp/"));
-        lines.map(str::to_string).collect()
-    };
-    assert_eq!(real(&fixture.refs()), real(&refs));
-
-    // Its temporary refs stayed, because they cannot be deleted either. Those have locks of their own.
-    let temporary: Vec<String> = leftovers(&fixture)
-        .into_iter()
-        .filter(|path| {
-            path.contains("/refs/register/tmp/") && fs::metadata(path).unwrap().is_file()
-        })
-        .collect();
-    assert_eq!(temporary.len(), 2);
-    for path in &temporary {
-        fs::write(format!("{path}.lock"), "").unwrap();
-    }
-    moves(fixture.store().apply(&plan, Locked::Held));
-    assert_eq!(leftovers(&fixture), [""; 0]);
-    assert_eq!(records(&mut fixture).len(), 2);
 }
 
 // REQ-NFR-006, REQ-REDACT-001: no text of a transcript or a title is in an error, in whatever way a plan fails.
@@ -611,7 +535,7 @@ fn no_error_holds_content() {
         )
     })
     .unwrap();
-    let error = fixture.store().apply(&plan, Locked::Held).unwrap_err();
+    let error = fixture.apply(&plan).unwrap_err();
     let shown = format!("{error} {error:?}");
     assert!(
         !shown.contains("secret") && !shown.contains("a title"),
@@ -639,7 +563,9 @@ fn every_worktree_writes_to_one_store() {
         let mut store = Store::new(&mut host, &layout, Limits::default());
         let head = store.ledger_head().unwrap();
         let plan = adding(head, vec![link(heads.len() as u64, 1, 0)]);
-        moves(store.apply(&plan, Locked::Held));
+        let lock = crate::hold(&mut host, &layout);
+        let mut store = Store::new(&mut host, &layout, Limits::default());
+        moves(store.apply(&plan, lock));
         heads.push(store.ledger_head().unwrap());
         let head = heads.last().unwrap().clone().unwrap();
         assert_eq!(store.read_ledger(&head).unwrap().len(), heads.len());
@@ -658,10 +584,7 @@ fn a_plan_that_cannot_be_applied_makes_and_reads_nothing_more() {
     let commit = plant::commit(&store, &files);
     plant::point(&store, LEDGER_REF, commit.as_str());
     let mut watched = Watched::new(host(&fixture.code));
-    let mut apply = |plan: &StorePlan<'_>| {
-        let mut store = Store::new(&mut watched, &fixture.layout, Limits::default());
-        store.apply(plan, Locked::Held)
-    };
+    let mut apply = |plan: &StorePlan<'_>| watched.apply(&fixture.layout, plan, Locked::Held);
     let path = record.path().to_string();
     let conflict = apply(&adding(Some(commit), vec![record]));
     assert_eq!(conflict, Err(StoreError::Conflict { path }));
@@ -714,8 +637,7 @@ fn a_new_ledger_that_is_not_the_old_one_and_the_plan_is_refused() {
     ] {
         let mut watched = Watched::new(host(&fixture.code));
         watched.answer = Some(("diff-tree", printed(bad.clone())));
-        let mut store = Store::new(&mut watched, &fixture.layout, Limits::default());
-        let error = store.apply(&plan, Locked::Held);
+        let error = watched.apply(&fixture.layout, &plan, Locked::Held);
         let parent = base.clone();
         assert_eq!(error, Err(StoreError::NotAnAddition { parent }), "{bad:?}");
         assert!(watched.answer.is_none());
@@ -733,18 +655,16 @@ fn a_transaction_that_was_not_committed_is_not_taken_for_done() {
     let apply = |lock| {
         let mut watched = Watched::new(host(&fixture.code));
         watched.answer = Some(("update-ref", printed("start: ok\n".to_string())));
-        let mut store = Store::new(&mut watched, &fixture.layout, Limits::default());
-        let applied = store.apply(&plan, lock);
+        let applied = watched.apply(&fixture.layout, &plan, lock);
         assert!(watched.answer.is_none());
         (applied, fixture.refs())
     };
     let (operation, status) = ("update-ref", -1);
     let error = StoreError::Host(HostError::GitFailed { operation, status });
-    assert_eq!(apply(Locked::Unsupported), (Err(error), refs.clone()));
-    // Alone in the store it is tried a second time.
-    let (applied, now) = apply(Locked::Held);
-    assert!(moves(applied).ledger.is_some());
-    assert_ne!(now, refs);
+    for lock in [Locked::Unsupported, Locked::Held] {
+        assert_eq!(apply(lock), (Err(error.clone()), refs.clone()));
+    }
+    assert_eq!(leftovers(&fixture), [""; 0]);
 }
 
 // REQ-STORE-007: Git killed at the end of a transaction. The refs were moved, so the next writer has nothing to move, and
@@ -757,7 +677,7 @@ fn locks_that_a_killed_git_left_after_its_work_are_removed() {
     let mut plan = adding(None, vec![link(1, 1, 0)]);
     plan.replace_session(&of, None, vec![snapshot(&of, 1, &text)])
         .unwrap();
-    moves(fixture.store().apply(&plan, Locked::Held));
+    moves(fixture.apply(&plan));
     let refs = fixture.refs();
     let directory = format!("{store}/refs/register/tmp/5-6-7");
     fs::create_dir_all(&directory).unwrap();
@@ -767,13 +687,13 @@ fn locks_that_a_killed_git_left_after_its_work_are_removed() {
         format!("{directory}/ledger.lock"),
         format!("{directory}/{id}.lock"),
     ];
-    // Not a name that this program makes.
-    let foreign = format!("{directory}/other.lock");
-    for lock in locks.iter().chain([&foreign]) {
+    // No ref can have a name that ends like this, so this one is a lock too.
+    let other = format!("{directory}/other.lock");
+    for lock in locks.iter().chain([&other]) {
         fs::write(lock, "").unwrap();
     }
-    let again = fixture.store().apply(&plan, Locked::Held);
+    let again = fixture.apply(&plan);
     assert_eq!(moves(again), Moves::default());
     assert_eq!(fixture.refs(), refs);
-    assert_eq!(leftovers(&fixture), [foreign]);
+    assert_eq!(leftovers(&fixture), [""; 0]);
 }

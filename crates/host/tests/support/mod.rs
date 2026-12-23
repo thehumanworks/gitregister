@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
+use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -125,9 +126,14 @@ impl Footprint {
     }
 }
 
-/// The content of every file below `dir`, except below `without`.
+/// The content of every file below `dir`, except below `without`. What another process takes away meanwhile is not there.
 pub fn collect(dir: &Path, without: &Path, files: &mut BTreeMap<PathBuf, Vec<u8>>) {
-    for entry in fs::read_dir(dir).unwrap() {
+    let is_gone = |error: &Error| error.kind() == ErrorKind::NotFound;
+    let entries = match fs::read_dir(dir) {
+        Err(error) if is_gone(&error) => return,
+        entries => entries.unwrap(),
+    };
+    for entry in entries {
         let path = entry.unwrap().path();
         if path == without {
             continue;
@@ -136,7 +142,10 @@ pub fn collect(dir: &Path, without: &Path, files: &mut BTreeMap<PathBuf, Vec<u8>
             files.insert(path.clone(), Vec::new());
             collect(&path, without, files);
         } else {
-            files.insert(path.clone(), fs::read(&path).unwrap());
+            match fs::read(&path) {
+                Err(error) if is_gone(&error) => {}
+                content => drop(files.insert(path, content.unwrap())),
+            }
         }
     }
 }

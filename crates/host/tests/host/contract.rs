@@ -1,14 +1,15 @@
 //! The cases that the real host and the fake answer alike, from one body each.
 
 use std::fs;
+use std::io::ErrorKind;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::time::{Duration, UNIX_EPOCH};
 
 use register_host::fake::{Call, FakeHost};
 use register_host::{DirEntry, EntryKind, Host, HostError, Locked, Metadata, Output, Repo};
 
-use crate::host;
 use crate::support::TempDir;
+use crate::{host, take};
 
 /// Runs `body` on both hosts, with a directory that is empty at the start.
 fn on_both(body: fn(&mut dyn Host, &str)) {
@@ -96,6 +97,32 @@ fn files_are_appended_to_renamed_and_removed() {
         assert_eq!(host.remove_file(&old), Ok(()));
         assert_eq!(host.remove_file(&old), Ok(()));
         assert!(host.read_file(&old, 99).unwrap_err().is_not_found());
+    });
+}
+
+// REQ-STORE-007: only a directory that is empty goes.
+#[test]
+fn a_directory_is_removed_when_it_is_empty() {
+    on_both(|host, root| {
+        let (dir, file) = (format!("{root}/deep/er"), format!("{root}/deep/er/file"));
+        host.write_file_atomic(&file, b"x").unwrap();
+        let of_kind = |removed: Result<(), HostError>| match removed {
+            Err(HostError::Io { kind, .. }) => Some(kind),
+            Err(_) => None,
+            Ok(()) => None,
+        };
+        for path in [&dir, &format!("{root}/deep")] {
+            let kind = of_kind(host.remove_dir(path));
+            assert_eq!(kind, Some(ErrorKind::DirectoryNotEmpty), "{path}");
+        }
+        let kind = of_kind(host.remove_dir(&file));
+        assert_eq!(kind, Some(ErrorKind::NotADirectory));
+        assert_eq!(host.read_file(&file, 9).unwrap(), b"x");
+        host.remove_file(&file).unwrap();
+        assert_eq!(host.remove_dir(&dir), Ok(()));
+        assert_eq!(host.remove_dir(&dir), Ok(()), "it is not there");
+        assert!(host.list_dir(&dir).unwrap_err().is_not_found());
+        assert_eq!(host.list_dir(&format!("{root}/deep")).unwrap().entries, []);
     });
 }
 
@@ -197,7 +224,8 @@ fn a_lock_is_held_until_it_is_released() {
         assert_eq!(host.unlock(&lock), Ok(()));
         assert_eq!(host.try_lock(&other), Ok(Locked::Busy));
         assert_eq!(host.read_file(&lock, 0), Ok(Vec::new()), "the file stays");
-        assert_eq!(host.try_lock(&lock), Ok(Locked::Held));
+        take(host, &lock);
+        assert_eq!(host.try_lock(&lock), Ok(Locked::Busy));
     });
 }
 
