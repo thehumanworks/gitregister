@@ -306,6 +306,10 @@ Paths in events and state files are strings, so a worktree or transcript whose p
 
 State files are described in ARCHITECTURE §4.5; each packet that introduces one adds its keys here through the architect.
 
+| `t` | File | Keys |
+|---|---|---|
+| `captured` | `state/captured/<session id>` | `path` (absolute path of the source file), `bytes` (its size), `modified` (its modification time in nanoseconds since 1970, as decimal digits in a string, because a canonical integer ends at 2^53 − 1; absent when the capture ran within two seconds of that time, when the time is in the future or before 1970, and for a symbolic link), `plain` (true when the stored transcript is the file byte for byte), `rules` (a name for the redaction rules, 64 hex digits; absent when the user named secrets), `snapshot`. No key holds a digest of the file (ARCHITECTURE §5.3) |
+
 ## 7. Commit trailer
 
 `Agent-Session: <session key>`, one trailer per session, added only by `prepare-commit-msg` when `register.trailer` is true (REQ-LINK-005). Readers accept the trailer name in any letter case and ignore values that are not valid session keys.

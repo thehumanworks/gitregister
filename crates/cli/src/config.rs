@@ -1,0 +1,302 @@
+//! The configuration of the user that a capture reads (ARCHITECTURE section 4.5).
+
+use register_core::capture::{Exclude, Rules};
+use register_host::{Host, HostError, MAX_OUTPUT_BYTES, Repo};
+
+use crate::VERSION;
+
+/// The most bytes of a transcript, unless the user says otherwise (REQ-STORE-005).
+const DEFAULT_MAX_BYTES: usize = 32 * 1024 * 1024;
+
+/// The largest limit that can be configured. What is stored has to be read back, and one answer of Git is limited.
+const LARGEST_MAX_BYTES: u64 = MAX_OUTPUT_BYTES - 1024 * 1024;
+
+/// The most names of environment variables (DETECTORS section 4).
+const MAX_ENV_NAMES: usize = 256;
+
+const MAX_BYTES: &str = "register.maxTranscriptBytes";
+const LITERAL: &str = "register.redact.literal";
+const ENV: &str = "register.redact.env";
+const EXCLUDE: &str = "register.exclude";
+
+/// The keys that are read, as Git writes them.
+const KEYS: &str =
+    r"^register\.(maxtranscriptbytes|exclude|redact\.(literal|env))$|^core\.(bare|worktree)$";
+
+/// The configuration, checked.
+#[derive(Debug)]
+pub struct Config {
+    pub max_bytes: usize,
+    pub rules: Rules,
+    /// The variables of `register.redact.env` whose values cannot be searched for.
+    pub skipped_env: Vec<String>,
+    pub exclude: Exclude,
+    /// Where the main worktree is, when it is not beside the Git directory.
+    pub core_worktree: Option<String>,
+    /// Whether the main repository has no worktree.
+    pub is_core_bare: bool,
+}
+
+/// Why the configuration cannot be used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConfigError {
+    Host(HostError),
+    /// The value of a key is of no use. The text names the key and never holds the value.
+    Unusable {
+        key: &'static str,
+        problem: String,
+    },
+}
+
+impl ConfigError {
+    fn unusable(key: &'static str, problem: impl ToString) -> ConfigError {
+        let problem = problem.to_string();
+        ConfigError::Unusable { key, problem }
+    }
+}
+
+/// Reads the configuration of the repository.
+pub fn read(host: &mut impl Host) -> Result<Config, ConfigError> {
+    let args = ["config", "--get-regexp", "-z", KEYS];
+    let output = host
+        .git(Repo::Code, &args, b"")
+        .map_err(ConfigError::Host)?;
+    match output.status {
+        // 1 is for no such key at all.
+        0 | 1 => from_entries(&output.stdout, |name| host.env(name)),
+        status => Err(ConfigError::Host(HostError::GitFailed {
+            operation: "config",
+            status,
+        })),
+    }
+}
+
+/// The configuration where there is no repository.
+pub fn without_repository() -> Result<Config, ConfigError> {
+    from_entries(b"", |_| None)
+}
+
+/// Reads what `git config -z` prints: each entry is the key, a line feed and the value, or the key alone, and a NUL.
+fn from_entries(
+    printed: &[u8],
+    env: impl Fn(&str) -> Option<String>,
+) -> Result<Config, ConfigError> {
+    let mut max_bytes = DEFAULT_MAX_BYTES;
+    let (mut literals, mut names, mut excluded) = (Vec::new(), Vec::new(), Vec::new());
+    let mut core_worktree = None;
+    let mut is_core_bare = false;
+    for entry in printed.split(|byte| *byte == 0) {
+        let mut parts = entry.splitn(2, |byte| *byte == b'\n');
+        let key = parts.next().unwrap_or_default();
+        let value = parts.next();
+        let text = |key| {
+            let value = value.ok_or(ConfigError::unusable(key, format!("{key} has no value")))?;
+            let text = std::str::from_utf8(value);
+            text.map(str::to_string)
+                .map_err(|_| ConfigError::unusable(key, format!("a value of {key} is not UTF-8")))
+        };
+        match key {
+            b"register.maxtranscriptbytes" => {
+                let bytes = size(&text(MAX_BYTES)?);
+                let bytes = bytes.filter(|bytes| (1..=LARGEST_MAX_BYTES).contains(bytes));
+                let bytes = bytes.and_then(|bytes| usize::try_from(bytes).ok());
+                max_bytes = bytes.ok_or(ConfigError::unusable(
+                    MAX_BYTES,
+                    format!(
+                        "{MAX_BYTES} is not a number of bytes from 1 to {LARGEST_MAX_BYTES}, such as 33554432 or 32m"
+                    ),
+                ))?;
+            }
+            b"register.redact.literal" => literals.push(text(LITERAL)?),
+            b"register.redact.env" => names.push(text(ENV)?),
+            b"register.exclude" => excluded.push(text(EXCLUDE)?),
+            b"core.worktree" => {
+                let value = value.and_then(|value| std::str::from_utf8(value).ok());
+                core_worktree = value.map(str::to_string);
+            }
+            b"core.bare" => is_core_bare = value.is_none_or(is_true),
+            _ => {}
+        }
+    }
+
+    if names.len() > MAX_ENV_NAMES {
+        let problem = format!("{ENV} has more than {MAX_ENV_NAMES} values");
+        return Err(ConfigError::unusable(ENV, problem));
+    }
+    if let Some(index) = names.iter().position(|name| !is_env_name(name)) {
+        let problem = format!(
+            "value {} of {ENV} is not the name of a variable; it takes names and not secrets",
+            index + 1
+        );
+        return Err(ConfigError::unusable(ENV, problem));
+    }
+    // A variable that is not set hides nothing.
+    let set = names
+        .into_iter()
+        .filter_map(|name| Some((env(&name)?, name)));
+    let (values, names): (Vec<String>, Vec<String>) = set.unzip();
+    let rules = Rules::new(&literals, &values, VERSION)
+        .map_err(|error| ConfigError::unusable(LITERAL, error))?;
+    let skipped = rules.custom().skipped_env().iter();
+    Ok(Config {
+        max_bytes,
+        skipped_env: skipped
+            .filter_map(|index| names.get(*index).cloned())
+            .collect(),
+        rules,
+        exclude: Exclude::new(&excluded).map_err(|error| ConfigError::unusable(EXCLUDE, error))?,
+        core_worktree,
+        is_core_bare,
+    })
+}
+
+/// A number as Git writes them: with `k`, `m` or `g` for the units of 1024.
+fn size(text: &str) -> Option<u64> {
+    let units = [('k', 1 << 10), ('m', 1 << 20), ('g', 1 << 30)];
+    let unit = units.iter().find_map(|(letter, unit)| {
+        let digits = text.strip_suffix([*letter, letter.to_ascii_uppercase()])?;
+        Some((digits, *unit))
+    });
+    let (digits, unit) = unit.unwrap_or((text, 1));
+    if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<u64>().ok()?.checked_mul(unit)
+}
+
+/// Whether Git takes a value for true.
+fn is_true(value: &[u8]) -> bool {
+    let is = |word: &str| value.eq_ignore_ascii_case(word.as_bytes());
+    !["", "false", "no", "off", "0"].into_iter().any(is)
+}
+
+/// Whether the environment can have a variable of this name.
+fn is_env_name(name: &str) -> bool {
+    !name.is_empty() && !name.contains('=')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config(entries: &[&[u8]]) -> Result<Config, ConfigError> {
+        let env = |name: &str| {
+            let set = [("GOOD", "long enough"), ("SHORT", "abc"), ("ALSO", "1234")];
+            let value = set.iter().find(|(key, _)| *key == name)?.1;
+            Some(value.to_string())
+        };
+        from_entries(&[entries, &[b""]].concat().join(&0), env)
+    }
+
+    // REQ-STORE-005: the sizes that Git understands, within what can be read back.
+    #[test]
+    fn the_size_limit_is_a_number_of_git() {
+        let limit = |value: &str| {
+            let entry = [b"register.maxtranscriptbytes\n", value.as_bytes()].concat();
+            config(&[&entry]).map(|config| config.max_bytes)
+        };
+        assert_eq!(config(&[]).unwrap().max_bytes, 33_554_432);
+        let sizes = [("1", 1), ("700", 700), ("2k", 2048), ("3M", 3 << 20)];
+        for (text, bytes) in sizes {
+            assert_eq!(limit(text), Ok(bytes));
+        }
+        assert_eq!(limit("255m"), Ok(255 << 20));
+        for text in [
+            "",
+            "0",
+            "k",
+            "-1",
+            "+1",
+            "1.5m",
+            "1 k",
+            "abcd",
+            "256m",
+            "267386881",
+            "1g",
+            "99999999999999999999",
+            "18014398509481985k",
+        ] {
+            let Err(ConfigError::Unusable { key, problem }) = limit(text) else {
+                panic!("{text}");
+            };
+            assert_eq!(key, "register.maxTranscriptBytes");
+            assert!(problem.starts_with(key));
+            assert!(!problem.contains("abcd"));
+        }
+        // The last one counts, as Git has it.
+        let two: [&[u8]; 2] = [
+            b"register.maxtranscriptbytes\n5",
+            b"register.maxtranscriptbytes\n6",
+        ];
+        assert_eq!(config(&two).unwrap().max_bytes, 6);
+    }
+
+    // REQ-REDACT-003: values that cannot be used are refused, with the key and without the value.
+    #[test]
+    fn a_secret_that_cannot_be_used_is_refused_by_its_key() {
+        let long = [b"register.redact.literal\n".to_vec(), vec![b'x'; 1025]].concat();
+        let many = [&b"register.redact.env\nA"[..]; 257];
+        let cases: [(&[&[u8]], &str); 9] = [
+            (&[b"register.redact.literal\nxyz"], LITERAL),
+            (&[b"register.redact.literal\nREDACTED"], LITERAL),
+            (&[b"register.redact.literal\nxyz\xff1234"], LITERAL),
+            (&[b"register.redact.literal"], LITERAL),
+            (&[&long], LITERAL),
+            (
+                &[b"register.redact.env\nA", b"register.redact.env\nxyz=1"],
+                ENV,
+            ),
+            (&[b"register.redact.env\n"], ENV),
+            (&many, ENV),
+            (&[b"register.exclude\n:!xyz"], EXCLUDE),
+        ];
+        for (entries, expected) in cases {
+            let Err(ConfigError::Unusable { key, problem }) = config(entries) else {
+                panic!("{entries:?}");
+            };
+            assert_eq!(key, expected);
+            assert!(problem.contains(key), "{problem}");
+            for value in ["xyz", "REDACTED ", "xxx"] {
+                assert!(!problem.contains(value), "{problem}");
+            }
+        }
+        assert!(config(&many[..256]).is_ok());
+    }
+
+    // REQ-REDACT-003: the values come from the environment. One that cannot be searched for is named.
+    #[test]
+    fn variables_give_their_values() {
+        let names: [&[u8]; 4] = [
+            b"register.redact.env\nNOT_SET",
+            b"register.redact.env\nSHORT",
+            b"register.redact.env\nGOOD",
+            b"register.redact.env\nALSO",
+        ];
+        let config_of = config(&names).unwrap();
+        assert_eq!(config_of.skipped_env, ["SHORT"]);
+        let found = register_core::detect::scan("a long enough 1234 abc", config_of.rules.custom());
+        assert_eq!(found.len(), 2);
+        // Only a variable that is set makes the rules those of the user.
+        assert!(config(&names[..1]).unwrap().rules.digest().is_some());
+        assert!(config(&names[..2]).unwrap().rules.digest().is_none());
+    }
+
+    #[test]
+    fn the_main_worktree_is_found_as_git_has_it() {
+        let bare = |entry: &[u8]| config(&[entry]).unwrap().is_core_bare;
+        for (entry, expected) in [
+            (&b"core.bare\ntrue"[..], true),
+            (b"core.bare", true),
+            (b"core.bare\nYes", true),
+            (b"core.bare\nFALSE", false),
+            (b"core.bare\noff", false),
+            (b"core.bare\n0", false),
+            (b"core.bare\n", false),
+            (b"", false),
+        ] {
+            assert_eq!(bare(entry), expected);
+        }
+        let worktree = config(&[b"core.worktree\n../a\nb"]).unwrap().core_worktree;
+        assert_eq!(worktree.as_deref(), Some("../a\nb"));
+    }
+}

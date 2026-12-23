@@ -15,17 +15,23 @@
 )]
 
 mod advice;
+mod config;
 mod doctor;
 pub mod help;
+mod import;
 mod init;
 mod machine;
 mod nearest;
 pub mod output;
 pub mod parse;
 mod place;
+mod redact;
+mod source;
 pub mod status;
 pub mod table;
 pub mod tally;
+mod words;
+mod worktrees;
 
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
@@ -107,6 +113,35 @@ fn answer<M: Machine>(
             let colour = has_colour(start.is_terminal, machine);
             doctor::run(machine, program, colour)
         }),
+        Action::Import => with(machine(), program, |machine| {
+            let asked = import::Asked {
+                file: file(request),
+                provider: text(request.values(&table::PROVIDER).next()),
+                format: text(request.values(&table::FORMAT).next()),
+            };
+            import::run(machine, &asked, program)
+        }),
+        Action::Redact if !request.has(&table::CHECK) => {
+            let file = file(request);
+            Answer::failed(format!(
+                "'redact' never changes a file, it only reports. Run '{program} redact --check {file}'."
+            ))
+        }
+        Action::Redact => with(machine(), program, |machine| {
+            redact::run(machine, file(request), program)
+        }),
+    }
+}
+
+/// The file that a command reads.
+fn file<'r>(request: &'r Request<'_>) -> &'r str {
+    text(request.positionals.first()).unwrap_or_default()
+}
+
+fn text(value: Option<&Value>) -> Option<&str> {
+    match value? {
+        Value::Text(text) => Some(text),
+        Value::Path(_) => None,
     }
 }
 

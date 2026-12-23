@@ -26,6 +26,14 @@ fn listed(help: &str) -> Vec<&str> {
         .collect()
 }
 
+/// The least that a command has to be given: its name and what it requires.
+fn least(command: &Command) -> Vec<&'static str> {
+    let positionals = command.positionals.iter();
+    let required = positionals.filter(|one| one.required);
+    let values = required.map(|_| "/no/such/file");
+    [command.name].into_iter().chain(values).collect()
+}
+
 /// A name with two letters exchanged.
 fn mistyped(name: &str) -> String {
     let mut letters: Vec<char> = name.chars().collect();
@@ -37,15 +45,22 @@ fn mistyped(name: &str) -> String {
 #[test]
 fn a_command_is_known_everywhere_or_nowhere() {
     let names: Vec<&str> = COMMANDS.iter().map(|command| command.name).collect();
-    assert_eq!(names, ["init", "status", "doctor", "help"]);
+    assert_eq!(
+        names,
+        ["init", "status", "doctor", "import", "redact", "help"]
+    );
     let list = explain(&["help"]).out;
     assert_eq!(listed(&list), names, "the list of commands");
 
     for command in COMMANDS {
         let name = command.name;
         // Parsing.
-        let request = parse(COMMANDS, &[OsString::from(name)]).unwrap();
+        let given: Vec<OsString> = least(command).into_iter().map(OsString::from).collect();
+        let request = parse(COMMANDS, &given).unwrap();
         assert_eq!(request.command, Some(command));
+        for end in 1..given.len() {
+            assert!(parse(COMMANDS, &given[..end]).is_err(), "{name}");
+        }
         // The list has its summary, and its own help all that it accepts.
         assert!(list.contains(command.summary), "{name}");
         let help = explain(&["help", name]).out;
@@ -74,7 +89,7 @@ fn a_command_is_known_everywhere_or_nowhere() {
             directory: "/x".to_string(),
         });
         let mut nowhere = fake(FakeHost::new(), nowhere);
-        let ran = run_on(&[name], &mut nowhere);
+        let ran = run_on(&least(command), &mut nowhere);
         assert_eq!(
             ran.status,
             if name == "help" { 0 } else { ran.status.max(1) }
@@ -88,12 +103,13 @@ fn json_is_an_option_of_the_commands_that_say_so() {
     for command in COMMANDS {
         let help = explain(&["help", command.name]).out;
         assert_eq!(help.contains("--json"), command.json, "{}", command.name);
-        let given = [OsString::from(command.name), OsString::from("--json")];
+        let given = [least(command), vec!["--json"]].concat();
+        let given: Vec<OsString> = given.into_iter().map(OsString::from).collect();
         assert_eq!(parse(COMMANDS, &given).is_ok(), command.json);
     }
     let with_json = COMMANDS.iter().filter(|command| command.json);
     let names: Vec<&str> = with_json.map(|command| command.name).collect();
-    assert_eq!(names, ["status", "doctor"]);
+    assert_eq!(names, ["status", "doctor", "import", "redact"]);
 }
 
 // REQ-INST-005: the whole list on one screen, and every help readable on a narrow one.
@@ -178,6 +194,8 @@ fn the_usage_line_shows_the_arguments() {
             "Usage: x init",
             "Usage: x status [<options>]",
             "Usage: x doctor [<options>]",
+            "Usage: x import <file> [<options>]",
+            "Usage: x redact <file> [<options>]",
             "Usage: x help [<command>]",
         ]
     );

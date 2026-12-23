@@ -8,6 +8,8 @@ pub enum Action {
     Init,
     Status,
     Doctor,
+    Import,
+    Redact,
 }
 
 /// What a value given on the command line may be.
@@ -104,6 +106,46 @@ pub const JSON: Opt = Opt {
     summary: "Print one JSON document instead of text",
 };
 
+/// The agent that a transcript is of.
+pub const PROVIDER: Opt = Opt {
+    name: "--provider",
+    value: Some(Place {
+        name: "name",
+        kind: Kind::Text,
+    }),
+    repeats: false,
+    summary: "The agent; it must be the one that the file names",
+};
+
+/// The format of a transcript.
+pub const FORMAT: Opt = Opt {
+    name: "--format",
+    value: Some(Place {
+        name: "format",
+        kind: Kind::Text,
+    }),
+    repeats: false,
+    summary: "The format of the file, instead of finding it out",
+};
+
+/// What `redact` is asked to do.
+pub const CHECK: Opt = Opt {
+    name: "--check",
+    value: None,
+    repeats: false,
+    summary: "Report what would be redacted; always needed",
+};
+
+/// The one file that a command reads.
+const FILE: Positional = Positional {
+    place: Place {
+        name: "file",
+        kind: Kind::Text,
+    },
+    required: true,
+    repeats: false,
+};
+
 pub const COMMANDS: &[Command] = &[
     Command {
         name: "init",
@@ -141,6 +183,33 @@ pub const COMMANDS: &[Command] = &[
             "Prints one line for each check: ok, warn, fail, or skip when it could not be made. Anything that is wrong has its fix on the line below.",
             "The exit status is 1 when a check fails. Warnings alone give 0.",
             "It changes nothing.",
+        ],
+    },
+    Command {
+        name: "import",
+        action: Action::Import,
+        summary: "Record a session from a transcript file",
+        positionals: &[FILE],
+        options: &[PROVIDER, FORMAT],
+        json: true,
+        help: &[
+            "Reads the transcript of a session, replaces the secrets in it, and records it in the register. The file has to be in the format generic-jsonl: JSON lines, of which the first names the agent and the session.",
+            "Import the file again when it has grown, and the new state takes the place of the old one. For a file that did not change nothing is written. When the file was rewritten both states are kept.",
+            "A file over register.maxTranscriptBytes is refused and never cut. A session that changed a file which register.exclude names is not recorded: paths from the top of the repository, with '*' and '?', and without the ':' forms of Git.",
+            "It also works while capture is paused, because it is asked for.",
+        ],
+    },
+    Command {
+        name: "redact",
+        action: Action::Redact,
+        summary: "Report the secrets in a file, without showing them",
+        positionals: &[FILE],
+        options: &[CHECK],
+        json: true,
+        help: &[
+            "Prints one line for each secret that would be replaced if the file were imported: the line where it starts, its kind and its length, and never the secret.",
+            "Inside a repository the secrets of register.redact.literal and register.redact.env are looked for too.",
+            "The exit status is 1 when something was found, and 0 when nothing was. It changes nothing.",
         ],
     },
     Command {

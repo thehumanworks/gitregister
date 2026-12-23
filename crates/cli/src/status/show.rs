@@ -6,8 +6,9 @@ use register_render::terminal::Safe;
 use super::recorded::Recorded;
 use super::{Count, Facts};
 use crate::advice;
-use crate::output::{Answer, Status};
+use crate::output::{Answer, Status, integer, object};
 use crate::place::StoreState;
+use crate::words::{self, size};
 
 pub fn answer(facts: &Facts, program: &str) -> Answer {
     let problem = facts.recorded.as_ref().err();
@@ -196,11 +197,6 @@ fn recorded_json(recorded: &Recorded) -> Json {
     ])
 }
 
-fn object<const N: usize>(members: [(&str, Json); N]) -> Json {
-    let members = members.map(|(name, value)| (name.to_string(), value));
-    Json::Object(members.into())
-}
-
 /// The names of the members that can be larger than they say.
 fn lower_bounds<const N: usize>(members: [(&str, bool); N]) -> Json {
     let has_more = members.into_iter().filter(|(_, has_more)| *has_more);
@@ -211,24 +207,13 @@ fn lower_bounds<const N: usize>(members: [(&str, bool); N]) -> Json {
     )
 }
 
-fn integer(number: u64) -> Json {
-    Json::Number(number.to_string())
-}
-
 fn count(number: usize) -> Json {
     integer(number as u64)
 }
 
 /// `1,234`, or `at least 1,234`.
 fn number(count: Count) -> String {
-    let digits = count.number.to_string();
-    let mut shown = String::new();
-    for (at, digit) in digits.chars().enumerate() {
-        if at > 0 && (digits.len() - at).is_multiple_of(3) {
-            shown.push(',');
-        }
-        shown.push(digit);
-    }
+    let shown = words::digits(count.number);
     if count.is_exact {
         shown
     } else {
@@ -238,51 +223,17 @@ fn number(count: Count) -> String {
 
 /// A number of things, by their name for one of them.
 fn some(count: Count, thing: &str) -> String {
-    let plural = if count.number == 1 { "" } else { "s" };
-    format!("{} {thing}{plural}", number(count))
-}
-
-/// A number of bytes in a unit that suits it, rounded down.
-fn size(bytes: u64) -> String {
-    let mut unit = 1;
-    let mut name = "bytes";
-    for larger in ["KiB", "MiB", "GiB", "TiB"] {
-        if bytes / unit < 1024 {
-            break;
-        }
-        unit *= 1024;
-        name = larger;
+    let shown = words::things(count.number, thing);
+    if count.is_exact {
+        shown
+    } else {
+        format!("at least {shown}")
     }
-    if unit == 1 {
-        let plural = if bytes == 1 { "byte" } else { name };
-        return format!("{bytes} {plural}");
-    }
-    format!("{}.{} {name}", bytes / unit, bytes % unit * 10 / unit)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // REQ-QUERY-009
-    #[test]
-    fn sizes_have_a_unit_that_suits_them() {
-        let cases = [
-            (0, "0 bytes"),
-            (1, "1 byte"),
-            (1023, "1023 bytes"),
-            (1024, "1.0 KiB"),
-            (1536, "1.5 KiB"),
-            (1024 * 1024 - 1, "1023.9 KiB"),
-            (1024 * 1024, "1.0 MiB"),
-            (5 * 1024 * 1024 * 1024, "5.0 GiB"),
-            (1024u64.pow(4), "1.0 TiB"),
-            (u64::MAX, "16777215.9 TiB"),
-        ];
-        for (bytes, shown) in cases {
-            assert_eq!(size(bytes), shown);
-        }
-    }
 
     // REQ-QUERY-009: only the numbers that can be larger say so, in both forms.
     #[test]

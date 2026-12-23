@@ -99,6 +99,11 @@ impl<H: Host> Machine for &mut With<H> {
             status: 128,
         })
     }
+
+    fn absolute(&self, path: &str) -> Result<String, HostError> {
+        assert!(path.starts_with('/'), "the tests name whole paths");
+        Ok(path.to_string())
+    }
 }
 
 impl<H: Host> Host for &mut With<H> {

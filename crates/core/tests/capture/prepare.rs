@@ -1,0 +1,200 @@
+//! What a transcript gives before anything is decided.
+
+use register_core::capture::{Decision, Refusal, Settings, Source, prepare};
+use register_core::ids::SessionKey;
+use register_core::json;
+use register_core::record::Scope;
+use register_core::redaction::RedactionError;
+use register_kernel::sha256::hex_digest;
+
+use crate::world::{LIMITS, TOKEN, World, header, prepared, prompt, read, rules, source, time};
+
+fn manifest(text: &str, modified: u64) -> register_core::record::Manifest {
+    match World::default().capture(source(text.as_bytes(), modified), &rules(&[])) {
+        Decision::Write(writing) => writing.manifest,
+        other => panic!("{other:?}"),
+    }
+}
+
+// REQ-CAPTURE-005, REQ-PRIV-005: every value of the manifest, and its entry is the manifest without the title.
+#[test]
+fn the_manifest_says_what_the_facts_say() {
+    let text = [
+        header(",\"agent\":\"My Agent\",\"cwd\":\"/work/project/sub\""),
+        prompt("  Fix\tthe\nbug ", Some(100)),
+        prompt("again", Some(160)),
+    ]
+    .concat();
+    let one = manifest(&text, 500);
+    let body = one.body();
+    assert_eq!(body.session().as_str(), "tester:one");
+    assert_eq!(body.provider().agent(), Some("My-Agent"));
+    assert_eq!((body.started(), body.ended()), (Some(time(100)), time(160)));
+    let stats = body.stats();
+    let counts = [stats.prompts(), stats.responses(), stats.tools()];
+    assert_eq!((counts, stats.tokens()), ([2, 2, 3], Some(4)));
+    assert_eq!(stats.redactions(), 0);
+    assert_eq!(body.transcript().bytes(), text.len() as u64);
+    assert_eq!(body.transcript().sha256(), hex_digest(text.as_bytes()));
+    assert_eq!(body.transcript().format(), "test-jsonl");
+    assert_eq!(body.scope(), Scope::Repo);
+    assert!(body.replaces().is_empty());
+    assert_eq!(one.title(), Some("Fix the bug"));
+}
+
+// REQ-CAPTURE-005: the time of the file counts only when the transcript has none, so that a clock or a copy that moved
+// does not give the same transcript another ID.
+#[test]
+fn the_time_of_the_file_ends_a_session_without_times() {
+    let with = header("") + &prompt("p", Some(100));
+    let without = header("") + &prompt("p", None);
+    assert_eq!(manifest(&with, 500), manifest(&with, 900));
+    let one = manifest(&without, 500);
+    assert_eq!(
+        (one.body().started(), one.body().ended()),
+        (None, time(500))
+    );
+    assert_ne!(one, manifest(&without, 900));
+}
+
+// REQ-REDACT-001: a secret in the first prompt, and in a field that becomes an identifier in the ledger.
+#[test]
+fn everything_in_the_manifest_comes_from_the_redacted_transcript() {
+    let text = [
+        header(&format!(",\"agent\":\"a {TOKEN}\"")),
+        prompt(&format!("use {TOKEN} now"), Some(1)),
+    ]
+    .concat();
+    let one = manifest(&text, 500);
+    assert_eq!(one.title(), Some("use [REDACTED:github-token] now"));
+    assert_eq!(
+        one.body().provider().agent(),
+        Some("a--REDACTED:github-token-")
+    );
+    assert_eq!(one.body().stats().redactions(), 2);
+    let text = String::from_utf8(one.encode().to_vec()).unwrap();
+    assert!(!text.contains("0123456789abcdefghij"), "{text}");
+}
+
+// REQ-REDACT-001: markers that turn a text line into a JSON line are counted too.
+#[test]
+fn every_marker_is_counted() {
+    let line = "{\"prompt\":\"a\nb\"}";
+    assert!(json::parse(line.as_bytes(), LIMITS.line).is_err());
+    // The secret is what keeps the line from being JSON: a tab, which no JSON string may hold.
+    let secret = "x\tyz";
+    let text = format!("{}{{\"prompt\":\"{secret} {TOKEN}\"}}\n", header(""));
+    let rules = rules(&[secret]);
+    let prepared = prepared(source(text.as_bytes(), 1), &rules).unwrap();
+    assert_eq!(prepared.found().len(), 2);
+    let decision = World::default().decide(&prepared);
+    let Decision::Write(writing) = decision else {
+        panic!("{decision:?}");
+    };
+    assert_eq!(writing.manifest.body().stats().redactions(), 2);
+    let title = "[REDACTED:literal] [REDACTED:github-token]";
+    assert_eq!(writing.manifest.title(), Some(title));
+}
+
+// REQ-REDACT-001: a session that is named by a secret cannot be named after redaction.
+#[test]
+fn a_session_id_that_is_a_secret_is_refused() {
+    let secret = SessionKey::new(&format!("tester:{TOKEN}")).unwrap();
+    let text = format!("{{\"session\":\"tester:{TOKEN}\"}}\n");
+    let refused = |text: &str, session: &SessionKey, literals: &[&str]| {
+        let source = Source {
+            session,
+            ..source(text.as_bytes(), 1)
+        };
+        let error = prepared(source, &rules(literals)).unwrap_err();
+        assert_eq!(error, Refusal::NameRedacted);
+        assert!(!error.to_string().contains("ghp_"));
+    };
+    refused(&text, &secret, &[]);
+    refused(&header(""), &crate::world::key(), &["tester"]);
+    // Also when what is left is a session, but another one.
+    refused(&header(""), &secret, &[]);
+}
+
+// REQ-STORE-005: over a limit nothing is given at all, and at the limit everything is.
+#[test]
+fn a_transcript_over_a_limit_is_refused_whole() {
+    let marker = "[REDACTED:literal]";
+    let text = header("") + &prompt("abcd", None);
+    let redacted = text.len() - 4 + marker.len();
+    let lines = |lines| (usize::MAX, lines, usize::MAX);
+    let too_large = |error| Some(Refusal::Redaction(error));
+    let cases = [
+        ((redacted, 2, usize::MAX), None),
+        (
+            (redacted - 1, 2, usize::MAX),
+            too_large(RedactionError::OutputTooLarge),
+        ),
+        (
+            (text.len() - 1, 2, usize::MAX),
+            too_large(RedactionError::InputTooLarge),
+        ),
+        (lines(2), None),
+        (lines(1), Some(Refusal::TooManyLines { limit: 1 })),
+        // The last line fits before redaction and not after it.
+        (
+            (usize::MAX, 2, text.lines().last().unwrap().len()),
+            too_large(RedactionError::LineTooLong { line: 2 }),
+        ),
+    ];
+    for ((bytes, lines, line), expected) in cases {
+        let mut limits = LIMITS;
+        limits.bytes = bytes;
+        limits.lines = lines;
+        limits.line.max_bytes = line;
+        let settings = Settings {
+            rules: &rules(&["abcd"]),
+            limits,
+            worktrees: &[],
+        };
+        let given = prepare(source(text.as_bytes(), 1), &settings, read);
+        assert_eq!(given.err(), expected, "{limits:?}");
+    }
+}
+
+// REQ-NFR-006: messages and `Debug` hold nothing of the transcript.
+#[test]
+fn nothing_of_a_transcript_is_in_its_debug_output() {
+    let text = header("") + &prompt("private words", None);
+    let shown = format!("{:?}", prepared(source(text.as_bytes(), 1), &rules(&[])));
+    assert!(
+        shown.contains(&format!("source: {}", text.len())),
+        "{shown}"
+    );
+    assert!(!shown.contains("private"), "{shown}");
+    for (error, words) in [
+        (Refusal::TooManyLines { limit: 7 }, "more than 7 lines"),
+        (Refusal::NameRedacted, "session ID or the provider"),
+        (
+            Refusal::Redaction(RedactionError::InputTooLarge),
+            "register.maxTranscriptBytes",
+        ),
+        (
+            Refusal::Record(register_core::record::RecordError::Rule("x")),
+            "cannot be recorded, so it is not stored",
+        ),
+    ] {
+        assert!(error.to_string().contains(words), "{error}");
+    }
+}
+
+// REQ-CAPTURE-005: the scope, from the directories and from whether there are more of them.
+#[test]
+fn the_scope_follows_from_the_directories() {
+    for (more, scope) in [
+        ("", Scope::Mixed),
+        (",\"cwd\":\"/work/project\"", Scope::Repo),
+        (",\"cwd\":\"/work/project2\"", Scope::Mixed),
+        (",\"cwd\":\"/work/project\",\"more\":1", Scope::Mixed),
+    ] {
+        let text = header(more);
+        let prepared = prepared(source(text.as_bytes(), 1), &rules(&[])).unwrap();
+        assert_eq!(prepared.scope(), scope, "{more}");
+        assert_eq!(prepared.bytes(), text.len() as u64);
+    }
+}

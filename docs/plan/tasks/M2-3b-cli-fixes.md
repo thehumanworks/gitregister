@@ -56,6 +56,8 @@ The count of waiting events counts confirmed event files (the name shape of FORM
 
 ### 8. From M2-4-import: paths
 
+- `Metadata` gains the size and the kind of the file, so that `import`'s look at a file is one call and lists no directory.
+- `import` reads the file first (4 ms for 30 MiB), takes the session from its first line and finds `captured/<session id>` directly; the search through up to 1,000 state files goes away, with its limit. What the state saves is the redaction and the hashing, not the read.
 - `Host::absolute(path)`: the host says what a relative path means (it alone knows the working directory); `Machine::absolute` in cli goes away.
 - A transcript file that is a symbolic link: its time is the time of the file that was read (the target), not of the link. `Host::metadata` stays as it is (it does not follow, and the checks of 4 need that); add the following form.
 - Scope: a working directory in a transcript and a worktree are compared after the host resolved the links in both (`/tmp/x` and `/private/tmp/x` on macOS are one directory). A directory that does not exist any more is compared as it is written. `core::capture` stays pure: decide how the resolved names reach it and say why.

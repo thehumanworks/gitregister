@@ -1,0 +1,219 @@
+//! From a transcript file to what may be stored of it (ARCHITECTURE section 5.3, steps 2 to 4).
+
+use std::fmt;
+
+use register_kernel::redact::Redacted;
+use register_kernel::sha256::hex_digest;
+
+use super::{Rules, scope};
+use crate::ids::{SessionKey, Time};
+use crate::json;
+use crate::record::{
+    Provider, RecordError, Scope, SessionParts, Stats, StatsParts, TranscriptInfo, derive_title,
+};
+use crate::redaction::{Found, Options, RedactionError, redact_transcript};
+
+/// A transcript file.
+#[derive(Clone, Copy)]
+pub struct Source<'a> {
+    /// Its absolute path.
+    pub path: &'a str,
+    pub bytes: &'a [u8],
+    /// When it was changed last. This is the end of a session whose transcript has no time (FORMATS section 3.3).
+    pub modified: Time,
+    /// The same in nanoseconds, if the next capture may know the file by it: see [`super::settled`].
+    pub settled: Option<u64>,
+    /// The name of its format.
+    pub format: &'a str,
+    /// The session that it says it is of, before anything was redacted.
+    pub session: &'a SessionKey,
+}
+
+/// What a transcript may have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// The most bytes, before redaction and after it: `register.maxTranscriptBytes`.
+    pub bytes: usize,
+    /// The most lines (FORMATS section 5).
+    pub lines: u64,
+    /// The limits for one line.
+    pub line: json::Limits,
+}
+
+/// What a capture depends on beside the file.
+#[derive(Clone, Copy)]
+pub struct Settings<'a> {
+    pub rules: &'a Rules,
+    pub limits: Limits,
+    /// The absolute paths of the worktrees of the repository.
+    pub worktrees: &'a [String],
+}
+
+/// What a transcript says about its session. It holds text of the transcript, so it has no `Debug`.
+#[derive(Clone)]
+pub struct Facts {
+    pub session: SessionKey,
+    pub provider: Provider,
+    /// The first and the last time, when there is one.
+    pub times: Option<(Time, Time)>,
+    pub prompts: u64,
+    pub responses: u64,
+    pub tools: u64,
+    pub tokens: Option<u64>,
+    /// The directories that the session worked in.
+    pub directories: Vec<String>,
+    /// Whether it worked in others too, which are not listed.
+    pub has_more_directories: bool,
+    pub first_prompt: Option<String>,
+}
+
+/// Reads the facts of a transcript in the named format, or none when it is not one. This crate has no readers, so the
+/// caller gives one. It is a function and not a closure so that it cannot hold the transcript as it was before
+/// redaction.
+pub type Reader = fn(format: &str, transcript: &Redacted) -> Option<Facts>;
+
+/// Why a transcript is not captured, as a whole (REQ-STORE-005). It holds nothing of the transcript.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    Redaction(RedactionError),
+    TooManyLines {
+        limit: u64,
+    },
+    /// After redaction the transcript does not name the session any more.
+    NameRedacted,
+    /// What it says does not fit in a record.
+    Record(RecordError),
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Refusal::Redaction(error) => write!(f, "{error}"),
+            Refusal::TooManyLines { limit } => write!(
+                f,
+                "the transcript has more than {limit} lines and is not stored; split it into several sessions"
+            ),
+            Refusal::NameRedacted => write!(
+                f,
+                "redaction changes the first line of the transcript so that it does not name its session any more, and the transcript is not stored; the session ID or the provider holds a secret, so give the session another ID in the file"
+            ),
+            Refusal::Record(error) => write!(
+                f,
+                "what the transcript says about its session cannot be recorded, so it is not stored: {error}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for Refusal {}
+
+/// A transcript that may be stored, and all that a manifest says about it but for the snapshots that it replaces.
+///
+/// There is no other way to make one than [`prepare`].
+pub struct Prepared<'a> {
+    pub(super) source: Source<'a>,
+    pub(super) rules: Option<String>,
+    pub(super) transcript: Redacted,
+    pub(super) parts: SessionParts,
+    pub(super) title: Option<String>,
+    found: Vec<Found>,
+}
+
+/// Shows sizes only.
+impl fmt::Debug for Prepared<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Prepared")
+            .field("source", &self.source.bytes.len())
+            .field("transcript", &self.transcript)
+            .field("found", &self.found.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Prepared<'_> {
+    /// The session.
+    pub fn session(&self) -> &SessionKey {
+        &self.parts.session
+    }
+
+    /// The transcript as it is stored.
+    pub fn transcript(&self) -> &Redacted {
+        &self.transcript
+    }
+
+    /// One entry for each marker that redaction wrote, by line.
+    pub fn found(&self) -> &[Found] {
+        &self.found
+    }
+
+    /// Whether the session worked in this repository only.
+    pub fn scope(&self) -> Scope {
+        self.parts.scope
+    }
+
+    /// The size of the transcript as it is stored.
+    pub fn bytes(&self) -> u64 {
+        self.parts.transcript.bytes()
+    }
+}
+
+/// Redacts a transcript and lets `read` say what the result tells about the session.
+pub fn prepare<'a>(
+    source: Source<'a>,
+    settings: &Settings<'_>,
+    read: Reader,
+) -> Result<Prepared<'a>, Refusal> {
+    let Limits { bytes, lines, line } = settings.limits;
+    let options = Options {
+        custom: settings.rules.custom(),
+        max_bytes: bytes,
+        line,
+    };
+    let redacted = redact_transcript(source.bytes, &options).map_err(Refusal::Redaction)?;
+    if redacted.lines > lines {
+        return Err(Refusal::TooManyLines { limit: lines });
+    }
+    let transcript = redacted.transcript;
+    let facts = read(source.format, &transcript)
+        .filter(|facts| facts.session == *source.session)
+        .ok_or(Refusal::NameRedacted)?;
+
+    let (started, ended) = match facts.times {
+        Some((started, ended)) => (Some(started), ended),
+        None => (None, source.modified),
+    };
+    let count = |number: usize| u64::try_from(number).unwrap_or(u64::MAX);
+    let stats = Stats::new(StatsParts {
+        prompts: facts.prompts,
+        responses: facts.responses,
+        tools: facts.tools,
+        // Not the count of the redacted value: that forgets the markers that made a text line into a JSON line.
+        redactions: count(redacted.found.len()),
+        tokens: facts.tokens,
+    })
+    .map_err(Refusal::Record)?;
+    let stored = transcript.as_bytes();
+    let info = TranscriptInfo::new(count(stored.len()), source.format, &hex_digest(stored))
+        .map_err(Refusal::Record)?;
+    let scope = match facts.has_more_directories {
+        true => Scope::Mixed,
+        false => scope(&facts.directories, settings.worktrees),
+    };
+    Ok(Prepared {
+        source,
+        rules: settings.rules.digest().map(str::to_string),
+        parts: SessionParts {
+            session: facts.session,
+            provider: facts.provider,
+            started,
+            ended,
+            stats,
+            transcript: info,
+            replaces: Vec::new(),
+            scope,
+        },
+        title: facts.first_prompt.as_deref().and_then(derive_title),
+        transcript,
+        found: redacted.found,
+    })
+}

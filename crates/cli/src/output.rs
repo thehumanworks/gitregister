@@ -50,6 +50,17 @@ impl Answer {
     }
 }
 
+/// A JSON object with these members in this order.
+pub fn object<const N: usize>(members: [(&str, Json); N]) -> Json {
+    let members = members.map(|(name, value)| (name.to_string(), value));
+    Json::Object(members.into())
+}
+
+/// A JSON number.
+pub fn integer(number: u64) -> Json {
+    Json::Number(number.to_string())
+}
+
 /// Prints an answer as text or as one JSON document, and gives the exit status of the program. A reader that has gone
 /// ends the program quietly.
 pub fn print(mut answer: Answer, as_json: bool, out: &mut dyn Write, err: &mut dyn Write) -> u8 {

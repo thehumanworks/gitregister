@@ -14,6 +14,7 @@
     )
 )]
 
+pub mod capture;
 pub mod detect;
 pub mod ids;
 pub mod json;

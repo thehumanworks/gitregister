@@ -2,17 +2,24 @@
 
 mod binary;
 mod counting;
+mod disturbed;
 mod doctor;
+mod excluded;
+mod import;
 mod init;
+mod interrupted;
 mod machines;
 #[path = "../../../host/tests/store/make.rs"]
 #[allow(dead_code)] // allow: shared with the tests of the host, which use more of it
 mod make;
+mod measure;
 mod outcome;
 mod parsing;
 #[path = "../../../host/tests/store/plant.rs"]
 #[allow(dead_code)] // allow: shared with the tests of the host, which use more of it
 mod plant;
+mod redact;
+mod secrets;
 mod status;
 #[path = "../../../host/tests/support/mod.rs"]
 mod support;

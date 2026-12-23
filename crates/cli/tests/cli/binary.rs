@@ -1,8 +1,9 @@
 //! The built program itself: its names, `-C`, closed streams, a disk without space, and `git register`.
 
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::process::{Command, Output, Stdio};
 
+use crate::import::{EXAMPLE, word};
 use crate::{Fixture, Footprint, TempDir, assert_is_plain, git};
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_gitregister");
@@ -33,7 +34,7 @@ fn text(bytes: &[u8]) -> &str {
     std::str::from_utf8(bytes).unwrap()
 }
 
-const EVERY: [&str; 9] = [
+const EVERY: [&str; 11] = [
     "",
     "--help",
     "--version",
@@ -43,6 +44,8 @@ const EVERY: [&str; 9] = [
     "status --json",
     "doctor",
     "doctor --json",
+    "redact --check file",
+    "redact --check --json file",
 ];
 
 // REQ-INST-005: a reader that has gone, and a standard output that was never open.
@@ -211,4 +214,47 @@ fn the_commands_leave_the_repository_alone() {
         }
         assert_eq!(git(fixture.store(), &["for-each-ref"]), "");
     }
+}
+
+// REQ-CAPTURE-005: a relative path is one from the directory that `-C` names, and the state file has the absolute one,
+// so that the same file is known again from anywhere.
+#[test]
+fn a_relative_path_is_known_again_from_anywhere() {
+    let fixture = Fixture::with_store("sha1");
+    fixture.put(EXAMPLE);
+    let import = |script: &str| {
+        let output = shell(script, &fixture.code, &path());
+        assert_eq!(text(&output.stderr), "", "{script}");
+        text(&output.stdout).to_string()
+    };
+    assert_eq!(
+        word(&import("\"$1\" -C sub import ../../run.jsonl")),
+        "captured"
+    );
+    let state = std::fs::read(fixture.state_file()).unwrap();
+    let absolute = format!("\"path\":\"{}\"", fixture.transcript());
+    assert!(text(&state).contains(&absolute), "{}", text(&state));
+    // It is not read again, so nobody needs to be able to.
+    let allow = |mode| {
+        let permissions = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(fixture.transcript(), permissions).unwrap();
+    };
+    allow(0o000);
+    for script in [
+        "\"$1\" import ../run.jsonl",
+        "cd sub && \"$1\" import ../../run.jsonl",
+        "cd .. && \"$1\" -C code import ../run.jsonl",
+    ] {
+        assert_eq!(word(&import(script)), "unchanged", "{script}");
+    }
+    allow(0o600);
+    // Also by its name alone.
+    let copy = "cd sub && cp -p ../../run.jsonl run.jsonl && \"$1\" import run.jsonl";
+    assert_eq!(word(&import(copy)), "unchanged");
+    let unreadable = "cd sub && chmod 000 run.jsonl && \"$1\" import run.jsonl";
+    assert_eq!(word(&import(unreadable)), "unchanged");
+    assert_eq!(word(&import("\"$1\" import ../run.jsonl")), "unchanged");
+    // With other rules only the path tells that it is the same file.
+    fixture.configure("register.redact.literal", "issue");
+    assert!(import("\"$1\" import ../run.jsonl").contains("replaces"));
 }
