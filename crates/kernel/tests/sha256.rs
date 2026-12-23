@@ -19,7 +19,7 @@ fn the_reference_vectors_pass() {
         assert_eq!(hex::encode(&digest(&input)), expected);
         count += 1;
     }
-    assert_eq!(count, 13, "vectors read");
+    assert_eq!(count, 214, "vectors read");
 }
 
 // REQ-STORE-006

@@ -25,8 +25,8 @@ Updated: 2026-12-23
 | `M1-5-detectors` | accepted, after three rounds: the detector grammar is at version 2 (`docs/spec/DETECTORS.md`), attacked by the second model (`docs/plan/reviews/detectors-v2.md`) and by a long generated run (6,000,000 texts, 1,500,000 transcripts) |
 | `M1-6-ledger` | running |
 | `M1-7-session-tree` | packet written, with its vectors (`trees.json`); after M1-6 |
-| `V-1-kani-k1-k5-k7` | running |
-| `V-2` | harnesses for K2, K3, K4, K6; before M1 closes |
+| `V-1-kani-k1-k5-k7` | accepted: 13 harnesses for K1, K5 and K7, each shown to fail on broken code; all verified in 12 minutes; limits in ARCHITECTURE §8.4; SHA-256 vectors for every length from 0 to 200 bytes added |
+| `V-2-kani-k2-k3-k4-k6` | running |
 
 Then: codex review of the M1 diff, `scripts/gate full`, close M1.
 

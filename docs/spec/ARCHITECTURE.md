@@ -419,13 +419,15 @@ fn k1_hex_round_trip() {
 }
 ```
 
-Kani compiles the same MIR rustc does and checks every input within the bound: the assertions, and also that no panic, overflow or out-of-bounds access is reachable in the code under test. Each harness documents its bound and why it is enough. Under plain cargo the crate compiles to nothing, so the product never needs Kani.
+Kani compiles the kernel's source with its own pinned Rust toolchain (newer than the one that builds the product, §8.4) and checks every input within the bound: the assertions, and also that no panic, overflow or out-of-bounds access is reachable in the code under test. Each harness documents its bound and why it is enough. Under plain cargo the crate compiles to nothing, so the product never needs Kani.
 
 Because the harnesses see only public API, the kernel keeps its checked functions small and free of hidden state, and takes sizes as parameters so that a harness can use small ones.
 
 Mutation testing (`cargo-mutants`) runs over `kernel` and `core`: every mutant must be killed by a test or a harness, or be listed with a reason in `verification/mutants-accepted.txt` (REQ-VER-004).
 
-Kani is not in nixpkgs. The first verification packet packages a pinned Kani release for the dev shell; until it lands, the gate's verification step reports SKIP.
+Kani is not in nixpkgs. A pinned Kani release and its Rust toolchain are packaged for the dev shell (`nix/kani.nix`); `scripts/qa/kani.sh` runs every harness and compares the result with `verification/harnesses.txt`.
+
+A harness may replace a public function of std by a stand-in (`#[kani::stub]`) when the solver cannot get through the original, and only if a harness of its own proves the stand-in equal to the original for every input. It never replaces a function of the product. A harness assumes nothing about its inputs unless its comment says what and why.
 
 ### 8.3 Kernel properties
 
@@ -444,6 +446,13 @@ Every property is also a property test under cargo, so it is exercised on each `
 ### 8.4 What the verification does not cover
 
 Stated in the README and in `git register --version --verbose`: model checking is bounded, with the bounds listed in `verification/proofs`; secret detection is tested, not proven; the shell (`host`, `cli`, `serve`) is ordinary tested Rust; Kani, CBMC, rustc and `git` are trusted.
+
+What the harnesses for K1, K5 and K7 show, and what they leave to tests (the comment above each harness is the authority):
+
+- **K1 (hex).** The round trip holds for every byte string of 0 to 8 bytes and of exactly 32 bytes. `decode` accepts exactly lowercase hex of even length for every text of 0 to 6 bytes. `is_lower_hex` is right for every text of 0 to 6 bytes and every ASCII text of 40 and of 64 bytes. Other lengths are covered by property tests only.
+- **K5 (SHA-256).** No panic, overflow or access out of bounds for any content of 0 to 128 bytes fed byte by byte, and in one piece at the lengths around the padding edges. The digest does not depend on how a message is cut, for any content of 6 bytes (every two cuts) and of 194 bytes (two ways around a block edge). No harness compares a digest with FIPS 180-4: a padding that is wrong in the same way every time would pass them. That the digests are the right ones is shown by the reference vectors (`docs/spec/vectors/sha256.txt`: every length from 0 to 200 bytes, and longer ones), which come from another implementation.
+- **K7 (limits).** `bounded_add` is right for every value of its three numbers. Limits that compare numbers directly (canonical codec, names, JSON reader) are covered by tests, not by a harness.
+- **All.** `usize` has 64 bits; allocation is assumed to succeed; the harnesses ran on macOS (Apple silicon) only. Kani builds the kernel with its own Rust toolchain and std, which are newer than the ones that build the product; a difference between the two is not covered. Where a harness runs with a stand-in for a std function, that Kani puts it in the right place is trusted.
 
 ## 9. Testing strategy
 

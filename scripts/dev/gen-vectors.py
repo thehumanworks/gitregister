@@ -68,6 +68,9 @@ def write(name, value):
 sha_inputs = [b"", b"abc", b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
               b"a" * 55, b"a" * 56, b"a" * 57, b"a" * 63, b"a" * 64, b"a" * 65, b"a" * 119, b"a" * 120, b"a" * 1000,
               bytes(range(256))]
+# Every length from 0 to 200 bytes, so that each number of bytes in the last block is hashed with no, one, two
+# and three blocks before it (the model checker shows that padding cannot panic, not that it is the right padding).
+sha_inputs += [bytes((7 * i + 13 * n + 1) % 256 for i in range(n)) for n in range(201)]
 write_lines("sha256.txt", ["<input as hex, or - for empty> <SHA-256 as hex>"], [hx(b) + " " + sha(b) for b in sha_inputs])
 
 # ---- canonical encoding -------------------------------------------------------------------

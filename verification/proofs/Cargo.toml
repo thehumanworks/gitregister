@@ -14,3 +14,9 @@ register-kernel = { path = "../../crates/kernel" }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+
+# Kani ignores `#[kani::stub]` unless this is on. Harnesses of K1 and K5 replace two public
+# functions of std by stand-ins that are proven equal; src/k1_hex.rs and src/k5_sha256.rs
+# say why. It stands here so that `scripts/qa/kani.sh` needs no extra option.
+[package.metadata.kani.unstable]
+stubbing = true
