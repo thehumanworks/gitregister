@@ -62,7 +62,7 @@ fn claim(commit: &Commit<'_>, place: &Place<'_>, call: &Call<'_>, last: Option<T
         return Err(NoToolCommit::NotRunning);
     }
     let has_id = call.output.is_some_and(|output| shows(output, &commit.id));
-    if has_id || call.command.is_some_and(commits) {
+    if has_id || call.commits {
         Ok(has_id)
     } else {
         Err(NoToolCommit::NotGit)
@@ -76,7 +76,7 @@ fn claim(commit: &Commit<'_>, place: &Place<'_>, call: &Call<'_>, last: Option<T
 /// such a command only counts when it was running in the worktree in the very second of the commit. When a session that
 /// really committed was at work in that second too, both qualify, and then only the commit ID in an output decides. It
 /// does not see a commit made by an alias, a script or a Git called by its path; the output often has the ID then.
-fn commits(command: &str) -> bool {
+pub fn commits(command: &str) -> bool {
     let is_separator =
         |c: char| c.is_whitespace() || matches!(c, ';' | '&' | '|' | '(' | ')' | '\'' | '"' | '`');
     let mut words = command.split(is_separator);

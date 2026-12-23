@@ -1,7 +1,7 @@
 //! Which paths are in the worktree of the commit: by components, without looking at a filesystem.
 
 /// The worktree of the commit, and the directories inside it that are not part of it.
-pub(super) struct Place<'a> {
+pub(crate) struct Place<'a> {
     /// None when the path of the worktree says nothing. Then no path is in it.
     worktree: Option<Vec<&'a str>>,
     inner: Vec<Vec<&'a str>>,

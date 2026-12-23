@@ -143,7 +143,7 @@ fn the_command_names_a_git_command_that_commits() {
 #[test]
 fn a_call_without_a_command_or_an_output_shows_nothing() {
     let silent = Call {
-        command: None,
+        commits: false,
         ..call(90, 110, "")
     };
     assert_eq!(of(&[silent]), NOT_GIT);

@@ -9,8 +9,8 @@ use crate::ids::CommitId;
 /// The most pairs in one `rewrite` event (FORMATS section 6).
 const MAX_PAIRS: usize = 256;
 
-/// An absolute path of this machine, as text.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// An absolute path of this machine, as text. Paths are in the order of their bytes.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct AbsolutePath(String);
 
 impl AbsolutePath {
@@ -45,8 +45,8 @@ impl RemoteName {
     }
 }
 
-/// What an agent program said about a session.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What an agent program said about a session, in the order in which it happens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Phase {
     /// It began or was resumed.
     Start,

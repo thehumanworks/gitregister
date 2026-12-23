@@ -3,7 +3,9 @@
 use std::collections::BTreeMap;
 
 use register_core::ids::{CommitId, SessionKey, Time};
-use register_core::link::{Call, Commit, Edit, HexWords, NoEnv, NoLink, Observer, Session, decide};
+use register_core::link::{
+    Call, Commit, Edit, HexWords, NoEnv, NoLink, Observer, Session, commits, decide,
+};
 use register_core::record::{Evidence, Link};
 
 pub const ID: &str = "3f786850e387550fdab836ed7e6dc881de23001b";
@@ -40,7 +42,7 @@ pub fn call(start: u64, end: u64, command: &str) -> Call<'_> {
         start: Some(time(start)),
         end: Some(time(end)),
         cwd: Some(HERE),
-        command: Some(command),
+        commits: commits(command),
         output: None,
     }
 }

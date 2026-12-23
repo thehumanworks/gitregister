@@ -58,6 +58,38 @@ fn an_output_has_a_bounded_number_of_words() {
     assert!(backwards.iter().all(|word| word != "0000fff"));
 }
 
+// REQ-LINK-007 (FORMATS section 6): the words of a state file are those of an output, or nothing.
+#[test]
+fn words_are_read_back_only_as_an_output_gives_them() {
+    let of_output = HexWords::of("3F78685 1234567 abcdef0123");
+    let read = HexWords::from_words(["1234567", "3f78685", "abcdef0123"]);
+    assert_eq!(read, Some(of_output));
+    assert_eq!(HexWords::from_words([]), Some(HexWords::default()));
+    let digits = |count| "a".repeat(count);
+    for (count, is_word) in [(0, false), (6, false), (7, true), (64, true), (65, false)] {
+        let word = digits(count);
+        let read = HexWords::from_words([word.as_str()]);
+        assert_eq!(read.map(|words| words.count()), is_word.then_some(1));
+    }
+    let refused: [&[&str]; 5] = [
+        &["1234567", "1234567"],
+        &["abcdef0", "1234567"],
+        &["ABCDEF0"],
+        &["123456g"],
+        &["1234567 abcdef0"],
+    ];
+    for words in refused {
+        assert_eq!(HexWords::from_words(words.iter().copied()), None);
+    }
+    let many: Vec<String> = (0..=HexWords::MAX)
+        .map(|word| format!("{word:07x}"))
+        .collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    let most = HexWords::from_words(many[1..].iter().copied()).unwrap();
+    assert_eq!((most.count(), most.is_cut()), (HexWords::MAX, false));
+    assert_eq!(HexWords::from_words(many), None);
+}
+
 // REQ-NFR-006
 #[test]
 fn debug_text_shows_the_number_of_words() {

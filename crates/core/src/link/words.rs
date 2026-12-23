@@ -47,6 +47,34 @@ impl HexWords {
         }
     }
 
+    /// The words that an earlier [`HexWords::iter`] gave, or none when these are not the words of any output: each has 7
+    /// to 64 digits in small letters, they are sorted without repeats, and there are at most [`HexWords::MAX`].
+    pub fn from_words<'a>(words: impl IntoIterator<Item = &'a str>) -> Option<HexWords> {
+        let is_word = |word: &str| {
+            (Self::SHORTEST..=Self::LONGEST).contains(&word.len())
+                && word
+                    .bytes()
+                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        };
+        let mut found = HexWords::default();
+        let mut last = "";
+        for word in words {
+            if !is_word(word) || word <= last || found.count >= Self::MAX {
+                return None;
+            }
+            found.words.push_str(word);
+            found.words.push(' ');
+            found.count = found.count.saturating_add(1);
+            last = word;
+        }
+        Some(found)
+    }
+
+    /// How many words there are.
+    pub fn count(&self) -> usize {
+        self.count
+    }
+
     /// The words.
     pub fn iter(&self) -> impl Iterator<Item = &str> {
         self.words.split_ascii_whitespace()

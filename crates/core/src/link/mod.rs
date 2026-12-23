@@ -16,7 +16,8 @@ use std::fmt;
 use crate::ids::{CommitId, SessionKey, Time};
 use crate::record::{Evidence, Link, LinkKind, RecordError};
 use env::Marked;
-use place::Place;
+pub(crate) use place::Place;
+pub use tool_commit::commits;
 pub use why::{NoEnv, NoFiles, NoLink, NoToolCommit};
 pub use words::HexWords;
 
@@ -64,7 +65,8 @@ pub struct Call<'a> {
     pub start: Option<Time>,
     pub end: Option<Time>,
     pub cwd: Option<&'a str>,
-    pub command: Option<&'a str>,
+    /// Whether its command names a Git command that commits: see [`commits`].
+    pub commits: bool,
     /// What there is of its output, when it has any.
     pub output: Option<&'a HexWords>,
 }
@@ -136,7 +138,7 @@ impl Call<'_> {
     }
 }
 
-// Paths, commands and output are text of a transcript, which no message may show.
+// Paths and output are text of a transcript, which no message may show.
 
 impl fmt::Debug for Edit<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -153,7 +155,7 @@ impl fmt::Debug for Call<'_> {
             .field("start", &self.start)
             .field("end", &self.end)
             .field("cwd", &self.cwd.map(str::len))
-            .field("command", &self.command.map(str::len))
+            .field("commits", &self.commits)
             .field("output", &self.output)
             .finish()
     }

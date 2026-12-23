@@ -1,5 +1,7 @@
 //! Snapshot manifests and their titles (FORMATS section 4).
 
+use std::fmt;
+
 use register_kernel::canonical::{self, Value};
 use register_kernel::sha256::hex_digest;
 
@@ -11,11 +13,22 @@ use crate::ids::SnapshotId;
 const MAX_TITLE_BYTES: usize = 200;
 
 /// The manifest of a snapshot, with its canonical bytes, its ID and its ledger record.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Manifest {
     title: Option<String>,
     bytes: Vec<u8>,
     entry: SessionEntry,
+}
+
+// The title is text of the first prompt, and the canonical bytes hold it. No message may show it.
+impl fmt::Debug for Manifest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Manifest")
+            .field("title", &self.title.as_deref().map(str::len))
+            .field("bytes", &self.bytes.len())
+            .field("entry", &self.entry)
+            .finish()
+    }
 }
 
 impl Manifest {

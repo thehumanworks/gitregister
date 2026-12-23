@@ -173,12 +173,12 @@ fn debug_text_shows_no_content() {
     assert_eq!(format!("{edit:?}"), "Edit { at: None, path: 7 }");
     let call = Call {
         cwd: Some(HERE),
-        command: Some("git"),
+        commits: true,
         output: Some(words("5ec2e75ec2e7 5ec2e7a")),
         ..Call::default()
     };
     assert_eq!(
         format!("{call:?}"),
-        "Call { start: None, end: None, cwd: Some(13), command: Some(3), output: Some(HexWords(2)) }"
+        "Call { start: None, end: None, cwd: Some(13), commits: true, output: Some(HexWords(2)) }"
     );
 }

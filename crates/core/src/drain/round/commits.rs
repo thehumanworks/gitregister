@@ -1,0 +1,127 @@
+//! The steps of a round that say which commits are decided.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::candidates::Matched;
+use super::{About, Fate, Round};
+use crate::drain::{
+    Before, Candidates, Family, Fault, Kind, Operation, Queued, SessionState, Standing, candidates,
+    is_due,
+};
+use crate::event::{self, EventName, Phase};
+use crate::ids::{CommitId, SessionKey};
+use crate::ledger::Ledger;
+
+/// A commit event with its candidates.
+#[derive(Debug, Clone)]
+pub(super) struct Case {
+    pub name: EventName,
+    pub event: event::Commit,
+    pub candidates: Candidates,
+}
+
+impl Case {
+    pub fn failure(&self, kind: Kind) -> super::Failure {
+        let about = About::Commit(self.event.commit.clone());
+        (Operation::Link, kind, Some(about))
+    }
+}
+
+/// A round that has looked at the sessions to capture.
+#[derive(Debug, Clone)]
+pub struct Captured {
+    pub(super) round: Round,
+}
+
+impl Captured {
+    /// The commits of which the shell reads the links and voids that the ledger has.
+    pub fn commits(&self) -> BTreeSet<&CommitId> {
+        let commits = self.round.batch.commits.iter();
+        commits.map(|queued| &queued.event.commit).collect()
+    }
+
+    /// Takes the ledger, or as much of it as was asked for.
+    pub fn answer(self, ledger: &Ledger) -> Sorted<'_> {
+        let mut round = self.round;
+        let ended = round.batch.sessions.iter();
+        let ended = ended.filter(|queued| queued.event.phase == Phase::End);
+        let ended: BTreeSet<SessionKey> =
+            ended.map(|queued| queued.event.session.clone()).collect();
+        let mut cases = Vec::new();
+        for Queued { name, event } in std::mem::take(&mut round.batch.commits) {
+            let mut candidates = candidates(&event, &round.states, &round.worktrees);
+            // The state file of such a session says something that this version cannot read.
+            let barred = &round.barred;
+            candidates.search.retain(|key| !barred.contains(key.id()));
+            let has_news = |session: &SessionKey| {
+                let family = round.families.get(session);
+                ended.contains(session) || family.is_some_and(Family::is_new)
+            };
+            let is_open = |session: &SessionKey| {
+                let state = round.states.get(session);
+                state.is_some_and(SessionState::is_open)
+            };
+            let is_waiting = round.carried.waiting.contains(&name);
+            let tried = round.tried.as_ref();
+            let before = Before {
+                is_decided: is_waiting || tried.is_some_and(|tried| tried.is_decided(&name)),
+                has_news: candidates.sessions.iter().any(has_news),
+                // Also when the states that say so could not be written: without news a drain decides once.
+                is_awaited: is_waiting || candidates.sessions.iter().any(is_open),
+            };
+            if is_due(event.at, round.now, before) {
+                cases.push(Case {
+                    name,
+                    event,
+                    candidates,
+                });
+            } else {
+                round.fates.insert(name, Fate::Waiting);
+            }
+        }
+        Sorted {
+            round,
+            ledger,
+            cases,
+        }
+    }
+}
+
+/// A round that knows which commits to decide.
+#[derive(Debug, Clone)]
+pub struct Sorted<'l> {
+    round: Round,
+    ledger: &'l Ledger,
+    cases: Vec<Case>,
+}
+
+impl<'l> Sorted<'l> {
+    /// The commits of which the shell asks Git how they stand.
+    pub fn commits(&self) -> impl Iterator<Item = (EventName, &event::Commit)> {
+        self.cases.iter().map(|case| (case.name, &case.event))
+    }
+
+    /// Takes how each commit stands, by event.
+    pub fn answer(self, standing: &BTreeMap<EventName, Standing>) -> Matched<'l> {
+        let mut round = self.round;
+        let mut cases = self.cases;
+        cases.retain(|case| {
+            let standing = standing.get(&case.name);
+            match standing.unwrap_or(&Standing::Failed(Fault::Git)) {
+                Standing::Here => return true,
+                Standing::Busy => round.fates.insert(case.name, Fate::Kept),
+                Standing::Gone => round.fates.insert(case.name, Fate::Settled),
+                Standing::Failed(fault) => {
+                    round.fail(case.name, case.failure(Kind::from(*fault)));
+                    None
+                }
+            };
+            false
+        });
+        Matched {
+            round,
+            ledger: self.ledger,
+            cases,
+        }
+    }
+}

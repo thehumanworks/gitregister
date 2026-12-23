@@ -1,0 +1,533 @@
+//! A shell in memory: the queue, the state files, a ledger, session trees, the files of the agents, and what Git says.
+//! It answers the questions of a round as the real shell does, or with the faults that a test plants, and does what the
+//! round says.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use register_core::capture::{
+    self, Captured, Decision, Known, Limits, Prepared, Rules, Settings, Source, Stored, prepare,
+    to_compare,
+};
+use register_core::drain::round::{
+    Directory, Ended, Found, LookAt, Opening, Searched, States, Stock, Written, begin,
+};
+use register_core::drain::{
+    Carried, Content, Family, Fault, File, History, LogLine, Looked, Parsed, Refused, SessionFacts,
+    SessionState, Standing, SubSessions, Tried,
+};
+use register_core::event::{Body, EventName};
+use register_core::ids::{CommitId, SessionId, SessionKey, SnapshotId, Time};
+use register_core::json::{self};
+use register_core::ledger::Ledger;
+use register_core::plan::{BlobId, Snapshot, Transcript};
+use register_core::record::{self, Link, Manifest, Record, Scope, Tombstone};
+
+use crate::events::{HERE, bytes, name, path, time, transcript_of};
+use crate::format::{FORMAT, read_facts, read_for_capture};
+
+const SECOND: u64 = 1_000_000_000;
+
+/// A commit as Git has it.
+#[derive(Clone, Debug)]
+pub struct Made {
+    pub time: Time,
+    pub changed: BTreeMap<Vec<u8>, Option<Time>>,
+    pub standing: Standing,
+}
+
+/// The snapshots of a session.
+type Tree = BTreeMap<SnapshotId, (Manifest, Vec<u8>)>;
+
+#[derive(Clone, Default)]
+pub struct World {
+    pub now: u64,
+    pub is_paused: bool,
+    pub queue: BTreeMap<String, Vec<u8>>,
+    pub states: BTreeMap<(Directory, SessionId), Vec<u8>>,
+    pub tried: Vec<u8>,
+    pub ledger: Ledger,
+    pub trees: BTreeMap<SessionKey, Tree>,
+    /// The files of the agents. Their sizes tell their states apart.
+    pub transcripts: BTreeMap<String, String>,
+    pub commits: BTreeMap<CommitId, Made>,
+    /// What goes wrong.
+    pub unreadable: BTreeSet<String>,
+    pub excluded: BTreeSet<SessionKey>,
+    pub store_fails: bool,
+    pub states_fail: bool,
+    pub search_fails: bool,
+    /// The symbolic links, with what they lead to.
+    pub symlinks: BTreeMap<String, String>,
+    /// How many transcripts a round takes, if there is a limit.
+    pub room: Option<usize>,
+    /// What was asked for, since the test last looked.
+    pub reads: Vec<SessionKey>,
+    pub git: usize,
+    pub log: Vec<LogLine>,
+    pub set_aside: Vec<String>,
+    /// The debug texts of the steps, when the test wants them.
+    pub shown: Option<Vec<String>>,
+}
+
+impl World {
+    pub fn new(now: u64) -> World {
+        World {
+            now,
+            ..World::default()
+        }
+    }
+
+    pub fn add(&mut self, n: u64, body: Body) {
+        assert!(
+            self.queue
+                .insert(name(n).to_string(), bytes(body))
+                .is_none()
+        );
+    }
+
+    pub fn write(&mut self, session: &str, text: &str) {
+        self.transcripts
+            .insert(transcript_of(session), text.to_string());
+    }
+
+    /// A commit at `at` that changed the files, none of which was there before.
+    pub fn made(&mut self, id: &CommitId, at: u64, files: &[&str]) {
+        let changed = files.iter().map(|file| (file.as_bytes().to_vec(), None));
+        let made = Made {
+            time: time(at),
+            changed: changed.collect(),
+            standing: Standing::Here,
+        };
+        self.commits.insert(id.clone(), made);
+    }
+
+    pub fn purge(&mut self, session: &SessionKey) {
+        let tombstone = Tombstone::new(session.clone(), None, time(1));
+        let record = Record::new(record::Body::Tombstone(tombstone)).unwrap();
+        self.ledger.insert(record);
+    }
+
+    /// The links that the ledger has, each as session, kind and evidence.
+    pub fn links(&self) -> Vec<String> {
+        let mut links = Vec::new();
+        for (_, bytes) in self.ledger.files() {
+            if let Ok(record::Parsed::Known(record)) = record::parse(bytes)
+                && let record::Body::Link(link) = record.body()
+            {
+                links.push(say(link));
+            }
+        }
+        links.sort();
+        links
+    }
+
+    /// The scopes of the snapshots that the ledger has.
+    pub fn scopes(&self) -> Vec<Scope> {
+        let files = self.ledger.files();
+        let scopes = files.filter_map(|(_, bytes)| match record::parse(bytes) {
+            Ok(record::Parsed::Known(record)) => match record.body() {
+                record::Body::Session(entry) => Some(entry.body().scope()),
+                _ => None,
+            },
+            _ => None,
+        });
+        scopes.collect()
+    }
+
+    pub fn has_event(&self, n: u64) -> bool {
+        self.queue.contains_key(&name(n).to_string())
+    }
+
+    pub fn state(&self, session: &SessionKey) -> Option<SessionState> {
+        let bytes = self
+            .states
+            .get(&(Directory::Sessions, session.id().clone()))?;
+        match SessionState::parse(bytes) {
+            Ok(Parsed::Known(state)) => Some(state),
+            _ => None,
+        }
+    }
+
+    pub fn tried(&self) -> Tried {
+        match Tried::parse(&self.tried) {
+            Ok(Parsed::Known(tried)) => tried,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Rounds until there is no more to do.
+    pub fn drain(&mut self) -> Vec<Ended> {
+        let mut rounds: Vec<Ended> = Vec::new();
+        loop {
+            let carried = rounds.last().map(|round| round.carried.clone());
+            let ended = self.round(carried.unwrap_or_default());
+            let is_last = !ended.more;
+            rounds.push(ended);
+            if is_last {
+                return rounds;
+            }
+            assert!(rounds.len() < 100, "the drain does not end");
+        }
+    }
+
+    /// One round, from its first question to its last answer.
+    pub fn round(&mut self, carried: Carried) -> Ended {
+        let files = self.queue.iter().map(|(name, bytes)| File {
+            name: name.clone(),
+            content: match self.unreadable.contains(name) {
+                true => Content::Unreadable,
+                false => Content::Bytes(bytes.clone()),
+            },
+        });
+        let tried = match self.tried.is_empty() {
+            true => Ok(Parsed::Known(Tried::new())),
+            false => Tried::parse(&self.tried),
+        };
+        let begun = begin(Opening {
+            files: files.collect(),
+            carried,
+            tried,
+            now: time(self.now),
+            is_paused: self.is_paused,
+            worktrees: vec![path(HERE)],
+        });
+
+        let asked = begun.states();
+        let mut states = BTreeMap::new();
+        for ((directory, id), bytes) in &self.states {
+            let is_asked = match &asked {
+                States::Of(ids) => ids.contains(id),
+                States::All => true,
+            };
+            if *directory == Directory::Sessions && is_asked {
+                let found = match self.unreadable.contains(id.as_str()) {
+                    true => Found::Unreadable,
+                    false => Found::Bytes(SessionState::parse(bytes)),
+                };
+                states.insert(id.clone(), found);
+            }
+        }
+        let folded = begun.answer(states);
+
+        let mut held = Held::default();
+        let families = self.look_at_all(folded.sessions(), &mut held);
+        let captured = folded.answer(families);
+        self.show(&captured);
+
+        let ledger = self.ledger.clone();
+        let sorted = captured.answer(&ledger);
+        let mut standing = BTreeMap::new();
+        for (name, commit) in sorted.commits() {
+            self.git += 1;
+            if let Some(made) = self.commits.get(&commit.commit) {
+                standing.insert(name, made.standing);
+            }
+        }
+        let matched = sorted.answer(&standing);
+
+        let families = self.look_at_all(matched.sessions(), &mut held);
+        let mut searched = BTreeMap::new();
+        for search in matched.searches() {
+            let place = transcript_of(search.session.as_str());
+            let room = self.room;
+            if search.is_required {
+                self.room = None;
+            }
+            let found = if self.search_fails {
+                Searched::Failed(Fault::Unreadable)
+            } else if self.transcripts.contains_key(&place) {
+                Searched::Found {
+                    family: Box::new(self.family(search.session, &place, search.at, &mut held)),
+                    transcript: path(&place),
+                }
+            } else {
+                Searched::NotFound
+            };
+            self.room = room;
+            searched.insert(search.session.clone(), found);
+        }
+        let weighed = matched.answer(families, searched);
+
+        let mut histories = BTreeMap::new();
+        for ask in weighed.commits() {
+            self.git += 1;
+            let made = &self.commits[ask.commit];
+            let mut changed = made.changed.clone();
+            changed.retain(|path, _| ask.paths.iter().any(|asked| asked.as_bytes() == path));
+            let time = made.time;
+            histories.insert(ask.event, Ok(History { time, changed }));
+        }
+        self.show(&weighed);
+        let drafted = weighed.answer(&histories);
+        self.show(&drafted);
+
+        let mut stock = BTreeMap::new();
+        for (session, writing) in drafted.captures() {
+            let kept = writing.kept.iter().map(|id| Snapshot {
+                manifest: self.trees[session][id].0.clone(),
+                transcript: Transcript::Kept(BlobId::new(&"a".repeat(40)).unwrap()),
+            });
+            let one = Stock {
+                prepared: held.0[session],
+                old: None,
+                kept: kept.collect(),
+            };
+            stock.insert(session.clone(), one);
+        }
+        let writings = drafted.captures().into_iter();
+        let writings: Vec<_> = writings
+            .map(|(session, writing)| (session.clone(), writing.clone()))
+            .collect();
+        let (planned, plan) = drafted.plan(None, &stock);
+        let written = match self.store_fails {
+            true => Written::Failed(Fault::Git),
+            false => Written::Whole,
+        };
+        if !self.store_fails {
+            for (_, bytes) in plan.files() {
+                match record::parse(bytes) {
+                    Ok(record::Parsed::Known(record)) => assert!(self.ledger.insert(record)),
+                    other => panic!("{other:?}"),
+                }
+            }
+            let refs: BTreeSet<&SessionId> = plan.session_refs().map(|(id, _)| id).collect();
+            for (session, writing) in writings {
+                assert!(refs.contains(session.id()));
+                let tree = self.trees.entry(session.clone()).or_default();
+                tree.retain(|id, _| writing.kept.contains(id));
+                let transcript = held.0[&session].transcript().as_bytes().to_vec();
+                let id = writing.manifest.snapshot_id().clone();
+                tree.insert(id, (writing.manifest, transcript));
+            }
+        }
+        self.show(&planned);
+        let applied = planned.answer(written);
+        self.show(&applied);
+
+        let mut unwritten = BTreeSet::new();
+        for file in applied.files() {
+            if self.states_fail {
+                unwritten.insert(file.session);
+            } else {
+                self.states
+                    .insert((file.directory, file.session), file.bytes);
+            }
+        }
+        let ended = applied.answer(&unwritten);
+        self.finish(&ended);
+        ended
+    }
+
+    fn show(&mut self, step: &impl std::fmt::Debug) {
+        if let Some(shown) = &mut self.shown {
+            shown.push(format!("{step:?}"));
+        }
+    }
+
+    fn finish(&mut self, ended: &Ended) {
+        // Every event is in one place.
+        let names = |events: &[EventName]| events.iter().map(ToString::to_string).collect();
+        let (settled, kept): (Vec<String>, Vec<String>) =
+            (names(&ended.settled), names(&ended.kept));
+        let mut all: Vec<&String> = [&settled, &kept, &ended.left, &ended.set_aside]
+            .into_iter()
+            .flatten()
+            .collect();
+        let count = all.len();
+        all.sort();
+        all.dedup();
+        assert_eq!(all.len(), count, "an event is in two places: {ended:?}");
+        for name in &settled {
+            assert!(self.queue.remove(name).is_some());
+        }
+        for name in &ended.set_aside {
+            assert!(self.queue.remove(name).is_some());
+            self.set_aside.push(name.clone());
+        }
+        if let Some(tried) = &ended.tried {
+            self.tried = tried.encode().unwrap();
+        }
+        self.log.extend(ended.log.iter().cloned());
+    }
+
+    fn look_at_all(
+        &mut self,
+        asked: Vec<LookAt<'_>>,
+        held: &mut Held,
+    ) -> BTreeMap<SessionKey, Family> {
+        let mut families = BTreeMap::new();
+        for LookAt {
+            session,
+            transcript,
+            last,
+            is_required,
+        } in asked
+        {
+            let room = self.room;
+            if is_required {
+                self.room = None;
+            }
+            let family = self.family(session, transcript.as_str(), last, held);
+            self.room = room;
+            assert!(families.insert(session.clone(), family).is_none());
+        }
+        families
+    }
+
+    fn family(&mut self, main: &SessionKey, at: &str, last: Time, held: &mut Held) -> Family {
+        let looked = self.look(main, at, last, held);
+        let mut subs = SubSessions::new();
+        let mut parents = vec![main.as_str().to_string()];
+        for level in 1.. {
+            let mut children = Vec::new();
+            for (path, text) in self.transcripts.clone() {
+                let line = text.lines().next().unwrap_or_default();
+                let line = json::parse(line.as_bytes(), json::Limits::TRANSCRIPT_LINE).ok();
+                let named = |key| line.as_ref()?.get(key)?.as_str().map(str::to_string);
+                let (Some(session), Some(parent)) = (named("session"), named("parent")) else {
+                    continue;
+                };
+                if !parents.contains(&parent) {
+                    continue;
+                }
+                if subs.has_room(level) {
+                    let session = SessionKey::new(&session).unwrap();
+                    let looked = self.look(&session, &path, last, held);
+                    subs.add(level, session, looked);
+                } else {
+                    subs.leave_out();
+                }
+                children.push(session);
+            }
+            if children.is_empty() {
+                break;
+            }
+            parents = children;
+        }
+        Family { main: looked, subs }
+    }
+
+    /// The paths without any symbolic link.
+    fn resolve(&self, paths: &[String]) -> Vec<String> {
+        let resolve = |path: &String| {
+            let mut links = self.symlinks.iter();
+            let found = links.find_map(|(link, real)| {
+                let below = path.strip_prefix(link.as_str())?;
+                (below.is_empty() || below.starts_with('/')).then(|| format!("{real}{below}"))
+            });
+            found.unwrap_or_else(|| path.clone())
+        };
+        paths.iter().map(resolve).collect()
+    }
+
+    fn look(&mut self, session: &SessionKey, at: &str, last: Time, held: &mut Held) -> Looked {
+        let state = self.ledger.session(session);
+        if state.as_ref().is_some_and(|state| state.purged()) {
+            return Looked::Purged;
+        }
+        if self.excluded.contains(session) {
+            return Looked::Skipped;
+        }
+        if self.unreadable.contains(at) {
+            return Looked::Failed(Fault::Unreadable);
+        }
+        let Some(text) = self.transcripts.get(at).cloned() else {
+            return Looked::Failed(Fault::Missing);
+        };
+        let rules = Rules::new(&[], &[], "1.0").unwrap();
+        let file = |directory| self.states.get(&(directory, session.id().clone()));
+        let captured = file(Directory::Captured).and_then(|bytes| Captured::parse(bytes));
+        let facts = file(Directory::Facts).map(|bytes| SessionFacts::parse(bytes));
+        let modified = text.len() as u64 * 100 * SECOND;
+        let current = state.as_ref().map_or(&[][..], |state| state.current());
+        let tree = self.trees.get(session).cloned().unwrap_or_default();
+        if let (Some(captured), Some(Ok(Parsed::Known(facts)))) = (&captured, facts)
+            && captured.is_of(at, text.len() as u64, modified, &rules)
+            && captured.snapshot == *facts.snapshot()
+            && current.contains(&captured.snapshot)
+            && tree.contains_key(&captured.snapshot)
+        {
+            return Looked::AsCaptured(facts);
+        }
+        if self.is_paused {
+            return Looked::Skipped;
+        }
+        if self.room.is_some_and(|room| held.0.len() >= room) {
+            return Looked::NoRoom;
+        }
+        self.reads.push(session.clone());
+        let is_its = text.starts_with(&format!("{{\"session\":\"{}\"", session.as_str()));
+        if !is_its {
+            return Looked::Refused(Refused::OtherSession);
+        }
+        let source = Source {
+            path: leak(at.to_string()),
+            bytes: leak(text).as_bytes(),
+            modified: last,
+            settled: Some(modified),
+            format: FORMAT,
+            session: Box::leak(Box::new(session.clone())),
+        };
+        let limits = Limits {
+            bytes: 4000,
+            lines: 1000,
+            line: json::Limits::TRANSCRIPT_LINE,
+        };
+        let settings = Settings {
+            rules: &rules,
+            limits,
+            worktrees: &[HERE.to_string()],
+        };
+        let mut prepared = match prepare(source, &settings, read_for_capture) {
+            Ok(prepared) => prepared,
+            Err(refusal) => return Looked::Refused(Refused::from(&refusal)),
+        };
+        // As `import` does, before the decision: the manifest is made there.
+        let directories = self.resolve(prepared.directories());
+        let files = self.resolve(prepared.files());
+        prepared.decide_scope(&directories, &files, &self.resolve(settings.worktrees));
+        let local = tree.iter().filter(|(id, _)| current.contains(id));
+        let local: Vec<Manifest> = local.map(|(_, (manifest, _))| manifest.clone()).collect();
+        let known = Known {
+            state: state.as_ref(),
+            local: &local,
+            captured: captured.as_ref(),
+        };
+        let wanted = to_compare(&prepared, &known);
+        let longer: Vec<Stored<'_>> = wanted
+            .iter()
+            .map(|snapshot| Stored {
+                snapshot,
+                transcript: &tree[snapshot].1,
+            })
+            .collect();
+        let decision = capture::decide(&prepared, &known, &longer).unwrap();
+        let snapshot = match &decision {
+            Decision::Write(writing) => writing.manifest.snapshot_id().clone(),
+            Decision::Unchanged { snapshot, .. } | Decision::Known { snapshot } => snapshot.clone(),
+            Decision::Purged => panic!("it was looked at before"),
+        };
+        let facts = SessionFacts::read(snapshot, FORMAT, prepared.transcript(), read_facts);
+        held.0
+            .insert(session.clone(), Box::leak(Box::new(prepared)));
+        Looked::Read {
+            decision,
+            facts: facts.unwrap(),
+        }
+    }
+}
+
+/// What the shell prepared in a round. It lives as long as the tests.
+#[derive(Default)]
+struct Held(BTreeMap<SessionKey, &'static Prepared<'static>>);
+
+fn leak(text: String) -> &'static str {
+    Box::leak(text.into_boxed_str())
+}
+
+/// A link in words.
+pub fn say(link: &Link) -> String {
+    let tags: Vec<String> = link.evidence().iter().map(record::Evidence::tag).collect();
+    let (session, kind) = (link.session().as_str(), link.kind().as_str());
+    format!("{session} {kind} {}", tags.join(" "))
+}

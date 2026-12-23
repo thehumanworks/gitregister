@@ -3,7 +3,9 @@
 use std::collections::BTreeMap;
 
 use register_core::ids::{CommitId, SessionKey, Time};
-use register_core::link::{Call, Commit, Edit, NoLink, NoToolCommit, Observer, Session, decide};
+use register_core::link::{
+    Call, Commit, Edit, NoLink, NoToolCommit, Observer, Session, commits, decide,
+};
 use register_core::record::{Body, Link, Parsed, Record, parse};
 use register_kernel::limits::MAX_TIME;
 
@@ -63,7 +65,7 @@ fn session(rng: &mut Rng, size: usize, is_here: bool) -> Session<'static> {
             start: any_time(rng),
             end: any_time(rng),
             cwd: (rng.below(9) > 0).then_some(directory),
-            command: (rng.below(9) > 0).then(|| *rng.pick(&COMMANDS)),
+            commits: rng.below(9) > 0 && commits(rng.pick(&COMMANDS)),
             output: (rng.below(3) == 0).then(|| words(rng.pick(&OUTPUTS))),
         });
     }

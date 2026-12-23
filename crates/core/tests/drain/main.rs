@@ -1,0 +1,18 @@
+//! The decisions of the drain (ARCHITECTURE sections 5.1 to 5.3).
+
+mod commits;
+mod events;
+mod facts;
+mod failures;
+mod format;
+mod properties;
+mod queue;
+mod round;
+mod scenarios;
+mod scope;
+mod sessions;
+#[path = "../support/mod.rs"]
+mod support;
+mod tried;
+mod vectors;
+mod world;

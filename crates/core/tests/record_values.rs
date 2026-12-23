@@ -122,6 +122,21 @@ fn the_envelope_is_checked_in_the_order_of_the_format() {
     }
 }
 
+// REQ-NFR-006: the title is text of the first prompt, and the canonical bytes hold it. The store gets it, and no message.
+#[test]
+fn the_debug_text_of_a_manifest_shows_no_title() {
+    let manifest = Manifest::new(body(), Some("sentinel".to_string())).unwrap();
+    let shown = format!("{manifest:?}");
+    assert!(!shown.contains("sentinel"), "{shown}");
+    let bytes = format!("{:?}", manifest.encode());
+    assert!(!shown.contains(&bytes), "{shown}");
+    let (length, entry) = (manifest.encode().len(), manifest.entry());
+    assert_eq!(
+        shown,
+        format!("Manifest {{ title: Some(8), bytes: {length}, entry: {entry:?} }}")
+    );
+}
+
 // REQ-NFR-007, REQ-NFR-008
 #[test]
 fn a_manifest_of_another_type_or_version_is_refused() {

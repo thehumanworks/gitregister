@@ -16,6 +16,7 @@
 
 pub mod capture;
 pub mod detect;
+pub mod drain;
 pub mod event;
 pub mod ids;
 pub mod install;

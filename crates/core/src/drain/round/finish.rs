@@ -1,0 +1,416 @@
+//! The last steps of a round: the plan of the store, the state files, and what becomes of the events.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::decision::Asked;
+use super::{Drafted, Failure, Fate, Round};
+use crate::capture::{Captured, Decision, Prepared, Writing};
+use crate::drain::queue::Carried;
+use crate::drain::{About, Fault, Kind, LogLine, Looked, Operation, SessionFacts, Tried};
+use crate::event::{EventName, Phase};
+use crate::ids::{CommitId, SessionId, SessionKey};
+use crate::plan::{PlanError, Snapshot, StorePlan, Transcript, Word};
+use crate::record::Record;
+
+/// What the shell holds of a session whose capture is written.
+#[derive(Clone)]
+pub struct Stock<'p> {
+    /// The capture that `Looked::Read` was about.
+    pub prepared: &'p Prepared<'p>,
+    /// The commit that the ref of the session is at.
+    pub old: Option<CommitId>,
+    /// The snapshots of `Writing::kept`, as the store has them.
+    pub kept: Vec<Snapshot<'p>>,
+}
+
+impl Drafted {
+    /// The captures that are written, by session.
+    pub fn captures(&self) -> BTreeMap<&SessionKey, &Writing> {
+        let families = self.round.to_store.iter();
+        let families = families.filter_map(|main| Some((main, self.round.families.get(main)?)));
+        let members = families.flat_map(|(main, family)| family.members(main));
+        members
+            .filter_map(|(session, looked)| Some((session, looked.writing()?)))
+            .collect()
+    }
+
+    /// The link records that are written.
+    pub fn links(&self) -> impl Iterator<Item = &Record> {
+        self.records.iter()
+    }
+
+    /// The plan for the ledger `base`. A session of `captures` that has no stock, or whose tree the store would not
+    /// take, fails by itself and leaves the others in the plan. A plan that is empty needs no write.
+    pub fn plan<'p>(
+        self,
+        base: Option<CommitId>,
+        stock: &BTreeMap<SessionKey, Stock<'p>>,
+    ) -> (Planned, StorePlan<'p>) {
+        let mut failed: BTreeMap<SessionKey, Kind> = BTreeMap::new();
+        // Each turn but the last adds a session to `failed`, so there are no more turns than sessions, and one.
+        let (plan, stored) = loop {
+            match self.try_plan(base.clone(), stock, &failed) {
+                Ok(planned) => break planned,
+                Err((session, kind)) => {
+                    failed.insert(session, kind);
+                }
+            }
+        };
+        let planned = Planned {
+            round: self.round,
+            asked: self.asked,
+            stored,
+            failed,
+        };
+        (planned, plan)
+    }
+
+    fn try_plan<'p>(
+        &self,
+        base: Option<CommitId>,
+        stock: &BTreeMap<SessionKey, Stock<'p>>,
+        failed: &BTreeMap<SessionKey, Kind>,
+    ) -> Result<(StorePlan<'p>, BTreeSet<SessionKey>), (SessionKey, Kind)> {
+        let mut captures = self.captures();
+        captures.retain(|session, _| !failed.contains_key(*session));
+        let entries = captures
+            .values()
+            .filter_map(|writing| writing.record.clone());
+        let records = self.links().cloned().chain(entries);
+        let mut plan = StorePlan::records(base, self.round.now, Word::Records, records);
+        for (session, writing) in &captures {
+            let stock = stock
+                .get(*session)
+                .filter(|stock| stock.prepared.session() == *session);
+            let stock = stock.ok_or_else(|| (SessionKey::clone(session), Kind::Git))?;
+            let mut snapshots = stock.kept.clone();
+            snapshots.push(Snapshot {
+                manifest: writing.manifest.clone(),
+                transcript: Transcript::New(stock.prepared.transcript()),
+            });
+            plan.replace_session(session, stock.old.clone(), snapshots)
+                .map_err(|error| (SessionKey::clone(session), kind_of(&error)))?;
+        }
+        let stored = captures.into_keys().cloned().collect();
+        Ok((plan, stored))
+    }
+}
+
+fn kind_of(error: &PlanError) -> Kind {
+    match error {
+        PlanError::TooManySnapshots => Kind::Limit,
+        PlanError::Session(_)
+        | PlanError::NoSnapshot
+        | PlanError::SessionTwice
+        | PlanError::NoName => Kind::Git,
+    }
+}
+
+/// A round whose plan is made.
+#[derive(Debug, Clone)]
+pub struct Planned {
+    round: Round,
+    asked: BTreeMap<EventName, Asked>,
+    /// The sessions that the plan writes.
+    stored: BTreeSet<SessionKey>,
+    /// Those that it had to leave out.
+    failed: BTreeMap<SessionKey, Kind>,
+}
+
+/// What came of the plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Written {
+    /// All of it is in the store, or it was empty.
+    Whole,
+    /// Nothing can be relied on. The next drain works from the store as it is then.
+    Failed(Fault),
+}
+
+impl Planned {
+    /// Takes what came of the plan.
+    pub fn answer(self, written: Written) -> Applied {
+        let mut round = self.round;
+        let mut stored = self.stored;
+        if let Written::Failed(fault) = written {
+            stored.clear();
+            let failure = (Operation::Write, Kind::from(fault), None);
+            for (event, asked) in &self.asked {
+                if asked.needs_records {
+                    round.fail(*event, failure.clone());
+                }
+            }
+        }
+        Applied {
+            round,
+            asked: self.asked,
+            written,
+            stored,
+            failed: self.failed,
+        }
+    }
+}
+
+/// A round whose plan is in the store.
+#[derive(Debug, Clone)]
+pub struct Applied {
+    round: Round,
+    asked: BTreeMap<EventName, Asked>,
+    written: Written,
+    stored: BTreeSet<SessionKey>,
+    failed: BTreeMap<SessionKey, Kind>,
+}
+
+/// A directory of `state/` with a file for each session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Directory {
+    Sessions,
+    Captured,
+    Facts,
+}
+
+impl Directory {
+    /// The name of the directory.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Directory::Sessions => "sessions",
+            Directory::Captured => "captured",
+            Directory::Facts => "facts",
+        }
+    }
+}
+
+/// A state file to write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StateFile {
+    pub directory: Directory,
+    pub session: SessionId,
+    pub bytes: Vec<u8>,
+}
+
+/// What a round leaves.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ended {
+    /// The events to delete: what they asked for is true of the store.
+    pub settled: Vec<EventName>,
+    /// The events that stay where they are.
+    pub kept: Vec<EventName>,
+    /// The files that are not the drain's: they stay too.
+    pub left: Vec<String>,
+    /// The files to move to `events/failed/`: those that are damaged, and events that failed for the third time.
+    pub set_aside: Vec<String>,
+    /// What `state/tried` says from now on, if that changes. It is written last.
+    pub tried: Option<Tried>,
+    /// What goes to the log.
+    pub log: Vec<LogLine>,
+    /// Whether the drain begins another round, with `carried` and a new listing.
+    pub more: bool,
+    pub carried: Carried,
+}
+
+impl Applied {
+    /// The state files to write. Those of `captured/` and `facts/` only save work: a failure to write one changes
+    /// nothing.
+    pub fn files(&self) -> Vec<StateFile> {
+        let mut files: BTreeMap<(Directory, &SessionId), Vec<u8>> = BTreeMap::new();
+        for session in &self.round.changed {
+            let state = self.round.states.get(session);
+            if let Some(bytes) = state.and_then(|state| state.encode()) {
+                files.insert((Directory::Sessions, session.id()), bytes);
+            }
+        }
+        for (main, family) in &self.round.families {
+            for (session, looked) in family.members(main) {
+                let Some((captured, facts)) = self.cached(session, looked) else {
+                    continue;
+                };
+                if let Some(bytes) = captured.and_then(Captured::encode) {
+                    files.insert((Directory::Captured, session.id()), bytes);
+                }
+                if let Some(bytes) = facts.encode() {
+                    files.insert((Directory::Facts, session.id()), bytes);
+                }
+            }
+        }
+        let file = |((directory, session), bytes): ((_, &SessionId), _)| StateFile {
+            directory,
+            session: session.clone(),
+            bytes,
+        };
+        files.into_iter().map(file).collect()
+    }
+
+    /// What `captured/` and `facts/` say about a transcript that was read, when the store has it.
+    fn cached<'a>(
+        &self,
+        session: &SessionKey,
+        looked: &'a Looked,
+    ) -> Option<(Option<&'a Captured>, &'a SessionFacts)> {
+        let Looked::Read { decision, facts } = looked else {
+            return None;
+        };
+        match decision {
+            Decision::Unchanged { captured, .. } => Some((captured.as_ref(), facts)),
+            Decision::Write(writing) if self.stored.contains(session) => {
+                Some((Some(&writing.captured), facts))
+            }
+            Decision::Write(_) | Decision::Known { .. } | Decision::Purged => None,
+        }
+    }
+
+    /// Takes the sessions whose file in `sessions/` could not be written, and says what becomes of the events.
+    pub fn answer(self, unwritten: &BTreeSet<SessionId>) -> Ended {
+        let mut round = self.round.clone();
+        self.note_captures(&mut round);
+        for queued in &self.round.batch.sessions {
+            let event = &queued.event;
+            let id = event.session.id();
+            if unwritten.contains(id) {
+                let about = Some(About::Session(id.clone()));
+                round.fail(queued.name, (Operation::Write, Kind::State, about));
+                continue;
+            }
+            let outcome = match event.phase == Phase::Start || round.is_paused {
+                true => Ok(Fate::Settled),
+                false => self.outcome(&event.session),
+            };
+            match outcome {
+                Ok(fate) => {
+                    round.fates.insert(queued.name, fate);
+                }
+                Err(failure) => round.fail(queued.name, failure),
+            }
+        }
+        for (event, asked) in &self.asked {
+            let mut failures = asked.linked.iter().filter_map(|main| self.unsaved(main));
+            if round.fates.get(event) != Some(&Fate::Failed)
+                && let Some(failure) = failures.next()
+            {
+                round.fail(*event, failure);
+            }
+        }
+        round.end()
+    }
+
+    /// What became of the capture of a session and of those that it started.
+    fn outcome(&self, main: &SessionKey) -> Result<Fate, Failure> {
+        let Some(family) = self.round.families.get(main) else {
+            return Err((Operation::Capture, Kind::Unreadable, None));
+        };
+        let mut fate = Fate::Settled;
+        for (session, looked) in family.members(main) {
+            match looked {
+                Looked::Failed(fault) => return Err(failed_capture(session, Kind::from(*fault))),
+                Looked::NoRoom => fate = Fate::Postponed,
+                _ => {}
+            }
+        }
+        self.unsaved(main).map_or(Ok(fate), Err)
+    }
+
+    /// Why a capture of the session, or of one that it started, is not in the store as it should be.
+    fn unsaved(&self, main: &SessionKey) -> Option<Failure> {
+        if !self.round.to_store.contains(main) {
+            return None;
+        }
+        let mut members = self.round.families.get(main)?.members(main);
+        let is_unsaved = |(session, looked): &(&SessionKey, &Looked)| {
+            looked.writing().is_some() && !self.stored.contains(*session)
+        };
+        let (session, _) = members.find(is_unsaved)?;
+        Some(match (self.written, self.failed.get(session)) {
+            (_, Some(kind)) => failed_capture(session, *kind),
+            (Written::Failed(fault), None) => (Operation::Write, Kind::from(fault), None),
+            (Written::Whole, None) => failed_capture(session, Kind::Git),
+        })
+    }
+
+    /// Puts in the log what went wrong with transcripts, also where no event fails for it.
+    fn note_captures(&self, round: &mut Round) {
+        for (main, family) in &self.round.families {
+            for (session, looked) in family.members(main) {
+                let kind = match looked {
+                    Looked::Refused(refused) => Kind::from(*refused),
+                    Looked::Failed(fault) => Kind::from(*fault),
+                    _ => match self.failed.get(session) {
+                        Some(kind) => *kind,
+                        None => continue,
+                    },
+                };
+                let (operation, kind, about) = failed_capture(session, kind);
+                round.lines.note(operation, kind, about);
+            }
+        }
+    }
+}
+
+fn failed_capture(session: &SessionKey, kind: Kind) -> Failure {
+    let about = About::Session(session.id().clone());
+    (Operation::Capture, kind, Some(about))
+}
+
+impl Round {
+    /// Counts the failures and sorts the events.
+    fn end(mut self) -> Ended {
+        let failed: BTreeSet<EventName> = self.failures.keys().copied().collect();
+        let gone = self.fates.iter();
+        let gone = gone.filter(|(_, fate)| **fate == Fate::Settled);
+        let mut present = self.batch.names;
+        for (event, _) in gone {
+            present.remove(event);
+        }
+        let (tried, third) = match &self.tried {
+            Some(tried) => {
+                let (after, third) = tried.after(&failed, &present);
+                let of = |wanted: Fate| {
+                    let fates = self.fates.iter();
+                    fates.filter_map(move |(event, fate)| (*fate == wanted).then_some(*event))
+                };
+                // The news about a commit that had no room, or was in a rebase, is gone in the next round. So nothing says
+                // that it is decided.
+                let undecided = of(Fate::Postponed).chain(of(Fate::Kept)).collect();
+                let after = after.with_decided(of(Fate::Waiting), &undecided);
+                ((after != *tried).then_some(after), third)
+            }
+            None => (None, BTreeSet::new()),
+        };
+        for (event, (operation, kind, about)) in self.failures {
+            let before = self.tried.as_ref().map_or(0, |tried| tried.count(&event));
+            let tries = before.saturating_add(1);
+            self.lines.event(operation, kind, about, tries);
+        }
+
+        let mut ended = Ended {
+            settled: Vec::new(),
+            kept: Vec::new(),
+            left: self.batch.left,
+            set_aside: self.batch.damaged,
+            tried,
+            log: self.lines.finish(),
+            more: self.batch.more,
+            carried: self.carried,
+        };
+        for (event, fate) in self.fates {
+            let carried = &mut ended.carried;
+            carried.waiting.remove(&event);
+            match fate {
+                Fate::Settled => {
+                    ended.settled.push(event);
+                    continue;
+                }
+                Fate::Failed if third.contains(&event) => {
+                    ended.set_aside.push(event.to_string());
+                    continue;
+                }
+                Fate::Kept | Fate::Failed => {
+                    carried.done.insert(event);
+                }
+                Fate::Waiting => {
+                    carried.waiting.insert(event);
+                }
+                Fate::Postponed => ended.more = true,
+            }
+            ended.kept.push(event);
+        }
+        ended
+    }
+}

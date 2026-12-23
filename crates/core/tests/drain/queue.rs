@@ -1,0 +1,147 @@
+//! Which events a round takes.
+
+use std::collections::BTreeSet;
+
+use register_core::drain::{Batch, Carried, Content, FAILED, File, MAX_EVENTS, Queued, batch};
+use register_core::event::{self, Body, Event, EventName, Pairs, Phase, Pushed, RemoteName};
+use register_core::record::Rewrite;
+
+use crate::events::{HERE, ONE, bytes, commit, commit_id, file, name, path, session, time};
+
+fn rewrite() -> event::Rewrite {
+    let pair = (commit_id('a', 1), commit_id('b', 1));
+    event::Rewrite {
+        at: time(5),
+        worktree: path(HERE),
+        how: Rewrite::Amend,
+        pairs: Pairs::new(vec![pair]).unwrap(),
+    }
+}
+
+fn pushed() -> Vec<u8> {
+    bytes(Body::Pushed(Pushed {
+        at: time(5),
+        remote: RemoteName::new("origin").unwrap(),
+    }))
+}
+
+fn a_session() -> Vec<u8> {
+    bytes(Body::Session(session(5, ONE, Phase::Stop)))
+}
+
+fn a_commit() -> Vec<u8> {
+    bytes(Body::Commit(commit(5, &commit_id('a', 1), &[])))
+}
+
+fn names<T>(queued: &[Queued<T>]) -> Vec<EventName> {
+    queued.iter().map(|one| one.name).collect()
+}
+
+fn of(files: Vec<File>) -> Batch {
+    batch(files, &Carried::default())
+}
+
+// REQ-CAPTURE-009 (FORMATS section 6): sessions, then commits, then rewrites, each by name.
+#[test]
+fn the_events_come_by_kind_and_by_name() {
+    let files = vec![
+        file(name(3), a_session()),
+        file(name(6), bytes(Body::Rewrite(rewrite()))),
+        file(name(2), bytes(Body::Rewrite(rewrite()))),
+        file(name(5), a_commit()),
+        file(name(1), a_commit()),
+        file(name(4), a_session()),
+    ];
+    let batch = of(files);
+    assert_eq!(names(&batch.sessions), [name(3), name(4)]);
+    assert_eq!(names(&batch.commits), [name(1), name(5)]);
+    assert_eq!(names(&batch.rewrites), [name(2), name(6)]);
+    assert_eq!(batch.sessions[0].event, session(5, ONE, Phase::Stop));
+    assert_eq!(batch.commits[0].event, commit(5, &commit_id('a', 1), &[]));
+    assert_eq!(batch.rewrites[0].event, rewrite());
+    assert!(!batch.more && batch.left.is_empty() && batch.damaged.is_empty());
+}
+
+// REQ-CAPTURE-008, REQ-NFR-007: what is no event is set aside, and what a newer version wrote is not.
+#[test]
+fn damaged_files_are_told_from_those_that_are_left() {
+    let newer = a_session();
+    let newer = String::from_utf8(newer)
+        .unwrap()
+        .replace("\"v\":1", "\"v\":2");
+    let unreadable = File {
+        name: name(4).to_string(),
+        content: Content::Unreadable,
+    };
+    let cases = [
+        // A name that is no name of an event, whatever is in the file.
+        (file("notes.txt", a_session()), "damaged"),
+        (file("1-2-3", a_session()), "damaged"),
+        (file(name(1), b"{}".to_vec()), "damaged"),
+        (file(name(2), Vec::new()), "damaged"),
+        (file(name(3), vec![0xff]), "damaged"),
+        (unreadable, "damaged"),
+        (file(name(5), newer.into_bytes()), "left"),
+        (file(name(6), pushed()), "left"),
+        (file(name(7), a_session()), "taken"),
+        // The directory of the events that were set aside.
+        (
+            File {
+                name: FAILED.to_string(),
+                content: Content::Unreadable,
+            },
+            "nothing",
+        ),
+    ];
+    for (file, expected) in cases {
+        let name = file.name.clone();
+        let batch = of(vec![file]);
+        let found = match (batch.damaged.len(), batch.left.len(), batch.sessions.len()) {
+            (1, 0, 0) => "damaged",
+            (0, 1, 0) => "left",
+            (0, 0, 1) => "taken",
+            (0, 0, 0) => "nothing",
+            _ => "several",
+        };
+        assert_eq!(found, expected, "{name}");
+        assert!(
+            batch
+                .damaged
+                .iter()
+                .chain(&batch.left)
+                .all(|one| *one == name)
+        );
+    }
+}
+
+// REQ-CAPTURE-009: at most 10,000 events, the oldest first. Files that the drain does not handle take no room.
+#[test]
+fn a_batch_has_a_limit_and_says_whether_more_wait() {
+    let most = MAX_EVENTS as u64;
+    let files = |count: u64| -> Vec<File> {
+        let events = (0..count).rev().map(|n| {
+            let kind = if n % 2 == 0 { a_session() } else { a_commit() };
+            file(name(100 + n), kind)
+        });
+        let others = (0..50).map(|n| file(name(n), pushed()));
+        others.chain(events).collect()
+    };
+    let whole = of(files(most));
+    assert_eq!(whole.sessions.len() + whole.commits.len(), MAX_EVENTS);
+    assert!(!whole.more);
+    let batch = of(files(most + 1));
+    assert_eq!(names(&batch.sessions), names(&whole.sessions));
+    assert_eq!(names(&batch.commits), names(&whole.commits));
+    assert!(batch.more);
+    assert_eq!(batch.left.len(), 50);
+    assert_eq!(batch.sessions.last().unwrap().name, name(100 + most - 2));
+}
+
+// REQ-CAPTURE-009
+#[test]
+fn an_event_of_a_batch_is_the_one_of_its_file() {
+    let event = Event::new(Body::Session(session(5, ONE, Phase::End))).unwrap();
+    let batch = of(vec![file(name(1), event.encode().to_vec())]);
+    let events: BTreeSet<_> = batch.sessions.iter().map(|one| one.event.phase).collect();
+    assert_eq!(events, BTreeSet::from([Phase::End]));
+}

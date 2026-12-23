@@ -1,0 +1,181 @@
+//! The state file `sessions/<session id>`: what the events of one session said.
+
+use std::cmp::Reverse;
+use std::collections::BTreeSet;
+
+use register_kernel::canonical::Value;
+use register_kernel::limits::MAX_CANONICAL_BYTES;
+use register_kernel::names;
+
+use super::state::{self, Parsed, State, StateError, field, text};
+use crate::event::{self, AbsolutePath, Phase};
+use crate::ids::{SessionKey, Time};
+
+/// The most directories that a state lists.
+const MAX_DIRECTORIES: usize = 64;
+
+/// What the `session` events of one session said, folded so that neither their order nor a repeat matters: each part is
+/// the least or the greatest of what the events have.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionState {
+    session: SessionKey,
+    first: Time,
+    last: Time,
+    /// Of the events at `last` the one that comes last in a session.
+    phase: Phase,
+    /// Of the events at `last` the smallest one.
+    transcript: AbsolutePath,
+    /// The smallest ones.
+    directories: BTreeSet<AbsolutePath>,
+    has_more: bool,
+}
+
+impl SessionState {
+    /// The state after the events, in any order. Those of another session than `state` or the first event are passed
+    /// over. There is none without a state and an event.
+    pub fn fold<'e>(
+        state: Option<SessionState>,
+        events: impl IntoIterator<Item = &'e event::Session>,
+    ) -> Option<SessionState> {
+        let mut state = state;
+        for event in events {
+            let state = state.get_or_insert_with(|| SessionState::of(event));
+            if state.session == event.session {
+                state.add(event);
+            }
+        }
+        state
+    }
+
+    /// The state of a session with one event.
+    fn of(event: &event::Session) -> SessionState {
+        SessionState {
+            session: event.session.clone(),
+            first: event.at,
+            last: event.at,
+            phase: event.phase,
+            transcript: event.transcript.clone(),
+            directories: BTreeSet::from([event.cwd.clone()]),
+            has_more: false,
+        }
+    }
+
+    fn add(&mut self, event: &event::Session) {
+        self.phase = (self.last, self.phase).max((event.at, event.phase)).1;
+        // That of the last event, and of several in one second the smallest.
+        let named = |at, path: &AbsolutePath| (at, Reverse(path.clone()));
+        let transcript = named(self.last, &self.transcript).max(named(event.at, &event.transcript));
+        self.transcript = transcript.1.0;
+        self.first = self.first.min(event.at);
+        self.last = self.last.max(event.at);
+        self.directories.insert(event.cwd.clone());
+        if self.directories.len() > MAX_DIRECTORIES {
+            self.directories.pop_last();
+            self.has_more = true;
+        }
+    }
+
+    /// The session.
+    pub fn session(&self) -> &SessionKey {
+        &self.session
+    }
+
+    /// The time of the first event.
+    pub fn first(&self) -> Time {
+        self.first
+    }
+
+    /// The time of the last event.
+    pub fn last(&self) -> Time {
+        self.last
+    }
+
+    /// What the last event said.
+    pub fn phase(&self) -> Phase {
+        self.phase
+    }
+
+    /// Whether the last event was not the end of the session.
+    pub fn is_open(&self) -> bool {
+        self.phase != Phase::End
+    }
+
+    /// The transcript that the last event named.
+    pub fn transcript(&self) -> &AbsolutePath {
+        &self.transcript
+    }
+
+    /// The working directories, sorted.
+    pub fn directories(&self) -> impl Iterator<Item = &AbsolutePath> {
+        self.directories.iter()
+    }
+
+    /// Whether there were more directories than are listed. Then the session counts as present in every worktree.
+    pub fn has_more_directories(&self) -> bool {
+        self.has_more
+    }
+
+    /// The bytes of the file. There are none only for a state that no events of valid files make.
+    pub fn encode(&self) -> Option<Vec<u8>> {
+        state::encode(self)
+    }
+
+    /// What the bytes of a file say.
+    pub fn parse(bytes: &[u8]) -> Result<Parsed<SessionState>, StateError> {
+        state::parse(bytes)
+    }
+}
+
+impl State for SessionState {
+    const TYPE: &'static str = "session-state";
+    // Each path comes from an event file of its own, so it is shorter than one may be.
+    const MAX_BYTES: usize = MAX_CANONICAL_BYTES.saturating_mul(MAX_DIRECTORIES.saturating_add(2));
+
+    fn fields(&self) -> Vec<(&'static str, Value)> {
+        let directories = self.directories.iter().map(|path| text(path.as_str()));
+        vec![
+            ("provider", text(self.session.provider())),
+            ("native", text(self.session.native())),
+            ("first", Value::Int(self.first.seconds())),
+            ("last", Value::Int(self.last.seconds())),
+            ("phase", text(self.phase.as_str())),
+            ("transcript", text(self.transcript.as_str())),
+            // The path is that of the latest event.
+            ("transcript_at", Value::Int(self.last.seconds())),
+            ("dirs", Value::Array(directories.collect())),
+            ("more", Value::Bool(self.has_more)),
+        ]
+    }
+
+    fn read(value: &Value) -> Result<SessionState, StateError> {
+        let time = |key| field(value, key, |at| Time::new(at.as_u64()?));
+        let provider = field(value, "provider", |provider| {
+            provider.as_str().filter(|name| names::is_provider(name))
+        })?;
+        let session = field(value, "native", |native| {
+            SessionKey::new(&[provider, ":", native.as_str()?].concat())
+        })?;
+        let last = time("last")?;
+        let first = Some(time("first")?).filter(|first| *first <= last);
+        let at = Some(time("transcript_at")?).filter(|at| *at == last);
+        at.ok_or(StateError::BadField("transcript_at"))?;
+        let path = |path: &Value| AbsolutePath::new(path.as_str()?);
+        let directories = field(value, "dirs", |paths| {
+            let paths = paths.as_array()?;
+            // Those that are not sorted or repeat show when the state is encoded again.
+            let is_list = (1..=MAX_DIRECTORIES).contains(&paths.len());
+            is_list.then(|| paths.iter().map(path).collect::<Option<_>>())?
+        })?;
+        let is_full = BTreeSet::len(&directories) == MAX_DIRECTORIES;
+        let more = |more: &Value| more.as_bool().filter(|more| is_full || !more);
+        Ok(SessionState {
+            session,
+            first: first.ok_or(StateError::BadField("first"))?,
+            last,
+            phase: field(value, "phase", |phase| Phase::new(phase.as_str()?))?,
+            transcript: field(value, "transcript", path)?,
+            directories,
+            has_more: field(value, "more", more)?,
+        })
+    }
+}
