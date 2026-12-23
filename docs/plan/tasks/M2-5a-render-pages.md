@@ -18,7 +18,7 @@ Read: ARCHITECTURE §7.6 (new; this packet is that section), §7.2; FORMATS §5.
 
 ### Interface
 
-In `crates/render`: `markdown::write_session` and `html::write_session` (names are yours to improve), each taking the manifest, the linked commits, the entries or none, options, and a `fmt::Write`. Options: the kinds to show; for Markdown the largest size of one block (none = no cut). `render` gains a dependency on `register-adapters` (allowed: ARCHITECTURE §3 lists it above `render`).
+In `crates/render`: `markdown::write_session` and `html::write_session` (names are yours to improve), each taking the manifest, the linked commits, the entries or none, options, and a `fmt::Write`. Options: the kinds to show; for Markdown the largest size of one block (none = no cut). `render` gains a dependency on `register-adapters` (allowed: ARCHITECTURE §2: dependencies point downwards in the list, and `adapters` stands above `render`, so `render` may use it).
 
 The active time must be the one the view shows. `adapters::view::active_millis` is private today: do not copy it. List under "Needs a decision" what you need made public, and until then take the value as an argument.
 
