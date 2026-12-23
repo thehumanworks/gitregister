@@ -4,6 +4,8 @@ use std::fmt;
 use std::path::Path;
 use std::process::Command;
 
+use register_core::ids::CommitId;
+
 use crate::environment::Environment;
 use crate::process::capture;
 use crate::{HostError, Output};
@@ -65,6 +67,14 @@ impl ObjectFormat {
             ObjectFormat::Sha256 => "sha256",
         }
     }
+
+    fn parse(name: &str) -> Option<ObjectFormat> {
+        match name {
+            "sha1" => Some(ObjectFormat::Sha1),
+            "sha256" => Some(ObjectFormat::Sha256),
+            _ => None,
+        }
+    }
 }
 
 /// Where the parts of a repository are. All paths are absolute, UTF-8 and without a line break.
@@ -80,8 +90,20 @@ pub struct Layout {
     pub is_bare: bool,
     /// The hash function of the repository, which the store shares.
     pub object_format: ObjectFormat,
-    /// The Git that answered.
+    /// The Git that answered. In the layout of a [`HookPlace`] it is a floor and not a fact: a hook does not ask for the
+    /// version, so [`OLDEST_GIT`] is there, whichever Git answered. Nothing that a hook does depends on it.
     pub git_version: GitVersion,
+}
+
+/// Where a hook runs, as one run of Git tells it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HookPlace {
+    /// The repository. Its `git_version` is only the oldest one that is supported.
+    pub layout: Layout,
+    /// The commit that `HEAD` names, for a hook that asked for it.
+    pub head: Option<CommitId>,
+    /// Whether there is a worktree with a path that cannot be recorded. The layout has none then.
+    pub has_unsupported_worktree: bool,
 }
 
 impl Layout {
@@ -107,28 +129,109 @@ pub(crate) fn discover(
     cwd: &Path,
     environment: &Environment,
 ) -> Result<Layout, HostError> {
-    let ask = |args: &[&str]| {
-        let mut command = Command::new(git);
-        environment.as_given(&mut command);
-        command.args(args).current_dir(cwd);
-        capture(command, "git", b"")
-    };
-
-    let version = ask(&["version"])?;
+    let version = ask(git, cwd, environment, &["version"])?;
     let git_version = GitVersion::parse(&version.stdout).ok_or(HostError::GitVersionUnknown)?;
     if git_version < OLDEST_GIT {
         return Err(HostError::GitTooOld(git_version));
     }
-    let answer = ask(&[
-        "rev-parse",
-        "--path-format=absolute",
-        "--is-bare-repository",
-        "--show-object-format",
-        "--git-common-dir",
-        "--git-dir",
-        "--show-toplevel",
-    ])?;
+    let answer = ask(
+        git,
+        cwd,
+        environment,
+        &[&QUESTIONS[..], &[TOP_LEVEL]].concat(),
+    )?;
     read_answer(&answer, git_version, &cwd.display().to_string())
+}
+
+/// Finds the repository of `cwd` for a hook, with one run of `git`. The version of Git is not looked at: a hook says
+/// nothing about it, and with a Git that does not know the questions there is no answer. The layout has the oldest
+/// supported version, which is a floor and not a fact.
+pub(crate) fn discover_for_hook(
+    git: &Path,
+    cwd: &Path,
+    environment: &Environment,
+    with_head: bool,
+) -> Result<HookPlace, HostError> {
+    let head: &[&str] = if with_head { &["HEAD"] } else { &[] };
+    let questions = [&QUESTIONS[..], head, &[TOP_LEVEL]].concat();
+    let answer = ask(git, cwd, environment, &questions)?;
+    read_answer_for_hook(&answer, with_head, &cwd.display().to_string())
+}
+
+/// What is asked about a repository. Each question has one line as its answer.
+const QUESTIONS: [&str; 6] = [
+    "rev-parse",
+    "--path-format=absolute",
+    "--is-bare-repository",
+    "--show-object-format",
+    "--git-common-dir",
+    "--git-dir",
+];
+
+/// The last question. Where there is no worktree Git answers the ones before it and then fails.
+const TOP_LEVEL: &str = "--show-toplevel";
+
+fn ask(
+    git: &Path,
+    cwd: &Path,
+    environment: &Environment,
+    args: &[&str],
+) -> Result<Output, HostError> {
+    let mut command = Command::new(git);
+    environment.as_given(&mut command);
+    command.args(args).current_dir(cwd);
+    capture(command, "git", b"")
+}
+
+/// Reads the answer to the questions of a hook. A worktree at a path that cannot be recorded is told apart from a
+/// repository at one: the first has a log that can say so.
+fn read_answer_for_hook(
+    answer: &Output,
+    with_head: bool,
+    directory: &str,
+) -> Result<HookPlace, HostError> {
+    let failed = HostError::GitFailed {
+        operation: "rev-parse",
+        status: answer.status,
+    };
+    let unsupported = HostError::UnsupportedPath {
+        directory: directory.to_string(),
+    };
+    let text = answer.stdout.strip_suffix(b"\n").unwrap_or_default();
+    let mut lines = text.split(|byte| *byte == b'\n').map(str::from_utf8);
+    let mut next = || lines.next().ok_or(failed.clone());
+    let (is_bare, format) = (next()?, next()?);
+    let (common_dir, git_dir) = (next()?, next()?);
+    let head = if with_head { Some(next()?) } else { None };
+    let (Ok(common_dir), Ok(git_dir)) = (common_dir, git_dir) else {
+        return Err(unsupported);
+    };
+    let head = match head {
+        Some(id) => Some(id.ok().and_then(CommitId::new).ok_or(failed.clone())?),
+        None => None,
+    };
+    let rest: Vec<_> = lines.collect();
+    let (worktree, has_unsupported_worktree) = match (answer.status, rest.as_slice()) {
+        (0, [Ok(top)]) => (Some(top.to_string()), false),
+        (128, []) => (None, false),
+        // The line break or the bytes can be in the path of the repository too. Then the two directories do not fit
+        // together, because the second is a part of the first path.
+        _ if Path::new(git_dir).starts_with(common_dir) => (None, true),
+        _ => return Err(unsupported),
+    };
+    let layout = Layout {
+        common_dir: common_dir.to_string(),
+        git_dir: git_dir.to_string(),
+        worktree,
+        is_bare: is_bare == Ok("true"),
+        object_format: format.ok().and_then(ObjectFormat::parse).ok_or(failed)?,
+        git_version: OLDEST_GIT,
+    };
+    Ok(HookPlace {
+        layout,
+        head,
+        has_unsupported_worktree,
+    })
 }
 
 /// Reads what `rev-parse` printed: one line for each question. The last question is the top of the
@@ -166,17 +269,12 @@ fn read_answer(
             });
         }
     };
-    let object_format = match format {
-        "sha1" => ObjectFormat::Sha1,
-        "sha256" => ObjectFormat::Sha256,
-        _ => return Err(failed),
-    };
     Ok(Layout {
         common_dir: common_dir.to_string(),
         git_dir: git_dir.to_string(),
         worktree: worktree.map(str::to_string),
         is_bare: is_bare == "true",
-        object_format,
+        object_format: ObjectFormat::parse(format).ok_or(failed)?,
         git_version,
     })
 }

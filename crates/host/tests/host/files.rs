@@ -248,3 +248,26 @@ fn an_error_names_the_path_and_never_the_content() {
         assert!(!all.contains("PRIVATE"), "{all}");
     }
 }
+
+// REQ-LINK-005, REQ-STORE-004: the message of a commit in a repository that a group shares stays the group's.
+#[test]
+fn a_replaced_file_keeps_its_mode() {
+    let dir = TempDir::new();
+    let mut host = host(dir.path());
+    let file = dir.at("message");
+    for mode in [0o644, 0o664, 0o600, 0o666] {
+        fs::write(&file, "old").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
+        host.replace_unsynced("message", b"new").unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"new");
+        let after = fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(after & 0o7777, mode, "{mode:o}");
+        assert_eq!(names(&dir), ["message"]);
+    }
+
+    // What a link leads to is not replaced, and the link neither.
+    std::os::unix::fs::symlink(&file, dir.at("link")).unwrap();
+    assert!(host.replace_unsynced("link", b"x").is_err());
+    assert!(fs::symlink_metadata(dir.at("link")).unwrap().is_symlink());
+    assert_eq!(fs::read(&file).unwrap(), b"new");
+}

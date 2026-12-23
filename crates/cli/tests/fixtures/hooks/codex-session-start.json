@@ -1,0 +1,7 @@
+{
+  "session_id": "019b4e6a-1f2d-7c3e-8a4b-5d6e7f809a1b",
+  "transcript_path": "/invented/codex/sessions/2026/12/23/rollout-2026-12-23T10-00-00-019b4e6a-1f2d-7c3e-8a4b-5d6e7f809a1b.jsonl",
+  "cwd": "@CWD@",
+  "hook_event_name": "SessionStart",
+  "model": "invented-model"
+}

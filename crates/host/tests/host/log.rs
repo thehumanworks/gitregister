@@ -153,3 +153,19 @@ fn a_full_log_becomes_the_older_one_of_two() {
     );
     assert_eq!(host.ensure_store(), Ok(true));
 }
+
+// REQ-NFR-006
+#[test]
+fn a_wrong_input_is_a_line_and_nothing_of_the_input() {
+    let mut host = FakeHost::new();
+    host.now = 1_766_000_000_000_000_000;
+    let entry = Entry::new("hook-agent", Kind::Input);
+    write(&mut host, &layout(), &entry).unwrap();
+    write(&mut host, &layout(), &entry).unwrap();
+    let line = "1766000000 hook-agent input\n";
+    let expected = line.repeat(2);
+    assert_eq!(
+        host.file("/code/.git/register/log"),
+        Some(expected.as_bytes())
+    );
+}

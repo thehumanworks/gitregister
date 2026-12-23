@@ -1,12 +1,13 @@
 //! The two machines of the tests: one in memory, and the real one with every call written down.
 
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read, empty};
 
 use register_cli::Machine;
+use register_core::ids::CommitId;
 use register_host::fake::FakeHost;
 use register_host::{
-    EntryKind, GitVersion, Host, HostError, Layout, Listing, Locked, Metadata, ObjectFormat,
-    Output, RealHost, Repo,
+    EntryKind, GitVersion, HookPlace, Host, HostError, Layout, Listing, Locked, Metadata,
+    ObjectFormat, Output, RealHost, Repo,
 };
 
 /// A host with what a command needs beside it.
@@ -23,6 +24,20 @@ pub struct With<H> {
     pub without_locks: bool,
     /// What another program does before each command of Git, given its arguments.
     pub meanwhile: Option<Meanwhile>,
+    /// What becomes of what a hook writes.
+    pub writes: Writes,
+    /// The standard input.
+    pub input: Box<dyn Read>,
+}
+
+/// What becomes of a new file, a line in the log and a start in the background.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Writes {
+    /// The test fails, because the command only reads.
+    Never,
+    Kept,
+    /// The disk is full: the log has room for a line, and an event has none.
+    Full,
 }
 
 /// What happens before a command of Git, given its arguments.
@@ -53,6 +68,8 @@ pub fn fake(host: FakeHost, layout: Result<Layout, HostError>) -> With<FakeHost>
         not_utf8: String::new(),
         without_locks: false,
         meanwhile: None,
+        writes: Writes::Never,
+        input: Box::new(empty()),
     }
 }
 
@@ -66,6 +83,8 @@ pub fn watched(mut host: RealHost) -> With<RealHost> {
         not_utf8: String::new(),
         without_locks: false,
         meanwhile: None,
+        writes: Writes::Never,
+        input: Box::new(empty()),
     }
 }
 
@@ -103,6 +122,25 @@ impl<H: Host> Machine for &mut With<H> {
         self.layout.clone()
     }
 
+    fn discover_for_hook(
+        &mut self,
+        directory: Option<&str>,
+        with_head: bool,
+    ) -> Result<HookPlace, HostError> {
+        self.calls.push(format!("discover {directory:?}"));
+        let layout = self.layout.clone()?;
+        let head = with_head.then(|| CommitId::new(&"ab".repeat(20)).unwrap());
+        Ok(HookPlace {
+            layout,
+            head,
+            has_unsupported_worktree: false,
+        })
+    }
+
+    fn input(&mut self) -> Box<dyn Read> {
+        std::mem::replace(&mut self.input, Box::new(empty()))
+    }
+
     fn ensure_store(&mut self) -> Result<bool, HostError> {
         self.calls.push("ensure_store".to_string());
         Err(HostError::GitFailed {
@@ -127,7 +165,8 @@ impl<H: Host> Host for &mut With<H> {
     }
 
     fn spawn_detached(&mut self, args: &[&str]) -> Result<(), HostError> {
-        panic!("started {args:?} in the background")
+        assert_eq!(self.writes, Writes::Kept, "started {args:?}");
+        self.note(format!("start {args:?}")).spawn_detached(args)
     }
 
     fn read_file(&mut self, path: &str, limit: u64) -> Result<Vec<u8>, HostError> {
@@ -139,11 +178,33 @@ impl<H: Host> Host for &mut With<H> {
     }
 
     fn create_exclusive(&mut self, path: &str, _: &[u8]) -> Result<bool, HostError> {
-        panic!("created {path}")
+        panic!("created {path} and waited for the disk")
     }
 
-    fn append(&mut self, path: &str, _: &[u8]) -> Result<(), HostError> {
-        panic!("wrote to {path}")
+    fn replace_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {
+        assert_eq!(self.writes, Writes::Kept, "replaced {path}");
+        self.note(format!("replace {path}"))
+            .replace_unsynced(path, bytes)
+    }
+
+    fn create_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError> {
+        let host = self.note(format!("create {path}"));
+        let created = host.create_unsynced(path, bytes);
+        match self.writes {
+            Writes::Never => panic!("created {path}"),
+            Writes::Kept => created,
+            Writes::Full => Err(HostError::Io {
+                operation: "create",
+                path: path.to_string(),
+                kind: ErrorKind::StorageFull,
+                code: Some(28),
+            }),
+        }
+    }
+
+    fn append(&mut self, path: &str, line: &[u8]) -> Result<(), HostError> {
+        assert_ne!(self.writes, Writes::Never, "wrote to {path}");
+        self.note(format!("append {path}")).append(path, line)
     }
 
     fn rename(&mut self, from: &str, _: &str) -> Result<(), HostError> {

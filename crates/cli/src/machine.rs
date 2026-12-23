@@ -1,25 +1,45 @@
 //! The machine as a command sees it.
 
+use std::io::{Read, stdin};
 use std::time::Duration;
 
-use register_host::{Host, HostError, Layout, RealHost};
+use register_host::{HookPlace, Host, HostError, Layout, RealHost};
 
 /// A host that can also find the repository and create the store. The real host has these two beside the trait `Host`;
 /// a test with a host in memory gives the answers itself.
 pub trait Machine: Host + Sized {
     /// The repository that the command was started in.
     fn discover(&mut self) -> Result<Layout, HostError>;
+    /// The same for a hook, with one run of Git: the repository that `directory` is in, if one is given, and with
+    /// `with_head` also the commit of `HEAD`.
+    fn discover_for_hook(
+        &mut self,
+        directory: Option<&str>,
+        with_head: bool,
+    ) -> Result<HookPlace, HostError>;
     /// Creates the store unless it is there. True when this call created it.
     fn ensure_store(&mut self) -> Result<bool, HostError>;
     /// Does nothing for a while.
     fn pause(&mut self, time: Duration) {
         std::thread::sleep(time);
     }
+    /// What the program is given on its standard input. It is not read before somebody reads from this.
+    fn input(&mut self) -> Box<dyn Read> {
+        Box::new(stdin())
+    }
 }
 
 impl Machine for RealHost {
     fn discover(&mut self) -> Result<Layout, HostError> {
         RealHost::discover(self)
+    }
+
+    fn discover_for_hook(
+        &mut self,
+        directory: Option<&str>,
+        with_head: bool,
+    ) -> Result<HookPlace, HostError> {
+        RealHost::discover_for_hook(self, directory, with_head)
     }
 
     fn ensure_store(&mut self) -> Result<bool, HostError> {

@@ -12,8 +12,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::environment::{Environment, git_dir_option, store_options};
 use crate::process::{capture, capture_with};
 use crate::{
-    EntryKind, Host, HostError, Layout, Listing, Locked, MAX_DIR_ENTRIES, Metadata, Mode, Output,
-    Repo, code_commands, discover, files, store,
+    EntryKind, HookPlace, Host, HostError, Layout, Listing, Locked, MAX_DIR_ENTRIES, Metadata,
+    Mode, Output, Repo, code_commands, discover, files, store,
 };
 
 /// The machine, seen from one working directory with one environment.
@@ -24,6 +24,8 @@ pub struct RealHost {
     self_exe: PathBuf,
     /// Git and the repository, once they were looked for.
     found: Option<(PathBuf, Layout)>,
+    /// Whether the repository was found for a hook, which lists no directory.
+    is_hook: bool,
     /// Open files with a lock. A lock is only given up by closing its file: every Git that was given it shares this one
     /// open file, so that asking for a release here would take the lock from that Git too.
     locks: BTreeMap<String, File>,
@@ -42,6 +44,7 @@ impl RealHost {
             environment: Environment::new(env, mode),
             self_exe,
             found: None,
+            is_hook: false,
             locks: BTreeMap::new(),
         }
     }
@@ -63,6 +66,24 @@ impl RealHost {
         self.find().map(|(_, layout)| layout)
     }
 
+    /// The repository for a hook, with one run of Git: the one that `directory` is in, or that of the working directory.
+    /// `with_head` asks for the commit of `HEAD` too. From here on this host works in `directory`, and what it runs or
+    /// starts is for this repository. Git is not asked for its version: the one in the layout is a floor and not a fact.
+    pub fn discover_for_hook(
+        &mut self,
+        directory: Option<&str>,
+        with_head: bool,
+    ) -> Result<HookPlace, HostError> {
+        if let Some(directory) = directory {
+            self.cwd = self.at(directory);
+        }
+        let git = self.find_git()?;
+        let place = discover::discover_for_hook(&git, &self.cwd, &self.environment, with_head)?;
+        self.found = Some((git, place.layout.clone()));
+        self.is_hook = true;
+        Ok(place)
+    }
+
     /// Creates the store of the repository unless it is there. True when this call created it.
     pub fn ensure_store(&mut self) -> Result<bool, HostError> {
         let (git, layout) = self.find()?;
@@ -74,18 +95,25 @@ impl RealHost {
         if let Some(found) = &self.found {
             return Ok(found.clone());
         }
-        let git = self
-            .environment
-            .find_program("git", &self.cwd)
-            .ok_or(HostError::GitNotFound)?;
+        let git = self.find_git()?;
         let layout = discover::discover(&git, &self.cwd, &self.environment)?;
         Ok(self.found.insert((git, layout)).clone())
+    }
+
+    fn find_git(&self) -> Result<PathBuf, HostError> {
+        let git = self.environment.find_program("git", &self.cwd);
+        git.ok_or(HostError::GitNotFound)
     }
 
     /// Stops a call that would go through a symbolic link inside the register (ARCHITECTURE section 7.2). A command looks
     /// itself before it does anything and says it better. This is for the time since then, and for whoever forgets it.
     fn refuse_link(&mut self, layout: &Layout) -> Result<(), HostError> {
-        match self.link_in_register(layout)? {
+        let link = if self.is_hook {
+            self.link_among_own_names(layout)
+        } else {
+            self.link_in_register(layout)
+        };
+        match link? {
             None => Ok(()),
             Some(path) => Err(HostError::Io {
                 operation: "write through the symbolic link",
@@ -210,6 +238,16 @@ impl Host for RealHost {
         files::create_exclusive(&self.at(path), bytes).map_err(HostError::io("create", path))
     }
 
+    fn create_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError> {
+        self.before_change(path)?;
+        files::create_unsynced(&self.at(path), bytes).map_err(HostError::io("create", path))
+    }
+
+    fn replace_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {
+        self.before_change(path)?;
+        files::replace_unsynced(&self.at(path), path, bytes)
+    }
+
     fn append(&mut self, path: &str, line: &[u8]) -> Result<(), HostError> {
         self.before_change(path)?;
         files::append(&self.at(path), line).map_err(HostError::io("append to", path))
@@ -298,6 +336,29 @@ impl Host for RealHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::files::flushes;
+
+    // REQ-CAPTURE-009, REQ-NFR-004 (DECISIONS D39): what only a hook writes is not flushed to the disk, and everything
+    // else is.
+    #[test]
+    fn only_the_writes_of_a_hook_are_not_flushed() {
+        let name = files::unique_name("gitregister-test-flush");
+        let dir = std::env::temp_dir().join(name);
+        fs::create_dir(&dir).unwrap();
+        let mut host = RealHost::new(dir.clone(), Vec::new(), PathBuf::new(), Mode::Background);
+        let flushed = |before: usize| flushes() - before;
+
+        let before = flushes();
+        assert_eq!(host.create_unsynced("event", b"x"), Ok(true));
+        host.replace_unsynced("event", b"y").unwrap();
+        assert_eq!(flushed(before), 0);
+
+        host.write_file_atomic("state", b"x").unwrap();
+        assert_eq!(flushed(before), 1);
+        assert_eq!(host.create_exclusive("new", b"x"), Ok(true));
+        assert_eq!(flushed(before), 2);
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     /// The one place where the environment of the process counts.
     // REQ-STORE-003

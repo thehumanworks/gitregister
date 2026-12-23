@@ -147,3 +147,22 @@ fn a_register_without_a_link_is_used() {
     symlink(dir.at("none"), layout.register()).unwrap();
     assert_eq!(host.write_file_atomic(&path, b"x"), Ok(()));
 }
+
+// REQ-STORE-001, REQ-NFR-004: a hook looks at the register's own names and lists nothing, so what lies in `state`, which it
+// does not change, is left to the commands.
+#[test]
+fn a_hook_writes_through_no_link_either() {
+    for (name, is_directory) in NAMES {
+        let (_dir, code, link) = linked(name, is_directory, Leads::Outside);
+        let mut host = host(&code);
+        let layout = host.discover_for_hook(None, false).unwrap().layout;
+        let found = host.link_among_own_names(&layout).unwrap();
+        let event = format!("{}/events/x", layout.register());
+        let created = host.create_exclusive(&event, b"x");
+        if name.starts_with("state/") {
+            assert_eq!((found, created), (None, Ok(true)), "{name}");
+        } else {
+            assert_eq!((found, created.is_err()), (Some(link), true), "{name}");
+        }
+    }
+}

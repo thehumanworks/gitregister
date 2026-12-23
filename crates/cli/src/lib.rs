@@ -18,6 +18,7 @@ mod advice;
 mod config;
 mod doctor;
 pub mod help;
+mod hook;
 mod import;
 mod init;
 mod machine;
@@ -41,8 +42,9 @@ use register_core::json::Json;
 use register_host::{Host, HostError};
 use register_render::terminal::Safe;
 
+pub use hook::{end_quietly, is_hook};
 pub use machine::Machine;
-use output::{Answer, print};
+use output::{Answer, Status, print};
 use parse::{Request, UsageError, Value, parse};
 use table::{Action, COMMANDS, DIRECTORY, HELP, JSON};
 
@@ -67,6 +69,10 @@ pub fn run<M: Machine>(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> u8 {
+    if let Some(call) = hook::call(start.arguments) {
+        hook::run(&call, open);
+        return Status::Done as u8;
+    }
     let program = name_of(start.called);
     let (answer, request) = match parse(COMMANDS, start.arguments) {
         Ok(request) => (answer(&request, program, start, open), request),
@@ -104,11 +110,7 @@ fn answer<M: Machine>(
     let Some(command) = request.command else {
         return show_help(None, program);
     };
-    let directories = request.values(&DIRECTORY).filter_map(|value| match value {
-        Value::Path(path) => Some(Path::new(path)),
-        Value::Text(_) => None,
-    });
-    let machine = || open(&directories.collect::<Vec<_>>());
+    let machine = || open(&directories(request));
     match command.action {
         Action::Help => explain(request.positionals.first(), program),
         Action::Init => with(machine(), program, |machine| init::run(machine, program)),
@@ -134,7 +136,18 @@ fn answer<M: Machine>(
         Action::Redact => with(machine(), program, |machine| {
             redact::run(machine, file(request), program)
         }),
+        // `run` has taken every call of a hook out before.
+        Action::Hook => Answer::done(Vec::new()),
     }
+}
+
+/// The directories to go into before the command runs.
+fn directories<'r>(request: &'r Request<'_>) -> Vec<&'r Path> {
+    let directories = request.values(&DIRECTORY).filter_map(|value| match value {
+        Value::Path(path) => Some(Path::new(path)),
+        Value::Text(_) => None,
+    });
+    directories.collect()
 }
 
 /// The file that a command reads.

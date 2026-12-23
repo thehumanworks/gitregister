@@ -56,6 +56,8 @@ pub enum Kind {
     Killed,
     /// Something is larger than its limit.
     TooLarge,
+    /// What the program was given is not what it takes: arguments, or its standard input.
+    Input,
     /// The operating system refused.
     Io,
 }
@@ -71,6 +73,7 @@ impl Kind {
             Kind::ProgramFailed => "program-failed",
             Kind::Killed => "killed",
             Kind::TooLarge => "too-large",
+            Kind::Input => "input",
             Kind::Io => "io",
         }
     }
@@ -180,12 +183,8 @@ pub fn write(host: &mut dyn Host, layout: &Layout, entry: &Entry) -> Result<(), 
     let line = entry.line(host.now() / 1_000_000_000);
     let register = layout.register();
     let log = format!("{register}/log");
-    let size = match host.list_dir(&register) {
-        Ok(listing) => listing
-            .entries
-            .iter()
-            .find(|entry| entry.name == "log")
-            .map_or(0, |entry| entry.size),
+    let size = match host.metadata(&log) {
+        Ok(log) => log.size,
         Err(error) if error.is_not_found() => 0,
         Err(error) => return Err(error),
     };

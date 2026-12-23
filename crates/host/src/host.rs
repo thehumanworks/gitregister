@@ -100,6 +100,11 @@ pub trait Host {
     fn write_file_atomic(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError>;
     /// Creates a file that is whole or not there. False when the name is taken.
     fn create_exclusive(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError>;
+    /// The same for a hook, which does not wait until the content is on the disk (DECISIONS D39). After a power cut the
+    /// file can be missing, empty or cut short.
+    fn create_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError>;
+    /// Replaces a regular file that is there, and keeps its mode. It is for a hook as well and does not wait either.
+    fn replace_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError>;
     /// Adds a line with one write at the end of a file, which it creates.
     fn append(&mut self, path: &str, line: &[u8]) -> Result<(), HostError>;
     /// Gives a file another name in the same filesystem. It replaces a file that has that name.
@@ -148,6 +153,18 @@ pub trait Host {
     /// 7.2). A command asks before it writes and stops then. It says how things are at this moment: something that is
     /// exchanged for a link between this look and a write is not noticed.
     fn link_in_register(&mut self, layout: &Layout) -> Result<Option<String>, HostError> {
+        if let Some(link) = self.link_among_own_names(layout)? {
+            return Ok(Some(link));
+        }
+        let state = format!("{}/state", layout.register());
+        let entries = there(self.list_dir(&state))?.map_or(Vec::new(), |listing| listing.entries);
+        let link = entries.iter().find(|entry| entry.kind == EntryKind::Link);
+        Ok(link.map(|entry| format!("{state}/{}", entry.name)))
+    }
+
+    /// The same without a look at what `state` holds: a fixed number of questions. It is for a hook, which lists no
+    /// directory and changes nothing in `state`.
+    fn link_among_own_names(&mut self, layout: &Layout) -> Result<Option<String>, HostError> {
         let register = layout.register();
         let own = OWN_NAMES.map(|name| format!("{register}/{name}"));
         for path in [register.clone()].into_iter().chain(own) {
@@ -157,10 +174,7 @@ pub trait Host {
                 _ => {}
             }
         }
-        let state = format!("{register}/state");
-        let entries = there(self.list_dir(&state))?.map_or(Vec::new(), |listing| listing.entries);
-        let link = entries.iter().find(|entry| entry.kind == EntryKind::Link);
-        Ok(link.map(|entry| format!("{state}/{}", entry.name)))
+        Ok(None)
     }
 }
 

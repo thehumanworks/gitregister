@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 
 use register_cli::Machine;
 use register_host::{
-    EntryKind, Host, HostError, Layout, Listing, Locked, Metadata, Output, RealHost, Repo,
+    EntryKind, HookPlace, Host, HostError, Layout, Listing, Locked, Metadata, Output, RealHost,
+    Repo,
 };
 
 use crate::real;
@@ -123,6 +124,10 @@ impl Machine for &mut Disturbed {
         self.whole(RealHost::discover)
     }
 
+    fn discover_for_hook(&mut self, _: Option<&str>, _: bool) -> Result<HookPlace, HostError> {
+        panic!("this command is no hook")
+    }
+
     fn ensure_store(&mut self) -> Result<bool, HostError> {
         self.whole(RealHost::ensure_store)
     }
@@ -189,6 +194,14 @@ impl Host for &mut Disturbed {
 
     fn create_exclusive(&mut self, path: &str, _: &[u8]) -> Result<bool, HostError> {
         panic!("created {path}")
+    }
+
+    fn create_unsynced(&mut self, path: &str, _: &[u8]) -> Result<bool, HostError> {
+        panic!("created {path} as a hook does")
+    }
+
+    fn replace_unsynced(&mut self, path: &str, _: &[u8]) -> Result<(), HostError> {
+        panic!("replaced {path} as a hook does")
     }
 
     fn append(&mut self, path: &str, _: &[u8]) -> Result<(), HostError> {

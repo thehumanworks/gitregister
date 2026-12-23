@@ -10,6 +10,7 @@ pub enum Action {
     Doctor,
     Import,
     Redact,
+    Hook,
 }
 
 /// What a value given on the command line may be.
@@ -210,6 +211,36 @@ pub const COMMANDS: &[Command] = &[
             "Prints one line for each secret that would be replaced if the file were imported: the line where it starts, its kind and its length, and never the secret.",
             "Inside a repository the secrets of register.redact.literal and register.redact.env are looked for too.",
             "The exit status is 1 when something was found, and 0 when nothing was. It changes nothing.",
+        ],
+    },
+    Command {
+        name: "hook",
+        action: Action::Hook,
+        summary: "What Git and the agents call; not for people",
+        positionals: &[
+            Positional {
+                place: Place {
+                    name: "name",
+                    kind: Kind::Text,
+                },
+                required: true,
+                repeats: false,
+            },
+            Positional {
+                place: Place {
+                    name: "arg",
+                    kind: Kind::Path,
+                },
+                required: false,
+                repeats: true,
+            },
+        ],
+        options: &[],
+        json: false,
+        help: &[
+            "Git calls it with the name of a hook (post-commit, post-rewrite, pre-push, prepare-commit-msg) and that hook's arguments, and an agent calls 'hook agent <provider>' with one JSON object on standard input.",
+            "It notes in the register what happened and returns; the work is done later, in the background. prepare-commit-msg adds the trailer 'Agent-Session' to the message of a commit that an agent makes, if register.trailer is true.",
+            "It prints nothing and its status is always 0, so that no commit, push or session fails because of it. What went wrong is shown by '{program} status'. In a repository without a register, and while capture is paused, it does nothing.",
         ],
     },
     Command {

@@ -2,7 +2,9 @@
 
 use std::fs;
 
-use register_host::{GitVersion, HostError, Layout, ObjectFormat};
+use register_host::{
+    GitVersion, HookPlace, Host, HostError, Layout, OLDEST_GIT, ObjectFormat, Repo,
+};
 
 use crate::support::{Footprint, TempDir, git, make_repository};
 use crate::{fake_git, host, host_with, real_git, with_repository};
@@ -266,4 +268,104 @@ fn finding_a_repository_changes_nothing_in_it() {
     discover(&code).unwrap();
     assert_eq!(Footprint::of(&code), before);
     assert!(!fs::exists(format!("{code}/.git/register")).unwrap());
+}
+
+/// What a hook in `cwd` is told, with the commit of `HEAD`.
+fn for_hook(cwd: &str) -> Result<HookPlace, HostError> {
+    host(cwd).discover_for_hook(None, true)
+}
+
+// REQ-NFR-004, REQ-STORE-003: one run of Git gives a hook the same repository as the two runs of a command, and the commit.
+#[test]
+fn a_hook_finds_the_same_repository_with_one_run_of_git() {
+    let (dir, code) = with_repository();
+    let (linked, bare, long) = (dir.at("linked"), dir.at("bare"), dir.at("long"));
+    git(&code, &["worktree", "add", "-q", &linked, "side"]);
+    git(&code, &["clone", "-q", "--bare", ".", &bare]);
+    make_repository(&long, "sha256");
+    let (sub, inside) = (format!("{code}/sub"), format!("{code}/.git/refs"));
+    let body = format!(
+        "echo \"$1\" >> '{}'; exec '{}' \"$@\"",
+        dir.at("calls"),
+        real_git()
+    );
+    let counted = fake_git(&dir, &body);
+    for cwd in [&code, &sub, &linked, &bare, &long, &inside] {
+        let expected = Layout {
+            git_version: OLDEST_GIT,
+            ..discover(cwd).unwrap()
+        };
+        let head = git(cwd, &["rev-parse", "HEAD"]);
+        let place = host_with(cwd, &[("PATH", &counted)]).discover_for_hook(None, true);
+        let place = place.unwrap();
+        assert_eq!(place.layout, expected, "{cwd}");
+        assert_eq!(place.head.unwrap().as_str(), head.trim_end(), "{cwd}");
+        assert!(!place.has_unsupported_worktree);
+        let calls = fs::read_to_string(dir.at("calls")).unwrap();
+        assert_eq!(calls, "rev-parse\n", "{cwd}");
+        fs::remove_file(dir.at("calls")).unwrap();
+
+        // From elsewhere, and without the commit. The host then works on that repository.
+        let mut host = host("/");
+        let place = host.discover_for_hook(Some(cwd), false).unwrap();
+        assert_eq!((place.layout, place.head), (expected, None), "{cwd}");
+        let answer = host.git(Repo::Code, &["rev-parse", "HEAD"], b"").unwrap();
+        assert_eq!(answer.stdout, head.as_bytes(), "{cwd}");
+    }
+}
+
+// REQ-STORE-003, REQ-CAPTURE-008
+#[test]
+fn a_hook_without_a_repository_is_told_so() {
+    let (dir, code) = with_repository();
+    let outside = dir.path().to_str().unwrap();
+    assert!(for_hook(outside).is_err());
+    assert!(for_hook("/no/such/directory").is_err());
+    let without_git = host_with(&code, &[("PATH", "")]).discover_for_hook(None, true);
+    assert_eq!(without_git, Err(HostError::GitNotFound));
+    // Without a commit there is a repository all the same, and a hook that asks for the commit gets an error.
+    let new = dir.at("new");
+    git("/", &["init", "-q", &new]);
+    assert!(host(&new).discover_for_hook(None, false).is_ok());
+    assert!(for_hook(&new).is_err());
+}
+
+// REQ-STORE-003, FORMATS section 6: a worktree at a path that cannot be recorded has a repository whose log can say so.
+// The repository itself at such a path has none.
+#[test]
+fn a_hook_tells_a_bad_worktree_from_a_bad_repository() {
+    let (dir, code) = with_repository();
+    let linked = dir.at("two\nlines");
+    git(&code, &["worktree", "add", "-q", &linked, "side"]);
+    let place = for_hook(&linked).unwrap();
+    assert!(place.has_unsupported_worktree);
+    assert_eq!(place.layout.worktree, None);
+    assert_eq!(place.layout.common_dir, format!("{code}/.git"));
+
+    let unsupported = |answer: Result<HookPlace, HostError>| {
+        let is_so = matches!(answer, Err(HostError::UnsupportedPath { .. }));
+        assert!(is_so, "{answer:?}");
+    };
+    for name in ["a\nb", "at the end\n"] {
+        let code = dir.at(name);
+        make_repository(&code, "sha1");
+        unsupported(host(&code).discover_for_hook(None, false));
+        let bare = format!("{code}/bare");
+        git(&code, &["clone", "-q", "--bare", ".", &bare]);
+        unsupported(host(&bare).discover_for_hook(None, false));
+        // The line of the commit is then one of a path.
+        assert!(for_hook(&code).is_err());
+    }
+
+    // Not every filesystem can hold a name that is not UTF-8, so Git's answers are made up here.
+    let made_up = |answer: &str| {
+        let path = answering_git(&dir, "", answer);
+        host_with("/", &[("PATH", &path)]).discover_for_hook(None, false)
+    };
+    unsupported(made_up(r"false\nsha1\n/\377/.git\n/\377/.git\n/\377\n"));
+    let place = made_up(r"false\nsha1\n/x/.git\n/x/.git/worktrees/y\n/\377\n").unwrap();
+    assert!(place.has_unsupported_worktree);
+    // A Git that does not know the first question repeats it.
+    let old = made_up(r"--path-format=absolute\nfalse\nsha1\n.git\n.git\n/x\n");
+    assert!(matches!(old, Err(HostError::GitFailed { .. })), "{old:?}");
 }

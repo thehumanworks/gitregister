@@ -271,6 +271,20 @@ impl Host for FakeHost {
         self.put("create", path, bytes.to_vec()).map(|()| true)
     }
 
+    fn create_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError> {
+        self.create_exclusive(path, bytes)
+    }
+
+    fn replace_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {
+        self.begin();
+        match self.describe(path, path)?.kind {
+            EntryKind::File => self.put("write", path, bytes.to_vec()),
+            _ => Err(HostError::NotAFile {
+                path: path.to_string(),
+            }),
+        }
+    }
+
     fn append(&mut self, path: &str, line: &[u8]) -> Result<(), HostError> {
         self.begin();
         let mut bytes = self.files.get(path).cloned().unwrap_or_default();

@@ -5,6 +5,7 @@ mod counting;
 mod disturbed;
 mod doctor;
 mod excluded;
+mod hook;
 mod import;
 mod init;
 mod interrupted;

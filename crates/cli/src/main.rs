@@ -9,13 +9,19 @@ use std::io::{IsTerminal, stderr, stdout};
 use std::path::Path;
 use std::process::ExitCode;
 
-use register_cli::{Start, run};
+use register_cli::{Start, end_quietly, is_hook, run};
 use register_host::{HostError, Mode, RealHost};
 
 fn main() -> ExitCode {
     let mut arguments = args_os();
     let called = arguments.next().unwrap_or_default();
     let arguments: Vec<OsString> = arguments.collect();
+    let mode = if is_hook(&arguments) {
+        end_quietly();
+        Mode::Background
+    } else {
+        Mode::Foreground
+    };
     let start = Start {
         called: &called,
         arguments: &arguments,
@@ -23,14 +29,14 @@ fn main() -> ExitCode {
     };
     ExitCode::from(run(
         &start,
-        open,
+        |directories| open(directories, mode),
         &mut stdout().lock(),
         &mut stderr().lock(),
     ))
 }
 
 /// The machine as seen from the working directory, after changing into each directory in turn, as `git -C` does.
-fn open(directories: &[&Path]) -> Result<RealHost, HostError> {
+fn open(directories: &[&Path], mode: Mode) -> Result<RealHost, HostError> {
     for directory in directories {
         // For Git an empty one means to stay.
         if directory.as_os_str().is_empty() {
@@ -43,5 +49,5 @@ fn open(directories: &[&Path]) -> Result<RealHost, HostError> {
             code: error.raw_os_error(),
         })?;
     }
-    RealHost::from_process(Mode::Foreground)
+    RealHost::from_process(mode)
 }

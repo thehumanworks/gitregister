@@ -60,13 +60,36 @@ fn read_limited(source: impl Read, limit: u64) -> io::Result<Option<Vec<u8>>> {
 
 /// Replaces the file at `at` in one step.
 pub(crate) fn write_atomic(at: &Path, bytes: &[u8]) -> io::Result<()> {
-    let temporary = Temporary::write(at, bytes)?;
+    let temporary = Temporary::write(at, bytes, flush)?;
     fs::rename(&temporary.path, at).inspect_err(|_| temporary.remove())
+}
+
+/// Replaces the regular file at `at` in one step by one with the same mode, which is not flushed (DECISIONS D39).
+pub(crate) fn replace_unsynced(at: &Path, path: &str, bytes: &[u8]) -> Result<(), HostError> {
+    let failed = HostError::io("write", path);
+    let old = fs::symlink_metadata(at).map_err(&failed)?;
+    if !old.is_file() {
+        return Err(HostError::NotAFile {
+            path: path.to_string(),
+        });
+    }
+    let keep_mode = |file: &File| file.set_permissions(old.permissions());
+    let temporary = Temporary::write(at, bytes, keep_mode).map_err(&failed)?;
+    let renamed = fs::rename(&temporary.path, at).inspect_err(|_| temporary.remove());
+    renamed.map_err(failed)
 }
 
 /// Creates the file at `at` in one step, or gives false when the name is taken.
 pub(crate) fn create_exclusive(at: &Path, bytes: &[u8]) -> io::Result<bool> {
-    let temporary = Temporary::write(at, bytes)?;
+    create(Temporary::write(at, bytes, flush)?, at)
+}
+
+/// The same without a flush (DECISIONS D39).
+pub(crate) fn create_unsynced(at: &Path, bytes: &[u8]) -> io::Result<bool> {
+    create(Temporary::write(at, bytes, |_| Ok(()))?, at)
+}
+
+fn create(temporary: Temporary, at: &Path) -> io::Result<bool> {
     // Unlike a rename, a new link never replaces a file.
     let linked = fs::hard_link(&temporary.path, at);
     temporary.remove();
@@ -360,15 +383,32 @@ struct Temporary {
     file: File,
 }
 
+/// Waits until the content of `file` is on the disk.
+fn flush(file: &File) -> io::Result<()> {
+    #[cfg(test)]
+    tests::FLUSHES.set(tests::FLUSHES.get() + 1);
+    file.sync_all()
+}
+
+/// How often this thread has waited for the disk.
+#[cfg(test)]
+pub(crate) fn flushes() -> usize {
+    tests::FLUSHES.get()
+}
+
 impl Temporary {
-    /// Writes `bytes` to a temporary file beside `at`, down to the disk.
-    fn write(at: &Path, bytes: &[u8]) -> io::Result<Temporary> {
+    /// Writes `bytes` to a temporary file beside `at`, and then does `finish` to it.
+    fn write(
+        at: &Path,
+        bytes: &[u8],
+        finish: impl Fn(&File) -> io::Result<()>,
+    ) -> io::Result<Temporary> {
         create_parent(at)?;
         let mut temporary = Temporary::open(at, |file| lock_within(PATIENCE, file))?;
         let written = temporary
             .file
             .write_all(bytes)
-            .and_then(|()| temporary.file.sync_all());
+            .and_then(|()| finish(&temporary.file));
         match written {
             Ok(()) => Ok(temporary),
             Err(error) => {

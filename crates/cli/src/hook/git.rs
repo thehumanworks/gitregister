@@ -1,0 +1,148 @@
+//! The hooks of Git that write an event.
+
+use std::ffi::OsString;
+use std::io::{self, BufRead, BufReader, Read};
+
+use register_core::event::{AbsolutePath, Body, Commit, Pairs, Pushed, RemoteName, Rewrite};
+use register_core::ids::CommitId;
+use register_core::record;
+use register_host::log::Kind;
+
+use super::{Hook, Problem, markers, within, wrong_call};
+use crate::machine::Machine;
+
+/// How many pairs are held at once: those of one event.
+const MAX_PAIRS: usize = 256;
+
+/// How much of a line of `post-rewrite` is looked at. Two IDs take 129 bytes.
+const MAX_LINE: u64 = 1024;
+
+/// A commit was made.
+pub fn post_commit(machine: &mut impl Machine) {
+    within(machine, "hook-post-commit", None, true, |hook| {
+        let commit = hook.place.head.clone();
+        let commit = Commit {
+            at: hook.at()?,
+            commit: commit.ok_or(Problem::Is(Kind::Repository))?,
+            worktree: worktree(hook)?,
+            markers: markers(hook.machine),
+        };
+        hook.record(Body::Commit(commit))?;
+        hook.start_drain()
+    });
+}
+
+/// Git replaced commits by others, and names them on standard input.
+pub fn post_rewrite(machine: &mut impl Machine, arguments: &[OsString]) {
+    const OPERATION: &str = "hook-post-rewrite";
+    let how = match arguments.first().and_then(|how| how.to_str()) {
+        Some("amend") => record::Rewrite::Amend,
+        Some("rebase") => record::Rewrite::Rebase,
+        _ => return wrong_call(machine, OPERATION),
+    };
+    within(machine, OPERATION, None, false, |hook| {
+        let (at, worktree) = (hook.at()?, worktree(hook)?);
+        let mut input = Input {
+            lines: BufReader::new(hook.machine.input()),
+            is_damaged: false,
+        };
+        let mut has_events = false;
+        // What was recorded is worked on, whatever came after it.
+        let read = loop {
+            let (pairs, end) = input.block();
+            if let Some(pairs) = Pairs::new(pairs) {
+                let worktree = worktree.clone();
+                let recorded = hook.record(Body::Rewrite(Rewrite {
+                    at,
+                    worktree,
+                    how,
+                    pairs,
+                }));
+                if recorded.is_err() {
+                    break recorded;
+                }
+                has_events = true;
+            }
+            match end {
+                None => {}
+                Some(Ok(())) if input.is_damaged => break Err(Problem::Is(Kind::Input)),
+                Some(end) => break end.map_err(Problem::from),
+            }
+        };
+        if has_events {
+            hook.start_drain()?;
+        }
+        read
+    });
+}
+
+/// A push begins. Standard input lists what is pushed and is not read.
+pub fn pre_push(machine: &mut impl Machine, arguments: &[OsString]) {
+    const OPERATION: &str = "hook-pre-push";
+    let [name, address, ..] = arguments else {
+        return wrong_call(machine, OPERATION);
+    };
+    // For a push to an address Git gives the address in the place of the name too. It can hold a password, so it goes
+    // nowhere from here.
+    if name == address {
+        return;
+    }
+    let Some(remote) = name.to_str().and_then(RemoteName::new) else {
+        return;
+    };
+    within(machine, OPERATION, None, false, |hook| {
+        let at = hook.at()?;
+        hook.record(Body::Pushed(Pushed { at, remote }))
+    });
+}
+
+/// The top directory of the worktree that the hook runs in.
+fn worktree(hook: &Hook<'_, impl Machine>) -> Result<AbsolutePath, Problem> {
+    let worktree = hook.place.layout.worktree.as_deref();
+    let worktree = worktree.and_then(AbsolutePath::new);
+    worktree.ok_or(Problem::Is(Kind::Repository))
+}
+
+/// The standard input of `post-rewrite`.
+struct Input<R> {
+    lines: BufReader<R>,
+    /// Whether there was a line that is no pair. The pairs beside it are taken all the same.
+    is_damaged: bool,
+}
+
+impl<R: Read> Input<R> {
+    /// The next pairs, as many as one event has, and how the input ended if it did.
+    fn block(&mut self) -> (Vec<(CommitId, CommitId)>, Option<io::Result<()>>) {
+        let mut pairs = Vec::new();
+        let mut line = Vec::new();
+        while pairs.len() < MAX_PAIRS {
+            line.clear();
+            let mut start = self.lines.by_ref().take(MAX_LINE);
+            match start.read_until(b'\n', &mut line) {
+                Ok(0) => return (pairs, Some(Ok(()))),
+                Ok(_) => {}
+                Err(error) => return (pairs, Some(Err(error))),
+            }
+            // The rest of a long line. After a last line without a line break there is nothing to pass over.
+            if !line.ends_with(b"\n")
+                && let Err(error) = self.lines.skip_until(b'\n')
+            {
+                return (pairs, Some(Err(error)));
+            }
+            match pair(&line) {
+                Some(pair) => pairs.push(pair),
+                None => self.is_damaged = true,
+            }
+        }
+        (pairs, None)
+    }
+}
+
+/// The pair in a line `<old> <new>`, or `<old> <new> <more>`.
+fn pair(line: &[u8]) -> Option<(CommitId, CommitId)> {
+    let mut words = line.trim_ascii_end().split(|byte| *byte == b' ');
+    let mut id = || CommitId::new(str::from_utf8(words.next()?).ok()?);
+    let (old, new) = (id()?, id()?);
+    // The length of an ID tells its format, and an event has no pair of two formats.
+    (old.as_str().len() == new.as_str().len()).then_some((old, new))
+}

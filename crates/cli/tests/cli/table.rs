@@ -34,21 +34,25 @@ fn least(command: &Command) -> Vec<&'static str> {
     [command.name].into_iter().chain(values).collect()
 }
 
-/// A name with two letters exchanged.
+/// A name with two letters exchanged that are not the same.
 fn mistyped(name: &str) -> String {
     let mut letters: Vec<char> = name.chars().collect();
-    letters.swap(1, 2);
+    let first = (1..letters.len() - 1).find(|at| letters[*at] != letters[at + 1]);
+    let first = first.unwrap();
+    letters.swap(first, first + 1);
     letters.into_iter().collect()
 }
 
 /// The exit status of each command when it is given what it requires, outside a repository and with a file that is not
-/// there. `doctor` answers no; `help` needs nothing; `redact` never does what it was asked without `--check`.
-const STATUS_NOWHERE: [(&str, u8); 6] = [
+/// there. `doctor` answers no; `help` needs nothing; `redact` never does what it was asked without `--check`; a hook never
+/// fails.
+const STATUS_NOWHERE: [(&str, u8); 7] = [
     ("init", 2),
     ("status", 2),
     ("doctor", 1),
     ("import", 2),
     ("redact", 2),
+    ("hook", 0),
     ("help", 0),
 ];
 
@@ -58,7 +62,9 @@ fn a_command_is_known_everywhere_or_nowhere() {
     let names: Vec<&str> = COMMANDS.iter().map(|command| command.name).collect();
     assert_eq!(
         names,
-        ["init", "status", "doctor", "import", "redact", "help"]
+        [
+            "init", "status", "doctor", "import", "redact", "hook", "help"
+        ]
     );
     let list = explain(&["help"]).out;
     assert_eq!(listed(&list), names, "the list of commands");
@@ -205,6 +211,7 @@ fn the_usage_line_shows_the_arguments() {
             "Usage: x doctor [<options>]",
             "Usage: x import <file> [<options>]",
             "Usage: x redact <file> [<options>]",
+            "Usage: x hook <name> [<arg>...]",
             "Usage: x help [<command>]",
         ]
     );

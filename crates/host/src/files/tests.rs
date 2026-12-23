@@ -1,7 +1,13 @@
+use std::cell::Cell;
 use std::io::{Read, repeat};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
 use super::*;
+
+thread_local! {
+    /// How often a test has waited for the disk.
+    pub(super) static FLUSHES: Cell<usize> = const { Cell::new(0) };
+}
 
 /// A directory of its own for one test, removed at the end.
 struct Dir(PathBuf);

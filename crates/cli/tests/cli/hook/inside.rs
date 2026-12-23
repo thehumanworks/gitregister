@@ -1,0 +1,345 @@
+//! The hooks against a machine in memory, for what the real one does not show: names that are taken, a disk that is full
+//! while the log has room, what is looked at, and what is started.
+
+use std::cell::Cell;
+use std::fs;
+use std::io::{self, Read, repeat};
+use std::path::Path;
+use std::rc::Rc;
+
+use register_host::fake::{Call, FakeHost};
+use register_host::{GitVersion, Host, Mode, RealHost, Repo};
+
+use super::{AGENT, input, write_program};
+use crate::machines::{With, Writes, fake, layout, printed};
+use crate::support::plain_env;
+use crate::{Fixture, run_on};
+
+/// A machine at a fixed time with a register, on which Claude Code commits.
+fn machine(writes: Writes) -> With<FakeHost> {
+    let mut host = FakeHost::new();
+    host.now = 1_800_000_000_123_456_789;
+    host.append(
+        "/code/.git/register/store.git/HEAD",
+        b"ref: refs/heads/main\n",
+    )
+    .unwrap();
+    let env = AGENT.into_iter().chain([("GIT_EDITOR", ":")]);
+    host.env = env
+        .map(|(name, value)| (name.into(), value.into()))
+        .collect();
+    With {
+        writes,
+        ..fake(host, Ok(layout()))
+    }
+}
+
+fn run(machine: &mut With<FakeHost>, arguments: &[&str]) {
+    let ran = run_on(&[&["hook"], arguments].concat(), machine);
+    assert_eq!(
+        (ran.status, &*ran.out, &*ran.err),
+        (0, "", ""),
+        "{arguments:?}"
+    );
+}
+
+/// The name of the event with this number, of this process and this time.
+fn name(number: u32) -> String {
+    let process = std::process::id();
+    format!("/code/.git/register/events/01800000000123456789-{process:010}-{number:06}")
+}
+
+fn log(machine: &With<FakeHost>) -> &str {
+    let log = machine.host.file("/code/.git/register/log");
+    std::str::from_utf8(log.unwrap_or_default()).unwrap()
+}
+
+// REQ-CAPTURE-009: at most sixteen names are tried, and no file of another process is replaced.
+#[test]
+fn a_name_that_is_taken_is_passed_over() {
+    for (taken, is_written) in [(0, true), (1, true), (15, true), (16, false)] {
+        let mut machine = machine(Writes::Kept);
+        for number in 0..taken {
+            machine.host.append(&name(number), b"theirs").unwrap();
+        }
+        run(&mut machine, &["pre-push", "origin", "x"]);
+        for number in 0..taken {
+            assert_eq!(machine.host.file(&name(number)), Some(&b"theirs"[..]));
+        }
+        assert_eq!(
+            machine.host.file(&name(taken)).is_some(),
+            is_written,
+            "{taken}"
+        );
+        let expected = if is_written {
+            ""
+        } else {
+            "1800000000 hook-pre-push io\n"
+        };
+        assert_eq!(log(&machine), expected);
+    }
+}
+
+// REQ-CAPTURE-008, REQ-NFR-006: one line for each failure, and nothing is started for an event that is not there.
+#[test]
+fn a_full_disk_is_noted() {
+    let pairs = format!("{} {}\n", "a".repeat(40), "b".repeat(40)).repeat(600);
+    for (arguments, given) in [
+        (vec!["post-commit"], vec![]),
+        (vec!["post-rewrite", "rebase"], pairs.into_bytes()),
+        (vec!["pre-push", "origin", "x"], vec![]),
+        (
+            vec!["agent", "claude-code"],
+            input("claude-code-stop.json", "/code"),
+        ),
+    ] {
+        let mut machine = machine(Writes::Full);
+        machine.input = Box::new(io::Cursor::new(given));
+        run(&mut machine, &arguments);
+        let expected = format!("1800000000 hook-{} io os=28\n", arguments[0]);
+        assert_eq!(log(&machine), expected);
+        assert_eq!(machine.host.spawned.len(), 0);
+    }
+}
+
+// REQ-CAPTURE-009, REQ-NFR-004: the drain is started when there is work for it, and once.
+#[test]
+fn the_drain_is_started_once_for_what_waits() {
+    let pairs = format!("{} {}\n", "a".repeat(40), "b".repeat(40)).repeat(600);
+    let told = |name: &str| input(name, "/code");
+    for (arguments, given, is_started) in [
+        (vec!["post-commit"], vec![], true),
+        (vec!["post-rewrite", "rebase"], pairs.into_bytes(), true),
+        (vec!["post-rewrite", "rebase"], vec![], false),
+        (vec!["pre-push", "origin", "x"], vec![], false),
+        (
+            vec!["agent", "claude-code"],
+            told("claude-code-session-start.json"),
+            false,
+        ),
+        (
+            vec!["agent", "claude-code"],
+            told("claude-code-stop.json"),
+            true,
+        ),
+        (
+            vec!["agent", "claude-code"],
+            told("claude-code-subagent-stop.json"),
+            true,
+        ),
+        (
+            vec!["agent", "claude-code"],
+            told("claude-code-session-end.json"),
+            true,
+        ),
+        (vec!["nope"], vec![], false),
+    ] {
+        let mut machine = machine(Writes::Kept);
+        machine.input = Box::new(io::Cursor::new(given));
+        run(&mut machine, &arguments);
+        let expected: &[Vec<String>] = if is_started {
+            &[vec!["drain".into()]]
+        } else {
+            &[]
+        };
+        assert_eq!(machine.host.spawned, expected, "{arguments:?}");
+        // Nothing is listed and no file is read, also when a line goes to the log.
+        for call in &machine.calls {
+            let is_look = ["list", "visit", "read", "resolve", "try_lock"];
+            assert!(!is_look.iter().any(|look| call.starts_with(look)), "{call}");
+        }
+        assert!(machine.calls.len() < 40, "{:?}", machine.calls);
+    }
+}
+
+// REQ-LINK-005: the message is read, and nothing else is.
+#[test]
+fn the_trailer_reads_the_message_and_one_setting() {
+    let mut machine = machine(Writes::Never);
+    let ask = ["config", "--get", "--type=bool", "register.trailer"];
+    machine
+        .host
+        .expect(Call::git(Repo::Code, &ask, b""), printed("true\n"));
+    // It has the trailer already, so nothing is written.
+    let message = format!("one\n\nAgent-Session: claude-code:{}\n", super::SESSION);
+    let file = "/code/.git/COMMIT_EDITMSG";
+    machine.host.append(file, message.as_bytes()).unwrap();
+    run(
+        &mut machine,
+        &["prepare-commit-msg", ".git/COMMIT_EDITMSG", "message"],
+    );
+    let reads = machine.calls.iter().filter(|call| call.starts_with("read"));
+    assert_eq!(reads.collect::<Vec<_>>(), [&format!("read {file}")]);
+    assert_eq!(
+        (machine.host.missing(), machine.host.unexpected()),
+        (0, &[][..])
+    );
+}
+
+/// Gives the lines of a rebase one after another, and counts what was taken.
+struct Lines {
+    left: usize,
+    taken: Rc<Cell<usize>>,
+}
+
+const LINE: usize = 82;
+
+impl Read for Lines {
+    fn read(&mut self, to: &mut [u8]) -> io::Result<usize> {
+        let lines = (to.len() / LINE).min(self.left);
+        assert!(to.len() >= LINE);
+        let line = format!("{} {}\n", "a".repeat(40), "b".repeat(40));
+        to[..lines * LINE].copy_from_slice(line.repeat(lines).as_bytes());
+        self.left -= lines;
+        self.taken.set(self.taken.get() + lines);
+        Ok(lines * LINE)
+    }
+}
+
+// REQ-CAPTURE-009: the pairs of one event are held at once, however many come.
+#[test]
+fn pairs_are_not_kept_in_memory() {
+    let taken = Rc::new(Cell::new(0));
+    let mut machine = machine(Writes::Kept);
+    machine.input = Box::new(Lines {
+        left: 20_000,
+        taken: taken.clone(),
+    });
+    // A queue that is a file stops the hook at the first event, so the counter says how much was read for that one.
+    machine
+        .host
+        .append("/code/.git/register/events", b"")
+        .unwrap();
+    run(&mut machine, &["post-rewrite", "rebase"]);
+    assert!((256..=512).contains(&taken.get()), "{}", taken.get());
+    assert_eq!(log(&machine), "1800000000 hook-post-rewrite io\n");
+
+    // A line without an end is passed over and not kept.
+    let mut machine = self::machine(Writes::Kept);
+    machine.input = Box::new(repeat(b'x').take(256 << 20));
+    run(&mut machine, &["post-rewrite", "rebase"]);
+    assert_eq!(log(&machine), "1800000000 hook-post-rewrite input\n");
+}
+
+// REQ-CAPTURE-009, ARCHITECTURE section 7.1: the child is this program with the argument `drain`, for the repository of the
+// hook, whatever the environment and the working directory of the hook were.
+#[test]
+fn the_drain_works_on_the_repository_of_the_hook() {
+    let fixture = Fixture::with_store("sha1");
+    let code = &fixture.code;
+    let said = fixture.dir.at("said");
+    let program = fixture.dir.at("program");
+    let body = format!(
+        "#!/bin/sh\necho \"$* $GIT_DIR $GIT_WORK_TREE $GIT_INDEX_FILE $GIT_TERMINAL_PROMPT\" > '{said}.new'\nmv '{said}.new' '{said}'\n"
+    );
+    write_program(&program, &body);
+    for (cwd, env, arguments, given) in [
+        (
+            code.as_str(),
+            vec![("GIT_INDEX_FILE", ".git/index")],
+            vec!["hook", "post-commit"],
+            vec![],
+        ),
+        (
+            "/",
+            vec![],
+            vec!["hook", "agent", "claude-code"],
+            input("claude-code-stop.json", code),
+        ),
+    ] {
+        let mut all = plain_env(Path::new("/dev/null"));
+        all.extend(env.iter().map(|(name, value)| (name.into(), value.into())));
+        let host = RealHost::new(cwd.into(), all, (&program).into(), Mode::Background);
+        let mut machine = With {
+            host,
+            layout: Ok(layout()),
+            calls: Vec::new(),
+            refused: String::new(),
+            not_utf8: String::new(),
+            without_locks: false,
+            meanwhile: None,
+            writes: Writes::Kept,
+            input: Box::new(io::Cursor::new(given)),
+        };
+        let place = {
+            let directory = if cwd == "/" {
+                Some(code.as_str())
+            } else {
+                None
+            };
+            machine.host.discover_for_hook(directory, true).unwrap()
+        };
+        machine.layout = Ok(place.layout);
+        let ran = run_on(&arguments, &mut machine);
+        assert_eq!(ran.status, 0);
+        let start = std::time::Instant::now();
+        while !fs::exists(&said).unwrap() {
+            assert!(start.elapsed().as_secs() < 120, "the drain was not started");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let expected = format!("drain {code}/.git {code}  0\n");
+        assert_eq!(fs::read_to_string(&said).unwrap(), expected);
+        fs::remove_file(&said).unwrap();
+    }
+}
+
+// REQ-CAPTURE-009, REQ-LINK-005 (DECISIONS D39): this machine fails a test that writes and waits for the disk.
+#[test]
+fn a_hook_does_not_wait_for_the_disk() {
+    let mut machine = machine(Writes::Kept);
+    run(&mut machine, &["post-commit"]);
+    assert!(machine.calls.contains(&format!("create {}", name(0))));
+
+    let ask = ["config", "--get", "--type=bool", "register.trailer"];
+    let call = Call::git(Repo::Code, &ask, b"");
+    machine.host.expect(call, printed("true\n"));
+    let file = "/code/.git/COMMIT_EDITMSG";
+    machine.host.append(file, b"one\n").unwrap();
+    run(&mut machine, &["prepare-commit-msg", file, "message"]);
+    assert!(machine.calls.contains(&format!("replace {file}")));
+    let expected = format!("one\n\nAgent-Session: claude-code:{}\n", super::SESSION);
+    assert_eq!(machine.host.file(file), Some(expected.as_bytes()));
+}
+
+// REQ-CAPTURE-008: a hook is told the oldest supported version, whichever Git there is. So with any other version it does,
+// asks and writes the same.
+#[test]
+fn nothing_depends_on_the_version_of_git() {
+    let pairs = format!("{} {}\n", "a".repeat(40), "b".repeat(40));
+    let stop = input("claude-code-stop.json", "/code");
+    let file = "/code/.git/COMMIT_EDITMSG";
+    let versions = [(0, 0), (2, 34), (2, 45), (2, 50), (99, 0)];
+    for (arguments, given) in [
+        (vec!["post-commit"], vec![]),
+        (vec!["post-rewrite", "amend"], pairs.into_bytes()),
+        (vec!["pre-push", "origin", "x"], vec![]),
+        (vec!["prepare-commit-msg", file, "message"], vec![]),
+        (vec!["agent", "claude-code"], stop),
+        (vec!["nope"], vec![]),
+    ] {
+        let outcomes = versions.map(|(major, minor)| {
+            let mut machine = machine(Writes::Kept);
+            machine.layout.as_mut().unwrap().git_version = GitVersion { major, minor };
+            machine.input = Box::new(io::Cursor::new(given.clone()));
+            machine.host.append(file, b"one\n").unwrap();
+            let ask = ["config", "--get", "--type=bool", "register.trailer"];
+            let call = Call::git(Repo::Code, &ask, b"");
+            machine.host.expect(call, printed("true\n"));
+            run(&mut machine, &arguments);
+            let files = [file, &name(0), "/code/.git/register/log"];
+            let files = files.map(|file| machine.host.file(file).map(<[u8]>::to_vec));
+            (machine.calls, files, machine.host.spawned)
+        });
+        assert!(
+            outcomes.iter().all(|outcome| *outcome == outcomes[0]),
+            "{arguments:?}"
+        );
+        // Something happened, or there was nothing to compare.
+        let (_, [message, event, log], _) = &outcomes[0];
+        let has_trailer = message.as_deref() != Some(b"one\n");
+        assert!(
+            has_trailer || event.is_some() || log.is_some(),
+            "{arguments:?}"
+        );
+    }
+}

@@ -1,0 +1,10 @@
+{
+  "session_id": "0f8e1c52-6a3b-4d7e-9b10-2c4d5e6f7a8b",
+  "transcript_path": "/invented/claude/projects/-invented-code/0f8e1c52-6a3b-4d7e-9b10-2c4d5e6f7a8b.jsonl",
+  "cwd": "@CWD@",
+  "hook_event_name": "SubagentStop",
+  "agent_id": "a1b2c3",
+  "agent_type": "general-purpose",
+  "agent_transcript_path": "/invented/claude/projects/-invented-code/0f8e1c52-6a3b-4d7e-9b10-2c4d5e6f7a8b/subagents/agent-a1b2c3.jsonl",
+  "last_assistant_message": "PLANTED private words"
+}

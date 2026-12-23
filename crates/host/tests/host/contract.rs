@@ -81,6 +81,30 @@ fn a_write_replaces_and_an_exclusive_one_does_not() {
     });
 }
 
+// REQ-CAPTURE-009: a hook's own ways of writing do what the others do.
+#[test]
+fn a_write_of_a_hook_is_whole_and_replaces_only_what_is_there() {
+    on_both(|host, root| {
+        let event = format!("{root}/events/1");
+        assert_eq!(host.create_unsynced(&event, b"event"), Ok(true));
+        assert_eq!(host.create_unsynced(&event, b"other"), Ok(false));
+        assert_eq!(host.read_file(&event, 9).unwrap(), b"event");
+
+        host.replace_unsynced(&event, b"new").unwrap();
+        assert_eq!(host.read_file(&event, 9).unwrap(), b"new");
+        let nothing = format!("{root}/events/2");
+        let refused = host.replace_unsynced(&nothing, b"x").unwrap_err();
+        assert!(refused.is_not_found(), "{refused:?}");
+        assert!(host.metadata(&nothing).unwrap_err().is_not_found());
+        let directory = format!("{root}/events");
+        let refused = Err(HostError::NotAFile {
+            path: directory.clone(),
+        });
+        assert_eq!(host.replace_unsynced(&directory, b"x"), refused);
+        assert_eq!(host.list_dir(&directory).unwrap().entries.len(), 1);
+    });
+}
+
 // REQ-STORE-007
 #[test]
 fn files_are_appended_to_renamed_and_removed() {
