@@ -40,7 +40,7 @@ Then: codex review of the M1 diff, `scripts/gate full`, close M1.
 
 - The colima profile `rattle` (stopped) is left over from the dropped Rattle plan. `colima delete rattle` removes it.
 - Hardening, to settle before M1 closes: `Assembler::json_string` escapes a whole piece before it checks the size (up to six times the piece in memory for a moment); `UnionError` has no `Display`; `RecordError::Encoding` cannot be reached by a test.
-- The core test suite takes about 28 s of the gate's 30 s (detector fixtures 11 s, redaction properties 10 s). To settle before M1-6 and M1-7 add theirs: a larger limit, or fewer generated cases in the gate with the long run moved to `gate full`.
+- Test time is settled: tests are built with `opt-level = 1` (`[profile.test]` in `Cargo.toml`), which takes the kernel and core suites from 39 s to 7 s with the same checks on. No generated run was made smaller.
 - The branch `dev` is on the owner's GitLab remote since 2026-12-23 (one push, on request). Later commits are local until the owner asks again.
 - For the capture packet (M2): a title, and every other fact of a manifest, is computed from the redacted bytes; no public path builds the manifest of a new capture from text that did not go through redaction (review of M1, kernel question 1), with a test that a secret in the first prompt gives a title with the marker.
 - After V-2: a kernel packet for the canonical writer and the assembler, which build the whole escaped string before they check the size limit (review of M1, kernel finding 3).

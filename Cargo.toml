@@ -27,6 +27,11 @@ register-serve = { path = "crates/serve" }
 [profile.dev]
 panic = "abort"
 
+# Tests run lightly optimised: the generated runs of core take 7 s instead of 39 s. Overflow checks and debug
+# assertions stay on, as in every profile that inherits from dev.
+[profile.test]
+opt-level = 1
+
 [profile.release]
 panic = "abort"
 overflow-checks = true
