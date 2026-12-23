@@ -296,7 +296,7 @@ Not shared, but versioned the same way (canonical objects with `t` and `v`), so 
 
 Events, `events/<time>-<pid>-<n>`: `<time>` is 20 decimal digits of nanoseconds since 1970, `<pid>` the writing process as 10 digits and `<n>` a counter as 6 digits, all padded with zeros, joined by `-`; the time is at most 2^64 − 1 and the process at most 2^32 − 1. Vectors for everything in this section: `vectors/local.json`.
 
-Every event has `t`, `v` (1) and `at` (seconds since 1970), and no key that its table row does not name. The two IDs of a pair are of one object format. A file whose `v` is greater, or whose `t` this version does not know, is of a newer version: it is left where it is, not read and not counted as damaged (§3.0).
+Every event has `t`, `v` (1) and `at` (seconds since 1970), and no key that its table row does not name. The two IDs of a pair are of one object format. The `t` of a local file (an event or a state file) is 1 to 32 bytes of lower-case letters and `-`, beginning and ending with a letter; a file whose `t` is anything else, or is missing, is damaged. A file whose `v` is greater, or whose `t` has that shape and is not known to this version, is of a newer version: it is left where it is, not read and not counted as damaged (§3.0).
 
 | `t` | Keys |
 |---|---|

@@ -950,6 +950,8 @@ events_ok = [
 events_newer = [
     ev("a version above 1", change(commit_ev, v=2, more="x")),
     ev("a type this version does not know", {"t": "future-thing", "v": 1, "at": T0}),
+    ev("a type of 32 letters", {"t": "a" * 32, "v": 1}),
+    ev("a known type in a later version, with other keys", {"t": "pushed", "v": 7, "where": [1, 2]}),
 ]
 events_bad = [
     bad("nothing", b""),
@@ -975,6 +977,15 @@ events_bad = [
     bad("a phase that is not known", change(session_ev, phase="pause")),
     bad("a transcript that is not an absolute path", change(session_ev, transcript="t.jsonl")),
     bad("a directory that is not an absolute path", change(session_ev, cwd="w")),
+    bad("no type", without(pushed_ev, "t")),
+    bad("an empty type", change(pushed_ev, t="")),
+    bad("a type with a capital letter", change(pushed_ev, t="Pushed")),
+    bad("a type with a blank", change(pushed_ev, t="pushed 2")),
+    bad("a type that ends with a hyphen", change(pushed_ev, t="pushed-")),
+    bad("a type that begins with a hyphen", change(pushed_ev, t="-pushed")),
+    bad("a type of 33 letters", change(pushed_ev, t="a" * 33)),
+    bad("a type that is a number", change(pushed_ev, t=1)),
+    bad("a type with a digit", change(pushed_ev, t="pushed2")),
     bad("a provider that is not a provider name", change(session_ev, provider="Claude Code")),
 ]
 
