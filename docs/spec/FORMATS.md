@@ -434,7 +434,7 @@ What `--json` prints (REQ-QUERY-006). One document on one line. A key marked `?`
 
 **`link`, `unlink`**: `{result, commit: {id, subject?, isHere?}, session: {key, id}, wasLinked, recordsWritten, sessionPurged, mayBeIncomplete}`. `result` is one of `linked`, `linked again`, `already linked`, `withdrawn`, `already withdrawn`.
 
-**`transcript`**: the AgentSession view of §5.2. When the links of the session could not be read (the ledger is over its limits), `links` is empty and `access.redacted` has `"links"`; the text form says that they were not read. When there is no transcript to print: `{session: {key, id}, transcript: {state, removedAt?}, error}` and status 2; a session tree over its limits is `damaged` here like any other tree that cannot be read.
+**`transcript`**: the AgentSession view of §5.2. `access.redacted` has `"links"` whenever the list in `links` is not known to be whole: when the links could not be read (the ledger is over its limits; `links` is then empty), and when a link or a withdrawal of the session's commits is of a newer format (`links` then has those that could be read). The text form says which of the two it is. When there is no transcript to print: `{session: {key, id}, transcript: {state, removedAt?}, error}` and status 2; a session tree over its limits is `damaged` here like any other tree that cannot be read.
 
 **Any command that could not do what was asked** (status 2): a document with `error`, a sentence that says what could not be done and what to do next.
 

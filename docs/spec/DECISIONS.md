@@ -378,3 +378,16 @@ The counting run of M3-3 over the owner's Codex sessions found 3,657 of 3,728 ro
 
 **Alternatives.** Show the title only: loses what was asked for exactly where the title is a made-up name. Read the transcript only when it is small: two behaviours, and still a transcript read in a command that promises none. A cache outside the store: one more thing that can be stale, and it does not travel with the session.
 
+## D41. Without locks, a drain announces itself and gives way to another (2026-12-23)
+
+**Context.** On a file system without locks (`Locked::Unsupported`, D35) two drains can run at once. The store is safe: every ref is written with its expected old value. The state files are not: drain A reads a session's `start` event, drain B reads `start` and `end`, B writes the folded state and deletes both events, A then replaces the state with its older fold. Both events are gone and the session counts as open for ever (review `docs/plan/reviews/M2-5d-M3-5b.md`, finding 4).
+
+**Decision.** A drain that gets `Unsupported` creates `state/drains/<time>-<random>` (a name of its own), lists the directory, and ends without doing anything when another file there is younger than one hour. It removes its file when it ends. A file older than one hour is a killed drain's and is removed by any drain, as other leftovers with names of their own are (ARCHITECTURE §5.1). Two drains that start in the same instant both give way.
+
+**Alternatives.**
+- *Read the state again and fold into it just before the write, and check it after.* Narrows the window and does not close it: a rename has no "only if unchanged".
+- *A lock file or directory with a fixed name, taken over by age.* The take-over has the race that D35 names for Git's own lock files: between reading the age and removing the file another drain can have put its own there.
+- *The smaller name wins when two see each other.* A drain that listed before the other announced itself cannot know that it was seen, so the later one must give way whatever the names say; a rule by name only helps the case where both wait anyway.
+
+**Consequences.** On such a file system a drain that is killed delays capture by up to one hour (readers say `queueNotRead`; `status` and `doctor` show a drain that seems to be running, with its age; `repair --nothing-running` removes the file). `tried` needs nothing more: it is written by one drain at a time now. Where locks work nothing changes and the directory is never created.
+
