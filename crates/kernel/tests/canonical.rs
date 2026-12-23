@@ -233,6 +233,70 @@ fn a_value_takes_at_most_65536_bytes() {
     assert_eq!(decode(bytes.as_bytes()), Err(expected));
 }
 
+// REQ-STORE-005, REQ-NFR-008
+#[test]
+fn the_size_that_counts_is_that_of_the_escaped_form() {
+    let controls = "\u{1}".repeat(500);
+    let cases = [
+        (text(&controls), 2 + 3_000),
+        (object([(&controls, Value::Int(7))]), 6 + 3_000),
+        (Value::Array(vec![text(&controls), text("")]), 7 + 3_000),
+        (text("\"\\é"), 8),
+    ];
+    for (value, size) in cases {
+        for (max_bytes, fits) in [(size - 1, false), (size, true), (size + 1, true)] {
+            let limits = Limits {
+                max_bytes,
+                max_depth: 2,
+            };
+            let expected = if fits {
+                Ok(size)
+            } else {
+                Err(EncodeError::TooLarge)
+            };
+            let len = encode_with(&value, limits).map(|bytes| bytes.len());
+            assert_eq!(len, expected, "{size} bytes within {max_bytes}");
+        }
+    }
+}
+
+// REQ-STORE-005, REQ-NFR-008
+#[test]
+fn what_else_is_wrong_with_a_value_is_said_as_before() {
+    let long = "k".repeat(20);
+    let too_large = Value::Int(MAX_INT + 1);
+    let nested = |inner| Value::Array(vec![Value::Array(vec![inner])]);
+    // The size of a value counts once it is written, so an error in the value that is being written comes first.
+    let cases = [
+        (text(&(long.clone() + "\0")), EncodeError::NulInString),
+        (object([(&long, text("\0"))]), EncodeError::NulInString),
+        (
+            object([(&long, too_large.clone())]),
+            EncodeError::IntTooLarge,
+        ),
+        (
+            object([(&long, nested(Value::Int(1)))]),
+            EncodeError::TooDeep,
+        ),
+        // Here a whole value was over the limit before.
+        (
+            Value::Array(vec![text(&long), text("\0")]),
+            EncodeError::TooLarge,
+        ),
+        (
+            object([(&long, Value::Array(vec![])), ("l", too_large)]),
+            EncodeError::TooLarge,
+        ),
+    ];
+    let limits = Limits {
+        max_bytes: 10,
+        max_depth: 3,
+    };
+    for (value, expected) in cases {
+        assert_eq!(encode_with(&value, limits), Err(expected));
+    }
+}
+
 // REQ-NFR-008
 #[test]
 fn smaller_limits_are_honoured() {

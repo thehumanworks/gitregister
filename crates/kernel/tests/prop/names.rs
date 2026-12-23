@@ -39,8 +39,12 @@ fn native_id(text: &str) -> bool {
     (1..=128).contains(&text.chars().count()) && only(text, &[LOWER, UPPER, DIGITS, "._-"])
 }
 
-fn class(text: &str) -> bool {
+fn record_type(text: &str) -> bool {
     (1..=16).contains(&text.chars().count()) && only(text, &[LOWER])
+}
+
+fn class(text: &str) -> bool {
+    record_type(text) && !["format"].contains(&text)
 }
 
 fn kind(text: &str) -> bool {
@@ -108,7 +112,7 @@ fn random_commit(rng: &mut Rng) -> String {
 fn random_name(rng: &mut Rng) -> String {
     const PIECES: &[&str] = &[
         "a", "b", "z", "Z", "A", "0", "9", "-", "_", ".", "..", ".lock", "lock", ":", "/", " ",
-        "é", "\0", "`", "{", "[", "@", "~", "claude", "origin",
+        "é", "\0", "`", "{", "[", "@", "~", "claude", "origin", "format",
     ];
     // Without the last kinds of piece most texts are valid for one grammar or another.
     let kinds = rng.pick(&[3, 7, 13, PIECES.len()]);
@@ -252,7 +256,7 @@ fn k6_parsers_accept_only_what_a_builder_writes() {
         let rng = &mut Rng::new(seed);
         let name = random_remote(rng);
         let (commit, id, record) = (random_commit(rng), random_hex(rng, 64), random_hex(rng, 64));
-        let valid = match rng.below(8) {
+        let valid = match rng.below(9) {
             0 => format!("links/{}/{commit}/{record}", &commit[..2]),
             1 => format!("voids/{}/{commit}/{record}", &commit[..2]),
             2 => format!("sessions/{}/{commit}/{record}", &commit[..2]),
@@ -260,6 +264,10 @@ fn k6_parsers_accept_only_what_a_builder_writes() {
             4 => format!("snapshots/{id}/{}", rng.pick(&["manifest", "transcript"])),
             5 => format!("refs/register/sessions/{}/{id}", &id[..2]),
             6 => format!("refs/register/remotes/{name}/sessions/{}/{id}", &id[..2]),
+            7 => {
+                let class = rng.pick(&["format", "forma", "formats", "note"]);
+                format!("{class}/{}/{commit}/{record}", &commit[..2])
+            }
             _ => random_name(rng) + "/",
         };
         let text = if rng.below(8) == 0 {
@@ -292,16 +300,17 @@ fn k6_parsers_accept_only_what_a_builder_writes() {
 #[test]
 fn k6_validators_accept_exactly_their_grammar() {
     type Validator = fn(&str) -> bool;
-    let validators: [(Validator, Validator); 7] = [
+    let validators: [(Validator, Validator); 8] = [
         (is_remote_name, remote),
         (is_provider, provider),
         (is_native_id, native_id),
         (is_class, class),
+        (is_record_type, record_type),
         (is_kind, kind),
         (is_commit_id, |text| hex(text, &[40, 64])),
         (is_hash_id, |text| hex(text, &[64])),
     ];
-    let mut accepted = [0; 7];
+    let mut accepted = [0; 8];
     for seed in 0..CASES {
         let rng = &mut Rng::new(seed);
         let text = match rng.below(4) {

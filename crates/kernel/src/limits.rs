@@ -24,7 +24,7 @@ pub const MAX_NATIVE_ID_BYTES: usize = 128;
 /// The most bytes in the name of a remote.
 pub const MAX_REMOTE_NAME_BYTES: usize = 64;
 
-/// The most bytes in the name of a class directory of the ledger.
+/// The most bytes in the type of a record, and in the name of a class directory of the ledger.
 pub const MAX_CLASS_BYTES: usize = 16;
 
 /// The most bytes in the kind that a redaction marker names.

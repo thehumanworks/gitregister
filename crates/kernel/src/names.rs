@@ -14,6 +14,9 @@ use crate::sha256::hex_digest;
 pub const LEDGER_REF: &str = "refs/register/ledger";
 const SESSION_REFS: &str = "refs/register/sessions/";
 const REMOTE_REFS: &str = "refs/register/remotes/";
+const TEMP_REFS: &str = "refs/register/tmp/";
+/// What a temporary ref that holds a ledger commit is named after.
+const TEMP_LEDGER: &str = "ledger";
 
 /// The content of the file `format` in a ledger tree.
 pub const LEDGER_FORMAT: &[u8] = b"gitregister-ledger 1\n";
@@ -56,9 +59,15 @@ pub fn is_remote_name(text: &str) -> bool {
         && !text.ends_with(".lock")
 }
 
-/// True for a class directory name of FORMATS section 3.0: `[a-z]{1,16}`.
-pub fn is_class(text: &str) -> bool {
+/// True for the type of a record (FORMATS section 3.0): `[a-z]{1,16}`.
+pub fn is_record_type(text: &str) -> bool {
     is_made_of(text, MAX_CLASS_BYTES, |byte| byte.is_ascii_lowercase())
+}
+
+/// True for a class directory name of FORMATS section 3.0: `[a-z]{1,16}` and not `format`.
+pub fn is_class(text: &str) -> bool {
+    // A tree cannot hold a file and a directory of one name.
+    is_record_type(text) && text != FORMAT_PATH
 }
 
 /// (provider, native session ID) when `key` is a valid session key.
@@ -105,6 +114,64 @@ pub fn parse_remote_session_ref<'a>(remote: &str, name: &'a str) -> Option<&'a s
     }
     let name = name.strip_prefix(REMOTE_REFS)?.strip_prefix(remote)?;
     split_session_dir(name.strip_prefix("/sessions/")?)
+}
+
+/// The parts of the name of a temporary ref, which holds a new commit until the real ref moves to it
+/// (ARCHITECTURE section 5.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TempRef<'a> {
+    /// When the attempt to write started, in nanoseconds since 1970.
+    pub nanoseconds: u64,
+    /// The process that made the attempt.
+    pub process: u32,
+    /// Which attempt of the process it was.
+    pub number: u32,
+    /// The ID of the session whose commit it holds, or none for the ledger.
+    pub session: Option<&'a str>,
+}
+
+/// The name of a temporary ref, `refs/register/tmp/<nanoseconds>-<process>-<number>/<session ID or "ledger">`, when
+/// the session ID is valid.
+pub fn temp_ref(parts: TempRef<'_>) -> Option<String> {
+    let of = match parts.session {
+        None => TEMP_LEDGER,
+        Some(session_id) if is_hash_id(session_id) => session_id,
+        Some(_) => return None,
+    };
+    let nanoseconds = parts.nanoseconds.to_string();
+    let process = parts.process.to_string();
+    let number = parts.number.to_string();
+    Some(
+        [
+            TEMP_REFS,
+            &nanoseconds,
+            "-",
+            &process,
+            "-",
+            &number,
+            "/",
+            of,
+        ]
+        .concat(),
+    )
+}
+
+/// The parts of the name of a temporary ref, when it is exactly what `temp_ref` builds.
+pub fn parse_temp_ref(name: &str) -> Option<TempRef<'_>> {
+    let (run, of) = name.strip_prefix(TEMP_REFS)?.split_once('/')?;
+    let (nanoseconds, rest) = run.split_once('-')?;
+    let (process, number) = rest.split_once('-')?;
+    let session = match of {
+        TEMP_LEDGER => None,
+        session_id if is_hash_id(session_id) => Some(session_id),
+        _ => return None,
+    };
+    Some(TempRef {
+        nanoseconds: decimal(nanoseconds)?,
+        process: u32::try_from(decimal(process)?).ok()?,
+        number: u32::try_from(decimal(number)?).ok()?,
+        session,
+    })
 }
 
 /// The place of a record of a known class in a ledger tree.
@@ -212,6 +279,16 @@ pub(crate) fn is_made_of(text: &str, max: usize, allowed: fn(u8) -> bool) -> boo
 /// True for `[A-Za-z0-9._-]`.
 fn is_name_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-')
+}
+
+/// The number that `text` is when it is written as `to_string` writes it: digits, without a zero that it does not need.
+fn decimal(text: &str) -> Option<u64> {
+    let is_padded = text.len() > 1 && text.starts_with('0');
+    if is_padded || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    // Refuses the empty text, and what does not fit.
+    text.parse().ok()
 }
 
 /// The directory that an ID is stored in: its first two characters.

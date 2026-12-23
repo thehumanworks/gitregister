@@ -1,12 +1,15 @@
 //! The envelope, the session values, titles and errors of `register_core::record`, by example.
 
 use register_core::ids::{CommitId, RecordId, SessionKey, SnapshotId, Time};
+use register_core::ledger::{Content, Leaf, Ledger, MODE_FILE, TreeProblem};
 use register_core::record::{
     Body, EnvelopeKey, Evidence, Forge, Link, LinkKind, Manifest, Parsed, Provider, Record,
     RecordError, Scope, SessionBody, SessionEntry, SessionParts, Stats, StatsParts, Tombstone,
     TranscriptInfo, Void, derive_title, parse,
 };
 use register_kernel::canonical;
+use register_kernel::names::LEDGER_FORMAT;
+use register_kernel::sha256::hex_digest;
 
 const COMMIT: &str = "3f786850e387550fdab836ed7e6dc881de23001b";
 const HASH: &str = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
@@ -119,6 +122,41 @@ fn the_envelope_is_checked_in_the_order_of_the_format() {
     for text in ["", "{\"v\":1,\"t\":\"note\"}", "{\"t\":\"note\", \"v\":1}"] {
         let error = parse(text.as_bytes()).unwrap_err();
         assert!(matches!(error, RecordError::NotCanonical(_)), "{text}");
+    }
+}
+
+fn leaf<'a>(path: &'a str, bytes: &'a [u8]) -> Leaf<'a> {
+    Leaf {
+        path,
+        mode: MODE_FILE,
+        content: Content::Bytes(bytes),
+    }
+}
+
+// REQ-NFR-007, REQ-LEDGER-003: FORMATS section 3.0 keeps the word `format` from the classes, and not from the types.
+#[test]
+fn a_record_of_a_type_named_format_is_kept_but_not_in_a_class_of_that_name() {
+    let record = b"{\"t\":\"format\",\"v\":1}";
+    let unknown = Parsed::Unknown {
+        t: "format".to_string(),
+        v: 1,
+        key: None,
+    };
+    assert_eq!(parse(record), Ok(unknown));
+
+    let id = hex_digest(record);
+    for key in [COMMIT, HASH] {
+        let path = |class: &str| format!("{class}/{}/{key}/{id}", &key[..2]);
+        let own = path("formats");
+        let ledger = Ledger::read([leaf("format", LEDGER_FORMAT), leaf(&own, record)]).unwrap();
+        assert_eq!(ledger.unknown_format(), 1);
+        let kept = ledger.files().any(|file| file == (&*own, &record[..]));
+        assert!(kept, "{own}");
+
+        let other = path("format");
+        let error = Ledger::read([leaf("format", LEDGER_FORMAT), leaf(&other, record)]);
+        let error = error.unwrap_err();
+        assert_eq!((error.path, error.problem), (other, TreeProblem::Shape));
     }
 }
 

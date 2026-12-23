@@ -170,8 +170,8 @@ impl<'a> Envelope<'a> {
     fn read(value: &'a Value) -> Result<Self, RecordError> {
         let fields = Fields::new(value)?;
         let t = fields.required("t", text)?;
-        // The grammar of a type is that of a class directory.
-        if !names::is_class(t) {
+        // A type may have any name of the grammar, also `format`, which no class directory has.
+        if !names::is_record_type(t) {
             return Err(RecordError::BadValue("t"));
         }
         let v = fields.required("v", int)?;

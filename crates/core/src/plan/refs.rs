@@ -3,13 +3,10 @@
 
 use std::collections::BTreeMap;
 
-use register_kernel::names::LEDGER_REF;
+use register_kernel::names::{self, LEDGER_REF};
 
 use super::{SessionChange, Written};
 use crate::ids::{CommitId, SessionId};
-
-/// Where the temporary refs are. Nothing reads them.
-const TEMP_REFS: &str = "refs/register/tmp/";
 
 /// One attempt to write to the store. It names the temporary refs, so no two attempts may be equal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -51,26 +48,25 @@ impl TempRef {
             process,
             number,
         } = self.run;
-        let of = self.session.as_ref().map_or("ledger", SessionId::as_str);
-        format!("{TEMP_REFS}{nanoseconds}-{process}-{number}/{of}")
+        let parts = names::TempRef {
+            nanoseconds,
+            process,
+            number,
+            session: self.session.as_ref().map(SessionId::as_str),
+        };
+        // A `SessionId` is always valid, so there always is a name. Git refuses an empty one.
+        names::temp_ref(parts).unwrap_or_default()
     }
 
     /// The ref with this name, when the name is exactly what [`TempRef::name`] gives.
     pub fn parse(name: &str) -> Option<TempRef> {
-        let (run, of) = name.strip_prefix(TEMP_REFS)?.split_once('/')?;
-        let (nanoseconds, rest) = run.split_once('-')?;
-        let (process, number) = rest.split_once('-')?;
-        let run = Run {
-            nanoseconds: nanoseconds.parse().ok()?,
-            process: process.parse().ok()?,
-            number: number.parse().ok()?,
+        let parts = names::parse_temp_ref(name)?;
+        let session = match parts.session {
+            Some(id) => Some(SessionId::new(id)?),
+            None => None,
         };
-        let found = TempRef {
-            run,
-            session: SessionId::new(of),
-        };
-        // Refuses other spellings of a number, and every word but `ledger`.
-        (found.name() == name).then_some(found)
+        let run = Run::new(parts.nanoseconds, parts.process, parts.number);
+        Some(TempRef { run, session })
     }
 
     /// The attempt that made it.

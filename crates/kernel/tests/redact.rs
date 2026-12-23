@@ -313,6 +313,40 @@ fn the_size_limit_is_exact() {
     assert!(small.finish().as_str().is_empty());
 }
 
+// REQ-STORE-005, REQ-REDACT-001
+#[test]
+fn a_json_string_is_measured_in_its_escaped_form() {
+    let controls = plain(&"\u{1}".repeat(500));
+    let marked = replace("a\u{1}", &[span(0, 1, "k")]).unwrap();
+    for (piece, size) in [(&controls, 3_002), (&marked, 20), (&plain(""), 2)] {
+        for (room, fits) in [(size - 1, false), (size, true), (size + 1, true)] {
+            // One byte is there before, and it stays.
+            let mut assembler = Assembler::new(1 + room);
+            assembler.structural(b"[").unwrap();
+            let expected = if fits {
+                Ok(())
+            } else {
+                Err(AssembleError::TooLarge)
+            };
+            assert_eq!(assembler.json_string(piece), expected, "{size} in {room}");
+            // What was refused takes no room.
+            let left = if fits { room - size } else { room };
+            assert_eq!(assembler.structural(&vec![b'1'; left]), Ok(()));
+            assert_eq!(
+                assembler.structural(b"1"),
+                Err(AssembleError::TooLarge),
+                "{size} in {room}"
+            );
+            let output = assembler.finish();
+            assert_eq!(output.as_bytes().len(), 1 + room, "{size} in {room}");
+            let count = if fits { piece.count() } else { 0 };
+            assert_eq!(output.count(), count, "{size} in {room}");
+            let start = if fits { b"[\"" } else { b"[1" };
+            assert!(room == 1 || output.as_bytes().starts_with(start));
+        }
+    }
+}
+
 // REQ-REDACT-001
 #[test]
 fn errors_say_what_is_wrong() {

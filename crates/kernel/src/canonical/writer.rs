@@ -4,7 +4,7 @@ use std::fmt;
 
 use super::{Limits, Value};
 use crate::hex;
-use crate::limits::{MAX_DEPTH_CEILING, MAX_INT};
+use crate::limits::{MAX_DEPTH_CEILING, MAX_INT, bounded_add};
 
 /// Why a value has no canonical encoding.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,75 +50,108 @@ pub fn encode(value: &Value) -> Result<Vec<u8>, EncodeError> {
 
 /// The canonical bytes of `value`, within `limits`.
 pub fn encode_with(value: &Value, limits: Limits) -> Result<Vec<u8>, EncodeError> {
-    let mut out = Vec::new();
-    let max_depth = limits.max_depth.min(MAX_DEPTH_CEILING);
-    write_value(value, max_depth, limits.max_bytes, &mut out)?;
-    Ok(out)
+    let mut bytes = Vec::new();
+    let mut out = Output {
+        bytes: &mut bytes,
+        max_bytes: limits.max_bytes,
+        is_over: false,
+    };
+    write_value(value, limits.max_depth.min(MAX_DEPTH_CEILING), &mut out)?;
+    Ok(bytes)
 }
 
 /// Appends `text` as a canonical JSON string, with its quotes, to `out`. Fails only when `text`
 /// contains U+0000, and then leaves `out` as it was.
 pub fn write_string(text: &str, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+    let mut out = Output {
+        bytes: out,
+        // No vector gets this long, so everything fits.
+        max_bytes: usize::MAX,
+        is_over: false,
+    };
+    write_text(text, &mut out)
+}
+
+/// Where the encoding goes. Only `add` makes it longer, and never longer than `max_bytes`.
+struct Output<'a> {
+    bytes: &'a mut Vec<u8>,
+    max_bytes: usize,
+    /// Whether something did not fit, which cannot be undone.
+    is_over: bool,
+}
+
+impl Output<'_> {
+    /// Appends `piece` if it fits.
+    fn add(&mut self, piece: &[u8]) {
+        if bounded_add(self.bytes.len(), piece.len(), self.max_bytes).is_none() {
+            self.is_over = true;
+        } else {
+            self.bytes.extend_from_slice(piece);
+        }
+    }
+}
+
+/// Appends `text` as a string, up to the first part that does not fit.
+fn write_text(text: &str, out: &mut Output<'_>) -> Result<(), EncodeError> {
     if text.contains('\0') {
         return Err(EncodeError::NulInString);
     }
-    out.push(b'"');
+    out.add(b"\"");
     for &byte in text.as_bytes() {
+        if out.is_over {
+            break;
+        }
         match byte {
-            b'"' => out.extend(b"\\\""),
-            b'\\' => out.extend(b"\\\\"),
+            b'"' => out.add(b"\\\""),
+            b'\\' => out.add(b"\\\\"),
             0x00..=0x1f => {
-                out.extend(b"\\u00");
-                out.extend(hex::encode(&[byte]).as_bytes());
+                out.add(b"\\u00");
+                out.add(hex::encode(&[byte]).as_bytes());
             }
-            _ => out.push(byte),
+            _ => out.add(&[byte]),
         }
     }
-    out.push(b'"');
+    out.add(b"\"");
     Ok(())
 }
 
-/// Appends `value`, which may have up to `depth` levels, unless `out` gets longer than `max_bytes`.
-fn write_value(
-    value: &Value,
-    depth: usize,
-    max_bytes: usize,
-    out: &mut Vec<u8>,
-) -> Result<(), EncodeError> {
+/// Appends `value`, which may have up to `depth` levels. Fails with `TooLarge` when it does not fit, and with what
+/// else is wrong with it when that comes before its end.
+fn write_value(value: &Value, depth: usize, out: &mut Output<'_>) -> Result<(), EncodeError> {
     let Some(below) = depth.checked_sub(1) else {
         return Err(EncodeError::TooDeep);
     };
     match value {
-        Value::Bool(true) => out.extend(b"true"),
-        Value::Bool(false) => out.extend(b"false"),
+        Value::Bool(true) => out.add(b"true"),
+        Value::Bool(false) => out.add(b"false"),
         Value::Int(value) if *value > MAX_INT => return Err(EncodeError::IntTooLarge),
-        Value::Int(value) => out.extend(value.to_string().as_bytes()),
-        Value::Str(text) => write_string(text, out)?,
+        Value::Int(value) => out.add(value.to_string().as_bytes()),
+        Value::Str(text) => write_text(text, out)?,
         Value::Array(items) => {
-            out.push(b'[');
+            out.add(b"[");
             for (index, item) in items.iter().enumerate() {
                 if index > 0 {
-                    out.push(b',');
+                    out.add(b",");
                 }
-                write_value(item, below, max_bytes, out)?;
+                write_value(item, below, out)?;
             }
-            out.push(b']');
+            out.add(b"]");
         }
         Value::Object(entries) => {
-            out.push(b'{');
+            out.add(b"{");
             for (index, (key, item)) in entries.iter().enumerate() {
                 if index > 0 {
-                    out.push(b',');
+                    out.add(b",");
                 }
-                write_string(key, out)?;
-                out.push(b':');
-                write_value(item, below, max_bytes, out)?;
+                write_text(key, out)?;
+                out.add(b":");
+                write_value(item, below, out)?;
             }
-            out.push(b'}');
+            out.add(b"}");
         }
     }
-    // Every inner value was checked here too, so a value far over the limit is not written to its end.
-    if out.len() > max_bytes {
+    // Every inner value ends here too, so nothing is looked at after the first one that does not fit.
+    if out.is_over {
         return Err(EncodeError::TooLarge);
     }
     Ok(())

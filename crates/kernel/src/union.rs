@@ -30,6 +30,8 @@ impl<K: fmt::Debug> fmt::Display for UnionError<K> {
     }
 }
 
+impl<K: fmt::Debug> std::error::Error for UnionError<K> {}
+
 /// The entries of both inputs, sorted by key.
 pub fn union<K: Ord + Clone, V: Eq + Clone>(
     a: &[(K, V)],

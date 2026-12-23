@@ -144,6 +144,18 @@ fn validators_accept_exactly_their_grammar() {
         case(is_class, "class", "a-b", false),
         case(is_class, "class", &"z".repeat(16), true),
         case(is_class, "class", &"z".repeat(17), false),
+        // The file at the top of a ledger has this name.
+        case(is_class, "class", "format", false),
+        case(is_class, "class", "forma", true),
+        case(is_class, "class", "formats", true),
+        case(is_record_type, "type", "", false),
+        case(is_record_type, "type", "link", true),
+        case(is_record_type, "type", "format", true),
+        case(is_record_type, "type", "Link", false),
+        case(is_record_type, "type", "a1", false),
+        case(is_record_type, "type", "a-b", false),
+        case(is_record_type, "type", &"z".repeat(16), true),
+        case(is_record_type, "type", &"z".repeat(17), false),
     ];
     for (check, name, text, expected) in cases {
         assert_eq!(check(&text), expected, "{name}: {text:?}");
@@ -376,9 +388,15 @@ fn record_paths_of_any_class_are_read() {
         assert_eq!(parse_record_path(&path), Some(expected));
     }
     let widest = "n".repeat(16);
-    assert!(parse_record_path(&format!("{widest}/ab/{short}/{RECORD}")).is_some());
+    for class in [&widest, "forma", "formats", "xformat"] {
+        let path = format!("{class}/ab/{short}/{RECORD}");
+        assert_eq!(parse_record_path(&path).unwrap().class, class);
+    }
     for path in [
         FORMAT_PATH.to_string(),
+        // No class: a tree cannot hold a file and a directory of one name (FORMATS section 3.0).
+        format!("format/ab/{short}/{RECORD}"),
+        format!("format/ab/{long}/{RECORD}"),
         format!("notes/ac/{short}/{RECORD}"),
         format!("notes/a/{short}/{RECORD}"),
         format!("notes/ab3/{short}/{RECORD}"),
@@ -393,5 +411,92 @@ fn record_paths_of_any_class_are_read() {
         format!("notes/ab/{short}"),
     ] {
         assert_eq!(parse_record_path(&path), None, "{path:?}");
+    }
+}
+
+// REQ-STORE-007, REQ-NFR-008
+#[test]
+fn a_temporary_ref_names_its_run_and_what_it_is_of() {
+    let widest = (u64::MAX, u32::MAX, u32::MAX);
+    let widest_run = "18446744073709551615-4294967295-4294967295";
+    for ((nanoseconds, process, number), run) in [
+        ((0, 0, 0), "0-0-0"),
+        ((12, 34, 5), "12-34-5"),
+        ((10, 200, 3_000), "10-200-3000"),
+        (widest, widest_run),
+    ] {
+        for (session, of) in [(None, "ledger"), (Some(LONG), LONG)] {
+            let parts = TempRef {
+                nanoseconds,
+                process,
+                number,
+                session,
+            };
+            let name = format!("refs/register/tmp/{run}/{of}");
+            assert_eq!(temp_ref(parts).as_ref(), Some(&name));
+            assert_eq!(parse_temp_ref(&name), Some(parts), "{name}");
+        }
+    }
+    let upper = LONG.to_uppercase();
+    for bad in ["", "ledger", "other", "../x", SHORT, &LONG[1..], &upper] {
+        let parts = TempRef {
+            nanoseconds: 1,
+            process: 2,
+            number: 3,
+            session: Some(bad),
+        };
+        assert_eq!(temp_ref(parts), None, "{bad:?}");
+    }
+}
+
+// REQ-STORE-007, REQ-NFR-008
+#[test]
+fn only_the_name_of_a_temporary_ref_is_read_as_one() {
+    for rest in [
+        "",
+        "/",
+        "12-34-5",
+        "12-34-5/",
+        "12-34-5/other",
+        "12-34-5/ledger/x",
+        "12-34-5/ledger/",
+        "12-34-5//ledger",
+        "/12-34-5/ledger",
+        "12-34/ledger",
+        "12-34-5-6/ledger",
+        "12-34-/ledger",
+        "12--5/ledger",
+        "-34-5/ledger",
+        "--/ledger",
+        "+12-34-5/ledger",
+        "12-+34-5/ledger",
+        "12-34-+5/ledger",
+        "012-34-5/ledger",
+        "12-034-5/ledger",
+        "12-34-05/ledger",
+        "12-34-00/ledger",
+        " 12-34-5/ledger",
+        "a-34-5/ledger",
+        "12-34-\u{661}/ledger",
+        "12-34-4294967296/ledger",
+        "12-4294967296-5/ledger",
+        "18446744073709551616-1-1/ledger",
+        "12-34-5/LEDGER",
+        "12-34-5/ledger\n",
+        &format!("12-34-5/{SHORT}"),
+        &format!("12-34-5/{}", LONG.to_uppercase()),
+        &format!("12-34-5/9f/{LONG}"),
+    ] {
+        let name = format!("refs/register/tmp/{rest}");
+        assert_eq!(parse_temp_ref(&name), None, "{name:?}");
+    }
+    for name in [
+        LEDGER_REF,
+        "refs/register/tmp",
+        "12-34-5/ledger",
+        "x/refs/register/tmp/12-34-5/ledger",
+        "refs/register/temp/12-34-5/ledger",
+    ] {
+        assert_eq!(parse_temp_ref(name), None, "{name:?}");
     }
 }

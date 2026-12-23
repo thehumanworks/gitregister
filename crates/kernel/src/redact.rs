@@ -227,25 +227,12 @@ impl Assembler {
     ///
     /// Unlike the canonical form this has the five short escapes and allows U+0000.
     pub fn json_string(&mut self, piece: &Redacted) -> Result<(), AssembleError> {
-        let mut quoted = vec![b'"'];
-        for &byte in &piece.bytes {
-            match byte {
-                b'"' => quoted.extend(b"\\\""),
-                b'\\' => quoted.extend(b"\\\\"),
-                0x08 => quoted.extend(b"\\b"),
-                0x0c => quoted.extend(b"\\f"),
-                b'\n' => quoted.extend(b"\\n"),
-                b'\r' => quoted.extend(b"\\r"),
-                b'\t' => quoted.extend(b"\\t"),
-                0x00..=0x1f => {
-                    quoted.extend(b"\\u00");
-                    quoted.extend(hex::encode(&[byte]).as_bytes());
-                }
-                _ => quoted.push(byte),
-            }
+        let before = self.output.bytes.len();
+        let result = self.quoted(piece);
+        if result.is_err() {
+            self.output.bytes.truncate(before);
         }
-        quoted.push(b'"');
-        self.append(&quoted, piece.count)
+        result
     }
 
     /// Appends JSON structure. Every byte must be one of `{}[]:,0123456789-+.eE`, a letter of `true`,
@@ -262,7 +249,29 @@ impl Assembler {
         self.output
     }
 
-    /// Appends `bytes`, which hold `count` markers, unless the output gets too long.
+    /// Appends the string of `json_string` up to the first part that has no room.
+    fn quoted(&mut self, piece: &Redacted) -> Result<(), AssembleError> {
+        self.append(b"\"", 0)?;
+        for &byte in &piece.bytes {
+            match byte {
+                b'"' => self.append(b"\\\"", 0)?,
+                b'\\' => self.append(b"\\\\", 0)?,
+                0x08 => self.append(b"\\b", 0)?,
+                0x0c => self.append(b"\\f", 0)?,
+                b'\n' => self.append(b"\\n", 0)?,
+                b'\r' => self.append(b"\\r", 0)?,
+                b'\t' => self.append(b"\\t", 0)?,
+                0x00..=0x1f => {
+                    self.append(b"\\u00", 0)?;
+                    self.append(hex::encode(&[byte]).as_bytes(), 0)?;
+                }
+                _ => self.append(&[byte], 0)?,
+            }
+        }
+        self.append(b"\"", piece.count)
+    }
+
+    /// Appends `bytes`, which hold `count` markers, unless the output gets too long. Nothing else makes it longer.
     fn append(&mut self, bytes: &[u8], count: u32) -> Result<(), AssembleError> {
         if bounded_add(self.output.bytes.len(), bytes.len(), self.max_bytes).is_none() {
             return Err(AssembleError::TooLarge);

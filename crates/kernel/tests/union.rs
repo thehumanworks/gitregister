@@ -92,3 +92,10 @@ fn an_error_says_what_is_wrong_with_which_map() {
     let is_plain = hostile.chars().all(|c| c == ' ' || c.is_ascii_graphic());
     assert!(is_plain, "{hostile:?}");
 }
+
+// REQ-LEDGER-002
+#[test]
+fn a_union_error_is_an_error_of_std() {
+    let error: Box<dyn std::error::Error> = Box::new(UnionError::Conflict("a/b"));
+    assert_eq!(error.to_string(), UnionError::Conflict("a/b").to_string());
+}

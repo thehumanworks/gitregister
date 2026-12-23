@@ -1,5 +1,7 @@
 //! K4: span replacement and assembly.
 
+use std::fmt;
+
 use register_kernel::canonical::write_string;
 use register_kernel::redact::{AssembleError, Assembler, Redacted, Span, replace};
 
@@ -33,10 +35,22 @@ const CHARS: &[char] = &[
 const KINDS: &[&str] = &["k", "github-token", "aws-9", "abcdefghijklmnopqrstuvwx"];
 
 /// A text and spans in it, each with its two ends counted in characters.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 struct Case {
     chars: Vec<char>,
     spans: Vec<(usize, usize, &'static str)>,
+}
+
+/// Shows the length of the text and the bounds of the spans. No test near transcripts prints a text.
+impl fmt::Debug for Case {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let bounds = self.spans.iter().map(|&(start, end, _)| start..end);
+        f.debug_struct("Case")
+            .field("characters", &self.chars.len())
+            .field("bytes", &self.text().len())
+            .field("spans", &bounds.collect::<Vec<_>>())
+            .finish()
+    }
 }
 
 impl Case {
@@ -214,4 +228,16 @@ fn k4_assembly_writes_a_whole_piece_or_nothing() {
         assert_eq!(output.count(), count, "seed {seed}");
     }
     assert!(refused.iter().all(|&count| count > 1_000), "{refused:?}");
+}
+
+// REQ-REDACT-001
+#[test]
+fn a_failing_case_shows_sizes_and_no_text() {
+    let case = Case {
+        chars: "hunter2é".chars().collect(),
+        spans: vec![(0, 7, "github-token"), (1, 3, "k")],
+    };
+    let shown = format!("{case:?}");
+    let expected = "Case { characters: 8, bytes: 9, spans: [0..7, 1..3] }";
+    assert_eq!(shown, expected);
 }
