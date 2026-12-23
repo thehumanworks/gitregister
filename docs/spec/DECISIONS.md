@@ -328,6 +328,8 @@ First, the age of a file says nothing about the file that is removed a moment la
 
 **Cost.** On a file system without locks (rare: some network and user-space file systems), a Git writer that is killed while it holds a ref lock stops capture in that repository until the person runs `repair --nothing-running`; `status` and `doctor` say so, the events wait, and nothing is lost. On a file system that answers `ENOLCK` for good, nothing is written at all and `doctor` says why.
 
+**Added with M2-2c (2026-12-23).** "Not supported" is `ErrorKind::Unsupported`, and on Apple systems also error 45, which this Rust does not map to that kind and which is what macOS answers for a file on such a file system. Every ref under `refs/register/tmp/` is the register's: one whose name is not that of a temporary ref of this version is counted, mentioned by `doctor`, never removed by a writer (a newer version may have made it), and removed on the person's word. Without locks a writer looks for a fixed-name lock of Git before it makes any object, so failed writes leave nothing behind.
+
 ## D36. A compressed transcript is unpacked by the `zstd` program, when there is one (2026-12-23)
 
 The counting run of M3-3 over the owner's Codex sessions found 3,657 of 3,728 rollout files compressed: Codex turns a file that is about a week old into `.jsonl.zst`. A capture at the end of a session, or at a commit, reads the file long before that. `scan` and `import` do not: on a machine where gitregister is installed today, nearly all earlier Codex sessions are in files it cannot read, and linking those is the first thing a new user sees.

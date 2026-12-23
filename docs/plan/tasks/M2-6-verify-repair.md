@@ -75,3 +75,9 @@ If the queries packet (M2-5b) runs at the same time, it works in another copy an
 ## Out of scope
 
 Remote ledgers and `trusted` (M4). Signatures (M4). Retrying failed events (M3). `purge`, `scrub` and removing tombstoned content (M5). `check` (M6). Hooks (M3).
+
+## From M2-2c and the end-to-end tests (2026-12-23)
+
+- `repair --nothing-running` calls `tidy_undisturbed`, which removes the fixed-name locks of Git and every strange ref under `refs/register/tmp/` (D35 with its addition). `repair` without the option reports both and says which option removes them. The end-to-end test `every_ref_under_tmp_is_a_leftover` (`tests/e2e/tests/concurrency.rs` or `footprint.rs`) must pass after this packet.
+- `tests/e2e/tests/verify_repair.rs` has 15 black-box tests for the two commands, written from the specification alone. They are the acceptance of this packet beside its own list: run `cargo test -p e2e --test verify_repair` against the built binary, and report each test that still fails with the reason (a difference from the specification is fixed here; a test that asks for something the specification does not say is reported, not bent).
+

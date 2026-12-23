@@ -107,3 +107,8 @@ Must not change: kernel, the rest of core, adapters, host, the Markdown and HTML
 ## Out of scope
 
 `log`, `blame`, `why`, `stats`, `export` (M5 and M6). The drain, hooks and remotes (M3, M4). Lineage fallbacks. Fetching a transcript. A pager.
+
+## From the end-to-end tests (2026-12-23)
+
+`tests/e2e/tests/queries.rs` has 27 black-box tests for `link`, `unlink`, `show`, `sessions` and `transcript`, written from the specification alone. They are the acceptance of this packet beside its own list: run `cargo test -p e2e --test queries` against the built binary, and report each test that still fails with the reason (a difference from the specification is fixed here; a test that asks for something the specification does not say is reported, not bent). `transcript` for a session that was never captured ends with status 2.
+
