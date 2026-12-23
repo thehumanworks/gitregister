@@ -76,7 +76,7 @@ Rules for all of them:
 
 Exactly the last paragraph of ARCHITECTURE §5.2 and FORMATS §7:
 
-- Order of checks, cheapest first: the source argument is `message`; a marker names a session; then `register.trailer` is true in the repository's configuration (one Git call, `config --type=bool --get`); then the file.
+- Order of checks, cheapest first: the source argument is `message` and the environment's `GIT_EDITOR` is exactly `:` (Git sets that for the hook when it will open no editor; with `git commit -m x -e` the source is `message` too and the file already holds comment lines); a marker names a session; then `register.trailer` is true in the repository's configuration (one Git call, `config --type=bool --get`); then the file.
 - The trailer is `Agent-Session: <provider>:<native ID>`. With two markers that name sessions there are two trailers, in provider order.
 - The file is the path Git gave, relative to the worktree's top. It is read (at most 1 MiB; a larger message gets no trailer), changed as FORMATS §7 says, and replaced atomically. A file that is a symbolic link is not written. A message that already has this exact trailer line, in any letter case of the name, is not changed. The bytes before the added text are unchanged, also when they are not valid UTF-8; the message ends with exactly one newline after the trailer.
 - Where the trailer goes is a pure function in `core` from the message bytes and the trailers to the new bytes, with table tests: an empty message, one line, a body, a last paragraph of trailers, a last paragraph that only looks like one (`Note: this` followed by an ordinary line), no final newline, several final newlines, CRLF line ends (kept), a trailer already there.
@@ -108,3 +108,11 @@ A test in `crates/cli/tests` (in the manner of the store's measuring tests) runs
 - `drain` (M3-5); writing `state/sessions` (the drain does); `init`, `uninstall`, the scripts in `.git/hooks` and the agents' settings files (M3-6); `register.<remote>.auto` and starting `sync` after a push (M4); `pause` and `resume` as commands (M3-6; here only the file is respected).
 - Looking for a transcript from a marker's session ID (M3-5 with the adapters' function).
 - A real Claude Code or Codex session (M3-8).
+
+## From part a (accepted), for part b
+
+- Part a is `core::event`, `core::marker`, `core::trailer`; its report lists what the hooks call. An event value that exists is always a file the drain accepts, so the hook builds the value and writes `encode()`; when the value cannot be built (a path that is not absolute or not UTF-8, a remote that is not a name), the hook writes nothing.
+- `pre-push`: when the user pushes to an address, Git gives the hook that address in the place of the name, and it can hold a password. It is not a remote name, so nothing is written and nothing is logged, and the address is never copied anywhere.
+- A marker variable whose value is not UTF-8 counts as not set.
+- `post-rewrite` can get many pairs: read standard input in blocks of 256 pairs and write one event for each block, so that memory stays bounded.
+- A test with real Git for the editor rule: `git commit -m x -e` with `GIT_EDITOR` set to a script that changes nothing gets no trailer.
