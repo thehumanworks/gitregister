@@ -114,6 +114,20 @@ Added acceptance, besides everything above (which still holds, with fixtures bro
 
 If a property fails and you cannot make it hold within the grammar as written, do not weaken the property and do not change the grammar by yourself: report the smallest failing input and stop on that point.
 
+## Revision 3 (after the second report)
+
+The long run found two inputs where a second pass reported more. Both are settled in `docs/spec/DETECTORS.md`:
+
+- **A line ends before the first CR or LF** (§1). This is simpler than the rule the report proposed and is not the same: a CR in the middle of a line ends a quoted value too.
+- **A value to the end of the word** is left alone only when the unquoted value at the same place is left alone too (§3). This is the report's proposal 2.
+- The five readings of the report's point 3 are confirmed; three of them are now in the text.
+
+Added acceptance:
+
+21. Both inputs of the report are table tests, with their neighbours: the CR case for each quote kind and each exempt value, with a literal that takes the LF, the CR, both, and the CR with bytes before it; the line-start case for each first character of the cut exceptions and each stopper of the unquoted form.
+22. The long release-build run (same sizes) holds for all nine properties with the code as it is in the repository, not in a scratch variant, and the report says so with the number of seeds.
+23. The generator of the gate's own property run produces both families (a seed count that fits the time limit is enough; say in the report how often each family comes up).
+
 ## Out of scope
 
 Reading files or the environment (host, M2). The `redact --check` command (M2). Adapters. Stats such as prompt counts. Changing the kernel.

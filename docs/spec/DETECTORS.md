@@ -8,7 +8,7 @@ Detectors run over **text units** (ARCHITECTURE §6). For a line of a JSON Lines
 
 A detector reports spans `(start, end, kind)` in bytes of the unit. All detectors run on every unit, each one independently of what the others find (row 8 alone looks at row 7), and every place where a grammar can start is tried, also inside a finding of the same or another detector. Their spans are merged by the kernel (`redact::replace`), so one stretch of text gets one marker, with the kind of the span that starts first (the longer one on a tie, then the earlier row of the table in §2, then `literal`, then `env`).
 
-Notation: `ALNUM` = `[A-Za-z0-9]`; `URLSAFE` = `[A-Za-z0-9_-]`; a *blank* is a space or a tab; *whitespace* and `\s` are the six bytes 0x09 to 0x0D and 0x20. "In any letter case" is about the letters A to Z only. Counts are bytes. A repetition `{a,b}` is greedy: the match takes as many as there are, up to `b`; if more than `b` follow, the first `b` are still a match. A **marker** is `[REDACTED:` + a kind of this file + `]`, exactly. A **line** of a unit starts at the start of the unit or after an LF, and ends before its LF, before a CR that stands directly before that LF, or at the end of the unit.
+Notation: `ALNUM` = `[A-Za-z0-9]`; `URLSAFE` = `[A-Za-z0-9_-]`; a *blank* is a space or a tab; *whitespace* and `\s` are the six bytes 0x09 to 0x0D and 0x20. "In any letter case" is about the letters A to Z only. Counts are bytes. A repetition `{a,b}` is greedy: the match takes as many as there are, up to `b`; if more than `b` follow, the first `b` are still a match. A **marker** is `[REDACTED:` + a kind of this file + `]`, exactly. A **line** of a unit starts at the start of the unit or after an LF, and ends before the first CR or LF after its start, or at the end of the unit. (So a CR is never part of a value that runs to the end of its line, whatever follows the CR.)
 
 **Left boundary** means the match starts at the start of the unit, or after a byte that is not `ALNUM`, or after an escape as JSON writes it: the letter of `\b`, `\f`, `\n`, `\r` or `\t`, or the fourth hex digit of `\uXXXX`. This looks at the bytes as they stand and does not ask whether the backslash is itself escaped. (A JSON line that is searched as text, because it is cut off or too long, still has its escapes, and so does a string that holds text which was escaped once more. There `\nghp_…` is a token at the start of a line.)
 
@@ -27,7 +27,7 @@ Two rules hold for every detector.
    A value that begins with a marker, or with backslashes and a marker, is empty, so it is never a finding: a secret that was replaced is not reported again.
 3. *A marker is not a boundary.* The position right after a marker is never a left boundary and never the start of a name (§3) or of a row 8 match. Where a grammar says "not followed by" a class (rows 7, 8 and 10), the start of a marker counts as a byte of that class.
 
-Why this is stable: whether a byte belongs to a value depends only on the text before it, so a first pass replaces a value from its first byte and a second pass finds a marker there. A value that the first pass left alone because of an exception can change in two ways. A marker inside it makes it shorter, and the cut exceptions cover every beginning of a value that an exception covers. A marker in place of its closing quote can leave the backslashes of that quote behind it, which is why those are not part of a cut value.
+Why this is stable: whether a byte belongs to a value depends only on the text before it, so a first pass replaces a value from its first byte and a second pass finds a marker there. A value that the first pass left alone because of an exception can change in two ways. A marker inside it makes it shorter, and the cut exceptions cover every beginning of a value that an exception covers. A marker in place of its closing quote can leave the backslashes of that quote behind it, which is why those are not part of a cut value. A marker in place of a line break leaves no CR in the value, because a line ends before its CR. And a marker can take away the start of a line, but it cannot make one, so a value to the end of the word can become an unquoted one and never the other way round; §3 ties the first to the second.
 
 ## 2. Built-in detectors
 
@@ -76,14 +76,14 @@ The separator is the first of these that stands there: `===`, `==`, `:=`, `=>`, 
 The value is the first of these that applies. It has at least 1 byte; an empty quoted value (`""`) is no finding, and the other forms are not tried in its place:
 
 - **quoted**, when it starts with a quote `q` with `n` backslashes: the bytes after it, up to the next `q` (the same character, also for a backtick) on the same line that has exactly `n` backslashes directly before it; those backslashes are not part of the value. If the line has no such closing quote, the value runs to the end of the line;
-- **to the end of the word**, when the name starts its line (after optional blanks and an optional `export` with blanks), the separator is `=` and no blank stands on either side of it, as in an env file or a shell assignment: the longest run of bytes that are not whitespace;
+- **to the end of the word**, when the name starts its line (after optional blanks and an optional `export` with blanks), the separator is `=` and no blank stands on either side of it, as in an env file or a shell assignment: the longest run of bytes that are not whitespace. Such a value is left alone only when the unquoted value that starts at the same place is left alone too (one that is empty counts as left alone). In a text without markers that is always so; the condition is there for Stable, because a marker in place of the start of the line turns the one form into the other;
 - **unquoted**: the longest run of bytes that are not whitespace and not one of ``" ' ` ; , & ) } ] < >``.
 
 **In JSON structure** (the key and the value of a member are separate text units, so the text rules cannot see these):
 
 - an object member whose key is a name as above (the whole key) and whose value is a string: the whole string is the value, kind `assignment`;
-- an object that has a member `name` whose value is a string that is a name as above, and a member `value` whose value is a string (an environment entry, as Kubernetes and many tools write it): that string is the value, kind `assignment`;
-- an object member whose key, in any letter case, is `authorization` or ends in `-authorization`, and whose value is a string: the whole string, with its line breaks and quotes if it has any, is the value of row 12 (the scheme stays), kind `authorization`.
+- an object that has a member `name` (this key exactly, in lower case) whose value is a string that is a name as above, and a member `value` (likewise) whose value is a string (an environment entry, as Kubernetes and many tools write it): that string is the value, kind `assignment`;
+- an object member whose key, in any letter case, is `authorization` or ends in `-authorization`, and whose value is a string: the whole string, with its line breaks and quotes if it has any, is the value of row 12 (the scheme stays; trailing blanks are part of it here), kind `authorization`.
 
 Numbers, `true`, `false` and `null` under such keys are not changed (REQ-REDACT-004 keeps the structure of a line). The exceptions below hold for these values too, except the first; a value of these rules is unquoted for the purposes of this file, and a marker cuts it like any other.
 
@@ -97,6 +97,8 @@ A value is not reported when:
   - `<…>`: it starts with `<` and ends with `>` (a value of the unquoted form cannot start with `<`, so `token=<your-token>` is no finding either);
   - `$(…` and `{{…`: it starts with `$(` or `{{`, whatever follows;
   - `${…`: it starts with `${`. It is **not** a reference, and is reported, when it gives a default that is not empty: after `${` come `[A-Za-z0-9_]{0,64}`, an optional `:`, one of `-`, `=`, `+`, and a byte that is not `}` (`${DB_PASSWORD:-hunter2}`).
+
+Whether an unquoted value is shorter than 6 bytes is asked after the backslashes before a cutting marker are taken off.
 
 These exceptions keep ordinary prose and templates readable. They do not apply to rows 1 to 13: a token inside such a value is still found by its own detector. For a cut value, Stable rule 2 adds its own exceptions.
 
