@@ -59,7 +59,7 @@ SHA-256 is used for all our own identifiers whatever object format the repositor
   log                         one line per failure (no transcript content, REQ-NFR-006)
 ```
 
-The store is created by `git register init` or by the first command that needs it. Linked worktrees share it because they share the common directory. Nothing in it is reachable from the code repository, so `git log --all`, `git gc`, IDE ref lists, and ordinary fetches and pushes never see or send it (REQ-STORE-001, REQ-SYNC-006). What a mirror push does to records that are already on a remote is in §5.5.
+The store is created by `git register init` or by the first command that needs it: one that writes (`import`, `link`, the drain). A command that only reads never creates it; without a store `status` and `doctor` say that nothing is recorded here, and a command that was asked for something a store would hold (`show`, `transcript`, `verify`) ends with status 2. Linked worktrees share it because they share the common directory. Nothing in it is reachable from the code repository, so `git log --all`, `git gc`, IDE ref lists, and ordinary fetches and pushes never see or send it (REQ-STORE-001, REQ-SYNC-006). What a mirror push does to records that are already on a remote is in §5.5.
 
 ### 4.2 Refs
 
@@ -179,6 +179,8 @@ A crash anywhere leaves events in the queue, and the next drain works from the s
 "Without locks" is what the operating system says when it is asked for the lock and answers that the operation is not supported. Any other failure to take the lock (no memory for it, an interrupted call, an error of the disk) is a failure of the write, which is tried again like every failed write: a writer never goes on without the lock because of an error that another writer on the same file system might not get.
 
 **Packing** (DECISIONS D30). Git's automatic maintenance is off in the store (§7.1), so that no Git starts a background process inside somebody's commit, and each write adds a few loose objects (six for one link). The detached drain packs (the one a hook starts; a drain that a command runs before it reads does not): after it has written, and while it holds `lock`, it runs `git gc --auto` in the store, in its own foreground, with Git's own thresholds given on the command line (about 6,700 loose objects, 50 packs) and unreachable objects kept for two weeks. `repair` does the same without the thresholds. No command that a person waits for packs, and `purge` and `scrub` prune on their own (§5.6).
+
+A command that a person runs waits up to 10 seconds for `lock` and then ends with status 2 and "another gitregister command is running; try again": nothing was written, and running it again is always safe. A command that finds nothing to write takes no lock, so it also cleans nothing: what a killed writer left stays until the next write or `repair`.
 
 The drain never uses the network. Every command that reads drains first, waiting for the lock, so its answer is current; only `sync`, `fetch`, `purge` and `scrub` contact a remote.
 
