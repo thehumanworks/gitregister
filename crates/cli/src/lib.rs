@@ -25,11 +25,11 @@ mod nearest;
 pub mod output;
 pub mod parse;
 mod place;
+mod real_paths;
 mod redact;
 mod source;
 pub mod status;
 pub mod table;
-pub mod tally;
 mod words;
 mod worktrees;
 
@@ -37,12 +37,13 @@ use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::Path;
 
+use register_core::json::Json;
 use register_host::{Host, HostError};
 use register_render::terminal::Safe;
 
 pub use machine::Machine;
 use output::{Answer, print};
-use parse::{Request, UsageError, Value, asks_for_json, parse};
+use parse::{Request, UsageError, Value, parse};
 use table::{Action, COMMANDS, DIRECTORY, HELP, JSON};
 
 /// The version of the program.
@@ -67,13 +68,12 @@ pub fn run<M: Machine>(
     err: &mut dyn Write,
 ) -> u8 {
     let program = name_of(start.called);
-    let (answer, as_json) = match parse(COMMANDS, start.arguments) {
-        Ok(request) => (answer(&request, program, start, open), request.has(&JSON)),
-        Err(error) => {
-            let as_json = asks_for_json(COMMANDS, start.arguments);
-            (refuse(&error, program), as_json)
-        }
+    let (answer, request) = match parse(COMMANDS, start.arguments) {
+        Ok(request) => (answer(&request, program, start, open), request),
+        Err(refused) => (refuse(&refused.error, program), refused.request),
     };
+    // The help is text whatever else is asked for.
+    let as_json = request.has(&JSON) && !request.has(&HELP);
     print(answer, as_json, out, err)
 }
 
@@ -95,7 +95,11 @@ fn answer<M: Machine>(
         return show_help(request.command, program);
     }
     if request.has(&table::VERSION) {
-        return Answer::done(vec![Safe::escape(&format!("gitregister {VERSION}"))]);
+        let version = Json::String(VERSION.to_string());
+        return Answer {
+            json: vec![("version".to_string(), version)],
+            ..Answer::done(vec![Safe::escape(&format!("gitregister {VERSION}"))])
+        };
     }
     let Some(command) = request.command else {
         return show_help(None, program);

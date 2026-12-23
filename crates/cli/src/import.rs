@@ -7,7 +7,7 @@ mod show;
 mod store;
 
 use register_core::capture::{Captured, Prepared, Settings, Source, prepare, settled};
-use register_core::ids::{SessionId, SnapshotId};
+use register_core::ids::SnapshotId;
 use register_core::record::Scope;
 use register_host::{HostError, Layout};
 use register_kernel::limits::MAX_CANONICAL_BYTES;
@@ -15,13 +15,11 @@ use register_kernel::limits::MAX_CANONICAL_BYTES;
 use crate::config;
 use crate::machine::Machine;
 use crate::output::Answer;
-use crate::place::{StoreState, store_state};
+use crate::place::{StoreState, enter, store_state};
+use crate::real_paths::RealPaths;
 use crate::redact::limits;
 use crate::{advice, source, worktrees};
 use store::Stored;
-
-/// The most state files that are searched for that of a file. Reading the transcript takes no longer than reading more.
-const MAX_STATES: usize = 1000;
 
 /// The arguments.
 pub struct Asked<'a> {
@@ -85,51 +83,50 @@ pub fn run(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Answ
 
 fn import(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Result<Report, String> {
     let of_host = |error: HostError| advice::of_host(&error, program);
-    let layout = machine.discover().map_err(of_host)?;
+    let layout = enter(machine, program)?;
     if layout.is_bare {
         return Err(
             "a bare repository takes no captures. Run the command in a repository with a worktree."
                 .to_string(),
         );
     }
-    match store_state(machine, &layout).map_err(of_host)? {
-        StoreState::Present => {}
-        StoreState::Absent => return Err(of_host(HostError::NoStore)),
-        StoreState::Broken => {
-            return Err(format!(
-                "the register of this repository is damaged. Run '{program} doctor'."
-            ));
-        }
+    let store = store_state(machine, &layout).map_err(of_host)?;
+    if store == StoreState::Broken {
+        return Err(format!(
+            "the register of this repository is damaged. Run '{program} doctor'."
+        ));
     }
     let config = config::read(machine).map_err(|error| advice::of_config(&error, program))?;
     let path = machine.absolute(asked.file).map_err(of_host)?;
     // The clock comes first, so that every change after the reading is later than that.
     let read_at = machine.now();
-    let look = source::look(machine, asked.file);
-    let is_same = |captured: &Captured, look: &source::Look| {
-        captured.is_of(&path, look.bytes, look.modified, &config.rules)
-    };
-    let states = format!("{}/state/captured", layout.register());
-    // Which files the session changed is not known without reading it.
-    if config.exclude.is_empty()
-        && let Some(look) = &look
-        && let Some((session, captured)) = find(machine, &states, |one| is_same(one, look))
-        && let Some(report) = store::still_there(machine, &layout, &session, &captured, asked)
-    {
-        return Ok(report);
-    }
-
+    // Reading is cheap, and the first line names the session, whose last capture is found by that. What this saves is the
+    // redaction and the hashing.
     let file = source::read_with_time(machine, asked.file, config.max_bytes)?;
-    let look = look.filter(|look| file.is(look));
     let (format, session) = read::header(&file.bytes, asked.format)?;
-    let worktrees = worktrees::all(machine, &layout, &config).map_err(of_host)?;
-    let is_excluded = read::is_excluded(&file.bytes, format, &config.exclude, &worktrees);
+    let mut paths = RealPaths::default();
+    let worktrees = worktrees::all(machine, &layout, &config, &mut paths).map_err(of_host)?;
+    let is_excluded = read::is_excluded(
+        machine,
+        &file.bytes,
+        format,
+        &config.exclude,
+        &worktrees,
+        &mut paths,
+    );
 
-    let state = format!("{states}/{}", session.id().as_str());
+    let state = format!(
+        "{}/state/captured/{}",
+        layout.register(),
+        session.id().as_str()
+    );
     let captured = captured(machine, &state);
+    let bytes = u64::try_from(file.bytes.len()).unwrap_or(u64::MAX);
+    let is_same = |captured: &&Captured| {
+        !file.is_link && captured.is_of(&path, bytes, file.nanoseconds, &config.rules)
+    };
     if !is_excluded
-        && let Some(look) = &look
-        && let Some(captured) = captured.as_ref().filter(|one| is_same(one, look))
+        && let Some(captured) = captured.as_ref().filter(is_same)
         && let Some(report) = store::still_there(machine, &layout, session.id(), captured, asked)
     {
         return Ok(report);
@@ -139,7 +136,10 @@ fn import(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Resul
         path: &path,
         bytes: &file.bytes,
         modified: file.modified,
-        settled: look.and_then(|look| settled(look.modified, read_at)),
+        settled: match file.is_link {
+            true => None,
+            false => settled(file.nanoseconds, read_at),
+        },
         format: format.as_str(),
         session: &session,
     };
@@ -148,7 +148,7 @@ fn import(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Resul
         limits: limits(&config),
         worktrees: &worktrees,
     };
-    let prepared =
+    let mut prepared =
         prepare(source, &settings, read::facts).map_err(|refusal| advice::of_refusal(&refusal))?;
     read::check_provider(asked.provider, prepared.session().provider())?;
     let mut report = if is_excluded {
@@ -163,6 +163,13 @@ fn import(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Resul
             problem: None,
         }
     } else {
+        let directories = worktrees::resolve(machine, prepared.directories(), &mut paths);
+        let files = worktrees::resolve(machine, prepared.files(), &mut paths);
+        prepared.decide_scope(&directories, &files, &worktrees);
+        if store == StoreState::Absent {
+            // Only now, when there is something to write (ARCHITECTURE section 4.1).
+            machine.ensure_store().map_err(of_host)?;
+        }
         locked(
             machine,
             &layout,
@@ -174,24 +181,6 @@ fn import(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Resul
     };
     report.skipped_env = config.skipped_env;
     Ok(report)
-}
-
-/// The session whose last capture is `wanted`. The name of a state file is that of the session, which only the
-/// transcript says, so each is looked at.
-fn find(
-    machine: &mut impl Machine,
-    states: &str,
-    wanted: impl Fn(&Captured) -> bool,
-) -> Option<(SessionId, Captured)> {
-    let entries = machine.list_dir(states).ok()?.entries;
-    if entries.len() > MAX_STATES {
-        return None;
-    }
-    entries.iter().find_map(|entry| {
-        let session = SessionId::new(&entry.name)?;
-        let captured = captured(machine, &format!("{states}/{}", entry.name))?;
-        wanted(&captured).then_some((session, captured))
-    })
 }
 
 /// What this clone captured last of the session. It only saves work, so whatever is wrong with it, it counts as none.

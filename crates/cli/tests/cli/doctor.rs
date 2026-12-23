@@ -113,7 +113,7 @@ fn the_version_of_git_decides() {
             "git version 2.33.8\n",
             "fail",
             "Git 2.33 is older than 2.34",
-            update,
+            Some("install Git 2.34 or later"),
         ),
         ("git version 2.34.0\n", "warn", "another user", update),
         ("git version 2.37.9\n", "warn", "another user", update),
@@ -153,7 +153,7 @@ fn the_version_of_git_decides() {
     };
     host.expect(Call::run("git", &["version"], b""), Err(missing));
     let ran = run_on(&["doctor"], &mut fake(host, Err(HostError::GitNotFound)));
-    let fix = Some("install Git 2.45 or later, or add it to PATH");
+    let fix = Some("install Git 2.34 or later, or add it to PATH");
     expect(&ran, "git", "fail", "there is no git on PATH", fix);
     assert_eq!(ran.status, 1);
     for name in &NAMES[1..] {
@@ -237,7 +237,7 @@ fn without_a_register_it_warns() {
         &ran,
         "store",
         "warn",
-        "there is no register yet",
+        "there is no register yet, so nothing is recorded here",
         Some("gitregister init"),
     );
     expect(
@@ -392,7 +392,7 @@ fn the_fix_for_permissions_works_as_it_is_printed() {
     assert_eq!(check(&ran, "permissions").0, "ok");
 }
 
-// REQ-INST-003: the lock is tried only when its file is there, and let go of at once.
+// REQ-INST-003, ARCHITECTURE section 7.2: the lock is asked about and never taken, so its file is not created.
 #[test]
 fn the_lock_is_free_or_held_or_not_supported() {
     let fixture = Fixture::with_store("sha1");
@@ -405,7 +405,7 @@ fn the_lock_is_free_or_held_or_not_supported() {
         "not used yet",
         None,
     );
-    assert!(!machine.calls.iter().any(|call| call.contains("_lock")));
+    assert!(!machine.calls.iter().any(|call| call.contains("try_lock")));
     assert!(!Path::new(&lock).exists());
 
     write(&lock, b"");
@@ -418,15 +418,8 @@ fn the_lock_is_free_or_held_or_not_supported() {
         "free",
         None,
     );
-    let calls = &machine.calls;
-    let at = calls
-        .iter()
-        .position(|call| call.starts_with("try_lock"))
-        .unwrap();
-    assert_eq!(
-        calls[at..at + 2],
-        [format!("try_lock {lock}"), format!("unlock {lock}")]
-    );
+    let of_locks = machine.calls.iter().filter(|call| call.contains("lock "));
+    assert!(of_locks.eq([&format!("probe_lock {lock}")]));
     let mut other = real(&fixture.code);
     // A program that another test is starting has every open file of this process for a moment, and so the lock.
     let start = std::time::Instant::now();
@@ -438,7 +431,6 @@ fn the_lock_is_free_or_held_or_not_supported() {
     let mut machine = watched(real(&fixture.code));
     let ran = run_on(&["doctor"], &mut machine);
     expect(&ran, "lock", "ok", "held right now", None);
-    assert!(!machine.calls.iter().any(|call| call.starts_with("unlock")));
     assert_eq!(ran.status, 0);
     assert_eq!(fixture.everything(), before);
 

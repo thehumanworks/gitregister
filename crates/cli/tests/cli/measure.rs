@@ -115,7 +115,7 @@ fn measure() {
             in_git.push(machine.in_git);
             commands = machine.git.len();
             assert_eq!(word(&ran.out), "unchanged");
-            assert_eq!(machine.reads_of(&fixture.transcript()), 0);
+            assert_eq!(machine.reads_of(&fixture.transcript()), 1);
         }
         println!(
             "{name}: median {:.1} ms of {TIMES}, of which {commands} commands of Git {:.1} ms",

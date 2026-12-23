@@ -8,8 +8,9 @@ use register_adapters::{Entry, Kind};
 use register_core::json::write;
 use register_render::{Kinds, html};
 use support::{
-    CWD_MARK, Case, Said, case, check_hostile, difference, entry, expected_facts, html_events,
-    kind_word, readable_time, visible, word_for,
+    CWD_MARK, Case, Said, argument_pairs, by_case, case, check_hostile, difference, entry,
+    expected_facts, html_events, json_problems, kind_word, readable_time, visible, visible_json,
+    word_for,
 };
 
 fn style_sheet() -> String {
@@ -190,6 +191,7 @@ fn expect_entry(page: &mut Expected, number: usize, entry: &Entry) {
     }
     if let Some(tool) = tool {
         let args = tool.args.as_ref().map(write);
+        let args = args.map(|args| visible_json(&args));
         for (name, text) in [("Arguments", args), ("Result", tool.result.clone())] {
             if let Some(text) = text {
                 page.events(&["start details"]);
@@ -270,6 +272,35 @@ fn a_hostile_string_is_text_and_nothing_else() {
         cases.iter().zip(&pages).zip(&found).map(problem).collect()
     });
 }
+
+// REQ-QUERY-005, REQ-NFR-008: a block of arguments is JSON for a program that reads it, and says what was stored.
+#[test]
+fn the_arguments_of_a_hostile_page_are_the_stored_ones() {
+    check_hostile(1500, |cases| {
+        let pages: Vec<String> = cases.iter().map(|case| case.html(Kinds::ALL)).collect();
+        let mut pairs = Vec::new();
+        let mut owners = Vec::new();
+        for (index, (case, events)) in cases.iter().zip(html_events(&pages)).enumerate() {
+            // A text of the session stands in an element of its own, so only our heading of the block follows this one.
+            let is_ours = |at: &usize| events[*at..].starts_with(&HEADING.map(str::to_string));
+            let starts = (0..events.len()).filter(is_ours);
+            let blocks =
+                starts.map(|at| events[at + HEADING.len()].strip_prefix("text \n").unwrap());
+            let of_case = argument_pairs(case, blocks.map(str::to_string).collect());
+            owners.extend(of_case.iter().map(|_| index));
+            pairs.extend(of_case);
+        }
+        by_case(cases.len(), &owners, json_problems(&pairs))
+    });
+}
+
+/// What stands before a block of arguments.
+const HEADING: [&str; 4] = [
+    "start summary",
+    "text Arguments",
+    "end summary",
+    "start pre | dir=auto",
+];
 
 // REQ-QUERY-005
 #[test]

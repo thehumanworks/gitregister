@@ -1,7 +1,10 @@
 //! Untrusted text cut into pieces, so that no character of it is invisible or changes how its neighbours are shown
-//! (ARCHITECTURE section 7.6). Both formats write a text from these pieces and from nothing else.
+//! (ARCHITECTURE section 7.6). Both formats write a text from these pieces and from nothing else, and a terminal gets the
+//! same characters escaped.
 
 use std::iter;
+
+use register_core::json::{Json, write};
 
 /// A part of an untrusted text.
 pub(crate) enum Piece<'a> {
@@ -58,6 +61,28 @@ pub(crate) fn is_hidden(c: char) -> bool {
             | '\u{fff9}'..='\u{fffb}'
             | '\u{e0000}'..='\u{e007f}'
     )
+}
+
+/// `value` as JSON on one line that reads to the same value and has no hidden character: each is written as a JSON
+/// escape.
+pub(crate) fn json(value: &Json) -> String {
+    let mut shown = String::new();
+    // In what `write` gives, such a character can only be inside a string.
+    for c in write(value).chars() {
+        if is_hidden(c) {
+            push_json_escape(c, &mut shown);
+        } else {
+            shown.push(c);
+        }
+    }
+    shown
+}
+
+/// Adds the character as a JSON string escapes it: with its number, and above U+FFFF as two surrogates.
+pub(crate) fn push_json_escape(c: char, out: &mut String) {
+    for unit in c.encode_utf16(&mut [0; 2]) {
+        out.push_str(&format!("\\u{unit:04x}"));
+    }
 }
 
 /// True for what `pieces` gives as a line feed or a tab, and for the space.

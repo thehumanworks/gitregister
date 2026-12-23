@@ -7,8 +7,9 @@ use register_core::json::{Json, write};
 use register_render::markdown::Options;
 use register_render::{Kinds, markdown};
 use support::{
-    CWD_MARK, Case, EVERYTHING, Said, case, check_hostile, difference, entry, expected_facts,
-    kind_word, markdown_events, readable_time, visible, word_for,
+    CWD_MARK, Case, EVERYTHING, Said, argument_pairs, by_case, case, check_hostile, difference,
+    entry, expected_facts, json_problems, kind_word, markdown_events, readable_time, visible,
+    visible_json, word_for,
 };
 
 /// The part of each run of backticks after the 79th, written as cmark-gfm needs it.
@@ -23,6 +24,14 @@ fn bounded(text: &str) -> String {
         rest = &rest[start + run..];
     }
     out + rest
+}
+
+/// The same for JSON, where `\u{60}` is no escape.
+fn json_bounded(json: &str) -> String {
+    // A text that says `\u{60}` itself is kept apart.
+    let parts = json.split("\\u{60}").map(bounded);
+    let parts = parts.map(|part| part.replace("\\u{60}", "\\u0060"));
+    parts.collect::<Vec<_>>().join("\\u{60}")
 }
 
 /// The events of a page, in the words of `markdown_events`.
@@ -174,7 +183,8 @@ fn expect_entry(page: &mut Expected, number: usize, entry: &Entry) {
     if let Some(tool) = &entry.tool {
         if let Some(args) = &tool.args {
             page.paragraph("Arguments:");
-            page.block("json", &write(args));
+            let text = json_bounded(&visible_json(&write(args)));
+            page.0.push(format!("code_block info=\"json\" {text}\n"));
         }
         if let Some(result) = &tool.result {
             page.paragraph("Result:");
@@ -196,6 +206,46 @@ fn a_hostile_string_is_code_and_nothing_else() {
         };
         cases.iter().map(problem).collect()
     });
+}
+
+// REQ-QUERY-005, REQ-NFR-008: a block of arguments is JSON for a program that reads it, and says what was stored.
+#[test]
+fn the_arguments_of_a_hostile_page_are_the_stored_ones() {
+    check_hostile(600, |cases| {
+        let mut pairs = Vec::new();
+        let mut owners = Vec::new();
+        for (index, case) in cases.iter().enumerate() {
+            let events = markdown_events(&case.markdown(EVERYTHING));
+            let blocks = events
+                .iter()
+                .filter_map(|event| event.strip_prefix("code_block info=\"json\" "));
+            let of_case = argument_pairs(case, blocks.map(str::to_string).collect());
+            owners.extend(of_case.iter().map(|_| index));
+            pairs.extend(of_case);
+        }
+        by_case(cases.len(), &owners, json_problems(&pairs))
+    });
+}
+
+// REQ-NFR-008: runs of backticks that the block cannot hold as they are.
+#[test]
+fn a_long_run_of_backticks_in_arguments_is_still_json() {
+    let mut pairs = Vec::new();
+    for run in [78, 79, 80, 81, 255, 5000] {
+        let ticks = "`".repeat(run);
+        let text = format!("{ticks}\\u{{60}}\u{200b}{ticks}");
+        let mut case = call("Bash", Vec::new());
+        let tool = case.entries.as_mut().unwrap()[0].tool.as_mut().unwrap();
+        tool.args = Some(Json::Object(vec![(text.clone(), Json::String(text))]));
+        let events = markdown_events(&case.markdown(EVERYTHING));
+        let problem = difference(&events, &expected(&case, Kinds::ALL, None));
+        assert_eq!(problem, None, "a run of {run}");
+        let block = events
+            .iter()
+            .find_map(|event| event.strip_prefix("code_block info=\"json\" "));
+        pairs.extend(argument_pairs(&case, vec![block.unwrap().to_string()]));
+    }
+    assert_eq!(json_problems(&pairs), vec![None; 6]);
 }
 
 fn prompt(text: &str) -> Case {

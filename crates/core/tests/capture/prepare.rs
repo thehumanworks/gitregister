@@ -1,10 +1,11 @@
 //! What a transcript gives before anything is decided.
 
-use register_core::capture::{Decision, Refusal, Settings, Source, prepare};
+use register_core::capture::{Decision, Facts, Refusal, Settings, Source, prepare};
 use register_core::ids::SessionKey;
 use register_core::json;
 use register_core::record::{Body, Record, Scope};
 use register_core::redaction::RedactionError;
+use register_kernel::redact::Redacted;
 use register_kernel::sha256::hex_digest;
 
 use crate::world::{LIMITS, TOKEN, World, header, prepared, prompt, read, rules, source, time};
@@ -248,5 +249,138 @@ fn the_scope_follows_from_the_directories() {
         let prepared = prepared(source(text.as_bytes(), 1), &rules(&[])).unwrap();
         assert_eq!(prepared.scope(), scope, "{more}");
         assert_eq!(prepared.bytes(), text.len() as u64);
+    }
+}
+
+// REQ-CAPTURE-005: the caller says what the directories really are, and the scope and what is written follow that. That
+// there are more directories than are listed stays true.
+#[test]
+fn the_scope_is_decided_again_by_resolved_directories() {
+    let worktrees = ["/real/project".to_string()];
+    for (more, resolved, scope) in [
+        ("", vec![], Scope::Mixed),
+        (
+            ",\"cwd\":\"/link/project\"",
+            vec!["/real/project/sub"],
+            Scope::Repo,
+        ),
+        (
+            ",\"cwd\":\"/work/project\"",
+            vec!["/elsewhere"],
+            Scope::Mixed,
+        ),
+        (
+            ",\"cwd\":\"/work/project\",\"more\":1",
+            vec!["/real/project"],
+            Scope::Mixed,
+        ),
+    ] {
+        let text = header(more);
+        let mut prepared = prepared(source(text.as_bytes(), 1), &rules(&[])).unwrap();
+        assert_eq!(prepared.directories().len(), resolved.len(), "{more}");
+        let resolved: Vec<String> = resolved.into_iter().map(str::to_string).collect();
+        prepared.decide_scope(&resolved, &[], &worktrees);
+        assert_eq!(prepared.scope(), scope, "{more}");
+    }
+}
+
+/// A line of a session that changed a file.
+fn change(file: &str) -> String {
+    format!("{{\"file\":\"{file}\"}}\n")
+}
+
+// REQ-CAPTURE-005, ARCHITECTURE section 5.3 step 3: a changed file counts like a directory that the session worked in.
+#[test]
+fn a_changed_file_outside_makes_the_scope_mixed() {
+    let inside = ",\"cwd\":\"/work/project/sub\"";
+    let more = format!("{inside},\"moreFiles\":1");
+    for (header_has, files, expected) in [
+        (inside, vec![], Scope::Repo),
+        (
+            inside,
+            vec!["/work/project/a", "/work/project/b"],
+            Scope::Repo,
+        ),
+        (
+            inside,
+            vec!["/work/project/a", "/work/other/b"],
+            Scope::Mixed,
+        ),
+        (inside, vec!["a", "b/c"], Scope::Repo),
+        (inside, vec!["../../a"], Scope::Mixed),
+        // Not known to be inside, because a link can stand before `..`.
+        (inside, vec!["b/../a"], Scope::Mixed),
+        // A file does not stand for the directory that nobody named.
+        ("", vec!["/work/project/a"], Scope::Mixed),
+        ("", vec!["a"], Scope::Mixed),
+        (&more, vec!["/work/project/a"], Scope::Mixed),
+    ] {
+        let files_of: String = files.iter().map(|file| change(file)).collect();
+        let text = header(header_has) + &files_of;
+        let prepared = prepared(source(text.as_bytes(), 1), &rules(&[])).unwrap();
+        assert_eq!(prepared.scope(), expected, "{header_has} {files:?}");
+    }
+}
+
+// REQ-CAPTURE-005: the places of the changed files are handed out, each once, and the answers decide.
+#[test]
+fn the_scope_is_decided_by_the_real_files() {
+    let text = [
+        header(",\"cwd\":\"/work/project\""),
+        change("/b"),
+        change("a/x"),
+        change("/b"),
+        change("/work/project/a/x"),
+    ]
+    .concat();
+    let mut prepared = prepared(source(text.as_bytes(), 1), &rules(&[])).unwrap();
+    assert_eq!(prepared.files(), ["/b", "/work/project/a/x"]);
+    assert_eq!(prepared.scope(), Scope::Mixed);
+    let real = |path: &str| vec![path.to_string()];
+    let worktrees = real("/real");
+    for (directory, file, expected) in [
+        ("/real/d", "/real/f", Scope::Repo),
+        ("/real/d", "/far/f", Scope::Mixed),
+        ("/far/d", "/real/f", Scope::Mixed),
+    ] {
+        prepared.decide_scope(&real(directory), &real(file), &worktrees);
+        assert_eq!(prepared.scope(), expected, "{directory} {file}");
+    }
+}
+
+type Read = fn(&str, &Redacted) -> Option<Facts>;
+
+/// `facts` with so many files and directories.
+fn many(mut facts: Facts, start: &str, files: usize, directories: usize) -> Option<Facts> {
+    facts.directories = (0..directories).map(|at| format!("/w/{at}")).collect();
+    facts.files = (0..files).map(|at| format!("{start}{at}")).collect();
+    Some(facts)
+}
+
+// REQ-CAPTURE-005, REQ-NFR-008: more places than are looked at are not known to be inside.
+#[test]
+fn too_many_places_are_not_looked_at() {
+    let text = header("");
+    let rules = rules(&[]);
+    let settings = Settings {
+        rules: &rules,
+        limits: LIMITS,
+        worktrees: &["/w".to_string()],
+    };
+    let cases: [(Read, _); 4] = [
+        (|a, b| many(read(a, b)?, "/w/", 100_000, 1), Some(100_000)),
+        (|a, b| many(read(a, b)?, "/w/", 100_001, 1), None),
+        (|a, b| many(read(a, b)?, "", 100, 1_000), Some(100_000)),
+        (|a, b| many(read(a, b)?, "", 101, 1_000), None),
+    ];
+    for (read, places) in cases {
+        let prepared = prepare(source(text.as_bytes(), 1), &settings, read).unwrap();
+        let expected = if places.is_some() {
+            Scope::Repo
+        } else {
+            Scope::Mixed
+        };
+        assert_eq!(prepared.scope(), expected, "{places:?}");
+        assert_eq!(prepared.files().len(), places.unwrap_or(0));
     }
 }

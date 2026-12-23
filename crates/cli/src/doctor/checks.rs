@@ -84,7 +84,7 @@ pub fn git(version: &Result<GitVersion, HostError>) -> Outcome {
         Err(HostError::ProgramNotFound { .. } | HostError::GitNotFound) => {
             return fail(
                 "there is no git on PATH",
-                format!("install Git {NO_LAZY_FETCH} or later, or add it to PATH"),
+                format!("install Git {OLDEST_GIT} or later, or add it to PATH"),
             );
         }
         Err(HostError::GitVersionUnknown) => {
@@ -99,7 +99,7 @@ pub fn git(version: &Result<GitVersion, HostError>) -> Outcome {
     if version < OLDEST_GIT {
         fail(
             format!("Git {version} is older than {OLDEST_GIT}, the oldest that works"),
-            update,
+            format!("install Git {OLDEST_GIT} or later"),
         )
     } else if version < SAFE_DIRECTORY {
         warn(
@@ -163,7 +163,10 @@ pub fn store(fact: &Result<StoreFact, HostError>, layout: &Layout, program: &str
     let replace = format!("move {path:?} to another place, then run '{program} init'");
     match fact {
         Err(error) => unreadable(error),
-        Ok(StoreFact::Absent) => warn("there is no register yet", format!("{program} init")),
+        Ok(StoreFact::Absent) => warn(
+            "there is no register yet, so nothing is recorded here",
+            format!("{program} init"),
+        ),
         Ok(StoreFact::NotARepository) => fail(format!("{path:?} is not a Git repository"), replace),
         Ok(StoreFact::Repository { is_bare: false, .. }) => {
             fail(format!("{path:?} is not a bare repository"), replace)
@@ -183,6 +186,16 @@ pub fn store(fact: &Result<StoreFact, HostError>, layout: &Layout, program: &str
         ),
         Ok(StoreFact::Repository { .. }) => ok(format!("{path} ({expected})")),
     }
+}
+
+/// The outcome of `store` when one of the register's own names is a symbolic link.
+pub fn link(path: &str, program: &str) -> Outcome {
+    fail(
+        format!("{path:?} is a symbolic link, and the register is never used through one"),
+        format!(
+            "look at where it leads, remove the link if you did not make it, then run '{program} init'"
+        ),
+    )
 }
 
 /// `fact` is none when there is no such directory.

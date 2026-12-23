@@ -1,6 +1,6 @@
 //! The built program itself: its names, `-C`, closed streams, a disk without space, and `git register`.
 
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::symlink;
 use std::process::{Command, Output, Stdio};
 
 use crate::import::{EXAMPLE, word};
@@ -234,12 +234,6 @@ fn a_relative_path_is_known_again_from_anywhere() {
     let state = std::fs::read(fixture.state_file()).unwrap();
     let absolute = format!("\"path\":\"{}\"", fixture.transcript());
     assert!(text(&state).contains(&absolute), "{}", text(&state));
-    // It is not read again, so nobody needs to be able to.
-    let allow = |mode| {
-        let permissions = std::fs::Permissions::from_mode(mode);
-        std::fs::set_permissions(fixture.transcript(), permissions).unwrap();
-    };
-    allow(0o000);
     for script in [
         "\"$1\" import ../run.jsonl",
         "cd sub && \"$1\" import ../../run.jsonl",
@@ -247,12 +241,12 @@ fn a_relative_path_is_known_again_from_anywhere() {
     ] {
         assert_eq!(word(&import(script)), "unchanged", "{script}");
     }
-    allow(0o600);
+    assert_eq!(std::fs::read(fixture.state_file()).unwrap(), state);
     // Also by its name alone.
     let copy = "cd sub && cp -p ../../run.jsonl run.jsonl && \"$1\" import run.jsonl";
-    assert_eq!(word(&import(copy)), "unchanged");
-    let unreadable = "cd sub && chmod 000 run.jsonl && \"$1\" import run.jsonl";
-    assert_eq!(word(&import(unreadable)), "unchanged");
+    for script in [copy, "cd sub && \"$1\" import run.jsonl"] {
+        assert_eq!(word(&import(script)), "unchanged");
+    }
     assert_eq!(word(&import("\"$1\" import ../run.jsonl")), "unchanged");
     // With other rules only the path tells that it is the same file.
     fixture.configure("register.redact.literal", "issue");

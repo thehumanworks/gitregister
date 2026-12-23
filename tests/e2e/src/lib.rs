@@ -1,8 +1,43 @@
 //! Support for the end-to-end tests, which run the built `gitregister` as a user does.
+//!
+//! A test takes a [`Sandbox`], makes a [`Repo`] in it, runs commands and looks at the result with plain Git:
+//!
+//! ```no_run
+//! use e2e::{Sandbox, Transcript};
+//! let sandbox = Sandbox::new();
+//! let repo = sandbox.repo("code");
+//! let before = repo.picture();
+//! let file = Transcript::new("my-agent", "run_1").cwd(&repo.dir).prompt("Hello").save(&sandbox.path("t.jsonl"));
+//! repo.register(&["import", &file]).ok();
+//! repo.store().assert_sound();
+//! before.assert_same(&repo.picture());
+//! ```
+//!
+//! Nothing here uses code of the product: the hash, the JSON reader and the rules for reading a store are
+//! written again from `docs/spec/FORMATS.md`, so that a mistake in the product is not repeated here.
 
 #![forbid(unsafe_code)]
 
 use std::path::PathBuf;
+
+pub mod fake;
+pub mod json;
+mod picture;
+mod repo;
+mod run;
+mod sandbox;
+pub mod sha256;
+mod sound;
+mod store;
+mod transcript;
+
+pub use json::Json;
+pub use picture::Picture;
+pub use repo::{Format, Repo};
+pub use run::{Run, Started};
+pub use sandbox::{Env, Sandbox};
+pub use store::{Change, Files, Snapshot, Store, link_record, session_id, void_record};
+pub use transcript::Transcript;
 
 /// The `gitregister` that `cargo build --workspace` made, in the same profile as the running test.
 ///
@@ -21,4 +56,9 @@ pub fn binary() -> PathBuf {
         path.display()
     );
     path
+}
+
+/// A path as the text of a command-line argument.
+pub fn text(path: &std::path::Path) -> &str {
+    path.to_str().expect("test paths are UTF-8")
 }

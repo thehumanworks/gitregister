@@ -4,7 +4,9 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use register_cli::Machine;
-use register_host::{Host, HostError, Layout, Listing, Locked, Metadata, Output, RealHost, Repo};
+use register_host::{
+    EntryKind, Host, HostError, Layout, Listing, Locked, Metadata, Output, RealHost, Repo,
+};
 
 use crate::real;
 
@@ -122,15 +124,17 @@ impl Machine for &mut Disturbed {
     }
 
     fn ensure_store(&mut self) -> Result<bool, HostError> {
-        panic!("a capture creates no store")
+        self.whole(RealHost::ensure_store)
     }
 
-    fn absolute(&self, path: &str) -> Result<String, HostError> {
-        Machine::absolute(&self.host, path)
-    }
-
-    fn pause(&mut self, _: Duration) {
+    fn pause(&mut self, time: Duration) {
         self.pauses += 1;
+        // Nobody waits for a busy lock that is only said to be. A lock that somebody has takes real time to get: a program
+        // that another test starts has every open file of this process until it runs, and so also a lock that the
+        // command before has given back.
+        if self.busy == 0 {
+            std::thread::sleep(time);
+        }
     }
 }
 
@@ -207,8 +211,36 @@ impl Host for &mut Disturbed {
         self.whole(|host| host.list_dir(path))
     }
 
+    fn visit_dir(
+        &mut self,
+        path: &str,
+        see: &mut dyn FnMut(Option<&str>, EntryKind) -> bool,
+    ) -> Result<(), HostError> {
+        self.whole(|host| host.visit_dir(path, see))
+    }
+
     fn metadata(&mut self, path: &str) -> Result<Metadata, HostError> {
         self.whole(|host| host.metadata(path))
+    }
+
+    fn target_metadata(&mut self, path: &str) -> Result<Metadata, HostError> {
+        self.whole(|host| host.target_metadata(path))
+    }
+
+    fn absolute(&self, path: &str) -> Result<String, HostError> {
+        self.host.absolute(path)
+    }
+
+    fn resolve(&mut self, path: &str) -> Result<String, HostError> {
+        self.whole(|host| host.resolve(path))
+    }
+
+    fn read_link(&mut self, path: &str) -> Result<String, HostError> {
+        self.whole(|host| host.read_link(path))
+    }
+
+    fn probe_lock(&mut self, path: &str) -> Result<Option<Locked>, HostError> {
+        self.whole(|host| host.probe_lock(path))
     }
 
     fn try_lock(&mut self, path: &str) -> Result<Locked, HostError> {

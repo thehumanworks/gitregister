@@ -6,12 +6,12 @@
 //! file is left, and no write has to search for it. Only a writer that waited too long for its turn, or
 //! that has no locks, uses a name of its own.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
@@ -98,14 +98,88 @@ pub(crate) fn remove_dir(at: &Path) -> io::Result<()> {
     }
 }
 
-/// The permission bits and the time of what is at `at` itself, also when that is a symbolic link.
+/// What the filesystem says about what is at `at` itself, also when that is a symbolic link.
 pub(crate) fn metadata(at: &Path) -> io::Result<Metadata> {
-    let metadata = fs::symlink_metadata(at)?;
+    describe(&fs::symlink_metadata(at)?)
+}
+
+/// What the filesystem says about what a symbolic link at `at` leads to.
+pub(crate) fn target_metadata(at: &Path) -> io::Result<Metadata> {
+    describe(&fs::metadata(at)?)
+}
+
+fn describe(metadata: &fs::Metadata) -> io::Result<Metadata> {
     // A time before 1970 is wrong anyway, and one after 2554 does not fit.
     let since_1970 = metadata.modified()?.duration_since(UNIX_EPOCH);
     let modified = since_1970.map_or(0, |time| u64::try_from(time.as_nanos()).unwrap_or(u64::MAX));
     let mode = metadata.mode() & 0o7777;
-    Ok(Metadata { mode, modified })
+    let kind = kind(metadata.file_type());
+    Ok(Metadata {
+        mode,
+        modified,
+        size: size(metadata, kind),
+        kind,
+    })
+}
+
+fn kind(of: fs::FileType) -> EntryKind {
+    if of.is_file() {
+        EntryKind::File
+    } else if of.is_dir() {
+        EntryKind::Dir
+    } else if of.is_symlink() {
+        EntryKind::Link
+    } else {
+        EntryKind::Other
+    }
+}
+
+fn size(metadata: &fs::Metadata, kind: EntryKind) -> u64 {
+    if kind == EntryKind::File {
+        metadata.len()
+    } else {
+        0
+    }
+}
+
+/// `path` as seen from `cwd`, in one absolute form: without `.`, and with `..` applied to the name before it.
+pub(crate) fn absolute(cwd: &Path, path: &str) -> Result<String, HostError> {
+    let failed = HostError::io("find the absolute path of", path);
+    let whole = std::path::absolute(cwd.join(path)).map_err(failed)?;
+    let mut absolute = PathBuf::new();
+    for component in whole.components() {
+        match component {
+            Component::ParentDir => {
+                absolute.pop();
+            }
+            component => absolute.push(component),
+        }
+    }
+    text(absolute, path)
+}
+
+/// Where `at` is without any symbolic link.
+pub(crate) fn resolve(at: &Path, path: &str) -> Result<String, HostError> {
+    text(
+        fs::canonicalize(at).map_err(HostError::io("resolve", path))?,
+        path,
+    )
+}
+
+/// What the symbolic link at `at` says.
+pub(crate) fn read_link(at: &Path, path: &str) -> Result<String, HostError> {
+    text(
+        fs::read_link(at).map_err(HostError::io("read the symbolic link", path))?,
+        path,
+    )
+}
+
+/// `found` as text. `path` is what it was found for.
+fn text(found: PathBuf, path: &str) -> Result<String, HostError> {
+    let text = found.into_os_string().into_string();
+    text.map_err(|_| HostError::UnsupportedPath {
+        directory: path.to_string(),
+    })
 }
 
 /// What the directory at `at` holds, unless it has more than `limit` entries.
@@ -125,23 +199,44 @@ pub(crate) fn list(at: &Path, path: &str, limit: usize) -> Result<Listing, HostE
             Err(error) if error.kind() == ErrorKind::NotFound => continue,
             metadata => metadata.map_err(&failed)?,
         };
-        let (kind, size) = if metadata.is_file() {
-            (EntryKind::File, metadata.len())
-        } else if metadata.is_dir() {
-            (EntryKind::Dir, 0)
-        } else {
-            (EntryKind::Other, 0)
-        };
-        found.push((entry.file_name(), kind, size));
+        let kind = kind(metadata.file_type());
+        found.push((entry.file_name(), kind, size(&metadata, kind)));
     }
     Ok(arrange(found))
+}
+
+/// Shows `see` each entry of the directory at `at` until it says false.
+pub(crate) fn visit(
+    at: &Path,
+    see: &mut dyn FnMut(Option<&str>, EntryKind) -> bool,
+) -> io::Result<()> {
+    for entry in fs::read_dir(at)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if is_temporary(&name) {
+            continue;
+        }
+        let kind = match entry.file_type() {
+            // Removed since the directory was read.
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            found => kind(found?),
+        };
+        if !see(name.to_str(), kind) {
+            break;
+        }
+    }
+    Ok(())
+}
+
+fn is_temporary(name: &OsStr) -> bool {
+    name.as_bytes().starts_with(TEMPORARY.as_bytes())
 }
 
 /// Puts names in order, without temporary files and with a count of those that are not UTF-8.
 fn arrange(found: Vec<(OsString, EntryKind, u64)>) -> Listing {
     let mut listing = Listing::default();
     for (name, kind, size) in found {
-        if name.as_bytes().starts_with(TEMPORARY.as_bytes()) {
+        if is_temporary(&name) {
             continue;
         }
         match name.into_string() {
@@ -166,6 +261,25 @@ pub(crate) fn open_lock(at: &Path) -> io::Result<(File, Locked)> {
     }?;
     let locked = answer(file.try_lock());
     Ok((file, locked))
+}
+
+/// The answer that [`open_lock`] would give, or none when there is no file at `at`. The file is closed again, and with it
+/// goes the lock.
+pub(crate) fn probe_lock(at: &Path, path: &str) -> Result<Option<Locked>, HostError> {
+    let failed = HostError::io("look at the lock", path);
+    // Looked at before opening, because opening a named pipe waits for somebody who writes to it.
+    match fs::symlink_metadata(at) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(failed(error)),
+        Ok(found) if !found.is_file() => {
+            return Err(HostError::NotAFile {
+                path: path.to_string(),
+            });
+        }
+        Ok(_) => {}
+    }
+    let file = File::open(at).map_err(failed)?;
+    Ok(Some(answer(file.try_lock())))
 }
 
 /// Locks `file`, and waits a bounded time for whoever has the lock.
@@ -245,6 +359,10 @@ impl Temporary {
         let path = at.with_file_name(TEMPORARY);
         let start = Instant::now();
         while start.elapsed() <= PATIENCE {
+            // Opening a link would create or lock what it leads to. No writer makes one, so it goes like a leftover.
+            if fs::symlink_metadata(&path).is_ok_and(|there| there.is_symlink()) {
+                fs::remove_file(&path)?;
+            }
             let file = open_or_create(&path)?;
             match lock(&file) {
                 Locked::Held => {}

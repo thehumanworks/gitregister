@@ -2,6 +2,7 @@
 
 use std::process::Command;
 
+// REQ-INST-005: a person who reports a problem could not say which version they have.
 #[test]
 fn version_prints_the_name_and_number() {
     let output = Command::new(e2e::binary())

@@ -16,7 +16,7 @@ use register_kernel::names::{LEDGER_REF, session_ref};
 use crate::disturbed::Disturbed;
 use crate::make::{self, adding};
 use crate::plant::{self, file, session_format};
-use crate::{Fixture, Footprint, Ran, git, real, run_on};
+use crate::{Fixture, Footprint, Ran, git, real, run_on, write};
 
 /// The example of FORMATS section 5.1, whose directory is that of the repository.
 pub const EXAMPLE: &str = concat!(
@@ -415,8 +415,8 @@ fn the_session_commit_is_the_one_of_the_format() {
     }
 }
 
-// REQ-CAPTURE-005, REQ-NFR-004: what the common cases read. An unchanged file is not read, takes no lock and writes
-// nothing; no stored transcript is read for it or for one that grew.
+// REQ-CAPTURE-005, REQ-NFR-004: what the common cases read. Every file is read once. An unchanged one takes no lock and
+// writes nothing; no stored transcript is read for it or for one that grew.
 #[test]
 fn the_common_cases_read_little() {
     let fixture = Fixture::with_store("sha1");
@@ -433,8 +433,10 @@ fn the_common_cases_read_little() {
             .read
             .iter()
             .filter(|(path, _)| *path == fixture.transcript());
-        let expected = if writes { vec![content.len()] } else { vec![] };
-        assert_eq!(read.map(|(_, bytes)| *bytes).collect::<Vec<_>>(), expected);
+        assert_eq!(
+            read.map(|(_, bytes)| *bytes).collect::<Vec<_>>(),
+            [content.len()]
+        );
         let imports = machine
             .git
             .iter()
@@ -523,10 +525,10 @@ fn a_change_that_the_time_of_the_file_hides_is_found() {
         assert_eq!(fixture.transcripts().len(), 2);
 
         // Once the time is old enough one more look at the content makes it count.
-        for (reads, had_time) in [(1, false), (0, true)] {
+        for had_time in [false, true] {
             assert_eq!(has_time(&fixture), had_time);
             let again = import_at(&fixture, PUT_AT + TWO_SECONDS);
-            assert_eq!((word(&again.0), again.1), ("unchanged", reads));
+            assert_eq!((word(&again.0), again.1), ("unchanged", 1));
         }
         // With another time it is read, whatever its size.
         fixture.put_at(EXAMPLE, 1_790_000_001);
@@ -535,9 +537,10 @@ fn a_change_that_the_time_of_the_file_hides_is_found() {
     }
 }
 
-// REQ-CAPTURE-005: the time of a symbolic link says nothing about the file that it leads to, so that is always read.
+// REQ-CAPTURE-005, FORMATS section 6: a symbolic link can lead to another file tomorrow, so the note about the file has
+// no time by which the next import would take it for the same.
 #[test]
-fn a_file_behind_a_symbolic_link_is_always_read() {
+fn a_file_behind_a_symbolic_link_is_always_compared() {
     let fixture = Fixture::with_store("sha1");
     let target = fixture.dir.at("target.jsonl");
     fs::write(&target, EXAMPLE).unwrap();
@@ -554,50 +557,236 @@ fn a_file_behind_a_symbolic_link_is_always_read() {
         let state = fs::read_to_string(fixture.state_file()).unwrap();
         assert!(!state.contains("modified"), "{state}");
     }
+
+    // A file that is known by its time, and then a link in its place to another with that time and that size.
+    let fixture = Fixture::with_store("sha1");
+    fixture.put(EXAMPLE);
+    let later = PUT_AT + TWO_SECONDS;
+    assert_eq!(word(&import_at(&fixture, later).0), "captured");
+    let state = fs::read_to_string(fixture.state_file()).unwrap();
+    assert!(state.contains("modified"), "{state}");
+    fs::remove_file(fixture.transcript()).unwrap();
+    let target = fixture.dir.at("target.jsonl");
+    std::os::unix::fs::symlink(&target, fixture.transcript()).unwrap();
+    fixture.put(EXAMPLE.replace("Pick up", "Pick it"));
+    assert_eq!(word(&import_at(&fixture, later).0), "captured");
 }
 
-// REQ-CAPTURE-005: the file is known by its path, whatever options are given, and beside other sessions.
+// REQ-CAPTURE-005: the first line of the file names the session, and the note about its last capture is found by that, so
+// no directory is searched, however many sessions there are. An unchanged file is then not redacted and not compared: no
+// content of the store is asked for beyond whether it is there.
 #[test]
-fn an_unchanged_file_is_known_without_reading_it() {
+fn an_unchanged_file_is_known_by_its_session() {
     let fixture = Fixture::with_store("sha1");
     let captured = format!("{}/state/captured", fixture.register());
     fixture.put(EXAMPLE);
     let run = |arguments: &[&str]| {
         let mut machine = Disturbed::new(&fixture.code);
         let ran = run_on(&[&["import"], arguments].concat(), &mut machine);
-        let of_file = |(path, _): &&(String, usize)| path.ends_with("run.jsonl");
-        let reads = machine.read.iter().filter(of_file).count();
-        (word(&ran.out).to_string(), ran.status, reads)
+        let read = machine.read.iter().map(|(path, _)| path.clone());
+        (word(&ran.out).to_string(), ran.status, read.collect())
     };
-    let unread = ("unchanged".to_string(), 0, 0);
     let path = fixture.transcript();
+    let known = (
+        "unchanged".to_string(),
+        0,
+        vec![path.clone(), fixture.state_file()],
+    );
     assert_eq!(run(&[&path]).0, "captured");
-    assert_eq!(run(&[&path]), unread);
+    assert_eq!(run(&[&path]), known);
     let options = ["--provider", "my-agent", "--format", "generic-jsonl", &path];
-    assert_eq!(run(&options), unread);
-    // What contradicts the snapshot is looked up in the file, which gives the words for it.
+    assert_eq!(run(&options), known);
+    // What contradicts the snapshot is refused in the words for it.
     for wrong in [["--provider", "other"], ["--format", "codex-jsonl"]] {
         let (out, status, _) = run(&[&wrong[..], &[&path]].concat());
         assert_eq!((out.as_str(), status), ("", 2), "{wrong:?}");
     }
-    // Excluding works on the names in the file.
     git(&fixture.code, &["config", "register.exclude", "private"]);
-    assert_eq!(run(&[&path]), ("unchanged".into(), 0, 1));
+    assert_eq!(run(&[&path]), known);
     git(&fixture.code, &["config", "--unset", "register.exclude"]);
 
-    // Beside other sessions, one of which is damaged, and beside files that are none. Among very many it is quicker to
-    // read the transcript than to look for its state.
-    let other = |number: usize| format!("{captured}/{number:064x}");
-    fs::write(format!("{captured}/notes"), "x").unwrap();
-    fs::write(other(0), "x").unwrap();
     let state = fs::read_to_string(fixture.state_file()).unwrap();
-    for number in 1..998 {
-        fs::write(other(number), state.replace("run.jsonl", "ran.jsonl")).unwrap();
+    for number in 0..1_500 {
+        let other = format!("{captured}/{number:064x}");
+        fs::write(other, state.replace("run.jsonl", "ran.jsonl")).unwrap();
     }
-    assert_eq!(fs::read_dir(&captured).unwrap().count(), 1000);
-    assert_eq!(run(&[&path]), unread);
-    fs::write(other(998), state.replace("run.jsonl", "ran.jsonl")).unwrap();
-    assert_eq!(run(&[&path]), ("unchanged".into(), 0, 1));
+    assert_eq!(run(&[&path]), known);
+}
+
+// REQ-CAPTURE-005: a transcript without times ends when its file was changed, also when the file is found through a
+// symbolic link. When the link was made says nothing.
+#[test]
+fn a_transcript_behind_a_link_ends_with_its_file() {
+    let fixture = Fixture::with_store("sha1");
+    fixture.put_at(timeless(1), 1_780_000_001);
+    let link = fixture.dir.at("link.jsonl");
+    std::os::unix::fs::symlink(fixture.transcript(), &link).unwrap();
+    assert_eq!(fixture.run(&["import", &link]).status, 0);
+    let session = fixture.session();
+    let manifest = session.manifest(session.snapshots()[0]).unwrap();
+    assert_eq!(manifest.body().ended().seconds(), 1_780_000_001);
+}
+
+// REQ-CAPTURE-005: two names of one directory are one directory. The transcript has the name by which the agent was
+// started, and the worktrees have the one that Git gives them.
+#[test]
+fn the_scope_does_not_depend_on_the_name_of_a_directory() {
+    let fixture = Fixture::with_store("sha1");
+    let link = fixture.dir.at("link");
+    std::os::unix::fs::symlink(&fixture.code, &link).unwrap();
+    let outside = fixture.dir.at("outside");
+    fs::create_dir(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, format!("{}/out", fixture.code)).unwrap();
+    let main = &fixture.code;
+    for (directory, expected, at) in [
+        (link.clone(), "repo"),
+        (format!("{link}/sub"), "repo"),
+        (format!("{link}/sub/../sub"), "repo"),
+        // Below the worktree by its name, and somewhere else in truth.
+        (format!("{main}/out"), "mixed"),
+        (outside.clone(), "mixed"),
+        // What is not there any more was where the nearest directory above it is.
+        (format!("{main}/gone"), "repo"),
+        (format!("{link}/gone/deep"), "repo"),
+        (format!("{link}/out/gone"), "mixed"),
+        // `gone` can have been a link, so nobody knows what was above it.
+        (format!("{main}/gone/../sub"), "mixed"),
+        ("sub".to_string(), "mixed"),
+    ]
+    .into_iter()
+    .zip(1..)
+    .map(|((directory, expected), at)| (directory, expected, at))
+    {
+        // At another time each, or two of one length would be taken for the same.
+        let time = 1_790_000_000 + at;
+        fixture.put_at(EXAMPLE.replace("/work/project", &directory), time);
+        let ran = fixture.run(&["import", "--json", &fixture.transcript()]);
+        let json = ran.json();
+        let scope = json.get("scope").and_then(Json::as_str);
+        assert_eq!(scope, Some(expected), "{directory}");
+    }
+
+    // A worktree that is known by a name with a link in it.
+    let side = fixture.dir.at("side");
+    git(main, &["worktree", "add", "-q", &side, "side"]);
+    let other = fixture.dir.at("other");
+    std::os::unix::fs::symlink(&side, &other).unwrap();
+    let gitdir = format!("{main}/.git/worktrees/side/gitdir");
+    fs::write(gitdir, format!("{other}/.git\n")).unwrap();
+    // The last two when it is gone, and with it what the link leads to.
+    let is_gone = [false, false, true, true];
+    for (directory, is_gone) in [&side, &other, &side, &other].into_iter().zip(is_gone) {
+        if is_gone && fs::exists(&side).unwrap() {
+            fs::remove_dir_all(&side).unwrap();
+        }
+        let time = 1_790_000_100 + u64::from(is_gone);
+        fixture.put_at(EXAMPLE.replace("/work/project", directory), time);
+        let ran = fixture.run(&["import", "--json", &fixture.transcript()]);
+        let json = ran.json();
+        let scope = json.get("scope").and_then(Json::as_str);
+        assert_eq!(scope, Some("repo"), "{directory}");
+    }
+}
+
+// REQ-CAPTURE-005, ARCHITECTURE section 5.3: a session that ran here and changed a file elsewhere worked in both places.
+// Where a file is does not depend on its name in the transcript.
+#[test]
+fn a_file_that_was_changed_elsewhere_makes_a_session_mixed() {
+    let fixture = Fixture::with_store("sha1");
+    let main = &fixture.code;
+    let outside = fixture.dir.at("outside");
+    write(&format!("{outside}/x"), b"x");
+    write(&format!("{main}/sub/x"), b"x");
+    let link = |target: &str, name: &str| {
+        std::os::unix::fs::symlink(target, name).unwrap();
+        name.to_string()
+    };
+    let name = link(main, &fixture.dir.at("link"));
+    let out = link(&outside, &format!("{main}/out"));
+    let file = link(&format!("{outside}/x"), &format!("{main}/one"));
+    let lost = link(&format!("{outside}/lost"), &format!("{main}/lost"));
+    let kept = link("sub/lost", &format!("{main}/kept"));
+    let back = link(main, &format!("{outside}/back"));
+    for (at, (files, expected)) in [
+        (vec![], "repo"),
+        (vec![format!("{main}/sub/x")], "repo"),
+        (vec![format!("{outside}/x")], "mixed"),
+        (
+            vec![format!("{main}/sub/x"), format!("{outside}/x")],
+            "mixed",
+        ),
+        (vec![format!("{main}2/x")], "mixed"),
+        // Outside by a name inside, and the other way round.
+        (vec![format!("{out}/x")], "mixed"),
+        (vec![file], "mixed"),
+        (vec![format!("{name}/sub/x")], "repo"),
+        (vec![format!("{back}/sub/x")], "repo"),
+        (vec![format!("{name}/out/x")], "mixed"),
+        // Files that are gone.
+        (vec![format!("{name}/gone/x")], "repo"),
+        (vec![format!("{out}/gone/x")], "mixed"),
+        (vec![lost], "mixed"),
+        (vec![kept], "repo"),
+        // From the directory of the session.
+        (vec!["sub/x".to_string()], "repo"),
+        (vec!["out/x".to_string()], "mixed"),
+        (vec!["../outside/x".to_string()], "mixed"),
+        (vec!["sub/../sub/x".to_string()], "repo"),
+        (vec!["gone/../sub/x".to_string()], "mixed"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let content = EXAMPLE
+            .replace("[\"/work/project/src/a.rs\"]", &format!("{files:?}"))
+            .replace("/work/project", main);
+        fixture.put_at(content, 1_790_000_000 + at as u64);
+        let ran = fixture.run(&["import", "--json", &fixture.transcript()]);
+        let json = ran.json();
+        let scope = json.get("scope").and_then(Json::as_str);
+        assert_eq!(scope, Some(expected), "{files:?}");
+    }
+}
+
+// REQ-CAPTURE-005, REQ-NFR-008: what a session changed past the limits of the reader is not looked at, so nobody knows that
+// it stayed inside.
+#[test]
+fn a_session_with_more_changes_than_are_read_is_mixed() {
+    let fixture = Fixture::with_store("sha1");
+    let main = &fixture.code;
+    let scope = |content: String| {
+        fixture.put(content);
+        let ran = fixture.run(&["import", "--json", &fixture.transcript()]);
+        let json = ran.json();
+        let scope = json.get("scope").and_then(Json::as_str);
+        scope.map(str::to_string)
+    };
+    let of = |number: usize| {
+        let files = vec!["a"; number];
+        let changed = format!("{{\"kind\":\"tool\",\"files\":{files:?}}}\n");
+        EXAMPLE.replace("/work/project", main) + &changed
+    };
+    // The example has a change of its own.
+    assert_eq!(scope(of(99_999)).as_deref(), Some("repo"));
+    assert_eq!(scope(of(100_000)).as_deref(), Some("mixed"));
+
+    // Claude Code writes the result of a call in another line, which is looked for only for so many calls.
+    let line = |kind: &str, id: usize, content: String| {
+        format!(
+            "{{\"type\":\"{kind}\",\"uuid\":\"{kind}{id}\",\"sessionId\":\"5b1e6f0a-1c2d-4e3f-8a9b-0c1d2e3f4a5b\",\"cwd\":\"{main}\",\"version\":\"2.1.356\",\"timestamp\":\"2026-09-29T17:38:10Z\",\"message\":{{\"role\":\"{kind}\",\"id\":\"m{id}\",\"content\":{content}}}}}\n"
+        )
+    };
+    let calls = |number: usize| {
+        let call = |id: usize| {
+            let item = format!(
+                "[{{\"type\":\"tool_use\",\"id\":\"{id}\",\"name\":\"Read\",\"input\":{{}}}}]"
+            );
+            line("assistant", id, item)
+        };
+        line("user", 0, "\"x\"".to_string()) + &(0..number).map(call).collect::<String>()
+    };
+    assert_eq!(scope(calls(100_000)).as_deref(), Some("repo"));
+    assert_eq!(scope(calls(100_001)).as_deref(), Some("mixed"));
 }
 
 // REQ-CAPTURE-005: a transcript without times ends when its file was changed, whatever the clock says.
@@ -667,16 +856,67 @@ fn what_was_purged_or_scrubbed_does_not_come_back() {
     );
 }
 
+// REQ-STORE-001, ARCHITECTURE section 4.1: the first `import` creates the store, as `init` would. One that records nothing
+// creates nothing.
+#[test]
+fn the_first_import_creates_the_store() {
+    let fixture = Fixture::new("sha256");
+    fixture.put("not json");
+    assert_eq!(fixture.import().status, 2);
+    fixture.configure("register.exclude", "src");
+    fixture.put(EXAMPLE.replace("/work/project", &fixture.code));
+    assert_eq!(word(&fixture.import().out), "excluded: not captured");
+    git(&fixture.code, &["config", "--unset", "register.exclude"]);
+    for command in ["status", "doctor"] {
+        assert_eq!(fixture.run(&[command]).status, 0);
+    }
+    assert!(!fs::exists(fixture.register()).unwrap());
+
+    assert_eq!(word(&fixture.import().out), "captured");
+    assert_eq!(fixture.transcripts().len(), 1);
+    let ran = fixture.run(&["init"]);
+    assert!(
+        ran.out
+            .starts_with("This repository has a register already.")
+    );
+    let ran = fixture.run(&["doctor", "--json"]);
+    assert_eq!(ran.status, 0, "{}", ran.out);
+}
+
+// REQ-STORE-001, REQ-STORE-007: several first imports at once make one store, and each session is in it.
+#[test]
+fn several_first_imports_make_one_store() {
+    let fixture = Fixture::new("sha1");
+    let files: Vec<String> = (0..4)
+        .map(|number| {
+            let file = fixture.dir.at(&format!("{number}.jsonl"));
+            write(
+                &file,
+                EXAMPLE
+                    .replace("run_42", &format!("run_{number}"))
+                    .as_bytes(),
+            );
+            file
+        })
+        .collect();
+    std::thread::scope(|scope| {
+        for file in &files {
+            scope.spawn(|| {
+                let ran = fixture.run(&["import", file]);
+                assert_eq!((ran.status, ran.err.as_str()), (0, ""));
+            });
+        }
+    });
+    let json = fixture.run(&["status", "--json"]).json();
+    let sessions = json
+        .get("recorded")
+        .and_then(|recorded| recorded.get("sessions"));
+    assert_eq!(sessions.and_then(Json::as_u64), Some(4));
+}
+
 // REQ-INST-005, REQ-CAPTURE-003: what cannot be imported, in words that say what to do, with status 2 and no change.
 #[test]
 fn what_cannot_be_imported_is_refused_with_advice() {
-    let without = Fixture::new("sha1");
-    without.put(EXAMPLE);
-    let ran = without.import();
-    assert_eq!((ran.status, ran.out.as_str()), (2, ""));
-    assert!(ran.err.contains("Run 'gitregister init'"), "{}", ran.err);
-    assert!(!fs::exists(without.register()).unwrap());
-
     let fixture = Fixture::with_store("sha1");
     let path = fixture.transcript();
     let before = fixture.everything();
@@ -745,6 +985,8 @@ fn what_cannot_be_imported_is_refused_with_advice() {
     // Also when the file is known to be unchanged.
     refused(EXAMPLE, &["--provider", "other"], "says 'other'");
 
+    let without = Fixture::new("sha1");
+    without.put(EXAMPLE);
     git(&without.code, &["config", "core.bare", "true"]);
     let bare = without.import();
     assert!(bare.err.contains("a bare repository takes no captures"));
@@ -758,8 +1000,9 @@ fn a_file_over_the_limit_is_refused_whole() {
     fixture.configure("register.redact.literal", "Done");
     fixture.put(EXAMPLE);
     let refs = fixture.refs();
+    let too_large = format!("has {bytes} bytes, and the limit is {}", bytes - 1);
     for (limit, words) in [
-        (bytes - 1, "is larger than the limit of"),
+        (bytes - 1, too_large.as_str()),
         (bytes, "the redacted transcript is over the size limit"),
         (bytes + 13, "the redacted transcript is over the size limit"),
     ] {
@@ -1023,6 +1266,28 @@ fn records_of_a_newer_format_are_mentioned() {
     assert_eq!(fixture.ledger().unknown_format(), 1);
 }
 
+// REQ-STORE-007: a lock that somebody really has is waited for in real time, here and in the program.
+#[test]
+fn a_lock_that_is_held_for_a_moment_is_waited_for() {
+    let fixture = Fixture::with_store("sha1");
+    fixture.put(EXAMPLE);
+    let lock = format!("{}/lock", fixture.register());
+    let mut other = real(&fixture.code);
+    let start = std::time::Instant::now();
+    while other.try_lock(&lock) != Ok(Locked::Held) {
+        assert!(start.elapsed().as_secs() < 120, "nobody lets go of it");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            other.unlock(&lock).unwrap();
+        });
+        let ran = fixture.import();
+        assert_eq!((ran.status, ran.err.as_str()), (0, ""));
+    });
+}
+
 // REQ-STORE-007: the transcript is stored and the state file cannot be written. The command says both, and the next one
 // is as good as any.
 #[test]
@@ -1102,9 +1367,9 @@ fn a_file_that_changes_while_it_is_read() {
         } else {
             let whole = EXAMPLE.to_string() + &MORE.repeat(changes as usize);
             assert_eq!(fixture.transcripts(), [whole]);
-            // The first look saw another state of the file, so the state has no time of this one.
+            // What was read last and its time belong together, so the next import knows the file by it.
             let state = fs::read_to_string(fixture.state_file()).unwrap();
-            assert!(!state.contains("modified"), "{state}");
+            assert!(state.contains("\"modified\":\"2000000000000\""), "{state}");
         }
     }
 }

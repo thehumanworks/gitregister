@@ -5,6 +5,7 @@ mod contract;
 mod discover;
 mod files;
 mod git;
+mod links;
 mod lock;
 mod log;
 mod process;

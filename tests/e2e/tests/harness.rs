@@ -1,0 +1,302 @@
+//! The harness checked against the reference vectors and against damage made by hand. A harness that cannot see a
+//! difference would make every other test pass. These tests are about the harness, so they name no requirement.
+
+use e2e::{Change, Format, Json, Sandbox, Transcript, fake, session_id, sha256};
+
+fn vector(name: &str) -> String {
+    let path = format!(
+        "{}/../../docs/spec/vectors/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    std::fs::read_to_string(&path).unwrap_or_else(|why| panic!("{path}: {why}"))
+}
+
+fn from_hex(text: &str) -> Vec<u8> {
+    (0..text.len() / 2)
+        .map(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).expect("hex"))
+        .collect()
+}
+
+#[test]
+fn the_hash_agrees_with_the_reference_vectors() {
+    let mut count = 0;
+    for line in vector("sha256.txt")
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+    {
+        let (input, expected) = line.split_once(' ').expect("two columns");
+        let input = if input == "-" {
+            Vec::new()
+        } else {
+            from_hex(input)
+        };
+        assert_eq!(sha256::hex(&input), expected, "{} bytes", input.len());
+        count += 1;
+    }
+    assert!(count > 200, "only {count} vectors");
+}
+
+#[test]
+fn session_ids_agree_with_the_reference_vectors() {
+    let vectors = Json::parse(&vector("ids.json")).expect("JSON");
+    for session in vectors.at("sessions").items() {
+        assert_eq!(
+            session_id(session.at("session_key").text()),
+            session.at("session_id").text()
+        );
+    }
+}
+
+#[test]
+fn records_have_the_paths_of_the_reference_vectors() {
+    // The example of FORMATS §3.1.
+    let (path, bytes) = e2e::link_record(
+        "3f786850e387550fdab836ed7e6dc881de23001b",
+        "claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f",
+        1_766_430_000,
+        r#""kind":"agent","evidence":["env:claude-code","files:3","tool-commit"]"#,
+    );
+    assert_eq!(
+        path,
+        "links/3f/3f786850e387550fdab836ed7e6dc881de23001b/8e8adbe57ca2d82cecfa88518678045e9c0a81a5244dda1cab3c1e494313d8e2"
+    );
+    assert_eq!(bytes.first(), Some(&b'{'));
+}
+
+#[test]
+fn a_picture_shows_every_kind_of_change() {
+    let sandbox = Sandbox::new();
+    let repo = sandbox.repo("code");
+    repo.make_messy();
+    let before = repo.picture();
+    before.assert_same(&repo.picture());
+    std::fs::create_dir_all(repo.register_dir()).unwrap();
+    std::fs::write(repo.register_dir().join("log"), "x").unwrap();
+    before.assert_same(&repo.picture());
+
+    let changes: [(&str, &dyn Fn()); 8] = [
+        ("tree new.txt", &|| drop(repo.write("new.txt", "x"))),
+        ("tree readme.txt", &|| {
+            drop(repo.write("readme.txt", "changed and not staged\n"))
+        }),
+        ("ref refs/heads/other", &|| {
+            drop(repo.git(&["branch", "other"]))
+        }),
+        ("ref refs/register/x", &|| {
+            drop(repo.git(&["update-ref", "refs/register/x", "HEAD"]))
+        }),
+        ("git index", &|| drop(repo.git(&["add", "new.txt"]))),
+        ("config register.trailer", &|| {
+            drop(repo.git(&["config", "register.trailer", "true"]))
+        }),
+        ("ref HEAD", &|| {
+            drop(repo.git(&["symbolic-ref", "HEAD", "refs/heads/other"]))
+        }),
+        ("git hooks/post-commit", &|| {
+            std::fs::create_dir_all(repo.git_dir().join("hooks")).unwrap();
+            std::fs::write(repo.git_dir().join("hooks/post-commit"), "#!/bin/sh\n").unwrap();
+        }),
+    ];
+    for (name, change) in changes {
+        let before = repo.picture();
+        change();
+        let lines = before.differences(&repo.picture());
+        assert!(
+            lines.iter().any(|line| line.contains(name)),
+            "{name} is not in {lines:?}"
+        );
+    }
+}
+
+#[test]
+fn nothing_of_the_callers_git_reaches_a_repository() {
+    let sandbox = Sandbox::new();
+    let repo = sandbox.repo_with("code", Format::Sha256);
+    assert_eq!(repo.git(&["rev-parse", "--show-object-format"]), "sha256");
+    let config = repo.git(&["config", "--list", "--show-scope"]);
+    assert!(
+        config.lines().all(|line| line.starts_with("local")),
+        "{config}"
+    );
+    assert_eq!(
+        repo.git(&["log", "-1", "--format=%an %at %cn"]),
+        "Ada Example 1766430060 Ada Example"
+    );
+    // The same commits on every machine.
+    let again = sandbox.repo_with("again", Format::Sha256);
+    assert_eq!(repo.head(), again.head());
+}
+
+#[test]
+fn a_search_finds_a_text_in_loose_packed_and_unreachable_objects_and_in_plain_files() {
+    let sandbox = Sandbox::new();
+    let repo = sandbox.repo("code");
+    let store = repo.store();
+    std::fs::create_dir_all(&store.path).unwrap();
+    store.git(&["init", "-q", "--bare", e2e::text(&store.path)]);
+    let needle = fake::letters(1, 30);
+    assert_eq!(store.find(&needle), Vec::<String>::new());
+
+    let text = format!("before {needle} after");
+    let id = store
+        .git_run(&["hash-object", "-w", "--stdin"], text.as_bytes())
+        .out();
+    assert_eq!(
+        store.find(&needle),
+        [format!("object {}", id.trim())],
+        "unreachable and loose"
+    );
+
+    store.change(
+        "refs/heads/x",
+        "records",
+        &[("f".to_string(), Some(text.into_bytes()))],
+    );
+    store.git(&["repack", "-q", "-a", "-d"]);
+    assert!(store.git(&["count-objects"]).starts_with("0 objects"));
+    assert_eq!(store.find(&needle).len(), 1, "packed");
+
+    std::fs::write(store.register.join("log"), format!("{needle}\n")).unwrap();
+    assert_eq!(store.find(&needle).len(), 2, "a plain file");
+}
+
+#[test]
+fn a_store_that_breaks_a_rule_is_not_sound() {
+    let sandbox = Sandbox::new();
+    let repo = sandbox.repo("code");
+    let store = repo.store();
+    std::fs::create_dir_all(&store.path).unwrap();
+    store.git(&["init", "-q", "--bare", e2e::text(&store.path)]);
+    store.assert_sound();
+    let (path, bytes) = e2e::void_record(&repo.head(), "my-agent:run_1", 1_766_430_000);
+    store.add_records(&[(path.clone(), bytes.clone())]);
+    store.assert_sound();
+
+    let is_sound = || {
+        let store = store.clone();
+        std::panic::catch_unwind(move || store.assert_sound()).is_ok()
+    };
+    let good = store.ledger_head().unwrap();
+    let damage: [(&str, Vec<Change>); 4] = [
+        ("a record that is gone", vec![(path.clone(), None)]),
+        (
+            "a record at another path",
+            vec![(format!("{path}0"), Some(bytes.clone()))],
+        ),
+        (
+            "a record that is not canonical",
+            vec![(path.clone(), Some([b" ", bytes.as_slice()].concat()))],
+        ),
+        (
+            "a file that no rule names",
+            vec![("notes".to_string(), Some(b"x".to_vec()))],
+        ),
+    ];
+    for (what, changes) in damage {
+        store.change("refs/register/ledger", "records", &changes);
+        assert!(!is_sound(), "{what} was not noticed");
+        store.git(&["update-ref", "refs/register/ledger", &good]);
+        assert!(is_sound(), "after {what}");
+    }
+    std::fs::write(store.path.join("packed-refs.lock"), "").unwrap();
+    assert!(!is_sound(), "a stale lock was not noticed");
+}
+
+#[test]
+fn a_transcript_has_the_size_that_was_asked_for() {
+    let text = Transcript::new("my-agent", "big").grow_to(100_000).text();
+    assert!(
+        text.len() >= 100_000 && text.len() < 103_000,
+        "{} bytes",
+        text.len()
+    );
+    for line in text.lines() {
+        Json::parse(line).expect("a line of JSON");
+    }
+}
+
+#[test]
+fn a_session_that_breaks_a_rule_is_not_sound() {
+    let sandbox = Sandbox::new();
+    let repo = sandbox.registered("code");
+    let transcript = Transcript::new("my-agent", "run_1").prompt("Hello");
+    repo.register(&["import", &transcript.save(&sandbox.path("t.jsonl"))])
+        .ok();
+    let store = repo.store();
+    let key = transcript.key();
+    let refs = store.refs();
+    let (name, commit) = refs
+        .iter()
+        .find(|(name, _)| name.contains("/sessions/"))
+        .unwrap();
+    let good = store.files(commit);
+    let ended = store.snapshot(&key).manifest.at("ended").number();
+    // Written again by hand, it is the same commit.
+    store.write_session(&key, &good, ended);
+    assert_eq!(store.refs(), refs);
+    store.assert_sound();
+
+    let is_sound = || {
+        let store = store.clone();
+        std::panic::catch_unwind(move || store.assert_sound()).is_ok()
+    };
+    let file = |end: &str| {
+        good.keys()
+            .find(|path| path.ends_with(end))
+            .unwrap()
+            .clone()
+    };
+    let mut other_transcript = good.clone();
+    other_transcript.insert(file("transcript"), b"something else".to_vec());
+    let mut no_format = good.clone();
+    no_format.remove("format");
+    let mut one_more = good.clone();
+    one_more.insert("notes".to_string(), b"x".to_vec());
+    for (what, files, ended) in [
+        ("another transcript", &other_transcript, ended),
+        ("no format file", &no_format, ended),
+        ("a file that no rule names", &one_more, ended),
+        ("another time", &good, ended + 1),
+    ] {
+        store.write_session(&key, files, ended);
+        assert!(!is_sound(), "{what} was not noticed");
+        store.git(&["update-ref", name, commit]);
+        assert!(is_sound(), "after {what}");
+    }
+    store.change(name, "x", &[]);
+    assert!(!is_sound(), "a commit with a parent was not noticed");
+}
+
+#[test]
+fn only_a_writer_that_found_the_lock_busy_is_run_again() {
+    let sandbox = Sandbox::new();
+    let repo = sandbox.registered("code");
+    // The lock file is there from the first write on.
+    let first = Transcript::new("my-agent", "run_1").save(&sandbox.path("1.jsonl"));
+    repo.register(&["import", &first]).ok();
+    let file = Transcript::new("my-agent", "run_2").save(&sandbox.path("2.jsonl"));
+    let start = |file: &str| {
+        let args = ["import", file];
+        (repo.start(&args), args.map(str::to_string).to_vec())
+    };
+    // The test holds the lock until the writer has given up.
+    let lock = std::fs::File::options()
+        .write(true)
+        .open(repo.register_dir().join("lock"))
+        .expect("the lock file");
+    lock.lock().expect("the lock is free");
+    let mut refused = start(&file);
+    while !refused.0.has_ended() {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(repo.recorded_sessions(), 1);
+    drop(lock);
+    repo.finish_all(vec![refused]);
+    assert_eq!(repo.recorded_sessions(), 2);
+    // A writer that is refused for another reason is a failure.
+    let missing = start("no-such-file.jsonl");
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        repo.finish_all(vec![missing]);
+    }));
+    assert!(result.is_err(), "a failed writer was taken for a busy one");
+}

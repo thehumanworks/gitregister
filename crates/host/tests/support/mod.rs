@@ -126,7 +126,8 @@ impl Footprint {
     }
 }
 
-/// The content of every file below `dir`, except below `without`. What another process takes away meanwhile is not there.
+/// The content of every file below `dir`, except below `without`. A symbolic link is not followed: its content is where it
+/// leads. What another process takes away meanwhile is not there.
 pub fn collect(dir: &Path, without: &Path, files: &mut BTreeMap<PathBuf, Vec<u8>>) {
     let is_gone = |error: &Error| error.kind() == ErrorKind::NotFound;
     let entries = match fs::read_dir(dir) {
@@ -138,14 +139,21 @@ pub fn collect(dir: &Path, without: &Path, files: &mut BTreeMap<PathBuf, Vec<u8>
         if path == without {
             continue;
         }
-        if path.is_dir() {
-            files.insert(path.clone(), Vec::new());
+        let kind = match fs::symlink_metadata(&path) {
+            Err(error) if is_gone(&error) => continue,
+            found => found.unwrap().file_type(),
+        };
+        let content = if kind.is_dir() {
             collect(&path, without, files);
+            Ok(Vec::new())
+        } else if kind.is_symlink() {
+            fs::read_link(&path).map(|to| format!("link to {}", to.display()).into_bytes())
         } else {
-            match fs::read(&path) {
-                Err(error) if is_gone(&error) => {}
-                content => drop(files.insert(path, content.unwrap())),
-            }
+            fs::read(&path)
+        };
+        match content {
+            Err(error) if is_gone(&error) => {}
+            content => drop(files.insert(path, content.unwrap())),
         }
     }
 }

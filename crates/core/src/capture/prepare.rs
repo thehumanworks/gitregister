@@ -1,5 +1,6 @@
 //! From a transcript file to what may be stored of it (ARCHITECTURE section 5.3, steps 2 to 4).
 
+use std::collections::BTreeSet;
 use std::fmt;
 
 use register_kernel::redact::Redacted;
@@ -12,6 +13,9 @@ use crate::record::{
     Provider, RecordError, Scope, SessionParts, Stats, StatsParts, TranscriptInfo, derive_title,
 };
 use crate::redaction::{Found, Options, RedactionError, redact_transcript};
+
+/// The most places of changed files that the scope is decided by. A session with more counts as one that worked elsewhere.
+const MAX_PLACES: usize = 100_000;
 
 /// A transcript file.
 #[derive(Clone, Copy)]
@@ -45,7 +49,8 @@ pub struct Limits {
 pub struct Settings<'a> {
     pub rules: &'a Rules,
     pub limits: Limits,
-    /// The absolute paths of the worktrees of the repository.
+    /// The absolute paths of the worktrees of the repository. They are compared with the names in the transcript as they
+    /// are written; see [`Prepared::decide_scope`].
     pub worktrees: &'a [String],
 }
 
@@ -66,6 +71,10 @@ pub struct Facts {
     pub directories: Vec<String>,
     /// Whether it worked in others too, which are not listed.
     pub has_more_directories: bool,
+    /// The files that it changed.
+    pub files: Vec<String>,
+    /// Whether it changed others too, or can have, which are not listed.
+    pub has_more_files: bool,
     /// The text that the title is derived from: a title that the transcript states, or its first prompt.
     pub title: Option<String>,
 }
@@ -120,6 +129,11 @@ pub struct Prepared<'a> {
     pub(super) parts: SessionParts,
     pub(super) title: Option<String>,
     found: Vec<Found>,
+    directories: Vec<String>,
+    /// Where the files are that it changed.
+    files: Vec<String>,
+    /// Whether it worked at more places than these.
+    has_more: bool,
 }
 
 /// Shows sizes only.
@@ -147,6 +161,25 @@ impl Prepared<'_> {
     /// One entry for each marker that redaction wrote, by line.
     pub fn found(&self) -> &[Found] {
         &self.found
+    }
+
+    /// The directories that the session worked in, as the stored transcript names them.
+    pub fn directories(&self) -> &[String] {
+        &self.directories
+    }
+
+    /// The absolute paths at which the files that the session changed can be. A relative path is here once for each
+    /// directory of the session, because the facts do not say in which of them it was changed.
+    pub fn files(&self) -> &[String] {
+        &self.files
+    }
+
+    /// Decides the scope again, by where the session really worked. The transcript only has names, and a symbolic link
+    /// gives one place several. This crate cannot look, so the caller hands in what [`Prepared::directories`] and
+    /// [`Prepared::files`] are without any link, and the worktrees likewise. A session that worked at more places than are
+    /// listed stays `Mixed`.
+    pub fn decide_scope(&mut self, directories: &[String], files: &[String], worktrees: &[String]) {
+        self.parts.scope = scope_of(directories, files, self.has_more, worktrees);
     }
 
     /// Whether the session worked in this repository only.
@@ -198,10 +231,10 @@ pub fn prepare<'a>(
     let stored = transcript.as_bytes();
     let info = TranscriptInfo::new(count(stored.len()), source.format, &hex_digest(stored))
         .map_err(Refusal::Record)?;
-    let scope = match facts.has_more_directories {
-        true => Scope::Mixed,
-        false => scope(&facts.directories, settings.worktrees),
-    };
+    let places = places(&facts.files, &facts.directories);
+    let has_more = facts.has_more_directories || facts.has_more_files || places.is_none();
+    let files = places.unwrap_or_default();
+    let scope = scope_of(&facts.directories, &files, has_more, settings.worktrees);
     Ok(Prepared {
         source,
         rules: settings.rules.digest().map(str::to_string),
@@ -219,5 +252,43 @@ pub fn prepare<'a>(
         title: facts.title.as_deref().and_then(derive_title),
         transcript,
         found: redacted.found,
+        directories: facts.directories,
+        files,
+        has_more,
     })
+}
+
+/// `Repo` when every directory is inside, of which there has to be one, and every file.
+fn scope_of(
+    directories: &[String],
+    files: &[String],
+    has_more: bool,
+    worktrees: &[String],
+) -> Scope {
+    let is_inside = |places| scope(places, worktrees) == Scope::Repo;
+    if !has_more && is_inside(directories) && (files.is_empty() || is_inside(files)) {
+        Scope::Repo
+    } else {
+        Scope::Mixed
+    }
+}
+
+/// The absolute paths at which `files` can be, each once: a relative one in each of the directories. None when there are
+/// more than [`MAX_PLACES`].
+fn places(files: &[String], directories: &[String]) -> Option<Vec<String>> {
+    let files: BTreeSet<&str> = files.iter().map(String::as_str).collect();
+    let mut places = BTreeSet::new();
+    for file in files {
+        if file.starts_with('/') {
+            places.insert(file.to_string());
+        } else {
+            for directory in directories {
+                places.insert(format!("{directory}/{file}"));
+                if places.len() > MAX_PLACES {
+                    return None;
+                }
+            }
+        }
+    }
+    (places.len() <= MAX_PLACES).then(|| places.into_iter().collect())
 }

@@ -13,7 +13,7 @@ use register_adapters::{
     Entry, Format, Kind, Limits, Moment, Status, Times, Tool, facts, write_view,
 };
 use register_core::ids::{CommitId, SessionKey, Time};
-use register_core::json::Json;
+use register_core::json::{Json, write};
 use register_core::record::{Manifest, Provider};
 use register_render::{Kinds, Session, html, markdown};
 
@@ -549,6 +549,68 @@ pub fn visible(text: &str) -> String {
         }
     }
     out
+}
+
+/// `json`, which `write` made, with the characters of ARCHITECTURE section 7.6 as JSON escapes.
+pub fn visible_json(json: &str) -> String {
+    let mut out = String::new();
+    for c in json.chars() {
+        let code = c as u32;
+        let is_hidden = HIDDEN
+            .iter()
+            .any(|&(first, last)| (first..=last).contains(&code));
+        match code {
+            _ if !is_hidden => out.push(c),
+            0..=0xffff => out.push_str(&format!("\\u{code:04x}")),
+            _ => {
+                let (high, low) = ((code - 0x1_0000) >> 10, (code - 0x1_0000) & 0x3ff);
+                out.push_str(&format!("\\u{:04x}\\u{:04x}", 0xd800 + high, 0xdc00 + low));
+            }
+        }
+    }
+    out
+}
+
+/// For each pair of a block as a reader finds it and the arguments that were stored: why Python's JSON parser does not
+/// find the same value in both, or why the block has a character that is not shown (`tests/same_json.py`).
+pub fn json_problems(pairs: &[(String, String)]) -> Vec<Option<String>> {
+    let mut input = Vec::new();
+    for text in pairs.iter().flat_map(|(shown, stored)| [shown, stored]) {
+        assert!(!text.contains('\0'));
+        input.extend(text.bytes());
+        input.push(0);
+    }
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/same_json.py");
+    let output = run("python3", &["-I", script], &input);
+    let problems = output
+        .lines()
+        .map(|line| (line != "same").then(|| line.to_string()));
+    let problems: Vec<_> = problems.collect();
+    assert_eq!(problems.len(), pairs.len());
+    problems
+}
+
+/// Each block of arguments of the case, as a reader finds them, with the arguments that were stored.
+pub fn argument_pairs(case: &Case, blocks: Vec<String>) -> Vec<(String, String)> {
+    let entries = case.entries.iter().flatten();
+    let stored: Vec<String> = entries
+        .filter_map(|entry| entry.tool.as_ref()?.args.as_ref().map(write))
+        .collect();
+    assert_eq!(blocks.len(), stored.len(), "one block for each");
+    blocks.into_iter().zip(stored).collect()
+}
+
+/// The first problem of each of `count` cases, when `owners` says to which case each problem belongs.
+pub fn by_case(
+    count: usize,
+    owners: &[usize],
+    problems: Vec<Option<String>>,
+) -> Vec<Option<String>> {
+    let mut found = vec![None; count];
+    for (&owner, problem) in owners.iter().zip(problems) {
+        found[owner] = found[owner].take().or(problem);
+    }
+    found
 }
 
 /// A text of ours for a text that shows nothing on a line.

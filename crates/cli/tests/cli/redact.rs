@@ -143,6 +143,6 @@ fn it_says_what_it_needs() {
     write(&file, b"12345");
     refused(
         &["redact", "--check", &file],
-        "is larger than the limit of 4 bytes",
+        "has 5 bytes, and the limit is 4",
     );
 }

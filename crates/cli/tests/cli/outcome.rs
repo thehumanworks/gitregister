@@ -156,6 +156,96 @@ fn a_failure_with_json_is_a_document_with_an_error() {
     );
 }
 
+// REQ-INST-003, REQ-INST-005, ARCHITECTURE section 7.5: a check of `doctor` that fails is an answer. The status is 1, the
+// checks are the document, and nothing is an error. Only arguments that are wrong are one.
+#[test]
+fn a_failed_check_is_an_answer_and_no_error() {
+    let missing = || HostError::ProgramNotFound {
+        program: "git".to_string(),
+    };
+    for (version, layout, check, fix) in [
+        (
+            printed("git version 2.50.0\n"),
+            HostError::NotARepository {
+                directory: "/".to_string(),
+            },
+            "repository",
+            "change to a repository, or run 'git init'",
+        ),
+        (
+            Err(missing()),
+            HostError::GitNotFound,
+            "git",
+            "install Git 2.34 or later, or add it to PATH",
+        ),
+        (
+            printed("git version 2.30.1\n"),
+            old(),
+            "git",
+            "install Git 2.34 or later",
+        ),
+    ] {
+        let machine = || {
+            let mut host = FakeHost::new();
+            host.expect(Call::run("git", &["version"], b""), version.clone());
+            fake(host, Err(layout.clone()))
+        };
+        let ran = run_on(&["-C", "/", "doctor"], &mut machine());
+        assert_eq!((ran.status, ran.err.as_str()), (1, ""), "{check}");
+        assert!(ran.out.contains(&format!("fail  {check} ")), "{}", ran.out);
+        assert!(ran.out.contains(&format!("\n      fix: {fix}\n")));
+
+        let ran = run_on(&["-C", "/", "doctor", "--json"], &mut machine());
+        assert_eq!((ran.status, ran.err.as_str()), (1, ""), "{check}");
+        let json = ran.json();
+        assert_eq!(json.as_object().unwrap().len(), 1, "{json:?}");
+        let checks = json.get("checks").unwrap().as_array().unwrap();
+        let text = |one: &Json, name: &str| one.get(name)?.as_str().map(str::to_string);
+        let failed: Vec<_> = checks
+            .iter()
+            .filter(|one| text(one, "result").as_deref() == Some("fail"))
+            .map(|one| (text(one, "check").unwrap(), text(one, "fix").unwrap()))
+            .collect();
+        assert_eq!(failed, [(check.to_string(), fix.to_string())]);
+    }
+    let ran = run_on(
+        &["doctor", "--json", "--nope"],
+        &mut fake(FakeHost::new(), Ok(layout())),
+    );
+    assert_eq!(ran.status, 2);
+    let json = ran.json();
+    assert!(json.get("error").is_some() && json.get("checks").is_none());
+}
+
+// REQ-INST-005: arguments that are refused give a document exactly when `--json` is an option among them, whichever
+// argument is the wrong one.
+#[test]
+fn a_refusal_is_a_document_when_json_was_asked_for() {
+    for (arguments, is_json) in [
+        (vec!["status", "--json", "--bad"], true),
+        (vec!["status", "--bad", "--json"], true),
+        (vec!["nope", "--json"], true),
+        (vec!["init", "--json"], true),
+        (vec!["--json"], true),
+        (vec!["help", "--json", "nope"], true),
+        (vec!["-C", "--", "status", "--json", "--bad"], true),
+        (vec!["-C", "--json", "status", "--bad"], false),
+        (vec!["status", "--bad", "--", "--json"], false),
+    ] {
+        let ran = run_on(&arguments, &mut fake(FakeHost::new(), Ok(layout())));
+        assert_eq!(ran.status, 2, "{arguments:?}");
+        assert_eq!(ran.err.lines().count(), 1);
+        if is_json {
+            let json = ran.json();
+            let error = json.get("error").and_then(Json::as_str).unwrap();
+            assert_eq!(ran.err, format!("gitregister: {error}\n"));
+            assert_eq!(json.as_object().unwrap().len(), 1);
+        } else {
+            assert_eq!(ran.out, "", "{arguments:?}");
+        }
+    }
+}
+
 // REQ-NFR-008: text from the arguments and from the machine is escaped.
 #[test]
 fn foreign_text_in_a_message_is_escaped() {
@@ -172,6 +262,61 @@ fn foreign_text_in_a_message_is_escaped() {
     let ran = run_on(&["init"], &mut fake(FakeHost::new(), error));
     assert_eq!(ran.err.lines().count(), 1);
     assert!(ran.err.contains("[2J"));
+}
+
+// REQ-NFR-008, ARCHITECTURE section 7.6: every character of the list, one after the other, as part of an unknown option
+// and of a path. A person sees its number, a program gets the character, and neither output has it.
+#[test]
+fn every_hidden_character_is_shown_by_its_number() {
+    let ranges = crate::HIDDEN
+        .iter()
+        .flat_map(|(first, last)| *first..=*last);
+    let listed: Vec<char> = ranges.map(|code| char::from_u32(code).unwrap()).collect();
+    assert_eq!(listed.len(), 219);
+    // The host fills in the path as it was given.
+    let nowhere = |path: &str| {
+        Err::<&mut crate::machines::With<FakeHost>, _>(HostError::Io {
+            operation: "change to the directory",
+            path: path.to_string(),
+            kind: ErrorKind::NotFound,
+            code: None,
+        })
+    };
+    for c in listed {
+        let shown = format!("\\u{{{:x}}}", u32::from(c));
+        let option = format!("--a{c}b");
+        let path = format!("/a{c}b");
+        // `run_as` looks at every character of both outputs.
+        let ran = run_as("gitregister", &["status", "--json", &option], nowhere("/"));
+        let expected = format!("'status' has no option '--a{shown}b'.");
+        assert!(ran.err.contains(&expected), "{}", ran.err);
+        assert_eq!(ran.err.lines().count(), 1);
+        let error = ran
+            .json()
+            .get("error")
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(error.contains(&option), "{error:?}");
+
+        // A NUL cannot be in an argument of a program.
+        if c == '\0' {
+            continue;
+        }
+        let ran = run_as(
+            "gitregister",
+            &["-C", &path, "status", "--json"],
+            nowhere(&path),
+        );
+        assert_eq!((ran.status, ran.err.lines().count()), (2, 1));
+        assert!(
+            ran.err.contains("/a") && !ran.err.trim_end().contains(c),
+            "{}",
+            ran.err
+        );
+        assert!(ran.json().get("error").is_some());
+    }
 }
 
 /// A place to write to that has a fault.

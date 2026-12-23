@@ -6,10 +6,11 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::ErrorKind;
+use std::path::Path;
 
 use crate::{
     DirEntry, EntryKind, Host, HostError, Listing, Locked, MAX_DIR_ENTRIES, Metadata, Output, Repo,
-    code_commands,
+    code_commands, files,
 };
 
 /// A call of a program.
@@ -58,8 +59,11 @@ pub struct FakeHost {
     /// Whether the filesystem has no locks.
     pub without_locks: bool,
     /// What [`Host::metadata`] answers for these paths. For others that are there it answers 0600 for a file, 0700 for
-    /// a directory, and the time that it is now.
+    /// a directory and 0777 for a link, and the time that it is now.
     pub metadata: BTreeMap<String, Metadata>,
+    /// Symbolic links and the absolute paths that they lead to. They count when something is read or looked at; what
+    /// writes does not know them.
+    pub links: BTreeMap<String, String>,
     /// The arguments of each background start, in order.
     pub spawned: Vec<Vec<String>>,
     files: BTreeMap<String, Vec<u8>>,
@@ -107,6 +111,66 @@ impl FakeHost {
                     program: program.to_string(),
                 })
             }
+        }
+    }
+
+    /// Where `path` leads when every link on the way is followed.
+    fn follow(&self, path: &str) -> String {
+        let mut path = path.to_string();
+        // As on the real machine, links that lead in a circle end somewhere, and nothing is there.
+        for _ in 0..40 {
+            let next = self.links.iter().find_map(|(link, target)| {
+                let rest = path.strip_prefix(link)?;
+                (rest.is_empty() || rest.starts_with('/')).then(|| format!("{target}{rest}"))
+            });
+            match next {
+                Some(next) => path = next,
+                None => break,
+            }
+        }
+        path
+    }
+
+    /// What a directory holds, by name.
+    fn entries(&self, path: &str) -> Result<Vec<DirEntry>, HostError> {
+        let directory = self.follow(path);
+        if !self.dirs.contains(&directory) {
+            return Err(refusal("list", path, ErrorKind::NotFound));
+        }
+        let files = self.files.iter();
+        let files = files.map(|(path, bytes)| (path, EntryKind::File, bytes.len() as u64));
+        let dirs = self.dirs.iter().map(|path| (path, EntryKind::Dir, 0));
+        let links = self.links.keys().map(|path| (path, EntryKind::Link, 0));
+        let all = files.chain(dirs).chain(links);
+        let mut entries: Vec<DirEntry> = all
+            .filter_map(|(path, kind, size)| {
+                let name = path.strip_prefix(&directory)?.strip_prefix('/')?;
+                let name = (!name.contains('/')).then(|| name.to_string())?;
+                Some(DirEntry { name, kind, size })
+            })
+            .collect();
+        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(entries)
+    }
+
+    /// What is at a path that no link is part of.
+    fn describe(&self, path: &str, asked: &str) -> Result<Metadata, HostError> {
+        let of = |mode, size, kind| Metadata {
+            mode,
+            modified: self.now,
+            size,
+            kind,
+        };
+        if let Some(metadata) = self.metadata.get(path) {
+            Ok(*metadata)
+        } else if self.links.contains_key(path) {
+            Ok(of(0o777, 0, EntryKind::Link))
+        } else if let Some(bytes) = self.files.get(path) {
+            Ok(of(0o600, bytes.len() as u64, EntryKind::File))
+        } else if self.dirs.contains(path) {
+            Ok(of(0o700, 0, EntryKind::Dir))
+        } else {
+            Err(refusal("look at", asked, ErrorKind::NotFound))
         }
     }
 
@@ -158,13 +222,14 @@ impl Host for FakeHost {
 
     fn read_file(&mut self, path: &str, limit: u64) -> Result<Vec<u8>, HostError> {
         let path_string = path.to_string();
-        match self.files.get(path) {
+        let target = self.follow(path);
+        match self.files.get(&target) {
             Some(bytes) if bytes.len() as u64 > limit => Err(HostError::FileTooLarge {
                 path: path_string,
                 limit,
             }),
             Some(bytes) => Ok(bytes.clone()),
-            None if self.dirs.contains(path) => Err(HostError::NotAFile { path: path_string }),
+            None if self.dirs.contains(&target) => Err(HostError::NotAFile { path: path_string }),
             None => Err(refusal("read", path, ErrorKind::NotFound)),
         }
     }
@@ -214,54 +279,61 @@ impl Host for FakeHost {
     }
 
     fn list_dir(&mut self, path: &str) -> Result<Listing, HostError> {
-        if !self.dirs.contains(path) {
-            return Err(refusal("list", path, ErrorKind::NotFound));
-        }
-        let name = |entry: &str| {
-            let name = entry.strip_prefix(path)?.strip_prefix('/')?;
-            (!name.contains('/')).then(|| name.to_string())
-        };
-        let mut entries: Vec<DirEntry> = Vec::new();
-        for (file, bytes) in &self.files {
-            entries.extend(name(file).map(|name| DirEntry {
-                name,
-                kind: EntryKind::File,
-                size: bytes.len() as u64,
-            }));
-        }
-        for dir in &self.dirs {
-            entries.extend(name(dir).map(|name| DirEntry {
-                name,
-                kind: EntryKind::Dir,
-                size: 0,
-            }));
-        }
+        let entries = self.entries(path)?;
         if entries.len() > MAX_DIR_ENTRIES {
             return Err(HostError::TooManyEntries {
                 path: path.to_string(),
                 limit: MAX_DIR_ENTRIES,
             });
         }
-        entries.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(Listing {
             entries,
             not_utf8: 0,
         })
     }
 
+    fn visit_dir(
+        &mut self,
+        path: &str,
+        see: &mut dyn FnMut(Option<&str>, EntryKind) -> bool,
+    ) -> Result<(), HostError> {
+        let mut entries = self.entries(path)?.into_iter();
+        // `all` stops at the first false.
+        entries.all(|entry| see(Some(&entry.name), entry.kind));
+        Ok(())
+    }
+
     fn metadata(&mut self, path: &str) -> Result<Metadata, HostError> {
-        let modified = self.now;
-        match self.metadata.get(path) {
-            Some(metadata) => Ok(*metadata),
-            None if self.files.contains_key(path) => Ok(Metadata {
-                mode: 0o600,
-                modified,
-            }),
-            None if self.dirs.contains(path) => Ok(Metadata {
-                mode: 0o700,
-                modified,
-            }),
-            None => Err(refusal("look at", path, ErrorKind::NotFound)),
+        match self.links.contains_key(path) {
+            true => self.describe(path, path),
+            false => self.describe(&self.follow(path), path),
+        }
+    }
+
+    fn target_metadata(&mut self, path: &str) -> Result<Metadata, HostError> {
+        self.describe(&self.follow(path), path)
+    }
+
+    fn absolute(&self, path: &str) -> Result<String, HostError> {
+        files::absolute(Path::new("/"), path)
+    }
+
+    fn resolve(&mut self, path: &str) -> Result<String, HostError> {
+        let target = self.follow(&self.absolute(path)?);
+        match self.files.contains_key(&target) || self.dirs.contains(&target) {
+            true => Ok(target),
+            false => Err(refusal("resolve", path, ErrorKind::NotFound)),
+        }
+    }
+
+    fn read_link(&mut self, path: &str) -> Result<String, HostError> {
+        let refused = |kind| Err(refusal("read the symbolic link", path, kind));
+        match self.links.get(path) {
+            Some(target) => Ok(target.clone()),
+            None if self.files.contains_key(path) || self.dirs.contains(path) => {
+                refused(ErrorKind::InvalidInput)
+            }
+            None => refused(ErrorKind::NotFound),
         }
     }
 
@@ -275,6 +347,17 @@ impl Host for FakeHost {
             Locked::Busy
         } else {
             Locked::Held
+        })
+    }
+
+    fn probe_lock(&mut self, path: &str) -> Result<Option<Locked>, HostError> {
+        Ok(match self.files.contains_key(path) {
+            false => None,
+            true if self.without_locks => Some(Locked::Unsupported),
+            true if self.locked_elsewhere.contains(path) || self.locks.contains(path) => {
+                Some(Locked::Busy)
+            }
+            true => Some(Locked::Held),
         })
     }
 

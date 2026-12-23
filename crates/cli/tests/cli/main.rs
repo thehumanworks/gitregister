@@ -8,6 +8,7 @@ mod excluded;
 mod import;
 mod init;
 mod interrupted;
+mod links;
 mod machines;
 #[path = "../../../host/tests/store/make.rs"]
 #[allow(dead_code)] // allow: shared with the tests of the host, which use more of it
@@ -84,17 +85,36 @@ fn real(cwd: impl AsRef<Path>) -> RealHost {
     RealHost::new(cwd, env, "/bin/sh".into(), Mode::Foreground)
 }
 
-/// Every output of every test passes here: no control character but the line feed, and none that changes the direction
-/// of text (REQ-NFR-008).
+/// The first and the last of each range of characters that no output has, copied from ARCHITECTURE section 7.6 and not
+/// from the code. The line feed is one of them inside a line.
+const HIDDEN: [(u32, u32); 17] = [
+    (0x00, 0x1f),
+    (0x7f, 0x7f),
+    (0x80, 0x9f),
+    (0x2028, 0x2028),
+    (0x2029, 0x2029),
+    (0x061c, 0x061c),
+    (0x200e, 0x200e),
+    (0x200f, 0x200f),
+    (0x202a, 0x202e),
+    (0x2066, 0x2069),
+    (0x00ad, 0x00ad),
+    (0x180e, 0x180e),
+    (0x200b, 0x200b),
+    (0x2060, 0x2064),
+    (0xfeff, 0xfeff),
+    (0xfff9, 0xfffb),
+    (0xe0000, 0xe007f),
+];
+
+/// Every output of every test passes here: no character of the list but the line feed at the end of a line
+/// (REQ-NFR-008).
 fn assert_is_plain(text: &str) {
-    let acts = |c: char| {
-        let directions = ['\u{61c}', '\u{200e}', '\u{200f}'];
-        (c.is_control() && c != '\n')
-            || directions.contains(&c)
-            || ('\u{202a}'..='\u{202e}').contains(&c)
-            || ('\u{2066}'..='\u{2069}').contains(&c)
+    let is_hidden = |c: char| {
+        let mut ranges = HIDDEN.iter();
+        c != '\n' && ranges.any(|(first, last)| (*first..=*last).contains(&u32::from(c)))
     };
-    assert!(!text.chars().any(acts), "{text:?}");
+    assert!(!text.chars().any(is_hidden), "{text:?}");
 }
 
 /// A repository in a directory of its own.

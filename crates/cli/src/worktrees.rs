@@ -4,11 +4,12 @@ use register_host::{EntryKind, Host, HostError, Layout};
 
 use crate::config::Config;
 use crate::place::list;
+use crate::real_paths::RealPaths;
 
 /// The most bytes in a file that says where a worktree is.
 const MAX_GITDIR: u64 = 64 * 1024;
 
-/// The directories of all worktrees, the main one too, in absolute form.
+/// The directories of all worktrees, the main one too, in absolute form: as they are written, and by their real names.
 ///
 /// `git worktree list` is not among the commands that may run on the user's repository, so this reads the files that it
 /// reads. One that says nothing useful is passed over: a session in that worktree then counts as one that worked
@@ -17,6 +18,7 @@ pub fn all(
     host: &mut impl Host,
     layout: &Layout,
     config: &Config,
+    paths: &mut RealPaths,
 ) -> Result<Vec<String>, HostError> {
     let mut found: Vec<String> = layout.worktree.iter().cloned().collect();
     let common = &layout.common_dir;
@@ -46,9 +48,21 @@ pub fn all(
             });
         }
     }
+    let real = found.iter().filter_map(|path| paths.certain(host, path));
+    let real: Vec<String> = real.collect();
+    found.extend(real);
     found.sort();
     found.dedup();
     Ok(found)
+}
+
+/// The real name of each path. One that is not certain stays as it is written, which is outside of every worktree.
+pub fn resolve(host: &mut impl Host, written: &[String], paths: &mut RealPaths) -> Vec<String> {
+    let real = written.iter().map(|path| {
+        let real = paths.certain(host, path);
+        real.unwrap_or_else(|| path.clone())
+    });
+    real.collect()
 }
 
 /// A path that is taken from `directory`, unless it is absolute.
@@ -103,19 +117,43 @@ mod tests {
         let mut config = without_repository().unwrap();
         let two = "/w/p/.git/worktrees/two/../../../../trees/two";
         let at = layout("/w/p/.git", Some("/trees/one"));
-        let expected = ["/", "/trees/one", "/w/p", two];
-        assert_eq!(all(&mut host, &at, &config).unwrap(), expected);
+        let expected = ["/", "/trees/one", "/w/p", two, "/w/trees/two"];
+        assert_eq!(
+            all(&mut host, &at, &config, &mut RealPaths::default()).unwrap(),
+            expected
+        );
 
         config.core_worktree = Some("../../else".to_string());
-        let expected = ["/", "/trees/one", "/w/p/.git/../../else", two];
-        assert_eq!(all(&mut host, &at, &config).unwrap(), expected);
+        let expected = [
+            "/",
+            "/trees/one",
+            "/w/else",
+            "/w/p/.git/../../else",
+            two,
+            "/w/trees/two",
+        ];
+        assert_eq!(
+            all(&mut host, &at, &config, &mut RealPaths::default()).unwrap(),
+            expected
+        );
 
         config.is_core_bare = true;
-        let expected = ["/", "/trees/one", two];
-        assert_eq!(all(&mut host, &at, &config).unwrap(), expected);
+        let expected = ["/", "/trees/one", two, "/w/trees/two"];
+        assert_eq!(
+            all(&mut host, &at, &config, &mut RealPaths::default()).unwrap(),
+            expected
+        );
 
         config = without_repository().unwrap();
-        let of = |common, host: &mut _| all(host, &layout(common, None), &config).unwrap();
+        let of = |common, host: &mut _| {
+            all(
+                host,
+                &layout(common, None),
+                &config,
+                &mut RealPaths::default(),
+            )
+            .unwrap()
+        };
         assert_eq!(of("/w/other.git", &mut host), [""; 0]);
         assert_eq!(of("/.git", &mut host), ["/"]);
     }

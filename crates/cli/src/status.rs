@@ -1,15 +1,17 @@
 //! `status`: one screen about the register. It reads, takes no lock and writes nothing.
 
+mod events;
 mod last_failure;
 pub mod recorded;
 mod show;
 
-use register_host::{EntryKind, Host, HostError, Layout, StoreError};
+use register_host::{EntryKind, Host, HostError, Layout, MAX_DIR_ENTRIES, StoreError};
 
 use crate::advice;
 use crate::machine::Machine;
 use crate::output::Answer;
-use crate::place::{StoreState, count_files, store_state};
+use crate::place::{StoreState, enter, store_state, there};
+use events::Waiting;
 use last_failure::Failure;
 use recorded::Recorded;
 
@@ -23,56 +25,69 @@ struct Count {
     is_exact: bool,
 }
 
+/// What is known about the content of the store.
+#[derive(Debug)]
+enum Counted {
+    Recorded(Recorded),
+    /// Nothing, and what to say about it. A number that is not known is never told as 0.
+    Unknown {
+        problem: String,
+        is_damaged: bool,
+    },
+}
+
 /// Everything that `status` says.
 #[derive(Debug)]
 struct Facts {
     layout: Layout,
     store: StoreState,
     paused: bool,
-    recorded: Result<Recorded, StoreError>,
-    events: Count,
-    failed_events: Count,
+    recorded: Counted,
+    waiting: Waiting,
     last_failure: Option<Failure>,
     disk: Count,
 }
 
 /// The answer of `gitregister status`.
 pub fn run(machine: &mut impl Machine, program: &str) -> Answer {
-    match gather(machine) {
-        Ok(facts) => show::answer(&facts, program),
+    let layout = match enter(machine, program) {
+        Ok(layout) => layout,
+        Err(problem) => return Answer::failed(problem),
+    };
+    match gather(machine, layout, program) {
+        Ok(facts) => show::answer(facts, program),
         Err(error) => Answer::failed(advice::of_host(&error, program)),
     }
 }
 
-fn gather(machine: &mut impl Machine) -> Result<Facts, HostError> {
-    let layout = machine.discover()?;
+fn gather(machine: &mut impl Machine, layout: Layout, program: &str) -> Result<Facts, HostError> {
     let register = layout.register();
     let store = store_state(machine, &layout)?;
-    let events = |machine: &mut _, directory: &str| {
-        let (number, is_exact) = count_files(machine, &format!("{register}/{directory}"))?;
-        let number = number as u64;
-        Ok::<_, HostError>(Count { number, is_exact })
-    };
     Ok(Facts {
         store,
-        paused: exists(machine, &format!("{register}/state/paused"))?,
+        paused: there(machine.metadata(&format!("{register}/state/paused")))?.is_some(),
         recorded: match store {
-            StoreState::Present => recorded::read(machine, &layout, recorded::MAX_OPENED),
-            StoreState::Absent | StoreState::Broken => Ok(Recorded::default()),
+            StoreState::Absent => Counted::Recorded(Recorded::default()),
+            StoreState::Broken => Counted::Unknown {
+                problem: advice::of_broken_store(&layout, program),
+                is_damaged: true,
+            },
+            StoreState::Present => count(machine, &layout, program),
         },
-        events: events(machine, "events")?,
-        failed_events: events(machine, "events/failed")?,
+        waiting: events::count(machine, &register, MAX_DIR_ENTRIES)?,
         last_failure: last_failure::read(machine, &register)?,
         disk: disk(machine, &register, MAX_WALK)?,
         layout,
     })
 }
 
-fn exists(host: &mut impl Host, path: &str) -> Result<bool, HostError> {
-    match host.metadata(path) {
-        Ok(_) => Ok(true),
-        Err(error) if error.is_not_found() => Ok(false),
-        Err(error) => Err(error),
+fn count(host: &mut impl Host, layout: &Layout, program: &str) -> Counted {
+    match recorded::read(host, layout, recorded::MAX_OPENED) {
+        Ok(recorded) => Counted::Recorded(recorded),
+        Err(error) => Counted::Unknown {
+            problem: advice::of_unreadable_store(&error, layout, program),
+            is_damaged: matches!(error, StoreError::Damaged { .. }),
+        },
     }
 }
 
@@ -106,7 +121,7 @@ fn disk(host: &mut impl Host, top: &str, limit: usize) -> Result<Count, HostErro
             match entry.kind {
                 EntryKind::File => disk.number = disk.number.saturating_add(entry.size),
                 EntryKind::Dir => directories.push(format!("{directory}/{}", entry.name)),
-                EntryKind::Other => {}
+                EntryKind::Link | EntryKind::Other => {}
             }
         }
     }
@@ -148,13 +163,5 @@ mod tests {
             is_exact: false,
         };
         assert_eq!(disk(&mut host, "/r", 1), Ok(least));
-    }
-
-    // REQ-QUERY-009
-    #[test]
-    fn a_path_is_there_or_not() {
-        let mut host = tree();
-        assert_eq!(exists(&mut host, "/r/a"), Ok(true));
-        assert_eq!(exists(&mut host, "/r/none"), Ok(false));
     }
 }

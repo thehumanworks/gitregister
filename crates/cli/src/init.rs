@@ -6,12 +6,13 @@ use register_render::terminal::Safe;
 use crate::advice;
 use crate::machine::Machine;
 use crate::output::Answer;
+use crate::place::enter;
 
 /// The answer of `gitregister init`.
 pub fn run(machine: &mut impl Machine, program: &str) -> Answer {
-    let layout = match machine.discover() {
+    let layout = match enter(machine, program) {
         Ok(layout) => layout,
-        Err(error) => return Answer::failed(advice::of_host(&error, program)),
+        Err(problem) => return Answer::failed(problem),
     };
     let what = match machine.ensure_store() {
         Ok(true) => "Created the register of this repository.",

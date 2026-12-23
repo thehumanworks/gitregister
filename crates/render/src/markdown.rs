@@ -5,7 +5,6 @@ mod page;
 use std::fmt::{self, Write};
 
 use register_adapters::{Entry, Kind, Tool};
-use register_core::json;
 
 use crate::session::{NO_ENTRIES, NO_TEXT, Value, WHOLE_SESSION, label, numbered};
 use crate::words::Words;
@@ -153,7 +152,7 @@ fn write_item(start: &'static str, text: &str, page: &mut Page<'_, impl Write>) 
 fn write_tool(tool: &Tool, page: &mut Page<'_, impl Write>) -> fmt::Result {
     if let Some(args) = &tool.args {
         page.ours("\nArguments:\n\n")?;
-        page.block("json", &json::write(args))?;
+        page.json(args)?;
     }
     if let Some(result) = &tool.result {
         page.ours("\nResult:\n\n")?;

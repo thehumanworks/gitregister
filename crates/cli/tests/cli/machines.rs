@@ -5,8 +5,8 @@ use std::io::ErrorKind;
 use register_cli::Machine;
 use register_host::fake::FakeHost;
 use register_host::{
-    GitVersion, Host, HostError, Layout, Listing, Locked, Metadata, ObjectFormat, Output, RealHost,
-    Repo,
+    EntryKind, GitVersion, Host, HostError, Layout, Listing, Locked, Metadata, ObjectFormat,
+    Output, RealHost, Repo,
 };
 
 /// A host with what a command needs beside it.
@@ -21,7 +21,12 @@ pub struct With<H> {
     pub not_utf8: String,
     /// Whether the filesystem has no locks.
     pub without_locks: bool,
+    /// What another program does before each command of Git, given its arguments.
+    pub meanwhile: Option<Meanwhile>,
 }
+
+/// What happens before a command of Git, given its arguments.
+pub type Meanwhile = Box<dyn FnMut(&[&str])>;
 
 /// The layout of a repository that is not there.
 pub fn layout() -> Layout {
@@ -47,6 +52,7 @@ pub fn fake(host: FakeHost, layout: Result<Layout, HostError>) -> With<FakeHost>
         refused: String::new(),
         not_utf8: String::new(),
         without_locks: false,
+        meanwhile: None,
     }
 }
 
@@ -59,6 +65,7 @@ pub fn watched(mut host: RealHost) -> With<RealHost> {
         refused: String::new(),
         not_utf8: String::new(),
         without_locks: false,
+        meanwhile: None,
     }
 }
 
@@ -103,15 +110,13 @@ impl<H: Host> Machine for &mut With<H> {
             status: 128,
         })
     }
-
-    fn absolute(&self, path: &str) -> Result<String, HostError> {
-        assert!(path.starts_with('/'), "the tests name whole paths");
-        Ok(path.to_string())
-    }
 }
 
 impl<H: Host> Host for &mut With<H> {
     fn git(&mut self, repo: Repo, args: &[&str], stdin: &[u8]) -> Result<Output, HostError> {
+        if let Some(meanwhile) = &mut self.meanwhile {
+            meanwhile(args);
+        }
         let host = self.note(format!("{repo:?}: git {}", args.join(" ")));
         host.git(repo, args, stdin)
     }
@@ -160,8 +165,47 @@ impl<H: Host> Host for &mut With<H> {
         Ok(listing)
     }
 
+    fn visit_dir(
+        &mut self,
+        path: &str,
+        see: &mut dyn FnMut(Option<&str>, EntryKind) -> bool,
+    ) -> Result<(), HostError> {
+        if path == self.not_utf8 && !see(None, EntryKind::File) {
+            return Ok(());
+        }
+        self.look("visit", path)?.visit_dir(path, see)
+    }
+
     fn metadata(&mut self, path: &str) -> Result<Metadata, HostError> {
         self.look("metadata", path)?.metadata(path)
+    }
+
+    fn target_metadata(&mut self, path: &str) -> Result<Metadata, HostError> {
+        self.look("target_metadata", path)?.target_metadata(path)
+    }
+
+    fn absolute(&self, path: &str) -> Result<String, HostError> {
+        self.host.absolute(path)
+    }
+
+    fn resolve(&mut self, path: &str) -> Result<String, HostError> {
+        self.look("resolve", path)?.resolve(path)
+    }
+
+    fn read_link(&mut self, path: &str) -> Result<String, HostError> {
+        self.look("read_link", path)?.read_link(path)
+    }
+
+    fn probe_lock(&mut self, path: &str) -> Result<Option<Locked>, HostError> {
+        let without_locks = self.without_locks;
+        let locked = self.look("probe_lock", path)?.probe_lock(path)?;
+        Ok(locked.map(|locked| {
+            if without_locks {
+                Locked::Unsupported
+            } else {
+                locked
+            }
+        }))
     }
 
     fn try_lock(&mut self, path: &str) -> Result<Locked, HostError> {

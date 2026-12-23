@@ -5,9 +5,9 @@ mod page;
 use std::fmt::{self, Write};
 
 use register_adapters::{Entry, Kind, Tool};
-use register_core::json;
 
 use crate::session::{NO_ENTRIES, NO_TEXT, Value, WHOLE_SESSION, label, numbered};
+use crate::visible;
 use crate::words::Words;
 use crate::{Kinds, Session};
 use page::Page;
@@ -182,7 +182,7 @@ fn write_entry(number: &Words, entry: &Entry, page: &mut Page<'_, impl Write>) -
 fn write_tool(tool: &Tool, page: &mut Page<'_, impl Write>) -> fmt::Result {
     if let Some(args) = &tool.args {
         page.ours("<details><summary>Arguments</summary>\n")?;
-        page.block(&json::write(args))?;
+        page.block(&visible::json(args))?;
         page.ours("</details>\n")?;
     }
     if let Some(result) = &tool.result {

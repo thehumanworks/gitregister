@@ -1,7 +1,7 @@
 //! Failures in words that end with what to do next (REQ-INST-005).
 
 use register_core::capture::Refusal;
-use register_host::{HostError, StoreError};
+use register_host::{HostError, Layout, StoreError};
 
 use crate::config::ConfigError;
 
@@ -30,7 +30,7 @@ pub fn of_host(error: &HostError, program: &str) -> String {
         | HostError::FileTooLarge { .. }
         | HostError::NotAFile { .. }
         | HostError::TooManyEntries { .. } => {
-            format!("Run '{program} doctor' to check the register.")
+            check_register(program)
         }
     };
     format!("{error} {next}")
@@ -46,7 +46,7 @@ pub fn of_store(error: &StoreError, program: &str) -> String {
         | StoreError::SessionCommit { .. } => {
             let error = error.to_string();
             let error = error.trim_end_matches('.');
-            format!("{error}. Run '{program} doctor' to check the register.")
+            format!("{error}. {}", check_register(program))
         }
         StoreError::Unexpected { .. }
         | StoreError::Damaged { .. }
@@ -55,6 +55,45 @@ pub fn of_store(error: &StoreError, program: &str) -> String {
         | StoreError::LockedByGit { .. }
         | StoreError::Busy => error.to_string(),
     }
+}
+
+/// The words for a store whose content cannot be told: what is damaged, and that `doctor` looks closer.
+pub fn of_unreadable_store(error: &StoreError, layout: &Layout, program: &str) -> String {
+    let what = match error {
+        // The store is the only repository that Git was asked about.
+        StoreError::Host(HostError::GitFailed { operation, status }) => format!(
+            "the register is damaged: 'git {operation}' failed with status {status} in {:?}.",
+            layout.store()
+        ),
+        StoreError::Damaged { .. } => {
+            let error = error.to_string();
+            // `doctor` is what says whether and how it can be repaired.
+            let end = error.rfind(" Run ").unwrap_or(error.len());
+            error.get(..end).unwrap_or_default().to_string()
+        }
+        error => return of_store(error, program),
+    };
+    format!("{what} {}", check_register(program))
+}
+
+/// The words for a store that is no repository at all.
+pub fn of_broken_store(layout: &Layout, program: &str) -> String {
+    format!(
+        "the register is damaged: {:?} is not a Git repository. {}",
+        layout.store(),
+        check_register(program)
+    )
+}
+
+fn check_register(program: &str) -> String {
+    format!("Run '{program} doctor' to check the register.")
+}
+
+/// The words for one of the register's own directories or files that is a symbolic link.
+pub fn of_link(path: &str) -> String {
+    format!(
+        "{path:?} is a symbolic link, and the register is never used through one. Nothing was changed. Look at where it leads, remove the link if you did not make it, then run the command again."
+    )
 }
 
 /// The words for a configuration that cannot be used.

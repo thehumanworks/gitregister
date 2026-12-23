@@ -5,7 +5,8 @@ use std::fmt;
 use std::os::unix::ffi::OsStrExt;
 
 use crate::nearest::nearest;
-use crate::table::{Command, GLOBAL, HELP, HELP_SHORT, JSON, Kind, Opt, Place, find};
+use crate::table::{Command, GLOBAL, HELP, HELP_SHORT, JSON, Kind, Opt, Place, VERSION, find};
+use crate::words::repeated;
 
 /// A value from the command line.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,7 +42,16 @@ impl Request<'_> {
     }
 }
 
-/// Why the arguments are refused. Text of the user in it is not escaped.
+/// Arguments that the table does not allow.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refused {
+    /// The first thing that is wrong.
+    pub error: UsageError,
+    /// Everything that could be read, before the error and after it. It tells how to print the error.
+    pub request: Request<'static>,
+}
+
+/// Why the arguments are refused. A message repeats the start of what was given, which is not escaped.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UsageError {
     UnknownCommand {
@@ -96,7 +106,7 @@ impl fmt::Display for UsageError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let nearest = match self {
             UsageError::UnknownCommand { given, nearest } => {
-                write!(f, "there is no command '{given}'.")?;
+                write!(f, "there is no command '{}'.", repeated(given))?;
                 nearest
             }
             UsageError::UnknownOption {
@@ -104,6 +114,7 @@ impl fmt::Display for UsageError {
                 command,
                 nearest,
             } => {
+                let given = repeated(given);
                 match command {
                     Some(command) => write!(f, "'{command}' has no option '{given}'.")?,
                     None => write!(f, "there is no option '{given}'.")?,
@@ -127,6 +138,7 @@ impl fmt::Display for UsageError {
                 &None
             }
             UsageError::NotText { name, given } => {
+                let given = repeated(given);
                 write!(f, "<{name}> has to be UTF-8 text, and '{given}' is not.")?;
                 &None
             }
@@ -135,7 +147,7 @@ impl fmt::Display for UsageError {
                 &None
             }
             UsageError::TooMany { given } => {
-                write!(f, "'{given}' is one argument too many.")?;
+                write!(f, "'{}' is one argument too many.", repeated(given))?;
                 &None
             }
         };
@@ -148,37 +160,54 @@ impl fmt::Display for UsageError {
 
 impl std::error::Error for UsageError {}
 
-/// Reads the arguments that follow the name of the program.
+/// Reads the arguments that follow the name of the program. All of them are read, also after one that is wrong: whether
+/// `--help` or `--json` was asked for does not depend on where it stands. With `--help` nothing is refused.
 pub fn parse(
     table: &'static [Command],
     arguments: &[OsString],
-) -> Result<Request<'static>, UsageError> {
+) -> Result<Request<'static>, Box<Refused>> {
     let mut request = Request {
         command: None,
         options: Vec::new(),
         positionals: Vec::new(),
     };
+    let mut first_error = None;
     let mut options_ended = false;
     let mut rest = arguments.iter();
     while let Some(argument) = rest.next() {
         let bytes = argument.as_bytes();
-        if options_ended || bytes == b"-" || !bytes.starts_with(b"-") {
-            take_word(table, &mut request, argument)?;
+        let taken = if options_ended || bytes == b"-" || !bytes.starts_with(b"-") {
+            match first_error {
+                // After a name that is no command, the next word is none either.
+                Some(UsageError::UnknownCommand { .. }) => Ok(()),
+                _ => take_word(table, &mut request, argument),
+            }
         } else if bytes == b"--" {
             options_ended = true;
+            Ok(())
         } else {
-            take_option(&mut request, argument, || rest.next())?;
-        }
+            take_option(&mut request, argument, || rest.next())
+        };
+        first_error = first_error.or(taken.err());
     }
+    match first_error.or_else(|| incomplete(&request)) {
+        Some(error) if !request.has(&HELP) => Err(Box::new(Refused { error, request })),
+        _ => Ok(request),
+    }
+}
 
+/// What is wrong with arguments each of which could be read.
+fn incomplete(request: &Request<'static>) -> Option<UsageError> {
     // What stood before the command could not be checked against it.
     if request.has(&JSON) {
         match request.command {
-            None => return Err(UsageError::NoCommand { option: JSON.name }),
-            Some(command) if !command.json => {
-                return Err(unknown_option(JSON.name, Some(command)));
+            None if !request.has(&VERSION) => {
+                return Some(UsageError::NoCommand { option: JSON.name });
             }
-            Some(_) => {}
+            Some(command) if !command.json => {
+                return Some(unknown_option(JSON.name, Some(command)));
+            }
+            _ => {}
         }
     }
     let is_answered_without = GLOBAL
@@ -187,23 +216,9 @@ pub fn parse(
     let expected = request
         .command
         .map_or(&[][..], |command| command.positionals);
-    match expected.get(request.positionals.len()) {
-        Some(next) if next.required && !is_answered_without => {
-            let name = next.place.name;
-            Err(UsageError::MissingArgument { name })
-        }
-        _ => Ok(request),
-    }
-}
-
-/// Whether arguments that were refused ask for a JSON answer: they name a command that can give one, and the option.
-pub fn asks_for_json(table: &[Command], arguments: &[OsString]) -> bool {
-    let mut options = arguments.iter().take_while(|argument| *argument != "--");
-    let can = |argument: &OsString| {
-        let command = argument.to_str().and_then(|name| find(table, name));
-        command.is_some_and(|command| command.json)
-    };
-    options.any(|argument| argument == JSON.name) && arguments.iter().any(can)
+    let next = expected.get(request.positionals.len())?;
+    let name = next.place.name;
+    (next.required && !is_answered_without).then_some(UsageError::MissingArgument { name })
 }
 
 /// Takes an argument that is no option: the command, or what the command works on.
@@ -242,31 +257,39 @@ fn take_option<'a>(
     let option = if name == HELP_SHORT {
         Some(&HELP)
     } else {
-        options_of(request.command).find(|option| name == option.name)
+        // A command without a JSON form is refused with a document all the same, so the option is taken here and
+        // refused at the end.
+        let mut options = options_of(request.command).chain([&JSON]);
+        options.find(|option| name == option.name)
     };
     let option = option.ok_or_else(|| unknown_option(&name.to_string_lossy(), request.command))?;
 
+    let given = match option.value {
+        None if inside.is_some() => {
+            return Err(UsageError::NotAValue {
+                option: option.name,
+            });
+        }
+        None => None,
+        // Taken before anything else is checked: whatever is wrong, it is a value and no option.
+        Some(place) => match inside.or_else(|| next().map(OsString::as_os_str)) {
+            Some(given) => Some((place, given)),
+            None => {
+                return Err(UsageError::NoValue {
+                    option: option.name,
+                    value: place.name,
+                });
+            }
+        },
+    };
     if request.has(option) && !option.repeats {
         return Err(UsageError::Twice {
             option: option.name,
         });
     }
-    let value = match (option.value, inside) {
-        (None, None) => None,
-        (None, Some(_)) => {
-            return Err(UsageError::NotAValue {
-                option: option.name,
-            });
-        }
-        (Some(place), inside) => {
-            let given = inside.or_else(|| next().map(OsString::as_os_str));
-            let given = given.ok_or(UsageError::NoValue {
-                option: option.name,
-                value: place.name,
-            })?;
-            Some(value(place, given)?)
-        }
-    };
+    let value = given
+        .map(|(place, given)| value(place, given))
+        .transpose()?;
     request.options.push((option, value));
     Ok(())
 }

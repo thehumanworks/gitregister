@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{self, File};
+use std::io::ErrorKind;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -11,8 +12,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::environment::{Environment, git_dir_option, store_options};
 use crate::process::{capture, capture_with};
 use crate::{
-    Host, HostError, Layout, Listing, Locked, MAX_DIR_ENTRIES, Metadata, Mode, Output, Repo,
-    code_commands, discover, files, store,
+    EntryKind, Host, HostError, Layout, Listing, Locked, MAX_DIR_ENTRIES, Metadata, Mode, Output,
+    Repo, code_commands, discover, files, store,
 };
 
 /// The machine, seen from one working directory with one environment.
@@ -65,6 +66,7 @@ impl RealHost {
     /// Creates the store of the repository unless it is there. True when this call created it.
     pub fn ensure_store(&mut self) -> Result<bool, HostError> {
         let (git, layout) = self.find()?;
+        self.refuse_link(&layout)?;
         store::ensure(&git, &layout, &self.environment)
     }
 
@@ -78,6 +80,33 @@ impl RealHost {
             .ok_or(HostError::GitNotFound)?;
         let layout = discover::discover(&git, &self.cwd, &self.environment)?;
         Ok(self.found.insert((git, layout)).clone())
+    }
+
+    /// Stops a call that would go through a symbolic link inside the register (ARCHITECTURE section 7.2). A command looks
+    /// itself before it does anything and says it better. This is for the time since then, and for whoever forgets it.
+    fn refuse_link(&mut self, layout: &Layout) -> Result<(), HostError> {
+        match self.link_in_register(layout)? {
+            None => Ok(()),
+            Some(path) => Err(HostError::Io {
+                operation: "write through the symbolic link",
+                path,
+                kind: ErrorKind::Unsupported,
+                code: None,
+            }),
+        }
+    }
+
+    /// The same for a call that changes something at `path`, if that is in the register of the repository.
+    fn before_change(&mut self, path: &str) -> Result<(), HostError> {
+        let Some((_, layout)) = &self.found else {
+            return Ok(());
+        };
+        let layout = layout.clone();
+        let below = path.strip_prefix(&layout.register());
+        if below.is_some_and(|below| below.is_empty() || below.starts_with('/')) {
+            self.refuse_link(&layout)?;
+        }
+        Ok(())
     }
 
     fn at(&self, path: &str) -> PathBuf {
@@ -112,6 +141,7 @@ impl Host for RealHost {
                     .current_dir(layout.worktree.as_ref().unwrap_or(&layout.git_dir));
             }
             Repo::Store => {
+                self.refuse_link(&layout)?;
                 if !store::exists(&layout) {
                     return Err(HostError::NoStore);
                 }
@@ -171,26 +201,33 @@ impl Host for RealHost {
     }
 
     fn write_file_atomic(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {
+        self.before_change(path)?;
         files::write_atomic(&self.at(path), bytes).map_err(HostError::io("write", path))
     }
 
     fn create_exclusive(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError> {
+        self.before_change(path)?;
         files::create_exclusive(&self.at(path), bytes).map_err(HostError::io("create", path))
     }
 
     fn append(&mut self, path: &str, line: &[u8]) -> Result<(), HostError> {
+        self.before_change(path)?;
         files::append(&self.at(path), line).map_err(HostError::io("append to", path))
     }
 
     fn rename(&mut self, from: &str, to: &str) -> Result<(), HostError> {
+        self.before_change(from)?;
+        self.before_change(to)?;
         fs::rename(self.at(from), self.at(to)).map_err(HostError::io("rename", from))
     }
 
     fn remove_file(&mut self, path: &str) -> Result<(), HostError> {
+        self.before_change(path)?;
         files::remove(&self.at(path)).map_err(HostError::io("remove", path))
     }
 
     fn remove_dir(&mut self, path: &str) -> Result<(), HostError> {
+        self.before_change(path)?;
         files::remove_dir(&self.at(path)).map_err(HostError::io("remove", path))
     }
 
@@ -198,17 +235,46 @@ impl Host for RealHost {
         files::list(&self.at(path), path, MAX_DIR_ENTRIES)
     }
 
+    fn visit_dir(
+        &mut self,
+        path: &str,
+        see: &mut dyn FnMut(Option<&str>, EntryKind) -> bool,
+    ) -> Result<(), HostError> {
+        files::visit(&self.at(path), see).map_err(HostError::io("list", path))
+    }
+
     fn metadata(&mut self, path: &str) -> Result<Metadata, HostError> {
         files::metadata(&self.at(path)).map_err(HostError::io("look at", path))
     }
 
+    fn target_metadata(&mut self, path: &str) -> Result<Metadata, HostError> {
+        files::target_metadata(&self.at(path)).map_err(HostError::io("look at", path))
+    }
+
+    fn absolute(&self, path: &str) -> Result<String, HostError> {
+        files::absolute(&self.cwd, path)
+    }
+
+    fn resolve(&mut self, path: &str) -> Result<String, HostError> {
+        files::resolve(&self.at(path), path)
+    }
+
+    fn read_link(&mut self, path: &str) -> Result<String, HostError> {
+        files::read_link(&self.at(path), path)
+    }
+
     fn try_lock(&mut self, path: &str) -> Result<Locked, HostError> {
+        self.before_change(path)?;
         let (file, locked) =
             files::open_lock(&self.at(path)).map_err(HostError::io("lock", path))?;
         if locked == Locked::Held {
             self.locks.insert(path.to_string(), file);
         }
         Ok(locked)
+    }
+
+    fn probe_lock(&mut self, path: &str) -> Result<Option<Locked>, HostError> {
+        files::probe_lock(&self.at(path), path)
     }
 
     fn unlock(&mut self, path: &str) -> Result<(), HostError> {

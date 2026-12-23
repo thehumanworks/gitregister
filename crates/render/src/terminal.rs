@@ -28,7 +28,9 @@
 
 use std::fmt;
 
-use register_core::json::{Json, write};
+use register_core::json::Json;
+
+use crate::visible::{self, is_hidden};
 
 /// Text that cannot make a terminal do anything but show it. A line break is escaped too, so it is one line at most.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -43,12 +45,12 @@ pub enum Colour {
 }
 
 impl Safe {
-    /// `text` with each control character (also escape, delete and the C1 range) and each bidirectional formatting
-    /// character written as `\u{…}` with its number in hex.
+    /// `text` with each character that a reader cannot see or that changes how its neighbours are shown (the list of
+    /// ARCHITECTURE section 7.6), and each line break and tab, written as `\u{…}` with its number in hex.
     pub fn escape(text: &str) -> Safe {
         let mut safe = String::with_capacity(text.len());
         for c in text.chars() {
-            if acts(c) {
+            if is_hidden(c) {
                 safe.extend(c.escape_unicode());
             } else {
                 safe.push(c);
@@ -60,16 +62,7 @@ impl Safe {
     /// `value` as JSON on one line. The characters that `escape` replaces are written as JSON escapes, so a program that
     /// reads it gets the same value.
     pub fn json(value: &Json) -> Safe {
-        let mut safe = String::new();
-        for c in write(value).chars() {
-            // In what `write` gives, such a character can only be inside a string. All of them have at most 16 bits.
-            if acts(c) {
-                safe.push_str(&format!("\\u{:04x}", u32::from(c)));
-            } else {
-                safe.push(c);
-            }
-        }
-        Safe(safe)
+        Safe(visible::json(value))
     }
 
     /// Adds another safe text at the end.
@@ -97,13 +90,4 @@ impl fmt::Display for Safe {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
     }
-}
-
-/// Whether a terminal does something else with the character than show it in its place.
-fn acts(c: char) -> bool {
-    c.is_control()
-        || matches!(
-            c,
-            '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
-        )
 }

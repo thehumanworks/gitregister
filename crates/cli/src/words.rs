@@ -1,4 +1,23 @@
-//! Numbers and sizes as the commands print them.
+//! Numbers, sizes and repeated arguments as the commands print them.
+
+use register_render::terminal::Safe;
+
+/// The most characters of an argument that a message repeats, as they are printed.
+const MAX_REPEATED: usize = 64;
+
+/// The start of an argument for a message, with an ellipsis when it is not all of it. It is not escaped yet, but it is
+/// cut where what the terminal shows has its most characters, and no escape is cut apart.
+pub fn repeated(given: &str) -> String {
+    let mut shown = 0;
+    for (at, c) in given.char_indices() {
+        let escaped = Safe::escape(c.encode_utf8(&mut [0; 4]));
+        shown += escaped.as_str().chars().count();
+        if shown > MAX_REPEATED {
+            return format!("{}…", &given[..at]);
+        }
+    }
+    given.to_string()
+}
 
 /// `1,234`.
 pub fn digits(number: u64) -> String {

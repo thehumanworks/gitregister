@@ -3,23 +3,21 @@
 use register_core::json::Json;
 use register_render::terminal::Safe;
 
-use super::recorded::Recorded;
-use super::{Count, Facts};
-use crate::advice;
+use super::recorded::{MAX_OPENED, Recorded};
+use super::{Count, Counted, Facts};
 use crate::output::{Answer, Status, integer, object};
 use crate::place::StoreState;
 use crate::words::{self, size};
 
-pub fn answer(facts: &Facts, program: &str) -> Answer {
-    let problem = facts.recorded.as_ref().err();
-    let problem = problem.map(|error| advice::of_store(error, program));
-    let status = match problem {
-        Some(_) => Status::Failed,
-        None => Status::Done,
+pub fn answer(facts: Facts, program: &str) -> Answer {
+    let (lines, json) = (lines(&facts, program), json(&facts));
+    let (problem, status) = match facts.recorded {
+        Counted::Recorded(_) => (None, Status::Done),
+        Counted::Unknown { problem, .. } => (Some(problem), Status::Failed),
     };
     Answer {
-        lines: lines(facts, program),
-        json: json(facts),
+        lines,
+        json,
         problem,
         status,
     }
@@ -30,7 +28,9 @@ fn lines(facts: &Facts, program: &str) -> Vec<Safe> {
     rows.push((
         "store",
         match facts.store {
-            StoreState::Absent => format!("absent (run '{program} init')"),
+            StoreState::Absent => {
+                format!("absent, so nothing is recorded here (run '{program} init')")
+            }
             StoreState::Broken => format!("damaged (run '{program} doctor')"),
             StoreState::Present => format!(
                 "{} ({})",
@@ -42,17 +42,20 @@ fn lines(facts: &Facts, program: &str) -> Vec<Safe> {
     let capture = if facts.paused { "paused" } else { "on" };
     rows.push(("capture", format!("{capture}; no agent hooks installed")));
     match &facts.recorded {
-        Ok(recorded) => rows.extend(recorded_lines(recorded)),
-        Err(_) => rows.push(("recorded", "cannot be counted, see below".to_string())),
+        Counted::Recorded(recorded) => rows.extend(recorded_lines(recorded)),
+        Counted::Unknown { .. } => rows.push(("recorded", "unknown".to_string())),
     }
     rows.push((
         "waiting",
         format!(
             "{}, {} failed",
-            some(facts.events, "event"),
-            number(facts.failed_events)
+            some(facts.waiting.events, "event"),
+            number(facts.waiting.failed)
         ),
     ));
+    if facts.waiting.others.number > 0 {
+        rows.push(("", others(facts.waiting.others)));
+    }
     rows.push((
         "last failure",
         match &facts.last_failure {
@@ -71,45 +74,82 @@ fn lines(facts: &Facts, program: &str) -> Vec<Safe> {
     rows.into_iter().map(line).collect()
 }
 
+/// The rows of the ledger. By name they make no statement about pairs or current snapshots: a name does not say.
 fn recorded_lines(recorded: &Recorded) -> Vec<(&'static str, String)> {
-    let tally = &recorded.tally;
-    let count = |number: usize, has_more: bool| Count {
-        number: number as u64,
-        is_exact: !has_more,
-    };
-    let mut rows = vec![
-        (
-            "recorded",
-            format!(
-                "{}, {} without a transcript here",
-                some(count(tally.sessions.len(), tally.more_sessions), "session"),
-                number(count(
-                    recorded.without_transcript,
-                    recorded.more_without_transcript
-                ))
-            ),
-        ),
-        (
-            "",
-            format!(
-                "{} of a commit and a session, {} withdrawn",
-                some(count(tally.linked, tally.more_linked), "link"),
-                number(count(tally.withdrawn, tally.more_withdrawn))
-            ),
-        ),
-    ];
-    if tally.newer > 0 {
-        let newer = some(count(tally.newer, false), "record");
-        rows.push(("", format!("{newer} of a newer format: update gitregister")));
+    let mut rows = Vec::new();
+    match recorded {
+        Recorded::Opened {
+            tally,
+            without_transcript,
+            is_settled,
+        } => {
+            rows.extend([
+                format!(
+                    "{}, {} without a transcript here",
+                    some(exact(tally.sessions.len()), "session"),
+                    number(count(*without_transcript, *is_settled))
+                ),
+                format!(
+                    "{} of a commit and a session, {} withdrawn",
+                    some(exact(tally.links), "link"),
+                    number(exact(tally.withdrawn))
+                ),
+            ]);
+            if tally.newer_format > 0 {
+                let newer = some(exact(tally.newer_format), "record");
+                rows.push(format!("{newer} of a newer format: update gitregister"));
+            }
+        }
+        Recorded::Named {
+            tally,
+            with_content,
+            is_settled,
+        } => {
+            rows.extend([
+                format!(
+                    "counted by name, because there are more than {} records:",
+                    words::digits(MAX_OPENED as u64)
+                ),
+                format!(
+                    "{} named, {} with content here",
+                    some(exact(tally.sessions.len()), "session"),
+                    number(count(*with_content, *is_settled))
+                ),
+                format!(
+                    "{} on {}",
+                    some(exact(tally.links), "link record"),
+                    some(exact(tally.commits_with_links), "commit")
+                ),
+                format!(
+                    "{}, {}",
+                    some(exact(tally.voids), "void record"),
+                    some(exact(tally.tombstones), "tombstone")
+                ),
+            ]);
+            let buried = tally.sessions_with_tombstones_alone.len();
+            if buried > 0 {
+                let buried = some(exact(buried), "session");
+                rows.push(format!("{buried} named by tombstones alone"));
+            }
+            if tally.unknown_class > 0 {
+                let unknown = some(exact(tally.unknown_class), "record");
+                rows.push(format!(
+                    "{unknown} of a class that this version does not know: update gitregister"
+                ));
+            }
+        }
     }
-    if tally.not_opened > 0 {
-        let not_opened = some(count(tally.not_opened, false), "record");
-        rows.push((
-            "",
-            format!("({not_opened} counted by name; a newer format in them would not show)"),
-        ));
-    }
-    rows
+    let names = std::iter::once("recorded").chain(std::iter::repeat(""));
+    names.zip(rows).collect()
+}
+
+fn count(number: usize, is_exact: bool) -> Count {
+    let number = number as u64;
+    Count { number, is_exact }
+}
+
+fn exact(number: usize) -> Count {
+    count(number, true)
 }
 
 fn json(facts: &Facts) -> Vec<(String, Json)> {
@@ -124,17 +164,20 @@ fn json(facts: &Facts) -> Vec<(String, Json)> {
         StoreState::Absent | StoreState::Broken => Json::Null,
     };
     let recorded = match &facts.recorded {
-        Ok(recorded) => recorded_json(recorded),
-        Err(_) => Json::Null,
+        Counted::Recorded(recorded) => recorded_json(recorded),
+        Counted::Unknown { .. } => Json::Null,
     };
+    let waiting = &facts.waiting;
     let waiting = object([
-        ("events", integer(facts.events.number)),
-        ("failed", integer(facts.failed_events.number)),
+        ("events", integer(waiting.events.number)),
+        ("failed", integer(waiting.failed.number)),
+        ("otherEntries", integer(waiting.others.number)),
         (
             "lowerBounds",
             lower_bounds([
-                ("events", !facts.events.is_exact),
-                ("failed", !facts.failed_events.is_exact),
+                ("events", !waiting.events.is_exact),
+                ("failed", !waiting.failed.is_exact),
+                ("otherEntries", !waiting.others.is_exact),
             ]),
         ),
     ]);
@@ -146,7 +189,13 @@ fn json(facts: &Facts) -> Vec<(String, Json)> {
         ]),
         None => Json::Null,
     };
-    let is_damaged = facts.store == StoreState::Broken;
+    let is_damaged = matches!(
+        facts.recorded,
+        Counted::Unknown {
+            is_damaged: true,
+            ..
+        }
+    );
     let capture = object([
         ("isPaused", Json::Bool(facts.paused)),
         ("hasAgentHooks", Json::Bool(false)),
@@ -173,28 +222,48 @@ fn json(facts: &Facts) -> Vec<(String, Json)> {
 }
 
 fn recorded_json(recorded: &Recorded) -> Json {
-    let Recorded {
-        tally,
-        without_transcript,
-        more_without_transcript,
-    } = recorded;
-    object([
-        ("sessions", count(tally.sessions.len())),
-        ("sessionsWithoutTranscript", count(*without_transcript)),
-        ("links", count(tally.linked)),
-        ("withdrawn", count(tally.withdrawn)),
-        ("newerFormat", count(tally.newer)),
-        ("recordsNotOpened", count(tally.not_opened)),
-        (
-            "lowerBounds",
-            lower_bounds([
-                ("sessions", tally.more_sessions),
-                ("sessionsWithoutTranscript", *more_without_transcript),
-                ("links", tally.more_linked),
-                ("withdrawn", tally.more_withdrawn),
-            ]),
-        ),
-    ])
+    let count = |number: usize| integer(number as u64);
+    match recorded {
+        Recorded::Opened {
+            tally,
+            without_transcript,
+            is_settled,
+        } => object([
+            ("sessions", count(tally.sessions.len())),
+            ("sessionsWithoutTranscript", count(*without_transcript)),
+            ("links", count(tally.links)),
+            ("withdrawn", count(tally.withdrawn)),
+            ("newerFormat", count(tally.newer_format)),
+            // In this form every record was opened.
+            ("recordsNotOpened", count(0)),
+            (
+                "lowerBounds",
+                lower_bounds([("sessionsWithoutTranscript", !is_settled)]),
+            ),
+        ]),
+        Recorded::Named {
+            tally,
+            with_content,
+            is_settled,
+        } => object([
+            ("countedByName", Json::Bool(true)),
+            ("sessionsNamed", count(tally.sessions.len())),
+            ("sessionsWithContentHere", count(*with_content)),
+            (
+                "sessionsWithTombstonesOnly",
+                count(tally.sessions_with_tombstones_alone.len()),
+            ),
+            ("linkRecords", count(tally.links)),
+            ("commitsWithLinkRecords", count(tally.commits_with_links)),
+            ("voidRecords", count(tally.voids)),
+            ("tombstones", count(tally.tombstones)),
+            ("unknownClassRecords", count(tally.unknown_class)),
+            (
+                "lowerBounds",
+                lower_bounds([("sessionsWithContentHere", !is_settled)]),
+            ),
+        ]),
+    }
 }
 
 /// The names of the members that can be larger than they say.
@@ -207,8 +276,14 @@ fn lower_bounds<const N: usize>(members: [(&str, bool); N]) -> Json {
     )
 }
 
-fn count(number: usize) -> Json {
-    integer(number as u64)
+/// What is in the directories of the events and is none.
+fn others(count: Count) -> String {
+    let (noun, verb) = match count.number {
+        1 => ("entry", "is"),
+        _ => ("entries", "are"),
+    };
+    let number = number(count);
+    format!("({number} other {noun} in the directory of the events {verb} not counted)")
 }
 
 /// `1,234`, or `at least 1,234`.
@@ -234,48 +309,6 @@ fn some(count: Count, thing: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // REQ-QUERY-009: only the numbers that can be larger say so, in both forms.
-    #[test]
-    fn a_lower_bound_is_marked_where_it_is_one() {
-        use crate::tally::Tally;
-        let recorded = |more: [bool; 4]| Recorded {
-            tally: Tally {
-                linked: 50_000,
-                withdrawn: 7,
-                newer: 1,
-                not_opened: 92_000,
-                more_sessions: more[0],
-                more_linked: more[2],
-                more_withdrawn: more[3],
-                ..Tally::default()
-            },
-            without_transcript: 3,
-            more_without_transcript: more[1],
-        };
-        let texts = ["0 sessions", "3 without", "50,000 links", "7 withdrawn"];
-        let names = [
-            "sessions",
-            "sessionsWithoutTranscript",
-            "links",
-            "withdrawn",
-        ];
-        for at in 0..4 {
-            let mut more = [false; 4];
-            more[at] = true;
-            let rows = recorded_lines(&recorded(more));
-            assert_eq!(rows.len(), 4);
-            let text = format!("{} {}", rows[0].1, rows[1].1);
-            assert_eq!(text.matches("at least").count(), 1);
-            assert!(text.contains(&format!("at least {}", texts[at])), "{text}");
-            assert_eq!(rows[2].1, "1 record of a newer format: update gitregister");
-            assert!(rows[3].1.starts_with("(92,000 records counted by name;"));
-
-            let bounds = recorded_json(&recorded(more));
-            let expected = Json::Array(vec![Json::String(names[at].to_string())]);
-            assert_eq!(bounds.get("lowerBounds"), Some(&expected));
-        }
-    }
 
     // REQ-QUERY-009
     #[test]

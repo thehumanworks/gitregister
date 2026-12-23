@@ -69,17 +69,43 @@ impl Exclude {
         self.0.is_empty()
     }
 
-    /// Whether a file that a session changed is excluded. A path that is not absolute starts at `directory`, or at the
-    /// top of the worktree when that is not known.
+    /// The places that the absolute pathspecs start at: all of one, or up to the first component with a `*` or a `?`.
+    ///
+    /// A directory above can have another name through a symbolic link, so the caller finds out where each place is and
+    /// hands that to [`Exclude::with_real_roots`].
+    pub fn roots(&self) -> Vec<String> {
+        let absolute = self.0.iter().filter(|spec| spec.is_absolute);
+        absolute.map(|spec| format!("/{}", spec.root().0)).collect()
+    }
+
+    /// These pathspecs, and the absolute ones once more with the real names of [`Exclude::roots`], given in that order.
+    pub fn with_real_roots(&self, real: &[String]) -> Exclude {
+        let mut specs = self.0.clone();
+        let absolute = self.0.iter().filter(|spec| spec.is_absolute);
+        for (spec, real) in absolute.zip(real) {
+            let named: Vec<&str> = real.split('/').filter(|part| !part.is_empty()).collect();
+            let mut pattern = named.join("/");
+            let rest = spec.root().1;
+            // Below the root of the filesystem there is no name in front of the rest.
+            pattern.push_str(match pattern.is_empty() {
+                true => rest.trim_start_matches('/'),
+                false => rest,
+            });
+            specs.push(Spec {
+                is_absolute: true,
+                pattern,
+            });
+        }
+        Exclude(specs)
+    }
+
+    /// Whether a file that a session changed is excluded by this name. A path that is not absolute starts at `directory`,
+    /// or at the top of the worktree when that is not known.
+    ///
+    /// The names are compared as they are written. A file that was reached through a symbolic link has another one, so the
+    /// caller also finds out where each of [`Exclude::places`] is and asks again with that.
     pub fn matches(&self, file: &str, directory: Option<&str>, worktrees: &[String]) -> bool {
-        let from_directory = || {
-            let directory = directory.filter(|directory| directory.starts_with('/'))?;
-            Some(format!("{directory}/{file}"))
-        };
-        let absolute = match file.starts_with('/') {
-            true => Some(file.to_string()),
-            false => from_directory(),
-        };
+        let absolute = absolute(file, directory);
         // Without a directory the names of the worktree and of the file are not known, so only the rest is compared.
         let from_top = format!("/{file}");
         let path = components(absolute.as_ref().unwrap_or(&from_top)).unwrap_or_default();
@@ -94,6 +120,27 @@ impl Exclude {
             false => relative.iter().any(|path| spec.matches(path)),
         })
     }
+
+    /// The absolute paths at which a file that a session changed can be, as they are written: one, or one in each
+    /// worktree when it is not known where a relative path starts.
+    pub fn places(file: &str, directory: Option<&str>, worktrees: &[String]) -> Vec<String> {
+        match absolute(file, directory) {
+            Some(path) => vec![path],
+            None => worktrees
+                .iter()
+                .map(|top| format!("{top}/{file}"))
+                .collect(),
+        }
+    }
+}
+
+/// The absolute path that is written, or none when it starts at a directory that is not known.
+fn absolute(file: &str, directory: Option<&str>) -> Option<String> {
+    if file.starts_with('/') {
+        return Some(file.to_string());
+    }
+    let directory = directory.filter(|directory| directory.starts_with('/'))?;
+    Some(format!("{directory}/{file}"))
 }
 
 impl Spec {
@@ -117,6 +164,19 @@ impl Spec {
             is_absolute: spec.starts_with('/'),
             pattern,
         })
+    }
+
+    /// The pattern up to the last `/` before the first `*` or `?`, or up to a `/` at its end, and the rest from there.
+    fn root(&self) -> (&str, &str) {
+        let pattern = self.pattern.as_str();
+        let end = match pattern.find(['*', '?']) {
+            Some(wild) => pattern
+                .get(..wild)
+                .and_then(|before| before.rfind('/'))
+                .unwrap_or(0),
+            None => pattern.trim_end_matches('/').len(),
+        };
+        pattern.split_at_checked(end).unwrap_or((pattern, ""))
     }
 
     /// `path` has no `/` at its start.

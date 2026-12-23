@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
 
-use register_cli::parse::{Request, UsageError, Value, asks_for_json, parse};
+use register_cli::parse::{Refused, Request, UsageError, Value, parse};
 use register_cli::table::{
     Action, COMMANDS, Command, DIRECTORY, HELP, JSON, Kind, Opt, Place, Positional, VERSION,
 };
@@ -98,7 +98,7 @@ fn os(arguments: &[&str]) -> Vec<OsString> {
 }
 
 fn read(arguments: &[&str]) -> Result<Request<'static>, UsageError> {
-    parse(TABLE, &os(arguments))
+    parse(TABLE, &os(arguments)).map_err(|refused| refused.error)
 }
 
 fn txt(text: &str) -> Value {
@@ -195,6 +195,24 @@ fn options_and_arguments_are_read_by_the_table() {
             &["--version", "link"],
             (link, vec![("--version", None)], vec![]),
         ),
+        // The version has a document of its own, so it needs no command for it.
+        (
+            &["--json", "--version"],
+            (None, vec![("--json", None), ("--version", None)], vec![]),
+        ),
+        // Whoever asks for the help gets it, whatever else is wrong (ARCHITECTURE section 7.5).
+        (
+            &["plain", "--help", "--nope", "x"],
+            (Some("plain"), vec![("--help", None)], vec![]),
+        ),
+        (
+            &["--help", "link", "-h", "--key"],
+            (link, vec![("--help", None)], vec![]),
+        ),
+        (
+            &["lnik", "link", "-h"],
+            (None, vec![("--help", None)], vec![]),
+        ),
     ];
     for (arguments, expected) in cases {
         assert_eq!(accepted(arguments), expected, "{arguments:?}");
@@ -204,7 +222,7 @@ fn options_and_arguments_are_read_by_the_table() {
 // REQ-INST-005: each is refused with what was wrong, and the nearest name when there is one.
 #[test]
 fn what_the_table_does_not_have_is_refused() {
-    let cases: [(&[&str], &str); 27] = [
+    let cases: [(&[&str], &str); 28] = [
         (
             &["lnik"],
             "there is no command 'lnik'. Did you mean 'link'?",
@@ -249,14 +267,23 @@ fn what_the_table_does_not_have_is_refused() {
             &["link", "--key=a", "--key", "a"],
             "'--key' was given twice.",
         ),
-        (&["--help", "link", "-h"], "'--help' was given twice."),
+        (
+            &["--version", "link", "--version"],
+            "'--version' was given twice.",
+        ),
+        // The first of several problems is the one that is told.
+        (
+            &["link", "--nope", "c", "--all=1"],
+            "'link' has no option '--nope'.",
+        ),
+        // `--help` is a value here, and no question.
+        (
+            &["link", "c", "--key", "--help", "--key", "-h"],
+            "'--key' was given twice.",
+        ),
         (&["link"], "the argument <commit> is missing."),
         (&["show", "a", "b"], "'b' is one argument too many."),
         (&["plain", "x"], "'x' is one argument too many."),
-        (
-            &["plain", "--help", "--nope"],
-            "'plain' has no option '--nope'.",
-        ),
     ];
     for (arguments, expected) in cases {
         let error = read(arguments).unwrap_err();
@@ -268,7 +295,7 @@ fn what_the_table_does_not_have_is_refused() {
 #[test]
 fn only_a_path_may_be_no_text() {
     let bad = |start: &str| OsString::from_vec([start.as_bytes(), b"\xff\xfe"].concat());
-    let read = |arguments: &[OsString]| parse(TABLE, arguments);
+    let read = |arguments: &[OsString]| parse(TABLE, arguments).map_err(|refused| refused.error);
 
     let request = read(&["-C".into(), bad("a")]).unwrap();
     assert_eq!(request.options[0].1, Some(Value::Path(bad("a"))));
@@ -314,22 +341,92 @@ fn a_request_answers_for_its_options() {
     assert_eq!(request.values(&ALL).count(), 0);
 }
 
-// REQ-INST-005: whoever asks for JSON gets it for a refusal too, when the command has it.
+// REQ-INST-005: `--json` counts wherever it stands as an option: before `--`, and not as the value of another option.
 #[test]
 fn a_refused_line_can_ask_for_json() {
-    let cases: [(&[&str], bool); 7] = [
+    let cases: [(&[&str], bool); 18] = [
         (&["link", "--json", "--nope"], true),
+        (&["link", "--nope", "--json"], true),
         (&["--json", "--nope", "link"], true),
         (&["link", "--nope"], false),
-        (&["show", "--json"], false),
-        (&["--json", "nope"], false),
-        (&["link", "--", "--json"], false),
-        (&["--json"], false),
+        // Also when the command has no JSON, or there is none.
+        (&["show", "--json"], true),
+        (&["--json", "nope"], true),
+        (&["nope", "--json"], true),
+        (&["--json"], true),
+        (&["link", "--nope", "--", "--json"], false),
+        (&["plain", "--", "x", "--json"], false),
+        // The four rows of the review: a value is no option, wherever it comes from.
+        (&["-C", "--json", "link", "--nope"], false),
+        (&["-C", "--", "link", "--json", "--nope"], true),
+        (&["link", "--key", "--json", "--nope"], false),
+        (&["link", "--key=", "--json", "--nope"], true),
+        // A value stays one when its option is wrong for another reason, and an option that is not there takes none.
+        (&["link", "--key", "a", "--key", "--json"], false),
+        (&["show", "--key", "--json"], true),
+        (&["link", "c", "--file"], false),
+        (&["link", "--json=yes", "c"], false),
     ];
     for (arguments, expected) in cases {
-        let arguments = os(arguments);
-        assert_eq!(asks_for_json(TABLE, &arguments), expected, "{arguments:?}");
+        let Refused { request, .. } = *parse(TABLE, &os(arguments)).unwrap_err();
+        assert_eq!(request.has(&JSON), expected, "{arguments:?}");
     }
+}
+
+// REQ-INST-005: what was read before the first problem is kept, and what comes after it too.
+#[test]
+fn a_refusal_keeps_what_was_read() {
+    let refused = parse(TABLE, &os(&["link", "c", "--all", "--nope", "--key", "a"])).unwrap_err();
+    assert_eq!(refused.request.command.unwrap().name, "link");
+    assert_eq!(refused.request.positionals, [txt("c")]);
+    let options: Vec<_> = refused
+        .request
+        .options
+        .iter()
+        .map(|(option, _)| option.name)
+        .collect();
+    assert_eq!(options, ["--all", "--key"]);
+}
+
+// REQ-NFR-006, REQ-NFR-008, ARCHITECTURE section 7.5: a word in a message has 64 characters at most as it is printed.
+#[test]
+fn a_repeated_argument_is_cut() {
+    use register_render::terminal::Safe;
+    let of = |text: &str| {
+        let error = read(&["plain", text]).unwrap_err().to_string();
+        let shown = Safe::escape(&error).as_str().to_string();
+        let shown = shown.strip_prefix('\'').unwrap();
+        shown
+            .strip_suffix("' is one argument too many.")
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(of(&"a".repeat(64)), "a".repeat(64));
+    assert_eq!(of(&"a".repeat(65)), format!("{}…", "a".repeat(64)));
+    assert_eq!(of(&"é".repeat(100_000)), format!("{}…", "é".repeat(64)));
+    // An escape is counted as it is printed, and never cut apart: ten of six characters and three letters are 63.
+    let text = format!("abc{}", "\u{1b}".repeat(11));
+    assert_eq!(of(&text), format!("abc{}…", "\\u{1b}".repeat(10)));
+    assert_eq!(of(&"\u{1b}".repeat(10)), "\\u{1b}".repeat(10));
+
+    let long = "x".repeat(5000);
+    for (arguments, expected) in [
+        (vec![long.clone()], "there is no command 'X…'."),
+        (vec![format!("--{long}")], "there is no option '--Y…'."),
+        (
+            vec!["link".into(), format!("--{long}=a")],
+            "'link' has no option '--Y…'.",
+        ),
+    ] {
+        let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+        let expected = expected
+            .replace('X', &"x".repeat(64))
+            .replace('Y', &"x".repeat(62));
+        assert_eq!(read(&arguments).unwrap_err().to_string(), expected);
+    }
+    // The name that was meant is still found.
+    let error = read(&["link", "--kye"]).unwrap_err().to_string();
+    assert!(error.ends_with("Did you mean '--key'?"));
 }
 
 /// The arguments that say what a request holds.
@@ -395,11 +492,17 @@ fn what_is_accepted_survives_being_written_out() {
             Ok(request) => {
                 taken += 1;
                 let again = arguments_of(&request);
-                assert_eq!(parse(table, &again), Ok(request), "{arguments:?} {again:?}");
+                assert_eq!(
+                    parse(table, &again).as_ref(),
+                    Ok(&request),
+                    "{arguments:?} {again:?}"
+                );
             }
-            Err(error) => {
+            Err(refusal) => {
+                let Refused { error, request } = *refusal;
                 refused += 1;
                 assert!(!error.to_string().is_empty());
+                assert!(!request.has(&HELP), "{arguments:?}");
             }
         }
     }

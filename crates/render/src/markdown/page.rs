@@ -5,7 +5,9 @@
 
 use std::fmt::{self, Write};
 
-use crate::visible::{EMPTY, Piece, blank_word, is_blank, is_hidden, pieces};
+use register_core::json::Json;
+
+use crate::visible::{self, EMPTY, Piece, blank_word, is_blank, is_hidden, pieces};
 use crate::words::Words;
 
 /// The longest run of backticks that is written as it is. A delimiter is one longer.
@@ -91,6 +93,22 @@ impl<'o, W: Write> Page<'o, W> {
             self.ours("\n")?;
         }
         Ok(())
+    }
+
+    /// Writes a value as a block of JSON that reads to the same value.
+    pub(super) fn json(&mut self, value: &Json) -> fmt::Result {
+        let mut json = String::new();
+        let mut run = 0;
+        for c in visible::json(value).chars() {
+            run = next_run(run, c);
+            if run > MAX_RUN {
+                // What `block` would write for the rest of a long run is no escape of JSON.
+                visible::push_json_escape(c, &mut json);
+            } else {
+                json.push(c);
+            }
+        }
+        self.block("json", &json)
     }
 
     /// Writes what stands between the delimiters.

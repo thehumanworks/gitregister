@@ -1,319 +1,66 @@
-//! Counting a ledger by the paths of its records, compared with opening all of them.
+//! Counting what the ledger holds: exactly when its records are opened, and by their names when there are too many.
 
-use register_cli::status::recorded;
-use register_cli::tally::{Opening, Paths, Tally};
-use register_core::ledger::{Content, Leaf, Ledger, MODE_FILE};
-use register_core::record::{Body, Link, LinkKind, Record};
+use std::cell::Cell;
+use std::rc::Rc;
+
+use register_cli::status::recorded::{self, MAX_OPENED, Recorded};
+use register_core::json::Json;
+use register_core::record::{Body, Record, SessionBody, SessionEntry, SessionParts};
 use register_host::{Applied, HostError, Locked, RealHost, Store, StoreError};
 use register_kernel::names::{LEDGER_REF, session_ref};
 
-use crate::machines::watched;
+use crate::machines::{Meanwhile, watched};
 use crate::make::{
     adding, at, commit, entry, link, manifest, redacted, session, snapshot, tombstone, void,
 };
 use crate::plant::{self, File, file, ledger_format, record_path};
-use crate::{Fixture, real, write};
-
-/// Files of a tree by path, as Git lists them.
-fn listed(files: &[File]) -> Vec<u8> {
-    let mut paths: Vec<&[u8]> = files.iter().map(|file| &*file.path).collect();
-    paths.sort();
-    let ended = paths.into_iter().map(|path| [path, b"\0"].concat());
-    ended.collect::<Vec<_>>().concat()
-}
-
-fn ledger_of(files: &[File]) -> Ledger {
-    let leaves = files.iter().map(|file| Leaf {
-        path: std::str::from_utf8(&file.path).unwrap(),
-        mode: MODE_FILE,
-        content: Content::Bytes(&file.content),
-    });
-    Ledger::read(leaves).unwrap()
-}
-
-/// The files that opening some commits and sessions reads.
-fn part(files: &[File], opening: &Opening) -> Vec<File> {
-    let Opening::Some(groups) = opening else {
-        return files.to_vec();
-    };
-    let (commits, sessions) = Paths::read(&listed(files)).unwrap().members(*groups);
-    let is_in = |file: &&File| {
-        let path = std::str::from_utf8(&file.path).unwrap();
-        let mut parts = path.split('/');
-        let (class, key) = (parts.next().unwrap(), parts.nth(1).unwrap_or_default());
-        match class {
-            "links" | "voids" => commits.iter().any(|commit| commit.as_str() == key),
-            "sessions" | "tombstones" => sessions.iter().any(|session| session.as_str() == key),
-            class => class == "format",
-        }
-    };
-    files.iter().filter(is_in).cloned().collect()
-}
-
-/// What is counted when at most `limit` records are opened, and how many were.
-fn count(files: &[File], limit: usize) -> (Tally, usize) {
-    let paths = Paths::read(&listed(files)).unwrap();
-    let opening = paths.opening(limit);
-    let opened = part(files, &opening);
-    (paths.tally(&opening, &ledger_of(&opened)), opened.len() - 1)
-}
+use crate::{Fixture, real, run_on, write};
 
 fn files_of(records: &[Record]) -> Vec<File> {
-    let mut files: Vec<File> = records
-        .iter()
-        .map(|record| file(record.path(), record.encode()))
-        .collect();
-    files.push(ledger_format());
-    files.sort_by(|a, b| a.path.cmp(&b.path));
-    files.dedup_by(|a, b| a.path == b.path);
-    files
+    let records = records.iter();
+    let files = records.map(|record| file(record.path(), record.encode()));
+    files.chain([ledger_format()]).collect()
 }
 
-/// A link that answers voids of its pair.
-fn answer(commit_number: u64, session_number: u64, voids: &[&Record]) -> Record {
-    let link = Link::new(
-        commit(commit_number),
-        session(session_number),
-        LinkKind::Manual,
-        vec![],
-        None,
-        voids.iter().map(|void| void.id().clone()).collect(),
-        at(9),
-    );
-    Record::new(Body::Link(link.unwrap())).unwrap()
+/// Makes a commit of these files the ledger, without the code under test.
+fn plant_ledger(fixture: &Fixture, files: &[File]) {
+    let store = fixture.store();
+    let id = plant::commit(&store, files);
+    plant::point(&store, LEDGER_REF, id.as_str());
 }
 
-/// Which of the numbers of sessions, linked and withdrawn pairs may be too low, as the digits of a binary number.
-fn numbers(tally: &Tally) -> [usize; 6] {
-    let sessions = tally.sessions.len();
-    let (linked, withdrawn) = (tally.linked, tally.withdrawn);
-    let more = [tally.more_sessions, tally.more_linked, tally.more_withdrawn];
-    let more = more
-        .iter()
-        .fold(0, |all, more| all * 2 + usize::from(*more));
-    [
-        sessions,
-        linked,
-        withdrawn,
-        tally.newer,
-        tally.not_opened,
-        more,
-    ]
+/// The records of links from 100 up, one for each commit, to fill a ledger up.
+fn filling(number: usize) -> Vec<Record> {
+    let numbers = 100..100 + number as u64;
+    numbers.map(|number| link(number, 7, 0)).collect()
 }
 
-/// What a ledger holds, its records, and the numbers when all of them are opened and when none is.
-type Case = (&'static str, Vec<Record>, [usize; 6], [usize; 6]);
-
-// REQ-QUERY-009: each kind of commit and session, opened or not. The numbers are sessions, linked pairs, withdrawn
-// pairs, records of a newer format, records not opened, and which of the first three there may be more of (4, 2 and 1).
-#[test]
-fn each_case_is_counted() {
-    let one = manifest(&session(1), 1, b"x");
-    let gone = one.snapshot_id().clone();
-    let withdrawal = void(1, 1, 1);
-    let cases: Vec<Case> = vec![
-        ("nothing", vec![], [0; 6], [0; 6]),
-        (
-            "one link",
-            vec![link(1, 1, 0)],
-            [0, 1, 0, 0, 0, 0],
-            [0, 1, 0, 0, 1, 0],
-        ),
-        (
-            "two sessions of a commit",
-            vec![link(1, 1, 0), link(1, 2, 0)],
-            [0, 2, 0, 0, 0, 0],
-            [0, 1, 0, 0, 2, 2],
-        ),
-        (
-            "two observations of a pair",
-            vec![link(1, 1, 0), link(1, 1, 1)],
-            [0, 1, 0, 0, 0, 0],
-            [0, 1, 0, 0, 2, 2],
-        ),
-        (
-            "a withdrawn pair",
-            vec![link(1, 1, 0), withdrawal.clone()],
-            [0, 0, 1, 0, 0, 0],
-            [0, 0, 0, 0, 2, 3],
-        ),
-        (
-            "a void alone",
-            vec![withdrawal.clone()],
-            [0, 0, 1, 0, 0, 0],
-            [0, 0, 0, 0, 1, 3],
-        ),
-        (
-            "linked again",
-            vec![withdrawal.clone(), answer(1, 1, &[&withdrawal])],
-            [0, 1, 0, 0, 0, 0],
-            [0, 0, 0, 0, 2, 3],
-        ),
-        (
-            "a session",
-            vec![entry(&one)],
-            [1, 0, 0, 0, 0, 0],
-            [1, 0, 0, 0, 1, 0],
-        ),
-        (
-            "a session with two snapshots",
-            vec![entry(&one), entry(&manifest(&session(1), 2, b"y"))],
-            [1, 0, 0, 0, 0, 0],
-            [1, 0, 0, 0, 2, 0],
-        ),
-        (
-            "a purged session",
-            vec![entry(&one), tombstone(1, None)],
-            [0, 0, 0, 0, 0, 0],
-            [0, 0, 0, 0, 2, 4],
-        ),
-        (
-            "a scrubbed snapshot beside another",
-            vec![
-                entry(&one),
-                entry(&manifest(&session(1), 2, b"y")),
-                tombstone(1, Some(gone)),
-            ],
-            [1, 0, 0, 0, 0, 0],
-            [0, 0, 0, 0, 3, 4],
-        ),
-    ];
-    for (what, records, opened, by_name) in cases {
-        let files = files_of(&records);
-        assert_eq!(numbers(&count(&files, records.len()).0), opened, "{what}");
-        assert_eq!(numbers(&count(&files, 0).0), by_name, "{what}");
-    }
-}
-
-// REQ-QUERY-009: what does not fit is left out by groups, and the numbers that the others settle stay exact.
-#[test]
-fn a_group_that_is_too_large_leaves_the_others_exact() {
-    let mut records = vec![
-        entry(&manifest(&session(1), 1, b"x")),
-        tombstone(1, None),
-        link(1, 1, 0),
-        void(1, 1, 1),
-        void(1, 2, 1),
-    ];
-    records.extend((0..4).map(|number| link(2, number, 0)));
-    records.push(link(3, 1, 0));
-    let files = files_of(&records);
-    for (limit, expected, opened) in [
-        (0, [0, 2, 0, 0, 10, 7], 0),
-        (1, [0, 2, 0, 0, 10, 7], 0),
-        (2, [0, 2, 0, 0, 8, 3], 2),
-        (4, [0, 2, 0, 0, 8, 3], 2),
-        (5, [0, 2, 2, 0, 5, 2], 5),
-        (8, [0, 2, 2, 0, 5, 2], 5),
-        (9, [0, 5, 2, 0, 1, 0], 9),
-        (10, [0, 5, 2, 0, 0, 0], 10),
-    ] {
-        let (tally, count) = count(&files, limit);
-        assert_eq!((numbers(&tally), count), (expected, opened), "{limit}");
-    }
-}
-
-// REQ-QUERY-009, REQ-NFR-007
-#[test]
-fn a_newer_format_is_counted_where_it_shows() {
-    let of = commit(1);
-    let newer = format!(r#"{{"commit":"{}","t":"link","v":2}}"#, of.as_str());
-    let note = r#"{"t":"note","v":1}"#;
-    let mut files = files_of(&[link(2, 1, 0)]);
-    files.push(file(
-        record_path("links", of.as_str(), newer.as_bytes()),
-        newer,
-    ));
-    files.push(file(
-        record_path("notes", of.as_str(), note.as_bytes()),
-        note,
-    ));
-    assert_eq!(numbers(&count(&files, 3).0), [0, 1, 0, 2, 0, 0]);
-    // By its name the first is a link like any other. That is what `not_opened` warns of.
-    assert_eq!(numbers(&count(&files, 2).0), [0, 2, 0, 1, 2, 0]);
-}
-
-// REQ-QUERY-009, REQ-NFR-005: for generated ledgers, never more than the limit is opened, an answer that claims to be
-// exact is, and any other is a lower bound.
-#[test]
-fn counting_by_name_agrees_with_opening_everything() {
-    let mut state = 0x9e37_79b9_7f4a_7c15u64;
-    let mut next = |below: u64| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state % below
-    };
-    let (mut exact, mut bounds) = (0, 0);
-    for _ in 0..3_000 {
-        let mut records = Vec::new();
-        for _ in 0..next(14) {
-            let (c, s, t) = (next(6), next(3), next(3));
-            records.push(match next(9) {
-                0..=3 => link(c, s, t),
-                4 => void(c, s, t),
-                5 => answer(c, s, &[&void(c, s, t)]),
-                6 | 7 => entry(&manifest(&session(s), t, b"x")),
-                _ => {
-                    let scrubbed = manifest(&session(s), t, b"x").snapshot_id().clone();
-                    tombstone(s, (t > 0).then_some(scrubbed))
-                }
-            });
-        }
-        let files = files_of(&records);
-        let all = files.len() - 1;
-        let (truth, opened) = count(&files, all);
-        assert_eq!((opened, numbers(&truth)[4..].to_vec()), (all, vec![0, 0]));
-        let limit = next(all as u64 + 1) as usize;
-        let (tally, opened) = count(&files, limit);
-        assert!(opened <= limit);
-        assert_eq!(opened + tally.not_opened, all);
-        let is_known = |session| truth.sessions.contains_key(session);
-        assert!(tally.sessions.keys().all(is_known));
-        for (has_more, counted, there_are) in [
-            (
-                tally.more_sessions,
-                tally.sessions.len(),
-                truth.sessions.len(),
-            ),
-            (tally.more_linked, tally.linked, truth.linked),
-            (tally.more_withdrawn, tally.withdrawn, truth.withdrawn),
-        ] {
-            if has_more {
-                bounds += 1;
-                assert!(counted <= there_are);
-            } else {
-                exact += 1;
-                assert_eq!(counted, there_are);
-            }
-        }
-    }
-    assert!(exact > 500 && bounds > 500, "{exact} {bounds}");
-}
-
-// REQ-NFR-008: a tree can have any path.
-#[test]
-fn a_path_that_no_record_has_is_refused() {
-    let id = "a".repeat(64);
-    let good = format!("links/aa/{}/{id}", "a".repeat(40));
-    assert!(Paths::read(format!("format\0{good}\0").as_bytes()).is_ok());
-    for path in [
-        "x".to_string(),
-        format!("{good}/x"),
-        good.replace("/aa/", "/ab/"),
-        format!("sessions/aa/{}/{id}", "a".repeat(40)),
-        format!("tombstones/aa/{}/{id}", "a".repeat(40)),
-        "Links/aa".to_string(),
-    ] {
-        let listing = format!("{good}\0{path}\0");
-        assert_eq!(Paths::read(listing.as_bytes()), Err(path));
-    }
-    let bad = [good.as_bytes(), b"\0links/\xff\0"].concat();
-    assert_eq!(Paths::read(&bad), Err("links/\u{fffd}".to_string()));
-}
-
-fn read(fixture: &Fixture, limit: usize) -> Result<recorded::Recorded, StoreError> {
+fn read(fixture: &Fixture, limit: usize) -> Result<Recorded, StoreError> {
     recorded::read(&mut real(&fixture.code), &fixture.layout(), limit)
+}
+
+/// The sessions, and those without a transcript here, of a ledger that is opened.
+fn opened(fixture: &Fixture, limit: usize) -> (usize, usize) {
+    match read(fixture, limit).unwrap() {
+        Recorded::Opened {
+            tally,
+            without_transcript,
+            is_settled: true,
+        } => (tally.sessions.len(), without_transcript),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The sessions that are named, and those with content here, of a ledger that is counted by name.
+fn named(fixture: &Fixture, limit: usize) -> (usize, usize) {
+    match read(fixture, limit).unwrap() {
+        Recorded::Named {
+            tally,
+            with_content,
+            is_settled: true,
+        } => (tally.sessions.len(), with_content),
+        other => panic!("{other:?}"),
+    }
 }
 
 fn apply(fixture: &Fixture, plan: &register_core::plan::StorePlan<'_>) {
@@ -322,6 +69,181 @@ fn apply(fixture: &Fixture, plan: &register_core::plan::StorePlan<'_>) {
     let mut store = Store::new(&mut host, &layout, Default::default());
     let applied = store.apply(plan, Locked::Held).unwrap();
     assert!(matches!(applied, Applied::Done(_)));
+}
+
+/// The rows of `status` that say what is recorded.
+fn rows(fixture: &Fixture) -> Vec<String> {
+    let ran = fixture.run(&["status"]);
+    assert_eq!((ran.status, ran.err.as_str()), (0, ""));
+    let rows = ran.out.lines().skip(2);
+    let rows = rows.take_while(|line| !line.starts_with("waiting"));
+    rows.map(|line| line[14..].to_string()).collect()
+}
+
+/// The member `recorded` of the document.
+fn document(fixture: &Fixture) -> Json {
+    let ran = fixture.run(&["status", "--json"]);
+    assert_eq!(ran.status, 0, "{}", ran.err);
+    ran.json().get("recorded").unwrap().clone()
+}
+
+/// A JSON object with these numbers, after `countedByName` if it is that, and no lower bound.
+fn expected(is_by_name: bool, numbers: &[(&str, u64)]) -> Json {
+    let flag = is_by_name.then(|| ("countedByName".to_string(), Json::Bool(true)));
+    let numbers = numbers
+        .iter()
+        .map(|(name, number)| (name.to_string(), Json::Number(number.to_string())));
+    let bounds = ("lowerBounds".to_string(), Json::Array(vec![]));
+    Json::Object(flag.into_iter().chain(numbers).chain([bounds]).collect())
+}
+
+/// An entry of session 1 for a transcript of its own, which says that it replaces the snapshot of another.
+fn replacing(number: u64, replaced: &Record) -> Record {
+    let Body::Session(replaced) = replaced.body() else {
+        panic!("{replaced:?}");
+    };
+    let manifest = manifest(&session(1), number, &[b'x', number as u8]);
+    let body = manifest.body().clone();
+    let body = SessionBody::new(SessionParts {
+        session: session(1),
+        parent: None,
+        provider: body.provider().clone(),
+        started: None,
+        ended: at(number),
+        stats: body.stats().clone(),
+        transcript: body.transcript().clone(),
+        replaces: vec![replaced.snapshot().clone()],
+        scope: body.scope(),
+    });
+    let entry = SessionEntry::new(manifest.snapshot_id().clone(), body.unwrap()).unwrap();
+    Record::new(Body::Session(entry)).unwrap()
+}
+
+// REQ-QUERY-009, ARCHITECTURE section 7.5: one ledger with everything whose name does not say what it is worth, on both
+// sides of the limit. Up to it `status` says what the ledger says. Above it, it only says what the names say: two links
+// of one pair are two records, a link of a newer format is a record of a link, and a session whose snapshots replace each
+// other is named.
+#[test]
+fn a_ledger_is_counted_exactly_or_by_name() {
+    let first = entry(&manifest(&session(1), 1, b"x"));
+    let newer = format!(r#"{{"commit":"{}","t":"link","v":2}}"#, commit(5).as_str());
+    let note = r#"{"t":"note","v":1}"#;
+    let mut files = files_of(&[
+        first.clone(),
+        replacing(2, &first),
+        entry(&manifest(&session(2), 1, b"x")),
+        tombstone(2, None),
+        tombstone(3, None),
+        // Two observations of a pair, and a pair that was withdrawn.
+        link(1, 1, 0),
+        link(1, 1, 1),
+        link(2, 1, 0),
+        void(2, 1, 1),
+    ]);
+    files.extend([
+        file(
+            record_path("links", commit(5).as_str(), newer.as_bytes()),
+            newer.clone(),
+        ),
+        file(
+            record_path("notes", commit(6).as_str(), note.as_bytes()),
+            note,
+        ),
+    ]);
+    let special = files.len() - 1;
+    let fixture = Fixture::with_store("sha1");
+
+    files.extend(
+        files_of(&filling(MAX_OPENED - special))
+            .into_iter()
+            .rev()
+            .skip(1),
+    );
+    assert_eq!(files.len(), MAX_OPENED + 1, "with the file `format`");
+    plant_ledger(&fixture, &files);
+    // One link pair of the special ones and the filling: 10,000 - 11 + 1.
+    assert_eq!(
+        rows(&fixture),
+        [
+            "1 session, 1 without a transcript here",
+            "9,990 links of a commit and a session, 1 withdrawn",
+            "2 records of a newer format: update gitregister",
+        ]
+    );
+    let numbers = [
+        ("sessions", 1),
+        ("sessionsWithoutTranscript", 1),
+        ("links", 9_990),
+        ("withdrawn", 1),
+        ("newerFormat", 2),
+        ("recordsNotOpened", 0),
+    ];
+    assert_eq!(document(&fixture), expected(false, &numbers));
+
+    let last = link(9, 9, 9);
+    files.push(file(last.path(), last.encode()));
+    plant_ledger(&fixture, &files);
+    assert_eq!(
+        rows(&fixture),
+        [
+            "counted by name, because there are more than 10,000 records:",
+            "2 sessions named, 0 with content here",
+            "9,994 link records on 9,993 commits",
+            "1 void record, 2 tombstones",
+            "1 session named by tombstones alone",
+            "1 record of a class that this version does not know: update gitregister",
+        ]
+    );
+    let numbers = [
+        ("sessionsNamed", 2),
+        ("sessionsWithContentHere", 0),
+        ("sessionsWithTombstonesOnly", 1),
+        ("linkRecords", 9_994),
+        ("commitsWithLinkRecords", 9_993),
+        ("voidRecords", 1),
+        ("tombstones", 2),
+        ("unknownClassRecords", 1),
+    ];
+    assert_eq!(document(&fixture), expected(true, &numbers));
+}
+
+// REQ-QUERY-009: by name there is no word about what a name does not say, and no number is called a lower bound that is
+// none.
+#[test]
+fn by_name_nothing_is_said_about_pairs_or_current_snapshots() {
+    let fixture = Fixture::with_store("sha256");
+    let mut records = filling(MAX_OPENED);
+    records.extend([link(100, 8, 0), entry(&manifest(&session(1), 1, b"x"))]);
+    plant_ledger(&fixture, &files_of(&records));
+    let rows = rows(&fixture);
+    assert_eq!(rows.len(), 4, "{rows:?}");
+    let text = rows.join("\n");
+    for word in ["pair", "current", "at least", "withdrawn", "without"] {
+        assert!(!text.contains(word), "{text}");
+    }
+}
+
+// REQ-QUERY-009, REQ-NFR-005: above the limit no record is opened, and the ledger is asked for once more after the refs of
+// the sessions. That is all.
+#[test]
+fn a_large_ledger_is_not_opened() {
+    let fixture = Fixture::with_store("sha1");
+    plant_ledger(&fixture, &files_of(&filling(20)));
+    let mut machine = watched(real(&fixture.code));
+    let layout = fixture.layout();
+    recorded::read(&mut &mut machine, &layout, 19).unwrap();
+    let git: Vec<&str> = machine
+        .calls
+        .iter()
+        .map(|call| call.strip_prefix("Store: git ").unwrap())
+        .collect();
+    let ledger = "for-each-ref --format=%(objectname) %(objecttype) refs/register/ledger";
+    let sessions = "for-each-ref --format=%(refname) %(objectname) refs/register/sessions";
+    assert_eq!(git[..3], [ledger, sessions, ledger]);
+    assert!(git[3].starts_with("ls-tree -r -z "));
+    // The commit with its tree, and the one file `format`, which says how to read the rest.
+    let (look, get) = ("cat-file --batch-check", "cat-file --batch");
+    assert_eq!(git[4..], [look, get, look, get]);
 }
 
 // REQ-QUERY-009: a session whose shown snapshot has no content in the store is without a transcript, also when the
@@ -347,18 +269,9 @@ fn the_transcripts_that_are_here_are_counted() {
         plan.replace_session(&of[0], None, vec![first]).unwrap();
         plan.replace_session(&of[1], None, vec![second]).unwrap();
         apply(&fixture, &plan);
-        let all = read(&fixture, 4).unwrap();
-        assert_eq!((all.tally.sessions.len(), all.without_transcript), (3, 2));
-        assert!(!all.more_without_transcript);
-        assert_eq!(all.tally.not_opened, 0);
-        // By name it is not known which snapshot is shown, so any content counts.
-        let by_name = read(&fixture, 3).unwrap();
-        assert_eq!(
-            (by_name.tally.sessions.len(), by_name.without_transcript),
-            (3, 1)
-        );
-        assert!(by_name.more_without_transcript);
-        assert_eq!(by_name.tally.not_opened, 4);
+        assert_eq!(opened(&fixture, 4), (3, 2));
+        // A name does not say which snapshot is shown. Two of the sessions have a ref.
+        assert_eq!(named(&fixture, 3), (3, 2));
     }
 }
 
@@ -386,63 +299,124 @@ fn only_a_transcript_in_a_commit_counts() {
         let nobody = "1".repeat(good.len());
         let with = |files: &[File]| plant::commit(&store, files).as_str().to_string();
         let link_to_it = plant::with_mode("160000", &path, &nobody);
-        // What the ref names, and whether it counts when the snapshot is known and when it is not.
-        for (what, id, by_snapshot, by_name) in [
-            ("a transcript", good.to_string(), true, true),
-            (
-                "a directory",
-                with(&[file(format!("{path}/x"), "")]),
-                false,
-                true,
-            ),
-            ("a submodule", with(&[link_to_it]), false, true),
-            ("nothing there", with(&[file("format", "")]), false, true),
-            ("a tree", tree.trim_end().to_string(), false, false),
-            ("a blob", blob, false, false),
-            ("a tag", tag, false, false),
-            ("no object", nobody.clone(), false, false),
-            ("no ID", "nonsense".to_string(), false, false),
+        for (what, id, is_whole) in [
+            ("a transcript", good.to_string(), true),
+            ("a directory", with(&[file(format!("{path}/x"), "")]), false),
+            ("a submodule", with(&[link_to_it]), false),
+            ("nothing there", with(&[file("format", "")]), false),
+            ("a tree", tree.trim_end().to_string(), false),
+            ("a blob", blob, false),
+            ("a tag", tag, false),
+            ("no object", nobody.clone(), false),
+            ("no ID", "nonsense".to_string(), false),
         ] {
             write(&format!("{store}/{name}"), format!("{id}\n").as_bytes());
-            for (limit, counts) in [(2, by_snapshot), (1, by_name)] {
-                let read = read(&fixture, limit).unwrap();
-                assert_eq!(read.tally.sessions.len(), 1);
-                let without = usize::from(!counts);
-                assert_eq!(read.without_transcript, without, "{format} {what} {limit}");
-                // Without the snapshot only what is missing is certain.
-                let is_open = limit == 1 && counts;
-                assert_eq!(read.more_without_transcript, is_open, "{what} {limit}");
-            }
+            let without = usize::from(!is_whole);
+            assert_eq!(opened(&fixture, 2), (1, without), "{format} {what}");
         }
     }
 }
 
-// REQ-QUERY-009: the refs of the sessions are read once, before anything else but the ledger's own, and then only commits
-// are asked for. So a session that moves meanwhile is counted as it was.
-#[test]
-fn a_session_that_moves_while_it_is_counted_is_seen_in_one_state() {
+/// Another program that replaces the snapshot of session 1 by a longer one, in the ledger and in the ref of the session,
+/// each time that `status` is about to read the refs of the sessions, up to `times`. It gives how often that was.
+fn replacing_writer(fixture: &Fixture, times: usize) -> (Meanwhile, Rc<Cell<usize>>) {
+    let done = Rc::new(Cell::new(0));
+    let count = Rc::clone(&done);
+    let (code, layout) = (fixture.code.clone(), fixture.layout());
+    let writer = move |args: &[&str]| {
+        if count.get() == times || !args.contains(&"refs/register/sessions") {
+            return;
+        }
+        count.set(count.get() + 1);
+        let mut host = real(&code);
+        let mut store = Store::new(&mut host, &layout, Default::default());
+        let head = store.ledger_head().unwrap();
+        let old = store.read_session(&session(1)).unwrap().unwrap();
+        let text = redacted(&"x".repeat(10 + count.get()));
+        let next = snapshot(&session(1), count.get() as u64, &text);
+        let mut plan = adding(head, vec![entry(&next.manifest)]);
+        let old = Some(old.commit().clone());
+        plan.replace_session(&session(1), old, vec![next]).unwrap();
+        store.apply(&plan, Locked::Held).unwrap();
+    };
+    (Box::new(writer), done)
+}
+
+/// A store with two sessions whose transcripts are here, and one whose transcript is not.
+fn with_two_of_three(records: Vec<Record>) -> Fixture {
     let fixture = Fixture::with_store("sha1");
-    let of = [session(1), session(2)];
     let text = redacted("text");
-    let one = |number: usize| snapshot(&of[number], 1, &text);
-    let entries = [0, 1].map(|number| entry(&one(number).manifest));
-    let mut plan = adding(None, entries.to_vec());
-    for (number, of) in of.iter().enumerate() {
-        plan.replace_session(of, None, vec![one(number)]).unwrap();
+    let one = |number: u64| snapshot(&session(number), 1, &text);
+    let elsewhere = entry(&manifest(&session(3), 1, b"elsewhere"));
+    let entries = vec![entry(&one(1).manifest), entry(&one(2).manifest), elsewhere];
+    let mut plan = adding(None, [entries, records].concat());
+    for number in [1, 2] {
+        let of = session(number);
+        plan.replace_session(&of, None, vec![one(number)]).unwrap();
     }
     apply(&fixture, &plan);
-    let mut machine = watched(real(&fixture.code));
-    let layout = fixture.layout();
-    let read = recorded::read(&mut &mut machine, &layout, 5).unwrap();
-    assert_eq!((read.without_transcript, read.tally.sessions.len()), (0, 2));
-    let refs: Vec<usize> = machine
-        .calls
-        .iter()
-        .enumerate()
-        .filter(|(_, call)| call.contains("refs/register/"))
-        .map(|(at, _)| at)
-        .collect();
-    assert_eq!(refs, [0, 1], "{:?}", machine.calls);
+    fixture
+}
+
+/// The first row about what is recorded and the JSON, each beside a writer that moves the store so many times.
+fn beside_a_writer(
+    fixture: impl Fn() -> Fixture,
+    times: usize,
+    row: usize,
+) -> (String, Json, usize) {
+    let run = |arguments: &[&str]| {
+        let fixture = fixture();
+        let (writer, done) = replacing_writer(&fixture, times);
+        let mut machine = watched(real(&fixture.code));
+        machine.meanwhile = Some(writer);
+        let ran = run_on(arguments, &mut machine);
+        assert_eq!((ran.status, ran.err.as_str()), (0, ""));
+        (ran, done.get())
+    };
+    let (ran, done) = run(&["status"]);
+    let line = ran.out.lines().nth(2 + row).unwrap()[14..].to_string();
+    let json = run(&["status", "--json"]).0.json();
+    (line, json.get("recorded").unwrap().clone(), done)
+}
+
+fn bounds(json: &Json) -> Vec<&str> {
+    let names = json.get("lowerBounds").unwrap().as_array().unwrap();
+    names.iter().map(|name| name.as_str().unwrap()).collect()
+}
+
+// REQ-QUERY-009, REQ-STORE-007: a capture that replaces the snapshot of a session between the two looks of `status`, at
+// the ledger and at the refs of the sessions, makes no transcript missing. `status` starts over, three times at most, and
+// a number that it then could not establish is said to be a lower bound.
+#[test]
+fn a_store_that_moves_between_the_two_looks_is_read_again() {
+    let fixture = || with_two_of_three(vec![]);
+    for (times, writes) in [(0, 0), (1, 1), (3, 3)] {
+        let (row, json, done) = beside_a_writer(fixture, times, 0);
+        assert_eq!(row, "3 sessions, 1 without a transcript here", "{times}");
+        let without = json.get("sessionsWithoutTranscript").unwrap();
+        assert_eq!(without.as_u64(), Some(1), "{times}");
+        assert_eq!((bounds(&json), done), (vec![], writes), "{times}");
+    }
+    let (row, json, done) = beside_a_writer(fixture, usize::MAX, 0);
+    assert_eq!(done, 4, "one look and three more");
+    // Session 3 has no ref at all. Of the others only this much is known.
+    assert_eq!(row, "3 sessions, at least 1 without a transcript here");
+    let without = json.get("sessionsWithoutTranscript").unwrap();
+    assert_eq!(without.as_u64(), Some(1));
+    assert_eq!(bounds(&json), ["sessionsWithoutTranscript"]);
+}
+
+// REQ-QUERY-009, REQ-STORE-007: the same for a ledger that is counted by name.
+#[test]
+fn a_large_store_that_moves_is_read_again_too() {
+    let fixture = || with_two_of_three(filling(MAX_OPENED));
+    let (row, json, _) = beside_a_writer(fixture, 1, 1);
+    assert_eq!(row, "3 sessions named, 2 with content here");
+    assert_eq!(bounds(&json), [""; 0]);
+    let (row, json, done) = beside_a_writer(fixture, usize::MAX, 1);
+    assert_eq!(done, 4);
+    assert_eq!(row, "3 sessions named, at least 2 with content here");
+    assert_eq!(bounds(&json), ["sessionsWithContentHere"]);
 }
 
 // REQ-NFR-008: the ceiling of the store and its look at the modes hold here too.
@@ -456,33 +430,6 @@ fn a_ledger_with_another_mode_is_not_counted() {
     plant::point(&store, LEDGER_REF, id.as_str());
     let error = read(&fixture, 0).unwrap_err().to_string();
     assert!(error.contains(record.path()) && error.contains("regular file"));
-}
-
-// REQ-NFR-005: the records that are settled by their names are not read, and the others are.
-#[test]
-fn only_what_the_names_do_not_settle_is_opened() {
-    let fixture = Fixture::with_store("sha1");
-    let mut records: Vec<Record> = (0..20).map(|number| link(number, number, 0)).collect();
-    records.push(link(3, 99, 0));
-    records.push(void(4, 4, 1));
-    apply(&fixture, &adding(None, records));
-
-    let mut machine = watched(real(&fixture.code));
-    let layout = fixture.layout();
-    let read = recorded::read(&mut &mut machine, &layout, 5).unwrap();
-    assert_eq!(numbers(&read.tally), [0, 20, 1, 0, 18, 0]);
-    let git: Vec<&str> = machine.calls.iter().map(|call| call.as_str()).collect();
-    let head = "for-each-ref --format=%(objectname) %(objecttype) refs/register/ledger";
-    assert_eq!(git.len(), 7, "{git:?}");
-    assert_eq!(git[0], format!("Store: git {head}"));
-    let sessions = "for-each-ref --format=%(refname) %(objectname) refs/register/sessions";
-    assert_eq!(git[1], format!("Store: git {sessions}"));
-    assert!(git[2].starts_with("Store: git ls-tree -r -z "));
-    let rest = ["--batch-check", "--batch", "--batch-check", "--batch"];
-    assert_eq!(
-        git[3..],
-        rest.map(|option| format!("Store: git cat-file {option}"))
-    );
 }
 
 // REQ-NFR-008, REQ-NFR-007: also in a ledger that is only counted, a wrong path and a newer format are noticed.
@@ -521,7 +468,6 @@ fn measure() {
     if std::env::var_os("GITREGISTER_MEASURE").is_none() {
         return;
     }
-    // Singles, as in the fixture of the host, and then the case in which the names settle nothing.
     for (what, per_commit) in [("one link a commit", 1), ("two links a commit", 2)] {
         let fixture = Fixture::with_store("sha1");
         let store = fixture.store();
@@ -588,6 +534,16 @@ fn a_git_that_fails_is_an_error_and_not_a_count() {
         stderr: Vec::new(),
     };
     host.expect(Call::git(Repo::Store, &args, b""), Ok(none));
+    // The ledger again: it did not move.
+    let args = [
+        "for-each-ref",
+        "--format=%(objectname) %(objecttype)",
+        LEDGER_REF,
+    ];
+    host.expect(
+        Call::git(Repo::Store, &args, b""),
+        answer(0, format!("{head} commit\n")),
+    );
     let args = ["ls-tree", "-r", "-z", &head];
     host.expect(
         Call::git(Repo::Store, &args, b""),

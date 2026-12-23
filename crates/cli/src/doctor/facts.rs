@@ -1,4 +1,4 @@
-//! Finding out the facts for the checks. The lock is the only thing that is touched, and only when its file is there.
+//! Finding out the facts for the checks. Nothing is created or written.
 
 use register_host::{
     EntryKind, GitVersion, Host, HostError, Layout, Leftovers, Limits, Locked, ObjectFormat, Repo,
@@ -8,7 +8,7 @@ use register_host::{
 use super::checks::{self, BinaryFact, Check, NAMES, Outcome, StoreFact};
 use crate::VERSION;
 use crate::machine::Machine;
-use crate::place::{StoreState, list, store_state};
+use crate::place::{StoreState, list, store_state, there};
 
 /// Everything that is looked at.
 pub struct Facts {
@@ -20,6 +20,8 @@ pub struct Facts {
 
 /// What is looked at in a repository.
 struct Inside {
+    /// The first of the register's own names that is a symbolic link. Then nothing else in the register was looked at.
+    link: Option<String>,
     store: Result<StoreFact, HostError>,
     permissions: Result<Option<u32>, HostError>,
     lock: Result<Option<Locked>, HostError>,
@@ -61,16 +63,21 @@ impl Facts {
         };
         let mut outcomes = vec![git, repository];
         if let (Ok(layout), Some(inside)) = (&self.repository, &self.inside) {
-            outcomes.push(checks::store(&inside.store, layout, program));
-            outcomes.push(checks::permissions(&inside.permissions, layout));
-            outcomes.push(checks::lock(&inside.lock));
-            match &inside.content {
-                Some(content) => outcomes.extend([
-                    checks::leftovers(&content.leftovers, program),
-                    checks::objects(&content.loose, program),
-                    checks::ledger(&content.ledger, program),
-                ]),
-                None => outcomes.extend([(); 3].map(|()| skip("needs a register"))),
+            if let Some(link) = &inside.link {
+                outcomes.push(checks::link(link, program));
+                outcomes.extend([(); 5].map(|()| skip("needs a register without a symbolic link")));
+            } else {
+                outcomes.push(checks::store(&inside.store, layout, program));
+                outcomes.push(checks::permissions(&inside.permissions, layout));
+                outcomes.push(checks::lock(&inside.lock));
+                match &inside.content {
+                    Some(content) => outcomes.extend([
+                        checks::leftovers(&content.leftovers, program),
+                        checks::objects(&content.loose, program),
+                        checks::ledger(&content.ledger, program),
+                    ]),
+                    None => outcomes.extend([(); 3].map(|()| skip("needs a register"))),
+                }
             }
             outcomes.push(checks::binary(&inside.binary));
         }
@@ -86,9 +93,20 @@ fn git_version(host: &mut impl Host) -> Result<GitVersion, HostError> {
 }
 
 fn inside(host: &mut impl Host, layout: &Layout) -> Inside {
+    // What cannot be looked at now cannot be looked at below either, and the check of that part says so.
+    if let Ok(Some(link)) = host.link_in_register(layout) {
+        return Inside {
+            link: Some(link),
+            store: Ok(StoreFact::Absent),
+            permissions: Ok(None),
+            lock: Ok(None),
+            binary: binary(host),
+            content: None,
+        };
+    }
     let register = layout.register();
     let permissions = there(host.metadata(&register)).map(|found| found.map(|found| found.mode));
-    let lock = lock(host, &layout.lock());
+    let lock = host.probe_lock(&layout.lock());
     let mut store = store(host, layout);
     let is_readable = matches!(store, Ok(StoreFact::Repository { .. }));
     let content = is_readable.then(|| Content {
@@ -106,33 +124,13 @@ fn inside(host: &mut impl Host, layout: &Layout) -> Inside {
         *has_newer_format = content.ledger.as_ref().is_err_and(checks::is_newer);
     }
     Inside {
+        link: None,
         store,
         permissions,
         lock,
         binary: binary(host),
         content,
     }
-}
-
-/// None for what is not there.
-fn there<T>(answer: Result<T, HostError>) -> Result<Option<T>, HostError> {
-    match answer {
-        Ok(found) => Ok(Some(found)),
-        Err(error) if error.is_not_found() => Ok(None),
-        Err(error) => Err(error),
-    }
-}
-
-/// Tries the lock and lets go of it at once, unless it was never used. The file is not created.
-fn lock(host: &mut impl Host, path: &str) -> Result<Option<Locked>, HostError> {
-    if there(host.metadata(path))?.is_none() {
-        return Ok(None);
-    }
-    let locked = host.try_lock(path)?;
-    if locked == Locked::Held {
-        host.unlock(path)?;
-    }
-    Ok(Some(locked))
 }
 
 fn store(host: &mut impl Host, layout: &Layout) -> Result<StoreFact, HostError> {

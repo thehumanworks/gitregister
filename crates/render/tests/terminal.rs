@@ -3,15 +3,34 @@
 use register_core::json::{Json, Limits, parse};
 use register_render::terminal::{Colour, Safe};
 
-/// The bidirectional formatting characters, written out here and not taken from the code.
-const DIRECTIONS: [u32; 12] = [
-    0x061c, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069,
+/// The first and the last of each range of characters that ARCHITECTURE section 7.6 lists, copied from there and not
+/// from the code, with the line feed, the carriage return and the tab, which are not text on one line either.
+const LISTED: [(u32, u32); 17] = [
+    (0x00, 0x1f),
+    (0x7f, 0x7f),
+    (0x80, 0x9f),
+    (0x2028, 0x2028),
+    (0x2029, 0x2029),
+    (0x061c, 0x061c),
+    (0x200e, 0x200e),
+    (0x200f, 0x200f),
+    (0x202a, 0x202e),
+    (0x2066, 0x2069),
+    (0x00ad, 0x00ad),
+    (0x180e, 0x180e),
+    (0x200b, 0x200b),
+    (0x2060, 0x2064),
+    (0xfeff, 0xfeff),
+    (0xfff9, 0xfffb),
+    (0xe0000, 0xe007f),
 ];
 
-/// Whether a terminal would act on the character: the controls below U+0020, U+007F to U+009F, and the above.
-fn acts(c: char) -> bool {
+/// Whether the character does something else on a terminal than stand in its place, or hides there.
+fn is_listed(c: char) -> bool {
     let code = u32::from(c);
-    code < 0x20 || (0x7f..=0x9f).contains(&code) || DIRECTIONS.contains(&code)
+    LISTED
+        .iter()
+        .any(|&(first, last)| (first..=last).contains(&code))
 }
 
 fn every_character() -> impl Iterator<Item = char> {
@@ -24,14 +43,14 @@ fn every_character_is_shown_as_it_is_or_as_its_number() {
     let mut escaped = 0;
     for c in every_character() {
         let shown = Safe::escape(&format!("a{c}b"));
-        if acts(c) {
+        if is_listed(c) {
             escaped += 1;
             assert_eq!(shown.as_str(), format!("a\\u{{{:x}}}b", u32::from(c)));
         } else {
             assert_eq!(shown.as_str(), format!("a{c}b"));
         }
     }
-    assert_eq!(escaped, 32 + 33 + 12);
+    assert_eq!(escaped, 32 + 33 + 2 + 3 + 5 + 4 + 3 + 5 + 1 + 3 + 128);
 }
 
 // REQ-NFR-008: every byte, as the text that a tolerant reader makes of it.
@@ -40,7 +59,7 @@ fn no_byte_reaches_a_terminal_as_a_control() {
     for byte in 0..=u8::MAX {
         for bytes in [vec![byte], vec![b'x', byte, b'['], vec![0xc2, byte]] {
             let shown = Safe::escape(&String::from_utf8_lossy(&bytes));
-            assert!(!shown.as_str().chars().any(acts), "{bytes:?}");
+            assert!(!shown.as_str().chars().any(is_listed), "{bytes:?}");
             assert!(!shown.as_str().is_empty());
         }
     }
@@ -60,16 +79,19 @@ fn escaping_leaves_nothing_that_acts_and_changes_nothing_else() {
         let text: String = (0..next(20))
             .map(|_| match next(4) {
                 0 => char::from_u32(next(0xa0) as u32).unwrap(),
-                1 => char::from_u32(DIRECTIONS[next(12) as usize]).unwrap(),
+                1 => {
+                    let (first, last) = LISTED[next(17) as usize];
+                    char::from_u32(first + next(u64::from(last - first) + 1) as u32).unwrap()
+                }
                 2 => char::from_u32(next(0x11_0000) as u32).unwrap_or('\\'),
                 _ => ['a', ' ', '\\', '{', 'u', '}'][next(6) as usize],
             })
             .collect();
         let shown = Safe::escape(&text);
-        assert!(!shown.as_str().chars().any(acts), "{text:?}");
+        assert!(!shown.as_str().chars().any(is_listed), "{text:?}");
         let expected: String = text
             .chars()
-            .map(|c| match acts(c) {
+            .map(|c| match is_listed(c) {
                 true => format!("\\u{{{:x}}}", u32::from(c)),
                 false => c.to_string(),
             })
@@ -92,6 +114,8 @@ fn a_sequence_becomes_text() {
         ("one\ntwo\r\tx", "one\\u{a}two\\u{d}\\u{9}x"),
         ("\u{9b}31m", "\\u{9b}31m"),
         ("abc\u{202e}cba", "abc\\u{202e}cba"),
+        ("push\u{200b}ed\u{feff}", "push\\u{200b}ed\\u{feff}"),
+        ("a\u{e0041}\u{2028}b", "a\\u{e0041}\\u{2028}b"),
         ("", ""),
         ("grüße 日本 👩‍💻", "grüße 日本 👩‍💻"),
     ];
@@ -107,12 +131,16 @@ fn json_on_a_terminal_is_safe_and_means_the_same() {
         let text = format!("a{c}\\u{{1b}}\"");
         let value = Json::Object(vec![(text.clone(), Json::Array(vec![Json::String(text)]))]);
         let shown = Safe::json(&value);
-        assert!(!shown.as_str().chars().any(acts), "{c:?}");
+        assert!(!shown.as_str().chars().any(is_listed), "{c:?}");
         let read = parse(shown.as_str().as_bytes(), Limits::TRANSCRIPT_LINE);
         assert_eq!(read, Ok(value), "{c:?}");
     }
     let value = Json::String("\u{9b}\u{202e}é".to_string());
     assert_eq!(Safe::json(&value).as_str(), "\"\\u009b\\u202eé\"");
+    // Above U+FFFF there are two escapes, as JSON writes such a character. An emoji stands for itself.
+    let value = Json::String("\u{e0001}\u{e007f}\u{1f600}\n".to_string());
+    let shown = "\"\\udb40\\udc01\\udb40\\udc7f\u{1f600}\\n\"";
+    assert_eq!(Safe::json(&value).as_str(), shown);
 }
 
 // REQ-NFR-008: colour is the one thing that adds a control, around text that is escaped already.

@@ -163,8 +163,10 @@ fn only_regular_files_are_read() {
     let made = host("/").run("mkfifo", &[&pipe], b"").unwrap();
     assert_eq!(made.status, 0);
     for path in [pipe, "/dev/zero".to_string()] {
-        let error = host("/").read_file(&path, 10).unwrap_err();
-        assert_eq!(error, HostError::NotAFile { path });
+        let not_a_file = || HostError::NotAFile { path: path.clone() };
+        let read = host("/").read_file(&path, 10);
+        assert_eq!(read.unwrap_err(), not_a_file());
+        assert_eq!(host("/").probe_lock(&path), Err(not_a_file()));
     }
     assert!(host("/").read_file("a\0b", 10).is_err());
 }
@@ -183,8 +185,31 @@ fn a_listing_does_not_follow_links_and_leaves_out_the_temporary_file() {
         .iter()
         .map(|entry| (entry.name.as_str(), entry.kind, entry.size))
         .collect();
-    let other = EntryKind::Other;
-    assert_eq!(kinds, [("broken", other, 0), ("link", other, 0)]);
+    let link = EntryKind::Link;
+    assert_eq!(kinds, [("broken", link, 0), ("link", link, 0)]);
+}
+
+// REQ-NFR-008: a register can come with somebody else's repository, with a link where the next writer writes first.
+#[test]
+fn a_link_with_the_name_of_the_temporary_file_is_not_written_through() {
+    let dir = TempDir::new();
+    fs::create_dir(dir.at("inside")).unwrap();
+    fs::write(dir.at("target"), "theirs").unwrap();
+    for target in ["target", "none"] {
+        for name in ["written", "created"] {
+            symlink(dir.at(target), dir.at("inside/.gitregister.tmp")).unwrap();
+            let path = dir.at(&format!("inside/{name}"));
+            match name {
+                "written" => host("/").write_file_atomic(&path, b"ours").unwrap(),
+                _ => assert!(host("/").create_exclusive(&path, b"ours").unwrap()),
+            }
+            assert_eq!(fs::read(&path).unwrap(), b"ours");
+            fs::remove_file(&path).unwrap();
+        }
+    }
+    assert_eq!(fs::read(dir.at("target")).unwrap(), b"theirs");
+    assert_eq!(names(&dir), ["inside", "target"]);
+    assert_eq!(fs::read_dir(dir.at("inside")).unwrap().count(), 0);
 }
 
 // REQ-NFR-008: the name is made on Linux only; the filesystem of macOS refuses it.

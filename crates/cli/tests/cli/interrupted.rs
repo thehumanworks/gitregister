@@ -35,7 +35,7 @@ fn interrupt_everywhere(format: &str, before: Option<&str>, after: &str) {
     let mut machine = Disturbed::new(&fixture.code);
     assert_eq!(fixture.import_with(&mut machine).status, 0);
     let calls = machine.calls;
-    assert!((15..60).contains(&calls), "{calls}");
+    assert!((15..80).contains(&calls), "{calls}");
     let expected = left(&fixture);
 
     // What ends before a call has the disk of what ends after the one before it. So only a call with an input can also

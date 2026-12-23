@@ -2,8 +2,8 @@
 
 use register_core::plan::StorePlan;
 use register_host::{
-    Applied, Host, HostError, Layout, Limits, Listing, Locked, Metadata, Output, RealHost, Repo,
-    Store, StoreError,
+    Applied, EntryKind, Host, HostError, Layout, Limits, Listing, Locked, Metadata, Output,
+    RealHost, Repo, Store, StoreError,
 };
 
 /// How a call goes wrong.
@@ -225,6 +225,34 @@ impl Host for Watched {
     fn metadata(&mut self, path: &str) -> Result<Metadata, HostError> {
         self.meets(path)?;
         self.pass(format!("metadata {path}"), |host, _| host.metadata(path))
+    }
+
+    fn visit_dir(
+        &mut self,
+        _: &str,
+        _: &mut dyn FnMut(Option<&str>, EntryKind) -> bool,
+    ) -> Result<(), HostError> {
+        panic!("the store lists its directories")
+    }
+
+    fn target_metadata(&mut self, _: &str) -> Result<Metadata, HostError> {
+        panic!("the store follows no link")
+    }
+
+    fn absolute(&self, _: &str) -> Result<String, HostError> {
+        panic!("the store has absolute paths")
+    }
+
+    fn resolve(&mut self, _: &str) -> Result<String, HostError> {
+        panic!("the store follows no link")
+    }
+
+    fn read_link(&mut self, _: &str) -> Result<String, HostError> {
+        panic!("the store follows no link")
+    }
+
+    fn probe_lock(&mut self, _: &str) -> Result<Option<Locked>, HostError> {
+        panic!("the lock is the caller's")
     }
 
     fn try_lock(&mut self, _: &str) -> Result<Locked, HostError> {

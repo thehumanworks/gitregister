@@ -168,7 +168,7 @@ pub const COMMANDS: &[Command] = &[
         json: true,
         help: &[
             "Shows on one screen whether capture is on, how many sessions and links are recorded, what waits to be processed, what failed last, and how much disk the register uses.",
-            "In a register with more than 10,000 records most of them are counted by their names and not opened. The output then says so.",
+            "In a register with more than 10,000 records no record is opened, and what their names say is counted: sessions, link records and the commits they are about, void records, tombstones. The output then says 'counted by name'.",
             "It only reads, and takes no lock.",
         ],
     },

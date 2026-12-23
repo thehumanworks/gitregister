@@ -41,6 +41,17 @@ fn mistyped(name: &str) -> String {
     letters.into_iter().collect()
 }
 
+/// The exit status of each command when it is given what it requires, outside a repository and with a file that is not
+/// there. `doctor` answers no; `help` needs nothing; `redact` never does what it was asked without `--check`.
+const STATUS_NOWHERE: [(&str, u8); 6] = [
+    ("init", 2),
+    ("status", 2),
+    ("doctor", 1),
+    ("import", 2),
+    ("redact", 2),
+    ("help", 0),
+];
+
 // REQ-INST-005: a command that is in one of them and not in the others fails here.
 #[test]
 fn a_command_is_known_everywhere_or_nowhere() {
@@ -90,10 +101,8 @@ fn a_command_is_known_everywhere_or_nowhere() {
         });
         let mut nowhere = fake(FakeHost::new(), nowhere);
         let ran = run_on(&least(command), &mut nowhere);
-        assert_eq!(
-            ran.status,
-            if name == "help" { 0 } else { ran.status.max(1) }
-        );
+        let expected = STATUS_NOWHERE.iter().find(|(of, _)| *of == name);
+        assert_eq!(Some(&(name, ran.status)), expected, "{}", ran.err);
     }
 }
 
@@ -214,4 +223,38 @@ fn the_version_is_that_of_the_package() {
         Ok(&mut fake(FakeHost::new(), Ok(layout()))),
     );
     assert_eq!(ran.out, expected);
+}
+
+// REQ-INST-005, ARCHITECTURE section 7.5: the help is text whatever else is given, the version has a document, and no
+// command prints an empty one.
+#[test]
+fn the_help_is_text_and_the_version_has_a_document() {
+    let version = format!("{{\"version\":\"{}\"}}\n", env!("CARGO_PKG_VERSION"));
+    for arguments in [
+        vec!["--version", "--json"],
+        vec!["--json", "--version"],
+        vec!["status", "--version", "--json"],
+        vec!["status", "--json", "--version"],
+    ] {
+        assert_eq!(explain(&arguments).out, version, "{arguments:?}");
+    }
+    let help = explain(&["help", "status"]).out;
+    for arguments in [
+        vec!["status", "--help", "--json"],
+        vec!["--json", "--help", "status"],
+        vec!["status", "--json", "-h", "--version"],
+        vec!["status", "--nope", "x", "--help"],
+        vec!["status", "--help", "-C"],
+        vec!["status", "--help", "--help"],
+    ] {
+        assert_eq!(explain(&arguments).out, help, "{arguments:?}");
+    }
+    let list = explain(&["help"]).out;
+    for arguments in [
+        vec!["--help", "--json"],
+        vec!["nope", "--help"],
+        vec!["--nope", "-h"],
+    ] {
+        assert_eq!(explain(&arguments).out, list, "{arguments:?}");
+    }
 }

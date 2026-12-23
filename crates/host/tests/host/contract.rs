@@ -171,13 +171,20 @@ fn metadata_is_that_of_the_path_itself() {
         let file = format!("{root}/deep/file");
         let before = host.now();
         host.write_file_atomic(&file, b"x").unwrap();
-        for (path, mode) in [(file, 0o600), (format!("{root}/deep"), 0o700)] {
+        let deep = format!("{root}/deep");
+        for (path, mode, size, kind) in [
+            (file, 0o600, 1, EntryKind::File),
+            (deep, 0o700, 0, EntryKind::Dir),
+        ] {
             let metadata = host.metadata(&path).unwrap();
             assert_eq!(metadata.mode, mode, "{path}");
+            assert_eq!((metadata.size, metadata.kind), (size, kind), "{path}");
             assert!(is_between(before, metadata.modified, host.now()));
+            assert_eq!(host.target_metadata(&path), Ok(metadata));
         }
-        let missing = host.metadata(&format!("{root}/none")).unwrap_err();
-        assert!(missing.is_not_found());
+        let none = format!("{root}/none");
+        assert!(host.metadata(&none).unwrap_err().is_not_found());
+        assert!(host.target_metadata(&none).unwrap_err().is_not_found());
     });
 
     // The trait makes no links and sets no modes or times, so here each host is prepared in its own way.
@@ -195,14 +202,19 @@ fn metadata_is_that_of_the_path_itself() {
     let set = Metadata {
         mode: 0o604,
         modified: 1_700_000_000_123_456_000,
+        size: 1,
+        kind: EntryKind::File,
     };
     assert_eq!(real.metadata(&file), Ok(set));
     for link in [&link, &dangling] {
         let own = fs::symlink_metadata(link).unwrap().permissions().mode() & 0o7777;
         let metadata = real.metadata(link).unwrap();
         assert_eq!(metadata.mode, own);
+        assert_eq!((metadata.size, metadata.kind), (0, EntryKind::Link));
         assert!(is_between(before, metadata.modified, real.now()));
     }
+    assert_eq!(real.target_metadata(&link), Ok(set), "of what it leads to");
+    assert!(real.target_metadata(&dangling).unwrap_err().is_not_found());
     let old = UNIX_EPOCH - Duration::from_secs(1);
     open.set_modified(old).unwrap();
     assert_eq!(real.metadata(&file).unwrap().modified, 0, "before 1970");
@@ -210,6 +222,162 @@ fn metadata_is_that_of_the_path_itself() {
     let mut fake = FakeHost::new();
     fake.metadata.insert("/link".to_string(), set);
     assert_eq!(fake.metadata("/link"), Ok(set));
+}
+
+/// Runs `body` on both hosts, with the files `real/file` and `real/deep/x`, a link `link` to `real` and one, `broken`, to
+/// nothing.
+fn on_both_with_links(body: fn(&mut dyn Host, &str)) {
+    let dir = TempDir::new();
+    let root = dir.path().to_str().unwrap();
+    let mut fake = FakeHost::new();
+    for (host, root) in [
+        (&mut host("/") as &mut dyn Host, root),
+        (&mut fake, "/fake"),
+    ] {
+        for name in ["file", "deep/x"] {
+            let path = format!("{root}/real/{name}");
+            host.write_file_atomic(&path, name.as_bytes()).unwrap();
+        }
+    }
+    for (name, target) in [("link", "real"), ("broken", "none")] {
+        symlink(dir.at(target), dir.at(name)).unwrap();
+        let link = (format!("/fake/{name}"), format!("/fake/{target}"));
+        fake.links.extend([link]);
+    }
+    body(&mut host("/"), root);
+    body(&mut fake, "/fake");
+}
+
+// REQ-CAPTURE-005: two names of one directory are compared by what they lead to.
+#[test]
+fn a_path_is_made_absolute_and_links_are_resolved() {
+    on_both_with_links(|host, root| {
+        for (path, expected) in [
+            ("a/b", "/a/b"),
+            ("/a//b/", "/a/b"),
+            ("/a/./b/../c", "/a/c"),
+            ("/../..", "/"),
+            (".", "/"),
+        ] {
+            assert_eq!(host.absolute(path).as_deref(), Ok(expected), "{path}");
+        }
+        for (name, expected) in [
+            ("real/deep", "real/deep"),
+            ("link", "real"),
+            ("link/deep", "real/deep"),
+            ("link/file", "real/file"),
+        ] {
+            let resolved = host.resolve(&format!("{root}/{name}"));
+            assert_eq!(resolved, Ok(format!("{root}/{expected}")), "{name}");
+        }
+        for name in ["none", "broken", "link/none"] {
+            let error = host.resolve(&format!("{root}/{name}")).unwrap_err();
+            assert!(error.is_not_found(), "{name}: {error}");
+        }
+    });
+}
+
+// REQ-PRIV-004: a link says where it led also when nothing is there any more.
+#[test]
+fn a_link_is_read_without_its_target() {
+    on_both_with_links(|host, root| {
+        for name in ["link", "broken"] {
+            let target = host.read_link(&format!("{root}/{name}")).unwrap();
+            assert!(!target.is_empty() && !target.contains(name), "{target}");
+        }
+        assert!(host.read_link(&format!("{root}/real")).is_err());
+        assert!(host.read_link(&format!("{root}/link/file")).is_err());
+        let missing = host.read_link(&format!("{root}/none")).unwrap_err();
+        assert!(missing.is_not_found());
+    });
+    let dir = TempDir::new();
+    std::os::unix::fs::symlink("../a/./b", dir.at("link")).unwrap();
+    let found = host(dir.path()).read_link("link");
+    assert_eq!(found.as_deref(), Ok("../a/./b"));
+}
+
+// REQ-CAPTURE-005
+#[test]
+fn a_relative_path_starts_at_the_directory_of_the_host() {
+    let dir = TempDir::new();
+    let host = host(dir.path());
+    assert_eq!(host.absolute("a/../b"), Ok(dir.at("b")));
+    assert_eq!(
+        host.absolute("."),
+        Ok(dir.at("").trim_end_matches('/').to_string())
+    );
+}
+
+// REQ-NFR-008: links are seen as links by what looks, and followed by what reads.
+#[test]
+fn a_link_is_followed_where_that_is_said() {
+    on_both_with_links(|host, root| {
+        let at = |name: &str| format!("{root}/{name}");
+        assert_eq!(host.read_file(&at("link/file"), 9).unwrap(), b"file");
+        assert_eq!(host.metadata(&at("link")).unwrap().kind, EntryKind::Link);
+        let target = host.target_metadata(&at("link")).unwrap();
+        assert_eq!(target, host.metadata(&at("real")).unwrap());
+        let listing = host.list_dir(root).unwrap();
+        let entries = [
+            entry("broken", EntryKind::Link, 0),
+            entry("link", EntryKind::Link, 0),
+            entry("real", EntryKind::Dir, 0),
+        ];
+        assert_eq!(listing.entries, entries);
+        let below = [
+            entry("deep", EntryKind::Dir, 0),
+            entry("file", EntryKind::File, 4),
+        ];
+        assert_eq!(host.list_dir(&at("link")).unwrap().entries, below);
+    });
+}
+
+// REQ-QUERY-009: names are looked at one by one, so that a caller can count some and stop.
+#[test]
+fn the_entries_of_a_directory_are_shown_until_it_is_enough() {
+    on_both_with_links(|host, root| {
+        let mut seen = Vec::new();
+        host.visit_dir(root, &mut |name, kind| {
+            seen.push((name.unwrap().to_string(), kind));
+            true
+        })
+        .unwrap();
+        seen.sort_by(|a, b| a.0.cmp(&b.0));
+        let expected = [
+            ("broken".to_string(), EntryKind::Link),
+            ("link".to_string(), EntryKind::Link),
+            ("real".to_string(), EntryKind::Dir),
+        ];
+        assert_eq!(seen, expected);
+        let mut shown = 0;
+        host.visit_dir(root, &mut |_, _| {
+            shown += 1;
+            shown < 2
+        })
+        .unwrap();
+        assert_eq!(shown, 2);
+        let missing = host.visit_dir(&format!("{root}/none"), &mut |_, _| true);
+        assert!(missing.unwrap_err().is_not_found());
+    });
+}
+
+// REQ-INST-003: a question about the lock changes nothing.
+#[test]
+fn a_probe_of_a_lock_does_not_create_or_keep_it() {
+    on_both(|host, root| {
+        let lock = format!("{root}/lock");
+        assert_eq!(host.probe_lock(&lock), Ok(None));
+        assert!(host.metadata(&lock).unwrap_err().is_not_found());
+        assert_eq!(host.try_lock(&lock), Ok(Locked::Held));
+        assert_eq!(host.probe_lock(&lock), Ok(Some(Locked::Busy)));
+        host.unlock(&lock).unwrap();
+        take(host, &lock);
+        host.unlock(&lock).unwrap();
+        crate::wait_until("a free lock", || {
+            host.probe_lock(&lock) == Ok(Some(Locked::Held))
+        });
+        take(host, &lock);
+    });
 }
 
 // REQ-STORE-007
@@ -271,4 +439,5 @@ fn the_fake_answers_expected_calls_in_order_and_remembers_others() {
     assert_eq!(fake.try_lock("/lock"), Ok(Locked::Busy));
     fake.without_locks = true;
     assert_eq!(fake.try_lock("/lock"), Ok(Locked::Unsupported));
+    assert_eq!(fake.probe_lock("/lock"), Ok(Some(Locked::Unsupported)));
 }

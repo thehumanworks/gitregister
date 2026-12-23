@@ -1,6 +1,8 @@
 //! What the rest of the program may ask of the machine.
 
-use crate::HostError;
+use std::io::ErrorKind;
+
+use crate::{HostError, Layout};
 
 /// The repository that a Git command works on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,7 +42,9 @@ pub enum EntryKind {
     File,
     /// A directory.
     Dir,
-    /// Anything else, for example a symbolic link. Links are not followed.
+    /// A symbolic link, wherever it leads.
+    Link,
+    /// Anything else, for example a socket.
     Other,
 }
 
@@ -71,6 +75,10 @@ pub struct Metadata {
     pub mode: u32,
     /// When the content was changed last, in nanoseconds since 1970-01-01 UTC, like [`Host::now`].
     pub modified: u64,
+    /// The size of a regular file in bytes, 0 for anything else.
+    pub size: u64,
+    /// What it is.
+    pub kind: EntryKind,
 }
 
 /// The machine, as the rest of the program sees it. A path that is not absolute starts at the working
@@ -102,11 +110,31 @@ pub trait Host {
     fn remove_dir(&mut self, path: &str) -> Result<(), HostError>;
     /// What a directory holds, unless it has more than [`crate::MAX_DIR_ENTRIES`] entries.
     fn list_dir(&mut self, path: &str) -> Result<Listing, HostError>;
+    /// Shows `see` the name and the kind of each entry of a directory, in no order and however many there are, until it
+    /// says false. The name is none when it is not UTF-8. A temporary file of this program is not shown.
+    fn visit_dir(
+        &mut self,
+        path: &str,
+        see: &mut dyn FnMut(Option<&str>, EntryKind) -> bool,
+    ) -> Result<(), HostError>;
     /// What the filesystem says about a file or a directory. A symbolic link is not followed.
     fn metadata(&mut self, path: &str) -> Result<Metadata, HostError>;
+    /// The same about what a symbolic link leads to in the end. For anything else it is what [`Host::metadata`] says.
+    fn target_metadata(&mut self, path: &str) -> Result<Metadata, HostError>;
+    /// One absolute name for a path, wherever the program is started. It looks at nothing, so it is for comparing and not
+    /// for opening: `..` takes away the name before it, also when that is a symbolic link.
+    fn absolute(&self, path: &str) -> Result<String, HostError>;
+    /// The absolute name of something that is there, without any symbolic link in it.
+    fn resolve(&mut self, path: &str) -> Result<String, HostError>;
+    /// What a symbolic link says it leads to, whether that is there or not. It can be a relative path, which starts at the
+    /// directory of the link.
+    fn read_link(&mut self, path: &str) -> Result<String, HostError>;
     /// Takes the lock on a file, which it creates and which stays. It never waits. The operating system
     /// releases the lock when this process ends, however it ends, and every Git that was given it has ended too.
     fn try_lock(&mut self, path: &str) -> Result<Locked, HostError>;
+    /// What [`Host::try_lock`] would answer now, or none when there is no such file. It creates nothing and has no lock
+    /// afterwards. A lock of this host counts as taken.
+    fn probe_lock(&mut self, path: &str) -> Result<Option<Locked>, HostError>;
     /// Gives up a lock of this host. One that it does not hold counts as released. A Git that was given the lock and is
     /// still at work keeps it.
     fn unlock(&mut self, path: &str) -> Result<(), HostError>;
@@ -114,4 +142,45 @@ pub trait Host {
     fn env(&self, name: &str) -> Option<String>;
     /// Nanoseconds since 1970-01-01 UTC.
     fn now(&self) -> u64;
+
+    /// The first of the register's own directories and files that is a symbolic link, if one is (ARCHITECTURE section
+    /// 7.2). A command asks before it writes and stops then. It says how things are at this moment: something that is
+    /// exchanged for a link between this look and a write is not noticed.
+    fn link_in_register(&mut self, layout: &Layout) -> Result<Option<String>, HostError> {
+        let register = layout.register();
+        let own = OWN_NAMES.map(|name| format!("{register}/{name}"));
+        for path in [register.clone()].into_iter().chain(own) {
+            match there(self.metadata(&path))? {
+                Some(found) if found.kind == EntryKind::Link => return Ok(Some(path)),
+                None if path == register => return Ok(None),
+                _ => {}
+            }
+        }
+        let state = format!("{register}/state");
+        let entries = there(self.list_dir(&state))?.map_or(Vec::new(), |listing| listing.entries);
+        let link = entries.iter().find(|entry| entry.kind == EntryKind::Link);
+        Ok(link.map(|entry| format!("{state}/{}", entry.name)))
+    }
+}
+
+/// What the register has, beside the directories in `state`.
+const OWN_NAMES: [&str; 7] = [
+    "store.git",
+    "state",
+    "events",
+    "events/failed",
+    "lock",
+    "log",
+    "log.1",
+];
+
+/// None for what is not there, also because what should be a directory above it is none.
+fn there<T>(answer: Result<T, HostError>) -> Result<Option<T>, HostError> {
+    match answer {
+        Err(HostError::Io {
+            kind: ErrorKind::NotFound | ErrorKind::NotADirectory,
+            ..
+        }) => Ok(None),
+        answer => answer.map(Some),
+    }
 }

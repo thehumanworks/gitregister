@@ -83,6 +83,62 @@ fn a_relative_file_starts_at_its_directory() {
     }
 }
 
+// REQ-PRIV-004: the caller resolves every place that a file can be at, and asks again with what it found.
+#[test]
+fn a_file_has_a_place_to_be_looked_for() {
+    let worktrees = ["/work/p".to_string(), "/trees/side".to_string()];
+    for (file, directory, expected) in [
+        ("/a/../b", Some("/work/p"), vec!["/a/../b"]),
+        ("/a", None, vec!["/a"]),
+        ("x", Some("/work/p/src"), vec!["/work/p/src/x"]),
+        ("../x", Some("/work/p/src"), vec!["/work/p/src/../x"]),
+        ("s/x", None, vec!["/work/p/s/x", "/trees/side/s/x"]),
+        ("x", Some("relative"), vec!["/work/p/x", "/trees/side/x"]),
+    ] {
+        let found = Exclude::places(file, directory, &worktrees);
+        assert_eq!(found, expected, "{file} {directory:?}");
+    }
+}
+
+// REQ-PRIV-004: an absolute pathspec starts at a place, which has a real name. The caller finds that out.
+#[test]
+fn an_absolute_pathspec_has_a_root() {
+    for (spec, root, real, file) in [
+        ("/tmp/x", "/tmp/x", "/real/x", "/real/x/a"),
+        ("/tmp/x", "/tmp/x", "/real/y", "/real/y"),
+        ("/tmp/x/", "/tmp/x", "/real/x", "/real/x/a"),
+        ("/tmp/x/*.pem", "/tmp/x", "/real/x", "/real/x/a/b.pem"),
+        ("/tmp/x/a?/c", "/tmp/x", "/real/x", "/real/x/ab/c"),
+        ("/tmp/x/a*b/?", "/tmp/x", "/real/x", "/real/x/ab/c"),
+        ("/tmp/*", "/tmp", "/", "/anything"),
+        ("/tmp/", "/tmp", "/", "/anything"),
+        ("/*.pem", "/", "/", "/a.pem"),
+        ("/", "/", "/", "/a"),
+        ("/tmp/\u{e9}*", "/tmp", "/real", "/real/\u{e9}a"),
+    ] {
+        let written = exclude(&["a", spec, "*b"]);
+        assert_eq!(written.roots(), [root], "{spec}");
+        let both = written.with_real_roots(&[real.to_string()]);
+        assert!(both.matches(file, None, &[]), "{spec} {file}");
+    }
+    let both = exclude(&["/l/x/", "/m/*.pem"]);
+    let real = ["/r/x".to_string(), "/s".to_string()];
+    let both = both.with_real_roots(&real);
+    for (file, expected) in [
+        ("/r/x/a", true),
+        ("/l/x/a", true),
+        ("/s/a.pem", true),
+        ("/m/a.pem", true),
+        // The `/` at the end still asks for something below.
+        ("/r/x", false),
+        ("/r/xa", false),
+        ("/r/a.pem", false),
+        ("/s/a", false),
+    ] {
+        assert_eq!(both.matches(file, None, &[]), expected, "{file}");
+    }
+}
+
 // REQ-PRIV-004: what is not supported is refused, and the message has the number and not the value.
 #[test]
 fn a_pathspec_that_would_do_nothing_is_refused() {

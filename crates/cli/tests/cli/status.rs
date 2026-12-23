@@ -11,6 +11,11 @@ use crate::machines::{fake, layout, printed, watched};
 use crate::make::{adding, entry, link, redacted, session, snapshot, void};
 use crate::{Fixture, git, plant, real, row, run_on, write};
 
+/// The name of an event (FORMATS section 6).
+fn event(number: u64) -> String {
+    format!("{number:020}-{:010}-{:06}", 42, 1)
+}
+
 fn member<'a>(json: &'a Json, path: &str) -> &'a Json {
     path.split('.').fold(json, |json, name| {
         json.get(name)
@@ -31,7 +36,7 @@ fn without_a_register_every_row_is_there() {
     assert_eq!((ran.status, ran.err.as_str()), (0, ""));
     assert_eq!(
         ran.out,
-        "store         absent (run 'gitregister init')\n\
+        "store         absent, so nothing is recorded here (run 'gitregister init')\n\
          capture       on; no agent hooks installed\n\
          recorded      0 sessions, 0 without a transcript here\n\
          \x20             0 links of a commit and a session, 0 withdrawn\n\
@@ -44,7 +49,7 @@ fn without_a_register_every_row_is_there() {
         ran.out,
         "{\"store\":null,\"isStoreDamaged\":false,\"capture\":{\"isPaused\":false,\"hasAgentHooks\":false},\
          \"recorded\":{\"sessions\":0,\"sessionsWithoutTranscript\":0,\"links\":0,\"withdrawn\":0,\"newerFormat\":0,\"recordsNotOpened\":0,\"lowerBounds\":[]},\
-         \"waiting\":{\"events\":0,\"failed\":0,\"lowerBounds\":[]},\"lastFailure\":null,\"disk\":{\"bytes\":0,\"lowerBounds\":[]}}\n"
+         \"waiting\":{\"events\":0,\"failed\":0,\"otherEntries\":0,\"lowerBounds\":[]},\"lastFailure\":null,\"disk\":{\"bytes\":0,\"lowerBounds\":[]}}\n"
     );
     assert_eq!(fixture.everything(), before);
 }
@@ -79,8 +84,9 @@ fn the_rows_say_what_is_there() {
 
         let register = fixture.register();
         write(&format!("{register}/state/paused"), b"");
-        for name in ["events/1", "events/2", "events/failed/3"] {
-            write(&format!("{register}/{name}"), b"{\"prompt\":\"secret\"}");
+        for name in ["events", "events", "events/failed"].iter().zip(1..) {
+            let path = format!("{register}/{}/{}", name.0, event(name.1));
+            write(&path, b"{\"prompt\":\"secret\"}");
         }
         write(
             &format!("{register}/log"),
@@ -164,7 +170,7 @@ fn a_damaged_ledger_is_reported_with_the_rest() {
     );
     let ran = fixture.run(&["status"]);
     assert_eq!(ran.status, 2);
-    assert_eq!(row(&ran.out, "recorded"), "cannot be counted, see below");
+    assert_eq!(row(&ran.out, "recorded"), "unknown");
     assert_eq!(row(&ran.out, "waiting"), "0 events, 0 failed");
     assert!(ran.err.contains(&blob), "{}", ran.err);
     assert_eq!(ran.err.lines().count(), 1);
@@ -177,14 +183,106 @@ fn a_damaged_ledger_is_reported_with_the_rest() {
     assert_eq!(ran.err, format!("gitregister: {error}\n"));
 }
 
-// REQ-QUERY-009
+/// Damages a store, and gives what the message has to name.
+type Damage = fn(&Fixture) -> String;
+
+// REQ-QUERY-009, REQ-INST-005, ARCHITECTURE section 7.5: a store that cannot be read has numbers, and nobody knows them.
+// They are not zero: the text says "unknown", the document has none, and the status is 2. The message names what is
+// damaged and sends to `doctor`.
+#[test]
+fn a_damaged_store_has_no_numbers() {
+    let damages: [(&str, Damage); 9] = [
+        ("no HEAD", |fixture| {
+            fs::remove_file(format!("{}/HEAD", fixture.store())).unwrap();
+            fixture.store()
+        }),
+        ("HEAD is a directory", |fixture| {
+            let head = format!("{}/HEAD", fixture.store());
+            fs::remove_file(&head).unwrap();
+            fs::create_dir(&head).unwrap();
+            fixture.store()
+        }),
+        ("a file in its place", |fixture| {
+            fs::remove_dir_all(fixture.store()).unwrap();
+            write(&fixture.store(), b"x");
+            fixture.store()
+        }),
+        ("no objects", |fixture| {
+            fs::remove_dir_all(format!("{}/objects", fixture.store())).unwrap();
+            fixture.store()
+        }),
+        ("a ledger ref without an ID", |fixture| {
+            write(&format!("{}/{LEDGER_REF}", fixture.store()), b"nonsense\n");
+            LEDGER_REF.to_string()
+        }),
+        ("a ledger ref to nothing", |fixture| {
+            write(
+                &format!("{}/{LEDGER_REF}", fixture.store()),
+                format!("{}\n", "1".repeat(40)).as_bytes(),
+            );
+            "1".repeat(40)
+        }),
+        ("a ledger ref to a blob", |fixture| {
+            let blob = plant::object(&fixture.store(), "blob", b"x");
+            write(
+                &format!("{}/{LEDGER_REF}", fixture.store()),
+                format!("{blob}\n").as_bytes(),
+            );
+            blob
+        }),
+        ("a tree that is no ledger", |fixture| {
+            let files = [plant::ledger_format(), plant::file("x/y", "")];
+            let id = plant::commit(&fixture.store(), &files);
+            plant::point(&fixture.store(), LEDGER_REF, id.as_str());
+            id.as_str().to_string()
+        }),
+        ("a record that is not whole", |fixture| {
+            let record = link(1, 1, 0);
+            let files = [plant::ledger_format(), plant::file(record.path(), "{")];
+            let id = plant::commit(&fixture.store(), &files);
+            plant::point(&fixture.store(), LEDGER_REF, id.as_str());
+            record.path().to_string()
+        }),
+    ];
+    for (what, damage) in damages {
+        let fixture = Fixture::with_store("sha1");
+        let names = damage(&fixture);
+        let before = fixture.everything();
+        let ran = fixture.run(&["status"]);
+        assert_eq!(ran.status, 2, "{what}: {}", ran.out);
+        assert_eq!(row(&ran.out, "recorded"), "unknown", "{what}");
+        assert!(!ran.out.contains("session"), "{what}: {}", ran.out);
+        assert_eq!(row(&ran.out, "waiting"), "0 events, 0 failed", "{what}");
+        assert!(ran.err.contains(&names), "{what}: {}", ran.err);
+        let end = "Run 'gitregister doctor' to check the register.\n";
+        assert!(ran.err.ends_with(end), "{what}: {}", ran.err);
+        assert_eq!(ran.err.matches("Run ").count(), 1, "{what}: {}", ran.err);
+        assert_eq!(ran.err.lines().count(), 1, "{what}");
+
+        let ran = fixture.run(&["status", "--json"]);
+        assert_eq!(ran.status, 2, "{what}");
+        let json = ran.json();
+        assert_eq!(member(&json, "recorded"), &Json::Null, "{what}");
+        assert!(!ran.out.contains("sessions\":"), "{what}: {}", ran.out);
+        let error = member(&json, "error").as_str().unwrap();
+        assert_eq!(ran.err, format!("gitregister: {error}\n"), "{what}");
+        assert_eq!(fixture.everything(), before, "{what}");
+    }
+
+    // Without a store everything is known.
+    let json = Fixture::new("sha1").run(&["status", "--json"]);
+    assert_eq!(json.status, 0);
+    assert_eq!(number(&json.json(), "recorded.sessions"), 0);
+}
+
+// REQ-QUERY-009: whether the store itself is damaged is a member of its own.
 #[test]
 fn a_store_that_is_no_repository_is_said_to_be_damaged() {
     let fixture = Fixture::new("sha1");
     fs::create_dir_all(format!("{}/HEAD", fixture.store())).unwrap();
     write(&format!("{}/config", fixture.store()), b"");
     let ran = fixture.run(&["status"]);
-    assert_eq!(ran.status, 0);
+    assert_eq!(ran.status, 2);
     assert_eq!(row(&ran.out, "store"), "damaged (run 'gitregister doctor')");
     let json = fixture.run(&["status", "--json"]).json();
     assert_eq!(member(&json, "store"), &Json::Null);
@@ -202,7 +300,7 @@ fn status_takes_no_lock_and_writes_nothing() {
     let mut machine = watched(real(&fixture.code));
     let ran = run_on(&["status"], &mut machine);
     assert_eq!(ran.status, 0, "{}", ran.err);
-    assert!(!machine.calls.iter().any(|call| call.contains("lock")));
+    assert!(!machine.calls.iter().any(|call| call.contains("lock ")));
 }
 
 // REQ-QUERY-009: a number that is not known to be complete says so.
@@ -210,8 +308,8 @@ fn status_takes_no_lock_and_writes_nothing() {
 fn a_directory_with_too_many_events_is_a_lower_bound() {
     let mut host = FakeHost::new();
     let register = "/code/.git/register";
-    for number in 0..=register_host::MAX_DIR_ENTRIES {
-        host.append(&format!("{register}/events/{number}"), b"")
+    for number in 0..=register_host::MAX_DIR_ENTRIES as u64 {
+        host.append(&format!("{register}/events/{}", event(number)), b"")
             .unwrap();
     }
     let ran = run_on(&["status"], &mut fake(host, Ok(layout())));
@@ -220,6 +318,54 @@ fn a_directory_with_too_many_events_is_a_lower_bound() {
         "at least 100,000 events, 0 failed"
     );
     assert_eq!(row(&ran.out, "disk"), "more than 0 bytes");
+}
+
+// REQ-QUERY-009: what is no event is not counted as one, and is mentioned. As many other entries as events are looked at,
+// and only when there are more is a number a lower bound.
+#[test]
+fn entries_that_are_no_events_are_counted_apart() {
+    let mut host = FakeHost::new();
+    let register = "/code/.git/register";
+    host.append(&format!("{register}/events/{}", event(1)), b"")
+        .unwrap();
+    for number in 0..register_host::MAX_DIR_ENTRIES {
+        host.append(&format!("{register}/events/x{number}"), b"")
+            .unwrap();
+    }
+    let status = |host: &FakeHost| {
+        let mut machine = fake(host.clone(), Ok(layout()));
+        let out = run_on(&["status"], &mut machine).out;
+        let json = run_on(&["status", "--json"], &mut machine).json();
+        let numbers = ["waiting.events", "waiting.failed", "waiting.otherEntries"];
+        let numbers = numbers.map(|name| number(&json, name));
+        (out, numbers, member(&json, "waiting.lowerBounds").clone())
+    };
+    let (out, numbers, bounds) = status(&host);
+    assert_eq!(row(&out, "waiting"), "1 event, 0 failed");
+    let line = "(100,000 other entries in the directory of the events are not counted)\n";
+    assert!(out.contains(&format!("\n              {line}")), "{out}");
+    assert_eq!(numbers, [1, 0, 100_000]);
+    assert_eq!(bounds, Json::Array(vec![]));
+
+    // The last one is not looked at, and it could be an event.
+    host.append(&format!("{register}/events/y"), b"").unwrap();
+    let (out, numbers, bounds) = status(&host);
+    assert_eq!(row(&out, "waiting"), "at least 1 event, 0 failed");
+    let line = "(at least 100,000 other entries in the directory of the events are not counted)\n";
+    assert!(out.contains(&format!("\n              {line}")), "{out}");
+    assert_eq!(numbers, [1, 0, 100_000]);
+    let names = ["events", "otherEntries"].map(|name| Json::String(name.to_string()));
+    assert_eq!(bounds, Json::Array(names.to_vec()));
+
+    // One whose name is not UTF-8 is such an entry, and `failed` is none.
+    let fixture = Fixture::with_store("sha1");
+    let events = format!("{}/events", fixture.register());
+    fs::create_dir_all(format!("{events}/failed")).unwrap();
+    let mut machine = watched(real(&fixture.code));
+    machine.not_utf8 = events;
+    let out = run_on(&["status"], &mut machine).out;
+    assert_eq!(row(&out, "waiting"), "0 events, 0 failed");
+    assert!(out.contains("(1 other entry in the directory of the events is not counted)"));
 }
 
 // REQ-QUERY-009: the whole of what is asked when nothing was recorded yet.

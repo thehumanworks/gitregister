@@ -83,6 +83,8 @@ pub fn read(format: &str, transcript: &Redacted) -> Option<Facts> {
         tokens: Some(4),
         directories: Vec::new(),
         has_more_directories: header.get("more").is_some(),
+        files: Vec::new(),
+        has_more_files: header.get("moreFiles").is_some(),
         title: None,
     };
     let directory = header.get("cwd").and_then(Json::as_str);
@@ -91,6 +93,9 @@ pub fn read(format: &str, transcript: &Redacted) -> Option<Facts> {
         if let Some(at) = value.get("at").and_then(Json::as_u64) {
             let (first, last) = facts.times.unwrap_or((time(at), time(at)));
             facts.times = Some((first.min(time(at)), last.max(time(at))));
+        }
+        if let Some(file) = value.get("file").and_then(Json::as_str) {
+            facts.files.push(file.to_string());
         }
         if let Some(text) = value.get("prompt").and_then(Json::as_str) {
             facts.prompts += 1;

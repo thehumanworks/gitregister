@@ -1,9 +1,14 @@
 //! What a transcript says, by its adapter.
 
+use std::collections::BTreeSet;
+
 use register_adapters::{Format, Limits, detect, entries, facts as read_facts};
 use register_core::capture::{Exclude, Facts};
 use register_core::ids::SessionKey;
+use register_host::Host;
 use register_kernel::redact::Redacted;
+
+use crate::real_paths::RealPaths;
 
 /// The format and the session of a file, by its first lines and before redaction.
 pub fn header(bytes: &[u8], asked: Option<&str>) -> Result<(Format, SessionKey), String> {
@@ -34,24 +39,52 @@ pub fn facts(format: &str, transcript: &Redacted) -> Option<Facts> {
         tokens: facts.tokens,
         directories: directories.map(|one| one.to_string()).collect(),
         has_more_directories: facts.directories.left_out > 0,
+        // What a call wrote whose result was not looked for is not known.
+        has_more_files: facts.edits.left_out > 0 || facts.unpaired > 0,
+        files: facts
+            .edits
+            .items
+            .into_iter()
+            .map(|edit| edit.path)
+            .collect(),
         title: facts.title,
     })
 }
 
-/// Whether the session changed a file that is excluded. The names are those of the source, because redaction can change
-/// a name, and all that leaves here is yes or no.
-pub fn is_excluded(bytes: &[u8], format: Format, exclude: &Exclude, worktrees: &[String]) -> bool {
+/// Whether the session changed a file that is excluded, by its name in the transcript or by where that leads now. The
+/// names are those of the source, because redaction can change a name, and all that leaves here is yes or no.
+pub fn is_excluded(
+    host: &mut impl Host,
+    bytes: &[u8],
+    format: Format,
+    exclude: &Exclude,
+    worktrees: &[String],
+    paths: &mut RealPaths,
+) -> bool {
     if exclude.is_empty() {
         return false;
     }
-    let Ok(mut entries) = entries(format, bytes, Limits::TRANSCRIPT) else {
+    let Ok(entries) = entries(format, bytes, Limits::TRANSCRIPT) else {
         return false;
     };
-    entries.any(|entry| {
+    let roots: Vec<String> = exclude
+        .roots()
+        .iter()
+        .map(|root| paths.of(host, root))
+        .collect();
+    let exclude = exclude.with_real_roots(&roots);
+    let mut places = BTreeSet::new();
+    for entry in entries {
         let directory = entry.cwd.as_deref();
-        let mut files = entry.files.iter();
-        files.any(|file| exclude.matches(file, directory, worktrees))
-    })
+        for file in entry.files.iter() {
+            if exclude.matches(file, directory, worktrees) {
+                return true;
+            }
+            places.extend(Exclude::places(file, directory, worktrees));
+        }
+    }
+    let mut places = places.iter();
+    places.any(|place| exclude.matches(&paths.of(host, place), None, worktrees))
 }
 
 /// Refuses a provider that is not the one of the file. `stated` has gone through redaction.
