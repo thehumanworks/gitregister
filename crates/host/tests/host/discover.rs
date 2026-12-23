@@ -1,0 +1,269 @@
+//! Which repository a directory and an environment name.
+
+use std::fs;
+
+use register_host::{GitVersion, HostError, Layout, ObjectFormat};
+
+use crate::support::{Footprint, TempDir, git, make_repository};
+use crate::{fake_git, host, host_with, real_git, with_repository};
+
+fn discover(cwd: &str) -> Result<Layout, HostError> {
+    host(cwd).discover()
+}
+
+/// A `git` that prints `version` and then `answer`, both in the notation of `printf`.
+fn answering_git(dir: &TempDir, version: &str, answer: &str) -> String {
+    let body =
+        format!("if [ \"$1\" = version ]; then printf '{version}'; else printf '{answer}'; fi");
+    fake_git(dir, &body)
+}
+
+// REQ-STORE-003
+#[test]
+fn the_main_worktree_is_found_from_its_top_and_from_below() {
+    let (_dir, code) = with_repository();
+    let layout = discover(&code).unwrap();
+    assert_eq!(layout.common_dir, format!("{code}/.git"));
+    assert_eq!(layout.git_dir, format!("{code}/.git"));
+    assert_eq!(layout.worktree.as_deref(), Some(code.as_str()));
+    assert_eq!(layout.register(), format!("{code}/.git/register"));
+    assert_eq!(layout.store(), format!("{code}/.git/register/store.git"));
+    assert_eq!(layout.object_format, ObjectFormat::Sha1);
+    assert!(!layout.is_bare);
+    assert!(
+        layout.git_version
+            >= GitVersion {
+                major: 2,
+                minor: 34
+            }
+    );
+    assert_eq!(discover(&format!("{code}/sub")).unwrap(), layout);
+}
+
+// REQ-STORE-003
+#[test]
+fn linked_worktrees_share_the_register_of_the_main_one() {
+    let (dir, code) = with_repository();
+    let linked = dir.at("linked");
+    git(&code, &["worktree", "add", "-q", &linked, "side"]);
+    let main = discover(&code).unwrap();
+    let layout = discover(&linked).unwrap();
+    assert_eq!(layout.common_dir, main.common_dir);
+    assert_eq!(layout.store(), main.store());
+    assert_eq!(layout.git_dir, format!("{code}/.git/worktrees/linked"));
+    assert_eq!(layout.worktree, Some(linked));
+}
+
+// REQ-STORE-003
+#[test]
+fn a_bare_repository_and_the_inside_of_a_git_directory_have_no_worktree() {
+    let (dir, code) = with_repository();
+    let bare = dir.at("bare");
+    git(&code, &["clone", "-q", "--bare", ".", &bare]);
+    let layout = discover(&bare).unwrap();
+    assert!(layout.is_bare);
+    assert_eq!(layout.common_dir, bare);
+    assert_eq!(layout.worktree, None);
+
+    let inside = discover(&format!("{code}/.git/refs")).unwrap();
+    assert!(!inside.is_bare);
+    assert_eq!(inside.common_dir, format!("{code}/.git"));
+    assert_eq!(inside.worktree, None);
+}
+
+// REQ-STORE-003
+#[test]
+fn a_submodule_is_a_repository_of_its_own() {
+    let (dir, code) = with_repository();
+    let library = dir.at("library");
+    make_repository(&library, "sha1");
+    let add = ["-c", "protocol.file.allow=always", "submodule", "add"];
+    git(&code, &[&add[..], &["-q", &library, "module"]].concat());
+    let layout = discover(&format!("{code}/module")).unwrap();
+    assert_eq!(layout.common_dir, format!("{code}/.git/modules/module"));
+    assert_eq!(layout.git_dir, layout.common_dir);
+    assert_eq!(layout.worktree, Some(format!("{code}/module")));
+}
+
+// REQ-STORE-003
+#[test]
+fn the_object_format_is_the_one_of_the_repository() {
+    let dir = TempDir::new();
+    make_repository(&dir.at("code"), "sha256");
+    let layout = discover(&dir.at("code")).unwrap();
+    assert_eq!(layout.object_format, ObjectFormat::Sha256);
+}
+
+// REQ-STORE-003: inside a hook Git names the repository with GIT_DIR, often as a relative path.
+#[test]
+fn the_environment_names_the_repository() {
+    let (dir, code) = with_repository();
+    let other = dir.at("other");
+    make_repository(&other, "sha1");
+
+    let there = host_with(
+        &code,
+        &[("GIT_DIR", ".git"), ("GIT_INDEX_FILE", ".git/index")],
+    )
+    .discover()
+    .unwrap();
+    assert_eq!(there, discover(&code).unwrap());
+
+    let git_dir = format!("{other}/.git");
+    let both = [("GIT_DIR", git_dir.as_str()), ("GIT_WORK_TREE", &other)];
+    assert_eq!(
+        host_with(&code, &both).discover().unwrap(),
+        discover(&other).unwrap()
+    );
+}
+
+// REQ-STORE-003
+#[test]
+fn a_directory_outside_any_repository_is_an_error_that_says_so() {
+    let dir = TempDir::new();
+    let directory = dir.path().to_str().unwrap().to_string();
+    let error = discover(&directory).unwrap_err();
+    assert_eq!(error, HostError::NotARepository { directory });
+
+    // The message of Git is read, so it must not come in the language of the user.
+    let body = "[ \"$1\" = version ] && echo git version 2.56.1 && exit
+        if [ \"$LC_ALL\" = C ]; then echo 'fatal: not a git repository' >&2
+        else echo 'fatal: kein Git-Repository' >&2; fi; exit 128";
+    let german = [("PATH", &*fake_git(&dir, body)), ("LC_ALL", "de_DE.UTF-8")];
+    let error = host_with(dir.path(), &german).discover().unwrap_err();
+    assert!(
+        matches!(error, HostError::NotARepository { .. }),
+        "{error:?}"
+    );
+}
+
+// REQ-STORE-003: the variable is the one Git's own tests use to play another user.
+#[test]
+fn a_repository_of_another_user_is_refused_with_the_name_of_the_setting() {
+    let (_dir, code) = with_repository();
+    let another = [("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")];
+    let error = host_with(&code, &another).discover().unwrap_err();
+    assert!(matches!(error, HostError::NotTrusted { .. }), "{error:?}");
+    assert!(error.to_string().contains("safe.directory"));
+}
+
+// REQ-STORE-003
+#[test]
+fn a_repository_that_git_cannot_read_is_an_error_of_its_own() {
+    let (_dir, code) = with_repository();
+    fs::write(format!("{code}/.git/config"), "[core\n").unwrap();
+    let error = discover(&code).unwrap_err();
+    assert!(matches!(
+        error,
+        HostError::GitFailed {
+            operation: "rev-parse",
+            status: 128
+        }
+    ));
+}
+
+// REQ-STORE-003: such a path cannot be written into an event or a state file (FORMATS section 6).
+#[test]
+fn a_path_that_cannot_be_recorded_is_refused() {
+    let dir = TempDir::new();
+    let unsupported = |cwd: &str, path: &str| {
+        let error = host_with(cwd, &[("PATH", path)]).discover().unwrap_err();
+        assert!(
+            matches!(error, HostError::UnsupportedPath { .. }),
+            "{error:?}"
+        );
+    };
+
+    let real = std::env::var("PATH").unwrap();
+    for name in ["two\nlines", "at the end\n"] {
+        let code = dir.at(name);
+        make_repository(&code, "sha1");
+        unsupported(&code, &real);
+        git(
+            &code,
+            &["clone", "-q", "--bare", ".", &format!("{code}/bare")],
+        );
+        unsupported(&format!("{code}/bare"), &real);
+    }
+
+    // Not every filesystem can hold a name that is not UTF-8, so Git's answer is made up here.
+    let answer = r"false\nsha1\n/\377/.git\n/\377/.git\n/\377\n";
+    let path = answering_git(&dir, "git version 2.56.1", answer);
+    unsupported("/", &path);
+}
+
+// REQ-NFR-001: Git 2.34 or later is the one dependency.
+#[test]
+fn a_missing_old_or_unknown_git_is_an_error_each() {
+    let dir = TempDir::new();
+    let with = |path: &str| host_with(dir.path(), &[("PATH", path)]).discover();
+    assert_eq!(with(&dir.at("empty")), Err(HostError::GitNotFound));
+    assert_eq!(with(""), Err(HostError::GitNotFound));
+
+    let old = answering_git(&dir, "git version 2.33.8", "");
+    let version = GitVersion {
+        major: 2,
+        minor: 33,
+    };
+    let error = with(&old).unwrap_err();
+    assert_eq!(error, HostError::GitTooOld(version));
+    assert!(error.to_string().contains("2.33") && error.to_string().contains("2.34"));
+    let odd = answering_git(&dir, "not a version", "");
+    assert_eq!(with(&odd), Err(HostError::GitVersionUnknown));
+    let oldest = answering_git(&dir, "git version 2.34.0", "");
+    assert!(matches!(with(&oldest), Err(HostError::GitFailed { .. })));
+}
+
+// REQ-NFR-008: a repository can hold a program called git, and PATH can hold relative entries.
+#[test]
+fn git_is_never_taken_from_a_relative_entry_of_the_path() {
+    let (dir, code) = with_repository();
+    let bin = fake_git(&dir, &format!("exec '{}' \"$@\"", real_git()));
+    assert!(host_with(&code, &[("PATH", &bin)]).discover().is_ok());
+    // The same directory, from the working directory of this process and from that of the host.
+    let here = std::env::current_dir().unwrap();
+    let up = "../".repeat(here.components().count());
+    let from_process = format!("{up}{}", bin.trim_start_matches('/'));
+    assert!(fs::exists(format!("{from_process}/git")).unwrap());
+    for path in [from_process.as_str(), "../bin", ".", "", ":"] {
+        let found = host_with(&code, &[("PATH", path)]).discover();
+        assert_eq!(found, Err(HostError::GitNotFound), "{path:?}");
+    }
+}
+
+// REQ-NFR-001
+#[test]
+fn versions_are_read_or_refused() {
+    let version = |major, minor| Some(GitVersion { major, minor });
+    for (text, expected) in [
+        ("git version 2.56.1\n", version(2, 56)),
+        ("git version 2.39.5 (Apple Git-154)\n", version(2, 39)),
+        ("git version 2.45.0.windows.1\n", version(2, 45)),
+        ("git version 2.47.0-rc1\n", version(2, 47)),
+        ("git version 3.0\n", version(3, 0)),
+        ("git version 2.51.GIT\n", version(2, 51)),
+        ("git version 2\n", None),
+        ("git version 2.\n", None),
+        ("git version 2.x\n", None),
+        ("git version .34\n", None),
+        ("git version +2.+40\n", None),
+        ("git version 99999999999.1\n", None),
+        ("git version\n", None),
+        ("hub version 2.56.1\n", None),
+        ("", None),
+    ] {
+        assert_eq!(GitVersion::parse(text.as_bytes()), expected, "{text:?}");
+    }
+    assert_eq!(GitVersion::parse(b"git version 2.5\xff"), None);
+    assert!(version(3, 0) > version(2, 56) && version(2, 9) < version(2, 34));
+}
+
+// REQ-STORE-004
+#[test]
+fn finding_a_repository_changes_nothing_in_it() {
+    let (_dir, code) = with_repository();
+    let before = Footprint::of(&code);
+    discover(&code).unwrap();
+    assert_eq!(Footprint::of(&code), before);
+    assert!(!fs::exists(format!("{code}/.git/register")).unwrap());
+}

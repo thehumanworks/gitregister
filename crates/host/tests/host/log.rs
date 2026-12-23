@@ -1,0 +1,149 @@
+//! The log is bounded and cannot hold text that was read from somewhere.
+
+use register_core::ids::CommitId;
+use register_host::fake::FakeHost;
+use register_host::log::{Entry, Id, Kind, MAX_LOG_BYTES, write};
+use register_host::{GitVersion, Host, HostError, Layout, ObjectFormat, Repo};
+
+use crate::{host, with_repository};
+
+fn layout() -> Layout {
+    Layout {
+        common_dir: "/code/.git".to_string(),
+        git_dir: "/code/.git".to_string(),
+        worktree: Some("/code".to_string()),
+        is_bare: false,
+        object_format: ObjectFormat::Sha1,
+        git_version: GitVersion {
+            major: 2,
+            minor: 56,
+        },
+    }
+}
+
+// REQ-NFR-006
+#[test]
+fn a_line_has_the_time_the_names_the_numbers_and_the_ids() {
+    let mut host = FakeHost::new();
+    host.now = 1_766_000_000_999_999_999;
+    let id = "a".repeat(40);
+    let entry = Entry::new("drain", Kind::ProgramFailed)
+        .with_number("status", 128)
+        .with_id(Id::Commit(CommitId::new(&id).unwrap()));
+    write(&mut host, &layout(), &entry).unwrap();
+    write(&mut host, &layout(), &Entry::new("two\nwords", Kind::Io)).unwrap();
+    let expected = format!(
+        "1766000000 drain program-failed status=128 commit={id}\n1766000000 two-words io\n"
+    );
+    assert_eq!(
+        host.file("/code/.git/register/log"),
+        Some(expected.as_bytes())
+    );
+}
+
+// REQ-NFR-006: paths and programs can be private too.
+#[test]
+fn of_an_error_only_its_kind_and_its_number_are_logged() {
+    let secret = || "secret".to_string();
+    let io = HostError::Io {
+        operation: "read",
+        path: secret(),
+        kind: std::io::ErrorKind::PermissionDenied,
+        code: Some(13),
+    };
+    for (error, expected) in [
+        (io, "io os=13"),
+        (HostError::GitNotFound, "git"),
+        (
+            HostError::NotARepository {
+                directory: secret(),
+            },
+            "repository",
+        ),
+        (
+            HostError::NotTrusted {
+                directory: secret(),
+            },
+            "repository",
+        ),
+        (
+            HostError::UnsupportedPath {
+                directory: secret(),
+            },
+            "repository",
+        ),
+        (HostError::NoStore, "no-store"),
+        (
+            HostError::ProgramNotFound { program: secret() },
+            "program-not-found",
+        ),
+        (
+            HostError::GitFailed {
+                operation: "init",
+                status: 128,
+            },
+            "program-failed status=128",
+        ),
+        (
+            HostError::Killed {
+                program: secret(),
+                signal: 9,
+            },
+            "killed signal=9",
+        ),
+        (
+            HostError::FileTooLarge {
+                path: secret(),
+                limit: 5,
+            },
+            "too-large",
+        ),
+        (HostError::NotAFile { path: secret() }, "io"),
+    ] {
+        let mut host = FakeHost::new();
+        write(&mut host, &layout(), &Entry::of("hook", &error)).unwrap();
+        let line = String::from_utf8(host.file("/code/.git/register/log").unwrap().to_vec());
+        assert_eq!(line.unwrap(), format!("0 hook {expected}\n"));
+    }
+}
+
+// REQ-NFR-006, REQ-NFR-008: two files, each within its bound, and the newest line is always there.
+#[test]
+fn a_full_log_becomes_the_older_one_of_two() {
+    let (_dir, code) = with_repository();
+    let mut host = host(&code);
+    let layout = host.discover().unwrap();
+    let register = layout.register();
+    let at = |name: &str| format!("{register}/{name}");
+    // The first failure can come before there is a register.
+    write(&mut host, &layout, &Entry::new("first", Kind::Io)).unwrap();
+
+    let line = host.read_file(&at("log"), 99).unwrap();
+    let full = usize::try_from(MAX_LOG_BYTES).unwrap();
+    host.write_file_atomic(&at("log"), &vec![b'x'; full - line.len()])
+        .unwrap();
+    write(&mut host, &layout, &Entry::new("fits.", Kind::Io)).unwrap();
+    assert_eq!(host.read_file(&at("log"), u64::MAX).unwrap().len(), full);
+    assert!(host.read_file(&at("log.1"), 0).unwrap_err().is_not_found());
+
+    host.write_file_atomic(&at("log.1"), b"oldest").unwrap();
+    write(&mut host, &layout, &Entry::new("next.", Kind::Io)).unwrap();
+    assert_eq!(host.read_file(&at("log.1"), u64::MAX).unwrap().len(), full);
+    let newest = String::from_utf8(host.read_file(&at("log"), 99).unwrap()).unwrap();
+    assert!(newest.ends_with(" next- io\n"), "{newest}");
+
+    let names: Vec<String> = host
+        .list_dir(&register)
+        .unwrap()
+        .entries
+        .into_iter()
+        .map(|e| e.name)
+        .collect();
+    assert_eq!(names, ["log", "log.1"]);
+    // A log is not a store.
+    assert_eq!(
+        host.git(Repo::Store, &["rev-parse"], b""),
+        Err(HostError::NoStore)
+    );
+    assert_eq!(host.ensure_store(), Ok(true));
+}

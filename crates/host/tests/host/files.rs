@@ -1,0 +1,218 @@
+//! What only real files show: interruption, concurrency, modes, and things that are not files.
+
+use std::fs;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::time::Duration;
+
+use register_host::{EntryKind, Host, HostError};
+
+use crate::support::TempDir;
+use crate::{child, host};
+
+const TEMPORARY: &str = ".gitregister.tmp";
+
+/// Every name in the directory, also those that a listing leaves out.
+fn names(dir: &TempDir) -> Vec<String> {
+    let entries = fs::read_dir(dir.path()).unwrap();
+    let mut names: Vec<String> = entries
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+// REQ-STORE-007: a real process that is killed while it writes.
+#[test]
+fn a_writer_that_is_killed_leaves_the_old_content_or_the_new() {
+    let dir = TempDir::new();
+    let path = dir.at("state");
+    let mut left = 0;
+    for round in 0..25 {
+        let writer = child::start("write", &path);
+        std::thread::sleep(Duration::from_millis(10 + round));
+        child::kill(writer);
+        if let Ok(bytes) = fs::read(&path) {
+            assert_eq!(bytes.len(), child::WRITTEN);
+            assert!(bytes.iter().all(|byte| *byte == bytes[0]));
+        }
+        left += usize::from(names(&dir).contains(&TEMPORARY.to_string()));
+        assert!(names(&dir).len() <= 2, "leftovers pile up");
+    }
+    assert!(left > 0, "no writer was killed in time");
+    host("/").write_file_atomic(&path, b"after").unwrap();
+    assert_eq!(names(&dir), ["state"]);
+    assert_eq!(fs::read(&path).unwrap(), b"after");
+}
+
+// REQ-STORE-007: killed between the two names of a finished file. The leftover must not be emptied.
+#[test]
+fn a_leftover_that_is_a_finished_file_is_not_damaged() {
+    let dir = TempDir::new();
+    fs::write(dir.at("event"), "finished").unwrap();
+    fs::hard_link(dir.at("event"), dir.at(TEMPORARY)).unwrap();
+    assert_eq!(
+        host("/").create_exclusive(&dir.at("next"), b"next"),
+        Ok(true)
+    );
+    assert_eq!(fs::read(dir.at("event")).unwrap(), b"finished");
+    assert_eq!(fs::read(dir.at("next")).unwrap(), b"next");
+    assert_eq!(names(&dir), ["event", "next"]);
+}
+
+// REQ-STORE-007
+#[test]
+fn a_failed_write_leaves_the_old_content_and_no_temporary_file() {
+    let dir = TempDir::new();
+    let mut host = host("/");
+    fs::create_dir_all(dir.at("taken/x")).unwrap();
+    let error = host.write_file_atomic(&dir.at("taken"), b"x").unwrap_err();
+    assert!(error.to_string().contains("taken"), "{error}");
+    assert_eq!(names(&dir), ["taken"]);
+
+    // A directory that cannot be written to. The superuser can, so there this shows nothing.
+    fs::write(dir.at("taken/file"), "old").unwrap();
+    fs::set_permissions(dir.at("taken"), fs::Permissions::from_mode(0o500)).unwrap();
+    if host
+        .write_file_atomic(&dir.at("taken/file"), b"new")
+        .is_err()
+    {
+        assert_eq!(fs::read(dir.at("taken/file")).unwrap(), b"old");
+    }
+    fs::set_permissions(dir.at("taken"), fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+// REQ-STORE-007: two hooks can choose one name. Exactly one of them has it.
+#[test]
+fn one_of_many_exclusive_writers_wins_and_its_content_is_whole() {
+    let dir = TempDir::new();
+    for round in 0..10 {
+        let path = dir.at(&format!("event-{round}"));
+        let won: Vec<u8> = std::thread::scope(|scope| {
+            let write = |byte: u8| {
+                let path = &path;
+                scope.spawn(move || {
+                    let created = host("/").create_exclusive(path, &[byte; 5000]);
+                    created.unwrap().then_some(byte)
+                })
+            };
+            let threads: Vec<_> = (0..8).map(write).collect();
+            threads
+                .into_iter()
+                .filter_map(|t| t.join().unwrap())
+                .collect()
+        });
+        assert_eq!(won.len(), 1);
+        assert_eq!(fs::read(&path).unwrap(), [won[0]; 5000]);
+    }
+    assert_eq!(names(&dir).len(), 10);
+}
+
+// REQ-STORE-007
+#[test]
+fn writers_of_one_file_do_not_mix_their_contents() {
+    let dir = TempDir::new();
+    let path = dir.at("state");
+    std::thread::scope(|scope| {
+        for byte in 0..8u8 {
+            let path = &path;
+            scope.spawn(move || {
+                for _ in 0..5 {
+                    let bytes = vec![byte; 50_000 + usize::from(byte)];
+                    host("/").write_file_atomic(path, &bytes).unwrap();
+                    let read = host("/").read_file(path, u64::MAX).unwrap();
+                    assert_eq!(read, vec![read[0]; 50_000 + usize::from(read[0])]);
+                }
+            });
+        }
+    });
+    assert_eq!(names(&dir), ["state"]);
+}
+
+// REQ-NFR-006: what is written may come from a transcript.
+#[test]
+fn new_files_and_directories_are_for_their_owner_only() {
+    let dir = TempDir::new();
+    let mut host = host(dir.path());
+    host.write_file_atomic("a/b/state", b"").unwrap();
+    host.create_exclusive("a/event", b"").unwrap();
+    host.append("a/log", b"").unwrap();
+    host.try_lock("a/lock").unwrap();
+    for (path, expected) in [
+        ("a", 0o700),
+        ("a/b", 0o700),
+        ("a/b/state", 0o600),
+        ("a/event", 0o600),
+        ("a/log", 0o600),
+        ("a/lock", 0o600),
+    ] {
+        let mode = fs::metadata(dir.at(path)).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, expected, "{path}");
+    }
+}
+
+// REQ-NFR-008: a path from outside can name something that never ends or never answers.
+#[test]
+fn only_regular_files_are_read() {
+    let dir = TempDir::new();
+    let pipe = dir.at("pipe");
+    let made = host("/").run("mkfifo", &[&pipe], b"").unwrap();
+    assert_eq!(made.status, 0);
+    for path in [pipe, "/dev/zero".to_string()] {
+        let error = host("/").read_file(&path, 10).unwrap_err();
+        assert_eq!(error, HostError::NotAFile { path });
+    }
+    assert!(host("/").read_file("a\0b", 10).is_err());
+}
+
+// REQ-NFR-008
+#[test]
+fn a_listing_does_not_follow_links_and_leaves_out_the_temporary_file() {
+    let dir = TempDir::new();
+    symlink("/", dir.at("link")).unwrap();
+    symlink("/nowhere", dir.at("broken")).unwrap();
+    fs::write(dir.at(TEMPORARY), "x").unwrap();
+    fs::write(dir.at(".gitregister.tmp.7.1"), "x").unwrap();
+    let listing = host(dir.path()).list_dir(".").unwrap();
+    let kinds: Vec<_> = listing
+        .entries
+        .iter()
+        .map(|entry| (entry.name.as_str(), entry.kind, entry.size))
+        .collect();
+    let other = EntryKind::Other;
+    assert_eq!(kinds, [("broken", other, 0), ("link", other, 0)]);
+}
+
+// REQ-NFR-008: the name is made on Linux only; the filesystem of macOS refuses it.
+#[cfg(target_os = "linux")]
+#[test]
+fn names_that_are_not_utf8_are_counted() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = TempDir::new();
+    let name = std::ffi::OsStr::from_bytes(b"\xff");
+    fs::write(dir.path().join(name), "x").unwrap();
+    fs::write(dir.at("a"), "x").unwrap();
+    let listing = host("/").list_dir(dir.path().to_str().unwrap()).unwrap();
+    assert_eq!((listing.entries.len(), listing.not_utf8), (1, 1));
+}
+
+// REQ-NFR-006: an error is shown to people and must not carry what was in a file, nor raw control bytes.
+#[test]
+fn an_error_names_the_path_and_never_the_content() {
+    let dir = TempDir::new();
+    let mut host = host("/");
+    let path = dir.at("se\x1b[2Jcret");
+    host.write_file_atomic(&path, b"PRIVATE CONTENT").unwrap();
+    let errors = [
+        host.read_file(&path, 3).unwrap_err(),
+        host.append(&format!("{path}/x"), b"PRIVATE").unwrap_err(),
+        host.write_file_atomic(&format!("{path}/x"), b"PRIVATE")
+            .unwrap_err(),
+        host.create_exclusive(&format!("{path}/x"), b"PRIVATE")
+            .unwrap_err(),
+    ];
+    for error in errors {
+        let (shown, all) = (error.to_string(), format!("{error:?}"));
+        assert!(shown.contains("cret") && !shown.contains('\x1b'), "{shown}");
+        assert!(!all.contains("PRIVATE"), "{all}");
+    }
+}

@@ -1,0 +1,267 @@
+//! Small files: whole or not there, readable by their owner only.
+//!
+//! A new content is written to one fixed name in the directory of the file and then moved into place.
+//! Who writes under that name holds the lock on it. A name that is there and not locked was left by a
+//! writer that was killed, and the next writer in that directory takes it away. So at most one such
+//! file is left, and no write has to search for it. Only a writer that waited too long for its turn, or
+//! that has no locks, uses a name of its own.
+
+use std::ffi::OsString;
+use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
+use std::io::{self, ErrorKind, Read, Write};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use crate::{DirEntry, EntryKind, HostError, Listing, Locked};
+
+/// The most entries of a directory that are listed.
+pub const MAX_DIR_ENTRIES: usize = 100_000;
+
+/// The name under which a new content is written. A listing leaves out every name that starts with it.
+const TEMPORARY: &str = ".gitregister.tmp";
+
+/// How long a writer waits for another one in the same directory. A hook may be waiting for it.
+const PATIENCE: Duration = Duration::from_millis(250);
+const PAUSE: Duration = Duration::from_millis(2);
+
+/// The content of the regular file at `at`, unless it has more than `limit` bytes.
+pub(crate) fn read(at: &Path, path: &str, limit: u64) -> Result<Vec<u8>, HostError> {
+    let failed = HostError::io("read", path);
+    // Before opening, because opening a named pipe waits for somebody who writes to it.
+    let metadata = fs::metadata(at).map_err(&failed)?;
+    if !metadata.is_file() {
+        return Err(HostError::NotAFile {
+            path: path.to_string(),
+        });
+    }
+    let too_large = HostError::FileTooLarge {
+        path: path.to_string(),
+        limit,
+    };
+    if metadata.len() > limit {
+        return Err(too_large);
+    }
+    let file = File::open(at).map_err(&failed)?;
+    read_limited(file, limit).map_err(&failed)?.ok_or(too_large)
+}
+
+/// Everything `source` gives, or None when that is more than `limit` bytes. A file can grow after its
+/// size was looked at.
+fn read_limited(source: impl Read, limit: u64) -> io::Result<Option<Vec<u8>>> {
+    let mut bytes = Vec::new();
+    source
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    Ok((bytes.len() as u64 <= limit).then_some(bytes))
+}
+
+/// Replaces the file at `at` in one step.
+pub(crate) fn write_atomic(at: &Path, bytes: &[u8]) -> io::Result<()> {
+    let temporary = Temporary::write(at, bytes)?;
+    fs::rename(&temporary.path, at).inspect_err(|_| temporary.remove())
+}
+
+/// Creates the file at `at` in one step, or gives false when the name is taken.
+pub(crate) fn create_exclusive(at: &Path, bytes: &[u8]) -> io::Result<bool> {
+    let temporary = Temporary::write(at, bytes)?;
+    // Unlike a rename, a new link never replaces a file.
+    let linked = fs::hard_link(&temporary.path, at);
+    temporary.remove();
+    match linked {
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(false),
+        linked => linked.map(|()| true),
+    }
+}
+
+/// Adds `line` at the end of the file at `at` with one write.
+pub(crate) fn append(at: &Path, line: &[u8]) -> io::Result<()> {
+    create_parent(at)?;
+    private_file().append(true).open(at)?.write_all(line)
+}
+
+/// Removes the file at `at`, if there is one.
+pub(crate) fn remove(at: &Path) -> io::Result<()> {
+    match fs::remove_file(at) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        removed => removed,
+    }
+}
+
+/// What the directory at `at` holds, unless it has more than `limit` entries.
+pub(crate) fn list(at: &Path, path: &str, limit: usize) -> Result<Listing, HostError> {
+    let failed = HostError::io("list", path);
+    let mut found = Vec::new();
+    for (seen, entry) in fs::read_dir(at).map_err(&failed)?.enumerate() {
+        if seen >= limit {
+            return Err(HostError::TooManyEntries {
+                path: path.to_string(),
+                limit,
+            });
+        }
+        let entry = entry.map_err(&failed)?;
+        let metadata = match entry.metadata() {
+            // Removed since the directory was read.
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            metadata => metadata.map_err(&failed)?,
+        };
+        let (kind, size) = if metadata.is_file() {
+            (EntryKind::File, metadata.len())
+        } else if metadata.is_dir() {
+            (EntryKind::Dir, 0)
+        } else {
+            (EntryKind::Other, 0)
+        };
+        found.push((entry.file_name(), kind, size));
+    }
+    Ok(arrange(found))
+}
+
+/// Puts names in order, without temporary files and with a count of those that are not UTF-8.
+fn arrange(found: Vec<(OsString, EntryKind, u64)>) -> Listing {
+    let mut listing = Listing::default();
+    for (name, kind, size) in found {
+        if name.as_bytes().starts_with(TEMPORARY.as_bytes()) {
+            continue;
+        }
+        match name.into_string() {
+            Ok(name) => listing.entries.push(DirEntry { name, kind, size }),
+            Err(_) => listing.not_utf8 += 1,
+        }
+    }
+    listing.entries.sort_by(|a, b| a.name.cmp(&b.name));
+    listing
+}
+
+/// Opens the lock file at `at` and asks for its lock. The lock lasts as long as the file is open.
+pub(crate) fn open_lock(at: &Path) -> io::Result<(File, Locked)> {
+    create_parent(at)?;
+    let file = open_or_create(at)?;
+    let locked = answer(file.try_lock());
+    Ok((file, locked))
+}
+
+/// Locks `file`, and waits a bounded time for whoever has the lock.
+pub(crate) fn lock_within(patience: Duration, file: &File) -> Locked {
+    let start = Instant::now();
+    loop {
+        let locked = answer(file.try_lock());
+        if locked != Locked::Busy || start.elapsed() > patience {
+            return locked;
+        }
+        std::thread::sleep(PAUSE);
+    }
+}
+
+/// The file is open, so an error other than "somebody has it" says that this filesystem has no locks.
+/// The systems give different numbers for that, and Rust has no name for most of them.
+fn answer(result: Result<(), TryLockError>) -> Locked {
+    match result {
+        Ok(()) => Locked::Held,
+        Err(TryLockError::WouldBlock) => Locked::Busy,
+        Err(TryLockError::Error(_)) => Locked::Unsupported,
+    }
+}
+
+/// Creates the directory at `dir` and those above it, as far as they are missing, for their owner only.
+pub(crate) fn create_dir(dir: &Path) -> io::Result<()> {
+    DirBuilder::new().recursive(true).mode(0o700).create(dir)
+}
+
+/// A name that no other call in any process uses now.
+pub(crate) fn unique_name(prefix: &str) -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
+    format!("{prefix}.{}.{number}", std::process::id())
+}
+
+fn create_parent(at: &Path) -> io::Result<()> {
+    at.parent().map_or(Ok(()), create_dir)
+}
+
+fn private_file() -> OpenOptions {
+    let mut options = OpenOptions::new();
+    options.create(true).mode(0o600);
+    options
+}
+
+fn open_or_create(at: &Path) -> io::Result<File> {
+    private_file().write(true).truncate(false).open(at)
+}
+
+/// A new content on its way to its place. The lock on it ends when this is dropped.
+struct Temporary {
+    path: PathBuf,
+    file: File,
+}
+
+impl Temporary {
+    /// Writes `bytes` to a temporary file beside `at`, down to the disk.
+    fn write(at: &Path, bytes: &[u8]) -> io::Result<Temporary> {
+        create_parent(at)?;
+        let mut temporary = Temporary::open(at, |file| lock_within(PATIENCE, file))?;
+        let written = temporary
+            .file
+            .write_all(bytes)
+            .and_then(|()| temporary.file.sync_all());
+        match written {
+            Ok(()) => Ok(temporary),
+            Err(error) => {
+                temporary.remove();
+                Err(error)
+            }
+        }
+    }
+
+    /// An empty file that nobody else writes to.
+    fn open(at: &Path, lock: impl Fn(&File) -> Locked) -> io::Result<Temporary> {
+        let path = at.with_file_name(TEMPORARY);
+        let start = Instant::now();
+        while start.elapsed() <= PATIENCE {
+            let file = open_or_create(&path)?;
+            match lock(&file) {
+                Locked::Held => {}
+                Locked::Busy => break,
+                Locked::Unsupported => {
+                    fs::remove_file(&path)?;
+                    break;
+                }
+            }
+            // The writer before this one may have moved the file into place while this one waited.
+            // Then `file` is a finished file, and another has to be opened.
+            let mine = file.metadata()?;
+            let there = match fs::symlink_metadata(&path) {
+                Err(error) if error.kind() == ErrorKind::NotFound => continue,
+                there => there?,
+            };
+            if (there.dev(), there.ino()) != (mine.dev(), mine.ino()) {
+                continue;
+            }
+            if mine.len() == 0 && mine.nlink() == 1 {
+                return Ok(Temporary { path, file });
+            }
+            // Left by a writer that was killed. It is not emptied but taken away, because it may be a
+            // second name of a file that `create_exclusive` finished.
+            fs::remove_file(&path)?;
+        }
+        // A unique name needs no lock. It stays when this process is killed.
+        let path = at.with_file_name(unique_name(TEMPORARY));
+        let mut options = OpenOptions::new();
+        let file = options
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)?;
+        Ok(Temporary { path, file })
+    }
+
+    /// Best effort: a file that stays is taken away by the next writer.
+    fn remove(&self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+#[cfg(test)]
+mod tests;

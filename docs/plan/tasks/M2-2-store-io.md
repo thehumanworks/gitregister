@@ -76,6 +76,7 @@ Properties, each with a test against real Git:
 - **The ledger only grows.** For generated sequences of plans, each new ledger commit's tree `extends` its parent's. There is no call in the module that could remove or change a ledger path.
 - **Session refs are replaced, not appended** (D14): the new commit has no parent, and after the transaction the old commit is unreachable from any ref.
 - **The code repository is untouched** (the footprint helper of M2-1 around every test), and the object formats agree: all of the above also in a SHA-256 repository.
+- **Code commands are a closed list** (ARCHITECTURE §7.1, new with the report of M2-1): `Repo::Code` accepts only the reading subcommands named there, as a constant in the host that a test lists; anything else is an error before Git starts. `config` only in its reading forms. The transport commands join the list in M4, not now. The fake applies the same list.
 - **Nothing sensitive in errors.** An error or log entry from this module names the operation and a ref or path; it never holds bytes of a blob or Git's standard error.
 
 Measure and report (REQ-NFR-005): with a generated ledger of 100,000 links in a packed store, the wall time of `read_ledger_part` for one commit and of applying one new link. The targets are 100 ms each for the whole command; say how far this layer is from them and what dominates.

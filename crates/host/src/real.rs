@@ -1,0 +1,228 @@
+//! The machine itself.
+
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::fs::{self, File};
+use std::os::unix::process::CommandExt;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::environment::{Environment, git_dir_option, store_options};
+use crate::process::capture;
+use crate::{
+    Host, HostError, Layout, Listing, Locked, MAX_DIR_ENTRIES, Mode, Output, Repo, discover, files,
+    store,
+};
+
+/// The machine, seen from one working directory with one environment.
+#[derive(Debug)]
+pub struct RealHost {
+    cwd: PathBuf,
+    environment: Environment,
+    self_exe: PathBuf,
+    /// Git and the repository, once they were looked for.
+    found: Option<(PathBuf, Layout)>,
+    locks: BTreeMap<String, File>,
+}
+
+impl RealHost {
+    /// A host that works in `cwd`, whose environment is `env`, and whose own binary is `self_exe`.
+    pub fn new(
+        cwd: PathBuf,
+        env: Vec<(OsString, OsString)>,
+        self_exe: PathBuf,
+        mode: Mode,
+    ) -> RealHost {
+        RealHost {
+            cwd,
+            environment: Environment::new(env, mode),
+            self_exe,
+            found: None,
+            locks: BTreeMap::new(),
+        }
+    }
+
+    /// The host of this process.
+    pub fn from_process(mode: Mode) -> Result<RealHost, HostError> {
+        let failed = |operation| HostError::io(operation, ".");
+        Ok(RealHost::new(
+            std::env::current_dir().map_err(failed("find the working directory"))?,
+            std::env::vars_os().collect(),
+            std::env::current_exe().map_err(failed("find this program from"))?,
+            mode,
+        ))
+    }
+
+    /// The repository that the working directory or the environment names. The first call runs Git
+    /// twice, the later ones give the same answer.
+    pub fn discover(&mut self) -> Result<Layout, HostError> {
+        self.find().map(|(_, layout)| layout)
+    }
+
+    /// Creates the store of the repository unless it is there. True when this call created it.
+    pub fn ensure_store(&mut self) -> Result<bool, HostError> {
+        let (git, layout) = self.find()?;
+        store::ensure(&git, &layout, &self.environment)
+    }
+
+    fn find(&mut self) -> Result<(PathBuf, Layout), HostError> {
+        if let Some(found) = &self.found {
+            return Ok(found.clone());
+        }
+        let git = self
+            .environment
+            .find_program("git", &self.cwd)
+            .ok_or(HostError::GitNotFound)?;
+        let layout = discover::discover(&git, &self.cwd, &self.environment)?;
+        Ok(self.found.insert((git, layout)).clone())
+    }
+
+    fn at(&self, path: &str) -> PathBuf {
+        self.cwd.join(path)
+    }
+}
+
+impl Drop for RealHost {
+    /// Closing the files is not enough: a child that another thread is starting at this moment has them
+    /// open too, until its program runs.
+    fn drop(&mut self) {
+        for file in self.locks.values() {
+            let _ = file.unlock();
+        }
+    }
+}
+
+impl Host for RealHost {
+    fn git(&mut self, repo: Repo, args: &[&str], stdin: &[u8]) -> Result<Output, HostError> {
+        let (git, layout) = self.find()?;
+        let mut command = Command::new(git);
+        match repo {
+            Repo::Code => {
+                self.environment.without_repository(&mut command);
+                command
+                    .arg(git_dir_option(&layout.git_dir))
+                    .current_dir(layout.worktree.as_ref().unwrap_or(&layout.git_dir));
+            }
+            Repo::Store => {
+                if !store::exists(&layout) {
+                    return Err(HostError::NoStore);
+                }
+                self.environment.for_store(&mut command);
+                command
+                    .args(store_options(&layout.store()))
+                    .current_dir(layout.store());
+            }
+        }
+        command.args(args);
+        capture(command, "git", stdin)
+    }
+
+    fn run(&mut self, program: &str, args: &[&str], stdin: &[u8]) -> Result<Output, HostError> {
+        let file = self
+            .environment
+            .find_program(program, &self.cwd)
+            .ok_or_else(|| HostError::ProgramNotFound {
+                program: program.to_string(),
+            })?;
+        let mut command = Command::new(file);
+        self.environment.without_repository(&mut command);
+        command.args(args).current_dir(&self.cwd);
+        capture(command, program, stdin)
+    }
+
+    fn spawn_detached(&mut self, args: &[&str]) -> Result<(), HostError> {
+        let mut command = Command::new(&self.self_exe);
+        self.environment.without_repository(&mut command);
+        // The child has to find the same repository, also when only `GIT_DIR` named it here. Inside a
+        // Git directory there is no worktree to name, and the working directory is enough.
+        if let Some((_, layout)) = &self.found {
+            if let Some(worktree) = &layout.worktree {
+                command.env("GIT_WORK_TREE", worktree);
+            }
+            if layout.worktree.is_some() || layout.is_bare {
+                command.env("GIT_DIR", &layout.git_dir);
+            }
+        }
+        command
+            .args(args)
+            .current_dir(&self.cwd)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .map(drop)
+            .map_err(HostError::io("start", &self.self_exe.display().to_string()))
+    }
+
+    fn read_file(&mut self, path: &str, limit: u64) -> Result<Vec<u8>, HostError> {
+        files::read(&self.at(path), path, limit)
+    }
+
+    fn write_file_atomic(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {
+        files::write_atomic(&self.at(path), bytes).map_err(HostError::io("write", path))
+    }
+
+    fn create_exclusive(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError> {
+        files::create_exclusive(&self.at(path), bytes).map_err(HostError::io("create", path))
+    }
+
+    fn append(&mut self, path: &str, line: &[u8]) -> Result<(), HostError> {
+        files::append(&self.at(path), line).map_err(HostError::io("append to", path))
+    }
+
+    fn rename(&mut self, from: &str, to: &str) -> Result<(), HostError> {
+        fs::rename(self.at(from), self.at(to)).map_err(HostError::io("rename", from))
+    }
+
+    fn remove_file(&mut self, path: &str) -> Result<(), HostError> {
+        files::remove(&self.at(path)).map_err(HostError::io("remove", path))
+    }
+
+    fn list_dir(&mut self, path: &str) -> Result<Listing, HostError> {
+        files::list(&self.at(path), path, MAX_DIR_ENTRIES)
+    }
+
+    fn try_lock(&mut self, path: &str) -> Result<Locked, HostError> {
+        let (file, locked) =
+            files::open_lock(&self.at(path)).map_err(HostError::io("lock", path))?;
+        if locked == Locked::Held {
+            self.locks.insert(path.to_string(), file);
+        }
+        Ok(locked)
+    }
+
+    fn unlock(&mut self, path: &str) -> Result<(), HostError> {
+        match self.locks.remove(path) {
+            Some(file) => file.unlock().map_err(HostError::io("unlock", path)),
+            None => Ok(()),
+        }
+    }
+
+    fn env(&self, name: &str) -> Option<String> {
+        self.environment.get(name)?.to_str().map(str::to_string)
+    }
+
+    fn now(&self) -> u64 {
+        // A clock before 1970 is wrong anyway, and one after 2554 does not fit.
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |time| u64::try_from(time.as_nanos()).unwrap_or(u64::MAX))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The one place where the environment of the process counts.
+    // REQ-STORE-003
+    #[test]
+    fn the_host_of_a_process_has_its_environment_and_directory() {
+        let host = RealHost::from_process(Mode::Foreground).unwrap();
+        assert_eq!(host.env("PATH"), std::env::var("PATH").ok());
+        assert_eq!(host.cwd, std::env::current_dir().unwrap());
+        assert_eq!(host.self_exe, std::env::current_exe().unwrap());
+    }
+}

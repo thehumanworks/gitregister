@@ -1,0 +1,398 @@
+//! The rules for running Git (ARCHITECTURE section 7.1, DECISIONS D27), each by its effect.
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+
+use register_host::{Host, HostError, LOCAL_ENV_VARS, Mode, RealHost, Repo};
+
+use crate::support::{Footprint, git, make_repository, plain_env};
+use crate::{host, host_with, with_repository};
+
+/// The output of a Git command that has to succeed.
+fn ask(host: &mut RealHost, repo: Repo, args: &[&str], stdin: &[u8]) -> String {
+    let output = host.git(repo, args, stdin).unwrap();
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status, 0, "{args:?}: {errors}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+fn status(host: &mut RealHost, repo: Repo, args: &[&str]) -> i32 {
+    host.git(repo, args, b"").unwrap().status
+}
+
+/// The environment that a Git command itself runs in: an alias starts the program `env` from it.
+fn environment_of(host: &mut RealHost, repo: Repo) -> Vec<String> {
+    let text = ask(
+        host,
+        repo,
+        &["-c", "alias.print-env=!env", "print-env"],
+        b"",
+    );
+    text.lines().map(str::to_string).collect()
+}
+
+/// Puts a hook at `path` that leaves a mark, and gives the path of the mark.
+fn put_hook(path: &str) -> String {
+    let mark = format!("{path}.ran");
+    fs::create_dir_all(Path::new(path).parent().unwrap()).unwrap();
+    fs::write(path, format!("#!/bin/sh\necho ran >> '{mark}'\n")).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    mark
+}
+
+// REQ-STORE-004: a new Git with a new variable has to fail here.
+#[test]
+fn the_list_of_variables_is_the_one_of_this_git() {
+    let printed = git("/", &["rev-parse", "--local-env-vars"]);
+    let mut printed: Vec<&str> = printed.lines().collect();
+    let mut ours = LOCAL_ENV_VARS.to_vec();
+    printed.sort_unstable();
+    ours.sort_unstable();
+    assert_eq!(ours, printed);
+}
+
+// REQ-STORE-001, REQ-STORE-004: the variables of a hook name the code repository and its index.
+#[test]
+fn a_store_command_in_a_hook_does_not_touch_the_code_repository() {
+    let (_dir, code) = with_repository();
+    let git_dir = format!("{code}/.git");
+    let (index, objects) = (format!("{git_dir}/index"), format!("{git_dir}/objects"));
+    let mut host = host_with(
+        &code,
+        &[
+            ("GIT_DIR", &git_dir),
+            ("GIT_WORK_TREE", &code),
+            ("GIT_COMMON_DIR", &git_dir),
+            ("GIT_INDEX_FILE", &index),
+            ("GIT_OBJECT_DIRECTORY", &objects),
+            ("GIT_ALTERNATE_OBJECT_DIRECTORIES", &objects),
+        ],
+    );
+    let before = Footprint::of(&code);
+    host.ensure_store().unwrap();
+    let blob = ask(
+        &mut host,
+        Repo::Store,
+        &["hash-object", "-w", "--stdin"],
+        b"x",
+    );
+    let blob = blob.trim_end();
+    ask(&mut host, Repo::Store, &["read-tree", "--empty"], b"");
+    ask(
+        &mut host,
+        Repo::Store,
+        &["update-ref", "refs/register/x", blob],
+        b"",
+    );
+    assert_eq!(Footprint::of(&code), before);
+
+    let store = host.discover().unwrap().store();
+    assert_eq!(git(&store, &["cat-file", "-p", blob]), "x");
+    assert!(fs::exists(format!("{store}/refs/register/x")).unwrap());
+    let head = git(&code, &["rev-parse", "HEAD"]);
+    let seen = ["cat-file", "-e", head.trim_end()];
+    assert_ne!(
+        status(&mut host, Repo::Store, &seen),
+        0,
+        "alternates leaked"
+    );
+}
+
+// REQ-STORE-004
+#[test]
+fn a_code_command_uses_the_repository_that_was_found_and_no_other() {
+    let (dir, code) = with_repository();
+    let other = dir.at("other");
+    git("/", &["init", "-q", &other]);
+    let blob = {
+        fs::write(format!("{other}/f"), "only here").unwrap();
+        git(&other, &["add", "f"]);
+        git(&other, &["rev-parse", ":f"])
+    };
+    let of_other = |name: &str| format!("{other}/.git/{name}");
+    let mut host = host_with(
+        &code,
+        &[
+            ("GIT_INDEX_FILE", &of_other("index")),
+            ("GIT_OBJECT_DIRECTORY", &of_other("objects")),
+            ("GIT_PREFIX", "sub/"),
+        ],
+    );
+    let files = ask(&mut host, Repo::Code, &["ls-files"], b"");
+    assert_eq!(files, "file\nstaged\n");
+    assert_ne!(
+        status(&mut host, Repo::Code, &["cat-file", "-e", blob.trim_end()]),
+        0
+    );
+    ask(&mut host, Repo::Code, &["cat-file", "-e", "HEAD"], b"");
+}
+
+// REQ-STORE-004: the directory a command runs in can be in no repository, or in another one.
+#[test]
+fn a_code_command_names_its_repository() {
+    let (dir, code) = with_repository();
+    let elsewhere = dir.at("elsewhere");
+    make_repository(&elsewhere, "sha1");
+    let git_dir = format!("{code}/.git");
+    let hook = [("GIT_DIR", git_dir.as_str()), ("GIT_WORK_TREE", &elsewhere)];
+    let mut host = host_with(&elsewhere, &hook);
+    let find = ["rev-parse", "--absolute-git-dir"];
+    assert_eq!(ask(&mut host, Repo::Code, &find, b"").trim_end(), git_dir);
+}
+
+// REQ-STORE-003: HEAD and the index are those of the worktree the command was started in.
+#[test]
+fn a_code_command_in_a_linked_worktree_sees_that_worktree() {
+    let (dir, code) = with_repository();
+    let linked = dir.at("linked");
+    git(&code, &["worktree", "add", "-q", &linked, "side"]);
+    let mut host = host(&linked);
+    let head = ask(&mut host, Repo::Code, &["rev-parse", "HEAD"], b"");
+    assert_eq!(head, git(&code, &["rev-parse", "side"]));
+    assert_eq!(ask(&mut host, Repo::Code, &["ls-files"], b""), "file\n");
+}
+
+// REQ-STORE-001: neither the user, nor the system, nor the store itself makes a store command do more.
+#[test]
+fn configuration_of_the_user_and_the_system_is_for_code_commands_only() {
+    let (dir, code) = with_repository();
+    let home = dir.at("home");
+    let hook = put_hook(&format!("{home}/hooks/reference-transaction"));
+    fs::write(
+        format!("{home}/.gitconfig"),
+        format!(
+            "[core]\nhooksPath = {home}/hooks\n[alias]\nhello = !echo hello\n[gc]\nauto = 1\n[init]\ntemplateDir = {home}/hooks\n[maintenance]\nauto = true\n"
+        ),
+    )
+    .unwrap();
+    let system = dir.at("system");
+    fs::write(&system, "[test]\nsystem = yes\n").unwrap();
+    let mut host = host_with(
+        &code,
+        &[
+            ("HOME", &home),
+            ("GIT_CONFIG_NOSYSTEM", "0"),
+            ("GIT_CONFIG_SYSTEM", &system),
+        ],
+    );
+    host.ensure_store().unwrap();
+
+    for (key, for_code) in [
+        ("core.hooksPath", format!("{home}/hooks")),
+        ("alias.hello", "!echo hello".to_string()),
+        ("gc.auto", "1".to_string()),
+        ("test.system", "yes".to_string()),
+    ] {
+        let seen = ask(&mut host, Repo::Code, &["config", "--get", key], b"");
+        assert_eq!(seen.trim_end(), for_code);
+    }
+    assert_eq!(
+        status(&mut host, Repo::Store, &["config", "--get", "alias.hello"]),
+        1
+    );
+    assert_eq!(
+        status(&mut host, Repo::Store, &["config", "--get", "test.system"]),
+        1
+    );
+    assert_ne!(status(&mut host, Repo::Store, &["hello"]), 0);
+    let all = ask(
+        &mut host,
+        Repo::Store,
+        &["config", "--list", "--show-origin"],
+        b"",
+    );
+    let foreign: Vec<&str> = all
+        .lines()
+        .filter(|line| !line.starts_with("command line:") && !line.contains("store.git/config"))
+        .filter(|line| !line.starts_with("file:config\t"))
+        .collect();
+    assert_eq!(foreign, [""; 0]);
+    for (key, value) in [("gc.auto", "0"), ("maintenance.auto", "false")] {
+        let seen = ask(&mut host, Repo::Store, &["config", "--get", key], b"");
+        assert_eq!(seen.trim_end(), value);
+    }
+
+    let store = host.discover().unwrap().store();
+    let trusted = ask(
+        &mut host,
+        Repo::Store,
+        &["config", "--get", "safe.directory"],
+        b"",
+    );
+    assert_eq!(trusted.trim_end(), store);
+    let own_hook = put_hook(&format!("{store}/hooks/reference-transaction"));
+    let blob = ask(
+        &mut host,
+        Repo::Store,
+        &["hash-object", "-w", "--stdin"],
+        b"x",
+    );
+    let update = ["update-ref", "refs/register/x", blob.trim_end()];
+    ask(&mut host, Repo::Store, &update, b"");
+    assert!(!fs::exists(&hook).unwrap(), "a hook of the user ran");
+    assert!(!fs::exists(&own_hook).unwrap(), "a hook of the store ran");
+
+    // The hook does run for a Git without the rules, so the two checks above can fail.
+    git(&store, &["update-ref", "refs/register/y", blob.trim_end()]);
+    assert!(fs::exists(&own_hook).unwrap());
+}
+
+// REQ-STORE-004: `git -c key=value commit` passes its settings to hooks in the environment.
+#[test]
+fn settings_in_the_environment_reach_no_command() {
+    let (_dir, code) = with_repository();
+    let mut host = host_with(
+        &code,
+        &[
+            ("GIT_CONFIG_PARAMETERS", "'test.one=1'"),
+            ("GIT_CONFIG_COUNT", "1"),
+            ("GIT_CONFIG_KEY_0", "test.two"),
+            ("GIT_CONFIG_VALUE_0", "2"),
+        ],
+    );
+    host.ensure_store().unwrap();
+    for repo in [Repo::Code, Repo::Store] {
+        for key in ["test.one", "test.two"] {
+            assert_eq!(
+                status(&mut host, repo, &["config", "--get", key]),
+                1,
+                "{key}"
+            );
+        }
+    }
+}
+
+// REQ-STORE-001: variables of Git that are not in its list of local ones and would still steer a store
+// command: the kind of repository, where refs may be written, and where a trace goes.
+#[test]
+fn no_other_variable_of_git_steers_a_store_command() {
+    let (dir, code) = with_repository();
+    let trace = dir.at("trace");
+    let mut host = host_with(
+        &code,
+        &[
+            ("GIT_DEFAULT_REF_FORMAT", "reftable"),
+            ("GIT_DEFAULT_HASH", "sha256"),
+            ("GIT_TEMPLATE_DIR", &code),
+            ("GIT_QUARANTINE_PATH", "/nowhere"),
+        ],
+    );
+    host.ensure_store().unwrap();
+    let format = ask(
+        &mut host,
+        Repo::Store,
+        &["rev-parse", "--show-ref-format"],
+        b"",
+    );
+    assert_eq!(format, "files\n");
+    let blob = ask(
+        &mut host,
+        Repo::Store,
+        &["hash-object", "-w", "--stdin"],
+        b"x",
+    );
+    let update = ["update-ref", "refs/register/x", blob.trim_end()];
+    ask(&mut host, Repo::Store, &update, b"");
+
+    let mut host = host_with(&code, &[("GIT_TRACE", &trace)]);
+    host.discover().unwrap();
+    fs::remove_file(&trace).unwrap();
+    ask(&mut host, Repo::Store, &["rev-parse", "--git-dir"], b"");
+    assert!(!fs::exists(&trace).unwrap());
+}
+
+// REQ-PRIV-001: an object that a partial clone left out is reported as missing, not fetched.
+#[test]
+fn no_command_fetches_what_a_partial_clone_left_out() {
+    let (dir, code) = with_repository();
+    git(&code, &["config", "uploadpack.allowFilter", "true"]);
+    git(&code, &["config", "uploadpack.allowAnySHA1InWant", "true"]);
+    let partial = dir.at("partial");
+    let source = format!("file://{code}");
+    let clone = ["clone", "-q", "--no-checkout", "--filter=blob:none"];
+    git("/", &[&clone[..], &[&source, &partial]].concat());
+
+    let before = Footprint::of(&partial);
+    let mut host = host(&partial);
+    host.ensure_store().unwrap();
+    assert_ne!(
+        status(&mut host, Repo::Code, &["cat-file", "-e", "HEAD:file"]),
+        0
+    );
+    assert_eq!(Footprint::of(&partial), before);
+    // Git without the rule does fetch it.
+    git(&partial, &["cat-file", "-e", "HEAD:file"]);
+    assert_ne!(Footprint::of(&partial), before);
+}
+
+// REQ-NFR-009: a replacement in the code repository must not change what is recorded about a commit.
+#[test]
+fn replacements_are_not_followed() {
+    let (_dir, code) = with_repository();
+    let ids = git(&code, &["rev-parse", "HEAD", "HEAD~1"]);
+    let (head, parent) = ids.trim_end().split_once('\n').unwrap();
+    git(&code, &["replace", head, parent]);
+    let mut host = host_with(&code, &[("GIT_NO_REPLACE_OBJECTS", "0")]);
+    let body = ask(
+        &mut host,
+        Repo::Code,
+        &["log", "-1", "--format=%s", head],
+        b"",
+    );
+    assert_eq!(body, "two\n");
+    assert_eq!(git(&code, &["log", "-1", "--format=%s", head]), "one\n");
+}
+
+// REQ-PRIV-001, REQ-CAPTURE-008: nothing that runs behind a user's back may stop for a question.
+#[test]
+fn a_background_host_never_asks_and_every_host_forbids_fetching() {
+    let (_dir, code) = with_repository();
+    for (mode, asks) in [(Mode::Foreground, true), (Mode::Background, false)] {
+        let env = plain_env(Path::new("/dev/null"));
+        let mut host = RealHost::new(code.clone().into(), env, "/bin/sh".into(), mode);
+        host.ensure_store().unwrap();
+        for repo in [Repo::Code, Repo::Store] {
+            let seen = environment_of(&mut host, repo);
+            let has = |line: &str| seen.iter().any(|seen| seen == line);
+            assert!(has("GIT_NO_LAZY_FETCH=1") && has("GIT_NO_REPLACE_OBJECTS=1"));
+            assert_eq!(has("GIT_TERMINAL_PROMPT=0"), !asks, "{mode:?} {repo:?}");
+            if repo == Repo::Store {
+                assert!(has("GIT_CONFIG_NOSYSTEM=1") && has("GIT_CONFIG_GLOBAL=/dev/null"));
+            }
+        }
+    }
+}
+
+// REQ-STORE-003
+#[test]
+fn a_store_command_without_a_store_says_what_to_do() {
+    let (_dir, code) = with_repository();
+    let error = host(&code)
+        .git(Repo::Store, &["rev-parse"], b"")
+        .unwrap_err();
+    assert_eq!(error, HostError::NoStore);
+    assert!(error.to_string().contains("git register init"));
+}
+
+// REQ-STORE-003: a status is an answer.
+#[test]
+fn a_status_other_than_zero_is_an_answer() {
+    let (dir, code) = with_repository();
+    let bare = dir.at("bare");
+    make_repository(&dir.at("other"), "sha256");
+    git(&code, &["clone", "-q", "--bare", ".", &bare]);
+    for place in [code, bare, dir.at("other")] {
+        let mut host = host(&place);
+        let missing = ["rev-parse", "-q", "--verify", "refs/heads/none"];
+        assert_eq!(status(&mut host, Repo::Code, &missing), 1);
+        assert_eq!(
+            status(
+                &mut host,
+                Repo::Code,
+                &["rev-parse", "-q", "--verify", "side"]
+            ),
+            0
+        );
+    }
+}

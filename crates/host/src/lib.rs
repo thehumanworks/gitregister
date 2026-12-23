@@ -1,5 +1,27 @@
 //! The shell: processes, the filesystem, the environment and the clock, with `git` plumbing and forge
 //! helpers. It is the only crate that runs `git`.
+//!
+//! Everything above it talks to the trait [`Host`]. [`RealHost`] is the machine, [`fake::FakeHost`] is a
+//! stand-in for tests.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
+
+mod discover;
+mod environment;
+mod error;
+pub mod fake;
+mod files;
+mod host;
+pub mod log;
+mod process;
+mod real;
+mod store;
+
+pub use discover::{GitVersion, Layout, ObjectFormat};
+pub use environment::{LOCAL_ENV_VARS, Mode};
+pub use error::HostError;
+pub use files::MAX_DIR_ENTRIES;
+pub use host::{DirEntry, EntryKind, Host, Listing, Locked, Output, Repo};
+pub use process::MAX_OUTPUT_BYTES;
+pub use real::RealHost;

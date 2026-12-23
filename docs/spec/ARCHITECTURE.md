@@ -147,6 +147,8 @@ verified                    the ledger commit up to which history has been verif
 paused                      present while capture is paused
 ```
 
+`<git common dir>/register/log` and `log.1` (at most 256 KiB each; a full `log` becomes `log.1`) hold one line for each failure: `<seconds since 1970> <operation> <kind> [<name>=<number>]… [<kind of ID>=<ID>]…`. The operation is a name in the source code, the kind is one of a closed set, and an ID is hex digits; the type of an entry has no place for text that was read from anywhere (REQ-NFR-006).
+
 ## 5. Flows
 
 ### 5.1 Events and the drain
@@ -353,24 +355,29 @@ pub trait Host {
     fn try_lock(&mut self, path: &str) -> Result<Locked, HostError>;                              // Held, Busy, or Unsupported by this filesystem
     fn unlock(&mut self, path: &str) -> Result<(), HostError>;
     fn append(&mut self, path: &str, line: &[u8]) -> Result<(), HostError>;                       // the log: one write at the end
+    fn rename(&mut self, from: &str, to: &str) -> Result<(), HostError>;                          // log rotation, an event to events/failed/
     fn remove_file(&mut self, path: &str) -> Result<(), HostError>;
-    fn list_dir(&mut self, path: &str) -> Result<Vec<DirEntry>, HostError>;
+    fn list_dir(&mut self, path: &str) -> Result<Listing, HostError>;                             // entries with UTF-8 names, and a count of the others
     fn env(&self, name: &str) -> Option<String>;
-    fn now(&self) -> u64;
+    fn now(&self) -> u64;                                                                         // nanoseconds since 1970; records take whole seconds
 }
 ```
+
+The methods that write create missing directories for their owner only (mode 0700; files 0600). Finding the repository and creating the store are functions of the real host, not of the trait: callers above get the result (`Layout`) as a value, and tests with the fake build one.
 
 Core functions return plans (values that describe the Git objects to write, refs to move, files to write and commands to run); the shell executes them. The same plan types are what tests assert on.
 
 Rules for running Git:
 
 - Plumbing only, never porcelain output parsing: `rev-parse`, `cat-file --batch`, `fast-import`, `commit-tree`, `update-ref --stdin`, `ls-tree -z`, `for-each-ref`, `rev-list`, `diff-tree -z`, `patch-id --stable`, `config`, `ls-remote`, `fetch`, `push`, `verify-commit`.
-- Every call names its repository (`--git-dir`). The environment variables that Git sets inside hooks (`GIT_DIR`, `GIT_INDEX_FILE`, `GIT_WORK_TREE`, `GIT_OBJECT_DIRECTORY` and the like) are removed first, so a call from a hook cannot write to the wrong repository or index. The transport commands of §5.5 are the one place that sets the object-directory variables, to fixed values.
+- Every call names its repository (`--git-dir`). The environment variables that Git sets inside hooks (`GIT_DIR`, `GIT_INDEX_FILE`, `GIT_WORK_TREE`, `GIT_OBJECT_DIRECTORY` and the like: the list of `git rev-parse --local-env-vars`, which a test compares with the Git in use) are removed first, so a call from a hook cannot write to the wrong repository or index. A command on the code repository must be one of a closed list of subcommands that read (`rev-parse`, `cat-file`, `rev-list`, `diff-tree`, `for-each-ref`, `ls-tree`, `patch-id`, `config` for reading, `merge-base`) or one of the transport commands of §5.5; the host refuses any other before it starts Git, so that REQ-STORE-004 does not rest on each caller. The transport commands of §5.5 are the one place that sets the object-directory variables, to fixed values.
 - Arguments are an argument vector, never a shell string. Values from records or remotes are validated by the kernel (K6) and never used as options.
 - `GIT_NO_REPLACE_OBJECTS=1` always. `GIT_NO_LAZY_FETCH=1` in every command except the transport commands of §5.5, so that no hook, drain or query makes Git fetch (REQ-PRIV-001). `GIT_TERMINAL_PROMPT=0` in hooks, the drain and background sync. Hooks disabled in store commands.
 - Git 2.34 or newer. An older Git is refused by every command with one line that says so; the hooks stay silent (REQ-CAPTURE-008).
-- Commands on the store read no system and no user configuration (`GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL` set to the null device), so an alias, a hooks path, a signing or fsync setting or a `transfer.fsckObjects` of the user cannot change what the store does. They run with automatic maintenance off and a hooks path that holds no hooks. Because Git reads `safe.directory` only from the configuration that these commands leave out, they name the store as safe on the command line; the store is inside a Git directory that Git accepted when the repository was found. Commands on the code repository keep the user's configuration (DECISIONS D27).
-- Finding the repository is the one call that keeps the environment as it is, because inside a hook `GIT_DIR` is how Git names the repository. Every later call names its repository explicitly.
+- Commands on the store read no system and no user configuration (`GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL` set to the null device), so an alias, a hooks path, a signing or fsync setting or a `transfer.fsckObjects` of the user cannot change what the store does. They also lose every other `GIT_*` variable except `GIT_EXEC_PATH` (so that `GIT_DEFAULT_REF_FORMAT`, `GIT_QUARANTINE_PATH` and the like cannot steer them; the cost is that `GIT_TRACE` shows nothing of the store). They run with automatic maintenance off and a hooks path that holds no hooks. Because Git reads `safe.directory` only from the configuration that these commands leave out, they name the store as safe on the command line; the store is inside a Git directory that Git accepted when the repository was found. Commands on the code repository keep the user's configuration (DECISIONS D27).
+- Finding the repository is the one call that keeps the environment as it is, because inside a hook `GIT_DIR` is how Git names the repository. Every later call names its repository explicitly. A background process that this binary starts is given the `GIT_DIR` and `GIT_WORK_TREE` of the repository that was found, so that it finds the same one.
+- `git` and every other program are looked up on `PATH` by the host, which skips entries that are not absolute: a relative entry would run a program out of the repository the command was started in.
+- A program's standard output is refused past 256 MiB; of its standard error the first 64 KiB are kept and never logged.
 - Writes to the store are objects through `fast-import` (or the transport fetch) and then refs through one `update-ref --stdin` transaction with expected old values, while holding `lock` (§5.1).
 
 ### 7.2 Untrusted input

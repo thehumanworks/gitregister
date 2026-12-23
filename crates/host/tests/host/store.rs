@@ -1,0 +1,230 @@
+//! The store is whole or absent, there is one, and the code repository does not notice.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use register_host::{Host, HostError, Locked, Repo};
+
+use crate::support::{Footprint, TempDir, collect, git, make_repository};
+use crate::{child, fake_git, host, host_with, real_git, with_repository};
+
+/// The names in `register/`, sorted.
+fn names(register: &str) -> Vec<String> {
+    let entries = fs::read_dir(register).unwrap();
+    let mut names: Vec<String> = entries
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+/// Checks that the store in `register` is complete: Git accepts it, and it can be written to and read.
+fn assert_whole(register: &str, object_format: &str) {
+    let store = format!("{register}/store.git");
+    git(&store, &["fsck", "--strict"]);
+    assert_eq!(
+        git(&store, &["rev-parse", "--is-bare-repository"]),
+        "true\n"
+    );
+    let format = git(&store, &["rev-parse", "--show-object-format"]);
+    assert_eq!(format.trim_end(), object_format);
+    let tree = git(&store, &["write-tree"]);
+    git(&store, &["cat-file", "-e", tree.trim_end()]);
+}
+
+fn content(dir: &str) -> BTreeMap<std::path::PathBuf, Vec<u8>> {
+    let mut files = BTreeMap::new();
+    collect(Path::new(dir), Path::new(""), &mut files);
+    files
+}
+
+// REQ-STORE-001, REQ-STORE-003, REQ-STORE-004
+#[test]
+fn the_store_is_created_and_the_code_repository_stays_byte_for_byte() {
+    for object_format in ["sha1", "sha256"] {
+        let dir = TempDir::new();
+        let code = dir.at("code");
+        make_repository(&code, object_format);
+        let before = Footprint::of(&code);
+        assert_eq!(host(format!("{code}/sub")).ensure_store(), Ok(true));
+        assert_eq!(Footprint::of(&code), before);
+
+        let register = format!("{code}/.git/register");
+        assert_eq!(names(&register), ["store.git"]);
+        assert_eq!(
+            names(&format!("{register}/store.git")),
+            ["HEAD", "config", "objects", "refs"]
+        );
+        assert_eq!(git(format!("{register}/store.git"), &["for-each-ref"]), "");
+        let mode = fs::metadata(&register).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700, "transcripts are private");
+        assert_whole(&register, object_format);
+    }
+}
+
+// REQ-STORE-007
+#[test]
+fn a_second_call_changes_nothing() {
+    let (_dir, code) = with_repository();
+    assert_eq!(host(&code).ensure_store(), Ok(true));
+    let register = format!("{code}/.git/register");
+    let before = content(&register);
+    assert_eq!(host(&code).ensure_store(), Ok(false));
+    assert_eq!(content(&register), before);
+}
+
+// REQ-STORE-003
+#[test]
+fn worktrees_share_one_store_and_a_bare_repository_has_its_own() {
+    let (dir, code) = with_repository();
+    let (linked, bare) = (dir.at("linked"), dir.at("bare"));
+    git(&code, &["worktree", "add", "-q", &linked, "side"]);
+    git(&code, &["clone", "-q", "--bare", ".", &bare]);
+
+    let before = (
+        Footprint::of(&code),
+        Footprint::of(&linked),
+        Footprint::of(&bare),
+    );
+    assert_eq!(host(&linked).ensure_store(), Ok(true));
+    assert_eq!(host(&code).ensure_store(), Ok(false));
+    assert_eq!(host(&bare).ensure_store(), Ok(true));
+    let after = (
+        Footprint::of(&code),
+        Footprint::of(&linked),
+        Footprint::of(&bare),
+    );
+    assert_eq!(after, before);
+    assert_whole(&format!("{code}/.git/register"), "sha1");
+    assert_whole(&format!("{bare}/register"), "sha1");
+}
+
+// REQ-STORE-001
+#[test]
+fn gc_and_fsck_of_the_code_repository_leave_the_register_alone() {
+    let (_dir, code) = with_repository();
+    let mut host = host(&code);
+    host.ensure_store().unwrap();
+    // An object without a ref is what a prune would take.
+    let write = ["hash-object", "-w", "--stdin"];
+    host.git(Repo::Store, &write, b"loose").unwrap();
+    let register = format!("{code}/.git/register");
+    host.append(&format!("{register}/log"), b"line\n").unwrap();
+    let before = content(&register);
+    git(&code, &["gc", "-q", "--prune=now"]);
+    git(&code, &["fsck", "--strict"]);
+    assert_eq!(content(&register), before);
+}
+
+// REQ-STORE-007
+#[test]
+fn eight_at_once_make_one_store() {
+    for _ in 0..5 {
+        let (_dir, code) = with_repository();
+        let created: Vec<bool> = std::thread::scope(|scope| {
+            let threads: Vec<_> = (0..8)
+                .map(|_| scope.spawn(|| host(&code).ensure_store().unwrap()))
+                .collect();
+            threads.into_iter().map(|t| t.join().unwrap()).collect()
+        });
+        assert_eq!(created.iter().filter(|created| **created).count(), 1);
+        let register = format!("{code}/.git/register");
+        assert_eq!(names(&register), ["store.git"]);
+        assert_whole(&register, "sha1");
+    }
+}
+
+// REQ-STORE-007
+#[test]
+fn what_an_interrupted_creation_left_is_repaired_and_taken_away() {
+    let (_dir, code) = with_repository();
+    let register = format!("{code}/.git/register");
+    fs::create_dir_all(format!("{register}/store.git.new.1.0/objects")).unwrap();
+    fs::write(format!("{register}/store.git.new.1.0/HEAD"), "ref:").unwrap();
+    fs::create_dir_all(format!("{register}/store.git.new.2.0")).unwrap();
+    fs::create_dir(format!("{register}/store.git")).unwrap();
+    // The caller may already hold the lock of the store.
+    let mut host = host(&code);
+    assert_eq!(host.try_lock(&format!("{register}/lock")), Ok(Locked::Held));
+    assert_eq!(host.ensure_store(), Ok(true));
+    assert_eq!(names(&register), ["lock", "store.git"]);
+    assert_whole(&register, "sha1");
+
+    // Also when it appears beside a store that is whole.
+    fs::create_dir(format!("{register}/store.git.new.3.0")).unwrap();
+    assert_eq!(host.ensure_store(), Ok(false));
+    assert_eq!(names(&register), ["lock", "store.git"]);
+}
+
+// REQ-STORE-007: a Git that stops half way sees that the store does not have its name yet.
+#[test]
+fn a_store_that_is_not_finished_does_not_have_the_name() {
+    let (dir, code) = with_repository();
+    let register = format!("{code}/.git/register");
+    let body = format!(
+        "for arg; do
+            case $arg in --git-dir=*) git_dir=${{arg#*=}} ;; init) init=yes ;; esac
+        done
+        [ -z \"$init\" ] && exec '{}' \"$@\"
+        echo 'ref: refs/heads/main' > \"$git_dir/HEAD\"
+        [ -e '{register}/store.git' ] && echo there > '{}'
+        exit 9",
+        real_git(),
+        dir.at("mark"),
+    );
+    let mut stopped = host_with(&code, &[("PATH", &fake_git(&dir, &body))]);
+    let (operation, status) = ("init", 9);
+    let failed = HostError::GitFailed { operation, status };
+    assert_eq!(stopped.ensure_store(), Err(failed));
+    assert!(!fs::exists(dir.at("mark")).unwrap());
+    assert_eq!(names(&register), [""; 0]);
+    assert_eq!(host(&code).ensure_store(), Ok(true));
+}
+
+// REQ-STORE-007: a real process, killed at different moments of the creation, alone or with its Git.
+#[test]
+fn a_creator_that_is_killed_leaves_a_whole_store_or_none() {
+    let (_dir, code) = with_repository();
+    let register = format!("{code}/.git/register");
+    let before = Footprint::of(&code);
+    let mut absent = 0;
+    for round in 0..25 {
+        let creator = child::start("store", &code);
+        std::thread::sleep(Duration::from_millis(2 * round));
+        if round % 2 == 0 {
+            child::kill(creator);
+        } else {
+            child::kill_with_children(creator);
+        }
+        if fs::exists(format!("{register}/store.git")).unwrap() {
+            assert_whole(&register, "sha1");
+        } else {
+            absent += 1;
+        }
+        host(&code).ensure_store().unwrap();
+        assert_whole(&register, "sha1");
+        // The Git that the killed process had started may still be at work for a moment.
+        let start = Instant::now();
+        while names(&register) != ["store.git"] {
+            assert!(start.elapsed() < Duration::from_secs(5), "round {round}");
+            assert_eq!(host(&code).ensure_store(), Ok(false));
+        }
+        fs::remove_dir_all(&register).unwrap();
+    }
+    assert!(absent > 0, "no creator was killed in time");
+    assert_eq!(Footprint::of(&code), before);
+}
+
+// REQ-NFR-006, REQ-STORE-007: a failure names the path and leaves nothing half done.
+#[test]
+fn a_register_that_cannot_be_created_is_an_error() {
+    let (_dir, code) = with_repository();
+    let register = format!("{code}/.git/register");
+    fs::write(&register, "in the way").unwrap();
+    let error = host(&code).ensure_store().unwrap_err();
+    assert!(error.to_string().contains(&register), "{error}");
+    assert_eq!(fs::read(&register).unwrap(), b"in the way");
+}
