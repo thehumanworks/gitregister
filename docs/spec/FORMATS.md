@@ -290,6 +290,37 @@ A view can be nested two levels deeper than a line of its transcript (66 levels)
 
 Times in a view are whole seconds, except an entry's `at`, which keeps up to three digits of a fraction that the source wrote.
 
+### 5.3 Claude Code session files
+
+What the reader of Claude Code's session files takes from them (provider `claude-code`; files as written by Claude Code 2.1.35x, read by the names of their fields, DECISIONS D32). A file is JSON Lines, one object per line, without a header. Only lines of the `type` `user` or `assistant` carry the conversation; in the file of a main session, such a line with `isSidechain` `true` is a sub-agent's and carries nothing. A field that is not in this table is not read, and a line or a field of another shape than expected is passed over and counted, never an error: the format is the program's own and changes without notice.
+
+| Field | Where it goes |
+| `type` | `user` or `assistant`; a line of any other type is an other line. `custom-title` and `ai-title` state a title |
+| `customTitle`, `aiTitle` | The title: the last one that a person gave, else the last one that the program made up, else the first prompt that a person typed |
+| `sessionId`, `uuid` | Both strings: the line can be the first of the conversation. `sessionId` of that line is the session. `uuid` is the ID of a prompt or response |
+| `isSidechain`, `agentId` | `true` and a string on the first line of the conversation: the file is a sub-agent's, its session is `<sessionId>.<agentId>` and its parent `<sessionId>` |
+| `entrypoint`, `version` | Of the first line of the conversation: the provider's client and version |
+| `timestamp` | The time of an entry; on the line of a result, the end of its call |
+| `cwd` | Of the first line of the conversation: the directory of the session. Of an entry's line: that of the entry |
+| `isMeta`, `isCompactSummary` | `true`: a user line that nobody typed, so it is no prompt |
+| `scheduledTaskId`, `textNotTyped` | A string, or `true`: the prompt was not typed by a person and gives no title. Neither does one that begins with `<` |
+| `message.model` | Of the last assistant line where it is an identifier: the provider's model |
+| `message.id` | Assistant lines with the same one are one reply, whose tokens count once |
+| `message.usage` | `input_tokens` + `output_tokens` + `cache_creation_input_tokens`: the tokens |
+| `message.content` | A string is one text. In a list, items of these types: |
+| `text`: `text` | The text of a prompt or response; several are joined with a line feed |
+| `tool_use`: `id`, `name`, `input` | The ID, name and arguments of a tool call. `Bash` is a shell call |
+| `input.description` | The summary of a tool call |
+| `input.file_path` | The file that `Edit`, `Write` or `MultiEdit` wrote |
+| `input.notebook_path` | The file that `NotebookEdit` wrote |
+| `tool_result`: `tool_use_id`, `content`, `is_error` | The call that ended, the text of its result, and `failure` when `true` |
+| `toolUseResult.interrupted` | `true`: the call was `cancelled`, unless it is a `failure` |
+| `toolUseResult.bashEditDiff` | `changedFiles`, `createdFiles`, `deletedFiles`: the files that a `Bash` call wrote. None when `shared` or `unavailable` is `true`, or `changedFiles` is shorter than `files` and the number `moreFiles` together: it was cut |
+
+A line is one entry at most: an assistant line with several items is its first tool call, or else its text. A session's files are its own file and those of its sub-agents, each a session of its own with the main session as `parent` (§3.3): beside the main file, in `<session id>/subagents/` and in `<session id>/subagents/workflows/<name>/`.
+
+Counted on 532 files of one machine (2026-12-23, values never printed): 478 recognised, none refused, every result paired with its call; 30 MiB are read in about 160 ms with 1.5 MiB of memory beyond the bytes.
+
 ## 6. Local files
 
 Not shared, but versioned the same way (canonical objects with `t` and `v`), so an upgrade can read what an older version queued.
