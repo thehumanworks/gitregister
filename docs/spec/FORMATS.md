@@ -294,7 +294,9 @@ Times in a view are whole seconds, except an entry's `at`, which keeps up to thr
 
 Not shared, but versioned the same way (canonical objects with `t` and `v`), so an upgrade can read what an older version queued.
 
-Events, `events/<time>-<pid>-<n>`: `<time>` is 20 decimal digits of nanoseconds since 1970, `<pid>` the writing process as 10 digits and `<n>` a counter as 6 digits, all padded with zeros.
+Events, `events/<time>-<pid>-<n>`: `<time>` is 20 decimal digits of nanoseconds since 1970, `<pid>` the writing process as 10 digits and `<n>` a counter as 6 digits, all padded with zeros, joined by `-`; the time is at most 2^64 − 1 and the process at most 2^32 − 1. Vectors for everything in this section: `vectors/local.json`.
+
+Every event has `t`, `v` (1) and `at` (seconds since 1970), and no key that its table row does not name. The two IDs of a pair are of one object format. A file whose `v` is greater, or whose `t` this version does not know, is of a newer version: it is left where it is, not read and not counted as damaged (§3.0).
 
 | `t` | Keys |
 |---|---|
@@ -307,7 +309,7 @@ Names give an order for reading, not a promise about time: two hooks can write a
 
 Paths in events and state files are strings, so a worktree or transcript whose path is not valid UTF-8 cannot be recorded: the hook logs that once and does nothing. Paths inside commits are compared as bytes and are never stored.
 
-State files are described in ARCHITECTURE §4.5; each packet that introduces one adds its keys here through the architect.
+State files are described in ARCHITECTURE §4.5; each packet that introduces one adds its keys here through the architect. A key that the table calls optional is absent when it has no value; every other key is always there, the ones that are true or false too.
 
 | `t` | File | Keys |
 |---|---|---|

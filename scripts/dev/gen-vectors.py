@@ -911,6 +911,168 @@ write("trees.json", {
     "session_trees": session_trees, "invalid_session_trees": invalid_session_trees, "session_merges": session_merges, "session_commits": session_commits,
 })
 
+# ---- local files (FORMATS section 6) --------------------------------------------------------
+C1 = "1f" * 20
+C2 = "2e" * 20
+C3 = "3d" * 32
+C4 = "4c" * 32
+T0 = 1766430000
+
+
+def ev(note, value):
+    return {"note": note, "value": value, "hex": hx(canon(value))}
+
+
+def bad(note, data):
+    return {"note": note, "hex": hx(data if isinstance(data, bytes) else canon(data))}
+
+
+commit_ev = {"t": "commit", "v": 1, "at": T0, "commit": C1, "worktree": "/home/u/w", "markers": []}
+rewrite_ev = {"t": "rewrite", "v": 1, "at": T0, "worktree": "/home/u/w", "how": "amend", "pairs": [[C1, C2]]}
+session_ev = {"t": "session", "v": 1, "at": T0, "provider": "claude-code", "native": "0a1b2c3d-0000-4000-8000-00000000000a",
+              "phase": "stop", "transcript": "/home/u/.claude/projects/-home-u-w/0a1b2c3d-0000-4000-8000-00000000000a.jsonl", "cwd": "/home/u/w"}
+pushed_ev = {"t": "pushed", "v": 1, "at": T0, "remote": "origin"}
+change = lambda d, **kw: {**d, **kw}
+
+events_ok = [
+    ev("a commit without a marker", commit_ev),
+    ev("a commit with two markers, one of which names its session; a SHA-256 repository",
+       change(commit_ev, commit=C3, markers=[{"provider": "claude-code", "session": "0a1b2c3d-0000-4000-8000-00000000000a"}, {"provider": "codex"}])),
+    ev("a path with a space, a quote and a letter outside ASCII", change(commit_ev, worktree="/home/u/my \"w\" \u00e9")),
+    ev("an amend", rewrite_ev),
+    ev("a rebase of two commits", change(rewrite_ev, how="rebase", pairs=[[C1, C2], [C2, "5b" * 20]])),
+    ev("256 pairs", change(rewrite_ev, how="rebase", pairs=[["%040x" % i, "%040x" % (i + 1000)] for i in range(256)])),
+    ev("a session starts", change(session_ev, phase="start")),
+    ev("a turn of a session stops", session_ev),
+    ev("a session ends", change(session_ev, phase="end")),
+    ev("a push was attempted", pushed_ev),
+]
+events_newer = [
+    ev("a version above 1", change(commit_ev, v=2, more="x")),
+    ev("a type this version does not know", {"t": "future-thing", "v": 1, "at": T0}),
+]
+events_bad = [
+    bad("nothing", b""),
+    bad("not canonical: a line feed at the end", canon(pushed_ev) + b"\n"),
+    bad("not canonical: keys not in order", b'{"t":"pushed","at":1766430000,"remote":"origin","v":1}'),
+    bad("a key the type does not have", change(pushed_ev, extra=1)),
+    bad("no time", without(pushed_ev, "at")),
+    bad("the time as a string", change(pushed_ev, at="1766430000")),
+    bad("version 0", change(pushed_ev, v=0)),
+    bad("a remote that is not a remote name", change(pushed_ev, remote="https://example.invalid/r.git")),
+    bad("a worktree that is not an absolute path", change(commit_ev, worktree="w")),
+    bad("a commit ID of 39 digits", change(commit_ev, commit=C1[:-1])),
+    bad("a commit ID in upper case", change(commit_ev, commit=C1.upper())),
+    bad("markers not sorted by provider", change(commit_ev, markers=[{"provider": "codex"}, {"provider": "claude-code"}])),
+    bad("a provider twice", change(commit_ev, markers=[{"provider": "codex"}, {"provider": "codex", "session": "a"}])),
+    bad("a marker with a key it does not have", change(commit_ev, markers=[{"provider": "codex", "pid": 1}])),
+    bad("a marker that names a session with an ID that is not a native ID", change(commit_ev, markers=[{"provider": "codex", "session": "a b"}])),
+    bad("no pairs", change(rewrite_ev, pairs=[])),
+    bad("257 pairs", change(rewrite_ev, pairs=[["%040x" % i, "%040x" % (i + 1000)] for i in range(257)])),
+    bad("a pair of three", change(rewrite_ev, pairs=[[C1, C2, C1]])),
+    bad("a pair of two object formats", change(rewrite_ev, pairs=[[C1, C3]])),
+    bad("a way of rewriting that is not known", change(rewrite_ev, how="merge")),
+    bad("a phase that is not known", change(session_ev, phase="pause")),
+    bad("a transcript that is not an absolute path", change(session_ev, transcript="t.jsonl")),
+    bad("a directory that is not an absolute path", change(session_ev, cwd="w")),
+    bad("a provider that is not a provider name", change(session_ev, provider="Claude Code")),
+]
+
+
+def ename(ns, pid, n):
+    return "%020d-%010d-%06d" % (ns, pid, n)
+
+
+names = {
+    "valid": [
+        {"name": ename(0, 0, 0), "time": "0", "pid": 0, "n": 0},
+        {"name": ename(T0 * 10**9 + 123456789, 4242, 1), "time": str(T0 * 10**9 + 123456789), "pid": 4242, "n": 1},
+        {"name": ename(2**64 - 1, 2**32 - 1, 999999), "time": str(2**64 - 1), "pid": 2**32 - 1, "n": 999999},
+    ],
+    "invalid": [
+        "", "failed", ename(0, 0, 0)[1:], "0" + ename(0, 0, 0), ename(0, 0, 0) + "0", ename(0, 0, 0).replace("-", "_"),
+        ename(0, 0, 0).replace("0-", "a-", 1), ename(0, 0, 0) + ".tmp", "%020d-%010d-%06d" % (2**64, 0, 0), "%020d-%010d-%06d" % (0, 2**32, 0),
+        " " + ename(0, 0, 0)[1:], "+" + ename(0, 0, 0)[1:],
+    ],
+    "sorted": [ename(5, 9, 9), ename(6, 0, 0), ename(6, 0, 1), ename(6, 1, 0), ename(10, 0, 0)],
+}
+
+# The state of a session, folded from its events (any order gives the same state).
+RANK = {"start": 0, "stop": 1, "end": 2}
+
+
+def fold(events):
+    latest = max(events, key=lambda e: (e["at"], RANK[e["phase"]]))
+    path_at = max(e["at"] for e in events)
+    path = min(e["transcript"] for e in events if e["at"] == path_at)
+    dirs = sorted({e["cwd"] for e in events}, key=lambda d: d.encode("utf-8"))
+    return {"t": "session-state", "v": 1, "provider": events[0]["provider"], "native": events[0]["native"],
+            "first": min(e["at"] for e in events), "last": max(e["at"] for e in events), "phase": latest["phase"],
+            "transcript": path, "transcript_at": path_at, "dirs": dirs[:64], "more": len(dirs) > 64}
+
+
+def sev(at, phase, cwd="/home/u/w", transcript=None):
+    return change(session_ev, at=at, phase=phase, cwd=cwd, transcript=transcript or session_ev["transcript"])
+
+
+def folded(note, events):
+    state = fold(events)
+    return {"note": note, "events": [{"value": e, "hex": hx(canon(e))} for e in events], "state": state, "state_hex": hx(canon(state))}
+
+
+folds = [
+    folded("one start", [sev(T0, "start")]),
+    folded("start, stop, stop: open", [sev(T0, "start"), sev(T0 + 60, "stop"), sev(T0 + 120, "stop", cwd="/home/u/w/sub")]),
+    folded("ended", [sev(T0, "start"), sev(T0 + 60, "stop"), sev(T0 + 61, "end")]),
+    folded("a start after the end opens the session again", [sev(T0, "start"), sev(T0 + 61, "end"), sev(T0 + 900, "start")]),
+    folded("stop and end in one second: ended", [sev(T0, "end"), sev(T0, "stop"), sev(T0, "start")]),
+    folded("events read in another order than they happened", [sev(T0 + 61, "end"), sev(T0, "start"), sev(T0 + 60, "stop")]),
+    folded("the transcript moved: the path of the latest event", [sev(T0, "start", transcript="/a/old.jsonl"), sev(T0 + 5, "stop", transcript="/a/new.jsonl")]),
+    folded("two paths in one second: the smaller", [sev(T0, "start", transcript="/a/b.jsonl"), sev(T0, "stop", transcript="/a/a.jsonl")]),
+    folded("65 directories: the greatest is left out", [sev(T0 + i, "stop", cwd="/home/u/w/d%02d" % i) for i in range(65)]),
+]
+
+SNAP = "9a" * 32
+facts_state = {"t": "facts", "v": 1, "snapshot": SNAP, "parent": "claude-code:0a1b2c3d-0000-4000-8000-00000000000a", "first": T0, "last": T0 + 300, "partial": False,
+               "edits": [{"path": "/home/u/w/src/a.rs", "at": T0 + 10}, {"path": "/home/u/w/src/b.rs"}],
+               "calls": [{"cwd": "/home/u/w", "start": T0 + 20, "end": T0 + 21, "commits": True, "words": ["1f1f1f1", "abcdef0123"]},
+                         {"commits": False, "words": []}]}
+tried_state = {"t": "tried", "v": 1, "events": {ename(T0 * 10**9, 4242, 0): 1, ename(T0 * 10**9, 4242, 1): 2}}
+states_ok = [
+    ev("the facts of a transcript: an edit with and one without a time, a call that names a commit, a call of which nothing is known", facts_state),
+    ev("the facts of an empty transcript", {"t": "facts", "v": 1, "snapshot": SNAP, "partial": False, "edits": [], "calls": []}),
+    ev("two events whose handling failed", tried_state),
+    ev("no event failed", {"t": "tried", "v": 1, "events": {}}),
+]
+call = lambda **kw: change(facts_state, calls=[{"commits": False, "words": [], **kw}])
+states_bad = [
+    bad("a word in upper case", call(words=["ABCDEF0"])),
+    bad("a word of 6 digits", call(words=["abcdef"])),
+    bad("a word of 65 digits", call(words=["a" * 65])),
+    bad("words not sorted", call(words=["bbbbbbb", "aaaaaaa"])),
+    bad("a word twice", call(words=["aaaaaaa", "aaaaaaa"])),
+    bad("a call with a key it does not have", call(command="git commit")),
+    bad("an edit without a path", change(facts_state, edits=[{"at": T0}])),
+    bad("an edit whose path is not absolute", change(facts_state, edits=[{"path": "src/a.rs"}])),
+    bad("no snapshot", without(facts_state, "snapshot")),
+    bad("a parent that is not a session key", change(facts_state, parent="no colon")),
+    bad("a failure count of 0", change(tried_state, events={ename(0, 0, 0): 0})),
+    bad("a failure count of 3", change(tried_state, events={ename(0, 0, 0): 3})),
+    bad("a key that is not the name of an event", change(tried_state, events={"x": 1})),
+    bad("a session state with directories not sorted", change(fold([sev(T0, "start")]), dirs=["/b", "/a"])),
+    bad("a session state with a directory twice", change(fold([sev(T0, "start")]), dirs=["/a", "/a"])),
+    bad("a session state with 65 directories", change(fold([sev(T0, "start")]), dirs=["/d%02d" % i for i in range(65)])),
+    bad("a session state whose first time is after its last", change(fold([sev(T0, "start")]), first=T0 + 1)),
+    bad("a session state whose transcript time is after its last time", change(fold([sev(T0, "start")]), transcript_at=T0 + 1)),
+]
+write("local.json", {
+    "note": "FORMATS section 6. hex is the bytes of a file. events.accepted and states.accepted: the bytes decode to value, and value encodes to the bytes. newer: the file is of a newer version: not read, not damaged. refused: damaged. names: file names of events; sorted is in the order of reading. folds: the session events of one session, in the order given, and the state they fold to; every other order gives the same state.",
+    "names": names,
+    "events": {"accepted": events_ok, "newer": events_newer, "refused": events_bad},
+    "folds": folds,
+    "states": {"accepted": states_ok, "refused": states_bad},
+})
+
 # ---- map union ----------------------------------------------------------------------------
 union_cases = {
     "cases": [
