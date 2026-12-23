@@ -20,6 +20,7 @@ mod parsing;
 #[allow(dead_code)] // allow: shared with the tests of the host, which use more of it
 mod plant;
 mod redact;
+mod scope;
 mod secrets;
 mod status;
 #[path = "../../../host/tests/support/mod.rs"]

@@ -2,6 +2,7 @@
 //!
 //! What to do is decided by `core::capture`. This module gets it what it asks for, and writes what it says.
 
+mod neutral;
 mod read;
 mod show;
 mod store;
@@ -165,7 +166,8 @@ fn import(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Resul
     } else {
         let directories = worktrees::resolve(machine, prepared.directories(), &mut paths);
         let files = worktrees::resolve(machine, prepared.files(), &mut paths);
-        prepared.decide_scope(&directories, &files, &worktrees);
+        let neutral = neutral::neutral(machine, format, &worktrees, &mut paths);
+        prepared.decide_scope(&directories, &files, &worktrees, &neutral);
         if store == StoreState::Absent {
             // Only now, when there is something to write (ARCHITECTURE section 4.1).
             machine.ensure_store().map_err(of_host)?;

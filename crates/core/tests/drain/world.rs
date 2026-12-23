@@ -5,8 +5,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use register_core::capture::{
-    self, Captured, Decision, Known, Limits, Prepared, Rules, Settings, Source, Stored, prepare,
-    to_compare,
+    self, Captured, Decision, Known, Limits, Neutral, Prepared, Rules, Settings, Source, Stored,
+    prepare, to_compare,
 };
 use register_core::drain::round::{
     Directory, Ended, Found, LookAt, Opening, Searched, States, Stock, Written, begin,
@@ -58,6 +58,8 @@ pub struct World {
     pub search_fails: bool,
     /// The symbolic links, with what they lead to.
     pub symlinks: BTreeMap<String, String>,
+    /// The directories that say nothing about the scope of a session.
+    pub neutral: Neutral,
     /// How many transcripts a round takes, if there is a limit.
     pub room: Option<usize>,
     /// What was asked for, since the test last looked.
@@ -485,7 +487,8 @@ impl World {
         // As `import` does, before the decision: the manifest is made there.
         let directories = self.resolve(prepared.directories());
         let files = self.resolve(prepared.files());
-        prepared.decide_scope(&directories, &files, &self.resolve(settings.worktrees));
+        let worktrees = self.resolve(settings.worktrees);
+        prepared.decide_scope(&directories, &files, &worktrees, &self.neutral);
         let local = tree.iter().filter(|(id, _)| current.contains(id));
         let local: Vec<Manifest> = local.map(|(_, (manifest, _))| manifest.clone()).collect();
         let known = Known {

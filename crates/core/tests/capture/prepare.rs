@@ -1,6 +1,6 @@
 //! What a transcript gives before anything is decided.
 
-use register_core::capture::{Decision, Facts, Refusal, Settings, Source, prepare};
+use register_core::capture::{Decision, Facts, Neutral, Refusal, Settings, Source, prepare};
 use register_core::ids::SessionKey;
 use register_core::json;
 use register_core::record::{Body, Record, Scope};
@@ -279,7 +279,7 @@ fn the_scope_is_decided_again_by_resolved_directories() {
         let mut prepared = prepared(source(text.as_bytes(), 1), &rules(&[])).unwrap();
         assert_eq!(prepared.directories().len(), resolved.len(), "{more}");
         let resolved: Vec<String> = resolved.into_iter().map(str::to_string).collect();
-        prepared.decide_scope(&resolved, &[], &worktrees);
+        prepared.decide_scope(&resolved, &[], &worktrees, &Neutral::default());
         assert_eq!(prepared.scope(), scope, "{more}");
     }
 }
@@ -338,12 +338,15 @@ fn the_scope_is_decided_by_the_real_files() {
     assert_eq!(prepared.scope(), Scope::Mixed);
     let real = |path: &str| vec![path.to_string()];
     let worktrees = real("/real");
+    let neutral = Neutral::new(&real("/scratch"), &[], &[], &worktrees);
     for (directory, file, expected) in [
         ("/real/d", "/real/f", Scope::Repo),
+        ("/real/d", "/scratch/f", Scope::Repo),
+        ("/scratch/d", "/real/f", Scope::Mixed),
         ("/real/d", "/far/f", Scope::Mixed),
         ("/far/d", "/real/f", Scope::Mixed),
     ] {
-        prepared.decide_scope(&real(directory), &real(file), &worktrees);
+        prepared.decide_scope(&real(directory), &real(file), &worktrees, &neutral);
         assert_eq!(prepared.scope(), expected, "{directory} {file}");
     }
 }

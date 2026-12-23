@@ -6,7 +6,7 @@ use std::fmt;
 use register_kernel::redact::Redacted;
 use register_kernel::sha256::hex_digest;
 
-use super::{Rules, scope};
+use super::{Neutral, Rules, scope};
 use crate::ids::{SessionKey, Time};
 use crate::json;
 use crate::record::{
@@ -176,10 +176,16 @@ impl Prepared<'_> {
 
     /// Decides the scope again, by where the session really worked. The transcript only has names, and a symbolic link
     /// gives one place several. This crate cannot look, so the caller hands in what [`Prepared::directories`] and
-    /// [`Prepared::files`] are without any link, and the worktrees likewise. A session that worked at more places than are
-    /// listed stays `Mixed`.
-    pub fn decide_scope(&mut self, directories: &[String], files: &[String], worktrees: &[String]) {
-        self.parts.scope = scope_of(directories, files, self.has_more, worktrees);
+    /// [`Prepared::files`] are without any link, and the worktrees and the places that say nothing likewise. A session that
+    /// worked at more places than are listed stays `Mixed`.
+    pub fn decide_scope(
+        &mut self,
+        directories: &[String],
+        files: &[String],
+        worktrees: &[String],
+        neutral: &Neutral,
+    ) {
+        self.parts.scope = scope_of(directories, files, self.has_more, worktrees, neutral);
     }
 
     /// Whether the session worked in this repository only.
@@ -234,7 +240,14 @@ pub fn prepare<'a>(
     let places = places(&facts.files, &facts.directories);
     let has_more = facts.has_more_directories || facts.has_more_files || places.is_none();
     let files = places.unwrap_or_default();
-    let scope = scope_of(&facts.directories, &files, has_more, settings.worktrees);
+    let neutral = Neutral::default();
+    let scope = scope_of(
+        &facts.directories,
+        &files,
+        has_more,
+        settings.worktrees,
+        &neutral,
+    );
     Ok(Prepared {
         source,
         rules: settings.rules.digest().map(str::to_string),
@@ -258,18 +271,17 @@ pub fn prepare<'a>(
     })
 }
 
-/// `Repo` when every directory is inside, of which there has to be one, and every file.
+/// [`scope`] of a session that may have worked at more places than these.
 fn scope_of(
     directories: &[String],
     files: &[String],
     has_more: bool,
     worktrees: &[String],
+    neutral: &Neutral,
 ) -> Scope {
-    let is_inside = |places| scope(places, worktrees) == Scope::Repo;
-    if !has_more && is_inside(directories) && (files.is_empty() || is_inside(files)) {
-        Scope::Repo
-    } else {
-        Scope::Mixed
+    match has_more {
+        true => Scope::Mixed,
+        false => scope(directories, files, worktrees, neutral),
     }
 }
 

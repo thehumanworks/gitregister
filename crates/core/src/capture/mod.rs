@@ -30,7 +30,7 @@ mod state;
 pub use check::check;
 pub use decide::{Decision, Known, MAX_REPLACED, Stored, Writing, decide, to_compare};
 pub use exclude::{Exclude, ExcludeError};
-pub use paths::scope;
+pub use paths::{Neutral, scope};
 pub use prepare::{Facts, Limits, Prepared, Reader, Refusal, Settings, Source, prepare};
 pub use rules::Rules;
 pub use state::{Captured, settled};

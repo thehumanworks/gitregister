@@ -1,5 +1,6 @@
 //! The scope of what a drain captures. `core::capture` decides it, and the drain brings it to the store as it is.
 
+use register_core::capture::Neutral;
 use register_core::event::{Body, Phase};
 use register_core::record::Scope;
 
@@ -10,12 +11,23 @@ use crate::world::World;
 /// The scope of the session with these lines after a drain, once when it stopped and once when only a commit asked for
 /// it. The ledger and the snapshot have to say the same.
 fn assert_scope(symlinks: &[(&str, &str)], lines: &[String], expected: Scope) {
+    assert_scope_beside(&Neutral::default(), symlinks, lines, expected);
+}
+
+/// The same with directories that say nothing.
+fn assert_scope_beside(
+    neutral: &Neutral,
+    symlinks: &[(&str, &str)],
+    lines: &[String],
+    expected: Scope,
+) {
     let id = commit_id('a', 1);
     for phase in [Phase::Stop, Phase::Start] {
         let mut world = World::new(200);
         let links = symlinks.iter();
         let links = links.map(|(link, real)| (link.to_string(), real.to_string()));
         world.symlinks = links.collect();
+        world.neutral = neutral.clone();
         world.write(
             ONE,
             &(header(ONE, None) + &edit(90, "src/a.rs") + &lines.concat()),
@@ -66,4 +78,24 @@ fn the_scope_follows_the_resolved_names() {
         &[edit_at(95, "/real/b.rs")],
         Scope::Repo,
     );
+}
+
+// REQ-PRIV-004, DECISIONS D37: what the agent writes for itself, and a temporary file, are no work elsewhere.
+#[test]
+fn a_neutral_place_leaves_the_scope_as_it_is() {
+    let texts = |text: &str| vec![text.to_string()];
+    let neutral = Neutral::new(
+        &texts("/me/.agent"),
+        &texts("/me"),
+        &[texts("/tmp")],
+        &texts(HERE),
+    );
+    let (plan, note) = (
+        edit_at(95, "/me/.agent/plans/p.md"),
+        edit_at(96, "/tmp/note"),
+    );
+    let lines = [plan, note, edit_at(97, "/other/b.rs")];
+    assert_scope_beside(&neutral, &[], &lines[..2], Scope::Repo);
+    assert_scope_beside(&neutral, &[], &lines, Scope::Mixed);
+    assert_scope(&[], &lines[..2], Scope::Mixed);
 }
