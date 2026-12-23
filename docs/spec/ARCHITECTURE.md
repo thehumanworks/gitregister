@@ -182,7 +182,7 @@ One pure function in `core`, used by the drain, by session end and by `scan` (RE
 
 - the commit: ID, time, worktree, changed paths (against its first parent), and for each changed path the time of the previous commit that changed it;
 - the agent markers in the committing process (empty for `scan`);
-- for each session known to have worked in that worktree: its provider, the times and absolute paths of its file edits, and the start and end times of its shell tool calls, all taken from its transcript by the adapter.
+- for each session known to have worked in that worktree: its provider, the times and absolute paths of its file edits, and the start and end times of its shell tool calls, all taken from its transcript by the adapter. The time of an edit is the start of its tool call (the end when the transcript has no start): with the end, an edit and a commit made by one call would put the edit after the commit.
 
 | Evidence | Holds when |
 |---|---|

@@ -272,14 +272,20 @@ What `transcript --format json` and the viewer endpoints return, with the field 
 | `id` | the session ID |
 | `title` | the manifest's `title`, else `null` |
 | `status`, `statusLabel` | `finished` / `Finished` |
-| `provider` | `kind`, `agent`, `model`, `client`, `version` from the manifest; `label` = `agent` |
+| `provider` | `kind`, `agent`, `model`, `client`, `version` from the manifest; `label` = `agent`, or `kind` when the manifest has no `agent`, so that a viewer always has a name to show |
 | `actor`, `summary` | `null` |
 | `startedAt`, `endedAt` | RFC 3339 from `started`, `ended` |
-| `links` | one `{type:"commit", ref:<commit id>, title:null, url:null}` per logical link that is not void |
-| `metrics` | `steps` = prompts + responses + tools, `tokens`, `costUsd` = `null`, `activeDurationMs` = the sum of the gaps of at most 300 seconds between the times of the shown entries in transcript order (a tool call counts from `at` to `end`; a gap that is longer, negative or next to an entry without a time counts as 0), in milliseconds; `null` when fewer than two entries have a time |
+| `links` | one `{type:"commit", ref:<commit id>, title:null, url:null}` per commit that the session is linked to (a pair that is not withdrawn, however many logical links it has), in the order of the commit IDs |
+| `metrics` | `steps` = prompts + responses + tools, `tokens`, `costUsd` = `null`, `activeDurationMs` (below) |
 | `transcript[]` | `id` (the entry's own ID, else its line number), `kind`, `at`, `actor` = `null`, `text`, `tool` (`name`, `args`, `summary`, `result`, `status`), `subType` = `null` |
-| `access` | `{level:"full", reason:"local", transcriptAvailable:true, redacted:[]}`; with no local transcript: `level:"summary"`, `transcriptAvailable:false`, `redacted:["transcript"]` and an empty `transcript` |
+| `access` | `{level:"full", reason:"local", transcriptAvailable:true, redacted:[]}`; with no local transcript: `level:"summary"`, `reason:"not-local"`, `transcriptAvailable:false`, `redacted:["transcript"]` and an empty `transcript` |
 | `origin` | `{adapter:"gitregister", nativeId:<native session id>, url:null}` |
+
+**`activeDurationMs`** is the time in which the session was at work, in milliseconds. Each shown entry that has a time is a span from `at` to `end`; with only one of the two, or with `end` before `at`, the span has length 0 at `at` (at `end` when there is no `at`). Going through those entries in the order of the transcript, with `L` the latest end of a span so far: the gap from `L` to the entry's start counts when it is more than 0 and at most 300 seconds, and the part of the entry's span that lies after `L` counts whole. So tool calls that ran at the same time are not counted twice, a long tool call counts as work, and a pause of more than five minutes does not. `null` when no shown entry has a time. For entries in time order with no pause this is `endedAt` minus `startedAt`, which is what GitLab's sample shows.
+
+A view can be nested two levels deeper than a line of its transcript (66 levels), because an entry's tool arguments stand inside `transcript[].tool`. A reader of views must not use the limit for transcript lines.
+
+Times in a view are whole seconds, except an entry's `at`, which keeps up to three digits of a fraction that the source wrote.
 
 ## 6. Local files
 
