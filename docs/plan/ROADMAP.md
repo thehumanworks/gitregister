@@ -58,6 +58,7 @@ M4 starts with a spike packet in `tests/e2e` against plain Git remotes, before a
 | `M2-5b-queries` | cli: `link`, `unlink`, `show`, `sessions`, `transcript` (text, Markdown, JSON, HTML), each with `--json` | M2-4-import, M2-5a |
 | `M2-6-verify-repair` | `verify` (structure, history, signatures as not checked, content), with a ledger check that reports every problem and not only the first; `repair`, which also packs (D30) and removes leftovers at any age on a file system without locks, on the person's word (D31; `Store::tidy` from M2-2b) | M2-5 |
 | `M2-2b-store-hardening` | The findings of the second-model review of M2-2 (D31): Git writers hold the lock, every ref a plan depends on is in its transaction, leftovers do not depend on the next plan, age decides without locks, 511 snapshots per session at most. Host: `remove_dir`, the store created with the `files` ref format on every Git that has the option, code commands refuse `--textconv`, `--ext-diff` and `--filters` | M2-3 (both change `crates/host`) |
+| `M2-2c-store-review` | The findings of the second-model review of M2-2b (D35): without locks no fixed-name lock file is removed by a writer, a failed lock is a failed write, ref listings are read as bytes, the snapshot count before the content, the atomic-write test | M2-2b |
 | `M2-7-e2e` | acceptance tester: the footprint, repository and crash rows of the scenario matrix, written from the specification alone | M2-3 onwards, beside the others |
 
 ## M3 packets
