@@ -1,0 +1,26 @@
+{
+  "session": "codex:01a1a110-df80-7f44-8c55-3d4e5f607182",
+  "parent": null,
+  "provider": {
+    "kind": "codex",
+    "agent": "codex",
+    "client": "codex_exec",
+    "model": "gpt-6.3-astra",
+    "version": "0.154.0"
+  },
+  "cwd": "/work/garden",
+  "started": 1793703601,
+  "ended": 1793703610,
+  "prompts": 1,
+  "responses": 1,
+  "tools": 3,
+  "tokens": 820,
+  "otherLines": 6,
+  "edits": [],
+  "calls": [],
+  "directories": [
+    "/work/garden"
+  ],
+  "partial": false,
+  "title": "How deep is the well?"
+}

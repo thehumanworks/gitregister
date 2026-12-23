@@ -349,7 +349,7 @@ fn an_error_does_not_quote_the_file() {
 fn the_formats_have_the_names_of_the_specification() {
     assert_eq!(Format::parse("generic-jsonl"), Ok(GENERIC));
     assert_eq!(GENERIC.as_str(), "generic-jsonl");
-    for name in ["codex-jsonl", "", "Generic-jsonl"] {
+    for name in ["gemini-jsonl", "", "Generic-jsonl"] {
         let error = Format::parse(name).expect_err("not read by this version");
         assert_eq!(error, AdapterError::UnsupportedFormat);
         assert!(error.to_string().contains("generic-jsonl"));

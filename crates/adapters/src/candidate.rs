@@ -17,6 +17,12 @@ pub enum Name {
         prefix: String,
         suffix: String,
     },
+    /// Any name with this beginning, this end, and this somewhere between the two.
+    Around {
+        prefix: String,
+        middle: String,
+        suffix: String,
+    },
 }
 
 impl Name {
@@ -27,6 +33,14 @@ impl Name {
             Name::Pattern { prefix, suffix } => name
                 .strip_prefix(prefix.as_str())
                 .is_some_and(|rest| rest.ends_with(suffix.as_str())),
+            Name::Around {
+                prefix,
+                middle,
+                suffix,
+            } => name
+                .strip_prefix(prefix.as_str())
+                .and_then(|rest| rest.strip_suffix(suffix.as_str()))
+                .is_some_and(|rest| rest.contains(middle.as_str())),
         }
     }
 }

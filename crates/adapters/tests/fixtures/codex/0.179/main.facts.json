@@ -1,0 +1,72 @@
+{
+  "session": "codex:01a1a06c-1400-7c2b-9d3e-4f5a6b7c8d9e",
+  "parent": null,
+  "provider": {
+    "kind": "codex",
+    "agent": "codex",
+    "client": "Codex-Desktop",
+    "model": "gpt-6.3-astra-fast-",
+    "version": "0.179.0"
+  },
+  "cwd": "/work/garden",
+  "started": 1793692801,
+  "ended": 1793692890,
+  "prompts": 2,
+  "responses": 2,
+  "tools": 7,
+  "tokens": 1850,
+  "otherLines": 17,
+  "edits": [
+    {
+      "at": 1793692819,
+      "path": "/work/garden/beds.txt"
+    },
+    {
+      "at": 1793692819,
+      "path": "/work/garden/plan.txt"
+    },
+    {
+      "at": 1793692819,
+      "path": "/work/garden/draft.txt"
+    },
+    {
+      "at": 1793692819,
+      "path": "/work/garden/final.txt"
+    },
+    {
+      "at": 1793692819,
+      "path": "/work/garden/old.txt"
+    }
+  ],
+  "calls": [
+    {
+      "start": 1793692810,
+      "end": 1793692812,
+      "cwd": "/work/garden/north beds",
+      "command": "/bin/zsh -lc 'cp notes.txt plan.txt && git commit -m '\\''Add the plan'\\'''",
+      "output": [
+        "3f78685"
+      ]
+    },
+    {
+      "start": 1793692830,
+      "end": 1793692831,
+      "cwd": "/work/garden",
+      "command": "cat 'it'\\''s here'",
+      "output": []
+    },
+    {
+      "start": 1793692865,
+      "end": 1793692890,
+      "cwd": "/work/garden",
+      "command": "/bin/zsh -lc 'sleep 600'",
+      "output": []
+    }
+  ],
+  "directories": [
+    "/work/garden",
+    "/work/garden/north beds"
+  ],
+  "partial": false,
+  "title": "Write a watering plan for the garden."
+}

@@ -1,0 +1,70 @@
+{
+  "contractVersion": 1,
+  "id": "7fa23025739d07ef3c3d1318d53a702d4af3878348043dc5220090b28fa2a58d",
+  "title": "Try it with a pond.",
+  "status": "finished",
+  "statusLabel": "Finished",
+  "provider": {
+    "kind": "codex",
+    "label": "codex",
+    "agent": "codex",
+    "model": "gpt-6.3-astra",
+    "client": "codex_exec",
+    "version": "0.179.0"
+  },
+  "actor": null,
+  "startedAt": "2026-11-03T10:00:02Z",
+  "endedAt": "2026-11-03T10:00:12Z",
+  "summary": null,
+  "links": [
+    {
+      "type": "commit",
+      "ref": "3f786850e387550fdab836ed7e6dc881de23001b",
+      "title": null,
+      "url": null
+    },
+    {
+      "type": "commit",
+      "ref": "89e6c98d92887913cadf06b2adb97f26cde4849b89e6c98d92887913cadf06b2",
+      "title": null,
+      "url": null
+    }
+  ],
+  "metrics": {
+    "steps": 2,
+    "tokens": 240,
+    "costUsd": null,
+    "activeDurationMs": 10000
+  },
+  "transcript": [
+    {
+      "id": "item-user-3",
+      "kind": "prompt",
+      "at": "2026-11-03T10:00:02.000Z",
+      "actor": null,
+      "text": "Try it with a pond.",
+      "tool": null,
+      "subType": null
+    },
+    {
+      "id": "item-agent-3",
+      "kind": "response",
+      "at": "2026-11-03T10:00:12.000Z",
+      "actor": null,
+      "text": "A pond needs no hose.",
+      "tool": null,
+      "subType": null
+    }
+  ],
+  "access": {
+    "level": "full",
+    "reason": "local",
+    "transcriptAvailable": true,
+    "redacted": []
+  },
+  "origin": {
+    "adapter": "gitregister",
+    "nativeId": "01a1a0d9-f100-7e33-9b44-2c3d4e5f6071",
+    "url": null
+  }
+}

@@ -308,6 +308,42 @@ fn session_files_of_claude_code_are_captured() {
     assert_eq!(fixture.ledger().family(&session), [&session, &agent]);
 }
 
+// REQ-CAPTURE-002, REQ-CAPTURE-010: rollout files of Codex are known by what is in them, and the thread of a sub-agent is
+// a session of its own that names the one that started it. The files are those of the adapter's tests.
+#[test]
+fn rollout_files_of_codex_are_captured() {
+    let main = include_str!("../../../adapters/tests/fixtures/codex/0.179/main.jsonl");
+    let sub = include_str!("../../../adapters/tests/fixtures/codex/0.179/sub-agent.jsonl");
+    let fixture = Fixture::with_store("sha1");
+    let session = SessionKey::new("codex:01a1a06c-1400-7c2b-9d3e-4f5a6b7c8d9e").unwrap();
+    let agent = SessionKey::new("codex:01a1a0a3-0280-7d11-8a22-1b2c3d4e5f60").unwrap();
+    for (content, key, parent, counts) in [
+        (main, &session, None, (2, 2, 7)),
+        (sub, &agent, Some(&session), (0, 1, 1)),
+    ] {
+        let out = fixture.imported(content);
+        assert!(
+            out.starts_with(&format!("captured  {}  ", key.as_str())),
+            "{out}"
+        );
+        let state = fixture.ledger().session(key).unwrap();
+        let [id] = state.current() else {
+            panic!("{state:?}");
+        };
+        let [entry] = state.entries(id) else {
+            panic!("{state:?}");
+        };
+        let body = entry.body();
+        assert_eq!(body.parent(), parent);
+        assert_eq!(body.transcript().format(), "codex-jsonl");
+        assert_eq!(body.provider().kind(), "codex");
+        let stats = body.stats();
+        assert_eq!((stats.prompts(), stats.responses(), stats.tools()), counts);
+        assert_eq!(word(&fixture.imported(content)), "unchanged");
+    }
+    assert_eq!(fixture.ledger().family(&session), [&session, &agent]);
+}
+
 // REQ-CAPTURE-003, REQ-CAPTURE-005: the same facts as one JSON document.
 #[test]
 fn json_has_the_same_facts() {
@@ -644,7 +680,7 @@ fn what_cannot_be_imported_is_refused_with_advice() {
     let fixture = Fixture::with_store("sha1");
     let path = fixture.transcript();
     let before = fixture.everything();
-    let refused = |content: &str, arguments: &[&str], expected: &str| {
+    let refused_bytes = |content: &[u8], arguments: &[&str], expected: &str| {
         fixture.put(content);
         let ran = fixture.run(&[&["import", &path], arguments].concat());
         assert_eq!((ran.status, ran.out.as_str()), (2, ""), "{expected}");
@@ -652,7 +688,18 @@ fn what_cannot_be_imported_is_refused_with_advice() {
         assert!(ran.err.contains(expected), "{}", ran.err);
         assert!(ran.err.ends_with(".\n"), "{}", ran.err);
     };
+    let refused = |content: &str, arguments: &[&str], expected: &str| {
+        refused_bytes(content.as_bytes(), arguments, expected);
+    };
     refused("", &[], "the transcript is empty");
+    // As Codex leaves its older files (REQ-CAPTURE-002).
+    for arguments in [&[][..], &["--format", "codex-jsonl"]] {
+        refused_bytes(
+            b"\x28\xb5\x2f\xfd\x04\x00",
+            arguments,
+            "`zstd -dc <file> > <another place>.jsonl`",
+        );
+    }
     refused("{\"type\":\"user\"}\n", &[], "line 1 must be the header");
     refused("not json", &[], "line 1 must be the header");
     refused(
@@ -662,7 +709,7 @@ fn what_cannot_be_imported_is_refused_with_advice() {
     );
     refused(
         EXAMPLE,
-        &["--format", "codex-jsonl"],
+        &["--format", "gemini-jsonl"],
         "it reads: generic-jsonl",
     );
     refused(

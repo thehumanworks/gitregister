@@ -1,0 +1,26 @@
+{
+  "session": "codex:01a1a0d9-f100-7e33-9b44-2c3d4e5f6071",
+  "parent": null,
+  "provider": {
+    "kind": "codex",
+    "agent": "codex",
+    "client": "codex_exec",
+    "model": "gpt-6.3-astra",
+    "version": "0.179.0"
+  },
+  "cwd": "/work/garden",
+  "started": 1793700002,
+  "ended": 1793700012,
+  "prompts": 1,
+  "responses": 1,
+  "tools": 0,
+  "tokens": 240,
+  "otherLines": 2,
+  "edits": [],
+  "calls": [],
+  "directories": [
+    "/work/garden"
+  ],
+  "partial": false,
+  "title": "Try it with a pond."
+}

@@ -28,6 +28,13 @@ impl Moment {
         })
     }
 
+    /// The time that many milliseconds after 1970-01-01 UTC, up to the end of 9999.
+    pub fn from_millis(millis: u64) -> Option<Moment> {
+        let moment = Moment::from_seconds(millis / 1000)?;
+        let millis = u16::try_from(millis % 1000).ok();
+        Some(Moment { millis, ..moment })
+    }
+
     /// The time that `text` is in RFC 3339, if it is one.
     ///
     /// A fraction is cut to milliseconds. A leap second can only be 23:59:60 in UTC and is the second after

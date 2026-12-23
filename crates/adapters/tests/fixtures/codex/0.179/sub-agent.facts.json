@@ -1,0 +1,31 @@
+{
+  "session": "codex:01a1a0a3-0280-7d11-8a22-1b2c3d4e5f60",
+  "parent": "codex:01a1a06c-1400-7c2b-9d3e-4f5a6b7c8d9e",
+  "provider": {
+    "kind": "codex",
+    "agent": "codex",
+    "client": "codex-tui",
+    "model": "gpt-6.3-astra",
+    "version": "0.179.0"
+  },
+  "cwd": "/work/garden",
+  "started": 1793696409,
+  "ended": 1793696420,
+  "prompts": 0,
+  "responses": 1,
+  "tools": 1,
+  "tokens": 130,
+  "otherLines": 12,
+  "edits": [
+    {
+      "at": 1793696409,
+      "path": "/work/garden/east.txt"
+    }
+  ],
+  "calls": [],
+  "directories": [
+    "/work/garden"
+  ],
+  "partial": false,
+  "title": null
+}

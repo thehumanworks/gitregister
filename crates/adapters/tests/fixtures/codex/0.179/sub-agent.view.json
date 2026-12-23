@@ -1,0 +1,83 @@
+{
+  "contractVersion": 1,
+  "id": "f95a38b9b78916559bfb6bc694999058e718848fd0499f353d273509baaa2bb1",
+  "title": null,
+  "status": "finished",
+  "statusLabel": "Finished",
+  "provider": {
+    "kind": "codex",
+    "label": "codex",
+    "agent": "codex",
+    "model": "gpt-6.3-astra",
+    "client": "codex-tui",
+    "version": "0.179.0"
+  },
+  "actor": null,
+  "startedAt": "2026-11-03T09:00:09Z",
+  "endedAt": "2026-11-03T09:00:20Z",
+  "summary": null,
+  "links": [
+    {
+      "type": "commit",
+      "ref": "3f786850e387550fdab836ed7e6dc881de23001b",
+      "title": null,
+      "url": null
+    },
+    {
+      "type": "commit",
+      "ref": "89e6c98d92887913cadf06b2adb97f26cde4849b89e6c98d92887913cadf06b2",
+      "title": null,
+      "url": null
+    }
+  ],
+  "metrics": {
+    "steps": 2,
+    "tokens": 130,
+    "costUsd": null,
+    "activeDurationMs": 11000
+  },
+  "transcript": [
+    {
+      "id": "exec-21",
+      "kind": "tool",
+      "at": "2026-11-03T09:00:09.000Z",
+      "actor": null,
+      "text": "",
+      "tool": {
+        "name": "apply_patch",
+        "args": {
+          "changes": {
+            "/work/garden/east.txt": {
+              "type": "add",
+              "content": "east\n"
+            }
+          }
+        },
+        "summary": null,
+        "result": "Success.\n",
+        "status": "success"
+      },
+      "subType": null
+    },
+    {
+      "id": "item-agent-21",
+      "kind": "response",
+      "at": "2026-11-03T09:00:20.000Z",
+      "actor": null,
+      "text": "The beds are dug.",
+      "tool": null,
+      "subType": null
+    }
+  ],
+  "access": {
+    "level": "full",
+    "reason": "local",
+    "transcriptAvailable": true,
+    "redacted": []
+  },
+  "origin": {
+    "adapter": "gitregister",
+    "nativeId": "01a1a0a3-0280-7d11-8a22-1b2c3d4e5f60",
+    "url": null
+  }
+}

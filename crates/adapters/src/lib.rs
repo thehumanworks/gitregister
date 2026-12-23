@@ -19,6 +19,7 @@
 
 mod candidate;
 mod claude;
+mod codex;
 mod entry;
 mod error;
 mod facts;
@@ -30,6 +31,7 @@ mod view;
 
 pub use candidate::{Candidate, Name};
 pub use claude::claude_transcripts;
+pub use codex::{CodexPart, CodexPartsError, codex_join, codex_order, codex_transcripts};
 pub use entry::{Entry, Kind, Status, Tool};
 pub use error::AdapterError;
 pub use facts::{Bounded, Call, Edit, Facts, Times, facts};

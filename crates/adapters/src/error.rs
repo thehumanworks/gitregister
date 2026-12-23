@@ -14,6 +14,10 @@ pub enum AdapterError {
     UnsupportedFormat,
     /// None of the first lines is one of a conversation with Claude Code.
     NoConversation,
+    /// The first object of the file does not state a Codex thread.
+    NoThread,
+    /// The file is compressed with zstd.
+    Compressed,
     /// The file has no line.
     Empty,
     /// The first line is not JSON within the limits of a line.
@@ -36,11 +40,19 @@ impl fmt::Display for AdapterError {
         match self {
             AdapterError::UnsupportedFormat => write!(
                 f,
-                "this version of gitregister cannot read that transcript format; it reads: generic-jsonl, claude-code-jsonl"
+                "this version of gitregister cannot read that transcript format; it reads: generic-jsonl, claude-code-jsonl, codex-jsonl"
             ),
             AdapterError::NoConversation => write!(
                 f,
                 "this is not a session file of Claude Code: none of its first 1,000 lines is a message of the conversation"
+            ),
+            AdapterError::NoThread => write!(
+                f,
+                "this is not a rollout file of Codex: its first line does not state the thread (`session_meta` with an `id`)"
+            ),
+            AdapterError::Compressed => write!(
+                f,
+                "the file is compressed with zstd, as Codex does with its older files; unpack a copy with `zstd -dc <file> > <another place>.jsonl` and take that"
             ),
             AdapterError::Empty => write!(f, "the transcript is empty; {HEADER}"),
             AdapterError::HeaderNotJson(error) => write!(f, "{HEADER}; {error}"),
@@ -56,6 +68,10 @@ impl fmt::Display for AdapterError {
             AdapterError::BadValue(key @ ("sessionId" | "agentId")) => write!(
                 f,
                 "`{key}` in the first message of this session file of Claude Code cannot be part of a session ID, which has 1 to 128 letters, digits, `.`, `_` and `-`"
+            ),
+            AdapterError::BadValue(key @ ("id" | "parent_thread_id")) => write!(
+                f,
+                "`{key}` in the first line of this rollout file of Codex cannot be the ID of a session, which has 1 to 128 letters, digits, `.`, `_` and `-` and is not that of its parent"
             ),
             AdapterError::BadValue(key) => write!(
                 f,

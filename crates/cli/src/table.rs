@@ -193,7 +193,7 @@ pub const COMMANDS: &[Command] = &[
         options: &[PROVIDER, FORMAT],
         json: true,
         help: &[
-            "Reads the transcript of a session, replaces the secrets in it, and records it in the register. The file is a session file of Claude Code (format claude-code-jsonl), or one in the format generic-jsonl: JSON lines, of which the first names the agent and the session. Which of the two it is shows in the file itself.",
+            "Reads the transcript of a session, replaces the secrets in it, and records it in the register. The file is a session file of Claude Code (format claude-code-jsonl), a rollout file of Codex (format codex-jsonl), or one in the format generic-jsonl: JSON lines, of which the first names the agent and the session. Which of the three it is shows in the file itself.",
             "Import the file again when it has grown, and the new state takes the place of the old one. For a file that did not change nothing is written. When the file was rewritten both states are kept.",
             "A file over register.maxTranscriptBytes is refused and never cut. A session that changed a file which register.exclude names is not recorded: paths from the top of the repository, with '*' and '?', and without the ':' forms of Git.",
             "It also works while capture is paused, because it is asked for.",

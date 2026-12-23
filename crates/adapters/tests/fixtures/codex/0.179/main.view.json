@@ -1,0 +1,230 @@
+{
+  "contractVersion": 1,
+  "id": "c1b708a0130c997d50305e2c49576eb3303f360ab43069683a00f7cb7b0a3083",
+  "title": "Write a watering plan for the garden.",
+  "status": "finished",
+  "statusLabel": "Finished",
+  "provider": {
+    "kind": "codex",
+    "label": "codex",
+    "agent": "codex",
+    "model": "gpt-6.3-astra-fast-",
+    "client": "Codex-Desktop",
+    "version": "0.179.0"
+  },
+  "actor": null,
+  "startedAt": "2026-11-03T08:00:01Z",
+  "endedAt": "2026-11-03T08:01:30Z",
+  "summary": null,
+  "links": [
+    {
+      "type": "commit",
+      "ref": "3f786850e387550fdab836ed7e6dc881de23001b",
+      "title": null,
+      "url": null
+    },
+    {
+      "type": "commit",
+      "ref": "89e6c98d92887913cadf06b2adb97f26cde4849b89e6c98d92887913cadf06b2",
+      "title": null,
+      "url": null
+    }
+  ],
+  "metrics": {
+    "steps": 11,
+    "tokens": 1850,
+    "costUsd": null,
+    "activeDurationMs": 88600
+  },
+  "transcript": [
+    {
+      "id": "item-user-1",
+      "kind": "prompt",
+      "at": "2026-11-03T08:00:01.400Z",
+      "actor": null,
+      "text": "Write a watering plan\nfor the garden.",
+      "tool": null,
+      "subType": null
+    },
+    {
+      "id": "item-agent-1",
+      "kind": "response",
+      "at": "2026-11-03T08:00:06.000Z",
+      "actor": null,
+      "text": "I will copy the notes first.",
+      "tool": null,
+      "subType": null
+    },
+    {
+      "id": "exec-1",
+      "kind": "tool",
+      "at": "2026-11-03T08:00:10.500Z",
+      "actor": null,
+      "text": "",
+      "tool": {
+        "name": "shell",
+        "args": {
+          "command": "/bin/zsh -lc 'cp notes.txt plan.txt && git commit -m '\\''Add the plan'\\'''"
+        },
+        "summary": null,
+        "result": "[main 3f78685] Add the plan\n",
+        "status": "success"
+      },
+      "subType": null
+    },
+    {
+      "id": "exec-2",
+      "kind": "tool",
+      "at": "2026-11-03T08:00:19.000Z",
+      "actor": null,
+      "text": "",
+      "tool": {
+        "name": "apply_patch",
+        "args": {
+          "changes": {
+            "/work/garden/beds.txt": {
+              "type": "add",
+              "content": "north\n"
+            },
+            "/work/garden/plan.txt": {
+              "type": "update",
+              "unified_diff": "@@ -1 +1 @@\n-rain\n+hose\n",
+              "move_path": null
+            },
+            "/work/garden/draft.txt": {
+              "type": "update",
+              "unified_diff": "@@ -1 +1 @@\n-a\n+b\n",
+              "move_path": "/work/garden/final.txt"
+            },
+            "/work/garden/old.txt": {
+              "type": "delete",
+              "content": "gone\n"
+            }
+          }
+        },
+        "summary": null,
+        "result": "Success. Updated the following files:\n",
+        "status": "success"
+      },
+      "subType": null
+    },
+    {
+      "id": "exec-3",
+      "kind": "tool",
+      "at": "2026-11-03T08:00:30.000Z",
+      "actor": null,
+      "text": "",
+      "tool": {
+        "name": "shell",
+        "args": {
+          "command": "cat 'it'\\''s here'"
+        },
+        "summary": null,
+        "result": "cat: it's here: No such file or directory\n",
+        "status": "failure"
+      },
+      "subType": null
+    },
+    {
+      "id": "exec-4",
+      "kind": "tool",
+      "at": "2026-11-03T08:00:32.000Z",
+      "actor": null,
+      "text": "",
+      "tool": {
+        "name": "apply_patch",
+        "args": {
+          "changes": {
+            "/work/garden/wrong.txt": {
+              "type": "update",
+              "unified_diff": "@@ -9 +9 @@\n-x\n+y\n",
+              "move_path": null
+            }
+          }
+        },
+        "summary": null,
+        "result": "The patch does not apply.",
+        "status": "failure"
+      },
+      "subType": null
+    },
+    {
+      "id": "call-5",
+      "kind": "tool",
+      "at": "2026-11-03T08:00:33.500Z",
+      "actor": null,
+      "text": "",
+      "tool": {
+        "name": "weather.forecast",
+        "args": {
+          "days": 3
+        },
+        "summary": null,
+        "result": "Dry.\nWarm.",
+        "status": "success"
+      },
+      "subType": null
+    },
+    {
+      "id": "call-6",
+      "kind": "tool",
+      "at": "2026-11-03T08:00:37.000Z",
+      "actor": null,
+      "text": "",
+      "tool": {
+        "name": "weather.history",
+        "args": {},
+        "summary": null,
+        "result": "The server is gone.",
+        "status": "failure"
+      },
+      "subType": null
+    },
+    {
+      "id": "item-agent-2",
+      "kind": "response",
+      "at": "2026-11-03T08:00:40.000Z",
+      "actor": null,
+      "text": "The plan is\ncommitted.",
+      "tool": null,
+      "subType": null
+    },
+    {
+      "id": "item-user-2",
+      "kind": "prompt",
+      "at": "2026-11-03T08:01:00.200Z",
+      "actor": null,
+      "text": "Water it now.",
+      "tool": null,
+      "subType": null
+    },
+    {
+      "id": "exec-7",
+      "kind": "tool",
+      "at": "2026-11-03T08:01:05.000Z",
+      "actor": null,
+      "text": "",
+      "tool": {
+        "name": "shell",
+        "args": {
+          "command": "/bin/zsh -lc 'sleep 600'"
+        },
+        "summary": null,
+        "result": "",
+        "status": "failure"
+      },
+      "subType": null
+    }
+  ],
+  "access": {
+    "level": "full",
+    "reason": "local",
+    "transcriptAvailable": true,
+    "redacted": []
+  },
+  "origin": {
+    "adapter": "gitregister",
+    "nativeId": "01a1a06c-1400-7c2b-9d3e-4f5a6b7c8d9e",
+    "url": null
+  }
+}

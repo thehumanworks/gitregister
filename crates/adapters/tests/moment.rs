@@ -136,6 +136,19 @@ fn seconds_end_with_the_year_9999() {
 }
 
 #[test]
+fn milliseconds_end_with_the_year_9999() {
+    let read = |millis| {
+        let moment = Moment::from_millis(millis)?;
+        Some((moment.seconds(), moment.millis()))
+    };
+    assert_eq!(read(0), Some((0, Some(0))));
+    assert_eq!(read(1_793_692_801_009), Some((1_793_692_801, Some(9))));
+    assert_eq!(read(LAST * 1000 + 999), Some((LAST, Some(999))));
+    assert_eq!(read(LAST * 1000 + 1000), None);
+    assert_eq!(read(u64::MAX), None);
+}
+
+#[test]
 fn a_record_holds_times_up_to_its_own_limit() {
     let time = |seconds| {
         let time = Moment::from_seconds(seconds).unwrap().time();
