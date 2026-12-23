@@ -54,6 +54,12 @@ The state `tried` (FORMATS §6) and its rule: an event whose handling failed is 
 
 A value that the shell fills step by step and that says at each point what to do next (read these files, ask Git this, capture these sessions, apply this plan, write these states, delete or move these events). The shape is yours; what matters is that a test can drive it with invented answers, that every answer the shell can give is a case of a closed type, and that the plan it ends with uses `core::plan::StorePlan` and `core::capture` as they are.
 
+## What is there to build on
+
+- `core::event` (accepted with M3-4 part a): `event::parse(bytes) -> Result<Parsed, EventError>` with `Parsed::Known(Event) | Newer`, `EventName::parse` and its order, `event::is_local_type` (the shape of `t` that FORMATS §6 gives every local file: the state files use it too), `Phase`, `AbsolutePath`. `core::marker::Markers`.
+- `core::link` (M3-1, and `HexWords` from M3-2). `adapters::Facts` with `title`, `unpaired`, the calls' `HexWords`; `claude_transcripts` and `candidate.rs` for the file a marker names (the Codex function comes with M3-3, which is running: take the candidates as a value, not the function).
+- `core::capture` (M2-4) and `core::plan` (M2-2, M2-2b).
+
 ## Files
 
 - `crates/core/src/drain/` (new), the `mod` line in `crates/core/src/lib.rs`, `crates/core/tests/drain/`.
