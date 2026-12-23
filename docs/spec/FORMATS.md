@@ -298,7 +298,7 @@ Events, `events/<time>-<pid>-<n>`: `<time>` is 20 decimal digits of nanoseconds 
 
 | `t` | Keys |
 |---|---|
-| `commit` | `at`, `commit`, `worktree` (absolute path), `markers` (array of providers, sorted) |
+| `commit` | `at`, `commit`, `worktree` (absolute path), `markers` (array of objects sorted by `provider`, one for each provider at most; each has `provider` and, when the marker named a session, `session`: a native session ID, ARCHITECTURE §5.2) |
 | `rewrite` | `at`, `worktree`, `how` (`amend` or `rebase`), `pairs` (array of `[old commit, new commit]`, 1 to 256; a hook that is given more writes several events) |
 | `session` | `at`, `provider`, `native` (native session ID), `phase` (`start`, `stop`, `end`), `transcript` (absolute path), `cwd` |
 | `pushed` | `at`, `remote`. Written by `pre-push`; it only says that a push to that remote was attempted (ARCHITECTURE §5.5) |

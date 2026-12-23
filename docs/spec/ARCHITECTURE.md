@@ -158,7 +158,7 @@ Hooks do one thing: write an event file and start `gitregister drain` detached, 
 | Event | Written by | Content |
 |---|---|---|
 | `session` | agent hooks (start, stop, end) | provider, native session ID, transcript path, working directory, time |
-| `commit` | `post-commit` | worktree, commit ID, time, the agent markers found in the hook's environment |
+| `commit` | `post-commit` | worktree, commit ID, time, the agent markers found in the hook's environment, each with the session it names if it names one (§5.2) |
 | `rewrite` | `post-rewrite` | worktree, `amend` or `rebase`, the old→new pairs from standard input, time |
 | `pushed` | `pre-push` | remote name, time. It says only that a push was attempted |
 
@@ -187,7 +187,7 @@ A failed event (unreadable transcript, a Git error) is logged, kept for a bounde
 One pure function in `core`, used by the drain, by session end and by `scan` (REQ-LINK-008). Input:
 
 - the commit: ID, time, worktree, changed paths (against its first parent), and for each changed path the time of the previous commit that changed it;
-- the agent markers in the committing process (empty for `scan`);
+- the agent markers in the committing process, each with the native ID of the session it names, if it names one (empty for `scan`);
 - for each session known to have worked in that worktree: its provider, the session that started it if there is one (FORMATS §3.3), the times and absolute paths of its file edits, and the start and end times of its shell tool calls, all taken from its transcript by the adapter. The time of an edit is the start of its tool call (the end when the transcript has no start): with the end, an edit and a commit made by one call would put the edit after the commit.
 
 | Evidence | Holds when |
@@ -206,13 +206,17 @@ What the evidence does and does not establish is part of the contract. `env` and
 
 A sub-session is a session like any other here: `tool-commit` and `files` hold for the session whose own transcript has the call or the edit, so a commit that a sub-agent made is linked to the sub-agent's session, and outputs name the session that started it beside it. Only the marker, which says which program committed and not which of its sessions, goes to the root of the family.
 
+**A marker that names its session** (DECISIONS D33). Some programs put the ID of the session into the environment of every command it runs, beside the marker (Claude Code: `CLAUDECODE` with `CLAUDE_CODE_SESSION_ID`; Codex: `CODEX_THREAD_ID`, which is marker and name in one). The hook records that ID when it is a valid native session ID, and nothing otherwise. When a marker names a session and that session is among the sessions given, `env:<provider>` holds for that session and for no other session of the provider, whatever `tool-commit` says. When the marker names none, or names a session that is not among those given, the row of the table decides as it does for a marker without a name. One table in `core` says, for each provider, which variable marks and which names; nothing else reads the environment for this.
+
 `scan` adds the evidence `scan` and uses the committer time, so its results say that they were found afterwards. Each row and each boundary (equal times, the same relative path in two worktrees, two sessions at once, two overlapping shell calls, a long-running command without `git` during a person's commit, a path edited before an intervening commit, more than 99,999 paths) has a table-driven test.
 
-`prepare-commit-msg` adds the trailer (when `register.trailer` is true) only if the marker is present and `state/sessions` shows exactly one session of that provider active in the worktree. It reads small state files and nothing else.
+`prepare-commit-msg` adds the trailer (when `register.trailer` is true) only if the marker is present and either names a session, which is then the session of the trailer, or `state/sessions` shows exactly one session of that provider active in the worktree. It reads small state files and nothing else.
 
 ### 5.3 Capture
 
 Triggered by `session` events with phase stop or end, by a commit that links to the session, and by `scan` and `sync`.
+
+**A session that only a marker names** (DECISIONS D33). When a `commit` event's marker names a session for which `state/sessions` has no transcript path, the drain looks for the file where the adapter says such a session lies: a pure function of the provider, the native ID, the worktree and the agents' directories, which gives at most 16 paths or directories with a name pattern (Claude Code: `<session ID>.jsonl` in the directory of `projects/` that is named after the worktree; Codex: `rollout-*-<thread ID>.jsonl` in the directories of the commit's day and the seven days before it). A file that is found is treated as if a `session` event had named it; the adapter still decides from the file's content whether it is that session. So a commit that an agent made is captured where the agent's own hooks are missing or were never trusted. Nothing else is looked for at commit time; `scan` finds the rest.
 
 **Sub-sessions** (REQ-CAPTURE-010). An adapter says, as a pure function of a transcript's path and its first lines, where the transcripts of the sessions it started lie (Claude Code: the files `subagents/agent-*.jsonl` in the directory named after the session, beside the session's file; Codex: rollout files whose first line names this session as the one that started them). Whatever captures a session captures those too, each by the steps below as a session of its own, with at most 1,000 per session and 16 levels; more are counted and reported, not captured. `import` captures the one file it is given.
 
