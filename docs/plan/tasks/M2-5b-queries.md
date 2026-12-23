@@ -1,6 +1,6 @@
 # M2-5b-queries: `link`, `unlink`, `show`, `sessions`, `transcript`
 
-Milestone: M2    Agent: implementer    Depends on: M2-2b-store-hardening, M2-3-cli, M2-4-import, M2-5a-render-pages (all accepted)
+Milestone: M2    Agent: implementer    Depends on: M2-2b-store-hardening, M2-3-cli, M2-3b-cli-fixes, M2-4-import, M2-5a-render-pages (all accepted)
 
 ## Goal
 
@@ -73,12 +73,12 @@ Without a filter it needs every session and, for the link count, every link. Rul
 - The transcript is not here: status 2, with what is known from the ledger (the summary form on standard output for `markdown`, `html` and `json`, as M2-5a and §5.2 define it, and status 0 for those, because a summary is an answer; for `text` the facts and a line that the transcript is not in this clone). Decide and show me; the rule must be one sentence.
 - Diverged: the snapshot that readers show, and one line on standard error naming the others with `--snapshot <id>` (a prefix of at least 8 digits).
 - Purged: status 1, "purged at <time>", nothing else.
-- Output is written piece by piece. `output::Answer` holds whole lines today; give it a second kind of body that writes to the output through a function, and keep the rule that a command cannot print by itself: the body gets a writer that only takes what `render` wrote. For the JSON form, characters that §7.5 escapes must not reach a terminal raw inside strings: write them as JSON escapes (surrogate pairs above U+FFFF), which `Safe::json` also has to learn. Memory: a 30 MiB transcript must not be held more than once beyond what the reader holds; measure the peak.
+- Output is written piece by piece. `output::Answer` holds whole lines today; give it a second kind of body that writes to the output through a function, and keep the rule that a command cannot print by itself: the body gets a writer that only takes what `render` wrote. For the JSON form, characters that §7.5 escapes must not reach a terminal raw inside strings: write them as JSON escapes (surrogate pairs above U+FFFF), as `Safe::json` does since M2-3b. Memory: a 30 MiB transcript must not be held more than once beyond what the reader holds; measure the peak.
 - A closed pipe (`| head`) ends quietly with status 0, in the middle of a 30 MiB transcript too.
 
 ### One list of characters
 
-ARCHITECTURE §7.5 now points to §7.6's list. `render::terminal::Safe` uses `render::visible` for which characters are written as `\u{…}` (plus line feed, CR and tab, which a one-line text has no place for). The tests of M2-3 over every character keep passing with the larger set.
+Done in M2-3b: `render::terminal::Safe` uses `render::visible`, and `Safe::json` writes surrogate pairs. Build on it; the text form of `transcript` uses the same list.
 
 ### Small, from the notes
 
