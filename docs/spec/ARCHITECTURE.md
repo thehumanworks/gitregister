@@ -271,7 +271,7 @@ Patch equivalence maps a patch ID to a set of commits, never to one. Git's stabl
 
 **What a remote may receive.** `register.<remote>.share` is `none`, `ledger`, or `all` (ledger and transcripts). A transcript goes only to a remote that has its SessionEntry, so the ledger on a remote always describes the transcripts on it, and that ledger is what authorizes, replaces and tombstones them. A team that wants links beside the code and transcripts behind tighter access uses two remotes: the code remote with `ledger`, and a second repository with `all` whose `register.<remote>.commits` names the code remote (REQ-SYNC-002).
 
-**Consent is for a destination.** `git register share <remote>` shows the fetch and push URLs that the name resolves to in the code repository (after `insteadOf` and `pushurl`, all of them) and stores them in `remotes/<remote>/consent`. `sync` resolves them again; if they differ it sends nothing to that remote and says that `share` must be run again (REQ-SYNC-001). A remote configured as a mirror is refused.
+**Consent is for a destination.** `git register share <remote>` shows the fetch and push URLs that the name resolves to in the code repository (after `insteadOf` and `pushurl`, all of them) and stores them in `remotes/<remote>/consent`. `sync` resolves them again; if they differ it sends nothing to that remote and says that `share` must be run again (REQ-SYNC-001). The consent also records the level and the `commits` remote that were shown: a level that is later raised in the configuration, or another `commits` remote, needs `share` again; a level that is lowered there applies at once. A remote configured as a mirror is refused.
 
 **Published commits.** A commit is *published for R* when it is an ancestor of, or equal to, a branch or tag head that R's `commits` remote advertises now (one `ls-remote`) and that the code repository has. Heads that are not in the code repository are skipped and counted. Remote-tracking refs are not used: they can be stale in both directions.
 
@@ -281,10 +281,12 @@ Patch equivalence maps a patch ID to a set of commits, never to one. Git's stabl
 |---|---|
 | Link, Void | Its commit is published for R, and its session's sharing state is not `never` |
 | SessionEntry | Its session's sharing state is not `never` (the default for a session of mixed scope is `never` until the user runs `allow`); the session has no purge tombstone; some link of the session that is not void is on R or eligible; and the session has no pending work, unless its state is `allow` |
-| Tombstone | Its session has any record on R |
+| Tombstone | Its session has any record on R, or one that goes in this run: an entry never arrives without the tombstone of its snapshot |
 | Record of unknown format | FORMATS §3.0 |
 
 A session has *pending work* for R when one of its links that is not void names a commit that the code repository has, that is reachable from a local branch or from `HEAD` of any worktree (a detached `HEAD` included), and that is not published for R. Its transcript describes that work too, so its new snapshots wait until the work is pushed (or dropped, unlinked or explicitly allowed). Snapshots that were published earlier stay. `private <session>` therefore keeps everything about a session local: its links as well as its transcript.
+
+A session is of mixed scope when any of its entries that this version can read says so, not only the current one: a later or a false entry can make a session more private, never less. The entry of a scrubbed snapshot is a record like any other (it holds no text and still counts for replacement); its content is never sent.
 
 A sub-session (FORMATS §3.3) goes with its root. For the rules of this table and for pending work, the links of its root and of every session between count as its own, so the transcript of a sub-agent that only read and reported is shared when the session that started it is; and where the user set no sharing state for it, the state of the nearest session above it that has one applies, so `private` on a session covers what it started.
 

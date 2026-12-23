@@ -77,3 +77,13 @@ M4 starts with a spike packet in `tests/e2e` against plain Git remotes, before a
 | `M3-7-rewrites-scan` | core, cli: `post-rewrite` and the lineage of §5.4; `scan` with `--since` | M3-5 |
 | `M3-8-e2e` | acceptance tester: the attribution, rewrite and hook rows of the scenario matrix; a real Claude Code session and a real Codex session, when the owner allows the run | M3-5 onwards |
 
+## M4 packets
+
+| Packet | Content | Depends on |
+|---|---|---|
+| `M4-1-sync-plan` | core: what a remote may receive as functions of values: the consent and whether it still stands, the sharing state of a session, eligibility, the selection with what is held back and why, what is written to a session ref on the remote, what a merge removes locally | M1, M3-0 |
+| `M4-2-sync` | cli, host: `share`, `fetch`, `sync` with `--dry-run`, `--restore` and `--accept`; transport in the code repository with the store as object directory (D18); the retry when the remote moved; the remembered refusal | M4-1, M2-6 |
+| `M4-3-signing` | cli, host: signed ledger commits and the `signatures` result of `verify` | M4-2 |
+| `M4-4-purge-scrub` | core, cli: `purge` and `scrub`, locally and on each remote, with what is not finished kept in `purging/` | M4-2 |
+| `M4-5-on-demand` | cli: a transcript that a command needs and that is not local; shallow and partial clones (REQ-NFR-009); `sync --after-push` | M4-2 |
+| `M4-6-e2e` | acceptance tester: two clones and a bare remote; the sharing, transport and deletion rows of the scenario matrix, an offline clone that syncs later | M4-2 onwards |
