@@ -26,6 +26,7 @@ Updated: 2026-12-23
 | `M1-6-ledger` | accepted, after two rounds: it found that a pair could be made impossible to unlink, which changed the format (DECISIONS D25) |
 | `M1-7-session-tree` | accepted. Its report raised six questions about what `sync` may bring back, keep or lose; all are decided in FORMATS §3.0, §3.3, §4 and ARCHITECTURE §5.5 |
 | `M1-8-review-fixes` | running: the fixes from the second-model review of M1 (`docs/plan/reviews/M1-*.md`). `cargo test` is red on two vector tests until it lands |
+| `M2-1-host` | running (the first packet of M2; it touches `crates/host` only, so it runs beside the M1 fixes) |
 | `V-1-kani-k1-k5-k7` | accepted: 13 harnesses for K1, K5 and K7, each shown to fail on broken code; all verified in 12 minutes; limits in ARCHITECTURE §8.4; SHA-256 vectors for every length from 0 to 200 bytes added |
 | `V-2-kani-k2-k3-k4-k6` | running |
 

@@ -43,3 +43,16 @@ M4 starts with a spike packet in `tests/e2e` against plain Git remotes, before a
 | `M1-5-detectors` | core: secret detectors, text units for JSON Lines, the redaction pipeline | M1-2, M1-3 |
 | `M1-6-ledger` | core: the ledger as a value: reading a tree, which links count per pair, current snapshots and the one-entry-per-snapshot rule, merge, the append-only check, what `link`, `unlink` and an observation write. Vectors: `trees.json` (ledgers, merges in every order, refused trees, plans) | M1-4 |
 | `M1-7-session-tree` | core: session trees as values: validity, what a reader uses under a ledger, merge, the commit bytes. Vectors: `trees.json` (session sections) | M1-6 |
+
+## M2 packets
+
+| Packet | Content | Depends on |
+|---|---|---|
+| `M2-1-host` | host: the `Host` trait, finding the repository, creating the store, running Git with a built environment, files, the lock, the log; a fake for the crates above | M1 |
+| `M2-2-store-io` | core: plans (objects to write, refs to move, state files). host: reading a ledger and a session tree out of the store as the values of M1, writing a plan with `fast-import` and one ref transaction, a `read` that reports every problem and not only the first | M2-1 |
+| `M2-3-cli` | cli: arguments, `--help`, `gitregister` and `git register`, error messages; `init` (the store; hooks come in M3), `status`, `doctor` | M2-2 |
+| `M2-4-import` | adapters: the generic transcript format and the AgentSession v1 view. core: the capture plan (redact, manifest, entry, what it replaces). cli: `import`, `redact --check` | M2-2, M2-3 |
+| `M2-5-queries` | render: text, Markdown, JSON, HTML. cli: `link`, `unlink`, `show`, `sessions`, `transcript`, each with `--json` | M2-4 |
+| `M2-6-verify-repair` | `verify` (structure, history, signatures as not checked, content) and `repair` | M2-5 |
+| `M2-7-e2e` | acceptance tester: the footprint, repository and crash rows of the scenario matrix, written from the specification alone | M2-3 onwards, beside the others |
+

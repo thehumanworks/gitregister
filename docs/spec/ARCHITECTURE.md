@@ -352,6 +352,7 @@ pub trait Host {
     fn create_exclusive(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError>;          // an event file: whole or not at all; false when the name is taken
     fn try_lock(&mut self, path: &str) -> Result<Locked, HostError>;                              // Held, Busy, or Unsupported by this filesystem
     fn unlock(&mut self, path: &str) -> Result<(), HostError>;
+    fn append(&mut self, path: &str, line: &[u8]) -> Result<(), HostError>;                       // the log: one write at the end
     fn remove_file(&mut self, path: &str) -> Result<(), HostError>;
     fn list_dir(&mut self, path: &str) -> Result<Vec<DirEntry>, HostError>;
     fn env(&self, name: &str) -> Option<String>;
