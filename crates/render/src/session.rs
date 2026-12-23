@@ -13,8 +13,8 @@ use crate::words::Words;
 pub struct Session<'a> {
     pub manifest: &'a Manifest,
     /// The commits that the session is linked to, by a link that is not void. A page has each once, in the order of
-    /// the IDs, however they are passed.
-    pub links: &'a [CommitId],
+    /// the IDs, however they are passed. None when they could not be read, and the page then says so.
+    pub links: Option<&'a [CommitId]>,
 }
 
 /// The kinds of entries to show, at least one.
@@ -137,7 +137,12 @@ impl<'a> Session<'a> {
             ("Tokens", stats.tokens().map(Words::count).map(Value::Ours)),
             (
                 "Linked commits",
-                Some(Value::Commits(self.links.iter().collect())),
+                Some(match self.links {
+                    Some(links) => Value::Commits(links.iter().collect()),
+                    None => {
+                        Value::Ours(Words::fixed("not read, because the register is too large"))
+                    }
+                }),
             ),
             ("Transcript", Some(Value::Ours(Words::fixed(transcript)))),
             ("Session", Some(Value::Text(body.session().as_str()))),

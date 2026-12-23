@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use register_core::ids::{CommitId, SessionId};
+use register_core::ids::{CommitId, SessionId, SessionKey};
 use register_core::json::Json;
 use register_core::query::{Filter, SessionFacts, SessionRow, session_list, sort_rows};
 use register_host::{Host, Layout, Limits, Store, StoreError};
@@ -10,9 +10,9 @@ use register_render::terminal::Safe;
 
 use crate::advice;
 use crate::code::Code;
-use crate::content::{Content, contents, has_moved, has_unknown_classes};
+use crate::content::{Content, contents, has_moved, has_records_of_any_session, touched_sessions};
 use crate::machine::Machine;
-use crate::named::ids_below;
+use crate::named::{ids_below, whole_ledger};
 use crate::output::{Answer, integer};
 use crate::place::enter_store;
 use crate::view::{Shown, UNKNOWN_CLASSES, agent, present, steps};
@@ -40,12 +40,31 @@ pub struct Asked<'a> {
 
 /// What the list is of.
 struct Found {
-    rows: Vec<(SessionRow, Content)>,
+    rows: Vec<Row>,
     /// What the number of commits of a session counts.
     counted: Counted,
-    has_unknown_classes: bool,
+    /// Whether a record of a newer format touches the list or a session in it.
+    may_be_incomplete: bool,
     /// Whether a range was asked for in a clone that may lack a part of it.
     is_cut: bool,
+}
+
+/// A session of the list, with what the store holds of it.
+struct Row {
+    row: SessionRow,
+    content: Content,
+    /// Whether a link or a withdrawal of a newer format is about a commit of it that was asked for.
+    is_touched: bool,
+}
+
+impl Row {
+    fn shown(&self) -> Shown<'_> {
+        Shown {
+            facts: &self.row.facts,
+            content: &self.content,
+            is_touched: self.is_touched,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,7 +73,7 @@ enum Counted {
     All,
     /// Those that were asked for.
     InRange,
-    /// Nothing, because the ledger is too large.
+    /// Nothing, because the ledger is too large for its links to be read.
     Nothing,
 }
 
@@ -106,7 +125,7 @@ fn find(
             return Ok(Found {
                 rows: Vec::new(),
                 counted: Counted::All,
-                has_unknown_classes: false,
+                may_be_incomplete: false,
                 is_cut,
             });
         };
@@ -114,24 +133,43 @@ fn find(
             Some(commits) => of_commits(machine, &layout, limits, &head, commits, asked.provider),
             None => whole(machine, &layout, limits, &head, asked.provider),
         };
-        let (rows, counted, has_unknown_classes) = listed.map_err(of_store)?;
-        let facts: Vec<&SessionFacts> = rows.iter().map(|row| &row.facts).collect();
+        let listed = listed.map_err(of_store)?;
+        let facts: Vec<&SessionFacts> = listed.rows.iter().map(|row| &row.facts).collect();
         let found = contents(machine, &layout, &facts).map_err(of_store)?;
         let has_moved = has_moved(machine, &layout, &head, &found).map_err(of_store)?;
         if has_moved && restarts < MAX_RESTARTS {
             restarts += 1;
             continue;
         }
+        let rows = listed
+            .rows
+            .into_iter()
+            .zip(found)
+            .map(|(row, content)| Row {
+                is_touched: listed.touched.contains(&row.facts.key),
+                row,
+                content,
+            });
+        let rows: Vec<Row> = rows.collect();
+        let mut shown = rows.iter().map(Row::shown);
         return Ok(Found {
-            rows: rows.into_iter().zip(found).collect(),
-            counted,
-            has_unknown_classes,
+            may_be_incomplete: listed.has_newer || shown.any(|one| one.may_be_incomplete()),
+            rows,
+            counted: listed.counted,
             is_cut,
         });
     }
 }
 
-type Listed = (Vec<SessionRow>, Counted, bool);
+/// What the ledger says.
+struct Listed {
+    rows: Vec<SessionRow>,
+    counted: Counted,
+    /// Whether there is a record of a newer format that can be about any session.
+    has_newer: bool,
+    /// The sessions of commits that such a record is about.
+    touched: BTreeSet<SessionKey>,
+}
 
 /// The sessions that are linked to one of these commits.
 fn of_commits<H: Host>(
@@ -157,8 +195,12 @@ fn of_commits<H: Host>(
     let ledger = ledger.map_err(|_| StoreError::Unexpected {
         operation: "cat-file",
     })?;
-    let rows = session_list(&ledger, &filter);
-    Ok((rows, Counted::InRange, part.has_unknown_classes))
+    Ok(Listed {
+        rows: session_list(&ledger, &filter),
+        counted: Counted::InRange,
+        has_newer: part.has_unknown_classes || has_records_of_any_session(&part.ledger),
+        touched: touched_sessions(&part.ledger, Some(&set)),
+    })
 }
 
 /// Every session. Of a ledger that is too large to be read whole the links are not read, and so not counted.
@@ -173,13 +215,13 @@ fn whole<H: Host>(
         provider,
         commits: None,
     };
-    match Store::new(machine, layout, limits).read_ledger(head) {
-        Ok(ledger) => {
-            let rows = session_list(&ledger, &filter);
-            return Ok((rows, Counted::All, has_unknown_classes(&ledger)));
-        }
-        Err(StoreError::TooLarge { .. }) => {}
-        Err(error) => return Err(error),
+    if let Some(ledger) = whole_ledger(&mut Store::new(machine, layout, limits), head)? {
+        return Ok(Listed {
+            rows: session_list(&ledger, &filter),
+            counted: Counted::All,
+            has_newer: has_records_of_any_session(&ledger),
+            touched: touched_sessions(&ledger, None),
+        });
     }
     let directories = ["sessions/", "tombstones/"].map(str::to_string);
     let ids: Vec<SessionId> = ids_below(machine, head, &directories)?
@@ -187,13 +229,17 @@ fn whole<H: Host>(
         .collect();
     let mut store = Store::new(machine, layout, limits);
     let mut rows = Vec::new();
-    let mut has_unknown_classes = false;
+    let mut has_newer = false;
     let mut waiting: Vec<&[SessionId]> = ids.rchunks(SESSIONS_AT_ONCE).collect();
+    if waiting.is_empty() {
+        // The classes of the ledger are looked at also when it has no such session.
+        waiting.push(&[]);
+    }
     while let Some(some) = waiting.pop() {
         match store.read_ledger_part(head, &[], some) {
             Ok(part) => {
                 rows.extend(session_list(&part.ledger, &filter));
-                has_unknown_classes = part.has_unknown_classes;
+                has_newer = part.has_unknown_classes;
             }
             // Fewer at once are smaller.
             Err(StoreError::TooLarge { .. }) if some.len() > 1 => {
@@ -204,7 +250,12 @@ fn whole<H: Host>(
         }
     }
     sort_rows(&mut rows);
-    Ok((rows, Counted::Nothing, has_unknown_classes))
+    Ok(Listed {
+        rows,
+        counted: Counted::Nothing,
+        has_newer,
+        touched: BTreeSet::new(),
+    })
 }
 
 fn lines(found: &Found, asked: &Asked<'_>, program: &str) -> Vec<Safe> {
@@ -213,6 +264,9 @@ fn lines(found: &Found, asked: &Asked<'_>, program: &str) -> Vec<Safe> {
         let is_filtered =
             asked.provider.is_some() || asked.range.is_some() || !asked.paths.is_empty();
         lines.push(match is_filtered {
+            _ if found.counted == Counted::Nothing => {
+                "No session is captured or purged that fits.".to_string()
+            }
             true => "No session is recorded that fits.".to_string(),
             false => format!(
                 "No session is recorded yet. '{program} import <file>' records one from its transcript."
@@ -235,10 +289,9 @@ fn lines(found: &Found, asked: &Asked<'_>, program: &str) -> Vec<Safe> {
         lines.push(cells.join("  ").trim_end().to_string());
     }
     if found.counted == Counted::Nothing {
-        lines.push(
-            "The register is too large to count the commits of each session here. 'sessions <range>' counts those of a range."
-                .to_string(),
-        );
+        lines.push(format!(
+            "The register is too large for its links to be read, so commits are not counted and sessions that only a link names are not listed. '{program} sessions <range>' answers for the commits of a range."
+        ));
     }
     if found.is_cut {
         lines.push(
@@ -246,25 +299,22 @@ fn lines(found: &Found, asked: &Asked<'_>, program: &str) -> Vec<Safe> {
                 .to_string(),
         );
     }
-    if found.has_unknown_classes || found.rows.iter().any(|(row, _)| row.facts.newer_format) {
+    if found.may_be_incomplete {
         lines.push(UNKNOWN_CLASSES.to_string());
     }
     lines.iter().map(|line| Safe::escape(line)).collect()
 }
 
 /// The cells of a row, as they are shown: the widths of the columns come from them.
-fn cells((row, content): &(SessionRow, Content), found: &Found) -> Vec<String> {
-    let shown = Shown {
-        facts: &row.facts,
-        content,
-    };
+fn cells(one: &Row, found: &Found) -> Vec<String> {
+    let (row, shown) = (&one.row, one.shown());
     let body = shown.body();
     let commits = things(row.commits as u64, "commit");
     let mut state = shown.state().as_str().to_string();
     if shown.is_diverged() {
         state.push_str(", diverged");
     }
-    if row.facts.newer_format {
+    if shown.may_be_incomplete() {
         state.push_str(", may be incomplete");
     }
     let cells = [
@@ -293,13 +343,9 @@ fn start_of(title: &str) -> String {
 }
 
 fn json(found: &Found) -> Vec<(String, Json)> {
-    let sessions = found.rows.iter().map(|(row, content)| {
-        let shown = Shown {
-            facts: &row.facts,
-            content,
-        };
-        let mut members = shown.json();
-        let commits = integer(row.commits as u64);
+    let sessions = found.rows.iter().map(|one| {
+        let mut members = one.shown().json();
+        let commits = integer(one.row.commits as u64);
         let name = match found.counted {
             Counted::All => Some("commits"),
             Counted::InRange => Some("commitsInRange"),
@@ -311,9 +357,10 @@ fn json(found: &Found) -> Vec<(String, Json)> {
     present([
         ("sessions", Some(Json::Array(sessions.collect()))),
         ("rangeIsCut", Some(Json::Bool(found.is_cut))),
+        ("mayBeIncomplete", Some(Json::Bool(found.may_be_incomplete))),
         (
-            "mayBeIncomplete",
-            Some(Json::Bool(found.has_unknown_classes)),
+            "linksNotRead",
+            Some(Json::Bool(found.counted == Counted::Nothing)),
         ),
     ])
 }

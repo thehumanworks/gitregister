@@ -26,6 +26,8 @@ pub use adapters::{Rng, parse_json};
 pub struct Case {
     pub manifest: Manifest,
     pub links: Vec<CommitId>,
+    /// Whether the page is told of the links, or that they were not read.
+    pub are_links_read: bool,
     pub entries: Option<Vec<Entry>>,
 }
 
@@ -42,7 +44,7 @@ impl Case {
     pub fn session(&self) -> Session<'_> {
         Session {
             manifest: &self.manifest,
-            links: &self.links,
+            links: self.are_links_read.then_some(&self.links),
         }
     }
 
@@ -93,6 +95,7 @@ pub fn case(entries: Option<Vec<Entry>>) -> Case {
     Case {
         manifest: Manifest::new(body, Some("A title".to_string())).unwrap(),
         links: adapters::links(),
+        are_links_read: true,
         entries,
     }
 }
@@ -350,6 +353,7 @@ pub fn hostile_case(rng: &mut Rng, size: usize) -> Case {
     Case {
         manifest: Manifest::new(body, title).unwrap(),
         links,
+        are_links_read: true,
         entries: maybe(rng, |rng| {
             (0..rng.below(size + 1))
                 .map(|_| hostile_entry(rng, size))
@@ -666,6 +670,10 @@ pub fn expected_facts(case: &Case) -> Vec<(&'static str, Said)> {
     let commits = at(&["links"]);
     let commits = commits.as_array().unwrap().iter();
     let commits = commits.map(|link| link.get("ref").unwrap().as_str().unwrap().to_string());
+    let linked = match case.are_links_read {
+        true => Said::Commits(commits.collect()),
+        false => Said::Ours("not read, because the register is too large".to_string()),
+    };
     let stats = case.manifest.body().stats();
     let plural = |count: u64, noun: &str| {
         let end = if count == 1 { "" } else { "s" };
@@ -705,7 +713,7 @@ pub fn expected_facts(case: &Case) -> Vec<(&'static str, Said)> {
             "Tokens",
             number("tokens").map(|tokens| Said::Ours(grouped(tokens))),
         ),
-        ("Linked commits", Some(Said::Commits(commits.collect()))),
+        ("Linked commits", Some(linked)),
         ("Transcript", Some(Said::Ours(transcript.to_string()))),
         ("Session", Some(Said::Text(session))),
         ("Session ID", text(&at(&["id"]))),

@@ -12,7 +12,7 @@ use register_render::terminal::Safe;
 use crate::advice;
 use crate::code::{Code, Commit};
 use crate::machine::Machine;
-use crate::named;
+use crate::named::{self, Name};
 use crate::output::{Answer, integer};
 use crate::place::{StoreState, enter, open, store_state, take_lock};
 use crate::view::{UNKNOWN_CLASSES, commit_json, commit_line, text};
@@ -68,41 +68,40 @@ fn record(
         return Err(advice::of_broken_store(&layout, program));
     }
     let commit = Code::new(machine, &layout, program)?.one(commit)?;
-    let head = match state {
-        StoreState::Present => open(machine, &layout)
-            .ledger_head()
-            .map_err(|error| advice::of_store(&error, program))?,
-        _ => None,
-    };
-    let session = named::session(machine, &layout, head.as_ref(), session, program)?;
+    let session = named::parse(session, program)?;
     if state == StoreState::Absent {
+        // Digits are those of a session that is recorded, and here is none.
+        session.among(&Ledger::new(), program)?;
         // Only now, when there is something to write (ARCHITECTURE section 4.1).
         machine.ensure_store().map_err(of_host)?;
     }
     let path = layout.lock();
     let lock = take_lock(machine, &path, program)?;
-    let done = write(machine, &layout, wish, &commit.id, &session, lock, program);
+    let written = write(machine, &layout, wish, &commit.id, &session, lock, program);
     // The system releases it when this program ends, if this fails.
     let _ = machine.unlock(&path);
-    Ok((commit, session, done?))
+    let (session, done) = written?;
+    Ok((commit, session, done))
 }
 
-/// Records what the person says, unless the ledger says it already. `lock` is held from before this reads the store.
+/// Records what the person says of the session that `name` names, unless the ledger says it already. `lock` is held from
+/// before this reads the store.
 fn write(
     machine: &mut impl Machine,
     layout: &Layout,
     wish: Wish,
     commit: &CommitId,
-    session: &SessionKey,
+    name: &Name,
     lock: Locked,
     program: &str,
-) -> Result<Done, String> {
+) -> Result<(SessionKey, Done), String> {
     let now = Time::new(machine.now() / 1_000_000_000)
         .ok_or("the clock of this machine is wrong, and a record needs the time. Set it right.")?;
     let of_store = |error| advice::of_store(&error, program);
-    let mut store = open(machine, layout);
     for _ in 0..TRIES {
-        let head = store.ledger_head().map_err(of_store)?;
+        let head = open(machine, layout).ledger_head().map_err(of_store)?;
+        let session = &named(machine, layout, head.as_ref(), name, program)?;
+        let mut store = open(machine, layout);
         let part = match &head {
             Some(head) => store
                 .read_ledger_part(head, std::slice::from_ref(commit), &[session.id().clone()])
@@ -131,17 +130,35 @@ fn write(
             may_be_incomplete: part.has_unknown_classes || ledger.unknown_format() > 0,
         };
         if records.is_empty() {
-            return Ok(done);
+            return Ok((session.clone(), done));
         }
         let plan = StorePlan::records(head, now, Word::Records, records);
         match store.apply(&plan, lock).map_err(of_store)? {
-            Applied::Done(_) => return Ok(done),
+            Applied::Done(_) => return Ok((session.clone(), done)),
             Applied::Moved => {}
         }
     }
     Err(format!(
         "the register was changed {TRIES} times by others meanwhile, and nothing was recorded. Run the command again."
     ))
+}
+
+/// The session that is meant, by the ledger at `head`. Only digits need a look at it.
+fn named(
+    machine: &mut impl Machine,
+    layout: &Layout,
+    head: Option<&CommitId>,
+    name: &Name,
+    program: &str,
+) -> Result<SessionKey, String> {
+    let (Name::Digits(_), Some(head)) = (name, head) else {
+        return name.among(&Ledger::new(), program);
+    };
+    let ledger = named::whole_ledger(&mut open(machine, layout), head);
+    match ledger.map_err(|error| advice::of_store(&error, program))? {
+        Some(ledger) => name.among(&ledger, program),
+        None => name.among_captured(machine, layout, head, program),
+    }
 }
 
 fn refused(error: RecordError, program: &str) -> String {

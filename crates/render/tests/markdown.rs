@@ -325,6 +325,18 @@ fn the_filter_leaves_out_entries_and_says_so() {
     assert_eq!(Kinds::new(&[]), None);
 }
 
+// REQ-QUERY-005, REQ-NFR-007, FORMATS section 8: links that were not read are said to be that, and not to be none.
+#[test]
+fn links_that_were_not_read_are_a_fact_like_the_others() {
+    let mut unread = case(Some(vec![entry(Kind::Prompt)]));
+    unread.are_links_read = false;
+    let page = unread.markdown(EVERYTHING);
+    let line = "- Linked commits: not read, because the register is too large\n";
+    assert!(page.contains(line), "{page}");
+    let wanted = expected(&unread, Kinds::ALL, None);
+    assert_eq!(difference(&markdown_events(&page), &wanted), None);
+}
+
 // REQ-QUERY-005
 #[test]
 fn a_page_without_entries_says_so() {

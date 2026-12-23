@@ -3,8 +3,9 @@
 use std::collections::BTreeSet;
 
 use register_core::ids::{CommitId, SessionId, SessionKey};
+use register_core::ledger::Ledger;
 use register_core::query::{Filter, session_list};
-use register_host::{Host, HostError, Layout, Repo, StoreError};
+use register_host::{Host, HostError, Layout, Repo, Store, StoreError};
 
 use crate::advice;
 use crate::place::open;
@@ -16,18 +17,19 @@ const FEWEST_DIGITS: usize = 8;
 /// The most sessions that a message lists.
 const MOST_LISTED: usize = 10;
 
-/// The session that `name` names. A key names one whether the ledger knows it or not; an ID or the start of one has to be
-/// that of exactly one session of the ledger at `head`.
-pub fn session(
-    machine: &mut impl Host,
-    layout: &Layout,
-    head: Option<&CommitId>,
-    name: &str,
-    program: &str,
-) -> Result<SessionKey, String> {
+/// What a person gave to name a session.
+pub enum Name {
+    /// The key, which names one whether the ledger knows it or not.
+    Key(SessionKey),
+    /// The first digits of a session ID, in small letters.
+    Digits(String),
+}
+
+/// Reads a name. The error is that it is none, which needs no look at the ledger.
+pub fn parse(name: &str, program: &str) -> Result<Name, String> {
     // A key has a colon, so it is never a start of an ID.
     if let Some(key) = SessionKey::new(name) {
-        return Ok(key);
+        return Ok(Name::Key(key));
     }
     let start = name.to_ascii_lowercase();
     let is_hex = start.bytes().all(|byte| byte.is_ascii_hexdigit());
@@ -37,16 +39,75 @@ pub fn session(
             repeated(name)
         ));
     }
-    let found = match head {
-        Some(head) => with_start(machine, layout, head, &start, program)?,
-        None => Vec::new(),
-    };
-    match found.as_slice() {
-        [key] => Ok(key.clone()),
-        [] => Err(format!(
-            "no session is recorded whose ID starts with '{start}'. '{program} sessions' lists the sessions, and '{program} sessions --json' also their IDs."
-        )),
-        several => Err(ambiguous(&start, several)),
+    Ok(Name::Digits(start))
+}
+
+impl Name {
+    /// The session. Digits have to be those of exactly one that `ledger` knows, by whatever record (ARCHITECTURE section
+    /// 7.5).
+    pub fn among(&self, ledger: &Ledger, program: &str) -> Result<SessionKey, String> {
+        let start = match self {
+            Name::Key(key) => return Ok(key.clone()),
+            Name::Digits(start) => start,
+        };
+        // The list has no session that is only withdrawn from commits.
+        let rows = session_list(ledger, &Filter::default()).into_iter();
+        let linked = ledger.pairs().into_iter();
+        let linked = linked.map(|pair| pair.session().clone());
+        let known = rows.map(|row| row.facts.key).chain(linked);
+        only(start, known)?.ok_or_else(|| {
+            format!(
+                "no session is recorded whose ID starts with '{start}'. '{program} sessions' lists the sessions, and '{program} sessions --json' also their IDs."
+            )
+        })
+    }
+
+    /// The same for the ledger at `head`, which is too large to be read whole. Digits are then those of a session that was
+    /// captured or purged, or of none that can be told.
+    pub fn among_captured(
+        &self,
+        machine: &mut impl Host,
+        layout: &Layout,
+        head: &CommitId,
+        program: &str,
+    ) -> Result<SessionKey, String> {
+        let start = match self {
+            Name::Key(key) => return Ok(key.clone()),
+            Name::Digits(start) => start,
+        };
+        let captured = captured(machine, layout, head, start);
+        let captured = captured.map_err(|error| advice::of_store(&error, program))?;
+        only(start, captured.into_iter())?.ok_or_else(|| {
+            format!(
+                "no captured or purged session has an ID that starts with '{start}', and the register is too large to look for it among the links. Give the key of the session, such as my-agent:run_42."
+            )
+        })
+    }
+}
+
+/// The one session whose ID has this start, if there is any. The error is that there are several.
+fn only(
+    start: &str,
+    known: impl Iterator<Item = SessionKey>,
+) -> Result<Option<SessionKey>, String> {
+    let fitting = known.filter(|key| key.id().as_str().starts_with(start));
+    let fitting: BTreeSet<SessionKey> = fitting.collect();
+    if fitting.len() > 1 {
+        let keys: Vec<SessionKey> = fitting.into_iter().collect();
+        return Err(ambiguous(start, &keys));
+    }
+    Ok(fitting.into_iter().next())
+}
+
+/// The whole ledger at `head`, or none when it is over the limits.
+pub fn whole_ledger<H: Host>(
+    store: &mut Store<'_, H>,
+    head: &CommitId,
+) -> Result<Option<Ledger>, StoreError> {
+    match store.read_ledger(head) {
+        Ok(ledger) => Ok(Some(ledger)),
+        Err(StoreError::TooLarge { .. }) => Ok(None),
+        Err(error) => Err(error),
     }
 }
 
@@ -72,28 +133,24 @@ pub fn short(id: &str) -> &str {
     id.get(..12).unwrap_or(id)
 }
 
-/// The keys of the sessions that an entry or a tombstone of the ledger names, and whose IDs have this start.
-fn with_start(
+/// The sessions that an entry or a tombstone of the ledger names, and whose IDs have this start. No link is read.
+fn captured(
     machine: &mut impl Host,
     layout: &Layout,
     head: &CommitId,
     start: &str,
-    program: &str,
-) -> Result<Vec<SessionKey>, String> {
-    let of_store = |error| advice::of_store(&error, program);
+) -> Result<Vec<SessionKey>, StoreError> {
     let first = start.get(..2).unwrap_or_default();
     let directories = ["sessions", "tombstones"].map(|class| format!("{class}/{first}/"));
-    let mut ids = ids_below(machine, head, &directories).map_err(of_store)?;
+    let mut ids = ids_below(machine, head, &directories)?;
     ids.retain(|id| id.as_str().starts_with(start));
     if ids.is_empty() {
         return Ok(Vec::new());
     }
     let ids: Vec<SessionId> = ids.into_iter().collect();
-    let part = open(machine, layout).read_ledger_part(head, &[], &ids);
-    let rows = session_list(&part.map_err(of_store)?.ledger, &Filter::default());
-    let mut keys: Vec<SessionKey> = rows.into_iter().map(|row| row.facts.key).collect();
-    keys.sort();
-    Ok(keys)
+    let part = open(machine, layout).read_ledger_part(head, &[], &ids)?;
+    let rows = session_list(&part.ledger, &Filter::default());
+    Ok(rows.into_iter().map(|row| row.facts.key).collect())
 }
 
 /// The IDs of the sessions that have a directory directly or further below these directories of the ledger. Only names are

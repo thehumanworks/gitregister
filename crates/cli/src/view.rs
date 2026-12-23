@@ -26,6 +26,8 @@ const MOST_FILES: u32 = 99_999;
 pub struct Shown<'a> {
     pub facts: &'a SessionFacts,
     pub content: &'a Content,
+    /// Whether a link or a withdrawal of a newer format is about a commit that the session is shown for.
+    pub is_touched: bool,
 }
 
 /// Whether there is a transcript to read, and if not, why.
@@ -94,6 +96,11 @@ impl<'a> Shown<'a> {
         }
     }
 
+    /// Whether a record of a newer format touches what is shown of it.
+    pub fn may_be_incomplete(&self) -> bool {
+        self.facts.newer_format || self.is_touched
+    }
+
     pub fn is_diverged(&self) -> bool {
         self.current().is_some_and(Current::diverged)
     }
@@ -149,7 +156,10 @@ impl<'a> Shown<'a> {
             ("title", self.title().map(text)),
             ("transcript", Some(self.transcript())),
             ("diverged", Some(Json::Bool(self.is_diverged()))),
-            ("mayBeIncomplete", Some(Json::Bool(self.facts.newer_format))),
+            (
+                "mayBeIncomplete",
+                Some(Json::Bool(self.may_be_incomplete())),
+            ),
         ])
     }
 
@@ -232,7 +242,11 @@ pub fn reasons(link: &LogicalLink) -> Vec<String> {
 fn reason(evidence: &Evidence, from: &str) -> String {
     match evidence {
         Evidence::Env(_) => "the committing process had the agent's marker".to_string(),
-        Evidence::ToolCommit => "a shell command of the session made the commit".to_string(),
+        // What was observed, and no more: the command need not have made the commit (ARCHITECTURE section 5.2).
+        Evidence::ToolCommit => {
+            "a shell command of the session ran Git while the commit was made, or printed its ID"
+                .to_string()
+        }
         Evidence::Files(MOST_FILES) => {
             format!(
                 "the session edited {} or more files of the commit",
@@ -318,7 +332,7 @@ mod tests {
             ("env:codex", "the committing process had the agent's marker"),
             (
                 "tool-commit",
-                "a shell command of the session made the commit",
+                "a shell command of the session ran Git while the commit was made, or printed its ID",
             ),
             ("files:1", "the session edited 1 file of the commit"),
             (

@@ -38,6 +38,7 @@ fn fixture(name: &str) -> Case {
     Case {
         manifest: adapters::manifest(&facts),
         links: adapters::links(),
+        are_links_read: true,
         entries: Some(entries.collect()),
     }
 }

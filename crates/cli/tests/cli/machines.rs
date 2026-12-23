@@ -24,6 +24,8 @@ pub struct With<H> {
     pub without_locks: bool,
     /// What another program does before each command of Git, given its arguments.
     pub meanwhile: Option<Meanwhile>,
+    /// The commands of Git that are not run, by what stands in them, and what they answer.
+    pub instead: Vec<(&'static str, Output)>,
     /// What becomes of what a hook writes.
     pub writes: Writes,
     /// The standard input.
@@ -68,6 +70,7 @@ pub fn fake(host: FakeHost, layout: Result<Layout, HostError>) -> With<FakeHost>
         not_utf8: String::new(),
         without_locks: false,
         meanwhile: None,
+        instead: Vec::new(),
         writes: Writes::Never,
         input: Box::new(empty()),
     }
@@ -83,6 +86,7 @@ pub fn watched(mut host: RealHost) -> With<RealHost> {
         not_utf8: String::new(),
         without_locks: false,
         meanwhile: None,
+        instead: Vec::new(),
         writes: Writes::Never,
         input: Box::new(empty()),
     }
@@ -155,8 +159,12 @@ impl<H: Host> Host for &mut With<H> {
         if let Some(meanwhile) = &mut self.meanwhile {
             meanwhile(args);
         }
-        let host = self.note(format!("{repo:?}: git {}", args.join(" ")));
-        host.git(repo, args, stdin)
+        let command = format!("{repo:?}: git {}", args.join(" "));
+        let mut instead = self.instead.iter();
+        if let Some((_, answer)) = instead.find(|(part, _)| command.contains(part)) {
+            return Ok(answer.clone());
+        }
+        self.note(command).git(repo, args, stdin)
     }
 
     fn run(&mut self, program: &str, args: &[&str], stdin: &[u8]) -> Result<Output, HostError> {

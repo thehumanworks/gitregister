@@ -258,6 +258,7 @@ fn the_drain_works_on_the_repository_of_the_hook() {
             not_utf8: String::new(),
             without_locks: false,
             meanwhile: None,
+            instead: Vec::new(),
             writes: Writes::Kept,
             input: Box::new(io::Cursor::new(given)),
         };

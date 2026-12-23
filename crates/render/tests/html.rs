@@ -302,6 +302,18 @@ const HEADING: [&str; 4] = [
     "start pre | dir=auto",
 ];
 
+// REQ-QUERY-005, REQ-NFR-007, FORMATS section 8: links that were not read are said to be that, and not to be none.
+#[test]
+fn links_that_were_not_read_are_a_fact_like_the_others() {
+    let mut unread = case(Some(vec![entry(Kind::Prompt)]));
+    unread.are_links_read = false;
+    let page = unread.html(Kinds::ALL);
+    let words = "not read, because the register is too large";
+    assert_eq!(page.matches(words).count(), 1, "{page}");
+    let wanted = expected(&unread, Kinds::ALL, None);
+    assert_eq!(difference(&html_events(&[page])[0], &wanted), None);
+}
+
 // REQ-QUERY-005
 #[test]
 fn the_filter_leaves_out_entries_and_says_so() {

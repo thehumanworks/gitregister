@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use register_core::ids::CommitId;
-use register_host::{GitVersion, Host, Layout, ObjectFormat, Repo};
+use register_host::{GitVersion, Host, HostError, Layout, ObjectFormat, Repo};
 
 use crate::advice;
 use crate::words::{digits, repeated};
@@ -57,7 +57,12 @@ impl<'m, H: Host> Code<'m, H> {
         if layout.git_version < NEVER_FETCHES {
             let keys = r"^(extensions\.partialclone|remote\..*\.(promisor|partialclonefilter))$";
             let (status, _) = code.ask(&["config", "--get-regexp", keys], b"")?;
-            code.can_fetch = status == 0;
+            code.can_fetch = match status {
+                0 => true,
+                // There is no such key.
+                1 => false,
+                _ => return Err(code.failed("config", status)),
+            };
         }
         Ok(code)
     }
@@ -95,6 +100,9 @@ impl<'m, H: Host> Code<'m, H> {
 
     /// The commits that `rev-list` gives for a range, of which those that change one of `paths` when there are any. When
     /// they are more than `limit` it is how many there are.
+    ///
+    /// A range is one argument, of any form that names commits for Git: `A`, `A..B`, `A..`, `..B`, `A...B`, `^A`, `A^@`,
+    /// `A^!`, `A^-`. Each name in it has to lead to a commit.
     pub fn range(
         &mut self,
         range: &str,
@@ -123,7 +131,7 @@ impl<'m, H: Host> Code<'m, H> {
         };
         let most = format!("--max-count={}", limit.saturating_add(1));
         let commits = self.described(&most, range, &names)?.ok_or_else(refused)?;
-        if commits.is_empty() && !self.is_of_commits(range)? {
+        if !self.is_of_commits(range, commits.is_empty())? {
             return Err(no_commit(range));
         }
         if commits.len() <= limit {
@@ -132,28 +140,59 @@ impl<'m, H: Host> Code<'m, H> {
         let count = self
             .rev_list(&["--count"], range, &names)?
             .ok_or_else(refused)?;
-        let count = count.trim_end().parse().map_err(|_| not_understood())?;
+        let count = count.trim_end().parse();
+        let count = count.map_err(|_| not_understood("rev-list"))?;
         Ok(Err(count))
     }
 
-    /// Whether everything that a range names is a commit or leads to one. For the name of a file or a directory `rev-list`
-    /// lists nothing and is content.
-    fn is_of_commits(&mut self, range: &str) -> Result<bool, String> {
-        let args = ["rev-parse", "--revs-only", "--end-of-options", range];
-        let (_, printed) = self.ask(&args, b"")?;
-        let ends = printed.lines().map(|id| id.trim_start_matches('^'));
-        let ends = ends.filter_map(CommitId::new);
-        let asked: String = ends
-            .map(|id| format!("{}^{{commit}}\n", id.as_str()))
-            .collect();
-        let (_, printed) = self.ask(&["cat-file", "--batch-check"], asked.as_bytes())?;
-        Ok(!printed.lines().any(|line| line.ends_with(" missing")))
+    /// Whether everything that a range names is a commit or leads to one. `rev-list` takes the name of a file or a directory
+    /// too: it lists nothing for it, and the whole history for a range that excludes it. `is_empty` says that it listed
+    /// nothing, as it does for a range without a name, such as the parents of the first commit.
+    fn is_of_commits(&mut self, range: &str, is_empty: bool) -> Result<bool, String> {
+        let args = ["--revs-only", "--end-of-options", range];
+        let printed = self.answer("rev-parse", &args, b"")?;
+        let ends = printed.split_terminator('\n');
+        let ends = ends.map(|end| CommitId::new(end.strip_prefix('^').unwrap_or(end)));
+        let ends: Option<Vec<CommitId>> = ends.collect();
+        let ends = ends.filter(|ends| is_empty || !ends.is_empty());
+        let ends = ends.ok_or_else(|| not_understood("rev-parse"))?;
+        let names = ends.iter().map(|id| format!("{}^{{commit}}", id.as_str()));
+        let kinds = self.kinds(&names.collect::<Vec<_>>())?;
+        Ok(kinds.iter().all(Option::is_some))
+    }
+
+    /// The kind of each of these objects, or none for one that is not here or does not lead to what its name asks for.
+    fn kinds(&mut self, names: &[String]) -> Result<Vec<Option<String>>, String> {
+        if names.is_empty() {
+            return Ok(Vec::new());
+        }
+        let asked: String = names.iter().map(|name| format!("{name}\n")).collect();
+        let printed = self.answer("cat-file", &["--batch-check"], asked.as_bytes())?;
+        let mut lines = printed.split_terminator('\n');
+        // `<name> missing`, or `<id> <kind> <size>`.
+        let kind = |name: &String| {
+            let line = lines.next()?;
+            if line.strip_suffix(" missing") == Some(name) {
+                return Some(None);
+            }
+            let mut words = line.split(' ');
+            let (id, kind, size) = (words.next()?, words.next()?, words.next()?);
+            let is_right = CommitId::new(id).is_some() && size.parse::<u64>().is_ok();
+            (is_right && words.next().is_none()).then(|| Some(kind.to_string()))
+        };
+        let found: Option<Vec<Option<String>>> = names.iter().map(kind).collect();
+        let found = found.filter(|_| lines.next().is_none());
+        found.ok_or_else(|| not_understood("cat-file"))
     }
 
     /// Whether the repository lacks the older commits, so that a range can end before its end.
     pub fn is_shallow(&mut self) -> Result<bool, String> {
-        let (_, printed) = self.ask(&["rev-parse", "--is-shallow-repository"], b"")?;
-        Ok(printed == "true\n")
+        let printed = self.answer("rev-parse", &["--is-shallow-repository"], b"")?;
+        match printed.as_str() {
+            "true\n" => Ok(true),
+            "false\n" => Ok(false),
+            _ => Err(not_understood("rev-parse")),
+        }
     }
 
     /// The commits that `rev-list` gives, with their subject lines, or none when it does not take the names.
@@ -178,7 +217,8 @@ impl<'m, H: Host> Code<'m, H> {
         };
         // A subject has no line feed, and it can have what other programs take for the end of a line.
         let commits: Option<Vec<Commit>> = printed.split_terminator('\n').map(one).collect();
-        commits.map(Some).ok_or_else(not_understood)
+        let commits = commits.map(Some);
+        commits.ok_or_else(|| not_understood("rev-list"))
     }
 
     fn rev_list(
@@ -217,9 +257,7 @@ impl<'m, H: Host> Code<'m, H> {
                 let known = Known::NotAsked;
                 return Ok(Some(Commit { id, known }));
             }
-            let asked = format!("{}\n", id.as_str());
-            let (_, printed) = self.ask(&["cat-file", "--batch-check"], asked.as_bytes())?;
-            if printed.ends_with(" missing\n") {
+            if self.kinds(&[id.as_str().to_string()])? == [None] {
                 let known = Known::Absent;
                 return Ok(Some(Commit { id, known }));
             }
@@ -241,6 +279,23 @@ impl<'m, H: Host> Code<'m, H> {
         Ok(found.next().filter(|_| found.len() == 0))
     }
 
+    /// What a command printed that has to succeed. Whatever one that failed printed is no answer.
+    fn answer(
+        &mut self,
+        operation: &'static str,
+        args: &[&str],
+        stdin: &[u8],
+    ) -> Result<String, String> {
+        match self.ask(&[&[operation], args].concat(), stdin)? {
+            (0, printed) => Ok(printed),
+            (status, _) => Err(self.failed(operation, status)),
+        }
+    }
+
+    fn failed(&self, operation: &'static str, status: i32) -> String {
+        advice::of_host(&HostError::GitFailed { operation, status }, self.program)
+    }
+
     /// The exit status of a command and what it printed.
     fn ask(&mut self, args: &[&str], stdin: &[u8]) -> Result<(i32, String), String> {
         let output = self.machine.git(Repo::Code, args, stdin);
@@ -258,7 +313,8 @@ fn no_commit(name: &str) -> String {
     )
 }
 
-fn not_understood() -> String {
-    "'git rev-list' gave an answer that gitregister does not understand. Check that 'git version' is a released version."
-        .to_string()
+fn not_understood(operation: &str) -> String {
+    format!(
+        "'git {operation}' gave an answer that gitregister does not understand. Check that 'git version' is a released version."
+    )
 }

@@ -15,9 +15,9 @@ use register_host::{Host, Layout, SessionContent, StoreError};
 use register_render::{Kinds, Session};
 
 use crate::advice;
-use crate::content::{has_unknown_classes, read};
+use crate::content::{has_records_of_any_session, read};
 use crate::machine::Machine;
-use crate::named::{self, short};
+use crate::named::{self, short, whole_ledger};
 use crate::output::{Answer, Form, Page};
 use crate::place::{enter_store, open};
 use crate::view::UNKNOWN_CLASSES;
@@ -47,7 +47,8 @@ struct Known {
     ledger: Ledger,
     /// The commits that it is linked to. None when the ledger is too large to look for them.
     links: Option<Vec<CommitId>>,
-    has_unknown_classes: bool,
+    /// Whether a record of a newer format can be about the session.
+    may_be_incomplete: bool,
 }
 
 /// What there is to show.
@@ -64,14 +65,20 @@ pub fn run(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Answ
 fn find(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Result<Answer, String> {
     let layout = enter_store(machine, program)?;
     let of_store = |error| advice::of_store(&error, program);
+    let name = named::parse(asked.session, program)?;
     let mut restarts = 0;
     loop {
         let head = open(machine, &layout).ledger_head().map_err(of_store)?;
-        let key = named::session(machine, &layout, head.as_ref(), asked.session, program)?;
         let Some(head) = head else {
+            let key = name.among(&Ledger::new(), program)?;
             return Ok(never_captured(&key, program).answer(&key));
         };
-        let known = known(machine, &layout, &head, &key).map_err(of_store)?;
+        let whole = whole_ledger(&mut open(machine, &layout), &head).map_err(of_store)?;
+        let key = match &whole {
+            Some(ledger) => name.among(ledger, program)?,
+            None => name.among_captured(machine, &layout, &head, program)?,
+        };
+        let known = known(machine, &layout, &head, whole, &key).map_err(of_store)?;
         let current = match choose(&known.ledger, &key, asked.snapshot, program)? {
             Chosen::Shown(current) => current,
             Chosen::Nothing(missing) => return Ok(missing.answer(&key)),
@@ -86,6 +93,7 @@ fn find(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Result<
             Err(
                 error @ (StoreError::Session { .. }
                 | StoreError::SessionCommit { .. }
+                | StoreError::TooLarge { .. }
                 | StoreError::Damaged { .. }),
             ) => {
                 let why = advice::of_unreadable_store(&error, &layout, program);
@@ -118,35 +126,37 @@ fn find(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Result<
     }
 }
 
-/// What the ledger has of the session. The links of a session are among those of all commits, so this reads them all.
+/// What the ledger has of the session. The links of a session are among those of all commits, so they are known only from
+/// the whole ledger, which is none when it is over the limits.
 fn known(
     machine: &mut impl Host,
     layout: &Layout,
     head: &CommitId,
+    whole: Option<Ledger>,
     key: &SessionKey,
 ) -> Result<Known, StoreError> {
-    let mut store = open(machine, layout);
-    match store.read_ledger(head) {
-        Ok(ledger) => {
+    let is_newer = |ledger: &Ledger| ledger.has_unknown_format_of_session(key.id());
+    Ok(match whole {
+        Some(ledger) => {
             let pairs = ledger.pairs().into_iter();
             let pairs = pairs.filter(|pair| pair.session() == key && !pair.links().is_empty());
             let links = pairs.map(|pair| pair.commit().clone()).collect();
-            Ok(Known {
+            Known {
                 links: Some(links),
-                has_unknown_classes: has_unknown_classes(&ledger),
+                may_be_incomplete: has_records_of_any_session(&ledger) || is_newer(&ledger),
                 ledger,
-            })
+            }
         }
-        Err(StoreError::TooLarge { .. }) => {
-            let part = store.read_ledger_part(head, &[], &[key.id().clone()])?;
-            Ok(Known {
+        None => {
+            let ids = [key.id().clone()];
+            let part = open(machine, layout).read_ledger_part(head, &[], &ids)?;
+            Known {
                 links: None,
-                has_unknown_classes: part.has_unknown_classes,
+                may_be_incomplete: part.has_unknown_classes || is_newer(&part.ledger),
                 ledger: part.ledger,
-            })
+            }
         }
-        Err(error) => Err(error),
-    }
+    })
 }
 
 /// The snapshot to show: the one that was asked for, or the one that readers show (FORMATS section 3.3).
@@ -247,16 +257,10 @@ fn page(
             others.join(" or ")
         ));
     }
-    if known.links.is_none() {
-        notes.push(
-            "the register is too large to look for the commits of one session, so none is named."
-                .to_string(),
-        );
-    }
-    if known.has_unknown_classes || session_facts(&known.ledger, session).newer_format {
+    if known.may_be_incomplete {
         notes.push(UNKNOWN_CLASSES.to_string());
     }
-    let links = known.links.clone().unwrap_or_default();
+    let links = known.links.clone();
     Ok(Answer {
         page: Some(written(manifest, links, content, asked.form, asked.kinds)),
         notes,
@@ -266,7 +270,7 @@ fn page(
 
 fn written(
     manifest: Manifest,
-    links: Vec<CommitId>,
+    links: Option<Vec<CommitId>>,
     content: SessionContent,
     form: Form,
     kinds: Kinds,
@@ -274,7 +278,7 @@ fn written(
     Box::new(move |sheet| {
         let session = Session {
             manifest: &manifest,
-            links: &links,
+            links: links.as_deref(),
         };
         // The same bytes were read before, to know that they can be.
         let entries = read(&manifest, content.transcript().unwrap_or_default());

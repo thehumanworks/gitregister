@@ -40,7 +40,8 @@
               "observations": 1
             }
           ],
-          "withdrawn": false
+          "withdrawn": false,
+          "withdrawals": []
         },
         {
           "key": "codex:purged",
@@ -66,7 +67,8 @@
               "observations": 1
             }
           ],
-          "withdrawn": false
+          "withdrawn": false,
+          "withdrawals": []
         },
         {
           "key": "my-agent:run_42",
@@ -118,6 +120,7 @@
             }
           ],
           "withdrawn": false,
+          "withdrawals": [],
           "firstPrompt": {
             "text": "Pick up issue 1.",
             "bytesLeftOut": 0
@@ -146,7 +149,13 @@
           "mayBeIncomplete": false,
           "links": [],
           "withdrawn": true,
-          "withdrawnAt": "2027-01-15T08:00:00Z"
+          "withdrawnAt": "2027-01-15T08:00:00Z",
+          "withdrawals": [
+            {
+              "at": "2027-01-15T08:00:00Z",
+              "answered": false
+            }
+          ]
         }
       ],
       "mayBeIncomplete": false

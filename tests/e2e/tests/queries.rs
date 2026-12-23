@@ -938,6 +938,97 @@ fn queries_without_a_store_say_what_to_do() {
     }
 }
 
+// REQ-LINK-009, REQ-QUERY-005: a session that `sessions` lists could not be named by the ID that `sessions` gives.
+#[test]
+fn a_session_known_from_a_link_is_named_by_its_id() {
+    let sandbox = Sandbox::new();
+    let repo = sandbox.registered("code");
+    repo.register(&["link", "HEAD", SESSION]).ok();
+    let document = repo.register(&["sessions", "--json"]).ok().json();
+    let id = document.at("sessions").items()[0]
+        .at("id")
+        .text()
+        .to_string();
+    assert_eq!(id, session_id(SESSION));
+    for name in [&id[..], &id[..8]] {
+        repo.register_watched(&["unlink", "HEAD", name]).ok();
+        assert_eq!(open_voids(&repo.store(), &repo.head(), SESSION).len(), 1);
+        // Only the withdrawal and the link that it covers name the session now.
+        repo.register_watched(&["link", "HEAD", name]).ok();
+        assert!(open_voids(&repo.store(), &repo.head(), SESSION).is_empty());
+    }
+    let run = repo.register_watched(&["transcript", &id[..8]]);
+    run.refused(2).says(SESSION).says("never captured");
+    repo.store().assert_sound();
+}
+
+// REQ-QUERY-001, REQ-QUERY-005: a question about a range that names a file would be answered for the whole history.
+#[test]
+fn a_range_from_a_file_or_a_directory_is_refused() {
+    let sandbox = Sandbox::new();
+    let repo = with_sample(&sandbox);
+    repo.register(&["link", "HEAD", SESSION]).ok();
+    let file = repo.git(&["ls-files"]).lines().next().unwrap().to_string();
+    for end in [format!("HEAD:{file}"), "HEAD^{tree}".to_string()] {
+        for range in [format!("{end}..HEAD"), format!("HEAD..{end}")] {
+            for command in ["show", "sessions"] {
+                let run = repo.register_watched(&[command, &range]);
+                run.refused(2).says(&range).hides(SESSION);
+            }
+        }
+    }
+}
+
+// REQ-QUERY-001, REQ-LINK-009: nobody would see that a link was withdrawn once and that a person brought it back.
+#[test]
+fn show_all_has_the_history_of_a_pair() {
+    let sandbox = Sandbox::new();
+    let repo = sandbox.registered("code");
+    repo.register(&["link", "HEAD", SESSION]).ok();
+    repo.register(&["unlink", "HEAD", SESSION]).ok();
+    repo.register(&["show", "HEAD"]).ok().says(SHOW_WITHDRAWN);
+    repo.register(&["link", "HEAD", SESSION]).ok();
+    let history = |args: &[&str]| -> Vec<bool> {
+        let document = repo.register(args).ok().json();
+        let commits = document.at("commits").items();
+        let session = &commits[0].at("sessions").items()[0];
+        let withdrawals = session.at("withdrawals").items().iter();
+        withdrawals
+            .map(|one| {
+                assert!(one.at("at").text().ends_with('Z'));
+                *one.at("answered") == Json::parse("true").unwrap()
+            })
+            .collect()
+    };
+    let all = ["show", "HEAD", SHOW_WITHDRAWN];
+    assert_eq!(history(&["show", "HEAD", "--json"]), [true]);
+    let run = repo.register_watched(&all);
+    run.ok().says(SESSION).says("withdrawn");
+    repo.register(&["show", "HEAD"]).ok().hides("withdrawn");
+    repo.register(&["unlink", "HEAD", SESSION]).ok();
+    assert_eq!(history(&[&all[..], &["--json"]].concat()), [true, false]);
+}
+
+// REQ-NFR-007, REQ-QUERY-005: a clone with an older gitregister would report that nobody worked on a commit.
+#[test]
+fn a_link_of_a_newer_version_is_not_passed_over() {
+    let sandbox = Sandbox::new();
+    for (class, kind) in [("links", "link"), ("voids", "void")] {
+        let repo = sandbox.registered(class);
+        let head = repo.head();
+        let record = format!("{{\"commit\":\"{head}\",\"t\":\"{kind}\",\"v\":2}}");
+        let id = e2e::sha256::hex(record.as_bytes());
+        let path = format!("{class}/{}/{head}/{id}", &head[..2]);
+        repo.store().add_records(&[(path, record.into_bytes())]);
+        for args in [&["sessions"][..], &["sessions", "HEAD"], &["show", "HEAD"]] {
+            repo.register_watched(args).ok().says("newer gitregister");
+            let document = repo.register(&[args, &["--json"]].concat()).ok().json();
+            let flag = document.at("mayBeIncomplete");
+            assert_eq!(*flag, Json::parse("true").unwrap(), "{args:?}");
+        }
+    }
+}
+
 // REQ-LEDGER-001, REQ-STORE-001: a query would write a record.
 #[test]
 fn queries_change_nothing_in_the_store() {

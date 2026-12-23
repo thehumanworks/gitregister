@@ -6,7 +6,6 @@ use register_host::Limits;
 use register_kernel::names::LEDGER_REF;
 
 use crate::import::EXAMPLE;
-use crate::machines::watched;
 use crate::recorded::{linked, tombstone};
 use crate::{Fixture, git, real, run_on};
 
@@ -182,14 +181,6 @@ fn what_names_no_commit_is_refused() {
         let out = fixture.ok(&["sessions", name]);
         assert_eq!(out, "No session is recorded that fits.\n", "{name}");
     }
-    // The check costs nothing when there are commits.
-    for (name, is_checked) in [("HEAD", false), ("HEAD~1", false), ("HEAD..HEAD", true)] {
-        let mut machine = watched(real(&fixture.code));
-        assert_eq!(run_on(&["sessions", name], &mut machine).status, 0);
-        let mut calls = machine.calls.iter();
-        let found = calls.any(|call| call.contains("--revs-only"));
-        assert_eq!(found, is_checked, "{name} {:?}", machine.calls);
-    }
 }
 
 // REQ-INST-005: nothing is recorded yet, and that is no failure.
@@ -236,16 +227,18 @@ fn a_ledger_over_the_limits_is_listed_without_counts() {
     };
     for limits in [files, bytes] {
         let out = list(limits, None, false);
-        // A session that only a link names is not found without reading the links.
+        // A session that only a link names is not found without reading the links, and the last line says so.
         let expected = [KEY, "codex:gone", "codex:same", "codex:old", "codex:purged"];
         assert_eq!(keys(&out), expected, "{out}");
         assert!(!out.contains(" commit "), "{out}");
-        let note = "The register is too large to count the commits of each session here.";
-        assert_eq!(out.matches(note).count(), 1, "{out}");
+        let note = "The register is too large for its links to be read, so commits are not counted and sessions that only a link names are not listed.";
+        assert!(out.lines().last().unwrap().starts_with(note), "{out}");
         assert_eq!(keys(&list(limits, Some("my-agent"), false)), [KEY]);
         let json = list(limits, None, true);
         assert!(
-            !json.contains("\"commits") && json.contains("codex:old"),
+            !json.contains("\"commits")
+                && json.contains("codex:old")
+                && json.ends_with("\"linksNotRead\":true}\n"),
             "{json}"
         );
     }

@@ -9,10 +9,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use register_adapters::{Entries, Entry, Format, Kind, Limits, entries};
-use register_core::ids::{CommitId, SessionId};
+use register_core::ids::{CommitId, SessionId, SessionKey};
 use register_core::ledger::{Content as Bytes, Leaf, Ledger, MODE_FILE, Stored};
 use register_core::query::{Current, SessionFacts, Standing};
-use register_core::record::{Body, Manifest, Parsed, parse};
+use register_core::record::{Body, EnvelopeKey, Manifest, Parsed, parse};
 use register_core::session_tree::{SessionTree, SessionTreeProblem};
 use register_host::{Host, HostError, Layout, Object, ObjectKind, Repo, StoreError};
 use register_kernel::limits::MAX_CANONICAL_BYTES;
@@ -158,10 +158,27 @@ pub fn has_moved<H: Host>(
     Ok(open(machine, layout).ledger_head()?.as_ref() != Some(head))
 }
 
-/// Whether the ledger has a record of a class that this version does not know. Such a record has no key that it can read.
-pub fn has_unknown_classes(ledger: &Ledger) -> bool {
+/// Whether the ledger has a record of a newer format that can be about any session. One of a class that this version does
+/// not know has no key that it can read, and a link or a withdrawal says only which commit it is about.
+pub fn has_records_of_any_session(ledger: &Ledger) -> bool {
     let mut records = ledger.records_under("");
-    records.any(|(_, stored)| matches!(stored, Stored::Unknown { key: None, .. }))
+    records.any(|(_, stored)| match stored {
+        Stored::Known(_) => false,
+        Stored::Unknown { key, .. } => !matches!(key, Some(EnvelopeKey::Session(_))),
+    })
+}
+
+/// The sessions with a link to or a withdrawal from one of these commits, or from any, about which there is also a link or a
+/// withdrawal of a newer format. It can add, withdraw or bring back a link of theirs.
+pub fn touched_sessions(
+    ledger: &Ledger,
+    commits: Option<&BTreeSet<CommitId>>,
+) -> BTreeSet<SessionKey> {
+    let pairs = ledger.pairs().into_iter().filter(|pair| {
+        commits.is_none_or(|commits| commits.contains(pair.commit()))
+            && ledger.has_unknown_format_of_commit(pair.commit())
+    });
+    pairs.map(|pair| pair.session().clone()).collect()
 }
 
 /// Where the format of a session tree and the two files of the shown snapshot are.

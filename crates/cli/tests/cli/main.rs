@@ -17,11 +17,14 @@ mod machines;
 #[allow(dead_code)] // allow: shared with the tests of the host, which use more of it
 mod make;
 mod measure;
+mod naming;
 mod outcome;
 mod parsing;
+mod partial;
 #[path = "../../../host/tests/store/plant.rs"]
 #[allow(dead_code)] // allow: shared with the tests of the host, which use more of it
 mod plant;
+mod ranges;
 mod recorded;
 mod redact;
 mod scope;

@@ -8,8 +8,6 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
-use register_kernel::names::{self, LedgerPath};
-
 use crate::ids::{CommitId, SessionKey, SnapshotId, Time};
 use crate::ledger::{Ledger, LogicalLink, Pair, SessionState, Stored};
 use crate::record::{Body, EnvelopeKey, Manifest, SessionEntry};
@@ -33,6 +31,16 @@ pub struct LinkedSession {
     pub links: Vec<LogicalLink>,
     /// When the pair was withdrawn, if it is: the earliest withdrawal that nobody answered.
     pub withdrawn: Option<Time>,
+    /// Every withdrawal of the pair, the oldest first.
+    pub withdrawals: Vec<Withdrawal>,
+}
+
+/// A person said that a session did not work on a commit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Withdrawal {
+    pub at: Time,
+    /// Whether a person linked the pair again afterwards (FORMATS section 3.2).
+    pub answered: bool,
 }
 
 /// What the ledger says about a session.
@@ -116,10 +124,15 @@ pub struct SessionRow {
 pub fn commit_sessions(ledger: &Ledger, commit: &CommitId, with_withdrawn: bool) -> CommitAnswer {
     let pairs = ledger.pairs_of_commit(commit).into_iter();
     let shown = pairs.filter(|pair| !pair.links().is_empty() || with_withdrawn);
-    let sessions = shown.map(|pair| LinkedSession {
-        facts: session_facts(ledger, pair.session()),
-        links: pair.links().to_vec(),
-        withdrawn: withdrawn_at(ledger, &pair),
+    let sessions = shown.map(|pair| {
+        let withdrawals = withdrawals(ledger, &pair);
+        let mut open = withdrawals.iter().filter(|one| !one.answered);
+        LinkedSession {
+            facts: session_facts(ledger, pair.session()),
+            links: pair.links().to_vec(),
+            withdrawn: open.next().map(|first| first.at),
+            withdrawals,
+        }
     });
     CommitAnswer {
         commit: commit.clone(),
@@ -252,16 +265,24 @@ fn ended(facts: &SessionFacts) -> Option<Time> {
     }
 }
 
-/// The time of the earliest void of the pair that is open.
-fn withdrawn_at(ledger: &Ledger, pair: &Pair) -> Option<Time> {
+/// The voids of the pair, by time.
+fn withdrawals(ledger: &Ledger, pair: &Pair) -> Vec<Withdrawal> {
     let commit = pair.commit().as_str();
-    let voids = pair.open_voids().iter().filter_map(|id| {
-        let record = id.as_str();
-        let path = names::ledger_path(LedgerPath::Void { commit, record })?;
-        match ledger.get(&path)?.known()?.body() {
-            Body::Void(void) => Some(void.at()),
-            Body::Link(_) | Body::Session(_) | Body::Tombstone(_) => None,
+    let Some(fan_out) = commit.get(..2) else {
+        return Vec::new();
+    };
+    let directory = format!("voids/{fan_out}/{commit}/");
+    let voids = ledger.records_under(&directory).filter_map(|(_, stored)| {
+        let record = stored.known()?;
+        match record.body() {
+            Body::Void(void) if void.session() == pair.session() => Some(Withdrawal {
+                at: void.at(),
+                answered: !pair.open_voids().contains(record.id()),
+            }),
+            Body::Void(_) | Body::Link(_) | Body::Session(_) | Body::Tombstone(_) => None,
         }
     });
-    voids.min()
+    let mut voids: Vec<Withdrawal> = voids.collect();
+    voids.sort_by_key(|one| one.at);
+    voids
 }

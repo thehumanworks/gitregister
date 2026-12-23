@@ -311,6 +311,35 @@ fn a_view_without_links_or_entries_has_empty_lists() {
     );
 }
 
+// REQ-QUERY-005, REQ-NFR-007, FORMATS section 8: links that were not read are said to be missing. Nothing else in the view
+// changes, and a view with the links is the one that `write_view` gives.
+#[test]
+fn links_that_were_not_read_are_named() {
+    let entries = [entry(Kind::Prompt)];
+    let view = |links: Option<&[CommitId]>, is_local: bool| {
+        let mut out = String::new();
+        let entries = is_local.then(|| entries.iter().cloned());
+        write_filtered_view(&some_manifest(), links, entries, |_| true, &mut out).unwrap();
+        out
+    };
+    for (is_local, before, after) in [
+        (true, "\"redacted\":[]", "\"redacted\":[\"links\"]"),
+        (
+            false,
+            "\"redacted\":[\"transcript\"]",
+            "\"redacted\":[\"transcript\",\"links\"]",
+        ),
+    ] {
+        let none = view(Some(&[]), is_local);
+        assert!(none.contains(before) && none.contains("\"links\":[],"));
+        assert_eq!(view(None, is_local), none.replace(before, after));
+        let mut same = String::new();
+        let all = is_local.then(|| entries.iter().cloned());
+        write_view(&some_manifest(), &links(), all, &mut same).unwrap();
+        assert_eq!(view(Some(&links()), is_local), same);
+    }
+}
+
 // REQ-QUERY-005, ARCHITECTURE section 7.5: a filter changes which entries are in the view and nothing else.
 #[test]
 fn a_filter_leaves_every_number_alone() {
@@ -336,7 +365,7 @@ fn a_filter_leaves_every_number_alone() {
         let mut out = String::new();
         let is_shown = |entry: &Entry| shown.contains(&entry.kind);
         let all = Some(entries.iter().cloned());
-        write_filtered_view(&some_manifest(), &links(), all, is_shown, &mut out).unwrap();
+        write_filtered_view(&some_manifest(), Some(&links()), all, is_shown, &mut out).unwrap();
         let kept = entries.iter().filter(|entry| is_shown(entry));
         let kept = view_of(kept.cloned().collect());
         let Json::Object(members) = parse_json(&out) else {

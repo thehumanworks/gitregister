@@ -30,14 +30,15 @@ pub fn write_view<I>(
 where
     I: Iterator<Item = Entry> + Clone,
 {
-    write_filtered_view(manifest, links, entries, |_| true, out)
+    write_filtered_view(manifest, Some(links), entries, |_| true, out)
 }
 
 /// Writes the view as `write_view` does, with only the entries for which `is_shown` says so. Everything else in it is
-/// that of the whole session, so `entries` are all of them here too.
+/// that of the whole session, so `entries` are all of them here too. `links` is `None` when they could not be read, and the
+/// view then says so.
 pub fn write_filtered_view<I>(
     manifest: &Manifest,
-    links: &[CommitId],
+    links: Option<&[CommitId]>,
     entries: Option<I>,
     is_shown: impl Fn(&Entry) -> bool,
     out: &mut impl Write,
@@ -54,7 +55,8 @@ where
         .saturating_add(stats.tools());
     let is_local = entries.is_some();
     let active = entries.clone().and_then(active_millis);
-    let links: BTreeSet<&CommitId> = links.iter().collect();
+    let are_links_read = links.is_some();
+    let links: BTreeSet<&CommitId> = links.unwrap_or_default().iter().collect();
 
     out.write_char('{')?;
     for (key, value) in [
@@ -103,11 +105,14 @@ where
     }
     out.write_str("],")?;
 
-    let (level, reason, redacted) = if is_local {
+    let (level, reason, mut redacted) = if is_local {
         ("full", "local", Vec::new())
     } else {
         ("summary", "not-local", vec![text("transcript")])
     };
+    if !are_links_read {
+        redacted.push(text("links"));
+    }
     let access = object([
         ("level", text(level)),
         ("reason", text(reason)),

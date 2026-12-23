@@ -84,6 +84,8 @@ pub fn newer(key: &SessionKey) -> Missing {
 
 /// `why` ends with what to do next.
 pub fn damaged(key: &SessionKey, why: &str) -> Missing {
+    // Said once is enough.
+    let why = why.strip_prefix("The register is damaged: ").unwrap_or(why);
     let problem = format!(
         "the transcript of {} is damaged, so nothing of it is printed. {why}",
         key.as_str()

@@ -36,7 +36,7 @@ fn rendered(fixture: &Fixture, form: &str, kinds: Kinds) -> String {
         .collect();
     let session = Session {
         manifest,
-        links: &links,
+        links: Some(&links),
     };
     let read = || {
         let bytes = content.transcript()?;
@@ -55,7 +55,7 @@ fn rendered(fixture: &Fixture, form: &str, kinds: Kinds) -> String {
         "html" => html::write_session(&session, read(), kinds, &mut out),
         _ => {
             let is_shown = |entry: &Entry| kinds.contains(entry.kind);
-            write_filtered_view(manifest, &links, read(), is_shown, &mut out).unwrap();
+            write_filtered_view(manifest, Some(&links), read(), is_shown, &mut out).unwrap();
             out.push('\n');
             Ok(())
         }
@@ -279,6 +279,7 @@ fn without_a_transcript_nothing_is_printed() {
                 for part in says.iter().chain(&[KEY]) {
                     assert!(ran.err.contains(part), "{state} {form}: {}", ran.err);
                 }
+                assert!(ran.err.matches("is damaged").count() <= 1, "{}", ran.err);
                 if form == "json" {
                     let error = ran.err.trim_end().strip_prefix("gitregister: ");
                     let removed = match removed_at {
@@ -609,6 +610,9 @@ fn a_terminal_gets_colours() {
         };
         let (coloured, plain) = (print(true), print(false));
         assert_eq!(coloured.contains('\u{1b}'), has_colour, "{arguments:?}");
+        // What is as it should be has no colour.
+        let is_page = arguments == ["show", "HEAD"];
+        assert_eq!(coloured.contains("transcript  here\n"), is_page);
         let codes = ["\u{1b}[31m", "\u{1b}[32m", "\u{1b}[33m", "\u{1b}[0m"];
         let bare = codes
             .iter()

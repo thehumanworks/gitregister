@@ -1,13 +1,17 @@
 //! `show`.
 
-use register_core::record::{Body, Record, SessionEntry};
+use std::cell::Cell;
+
+use register_core::ids::CommitId;
+use register_core::json::write;
+use register_core::record::{Body, Record, SessionEntry, Void};
 use register_kernel::names::{LEDGER_REF, SESSION_FORMAT};
 
 use crate::disturbed::Disturbed;
 use crate::import::{EXAMPLE, MORE};
 use crate::machines::watched;
 use crate::plant::{self, file};
-use crate::recorded::{key, linked, tombstone, transcript};
+use crate::recorded::{at, key, linked, tombstone, transcript};
 use crate::{Fixture, Footprint, copy, everything, git, make, real, run_on};
 
 const KEY: &str = "my-agent:run_42";
@@ -106,7 +110,7 @@ fn a_commit_with_sessions_in_every_state() {
   my-agent:run_42  My-Agent m-1  2026-09-29 17:39 UTC  4 steps in 54 s
     link        agent      the committing process had the agent's marker (env:my-agent)
                            the session edited 2 files of the commit (files:2)
-                           a shell command of the session made the commit (tool-commit)
+                           a shell command of the session ran Git while the commit was made, or printed its ID (tool-commit)
     link        manual     linked by hand
     transcript  here
     prompt      Pick up issue 1.
@@ -132,7 +136,11 @@ fn nothing_linked_and_withdrawn_links() {
     assert_eq!(fixture.ok(&["show", "HEAD"]), nothing);
     fixture.timed(&["link", "HEAD", KEY]);
     fixture.timed(&["unlink", "HEAD", KEY]);
-    assert_eq!(fixture.ok(&["show", "HEAD"]), nothing);
+    let withdrawn = |says: &str| format!("{}  two\n  no sessions linked: {says}\n", &head[..12]);
+    assert_eq!(
+        fixture.ok(&["show", "HEAD"]),
+        withdrawn("1 was withdrawn, and 'gitregister show --all' shows it")
+    );
     assert_eq!(
         fixture.ok(&["show", "--all", "HEAD"]),
         format!(
@@ -140,6 +148,84 @@ fn nothing_linked_and_withdrawn_links() {
             &head[..12]
         )
     );
+    fixture.ok(&["unlink", "HEAD", "codex:2"]);
+    assert_eq!(
+        fixture.ok(&["show", "HEAD"]),
+        withdrawn("2 were withdrawn, and 'gitregister show --all' shows them")
+    );
+    // One that is linked again, or beside a session that is linked, needs no such words.
+    fixture.ok(&["link", "HEAD", "codex:2"]);
+    assert!(!fixture.ok(&["show", "HEAD"]).contains("withdrawn"));
+}
+
+// REQ-QUERY-001, REQ-LINK-009, DECISIONS D28: the history of a pair. A withdrawal that a person answered is shown with
+// `--all`, and a program gets it always.
+#[test]
+fn every_withdrawal_has_its_line() {
+    let fixture = Fixture::with_store("sha1");
+    let minute = Cell::new(0);
+    let run = |arguments: &[&str]| {
+        let mut machine = Disturbed::new(&fixture.code);
+        machine.now += minute.get() * 60_000_000_000;
+        minute.set(minute.get() + 1);
+        let ran = run_on(arguments, &mut machine);
+        assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{arguments:?}");
+    };
+    let start = format!("{}  two\n  {KEY}\n", &fixture.id("HEAD")[..12]);
+    let page = |lines: &[&str]| {
+        let lines: String = lines.iter().map(|line| format!("    {line}\n")).collect();
+        format!("{start}{lines}")
+    };
+    let by_hand = "link        manual     linked by hand";
+    let none = "transcript  never captured";
+    run(&["link", "HEAD", KEY]);
+    assert_eq!(
+        fixture.ok(&["show", "HEAD", "--all"]),
+        page(&[by_hand, none])
+    );
+    run(&["unlink", "HEAD", KEY]);
+    run(&["link", "HEAD", KEY]);
+    let first = "withdrawn   at 2027-01-15 08:01 UTC, and linked again by hand afterwards";
+    assert_eq!(fixture.ok(&["show", "HEAD"]), page(&[by_hand, none]));
+    assert_eq!(
+        fixture.ok(&["show", "HEAD", "--all"]),
+        page(&[by_hand, first, none])
+    );
+    run(&["unlink", "HEAD", KEY]);
+    let open = "link        withdrawn at 2027-01-15 08:03 UTC";
+    assert_eq!(
+        fixture.ok(&["show", "HEAD", "--all"]),
+        page(&[open, first, none])
+    );
+    // Another clone withdrew it too: each withdrawal is there.
+    let other = Void::new(
+        CommitId::new(&fixture.id("HEAD")).unwrap(),
+        key(KEY),
+        at(1_800_000_600),
+    );
+    fixture.add(vec![Record::new(Body::Void(other)).unwrap()]);
+    let second = "link        withdrawn at 2027-01-15 08:10 UTC";
+    assert_eq!(
+        fixture.ok(&["show", "HEAD", "--all"]),
+        page(&[open, second, first, none])
+    );
+
+    let withdrawals = |arguments: &[&str]| {
+        let json = fixture.run(&[arguments, &["--json"]].concat()).json();
+        let commit = &json.get("commits").unwrap().as_array().unwrap()[0];
+        let session = &commit.get("sessions").unwrap().as_array().unwrap()[0];
+        write(session.get("withdrawals").unwrap())
+    };
+    let expected = |open: &str| {
+        format!(
+            "[{{\"at\":\"2027-01-15T08:01:00Z\",\"answered\":true}},{{\"at\":\"2027-01-15T08:03:00Z\",\"answered\":{open}}},{{\"at\":\"2027-01-15T08:10:00Z\",\"answered\":{open}}}]"
+        )
+    };
+    assert_eq!(withdrawals(&["show", "HEAD", "--all"]), expected("false"));
+    run(&["link", "HEAD", KEY]);
+    for arguments in [&["show", "HEAD"][..], &["show", "HEAD", "--all"]] {
+        assert_eq!(withdrawals(arguments), expected("true"));
+    }
 }
 
 // REQ-QUERY-001: several names and ranges, in the order given, each commit once.
@@ -221,6 +307,8 @@ fn a_range_in_a_shallow_clone() {
         let json = run(&[arguments, &["--json"]].concat()).json();
         assert_eq!(json.get("rangeIsCut").unwrap().as_bool(), Some(is_cut));
     }
+    // Nothing stands before the note, so no empty line does.
+    assert_eq!(run(&["show", "HEAD..HEAD"]).out, note);
     let id = fixture.id("HEAD~1");
     let out = run(&["show", &id]).out;
     assert_eq!(
@@ -333,6 +421,8 @@ fn records_of_a_newer_version_are_mentioned() {
         let json = fixture.run(&[arguments, &["--json"]].concat()).json();
         assert_eq!(json.get("mayBeIncomplete").unwrap().as_bool(), Some(true));
     }
+    let out = fixture.ok(&["show", "HEAD"]);
+    assert!(out.contains(&format!("\n\n{unknown}")), "{out}");
 }
 
 // REQ-NFR-005, ARCHITECTURE section 5.7: a few commands of Git however many sessions there are, one transcript read for
@@ -351,7 +441,7 @@ fn queries_only_read_and_ask_git_little() {
         (&["show", "HEAD"][..], 11),
         (&["show", "HEAD", "--json"], 11),
         (&["sessions"], 7),
-        (&["sessions", "HEAD~1..HEAD", "--path", "file"], 13),
+        (&["sessions", "HEAD~1..HEAD", "--path", "file"], 15),
         (&["transcript", "codex:1"], 9),
         (&["transcript", "codex:1", "--format", "html"], 9),
     ] {

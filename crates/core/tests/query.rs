@@ -237,6 +237,44 @@ fn a_withdrawn_pair_is_there_only_when_asked_for() {
     assert_eq!(names(&ledger, true), both);
 }
 
+// REQ-LINK-009, REQ-QUERY-001, FORMATS section 3.2: every withdrawal of the pair, the oldest first, and whether a manual
+// link answers it. Those of another session or another commit are not among them.
+#[test]
+fn each_withdrawal_of_a_pair_is_answered_or_not() {
+    let [first, second, third] = [30, 20, 40].map(|time| void(1, A, time));
+    let of = |ledger: &Ledger, all| -> Vec<(u64, bool)> {
+        let answer = commit_sessions(ledger, &commit(1), all);
+        let of_a = answer.sessions.iter().find(|one| one.facts.key == key(A));
+        let withdrawals = of_a.map_or(&[][..], |one| &one.withdrawals);
+        let each = withdrawals.iter();
+        each.map(|one| (one.at.seconds(), one.answered)).collect()
+    };
+    let mut ledger = ledger(&[&agent(1, A, 5), &void(1, B, 25), &void(2, A, 26)]);
+    assert_eq!(of(&ledger, true), []);
+    ledger.insert(first.clone());
+    ledger.insert(second.clone());
+    assert_eq!(of(&ledger, true), [(20, false), (30, false)]);
+    assert_eq!(of(&ledger, false), []);
+    // A link of another pair answers nothing here.
+    ledger.insert(answer(2, A, &[&first], 50));
+    ledger.insert(answer(1, A, &[&second], 50));
+    assert_eq!(of(&ledger, true), [(20, true), (30, false)]);
+    let withdrawn = |ledger: &Ledger| {
+        let answer = commit_sessions(ledger, &commit(1), true);
+        answer.sessions[0].withdrawn
+    };
+    assert_eq!(withdrawn(&ledger), Some(at(30)));
+    ledger.insert(answer(1, A, &[&first], 60));
+    // Now a link counts, so the pair and its history are there without asking.
+    for all in [false, true] {
+        assert_eq!(of(&ledger, all), [(20, true), (30, true)]);
+    }
+    assert_eq!(withdrawn(&ledger), None);
+    ledger.insert(third);
+    assert_eq!(of(&ledger, true), [(20, true), (30, true), (40, false)]);
+    assert_eq!(withdrawn(&ledger), Some(at(40)));
+}
+
 // REQ-LINK-009: a withdrawal of a pair that has no link.
 #[test]
 fn a_withdrawal_in_advance_is_shown_when_asked_for() {
