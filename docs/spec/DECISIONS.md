@@ -328,3 +328,11 @@ First, the age of a file says nothing about the file that is removed a moment la
 
 **Cost.** On a file system without locks (rare: some network and user-space file systems), a Git writer that is killed while it holds a ref lock stops capture in that repository until the person runs `repair --nothing-running`; `status` and `doctor` say so, the events wait, and nothing is lost. On a file system that answers `ENOLCK` for good, nothing is written at all and `doctor` says why.
 
+## D36. A compressed transcript is unpacked by the `zstd` program, when there is one (2026-12-23)
+
+The counting run of M3-3 over the owner's Codex sessions found 3,657 of 3,728 rollout files compressed: Codex turns a file that is about a week old into `.jsonl.zst`. A capture at the end of a session, or at a commit, reads the file long before that. `scan` and `import` do not: on a machine where gitregister is installed today, nearly all earlier Codex sessions are in files it cannot read, and linking those is the first thing a new user sees.
+
+**Decision.** The shell unpacks a file that begins with the zstd frame mark by running `zstd -dc` on it, with the same size limit on the output as on any transcript, and only in `scan` and `import`, never in a hook. Without the program on `PATH` such a file is counted and named as "compressed; install zstd", and nothing else changes. The adapters stay pure: they are given the unpacked bytes, and given packed ones they say so with an error of its own.
+
+**Alternatives.** A decoder of our own in `std`-only Rust: about two thousand lines that read bytes other programs wrote, to maintain against a format that still grows, for a case where the reference program is one package away. Leaving the files unread and documenting it: honest, and it makes `scan` useless for Codex after a week. A third-party crate: against rule 1.
+
