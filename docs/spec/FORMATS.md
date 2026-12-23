@@ -321,6 +321,52 @@ A line is one entry at most: an assistant line with several items is its first t
 
 Counted on 532 files of one machine (2026-12-23, values never printed): 478 recognised, none refused, every result paired with its call; 30 MiB are read in about 160 ms with 1.5 MiB of memory beyond the bytes.
 
+### 5.4 Codex rollout files
+
+What the reader of Codex's rollout files takes from them (provider `codex`; files as written by Codex 0.147 to 0.160, read by the names of their fields, DECISIONS D32 and D36). A file is JSON Lines. The first object among the first 1,000 lines must be a `session_meta` with a string `payload.id`. "Own lines" are those that are not history of another thread. A field that is not in this table is not read, and a line or a field of another shape is passed over; such a line is an other line. A file that begins with the mark of zstd (28 B5 2F FD) is refused with an error of its own, which says how to unpack a copy.
+
+A thread can have several files: the first is named `rollout-<time>-<thread ID>.jsonl`, each later one `rollout-<time>-<thread ID>_<another ID>.jsonl`, and none of them names the others. They are parts of one transcript: put in the order of the `payload.timestamp` of their first line and joined, with a line feed between two parts where one is missing and none after the last, they are read as one file (`codex_order`, `codex_join`). Two parts with the same time and different content, a part that states another thread, no part without a second ID, and a part without a time among several are each a refusal with its reason.
+
+| Field | Where it goes |
+|---|---|
+| `type` | `session_meta`, `turn_context`, `event_msg` or `response_item`; a line of any other type is an other line |
+| `timestamp` | The time of a prompt or response. The end of a call whose item states none, or whose output stands on this line |
+| `ordinal` | The number of the line, which `subagent_history_start_ordinal` refers to |
+| **`session_meta`** | Of the first one: |
+| `payload.id` | The session. A later `session_meta` is an other line, whatever its ID |
+| `payload.parent_thread_id` | The parent; where it is no string, `payload.source.subagent.thread_spawn.parent_thread_id` |
+| `payload.subagent_history_start_ordinal` | The program copied history of the thread that started this one into the file. The own lines begin at the first line whose `ordinal` is this number or higher, or at the first `event_msg` whose `payload.turn_id` is not older than the thread, whichever comes first. What stands before gives no entry, model, title or tokens. Without this field every line is the thread's own |
+| `payload.turn_id` of an `event_msg`, and `payload.id` | For that rule only. Both are UUIDs of version 7, whose first 48 bits are the milliseconds since 1970. When one of them is not, the `ordinal` alone counts. The rule is needed because versions 0.147 to 0.156 can state the number of all lines (459 of 3,728 real files, with 807 tool calls of their own). It is wrong in one case: when the first turn of the parent began a moment after this thread did, that turn is taken for this thread's own, and its prompt stands in both sessions (2 of those files; no tool call is doubled) |
+| `payload.originator`, `payload.cli_version` | The provider's client and version |
+| `payload.cwd` | The directory of the session, and of each entry but a command |
+| `payload.timestamp` | When the file begins. Only for a thread with several files: the order in which they are joined |
+| `payload.thread_source` | `guardian_review`: nobody typed the prompts of this thread |
+| **`turn_context`** | |
+| `payload.model` | On the last own line where it is an identifier: the provider's model |
+| **`event_msg`** | By `payload.type`: |
+| `task_started`: `turn_attribution.turn_trigger` | `guardian_review`, `app_update_resume`, `resume_interrupted_task` or `plugin_onboarding`: nobody typed the prompts of this turn, so they give no title. Neither does one that begins with `<` |
+| `token_count`: `info.total_token_usage.total_tokens` | An event with the same number as the own one before it repeats that one and does not count |
+| `token_count`: `info.last_token_usage` | `input_tokens` − `cached_input_tokens` + `output_tokens`, summed over the own events: the tokens of the session. They stand on the last response, or without a response on the last entry |
+| `item_completed`: `started_at_ms`, `completed_at_ms` | The start and the end of a call |
+| `item_completed`: `item.type`, `item.id` | What happened, by the rows below, and the ID of the entry; an item of any other type is an other line |
+| `UserMessage`, `AgentMessage`: `content` | A prompt, a response: the `text` of its items of the type `text` or `Text`, joined with a line feed |
+| `CommandExecution`: `command` | A shell call named `shell`. The words are joined with spaces, in single quotes where a shell needs them |
+| `cwd` | Of a `CommandExecution`: its directory. A `file:` URL, which becomes the path |
+| `status`, `exit_code` | `failure` for `failed` or an exit code that is not 0, `success` for `completed` or the exit code 0 |
+| `aggregated_output` | Of a `CommandExecution`: its result |
+| `duration`: `secs`, `nanos` | How long before its end a call began that has no `started_at_ms` |
+| `FileChange`: `changes` | A call named `apply_patch`. When its `status` is `completed`, the keys and each `move_path` are the files that it wrote |
+| `stdout`, `stderr` | Of a `FileChange`: its result |
+| `McpToolCall`: `server`, `tool`, `arguments` | A call named `<server>.<tool>`, and its arguments |
+| `result.content`, `result.isError`, `error.message` | Of an `McpToolCall`: the text of its result, `failure` when `true`, and the result when there is no text |
+| **`response_item`** | Only in a file without `item_completed`. By `payload.type`: |
+| `message`: `id`, `role`, `content` | A prompt for the `role` `user`, a response for `assistant`: the texts as above, of the types `input_text` and `output_text` |
+| `internal_chat_message_metadata_passthrough.content_item_kinds` | One word for each item of `content`. Of a prompt only those with `user.text` count: the program wrote the others |
+| `function_call`, `custom_tool_call`: `call_id`, `name`, `arguments`, `input` | A call that is no evidence for a link: nothing says whether it ran a shell or what it wrote. `arguments` is JSON in a string |
+| `function_call_output`, `custom_tool_call_output`: `call_id`, `output` | The call that ended, and its result: a text, or a list of items as above. The status is `unknown` |
+
+The title of a session is its first own prompt that a person typed, also for a thread that another thread started.
+
 ## 6. Local files
 
 Not shared, but versioned the same way (canonical objects with `t` and `v`), so an upgrade can read what an older version queued.
