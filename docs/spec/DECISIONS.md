@@ -340,7 +340,7 @@ The counting run of M3-3 over the owner's Codex sessions found 3,657 of 3,728 ro
 
 ## D37. An agent's own files and temporary files do not make a session `mixed` (2026-12-23)
 
-**Decision.** For the scope of a session, a directory or a written file under the agent's own directory or under a temporary directory of the system counts neither as inside nor as outside the repository. Every other place outside this repository's worktrees makes the session `mixed`, as before, and a session still needs one directory inside a worktree to be `repo`.
+**Decision.** For the scope of a session, a directory or a written file under the agent's own directory or under a temporary directory of the system counts neither as inside nor as outside the repository. Every other place outside this repository's worktrees makes the session `mixed`, as before, and a session still needs one directory inside a worktree to be `repo`. A temporary directory under which a worktree of the repository itself lies is no temporary directory for this rule.
 
 **Why.** The end-to-end tests showed that the scope looked only at working directories; with the files that a session wrote taken in (ARCHITECTURE §5.3, as the text always said), an agent that writes its plan, its memory or a scratch file makes every such session `mixed`, and `mixed` is not shared until a person allows it. Agents do this in most long sessions, so sharing would hold back most of what people turn it on for. Those two kinds of place are not work on another project: one is the agent's bookkeeping about this session, the other is scratch space by convention. The packet that builds this counts, over real transcripts and by classes of place only, how many sessions each rule makes `mixed`, and the numbers are added here.
 
