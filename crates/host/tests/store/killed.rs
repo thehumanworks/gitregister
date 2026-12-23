@@ -67,6 +67,24 @@ fn start(place: &str, round: u64) -> Child {
     child
 }
 
+/// How long this machine needs for a write now. The kills are steered from there.
+fn measured() -> Duration {
+    let mut fixture = Fixture::new("sha1");
+    let start = Instant::now();
+    write(&mut fixture.host, 1);
+    start.elapsed()
+}
+
+/// True when a killed Git left work half done: a pack that `fast-import` had not finished, or temporary refs, which are
+/// there from its end until the transaction. Only names are read, so a file that vanishes meanwhile does no harm.
+fn is_half_done(fixture: &Fixture) -> bool {
+    let packs = format!("{}/objects/pack", fixture.layout.store());
+    let names = std::fs::read_dir(packs).unwrap();
+    let mut names = names.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+    names.any(|name| name.starts_with("tmp_") || name.ends_with(".keep"))
+        || fixture.refs().contains("refs/register/tmp/")
+}
+
 /// Ends the child at once, like `kill -9`, and with it the Git that it started, or not.
 fn kill(mut child: Child, with_git: bool) {
     if with_git {
@@ -85,23 +103,38 @@ fn a_writer_that_is_killed_loses_nothing_and_the_next_one_tidies_up() {
     const ROUNDS: u64 = 40;
     let mut fixture = Fixture::new("sha1");
     let mut seen = [0, 0];
+    let mut half_done = 0;
+    // The moment of the write as the kills so far show it: each one that came before it moves it up, and each one
+    // that came after it moves it down. No fixed time would do, because the load of the machine decides.
+    let mut moment = measured();
     for round in 1..=ROUNDS {
         // The last rounds leave Git alive, which then goes on beside the next writer.
         let with_git = round <= ROUNDS * 3 / 4;
         let child = start(&fixture.code, round);
-        sleep(Duration::from_millis(round * 37 % 150));
+        // From the start of the write to well after it, in steps that alternate between early and late.
+        let delay = moment * (round * 37 % 150) as u32 / 100;
+        sleep(delay);
         kill(child, with_git);
+        half_done += u32::from(with_git && is_half_done(&fixture));
         let is_written = fixture.head().is_some_and(|head| {
             let ledger = fixture.store().read_ledger(&head).unwrap();
             ledger.get(link(round, 1, 0).path()).is_some()
         });
         seen[usize::from(is_written)] += 1;
+        moment = if is_written {
+            moment.min(delay)
+        } else {
+            moment.max(delay)
+        };
 
         while write(&mut fixture.host, round) == Applied::Moved {}
         if with_git {
             assert_eq!(leftovers(&fixture), [""; 0], "round {round}");
         }
     }
+    eprintln!(
+        "kills: {seen:?} before and after the write, {half_done} in the middle of Git's work"
+    );
     assert!(!seen.contains(&0), "killed too early or too late: {seen:?}");
 
     let start = Instant::now();
