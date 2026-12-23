@@ -78,4 +78,4 @@ Every tool comes from the Nix dev shell (`flake.nix`, pinned by `flake.lock`). T
 
 ## Git
 
-The architect commits each accepted packet on the branch `dev` and never pushes. Agents do not commit, push, stash, reset or switch branches in this repository; use `mktemp -d` repositories in tests and experiments. Nix only sees files that Git tracks, so if `nix build` cannot find a new file, say so in your report (the architect stages it).
+The architect commits each accepted packet on the branch `dev` and pushes `dev` to the owner's remote (the owner's instruction; DECISIONS D10). Nobody else pushes. Agents do not commit, push, stash, reset or switch branches in this repository; use `mktemp -d` repositories in tests and experiments. Nix only sees files that Git tracks, so if `nix build` cannot find a new file, say so in your report (the architect stages it).

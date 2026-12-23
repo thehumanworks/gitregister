@@ -56,7 +56,7 @@ perimeter or a contract. Only the architect adds entries. Newest last.
 
 ## D10. Local commits, one per accepted packet (2026-12-22)
 
-**Decision.** The architect commits each accepted packet on the branch `dev`. No pushes. Agents do not commit.
+**Decision.** The architect commits each accepted packet on the branch `dev`. No pushes. Agents do not commit. (Changed by the owner on 2026-12-23: the architect also pushes `dev` to the owner's remote `origin` after each accepted packet, without asking. Nothing else leaves the machine without the owner.)
 **Why.** Approved by the project owner. A commit per packet gives review baselines, rollback and bisection.
 
 ## D11. The local copy is a private store inside `.git` (2026-12-22) — transport replaced by D18
@@ -271,3 +271,17 @@ Store commands run with `gc.auto=0` and `maintenance.auto=false`, so that Git ne
 **Alternatives.** Leaving `gc.auto` on: Git would then pack from whichever command crosses the threshold, including one a person waits for, and detach. Packing in every writing command: tens of milliseconds added to `link`, which has 100 ms in all. A separate `gitregister maintenance` command: one more thing to remember, for work the tool can do unasked.
 
 **Cost.** A store that only ever sees foreground commands (hooks never installed, `link` typed by hand) is packed only by `repair`. `doctor` reports the number of loose objects.
+
+## D31. Git writers hold the store lock themselves; without locks, age decides (2026-12-23) — refines D26, D29, D30
+
+The second-model review of M2-2 (`docs/plan/reviews/M2-2-store-io.md`, findings 2 to 4 and 6) showed that "I hold the lock" did not mean "no earlier writer is at work". The lock belonged to the gitregister process; a `git fast-import` or `git update-ref` that it had started lives on when only gitregister is killed, and the next writer, with the lock in hand, removed that Git's unfinished pack and its ref locks.
+
+**Decision.** The lock is given to the Git processes that write. It is an `flock` on an open file, and a child that inherits that open file keeps the lock until it ends; the standard library can hand a child an open file only as one of its three standard streams, so writers get it as their standard error, opened for reading only (what Git would print there is lost, and was never used or logged). With that, holding the lock proves that every earlier writer has ended, and the holder may remove everything a killed writer left: all ref locks under `refs/register/`, not only those of its own plan. `.keep` files are removed only when `fast-import` wrote them.
+
+On a file system without locks nothing proves that. There, leftovers are removed when they are older than one hour, and `repair` removes them at once on the person's word. D26 said that ref transactions alone carry correctness without the lock. That stays true for what is recorded: nothing is lost or written twice. It is not true for getting on with work: after a kill, writes can fail for up to an hour. D26's cost paragraph is corrected by this one.
+
+The same review (finding 1) showed a transaction that did not name a session ref which was already where the plan wanted it. Every ref that a plan depends on is now in the transaction, as a change or as a check.
+
+**Alternatives.** Waiting for the child's process ID to disappear: the ID can be another process by then. A second lock file that Git children take themselves: Git has no such option. Ending the child from the parent on every exit path: a kill has no exit path. Removing leftovers by age everywhere: an hour of failed writes after every kill, on the file systems where the exact answer is available.
+
+**Cost.** Standard error of Git's writers is not available for diagnosis; their exit status and what they print on standard output still are. A Git writer that hangs keeps the store locked until someone ends it; `doctor` shows the lock as held.

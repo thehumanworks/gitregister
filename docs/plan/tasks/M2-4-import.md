@@ -1,6 +1,6 @@
 # M2-4-import: the capture decision, `import`, `redact --check`
 
-Milestone: M2    Agent: implementer    Depends on: M2-2-store-io, M2-3-cli, M2-4-adapter-generic (all accepted)
+Milestone: M2    Agent: implementer    Depends on: M2-2-store-io, M2-2b-store-hardening, M2-3-cli, M2-4-adapter-generic (all accepted)
 
 ## Goal
 
@@ -33,7 +33,8 @@ The decision is a function of values, so every step of §5.3 has a table test wi
    - `Known` (step 7): this exact snapshot ID already has an entry, current or not;
    - `Capture`: the manifest, its SessionEntry, the snapshots it replaces (step 6: by content, by local knowledge, at most 16, smallest IDs first), the snapshots the new tree holds, and the new `captured/` state.
    Step 5b and the "by local knowledge" rule of step 6 need bytes that the decision does not have (a stored transcript; the source as it was). Give the decision what it needs as values (for 5b: the stored transcripts of the current snapshots that are longer than the new one; for 6: the size and SHA-256 that `captured/` recorded, checked against the same prefix of the source now) and say in the report how many bytes the shell reads in the common cases (unchanged file: none beyond the source; grown file: none beyond the source).
-4. A session with no time in its transcript: `ended` is the import time given by the shell; say so in the help of `import`. `started` stays absent.
+4. A session with no time in its transcript: `ended` is the modification time of the source file (FORMATS §3.3; `Host::metadata`), never the clock, so that the same file gives the same snapshot ID on every run, also on the run that completes an interrupted one. `started` stays absent.
+5. A session that already has 511 current snapshots with local content takes no further one (FORMATS §4): the capture is refused with the reason, nothing is written, and the command exits 2. `StorePlan::replace_session` refuses such a tree as well.
 
 Table tests: each of the nine steps, each row of "what it replaces", the limit of 16, a rewritten source (diverged), a source that went back to a prefix, redaction rules changed between two captures (with and without `captured/`), a purge between two captures, the same capture made twice with different clocks (the snapshot ID must not depend on the clock when the transcript has times), a secret in the first prompt (the title has the marker), a secret that is the session ID (refused).
 
@@ -55,7 +56,7 @@ Read through `git config` on the code repository (reading forms only, with `-z`)
 4. Read the ledger part for the session, decide, build the `StorePlan` of M2-2 (the new session tree with the snapshots that stay and the new one; the SessionEntry), apply it. `Moved`: read again and decide again, at most three times.
 5. Write `captured/`, release the lock, print one or two lines: what happened (`captured`, `completed`, `unchanged`, `already recorded`, `purged: not captured`), the session key, the size, the number of redactions by kind, and what it replaced. `--json` gives the same facts. Never a byte of the transcript.
 
-Crash test as in M2-2: the host wrapper stops at every call; the next `import` of the same file leaves exactly the state of an undisturbed run. Two more starting states, built by hand with plain Git, are the halves that a killed Git can leave (DECISIONS D29): the ledger has the SessionEntry and the session ref is still at its old commit (or absent), and the session ref has the new tree while the ledger lacks the entry. One `import` of the same file completes each, adds no second record, and prints `captured` or `completed` and not `unchanged`.
+Crash test as in M2-2: the host wrapper stops at every call; the next `import` of the same file leaves exactly the state of an undisturbed run. Two more starting states, built by hand with plain Git, are the halves that a killed Git can leave (DECISIONS D29), each also with a transcript that has no times and a clock that moved on between the two runs: the ledger has the SessionEntry and the session ref is still at its old commit (or absent), and the session ref has the new tree while the ledger lacks the entry. One `import` of the same file completes each, adds no second record, and prints `captured` or `completed` and not `unchanged`.
 
 The store API as built (report of M2-2): `Store::read_session` gives the manifests and `SessionManifests::kept` the snapshots that stay; `Store::read_session_content(session, chosen)` checks every transcript against its manifest and returns one; `StorePlan::records(base, at, Word::Records, records)` then `replace_session(session, old, snapshots)`; new transcript bytes enter only as `Transcript::New(&Redacted)`. `StoreError::Session` and `StoreError::SessionCommit` name the commit of a session ref that is not valid: a capture that has a tree to write replaces that commit (FORMATS §4, "Invalid trees"), unless the error says the tree is of a newer format, which stops the import with status 2 and "update gitregister".
 

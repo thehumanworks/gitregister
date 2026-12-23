@@ -89,3 +89,11 @@ Must not change: kernel, core, adapters, serve; `crates/host/**` (if a check nee
 ## Out of scope
 
 Hooks and agent settings (M3). `import`, `link`, `show` and every other command (M2-4 onwards). Remotes in `status` (M4). `repair` and `verify` themselves (M2-6). Shell completion, man pages, configuration commands (no requirement asks for them).
+
+## Changed while running (2026-12-23)
+
+Three questions from the implementer, answered by message; this is the record.
+
+1. `doctor`, check `lock`: when `register/lock` exists, `doctor` calls `try_lock` and, on `Held`, `unlock` at once. `Busy` is ok ("held right now"), `Unsupported` is the warning. When the file does not exist it makes no call and prints ok ("not used yet"). `status` takes no lock.
+2. `doctor`, check `permissions`: the packet's file list gains, in `crates/host`, exactly one trait method, `Host::metadata(path) -> Result<Metadata, HostError>` with `Metadata { mode, modified }` (permission bits; modification time in nanoseconds since 1970; the file itself, a symbolic link not followed), in the real host, the fake and the test wrappers, with a contract test.
+3. `git register --help`: Git turns it into `git help register` and opens a man page; the binary is not started. `git register -h`, `git register help [<command>]` and `git register <command> --help` reach it. One test states this as it is; man pages are M7 (ROADMAP).

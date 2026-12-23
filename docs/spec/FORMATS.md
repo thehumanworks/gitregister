@@ -198,7 +198,7 @@ snapshots/<snapshot id>/manifest        canonical Manifest
 snapshots/<snapshot id>/transcript      the redacted transcript
 ```
 
-Files have mode 100644 and directories mode 40000; the tree holds nothing else.
+Files have mode 100644 and directories mode 40000; the tree holds nothing else. It holds at most 511 snapshots (1,023 files): a reader refuses a larger tree unread, and a writer never makes one. A capture that would be the 512th is refused with the reason, and a merge of two trees that would pass the limit keeps the snapshots with the smallest IDs. Only a source file that was rewritten hundreds of times, so that no capture continues another (§3.3), gets there; `scrub` removes captures that are not wanted.
 
 **Manifest**: the keys of SessionEntry except `snapshot`, with `t` = `"snapshot"`, plus the optional `title`. The snapshot ID is the SHA-256 of the manifest's canonical bytes.
 

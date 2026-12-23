@@ -84,4 +84,4 @@ A good packet states the purpose, fixes interfaces across packet boundaries, and
 
 ## What needs the owner
 
-Pushes and anything else that leaves this machine (local commits on `dev` are approved, DECISIONS D10), publishing, anything that spends money or touches accounts, live tests against real GitHub or GitLab repositories, and changes to the product's scope.
+Anything that leaves this machine other than pushing `dev` to the owner's remote after an accepted packet (approved, with local commits, DECISIONS D10), publishing, anything that spends money or touches accounts, live tests against real GitHub or GitLab repositories, and changes to the product's scope.
