@@ -2,6 +2,8 @@
 
 Milestone: M3    Agent: implementer    Depends on: M2-3b-cli-fixes (the command table, the parser, `Safe` output), M2-1-host.
 
+**Two parts.** Part a is the pure code in `core`: section 1, section 2 and the last bullet of section 5 (where the trailer goes), with their tests and the markers' acceptance line. It depends on nothing that is still open and runs first, in a copy of its own. Part b is everything else and needs M2-3b.
+
 ## Goal
 
 What Git and the agents call when something happens: `gitregister hook …`. Each entry point writes one small event file (or, for the trailer, one line into a commit message), starts the drain, and returns. It never prints, never fails the user's command, and a Git hook returns within 20 ms. After this packet a repository with the hooks wired by hand has a queue of correct events; the drain (M3-5) empties it and `init` (M3-6) does the wiring.
