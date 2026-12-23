@@ -62,6 +62,8 @@ tombstones/<ss>/<session id>/<record id>       Tombstone
 
 Every entry is a regular file (mode 100644) or a directory (mode 40000). A record's path is derived from its fields and its hash; a record at any other path is invalid. Records hold no free text (REQ-PRIV-005).
 
+**The commit.** A ledger commit holds no free text and no person either: `author` and `committer` are both `gitregister <gitregister@localhost>` with the writer's clock and time zone `+0000`, and the message is one word from a closed list and a line feed: `records` (a drain, a `link`, an `unlink`, an import), `merge` (two parents: the union of two ledgers), `publish` (the commit pushed to a remote), `purge`, `scrub`. A reader does not interpret the message and accepts any commit whose tree is valid; who published a commit is what its signature says, when signing is on (REQ-LEDGER-004). Unlike a session commit, a ledger commit is not the same on two machines, and need not be: ledgers meet by merging trees.
+
 ### 3.0 The envelope, and records a reader does not know
 
 Every record of every version is a canonical object with a type `t` (a string, `[a-z]{1,16}`) and a version `v` (an integer, 1 or more), stored at `<class>/<kk>/<key>/<record id>`, where `<record id>` is the SHA-256 of the blob, `<key>` is a commit ID or a session ID and `<kk>` its first two characters. Future versions of the four types above keep their class, and keep the key field (`commit` for links and voids, `session` for session entries and tombstones) with the meaning it has here. A future type gets a class directory of its own, named `[a-z]{1,16}` and not `format`: that name is the file at the top of the tree, and a tree cannot hold a file and a directory of one name. A path under `format/` is invalid.
