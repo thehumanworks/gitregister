@@ -362,7 +362,7 @@ The counting run of M3-3 over the owner's Codex sessions found 3,657 of 3,728 ro
 
 ## D39. A hook does not flush its event file to the disk (2026-12-23)
 
-**Decision.** Event files, and the commit message file when the trailer is added, are written whole under a name of their own and not synced. State files and everything in the store keep their syncs.
+**Decision.** Event files, and the commit message file when the trailer is added, are written whole under a name of their own and not synced. The files that a person's command writes and everything in the store keep their syncs; the drain's state files lost theirs the same day (below).
 
 **Why.** Measured in packet M3-4 (release build, 200 runs, macOS): starting the process 3.9 ms, one `git rev-parse` 8.1 ms, one file with a full sync 5.0 ms. With the sync `post-commit` took 14.9 ms at the 95th percentile, `post-rewrite` with 1,000 pairs (four event files) 30.8 ms and `prepare-commit-msg` with the trailer 22.9 ms, against the 20 ms of REQ-NFR-004. The sync buys nothing that matters: the commit that an event tells of is not flushed that way by Git, a damaged event file is already handled (it is set aside and shown by `status`), and `scan` recovers what no event told of. Rust's std offers a full flush or none on macOS; an ordinary `fsync` would need a foreign call, which the product does not make.
 

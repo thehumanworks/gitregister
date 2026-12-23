@@ -419,7 +419,7 @@ What `--json` prints (REQ-QUERY-006). One document on one line. A key marked `?`
 | `diverged` | whether more than one snapshot is current |
 | `mayBeIncomplete` | whether a record of a newer format touches the session (§3.0) |
 
-**`show`**: `{commits, rangeIsCut, mayBeIncomplete}`. Each commit is `{id, subject?, isHere?, sessions, mayBeIncomplete}`, in the order asked for. Each of its sessions is a Session with, in addition:
+**`show`**: `{commits, rangeIsCut, mayBeIncomplete, queueNotRead}`. `queueNotRead` is true when events waited and the drain before the answer could not come to its end (ARCHITECTURE §5.1): what they tell of is not in the answer. Each commit is `{id, subject?, isHere?, sessions, mayBeIncomplete}`, in the order asked for. Each of its sessions is a Session with, in addition:
 
 | Key | Value |
 |---|---|
@@ -428,7 +428,7 @@ What `--json` prints (REQ-QUERY-006). One document on one line. A key marked `?`
 | `withdrawals` | every withdrawal of the pair, the oldest first: `{at, answered}`, where `answered` says that a person linked the pair again afterwards (§3.2). The text form shows them with `--all` |
 | `firstPrompt?` | `{text, bytesLeftOut}`: the start of the first prompt, when it can be shown |
 
-**`sessions`**: `{sessions, rangeIsCut, mayBeIncomplete, linksNotRead}`. Each is a Session with `commits` (the number of commits it is linked to) or, when a range was given, `commitsInRange`. `linksNotRead` is true when the ledger is over the limits within which it is read whole: then no session has `commits`, and a session that the ledger knows only from links is not listed. The text form says both in a last line. A range is never answered in part: with `linksNotRead` it is answered from the commits of the range alone, which is complete.
+**`sessions`**: `{sessions, rangeIsCut, mayBeIncomplete, linksNotRead, queueNotRead}` (`queueNotRead` as for `show`). Each is a Session with `commits` (the number of commits it is linked to) or, when a range was given, `commitsInRange`. `linksNotRead` is true when the ledger is over the limits within which it is read whole: then no session has `commits`, and a session that the ledger knows only from links is not listed. The text form says both in a last line. A range is never answered in part, and with a range `linksNotRead` is always false: a range is answered from the links of its own commits, which are read whole whatever the size of the ledger.
 
 **`link`, `unlink`**: `{result, commit: {id, subject?, isHere?}, session: {key, id}, wasLinked, recordsWritten, sessionPurged, mayBeIncomplete}`. `result` is one of `linked`, `linked again`, `already linked`, `withdrawn`, `already withdrawn`.
 
