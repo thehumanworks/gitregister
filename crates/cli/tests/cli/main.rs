@@ -9,6 +9,7 @@ mod hook;
 mod import;
 mod init;
 mod interrupted;
+mod link;
 mod links;
 mod machines;
 #[path = "../../../host/tests/store/make.rs"]
@@ -20,13 +21,18 @@ mod parsing;
 #[path = "../../../host/tests/store/plant.rs"]
 #[allow(dead_code)] // allow: shared with the tests of the host, which use more of it
 mod plant;
+mod recorded;
 mod redact;
 mod scope;
 mod secrets;
+mod sessions;
+mod shapes;
+mod show;
 mod status;
 #[path = "../../../host/tests/support/mod.rs"]
 mod support;
 mod table;
+mod transcript;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -172,6 +178,15 @@ fn row<'a>(out: &'a str, name: &str) -> &'a str {
     let mut lines = out.lines().filter_map(|line| line.strip_prefix(name));
     let found = lines.next().unwrap_or_else(|| panic!("no {name} in {out}"));
     found.trim_start()
+}
+
+/// Puts a copy of a directory in the place of another.
+fn copy(from: &str, to: &str) {
+    let _ = fs::remove_dir_all(to);
+    let copied = std::process::Command::new("cp")
+        .args(["-R", from, to])
+        .status();
+    assert!(copied.unwrap().success());
 }
 
 fn write(path: &str, content: &[u8]) {

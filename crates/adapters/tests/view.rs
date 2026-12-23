@@ -7,7 +7,9 @@ use std::fmt::{self, Write};
 use std::iter::{Empty, repeat_n};
 use std::rc::Rc;
 
-use register_adapters::{Entry, Format, Kind, Limits, Moment, Status, Tool, facts, write_view};
+use register_adapters::{
+    Entry, Format, Kind, Limits, Moment, Status, Tool, facts, write_filtered_view, write_view,
+};
 use register_core::ids::CommitId;
 use register_core::json::{Json, write};
 use register_core::record::Manifest;
@@ -307,6 +309,44 @@ fn a_view_without_links_or_entries_has_empty_lists() {
         access,
         r#"{"level":"full","reason":"local","transcriptAvailable":true,"redacted":[]}"#
     );
+}
+
+// REQ-QUERY-005, ARCHITECTURE section 7.5: a filter changes which entries are in the view and nothing else.
+#[test]
+fn a_filter_leaves_every_number_alone() {
+    let at = |seconds, kind| Entry {
+        at: Moment::from_seconds(seconds),
+        ..entry(kind)
+    };
+    let entries = [
+        at(1000, Kind::Prompt),
+        at(1010, Kind::Tool),
+        at(1030, Kind::Response),
+        at(1100, Kind::Prompt),
+    ];
+    let whole = view_of(entries.to_vec());
+    assert_eq!(active_of(&whole), Some(100_000));
+    for shown in [
+        &[Kind::Prompt][..],
+        &[Kind::Tool],
+        &[Kind::Tool, Kind::Response],
+        &[Kind::Prompt, Kind::Tool, Kind::Response],
+        &[],
+    ] {
+        let mut out = String::new();
+        let is_shown = |entry: &Entry| shown.contains(&entry.kind);
+        let all = Some(entries.iter().cloned());
+        write_filtered_view(&some_manifest(), &links(), all, is_shown, &mut out).unwrap();
+        let kept = entries.iter().filter(|entry| is_shown(entry));
+        let kept = view_of(kept.cloned().collect());
+        let Json::Object(members) = parse_json(&out) else {
+            panic!("{out}");
+        };
+        for (name, value) in &members {
+            let of = if name == "transcript" { &kept } else { &whole };
+            assert!(of.get(name) == Some(value), "{name} of {shown:?}: {out}");
+        }
+    }
 }
 
 /// Gives entries and counts them.

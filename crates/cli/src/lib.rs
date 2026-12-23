@@ -15,22 +15,30 @@
 )]
 
 mod advice;
+mod code;
 mod config;
+mod content;
 mod doctor;
 pub mod help;
 mod hook;
 mod import;
 mod init;
+mod link;
 mod machine;
+mod named;
 mod nearest;
 pub mod output;
 pub mod parse;
 mod place;
 mod real_paths;
 mod redact;
+pub mod sessions;
+mod show;
 mod source;
 pub mod status;
 pub mod table;
+mod transcript;
+mod view;
 mod words;
 mod worktrees;
 
@@ -38,15 +46,19 @@ use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::Path;
 
+use register_adapters::Kind;
 use register_core::json::Json;
-use register_host::{Host, HostError};
+use register_host::{Host, HostError, Limits};
+use register_render::Kinds;
 use register_render::terminal::Safe;
 
 pub use hook::{end_quietly, is_hook};
+use link::Wish;
 pub use machine::Machine;
-use output::{Answer, Status, print};
+use output::{Answer, Form, Status, print};
 use parse::{Request, UsageError, Value, parse};
 use table::{Action, COMMANDS, DIRECTORY, HELP, JSON};
+use words::repeated;
 
 /// The version of the program.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -79,8 +91,13 @@ pub fn run<M: Machine>(
         Err(refused) => (refuse(&refused.error, program), refused.request),
     };
     // The help is text whatever else is asked for.
-    let as_json = request.has(&JSON) && !request.has(&HELP);
+    let as_json = (request.has(&JSON) || is_json_page(&request)) && !request.has(&HELP);
     print(answer, as_json, out, err)
+}
+
+/// Whether `transcript` was asked for the form that is JSON, in its other spelling.
+fn is_json_page(request: &Request<'_>) -> bool {
+    text(request.values(&table::FORM).next()) == Some("json")
 }
 
 /// The name to use in the help and in advice: the way in which the person called the program.
@@ -127,6 +144,39 @@ fn answer<M: Machine>(
             };
             import::run(machine, &asked, program)
         }),
+        Action::Link => with(machine(), program, |machine| {
+            let (commit, session) = pair(request);
+            link::run(machine, Wish::Link, commit, session, program)
+        }),
+        Action::Unlink => with(machine(), program, |machine| {
+            let (commit, session) = pair(request);
+            link::run(machine, Wish::Unlink, commit, session, program)
+        }),
+        Action::Show => with(machine(), program, |machine| {
+            let asked = show::Asked {
+                names: texts(request.positionals.iter()),
+                with_withdrawn: request.has(&table::ALL),
+                has_colour: has_colour(start.is_terminal, machine),
+            };
+            show::run(machine, &asked, program)
+        }),
+        Action::Sessions => with(machine(), program, |machine| {
+            let asked = sessions::Asked {
+                provider: text(request.values(&table::OF_PROVIDER).next()),
+                range: text(request.positionals.first()),
+                paths: &texts(request.values(&table::PATH)),
+            };
+            sessions::run(machine, &asked, Limits::default(), program)
+        }),
+        Action::Transcript => with(machine(), program, |machine| {
+            let has_colour = has_colour(start.is_terminal, machine);
+            match transcript_asked(request, has_colour) {
+                Ok(asked) => transcript::run(machine, &asked, program),
+                Err(problem) => {
+                    Answer::failed(format!("{problem} Run '{program} help transcript'."))
+                }
+            }
+        }),
         Action::Redact if !request.has(&table::CHECK) => {
             let file = file(request);
             Answer::failed(format!(
@@ -150,6 +200,56 @@ fn directories<'r>(request: &'r Request<'_>) -> Vec<&'r Path> {
     directories.collect()
 }
 
+/// The commit and the session that a command is about.
+fn pair<'r>(request: &'r Request<'_>) -> (&'r str, &'r str) {
+    let mut names = request
+        .positionals
+        .iter()
+        .map(|value| text(Some(value)).unwrap_or_default());
+    (
+        names.next().unwrap_or_default(),
+        names.next().unwrap_or_default(),
+    )
+}
+
+fn transcript_asked<'r>(
+    request: &'r Request<'_>,
+    has_colour: bool,
+) -> Result<transcript::Asked<'r>, String> {
+    let form = match text(request.values(&table::FORM).next()) {
+        None if request.has(&JSON) => Form::Json,
+        None | Some("text") => Form::Text { has_colour },
+        Some("markdown") => Form::Markdown,
+        Some("html") => Form::Html,
+        Some("json") => Form::Json,
+        Some(other) => {
+            return Err(format!(
+                "'{}' is no format of a transcript: text, markdown, json or html.",
+                repeated(other)
+            ));
+        }
+    };
+    if request.has(&JSON) && form != Form::Json {
+        return Err("--json and another --format were both given.".to_string());
+    }
+    let mut kinds = Vec::new();
+    for name in texts(request.values(&table::KIND)) {
+        let kind = Kind::parse(name);
+        kinds.push(kind.ok_or_else(|| {
+            format!(
+                "'{}' is no kind of entry: prompt, tool or response.",
+                repeated(name)
+            )
+        })?);
+    }
+    Ok(transcript::Asked {
+        session: text(request.positionals.first()).unwrap_or_default(),
+        form,
+        kinds: Kinds::new(&kinds).unwrap_or(Kinds::ALL),
+        snapshot: text(request.values(&table::SNAPSHOT).next()),
+    })
+}
+
 /// The file that a command reads.
 fn file<'r>(request: &'r Request<'_>) -> &'r str {
     text(request.positionals.first()).unwrap_or_default()
@@ -160,6 +260,10 @@ fn text(value: Option<&Value>) -> Option<&str> {
         Value::Text(text) => Some(text),
         Value::Path(_) => None,
     }
+}
+
+fn texts<'r>(values: impl Iterator<Item = &'r Value>) -> Vec<&'r str> {
+    values.filter_map(|value| text(Some(value))).collect()
 }
 
 /// Runs a command on the machine, if there is one.

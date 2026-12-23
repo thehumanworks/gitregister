@@ -16,7 +16,7 @@ use register_kernel::limits::MAX_CANONICAL_BYTES;
 use crate::config;
 use crate::machine::Machine;
 use crate::output::Answer;
-use crate::place::{StoreState, enter, store_state};
+use crate::place::{StoreState, enter, store_state, take_lock};
 use crate::real_paths::RealPaths;
 use crate::redact::limits;
 use crate::{advice, source, worktrees};
@@ -201,7 +201,7 @@ fn locked(
     program: &str,
 ) -> Result<Report, String> {
     let path = format!("{}/lock", layout.register());
-    let lock = store::take_lock(machine, &path, program)?;
+    let lock = take_lock(machine, &path, program)?;
     let stored = store::store(machine, layout, prepared, captured, lock, program);
     let written = match &stored {
         Ok(Stored {

@@ -22,6 +22,7 @@ pub fn answer(report: &Report) -> Answer {
             Some(_) => Status::Failed,
             None => Status::Done,
         },
+        ..Answer::done(Vec::new())
     }
 }
 

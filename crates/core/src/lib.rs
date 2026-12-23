@@ -25,6 +25,7 @@ pub mod ledger;
 pub mod link;
 pub mod marker;
 pub mod plan;
+pub mod query;
 pub mod record;
 pub mod redaction;
 pub mod session_tree;

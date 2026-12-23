@@ -29,6 +29,7 @@ pub fn run(machine: &mut impl Machine, program: &str, colour: bool) -> Answer {
         } else {
             Status::Done
         },
+        ..Answer::done(Vec::new())
     }
 }
 

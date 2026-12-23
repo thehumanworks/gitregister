@@ -1,0 +1,107 @@
+{
+  "contractVersion": 1,
+  "id": "1359cf0ba013b68bd74f3887b7a5ff2eea5ff8aa9e24e0605afef766eb9c54c5",
+  "title": "Pick up issue 1.",
+  "status": "finished",
+  "statusLabel": "Finished",
+  "provider": {
+    "kind": "my-agent",
+    "label": "My-Agent",
+    "agent": "My-Agent",
+    "model": "m-1",
+    "client": "cli",
+    "version": "0.3"
+  },
+  "actor": null,
+  "startedAt": "2026-09-29T17:38:18Z",
+  "endedAt": "2026-09-29T17:40:00Z",
+  "summary": null,
+  "links": [
+    {
+      "type": "commit",
+      "ref": "ec992d18c3dea0d2a08ccbaf66ec022b4cc07fd3",
+      "title": null,
+      "url": null
+    }
+  ],
+  "metrics": {
+    "steps": 5,
+    "tokens": 1200,
+    "costUsd": null,
+    "activeDurationMs": 102000
+  },
+  "transcript": [
+    {
+      "id": "2",
+      "kind": "prompt",
+      "at": "2026-09-29T17:38:18Z",
+      "actor": null,
+      "text": "Pick up issue 1.",
+      "tool": null,
+      "subType": null
+    },
+    {
+      "id": "3",
+      "kind": "tool",
+      "at": "2026-09-29T17:38:23Z",
+      "actor": null,
+      "text": "",
+      "tool": {
+        "name": "Bash",
+        "args": {
+          "command": "git commit -m x"
+        },
+        "summary": null,
+        "result": "[main 3f78685] x",
+        "status": "success"
+      },
+      "subType": null
+    },
+    {
+      "id": "4",
+      "kind": "tool",
+      "at": "2026-09-29T17:38:30Z",
+      "actor": null,
+      "text": "",
+      "tool": {
+        "name": "Edit",
+        "args": {
+          "path": "src/a.rs"
+        },
+        "summary": null,
+        "result": null,
+        "status": "success"
+      },
+      "subType": null
+    },
+    {
+      "id": "5",
+      "kind": "response",
+      "at": "2026-09-29T17:39:12Z",
+      "actor": null,
+      "text": "Done.",
+      "tool": null,
+      "subType": null
+    },
+    {
+      "id": "6",
+      "kind": "prompt",
+      "at": "2026-09-29T17:40:00Z",
+      "actor": null,
+      "text": "And 2.",
+      "tool": null,
+      "subType": null
+    }
+  ],
+  "access": {
+    "level": "full",
+    "reason": "local",
+    "transcriptAvailable": true,
+    "redacted": []
+  },
+  "origin": {
+    "adapter": "gitregister",
+    "nativeId": "run_42",
+    "url": null
+  }
+}

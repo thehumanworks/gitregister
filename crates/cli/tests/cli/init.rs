@@ -18,13 +18,13 @@ fn init_creates_the_store_and_says_what_is_next() {
         assert_eq!((ran.status, ran.err.as_str()), (0, ""));
         let store = fixture.store();
         let rest = format!(
-            "  path           {store}\n  object format  {format}\nNext:\n  gitregister import   record a session from a transcript file\n  gitregister status   see what is recorded\n"
+            "  path           {store}\n  object format  {format}\nNext:\n  gitregister import <file>             record a session from its transcript\n  gitregister link <commit> <session>   say which commit it worked on\n  gitregister show <commit>             see the sessions of a commit\n"
         );
         assert_eq!(
             ran.out,
             format!("Created the register of this repository.\n{rest}")
         );
-        assert!(ran.out.lines().count() <= 6);
+        assert!(ran.out.lines().count() <= 7);
         let answer = git(
             &store,
             &["rev-parse", "--is-bare-repository", "--show-object-format"],

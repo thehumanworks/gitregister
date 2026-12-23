@@ -1,9 +1,15 @@
 //! The state of the store and of the small files beside it, as far as looking at them tells.
 
-use register_host::{EntryKind, Host, HostError, Layout, Listing};
+use std::time::Duration;
+
+use register_host::{EntryKind, Host, HostError, Layout, Limits, Listing, Locked, Store};
 
 use crate::advice;
 use crate::machine::Machine;
+
+/// How often the lock is asked for, and how long to wait between two times: ten seconds in all.
+const LOCK_TRIES: usize = 200;
+const LOCK_PAUSE: Duration = Duration::from_millis(50);
 
 /// Whether there is a store.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +31,17 @@ pub fn enter(machine: &mut impl Machine, program: &str) -> Result<Layout, String
     }
 }
 
+/// The same for a command that reads what is recorded, and so needs a store.
+pub fn enter_store(machine: &mut impl Machine, program: &str) -> Result<Layout, String> {
+    let layout = enter(machine, program)?;
+    let of_host = |error| advice::of_host(&error, program);
+    match store_state(machine, &layout).map_err(of_host)? {
+        StoreState::Present => Ok(layout),
+        StoreState::Absent => Err(of_host(HostError::NoStore)),
+        StoreState::Broken => Err(advice::of_broken_store(&layout, program)),
+    }
+}
+
 /// Looks whether the store is there, by the rule that the host has for it.
 pub fn store_state(host: &mut impl Host, layout: &Layout) -> Result<StoreState, HostError> {
     let store = layout.store();
@@ -39,6 +56,31 @@ pub fn store_state(host: &mut impl Host, layout: &Layout) -> Result<StoreState, 
         Some(EntryKind::File) => StoreState::Present,
         _ => StoreState::Broken,
     })
+}
+
+/// The store with room for every transcript that Git can hand over. The limit of the user is for new ones: an old one
+/// that is over it has to be read and not taken for damage.
+pub fn open<'h, H: Host>(host: &'h mut H, layout: &Layout) -> Store<'h, H> {
+    let limits = Limits {
+        transcript_bytes: u64::MAX,
+        ..Limits::default()
+    };
+    Store::new(host, layout, limits)
+}
+
+/// Takes the lock of the store, or gives up after a while.
+pub fn take_lock(machine: &mut impl Machine, path: &str, program: &str) -> Result<Locked, String> {
+    for attempt in 0..LOCK_TRIES {
+        if attempt > 0 {
+            machine.pause(LOCK_PAUSE);
+        }
+        match machine.try_lock(path) {
+            Ok(Locked::Busy) => {}
+            Ok(lock) => return Ok(lock),
+            Err(error) => return Err(advice::of_host(&error, program)),
+        }
+    }
+    Err("another gitregister command is running; try again.".to_string())
 }
 
 /// None for what is not there.

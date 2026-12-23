@@ -1,0 +1,163 @@
+{
+  "commits": [
+    {
+      "id": "ec992d18c3dea0d2a08ccbaf66ec022b4cc07fd3",
+      "subject": "two",
+      "isHere": true,
+      "sessions": [
+        {
+          "key": "codex:gone",
+          "id": "e60c7265a159fb450bf7c31402b84e4e954c6fcdcd3eb21e43bd484093ba93b1",
+          "provider": {
+            "kind": "codex",
+            "model": "m-1"
+          },
+          "startedAt": "2026-09-28T12:53:20Z",
+          "endedAt": "2026-09-28T12:55:20Z",
+          "steps": {
+            "prompts": 1,
+            "tools": 0,
+            "responses": 1
+          },
+          "transcript": {
+            "state": "not here",
+            "snapshot": "8860731c58b76bc83f4eeedb3ae8cd6757c51fb26d139fb4fd236d4a6007eca8",
+            "bytes": 188,
+            "format": "generic-jsonl",
+            "otherSnapshots": [],
+            "scrubbedSnapshots": []
+          },
+          "diverged": false,
+          "mayBeIncomplete": false,
+          "links": [
+            {
+              "kind": "rewritten",
+              "evidence": [
+                "rewrite:amend"
+              ],
+              "origin": "2d803824fdb27cc18249512a7e7c64be1eedb787",
+              "at": "2026-09-29T16:40:00Z",
+              "observations": 1
+            }
+          ],
+          "withdrawn": false
+        },
+        {
+          "key": "codex:purged",
+          "id": "881a9da746a2f1e6b89503ce9637396dcdd25abff9f50e5222fd557e8ed0175e",
+          "provider": {
+            "kind": "codex"
+          },
+          "transcript": {
+            "state": "purged",
+            "otherSnapshots": [],
+            "scrubbedSnapshots": [],
+            "removedAt": "2026-11-18T11:06:40Z"
+          },
+          "diverged": false,
+          "mayBeIncomplete": false,
+          "links": [
+            {
+              "kind": "assisted",
+              "evidence": [
+                "files:1"
+              ],
+              "at": "2026-09-29T16:40:00Z",
+              "observations": 1
+            }
+          ],
+          "withdrawn": false
+        },
+        {
+          "key": "my-agent:run_42",
+          "id": "1359cf0ba013b68bd74f3887b7a5ff2eea5ff8aa9e24e0605afef766eb9c54c5",
+          "provider": {
+            "kind": "my-agent",
+            "agent": "My-Agent",
+            "client": "cli",
+            "model": "m-1",
+            "version": "0.3"
+          },
+          "startedAt": "2026-09-29T17:38:18Z",
+          "endedAt": "2026-09-29T17:40:00Z",
+          "steps": {
+            "prompts": 2,
+            "tools": 2,
+            "responses": 1
+          },
+          "tokens": 1200,
+          "title": "Pick up issue 1.",
+          "transcript": {
+            "state": "here",
+            "snapshot": "c6642113e06586f42c4dc3ae24135de88c31b144e52bbe60bfd50ae9f6fab075",
+            "bytes": 736,
+            "format": "generic-jsonl",
+            "otherSnapshots": [
+              "17691982fa1df5e2abfd41c64c52001c7cef2574152367e2a5be3b982005cc06"
+            ],
+            "scrubbedSnapshots": []
+          },
+          "diverged": true,
+          "mayBeIncomplete": false,
+          "links": [
+            {
+              "kind": "agent",
+              "evidence": [
+                "env:my-agent",
+                "files:2",
+                "tool-commit"
+              ],
+              "at": "2026-09-29T16:40:00Z",
+              "observations": 2
+            },
+            {
+              "kind": "manual",
+              "evidence": [],
+              "at": "2027-01-15T08:00:00Z",
+              "observations": 1
+            }
+          ],
+          "withdrawn": false,
+          "firstPrompt": {
+            "text": "Pick up issue 1.",
+            "bytesLeftOut": 0
+          }
+        }
+      ],
+      "mayBeIncomplete": false
+    },
+    {
+      "id": "2d803824fdb27cc18249512a7e7c64be1eedb787",
+      "subject": "one",
+      "isHere": true,
+      "sessions": [
+        {
+          "key": "codex:withdrawn",
+          "id": "7bca001506a4adf51457d66786e861c1e0fdee73972df7650efd8e8a690a1c53",
+          "provider": {
+            "kind": "codex"
+          },
+          "transcript": {
+            "state": "never captured",
+            "otherSnapshots": [],
+            "scrubbedSnapshots": []
+          },
+          "diverged": false,
+          "mayBeIncomplete": false,
+          "links": [],
+          "withdrawn": true,
+          "withdrawnAt": "2027-01-15T08:00:00Z"
+        }
+      ],
+      "mayBeIncomplete": false
+    },
+    {
+      "id": "abababababababababababababababababababab",
+      "isHere": false,
+      "sessions": [],
+      "mayBeIncomplete": false
+    }
+  ],
+  "rangeIsCut": false,
+  "mayBeIncomplete": false
+}

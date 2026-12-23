@@ -26,11 +26,15 @@
 //! let path: Safe = String::from("a\u{1b}[2Jb").into();
 //! ```
 
+mod session;
+
 use std::fmt;
 
 use register_core::json::Json;
 
-use crate::visible::{self, is_hidden};
+use crate::visible::{self, is_hidden, push_json_escape};
+
+pub use session::write_session;
 
 /// Text that cannot make a terminal do anything but show it. A line break is escaped too, so it is one line at most.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -90,4 +94,38 @@ impl fmt::Display for Safe {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
     }
+}
+
+/// Passes a JSON document on to `out` while it is written, with the characters that [`Safe::escape`] replaces as JSON
+/// escapes. So a program that reads it gets the same value, and a terminal is only made to show it.
+pub struct JsonText<'o, W>(&'o mut W);
+
+impl<'o, W: fmt::Write> JsonText<'o, W> {
+    /// What is written here has to be JSON without line breaks or tabs between its tokens, as `json::write` gives it. Then
+    /// such a character can only be inside a string.
+    pub fn new(out: &'o mut W) -> JsonText<'o, W> {
+        JsonText(out)
+    }
+}
+
+impl<W: fmt::Write> fmt::Write for JsonText<'_, W> {
+    fn write_str(&mut self, json: &str) -> fmt::Result {
+        let mut rest = json;
+        while let Some((plain, hidden, after)) = split_at_hidden(rest) {
+            self.0.write_str(plain)?;
+            let mut escaped = String::new();
+            push_json_escape(hidden, &mut escaped);
+            self.0.write_str(&escaped)?;
+            rest = after;
+        }
+        self.0.write_str(rest)
+    }
+}
+
+/// The text before the first character that is not shown, that character, and the text after it.
+fn split_at_hidden(text: &str) -> Option<(&str, char, &str)> {
+    let (plain, rest) = text.split_at_checked(text.find(is_hidden)?)?;
+    let mut chars = rest.chars();
+    let hidden = chars.next()?;
+    Some((plain, hidden, chars.as_str()))
 }

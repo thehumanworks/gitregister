@@ -12,10 +12,15 @@ pub fn of_host(error: &HostError, program: &str) -> String {
         HostError::NoStore => {
             return format!("this repository has no register yet. Run '{program} init'.");
         }
+        // The host quotes a command as Markdown does, and this program in one way everywhere.
+        HostError::NotARepository { directory } => {
+            return format!(
+                "{directory:?} is not in a Git repository. Run the command inside one, or run 'git init' first."
+            );
+        }
         HostError::GitNotFound
         | HostError::GitTooOld(_)
         | HostError::GitVersionUnknown
-        | HostError::NotARepository { .. }
         | HostError::NotTrusted { .. }
         | HostError::UnsupportedPath { .. }
         | HostError::GitFailed { .. }

@@ -39,4 +39,4 @@ pub use facts::{Bounded, Call, Edit, Facts, Times, facts};
 pub use format::{Entries, Format, Header, Limits, detect, entries};
 pub use home::own_directory;
 pub use moment::Moment;
-pub use view::{active_millis, write_view};
+pub use view::{active_millis, write_filtered_view, write_view};

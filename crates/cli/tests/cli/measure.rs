@@ -1,4 +1,4 @@
-//! The measurement for REQ-NFR-004. It runs only on request, because its result is a number to read:
+//! The measurements for REQ-NFR-004 and REQ-NFR-005. They run only on request, because their results are numbers to read:
 //!
 //! `GITREGISTER_MEASURE=1 cargo test --release -p gitregister --test cli measure -- --nocapture`
 
@@ -9,12 +9,12 @@ use register_core::detect::Custom;
 use register_core::redaction::{Options, redact_transcript};
 use register_kernel::sha256::hex_digest;
 
-use crate::Fixture;
 use crate::disturbed::Disturbed;
 use crate::import::{EXAMPLE, word};
+use crate::{Fixture, make, run_on};
 
 const BYTES: usize = 30 * 1024 * 1024;
-const TIMES: usize = 7;
+const TIMES: usize = 15;
 
 /// A transcript of about 30 MiB: prompts, tool calls with long results, and a secret in every fiftieth entry.
 fn large() -> String {
@@ -130,4 +130,65 @@ fn measure() {
         std::fs::write(other, state.replace("run.jsonl", "ran.jsonl")).unwrap();
     }
     unchanged("import, unchanged, beside 999 other sessions");
+}
+
+/// How long a command takes, and how much of it is Git.
+fn query(fixture: &Fixture, arguments: &[&str]) {
+    let (mut times, mut in_git, mut commands) = (Vec::new(), Vec::new(), 0);
+    for _ in 0..TIMES {
+        let mut machine = Disturbed::new(&fixture.code);
+        let start = Instant::now();
+        let ran = run_on(arguments, &mut machine);
+        times.push(start.elapsed());
+        in_git.push(machine.in_git);
+        commands = machine.git.len();
+        assert_eq!(ran.status, 0, "{}", ran.err);
+    }
+    // On a machine that does other work the fastest run says the most.
+    let fastest = times.iter().min().map(Duration::as_secs_f64);
+    println!(
+        "{}: fastest {:.1} ms and median {:.1} ms of {TIMES}, of which {commands} commands of Git {:.1} ms",
+        arguments.join(" "),
+        fastest.unwrap_or_default() * 1000.0,
+        median(times),
+        median(in_git)
+    );
+}
+
+// REQ-NFR-005
+#[test]
+fn measure_queries() {
+    if std::env::var_os("GITREGISTER_MEASURE").is_none() {
+        return;
+    }
+    let key = "my-agent:run_42";
+    let fixture = Fixture::with_store("sha1");
+    fixture.imported(EXAMPLE);
+    fixture.ok(&["link", "HEAD", key]);
+    query(&fixture, &["show", "HEAD"]);
+    // A hundred commits for each session, and four sessions for each commit.
+    let links = (0..100_000).map(|number| make::link(number / 4, number / 100, number));
+    fixture.add(links.collect());
+    println!("with {} records", fixture.ledger().len());
+    for arguments in [
+        &["show", "HEAD"][..],
+        &["show", "HEAD~1..HEAD"],
+        &["sessions", "HEAD"],
+        &["sessions"],
+        &["transcript", key],
+        &["link", "HEAD", key],
+    ] {
+        query(&fixture, arguments);
+    }
+
+    let fixture = Fixture::with_store("sha1");
+    fixture.put(large());
+    assert_eq!(fixture.import().status, 0);
+    fixture.ok(&["link", "HEAD", key]);
+    println!("with a transcript of 30 MiB");
+    query(&fixture, &["show", "HEAD"]);
+    query(&fixture, &["sessions"]);
+    for form in ["text", "markdown", "json", "html"] {
+        query(&fixture, &["transcript", key, "--format", form]);
+    }
 }

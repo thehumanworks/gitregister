@@ -1,0 +1,16 @@
+{
+  "result": "linked",
+  "commit": {
+    "id": "ec992d18c3dea0d2a08ccbaf66ec022b4cc07fd3",
+    "subject": "two",
+    "isHere": true
+  },
+  "session": {
+    "key": "codex:new",
+    "id": "d42b8de745490e9c725e8ac63023894b0411e702a016af10e704a4b8e818f7eb"
+  },
+  "wasLinked": false,
+  "recordsWritten": 1,
+  "sessionPurged": false,
+  "mayBeIncomplete": false
+}

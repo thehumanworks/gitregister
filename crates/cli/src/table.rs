@@ -9,6 +9,11 @@ pub enum Action {
     Status,
     Doctor,
     Import,
+    Link,
+    Unlink,
+    Show,
+    Sessions,
+    Transcript,
     Redact,
     Hook,
 }
@@ -137,10 +142,91 @@ pub const CHECK: Opt = Opt {
     summary: "Report what would be redacted; always needed",
 };
 
+/// The agent whose sessions are listed.
+pub const OF_PROVIDER: Opt = Opt {
+    name: "--provider",
+    value: Some(Place {
+        name: "name",
+        kind: Kind::Text,
+    }),
+    repeats: false,
+    summary: "Only the sessions of this agent, such as claude-code",
+};
+
+/// The files whose commits are looked at.
+pub const PATH: Opt = Opt {
+    name: "--path",
+    value: Some(Place {
+        name: "path",
+        kind: Kind::Text,
+    }),
+    repeats: true,
+    summary: "Only the sessions of commits that change <path>",
+};
+
+/// Whether withdrawn links are shown.
+pub const ALL: Opt = Opt {
+    name: "--all",
+    value: None,
+    repeats: false,
+    summary: "Show withdrawn links too",
+};
+
+/// The form in which a transcript is printed.
+pub const FORM: Opt = Opt {
+    name: "--format",
+    value: Some(Place {
+        name: "format",
+        kind: Kind::Text,
+    }),
+    repeats: false,
+    summary: "text (the default), markdown, json or html",
+};
+
+/// The entries of a transcript that are printed.
+pub const KIND: Opt = Opt {
+    name: "--kind",
+    value: Some(Place {
+        name: "kind",
+        kind: Kind::Text,
+    }),
+    repeats: true,
+    summary: "Only entries of this kind: prompt, tool or response",
+};
+
+/// One of several states of a session.
+pub const SNAPSHOT: Opt = Opt {
+    name: "--snapshot",
+    value: Some(Place {
+        name: "id",
+        kind: Kind::Text,
+    }),
+    repeats: false,
+    summary: "This capture of a session that has diverged",
+};
+
 /// The one file that a command reads.
 const FILE: Positional = Positional {
     place: Place {
         name: "file",
+        kind: Kind::Text,
+    },
+    required: true,
+    repeats: false,
+};
+
+const COMMIT: Positional = Positional {
+    place: Place {
+        name: "commit",
+        kind: Kind::Text,
+    },
+    required: true,
+    repeats: false,
+};
+
+const SESSION: Positional = Positional {
+    place: Place {
+        name: "session",
         kind: Kind::Text,
     },
     required: true,
@@ -158,6 +244,98 @@ pub const COMMANDS: &[Command] = &[
         help: &[
             "Creates the register: a private Git repository inside the Git directory of this repository, where sessions and their links to commits are kept. All worktrees share it.",
             "Nothing else changes. No commit, ref, file or setting of your repository is touched, and nothing is sent anywhere. Running it again does nothing.",
+        ],
+    },
+    Command {
+        name: "import",
+        action: Action::Import,
+        summary: "Record a session from a transcript file",
+        positionals: &[FILE],
+        options: &[PROVIDER, FORMAT],
+        json: true,
+        help: &[
+            "Reads the transcript of a session, replaces the secrets in it, and records it in the register. The file is a session file of Claude Code (format claude-code-jsonl), a rollout file of Codex (format codex-jsonl), or one in the format generic-jsonl: JSON lines, of which the first names the agent and the session. Which of the three it is shows in the file itself.",
+            "Import the file again when it has grown, and the new state takes the place of the old one. For a file that did not change nothing is written. When the file was rewritten both states are kept.",
+            "A file over register.maxTranscriptBytes is refused and never cut. A session that changed a file which register.exclude names is not recorded: paths from the top of the repository, with '*' and '?', and without the ':' forms of Git.",
+            "It also works while capture is paused, because it is asked for.",
+        ],
+    },
+    Command {
+        name: "link",
+        action: Action::Link,
+        summary: "Say that a session worked on a commit",
+        positionals: &[COMMIT, SESSION],
+        options: &[],
+        json: true,
+        help: &[
+            "Records by hand that the session worked on the commit. A commit can have many sessions, and a session many commits. The commit is any name that Git knows one by, such as HEAD~1.",
+            "A session is named by its key, which is the agent, a colon and the agent's own ID (my-agent:run_42), or by at least 8 digits of its session ID. With its key a session can be linked before it is imported.",
+            "A link that is there already is not written again. A link after 'unlink' counts again.",
+        ],
+    },
+    Command {
+        name: "show",
+        action: Action::Show,
+        summary: "Show the sessions of a commit and why",
+        positionals: &[Positional {
+            place: Place {
+                name: "commit",
+                kind: Kind::Text,
+            },
+            required: true,
+            repeats: true,
+        }],
+        options: &[ALL],
+        json: true,
+        help: &[
+            "Prints for each commit the sessions that are linked to it: the agent, the time, the evidence for each link, whether the transcript is here, and how the session began. A name can also be a range, such as main..HEAD, of at most 1,000 commits.",
+            "It only reads, and takes no lock.",
+        ],
+    },
+    Command {
+        name: "sessions",
+        action: Action::Sessions,
+        summary: "List the recorded sessions",
+        positionals: &[Positional {
+            place: Place {
+                name: "range",
+                kind: Kind::Text,
+            },
+            required: false,
+            repeats: false,
+        }],
+        options: &[OF_PROVIDER, PATH],
+        json: true,
+        help: &[
+            "Prints one line for each session, the newest first: its key, the agent and model, when it ended, its steps, how many commits it is linked to, whether its transcript is here, and its title.",
+            "With a range or a path it lists only the sessions that are linked to one of those commits. A range is what 'git log' takes, such as main..HEAD, of at most 10,000 commits. With a path alone the commits are those of HEAD.",
+            "It only reads, and takes no lock.",
+        ],
+    },
+    Command {
+        name: "transcript",
+        action: Action::Transcript,
+        summary: "Print a session",
+        positionals: &[SESSION],
+        options: &[FORM, KIND, SNAPSHOT],
+        json: true,
+        help: &[
+            "Prints the whole session: its facts, then every prompt, tool call and response. Secrets were replaced when it was recorded. --json is the same as --format json.",
+            "A session is named by its key, which is the agent, a colon and the agent's own ID (my-agent:run_42), or by at least 8 digits of its session ID.",
+            "It prints a whole session or nothing. When there is no transcript to print, because it is not in this clone, was never captured or was purged, the message says which and what to do, and the exit status is 2. '{program} show' and '{program} sessions' print what is known of such a session.",
+        ],
+    },
+    Command {
+        name: "unlink",
+        action: Action::Unlink,
+        summary: "Withdraw the link between a session and a commit",
+        positionals: &[COMMIT, SESSION],
+        options: &[],
+        json: true,
+        help: &[
+            "Withdraws every link between the session and the commit, whoever made it. Nothing is deleted: '{program} show --all' still shows the withdrawn link, and '{program} link' makes it count again.",
+            "What is observed later does not bring the link back, and neither does a link that others recorded before.",
+            "A session is named by its key, which is the agent, a colon and the agent's own ID (my-agent:run_42), or by at least 8 digits of its session ID.",
         ],
     },
     Command {
@@ -184,20 +362,6 @@ pub const COMMANDS: &[Command] = &[
             "Prints one line for each check: ok, warn, fail, or skip when it could not be made. Anything that is wrong has its fix on the line below.",
             "The exit status is 1 when a check fails. Warnings alone give 0.",
             "It changes nothing.",
-        ],
-    },
-    Command {
-        name: "import",
-        action: Action::Import,
-        summary: "Record a session from a transcript file",
-        positionals: &[FILE],
-        options: &[PROVIDER, FORMAT],
-        json: true,
-        help: &[
-            "Reads the transcript of a session, replaces the secrets in it, and records it in the register. The file is a session file of Claude Code (format claude-code-jsonl), a rollout file of Codex (format codex-jsonl), or one in the format generic-jsonl: JSON lines, of which the first names the agent and the session. Which of the three it is shows in the file itself.",
-            "Import the file again when it has grown, and the new state takes the place of the old one. For a file that did not change nothing is written. When the file was rewritten both states are kept.",
-            "A file over register.maxTranscriptBytes is refused and never cut. A session that changed a file which register.exclude names is not recorded: paths from the top of the repository, with '*' and '?', and without the ':' forms of Git.",
-            "It also works while capture is paused, because it is asked for.",
         ],
     },
     Command {

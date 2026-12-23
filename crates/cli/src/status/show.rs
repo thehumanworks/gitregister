@@ -20,6 +20,7 @@ pub fn answer(facts: Facts, program: &str) -> Answer {
         json,
         problem,
         status,
+        ..Answer::done(Vec::new())
     }
 }
 

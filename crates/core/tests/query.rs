@@ -1,0 +1,525 @@
+//! What a query says of commits and sessions, given the records.
+
+use std::collections::BTreeSet;
+
+use register_core::ids::{CommitId, RecordId, SessionKey, SnapshotId, Time};
+use register_core::ledger::{Content, Leaf, Ledger, LogicalLink, MODE_FILE};
+use register_core::query::{
+    CommitAnswer, Current, Filter, SessionFacts, SessionRow, Standing, commit_sessions, removed_at,
+    session_facts, session_list, showing, sort_rows,
+};
+use register_core::record::{
+    Body, Evidence, Link, LinkKind, Manifest, Provider, Record, Scope, SessionBody, SessionEntry,
+    SessionParts, Stats, StatsParts, Tombstone, TranscriptInfo, Void,
+};
+use register_kernel::names::LEDGER_FORMAT;
+use register_kernel::sha256::hex_digest;
+
+fn commit(number: u8) -> CommitId {
+    CommitId::new(&hex_digest(&[number])[..40]).unwrap()
+}
+
+fn key(name: &str) -> SessionKey {
+    SessionKey::new(name).unwrap()
+}
+
+fn at(seconds: u64) -> Time {
+    Time::new(seconds).unwrap()
+}
+
+fn snapshot(number: u8) -> SnapshotId {
+    SnapshotId::new(&hex_digest(&[b's', number])).unwrap()
+}
+
+fn link(of: u8, by: &str, kind: LinkKind, evidence: &[Evidence], time: u64) -> Record {
+    let link = Link::new(
+        commit(of),
+        key(by),
+        kind,
+        evidence.to_vec(),
+        None,
+        vec![],
+        at(time),
+    );
+    Record::new(Body::Link(link.unwrap())).unwrap()
+}
+
+/// A link by a hook, which saw the commit command.
+fn agent(of: u8, by: &str, time: u64) -> Record {
+    link(of, by, LinkKind::Agent, &[Evidence::ToolCommit], time)
+}
+
+fn void(of: u8, by: &str, time: u64) -> Record {
+    Record::new(Body::Void(Void::new(commit(of), key(by), at(time)))).unwrap()
+}
+
+fn answer(of: u8, by: &str, voids: &[&Record], time: u64) -> Record {
+    let after: Vec<RecordId> = voids.iter().map(|void| void.id().clone()).collect();
+    let manual = LinkKind::Manual;
+    let link = Link::new(commit(of), key(by), manual, vec![], None, after, at(time));
+    Record::new(Body::Link(link.unwrap())).unwrap()
+}
+
+fn tombstone(of: &str, which: Option<SnapshotId>, time: u64) -> Record {
+    Record::new(Body::Tombstone(Tombstone::new(key(of), which, at(time)))).unwrap()
+}
+
+/// What a snapshot is about: its end, its bytes, and what it replaces.
+fn body(of: &str, ended: u64, bytes: u64, replaces: &[SnapshotId]) -> SessionBody {
+    let key = key(of);
+    let counts = StatsParts {
+        prompts: 1,
+        responses: 2,
+        tools: 3,
+        redactions: 0,
+        tokens: None,
+    };
+    let body = SessionBody::new(SessionParts {
+        parent: None,
+        provider: Provider::new(key.provider(), None, None, None, None).unwrap(),
+        session: key,
+        started: None,
+        ended: at(ended),
+        stats: Stats::new(counts).unwrap(),
+        transcript: TranscriptInfo::new(bytes, "generic-jsonl", &hex_digest(b"")).unwrap(),
+        replaces: replaces.to_vec(),
+        scope: Scope::Repo,
+    });
+    body.unwrap()
+}
+
+fn entry(of: &str, number: u8, ended: u64, bytes: u64, replaces: &[u8]) -> SessionEntry {
+    let replaces: Vec<SnapshotId> = replaces.iter().map(|number| snapshot(*number)).collect();
+    SessionEntry::new(snapshot(number), body(of, ended, bytes, &replaces)).unwrap()
+}
+
+fn recorded(entry: &SessionEntry) -> Record {
+    Record::new(Body::Session(entry.clone())).unwrap()
+}
+
+fn ledger(records: &[&Record]) -> Ledger {
+    let mut ledger = Ledger::new();
+    for record in records {
+        assert!(ledger.insert(Record::clone(record)));
+    }
+    ledger
+}
+
+/// The ledger with files of other records, each in the directory of a key in a class.
+fn with_unknown(ledger: &Ledger, unknown: &[(&str, &str, &str)]) -> Ledger {
+    let mut files: Vec<(String, Vec<u8>)> = ledger
+        .files()
+        .map(|(path, bytes)| (path.to_string(), bytes.to_vec()))
+        .collect();
+    for (class, key, text) in unknown {
+        let id = hex_digest(text.as_bytes());
+        let path = format!("{class}/{}/{key}/{id}", &key[..2]);
+        files.push((path, text.as_bytes().to_vec()));
+    }
+    assert!(files.iter().any(|(_, bytes)| bytes == LEDGER_FORMAT));
+    let leaves = files.iter().map(|(path, bytes)| Leaf {
+        path,
+        mode: MODE_FILE,
+        content: Content::Bytes(bytes),
+    });
+    Ledger::read(leaves).unwrap()
+}
+
+/// A kind of link with the tags of its evidence.
+type Shown = (LinkKind, Vec<String>);
+
+/// The links of an answer, by session.
+fn links(answer: &CommitAnswer) -> Vec<(&str, Vec<Shown>)> {
+    let of = |link: &LogicalLink| {
+        let tags = link.evidence().iter().map(Evidence::tag).collect();
+        (link.kind(), tags)
+    };
+    let sessions = answer.sessions.iter();
+    sessions
+        .map(|one| (one.facts.key.as_str(), one.links.iter().map(of).collect()))
+        .collect()
+}
+
+fn current(facts: &SessionFacts) -> &Current {
+    match &facts.standing {
+        Standing::Current(current) => current,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn tags(tags: &[&str]) -> Vec<String> {
+    tags.iter().map(|tag| tag.to_string()).collect()
+}
+
+const A: &str = "codex:a";
+const B: &str = "my-agent:b";
+
+// REQ-QUERY-001, REQ-LINK-001, REQ-LINK-003
+#[test]
+fn one_link_without_an_entry() {
+    let one = agent(1, A, 5);
+    let ledger = ledger(&[&one, &agent(2, B, 6)]);
+    let answer = commit_sessions(&ledger, &commit(1), false);
+    assert_eq!(answer.commit, commit(1));
+    assert!(!answer.newer_format);
+    let tool = (LinkKind::Agent, tags(&["tool-commit"]));
+    assert_eq!(links(&answer), [(A, vec![tool])]);
+    let session = &answer.sessions[0];
+    assert_eq!(session.withdrawn, None);
+    assert_eq!(session.links[0].at(), at(5));
+    assert_eq!(
+        session.facts,
+        SessionFacts {
+            key: key(A),
+            standing: Standing::NeverCaptured,
+            newer_format: false,
+        }
+    );
+    // A commit without records has an answer too.
+    let nothing = commit_sessions(&ledger, &commit(3), true);
+    assert_eq!((nothing.sessions.len(), nothing.newer_format), (0, false));
+}
+
+// REQ-LINK-004, REQ-LINK-006
+#[test]
+fn two_kinds_are_two_links_and_three_observations_are_one() {
+    let (env, files) = (Evidence::Env("codex".to_string()), Evidence::Files(2));
+    let kind = LinkKind::Agent;
+    let records = [
+        link(1, A, kind, &[Evidence::ToolCommit], 9),
+        link(1, A, kind, &[env, Evidence::ToolCommit], 5),
+        link(1, A, kind, &[files, Evidence::ToolCommit], 7),
+        answer(1, A, &[], 3),
+    ];
+    let ledger = ledger(&records.each_ref());
+    let answer = commit_sessions(&ledger, &commit(1), false);
+    let agent = (kind, tags(&["env:codex", "files:2", "tool-commit"]));
+    let manual = (LinkKind::Manual, vec![]);
+    assert_eq!(links(&answer), [(A, vec![agent, manual])]);
+    let link = &answer.sessions[0].links[0];
+    assert_eq!((link.at(), link.records()), (at(5), 3));
+}
+
+// REQ-LINK-009
+#[test]
+fn a_withdrawn_pair_is_there_only_when_asked_for() {
+    let first = void(1, A, 20);
+    let mut ledger = ledger(&[&agent(1, A, 5), &agent(1, B, 6), &first]);
+    let names = |ledger: &Ledger, all| -> Vec<(String, usize, Option<Time>)> {
+        let sessions = commit_sessions(ledger, &commit(1), all)
+            .sessions
+            .into_iter();
+        sessions
+            .map(|one| {
+                (
+                    one.facts.key.as_str().to_string(),
+                    one.links.len(),
+                    one.withdrawn,
+                )
+            })
+            .collect()
+    };
+    let shown = |name: &str, links, at| (name.to_string(), links, at);
+    assert_eq!(names(&ledger, false), [shown(B, 1, None)]);
+    let both = [shown(A, 0, Some(at(20))), shown(B, 1, None)];
+    assert_eq!(names(&ledger, true), both);
+
+    // A person links it again: only that link counts.
+    ledger.insert(answer(1, A, &[&first], 30));
+    let answer = commit_sessions(&ledger, &commit(1), false);
+    assert_eq!(links(&answer)[0], (A, vec![(LinkKind::Manual, vec![])]));
+
+    // And withdraws it again, in two clones. The time is that of the first that stands.
+    ledger.insert(void(1, A, 50));
+    ledger.insert(void(1, A, 40));
+    assert_eq!(names(&ledger, false), [shown(B, 1, None)]);
+    let both = [shown(A, 0, Some(at(40))), shown(B, 1, None)];
+    assert_eq!(names(&ledger, true), both);
+}
+
+// REQ-LINK-009: a withdrawal of a pair that has no link.
+#[test]
+fn a_withdrawal_in_advance_is_shown_when_asked_for() {
+    let ledger = ledger(&[&void(1, A, 20)]);
+    assert!(
+        commit_sessions(&ledger, &commit(1), false)
+            .sessions
+            .is_empty()
+    );
+    let all = commit_sessions(&ledger, &commit(1), true);
+    assert_eq!(all.sessions[0].withdrawn, Some(at(20)));
+}
+
+// REQ-LINK-001
+#[test]
+fn sessions_and_commits_are_many_to_many() {
+    let ledger = ledger(&[&agent(1, B, 1), &agent(1, A, 2), &agent(2, A, 3)]);
+    let tool = || vec![(LinkKind::Agent, tags(&["tool-commit"]))];
+    let first = commit_sessions(&ledger, &commit(1), false);
+    assert_eq!(links(&first), [(A, tool()), (B, tool())]);
+    let second = commit_sessions(&ledger, &commit(2), false);
+    assert_eq!(links(&second), [(A, tool())]);
+}
+
+// REQ-QUERY-001, REQ-CAPTURE-005
+#[test]
+fn the_current_snapshot_that_a_reader_shows() {
+    let (old, new, side) = (
+        entry(A, 1, 10, 100, &[]),
+        entry(A, 2, 20, 200, &[1]),
+        entry(A, 3, 30, 150, &[]),
+    );
+    let one = ledger(&[&recorded(&old), &recorded(&new)]);
+    let facts = session_facts(&one, &key(A));
+    let shown = current(&facts);
+    assert_eq!(shown.shown, snapshot(2));
+    assert_eq!(shown.entry(), Some(&new));
+    assert!(shown.others.is_empty() && !shown.diverged());
+
+    let two = ledger(&[&recorded(&old), &recorded(&new), &recorded(&side)]);
+    let facts = session_facts(&two, &key(A));
+    let shown = current(&facts);
+    assert_eq!(
+        (&shown.shown, &shown.others),
+        (&snapshot(2), &vec![snapshot(3)])
+    );
+    assert!(shown.diverged());
+}
+
+// REQ-CAPTURE-005: two entries of one snapshot, of which at least one is false (FORMATS section 3.3).
+#[test]
+fn entries_that_disagree_say_nothing_until_the_manifest_is_there() {
+    let manifest = Manifest::new(body(A, 10, 100, &[]), Some("A title".to_string())).unwrap();
+    let id = manifest.snapshot_id().clone();
+    let lie = SessionEntry::new(id.clone(), body(A, 11, 100, &[])).unwrap();
+    let both = ledger(&[&recorded(manifest.entry()), &recorded(&lie)]);
+    let facts = session_facts(&both, &key(A));
+    let shown = current(&facts);
+    assert_eq!((&shown.shown, shown.entry()), (&id, None));
+    assert!(shown.is_described_by(&manifest));
+
+    let other = Manifest::new(body(A, 10, 100, &[]), None).unwrap();
+    assert!(!shown.is_described_by(&other));
+    let only_the_lie = ledger(&[&recorded(&lie)]);
+    let facts = session_facts(&only_the_lie, &key(A));
+    assert!(!current(&facts).is_described_by(&manifest));
+}
+
+// REQ-CAPTURE-005: each current snapshot can be the one to show, and no other can.
+#[test]
+fn another_current_snapshot_can_be_chosen() {
+    let (old, new, side) = (
+        entry(A, 1, 10, 100, &[]),
+        entry(A, 2, 20, 200, &[1]),
+        entry(A, 3, 30, 150, &[]),
+    );
+    let records = [&recorded(&old), &recorded(&new), &recorded(&side)];
+    let two = ledger(&records);
+    let chosen = showing(&two, &key(A), &snapshot(3)).unwrap();
+    assert_eq!((&chosen.shown, chosen.entry()), (&snapshot(3), Some(&side)));
+    assert_eq!(chosen.others, [snapshot(2)]);
+    let facts = session_facts(&two, &key(A));
+    let shown = showing(&two, &key(A), &snapshot(2));
+    assert_eq!(shown.as_ref(), Some(current(&facts)));
+    // One that was replaced, one that nobody made, and one of another session.
+    assert_eq!(showing(&two, &key(A), &snapshot(1)), None);
+    assert_eq!(showing(&two, &key(A), &snapshot(4)), None);
+    assert_eq!(showing(&two, &key(B), &snapshot(2)), None);
+    let removal = tombstone(A, None, 40);
+    let purged = [&records[..], &[&removal]].concat();
+    assert_eq!(showing(&ledger(&purged), &key(A), &snapshot(2)), None);
+}
+
+// REQ-LINK-003, REQ-PRIV-002
+#[test]
+fn a_purged_session_has_nothing_but_its_time() {
+    let (first, second) = (tombstone(A, None, 40), tombstone(A, None, 50));
+    let records = [&recorded(&entry(A, 1, 10, 100, &[])), &second, &first];
+    let ledger = ledger(&records);
+    let facts = session_facts(&ledger, &key(A));
+    assert_eq!(facts.standing, Standing::Purged { at: at(40) });
+    assert_eq!(removed_at(&ledger, &key(A), None), Some(at(40)));
+    assert_eq!(removed_at(&ledger, &key(A), Some(&snapshot(1))), None);
+    assert_eq!(removed_at(&ledger, &key(B), None), None);
+}
+
+// REQ-LINK-003, REQ-PRIV-002
+#[test]
+fn scrubbed_snapshots() {
+    let (old, new) = (entry(A, 1, 10, 100, &[]), entry(A, 2, 20, 200, &[1]));
+    let scrub = tombstone(A, Some(snapshot(2)), 40);
+    let gone = ledger(&[&recorded(&old), &recorded(&new), &scrub]);
+    let nothing = Standing::NoSnapshot {
+        scrubbed: vec![snapshot(2)],
+    };
+    // The one that it replaced does not come back.
+    assert_eq!(session_facts(&gone, &key(A)).standing, nothing);
+    assert_eq!(removed_at(&gone, &key(A), Some(&snapshot(2))), Some(at(40)));
+    assert_eq!(removed_at(&gone, &key(A), None), None);
+
+    let side = entry(A, 3, 30, 150, &[]);
+    let one_left = ledger(&[&recorded(&new), &recorded(&side), &scrub]);
+    let facts = session_facts(&one_left, &key(A));
+    let shown = current(&facts);
+    assert_eq!(
+        (&shown.shown, &shown.scrubbed),
+        (&snapshot(3), &vec![snapshot(2)])
+    );
+    assert!(!shown.diverged());
+}
+
+// REQ-NFR-007
+#[test]
+fn records_of_a_newer_format_are_mentioned_where_they_belong() {
+    let known = ledger(&[&agent(1, A, 1), &agent(2, B, 2)]);
+    let (one, other) = (commit(1), commit(3));
+    let (a, b) = (key(A), key(B));
+    let link =
+        |commit: &CommitId| format!(r#"{{"commit":"{}","t":"link","v":2}}"#, commit.as_str());
+    let session = |class: &str, key: &SessionKey| {
+        format!(r#"{{"session":"{}","t":"{class}","v":2}}"#, key.as_str())
+    };
+    let note = r#"{"t":"note","v":1}"#;
+    let cases: [(&str, &str, String, [bool; 2]); 9] = [
+        // The class, the key, the record; whether the commit and whether its session says so.
+        ("links", one.as_str(), link(&one), [true, false]),
+        (
+            "voids",
+            one.as_str(),
+            link(&one).replace("link", "void"),
+            [true, false],
+        ),
+        ("links", other.as_str(), link(&other), [false, false]),
+        (
+            "sessions",
+            a.id().as_str(),
+            session("session", &a),
+            [false, true],
+        ),
+        (
+            "tombstones",
+            a.id().as_str(),
+            session("tombstone", &a),
+            [false, true],
+        ),
+        (
+            "sessions",
+            b.id().as_str(),
+            session("session", &b),
+            [false, false],
+        ),
+        // A class that this version does not know, before and after the others.
+        ("a", one.as_str(), note.to_string(), [true, false]),
+        ("zz", a.id().as_str(), note.to_string(), [false, true]),
+        ("notes", other.as_str(), note.to_string(), [false, false]),
+    ];
+    for (class, key, record, [of_commit, of_session]) in cases {
+        let ledger = with_unknown(&known, &[(class, key, &record)]);
+        let answer = commit_sessions(&ledger, &one, false);
+        let said = (answer.newer_format, answer.sessions[0].facts.newer_format);
+        assert_eq!(said, (of_commit, of_session), "{class} {record}");
+        assert_eq!(ledger.has_unknown_format_of_commit(&one), of_commit);
+        assert_eq!(ledger.has_unknown_format_of_session(a.id()), of_session);
+        assert_eq!(session_facts(&ledger, &a).newer_format, of_session);
+    }
+    assert!(!known.has_unknown_format_of_commit(&one));
+    assert!(!Ledger::new().has_unknown_format_of_commit(&one));
+}
+
+// REQ-NFR-007: a session that only a newer version described is one of the list.
+#[test]
+fn a_session_with_records_of_a_newer_format_alone() {
+    let a = key(A);
+    let record = format!(r#"{{"session":"{A}","t":"session","v":2}}"#);
+    let place = [("sessions", a.id().as_str(), &*record)];
+    // With a link and without one.
+    for known in [ledger(&[&agent(1, A, 1)]), Ledger::new()] {
+        let ledger = with_unknown(&known, &place);
+        let rows = session_list(&ledger, &Filter::default());
+        assert_eq!(names(&rows), [(A, known.len())]);
+        assert_eq!(rows[0].facts.standing, Standing::NeverCaptured);
+        assert!(rows[0].facts.newer_format);
+    }
+}
+
+fn names(rows: &[SessionRow]) -> Vec<(&str, usize)> {
+    rows.iter()
+        .map(|row| (row.facts.key.as_str(), row.commits))
+        .collect()
+}
+
+// REQ-QUERY-005
+#[test]
+fn the_list_is_newest_first_and_counts_commits() {
+    let records = [
+        recorded(&entry("codex:old", 1, 10, 100, &[])),
+        recorded(&entry("codex:new", 2, 30, 100, &[])),
+        // The same end: by key.
+        recorded(&entry("codex:y", 3, 20, 100, &[])),
+        recorded(&entry("codex:x", 4, 20, 100, &[])),
+        recorded(&entry("codex:purged", 5, 40, 100, &[])),
+        tombstone("codex:purged", None, 50),
+        agent(1, "codex:new", 1),
+        // Two kinds are one commit.
+        answer(1, "codex:new", &[], 1),
+        agent(2, "codex:new", 1),
+        agent(1, "codex:link-only", 1),
+        agent(2, "codex:old", 1),
+        void(2, "codex:old", 2),
+        agent(3, "codex:taken-back", 1),
+        void(3, "codex:taken-back", 2),
+    ];
+    let ledger = ledger(&records.iter().collect::<Vec<_>>());
+    let rows = session_list(&ledger, &Filter::default());
+    assert_eq!(
+        names(&rows),
+        [
+            ("codex:new", 2),
+            ("codex:x", 0),
+            ("codex:y", 0),
+            ("codex:old", 0),
+            // Those without a time follow, by key.
+            ("codex:link-only", 1),
+            ("codex:purged", 0),
+        ]
+    );
+    // Two parts of a list are one list after sorting.
+    let (mut one, other): (Vec<_>, Vec<_>) = rows.iter().cloned().partition(|row| row.commits == 0);
+    one.extend(other);
+    sort_rows(&mut one);
+    assert_eq!(one, rows);
+}
+
+// REQ-QUERY-005
+#[test]
+fn the_list_by_provider_and_by_commits() {
+    let records = [
+        recorded(&entry(A, 1, 10, 100, &[])),
+        recorded(&entry(B, 2, 20, 100, &[])),
+        agent(1, A, 1),
+        agent(2, A, 1),
+        agent(2, B, 1),
+        agent(3, "codex:c", 1),
+        void(3, "codex:c", 2),
+    ];
+    let ledger = ledger(&records.iter().collect::<Vec<_>>());
+    let listed = |provider, commits: Option<&[u8]>| {
+        let commits = commits.map(|all| all.iter().map(|n| commit(*n)).collect::<BTreeSet<_>>());
+        let filter = Filter {
+            provider,
+            commits: commits.as_ref(),
+        };
+        let rows = session_list(&ledger, &filter);
+        let owned = |(name, commits): (&str, usize)| (name.to_string(), commits);
+        names(&rows).into_iter().map(owned).collect::<Vec<_>>()
+    };
+    let row = |name: &str, commits| (name.to_string(), commits);
+    assert_eq!(listed(None, None), [row(B, 1), row(A, 2)]);
+    assert_eq!(listed(Some("codex"), None), [row(A, 2)]);
+    assert_eq!(listed(Some("code"), None), []);
+    assert_eq!(listed(None, Some(&[1])), [row(A, 1)]);
+    assert_eq!(listed(None, Some(&[1, 2, 3])), [row(B, 1), row(A, 2)]);
+    assert_eq!(listed(Some("my-agent"), Some(&[1])), []);
+    assert_eq!(listed(None, Some(&[3])), []);
+    assert_eq!(listed(None, Some(&[])), []);
+}

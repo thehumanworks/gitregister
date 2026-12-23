@@ -1,0 +1,267 @@
+//! What a query answers about commits and sessions, as values (ARCHITECTURE section 5.7).
+//!
+//! The rules are here, once: which links count, which snapshot is shown, what a purge leaves. Every output is made from
+//! these values. What only a store or a transcript can tell, such as a title, is not among them.
+//!
+//! An answer is about the records given. For a commit it needs those of the commit and of the sessions that it names.
+
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
+
+use register_kernel::names::{self, LedgerPath};
+
+use crate::ids::{CommitId, SessionKey, SnapshotId, Time};
+use crate::ledger::{Ledger, LogicalLink, Pair, SessionState, Stored};
+use crate::record::{Body, EnvelopeKey, Manifest, SessionEntry};
+
+/// What the ledger says about a commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitAnswer {
+    pub commit: CommitId,
+    /// By session key.
+    pub sessions: Vec<LinkedSession>,
+    /// Whether a record about the commit is of a format that this version does not know. The answer may then be
+    /// incomplete.
+    pub newer_format: bool,
+}
+
+/// A session of a commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkedSession {
+    pub facts: SessionFacts,
+    /// The links that count, by kind, then by origin. None when the pair is withdrawn.
+    pub links: Vec<LogicalLink>,
+    /// When the pair was withdrawn, if it is: the earliest withdrawal that nobody answered.
+    pub withdrawn: Option<Time>,
+}
+
+/// What the ledger says about a session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionFacts {
+    pub key: SessionKey,
+    pub standing: Standing,
+    /// Whether a record about the session is of a format that this version does not know.
+    pub newer_format: bool,
+}
+
+/// What there is to show of a session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Standing {
+    /// The ledger has no snapshot of it. It is known by a link, or by a record of a newer format.
+    NeverCaptured,
+    /// It was removed for good.
+    Purged {
+        /// The earliest of the tombstones.
+        at: Time,
+    },
+    /// It had snapshots, and each was scrubbed or replaced by one that was.
+    NoSnapshot {
+        scrubbed: Vec<SnapshotId>,
+    },
+    Current(Current),
+}
+
+/// The current snapshots of a session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Current {
+    /// The one that a reader shows (FORMATS section 3.3).
+    pub shown: SnapshotId,
+    /// The other current ones, sorted.
+    pub others: Vec<SnapshotId>,
+    /// Those that were scrubbed, sorted.
+    pub scrubbed: Vec<SnapshotId>,
+    /// The entries of the one that is shown.
+    entries: Vec<SessionEntry>,
+}
+
+impl Current {
+    /// True when more than one snapshot is current.
+    pub fn diverged(&self) -> bool {
+        !self.others.is_empty()
+    }
+
+    /// What the ledger says about the snapshot that is shown. None when it has two entries that disagree: then only the
+    /// manifest tells which one is right.
+    pub fn entry(&self) -> Option<&SessionEntry> {
+        match self.entries.as_slice() {
+            [entry] => Some(entry),
+            _ => None,
+        }
+    }
+
+    /// Whether the ledger has the entry that describes this manifest. A reader uses no other manifest.
+    pub fn is_described_by(&self, manifest: &Manifest) -> bool {
+        self.entries.contains(manifest.entry())
+    }
+}
+
+/// The sessions to list.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Filter<'a> {
+    /// Those of this agent.
+    pub provider: Option<&'a str>,
+    /// Those that are linked to one of these commits. Links to other commits are then not counted.
+    pub commits: Option<&'a BTreeSet<CommitId>>,
+}
+
+/// A session of a list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionRow {
+    pub facts: SessionFacts,
+    /// How many commits it is linked to, by links that count.
+    pub commits: usize,
+}
+
+/// What the ledger says about a commit. `with_withdrawn` adds the sessions that somebody withdrew from it.
+pub fn commit_sessions(ledger: &Ledger, commit: &CommitId, with_withdrawn: bool) -> CommitAnswer {
+    let pairs = ledger.pairs_of_commit(commit).into_iter();
+    let shown = pairs.filter(|pair| !pair.links().is_empty() || with_withdrawn);
+    let sessions = shown.map(|pair| LinkedSession {
+        facts: session_facts(ledger, pair.session()),
+        links: pair.links().to_vec(),
+        withdrawn: withdrawn_at(ledger, &pair),
+    });
+    CommitAnswer {
+        commit: commit.clone(),
+        sessions: sessions.collect(),
+        newer_format: ledger.has_unknown_format_of_commit(commit),
+    }
+}
+
+/// What the ledger says about a session, which can be one that it does not know.
+pub fn session_facts(ledger: &Ledger, session: &SessionKey) -> SessionFacts {
+    facts_of(ledger, session, ledger.session(session))
+}
+
+/// The current snapshots of a session with `chosen` as the one to show, or none when that is not a current one.
+pub fn showing(ledger: &Ledger, session: &SessionKey, chosen: &SnapshotId) -> Option<Current> {
+    let Standing::Current(_) = session_facts(ledger, session).standing else {
+        return None;
+    };
+    let state = ledger.session(session)?;
+    let is_current = state.current().contains(chosen);
+    is_current.then(|| current(&state, chosen))
+}
+
+/// The sessions that a ledger knows by an entry, a tombstone, a link that counts or a record of a newer format, as
+/// [`sort_rows`] sorts them.
+pub fn session_list(ledger: &Ledger, filter: &Filter<'_>) -> Vec<SessionRow> {
+    let mut found: BTreeMap<SessionKey, (Option<SessionState>, usize)> = BTreeMap::new();
+    for pair in ledger.pairs() {
+        let is_asked_for = filter
+            .commits
+            .is_none_or(|commits| commits.contains(pair.commit()));
+        if is_asked_for && !pair.links().is_empty() {
+            let (_, commits) = found.entry(pair.session().clone()).or_default();
+            *commits = commits.saturating_add(1);
+        }
+    }
+    for state in ledger.sessions() {
+        let key = state.session().clone();
+        found.entry(key).or_default().0 = Some(state);
+    }
+    for (_, stored) in ledger.records_under("") {
+        if let Stored::Unknown {
+            key: Some(EnvelopeKey::Session(key)),
+            ..
+        } = stored
+        {
+            found.entry(key.clone()).or_default();
+        }
+    }
+    let mut rows: Vec<SessionRow> = found
+        .into_iter()
+        .filter(|(key, _)| filter.provider.is_none_or(|name| name == key.provider()))
+        .filter(|(_, (_, commits))| filter.commits.is_none() || *commits > 0)
+        .map(|(key, (state, commits))| SessionRow {
+            facts: facts_of(ledger, &key, state),
+            commits,
+        })
+        .collect();
+    sort_rows(&mut rows);
+    rows
+}
+
+/// Sorts a list by the end of what is shown, the newest first, then by session key. Those of which nothing is shown come
+/// last.
+pub fn sort_rows(rows: &mut [SessionRow]) {
+    rows.sort_by(|a, b| {
+        let place = |row: &SessionRow| Reverse(ended(&row.facts));
+        place(a)
+            .cmp(&place(b))
+            .then_with(|| a.facts.key.cmp(&b.facts.key))
+    });
+}
+
+/// When a session was purged, or a snapshot of it scrubbed, if that was done: the earliest time that a tombstone says.
+pub fn removed_at(
+    ledger: &Ledger,
+    session: &SessionKey,
+    snapshot: Option<&SnapshotId>,
+) -> Option<Time> {
+    let id = session.id().as_str();
+    let directory = format!("tombstones/{}/{id}/", id.get(..2)?);
+    let records = ledger.records_under(&directory);
+    let tombstones = records.filter_map(|(_, stored)| match stored.known()?.body() {
+        Body::Tombstone(tombstone) => Some(tombstone),
+        Body::Link(_) | Body::Void(_) | Body::Session(_) => None,
+    });
+    tombstones
+        .filter(|tombstone| tombstone.snapshot() == snapshot)
+        .map(|tombstone| tombstone.at())
+        .min()
+}
+
+fn facts_of(ledger: &Ledger, session: &SessionKey, state: Option<SessionState>) -> SessionFacts {
+    SessionFacts {
+        key: session.clone(),
+        standing: standing(ledger, session, state),
+        newer_format: ledger.has_unknown_format_of_session(session.id()),
+    }
+}
+
+fn standing(ledger: &Ledger, session: &SessionKey, state: Option<SessionState>) -> Standing {
+    let Some(state) = state else {
+        return Standing::NeverCaptured;
+    };
+    if let Some(at) = removed_at(ledger, session, None) {
+        return Standing::Purged { at };
+    }
+    let Some(shown) = state.shown() else {
+        let scrubbed = state.scrubbed().to_vec();
+        return Standing::NoSnapshot { scrubbed };
+    };
+    Standing::Current(current(&state, shown))
+}
+
+fn current(state: &SessionState, shown: &SnapshotId) -> Current {
+    let others = state.current().iter().filter(|id| *id != shown);
+    Current {
+        shown: shown.clone(),
+        others: others.cloned().collect(),
+        scrubbed: state.scrubbed().to_vec(),
+        entries: state.entries(shown).to_vec(),
+    }
+}
+
+/// The end of the snapshot that is shown, as far as the ledger alone tells it.
+fn ended(facts: &SessionFacts) -> Option<Time> {
+    match &facts.standing {
+        Standing::Current(current) => Some(current.entry()?.body().ended()),
+        Standing::NeverCaptured | Standing::Purged { .. } | Standing::NoSnapshot { .. } => None,
+    }
+}
+
+/// The time of the earliest void of the pair that is open.
+fn withdrawn_at(ledger: &Ledger, pair: &Pair) -> Option<Time> {
+    let commit = pair.commit().as_str();
+    let voids = pair.open_voids().iter().filter_map(|id| {
+        let record = id.as_str();
+        let path = names::ledger_path(LedgerPath::Void { commit, record })?;
+        match ledger.get(&path)?.known()?.body() {
+            Body::Void(void) => Some(void.at()),
+            Body::Link(_) | Body::Session(_) | Body::Tombstone(_) => None,
+        }
+    });
+    voids.min()
+}

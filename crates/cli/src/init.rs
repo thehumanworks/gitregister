@@ -34,8 +34,9 @@ pub fn run(machine: &mut impl Machine, program: &str) -> Answer {
         format!("  path           {}", layout.store()),
         format!("  object format  {}", layout.object_format.as_str()),
         "Next:".to_string(),
-        format!("  {program} import   record a session from a transcript file"),
-        format!("  {program} status   see what is recorded"),
+        format!("  {program} import <file>             record a session from its transcript"),
+        format!("  {program} link <commit> <session>   say which commit it worked on"),
+        format!("  {program} show <commit>             see the sessions of a commit"),
     ];
     Answer::done(lines.iter().map(|line| Safe::escape(line)).collect())
 }

@@ -6,15 +6,7 @@ use register_kernel::names::{LEDGER_REF, session_ref};
 
 use crate::disturbed::{Disturbed, Fault};
 use crate::import::{EXAMPLE, MORE, key, timeless, word};
-use crate::{Fixture, git};
-
-fn copy(from: &str, to: &str) {
-    let _ = fs::remove_dir_all(to);
-    let copied = std::process::Command::new("cp")
-        .args(["-R", from, to])
-        .status();
-    assert!(copied.unwrap().success());
-}
+use crate::{Fixture, copy, git};
 
 /// What a capture leaves: the refs and the state file.
 fn left(fixture: &Fixture) -> (String, Option<Vec<u8>>) {

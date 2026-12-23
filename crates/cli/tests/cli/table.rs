@@ -46,11 +46,16 @@ fn mistyped(name: &str) -> String {
 /// The exit status of each command when it is given what it requires, outside a repository and with a file that is not
 /// there. `doctor` answers no; `help` needs nothing; `redact` never does what it was asked without `--check`; a hook never
 /// fails.
-const STATUS_NOWHERE: [(&str, u8); 7] = [
+const STATUS_NOWHERE: [(&str, u8); 12] = [
     ("init", 2),
+    ("import", 2),
+    ("link", 2),
+    ("show", 2),
+    ("sessions", 2),
+    ("transcript", 2),
+    ("unlink", 2),
     ("status", 2),
     ("doctor", 1),
-    ("import", 2),
     ("redact", 2),
     ("hook", 0),
     ("help", 0),
@@ -60,10 +65,22 @@ const STATUS_NOWHERE: [(&str, u8); 7] = [
 #[test]
 fn a_command_is_known_everywhere_or_nowhere() {
     let names: Vec<&str> = COMMANDS.iter().map(|command| command.name).collect();
+    // The order in which a new user needs them.
     assert_eq!(
         names,
         [
-            "init", "status", "doctor", "import", "redact", "hook", "help"
+            "init",
+            "import",
+            "link",
+            "show",
+            "sessions",
+            "transcript",
+            "unlink",
+            "status",
+            "doctor",
+            "redact",
+            "hook",
+            "help"
         ]
     );
     let list = explain(&["help"]).out;
@@ -124,7 +141,13 @@ fn json_is_an_option_of_the_commands_that_say_so() {
     }
     let with_json = COMMANDS.iter().filter(|command| command.json);
     let names: Vec<&str> = with_json.map(|command| command.name).collect();
-    assert_eq!(names, ["status", "doctor", "import", "redact"]);
+    let without: Vec<&str> = COMMANDS
+        .iter()
+        .filter(|command| !command.json)
+        .map(|command| command.name)
+        .collect();
+    assert_eq!(without, ["init", "hook", "help"]);
+    assert_eq!(names.len() + without.len(), COMMANDS.len());
 }
 
 // REQ-INST-005: the whole list on one screen, and every help readable on a narrow one.
@@ -207,9 +230,14 @@ fn the_usage_line_shows_the_arguments() {
         lines,
         [
             "Usage: x init",
+            "Usage: x import <file> [<options>]",
+            "Usage: x link <commit> <session> [<options>]",
+            "Usage: x show <commit>... [<options>]",
+            "Usage: x sessions [<range>] [<options>]",
+            "Usage: x transcript <session> [<options>]",
+            "Usage: x unlink <commit> <session> [<options>]",
             "Usage: x status [<options>]",
             "Usage: x doctor [<options>]",
-            "Usage: x import <file> [<options>]",
             "Usage: x redact <file> [<options>]",
             "Usage: x hook <name> [<arg>...]",
             "Usage: x help [<command>]",

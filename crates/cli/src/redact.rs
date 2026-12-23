@@ -92,5 +92,6 @@ fn answer(found: &[Found], config: &Config, is_in_repository: bool) -> Answer {
             true => Status::Done,
             false => Status::No,
         },
+        ..Answer::done(Vec::new())
     }
 }

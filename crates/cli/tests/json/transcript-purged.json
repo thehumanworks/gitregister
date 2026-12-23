@@ -1,0 +1,11 @@
+{
+  "session": {
+    "key": "codex:purged",
+    "id": "881a9da746a2f1e6b89503ce9637396dcdd25abff9f50e5222fd557e8ed0175e"
+  },
+  "transcript": {
+    "state": "purged",
+    "removedAt": "2026-11-18T11:06:40Z"
+  },
+  "error": "codex:purged was purged at 2026-11-18 11:06 UTC: its transcript was deleted and is never recorded again. 'gitregister sessions' lists what is recorded."
+}

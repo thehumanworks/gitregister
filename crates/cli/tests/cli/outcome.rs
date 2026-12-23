@@ -48,12 +48,12 @@ fn what_cannot_be_done_is_one_line_and_status_2() {
         (
             &["init"],
             nowhere(),
-            "\"/home/me\" is not in a Git repository. Run the command inside one, or run `git init` first.",
+            "\"/home/me\" is not in a Git repository. Run the command inside one, or run 'git init' first.",
         ),
         (
             &["status"],
             nowhere(),
-            "\"/home/me\" is not in a Git repository. Run the command inside one, or run `git init` first.",
+            "\"/home/me\" is not in a Git repository. Run the command inside one, or run 'git init' first.",
         ),
         (
             &["init"],
@@ -357,7 +357,7 @@ fn run_into(arguments: &[&str], fixture: &Fixture, out: &mut dyn Write) -> (u8, 
     (status, String::from_utf8(err).unwrap())
 }
 
-const EVERY: [&[&str]; 8] = [
+const EVERY: [&[&str]; 13] = [
     &[],
     &["--version"],
     &["help", "init"],
@@ -366,6 +366,11 @@ const EVERY: [&[&str]; 8] = [
     &["status", "--json"],
     &["doctor"],
     &["doctor", "--json"],
+    &["link", "HEAD", "my-agent:1"],
+    &["unlink", "HEAD", "my-agent:1"],
+    &["show", "HEAD"],
+    &["show", "HEAD", "--json"],
+    &["sessions"],
 ];
 
 // REQ-INST-005: the reader has gone.

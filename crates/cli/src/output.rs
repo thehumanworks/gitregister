@@ -1,9 +1,12 @@
 //! What a command gives back, and the one place that prints it.
 
+use std::fmt;
 use std::io::{self, ErrorKind, Write};
 
+use register_adapters::{Entry, write_filtered_view};
 use register_core::json::Json;
-use register_render::terminal::Safe;
+use register_render::terminal::{self, JsonText, Safe};
+use register_render::{Kinds, Session, html, markdown};
 
 /// The exit statuses (ARCHITECTURE section 7.5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,13 +19,28 @@ pub enum Status {
     Failed = 2,
 }
 
+/// The forms in which a session is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Form {
+    Text { has_colour: bool },
+    Markdown,
+    Html,
+    Json,
+}
+
+/// A page that can be too long to be held whole: a function that writes it.
+pub type Page = Box<dyn FnOnce(&mut Sheet<'_>) -> fmt::Result>;
+
 /// The result of a command. Commands do not print: they give this back.
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Answer {
     /// The lines of the text form.
     pub lines: Vec<Safe>,
     /// The members of the JSON form, for a command that has one.
     pub json: Vec<(String, Json)>,
+    /// What is written instead of the lines and the JSON, for a command that has a page in the form that was asked for.
+    pub page: Option<Page>,
+    /// What the reader should know beside an answer that is right. It goes to standard error.
+    pub notes: Vec<String>,
     /// What the command could not do, although the rest of the answer is right. It ends with what to do next.
     pub problem: Option<String>,
     pub status: Status,
@@ -34,6 +52,8 @@ impl Answer {
         Answer {
             lines,
             json: Vec::new(),
+            page: None,
+            notes: Vec::new(),
             problem: None,
             status: Status::Done,
         }
@@ -44,6 +64,8 @@ impl Answer {
         Answer {
             lines: Vec::new(),
             json: Vec::new(),
+            page: None,
+            notes: Vec::new(),
             problem: Some(problem),
             status: Status::Failed,
         }
@@ -71,7 +93,11 @@ pub fn print(mut answer: Answer, as_json: bool, out: &mut dyn Write, err: &mut d
         }
         answer.lines = vec![Safe::json(&Json::Object(answer.json))];
     }
-    match write_lines(&answer.lines, out) {
+    let written = match answer.page {
+        Some(page) => write_page(page, out),
+        None => write_lines(&answer.lines, out),
+    };
+    match written {
         Err(error) if error.kind() == ErrorKind::BrokenPipe => return Status::Done as u8,
         Err(error) => {
             let problem = format!(
@@ -83,11 +109,100 @@ pub fn print(mut answer: Answer, as_json: bool, out: &mut dyn Write, err: &mut d
         }
         Ok(()) => {}
     }
-    if let Some(problem) = answer.problem {
-        // When standard error is closed, the exit status still tells.
-        let _ = write_lines(&[Safe::escape(&format!("gitregister: {problem}"))], err);
-    }
+    let messages = answer.notes.iter().chain(&answer.problem);
+    let messages: Vec<Safe> = messages
+        .map(|message| Safe::escape(&format!("gitregister: {message}")))
+        .collect();
+    // When standard error is closed, the exit status still tells.
+    let _ = write_lines(&messages, err);
     answer.status as u8
+}
+
+/// The place where a page is written. It takes a session in one of its forms and nothing else, so everything on it was
+/// written by `render`.
+pub struct Sheet<'o>(Pieces<'o>);
+
+impl Sheet<'_> {
+    /// Writes a session. `entries` are those of the whole stored transcript, whatever `kinds` says: those of other kinds
+    /// are left out here, and the numbers of the session stay those of all.
+    pub fn session(
+        &mut self,
+        form: Form,
+        session: &Session<'_>,
+        entries: impl Iterator<Item = Entry> + Clone,
+        kinds: Kinds,
+    ) -> fmt::Result {
+        let out = &mut self.0;
+        let entries = Some(entries);
+        match form {
+            Form::Text { has_colour } => {
+                terminal::write_session(session, entries, kinds, has_colour, out)
+            }
+            Form::Markdown => {
+                let options = markdown::Options {
+                    kinds,
+                    max_text: None,
+                };
+                markdown::write_session(session, entries, options, out)
+            }
+            Form::Html => html::write_session(session, entries, kinds, out),
+            Form::Json => {
+                write_filtered_view(
+                    session.manifest,
+                    session.links,
+                    entries,
+                    |entry| kinds.contains(entry.kind),
+                    &mut JsonText::new(out),
+                )?;
+                fmt::Write::write_char(out, '\n')
+            }
+        }
+    }
+}
+
+/// How much of a page is collected before it is given to the system.
+const PIECE_BYTES: usize = 64 * 1024;
+
+/// Collects what is written, and passes it on in large pieces. It keeps the error, for which `fmt` has no room.
+struct Pieces<'o> {
+    out: &'o mut dyn Write,
+    waiting: String,
+    error: Option<io::Error>,
+}
+
+impl Pieces<'_> {
+    fn pass_on(&mut self) -> fmt::Result {
+        let passed = self.out.write_all(self.waiting.as_bytes());
+        self.waiting.clear();
+        passed.map_err(|error| {
+            self.error = Some(error);
+            fmt::Error
+        })
+    }
+}
+
+impl fmt::Write for Pieces<'_> {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        self.waiting.push_str(text);
+        if self.waiting.len() < PIECE_BYTES {
+            return Ok(());
+        }
+        self.pass_on()
+    }
+}
+
+fn write_page(page: Page, out: &mut dyn Write) -> io::Result<()> {
+    let mut sheet = Sheet(Pieces {
+        out,
+        waiting: String::new(),
+        error: None,
+    });
+    let written = page(&mut sheet).and_then(|()| sheet.0.pass_on());
+    match (written, sheet.0.error) {
+        (_, Some(error)) => Err(error),
+        (Err(fmt::Error), None) => Err(ErrorKind::Other.into()),
+        (Ok(()), None) => sheet.0.out.flush(),
+    }
 }
 
 /// Writes all lines at once, so that a reader never sees a part of one.

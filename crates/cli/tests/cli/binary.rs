@@ -34,7 +34,7 @@ fn text(bytes: &[u8]) -> &str {
     std::str::from_utf8(bytes).unwrap()
 }
 
-const EVERY: [&str; 11] = [
+const EVERY: [&str; 14] = [
     "",
     "--help",
     "--version",
@@ -44,6 +44,9 @@ const EVERY: [&str; 11] = [
     "status --json",
     "doctor",
     "doctor --json",
+    "link HEAD my-agent:1",
+    "show HEAD",
+    "sessions",
     "redact --check file",
     "redact --check --json file",
 ];

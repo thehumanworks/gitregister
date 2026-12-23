@@ -1,5 +1,7 @@
 //! Numbers, sizes and repeated arguments as the commands print them.
 
+use register_adapters::Moment;
+use register_core::ids::Time;
 use register_render::terminal::Safe;
 
 /// The most characters of an argument that a message repeats, as they are printed.
@@ -56,6 +58,31 @@ pub fn size(bytes: u64) -> String {
     format!("{}.{} {name}", bytes / unit, bytes % unit * 10 / unit)
 }
 
+/// A time to read, to the minute: `2026-09-29 17:39 UTC`.
+pub fn minute(time: Time) -> String {
+    let time = Moment::from_seconds(time.seconds()).map(Moment::to_rfc3339);
+    // `2026-09-29T17:39:12Z`. Every time that a record can hold is one of these.
+    let time = time.unwrap_or_default();
+    let minute = time.get(..16).unwrap_or_default();
+    format!("{} UTC", minute.replace('T', " "))
+}
+
+/// A length of time in the two largest units that it has, rounded down: `2 h 5 min`.
+pub fn duration(seconds: u64) -> String {
+    let units = [(86_400, "d"), (3_600, "h"), (60, "min"), (1, "s")];
+    let first = units.iter().position(|(size, _)| seconds >= *size);
+    let first = first.unwrap_or(units.len() - 1);
+    let mut left = seconds;
+    let mut parts = Vec::new();
+    for (size, name) in units.iter().skip(first).take(2) {
+        if left >= *size || parts.is_empty() {
+            parts.push(format!("{} {name}", digits(left / size)));
+        }
+        left %= size;
+    }
+    parts.join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,6 +104,38 @@ mod tests {
         ];
         for (bytes, shown) in cases {
             assert_eq!(size(bytes), shown);
+        }
+    }
+
+    // REQ-QUERY-001
+    #[test]
+    fn lengths_of_time_have_the_two_largest_units() {
+        let cases = [
+            (0, "0 s"),
+            (54, "54 s"),
+            (60, "1 min"),
+            (3_599, "59 min 59 s"),
+            (3_600, "1 h"),
+            // The seconds are too small to be said beside hours.
+            (3_659, "1 h"),
+            (7_500, "2 h 5 min"),
+            (90_061, "1 d 1 h"),
+            (99_999_999_999, "1,157,407 d 9 h"),
+        ];
+        for (seconds, shown) in cases {
+            assert_eq!(duration(seconds), shown);
+        }
+    }
+
+    // REQ-QUERY-001
+    #[test]
+    fn a_time_is_shown_to_the_minute() {
+        for (seconds, shown) in [
+            (0, "1970-01-01 00:00 UTC"),
+            (1_790_703_552, "2026-09-29 17:39 UTC"),
+            (99_999_999_999, "5138-11-16 09:46 UTC"),
+        ] {
+            assert_eq!(minute(Time::new(seconds).unwrap()), shown);
         }
     }
 }

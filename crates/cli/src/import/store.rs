@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 use std::slice::from_ref;
-use std::time::Duration;
 
 use register_core::capture::{
     Captured, Decision, Known, Prepared, Stored as StoredTranscript, Writing, decide, to_compare,
@@ -13,16 +12,13 @@ use register_core::plan::PlanError;
 use register_core::record::Manifest;
 use register_core::session_tree::{MAX_SNAPSHOTS, SessionTreeProblem};
 use register_host::{
-    Applied, Host, Layout, LedgerPart, Limits, Locked, SessionManifests, Store, StoreError,
+    Applied, Host, Layout, LedgerPart, Locked, SessionManifests, Store, StoreError,
 };
 
 use super::{Asked, Content, Outcome, Report};
 use crate::advice;
 use crate::machine::Machine;
-
-/// How often the lock is asked for, and how long to wait between two times: ten seconds in all.
-const LOCK_TRIES: usize = 200;
-const LOCK_PAUSE: Duration = Duration::from_millis(50);
+use crate::place::open;
 
 /// How often the store is read and the capture decided, when other writers without a lock move it meanwhile.
 const TRIES: usize = 3;
@@ -32,21 +28,6 @@ pub struct Stored {
     pub report: Report,
     /// The new state file.
     pub captured: Option<Captured>,
-}
-
-/// Takes the lock of the store, or gives up after a while.
-pub fn take_lock(machine: &mut impl Machine, path: &str, program: &str) -> Result<Locked, String> {
-    for attempt in 0..LOCK_TRIES {
-        if attempt > 0 {
-            machine.pause(LOCK_PAUSE);
-        }
-        match machine.try_lock(path) {
-            Ok(Locked::Busy) => {}
-            Ok(lock) => return Ok(lock),
-            Err(error) => return Err(advice::of_host(&error, program)),
-        }
-    }
-    Err("another gitregister command is running; try again.".to_string())
 }
 
 /// What the ledger and the store know of a session.
@@ -117,16 +98,6 @@ fn replaceable(error: StoreError) -> Result<CommitId, StoreError> {
         StoreError::SessionCommit { commit } => Ok(commit),
         error => Err(error),
     }
-}
-
-/// The store with room for every transcript that Git can hand over. The limit of the user is for new ones: an old one
-/// that is over it has to be read and not taken for damage.
-fn open<'h, H: Host>(host: &'h mut H, layout: &Layout) -> Store<'h, H> {
-    let limits = Limits {
-        transcript_bytes: u64::MAX,
-        ..Limits::default()
-    };
-    Store::new(host, layout, limits)
 }
 
 /// The report about an unchanged file, when the snapshot that it gave is still current, its content is here and it is

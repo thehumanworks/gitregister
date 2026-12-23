@@ -30,6 +30,21 @@ pub fn write_view<I>(
 where
     I: Iterator<Item = Entry> + Clone,
 {
+    write_filtered_view(manifest, links, entries, |_| true, out)
+}
+
+/// Writes the view as `write_view` does, with only the entries for which `is_shown` says so. Everything else in it is
+/// that of the whole session, so `entries` are all of them here too.
+pub fn write_filtered_view<I>(
+    manifest: &Manifest,
+    links: &[CommitId],
+    entries: Option<I>,
+    is_shown: impl Fn(&Entry) -> bool,
+    out: &mut impl Write,
+) -> fmt::Result
+where
+    I: Iterator<Item = Entry> + Clone,
+{
     let body = manifest.body();
     let provider = body.provider();
     let stats = body.stats();
@@ -79,7 +94,8 @@ where
     }
 
     out.write_str("\"transcript\":[")?;
-    for (index, item) in entries.into_iter().flatten().enumerate() {
+    let shown = entries.into_iter().flatten().filter(is_shown);
+    for (index, item) in shown.enumerate() {
         if index > 0 {
             out.write_char(',')?;
         }

@@ -23,6 +23,7 @@ use std::ops::Bound::{self, Excluded, Included, Unbounded};
 use register_kernel::names::{FORMAT_PATH, LEDGER_FORMAT};
 use register_kernel::union::{UnionError, union};
 
+use crate::ids::{CommitId, SessionId};
 use crate::record::{EnvelopeKey, Record};
 
 /// The smallest and the largest record ID.
@@ -159,6 +160,37 @@ impl Ledger {
     pub fn unknown_format(&self) -> usize {
         let is_unknown = |stored: &&Stored| stored.known().is_none();
         self.records.values().filter(is_unknown).count()
+    }
+
+    /// True when a record of unknown format is about this commit: in the directory of the commit in any class, also one
+    /// that this version does not know.
+    pub fn has_unknown_format_of_commit(&self, commit: &CommitId) -> bool {
+        self.has_unknown_format_at(commit.as_str())
+    }
+
+    /// The same about a session.
+    pub fn has_unknown_format_of_session(&self, session: &SessionId) -> bool {
+        self.has_unknown_format_at(session.as_str())
+    }
+
+    /// Goes from class to class, and in each only to the directory of `key`.
+    fn has_unknown_format_at(&self, key: &str) -> bool {
+        let mut from = String::new();
+        loop {
+            let mut rest = self.records.range::<str, _>((Included(&*from), Unbounded));
+            let Some((path, _)) = rest.next() else {
+                return false;
+            };
+            let class = path.split('/').next().unwrap_or_default();
+            let start = key.get(..2).unwrap_or_default();
+            let directory = format!("{class}/{start}/{key}/");
+            let mut here = self.records_under(&directory);
+            if here.any(|(_, stored)| stored.known().is_none()) {
+                return true;
+            }
+            // The first text after every path of the class, because `0` follows `/`.
+            from = format!("{class}0");
+        }
     }
 
     /// All records with their paths, sorted by path.

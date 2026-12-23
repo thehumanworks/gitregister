@@ -1,0 +1,10 @@
+{
+  "session": {
+    "key": "codex:gone",
+    "id": "e60c7265a159fb450bf7c31402b84e4e954c6fcdcd3eb21e43bd484093ba93b1"
+  },
+  "transcript": {
+    "state": "not here"
+  },
+  "error": "the transcript of codex:gone is not here: this clone does not have it. 'gitregister import <file>' records it from the file of the session, and 'gitregister sessions' lists what is known without it."
+}
