@@ -40,6 +40,10 @@
         pkgs.python3 # scripts/dev: the reference vector generator; tests of render: an independent HTML parser
         pkgs.cmark-gfm # tests of render: the Markdown reader of the forges, as a reference
         pkgs.bashInteractive
+        # The shells whose hook scripts `init` adds lines to (ARCHITECTURE 5.9): the tests run the text in each.
+        pkgs.dash
+        pkgs.zsh
+        pkgs.ksh
         pkgs.coreutils
         pkgs.findutils
         pkgs.diffutils
