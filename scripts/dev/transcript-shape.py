@@ -1,4 +1,5 @@
 # Prints the shape of the JSONL files under a directory: key paths, JSON types, counts. Never a value,
+# and of keys only those that look like field names (letters, digits, `_`, `-`, at most 40),
 # except the values of the fields named in the second argument, which must be names of the format itself
 # (line types, roles, versions), and tool names from a fixed list. Transcripts are private: this is the
 # only way an agent of this project looks at real ones (DECISIONS D32).
@@ -15,6 +16,10 @@ def walk(v, p):
     paths[(p, t)] += 1
     if isinstance(v, dict):
         for k, x in v.items():
+            # A map can be keyed by private text (a file path, a question): only a key that looks like a
+            # field name of the format is printed.
+            if not (0 < len(k) <= 40 and k.isascii() and k.replace("_", "").replace("-", "").isalnum()):
+                k = "<key>"
             walk(x, p + "." + k if p else k)
     elif isinstance(v, list):
         for x in v[:50]:
