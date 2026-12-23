@@ -402,3 +402,36 @@ Three state files can be larger than the 65,536 bytes of section 1, because what
 ## 7. Commit trailer
 
 `Agent-Session: <session key>`, one trailer per session, added only by `prepare-commit-msg` when `register.trailer` is true and the committing process names its session (REQ-LINK-005, ARCHITECTURE §5.2). It is added as the last line of the message: after a blank line, or directly after the last line when the message's last paragraph already consists of trailers (lines of the form `Token: value`, the token of letters, digits and `-`). The first paragraph of a message is its subject and never counts as trailers, as for Git: under `fix: a typo` the trailer stands after a blank line. Empty lines at the end of the message stay, except after a last paragraph of trailers, which the new one joins. The added lines end as the last line of the message that has an end does (LF or CRLF). A message without any text gets no trailer: Git refuses to commit an empty message, and a trailer would make it commit. A line of the message that already is this trailer, the name in any letter case, is not added again. Readers accept the trailer name in any letter case and ignore values that are not valid session keys.
+
+## 8. Documents of the query commands
+
+What `--json` prints (REQ-QUERY-006). One document on one line. A key marked `?` is absent when the value is not known; no key is ever `null` and no key changes its type (the AgentSession view of §5.2 has its own rules, which are GitLab's). `rangeIsCut` says that a range was asked for in a shallow clone, where it ends with the history that the clone has. Later versions add keys and add values to the closed lists below; they remove and rename nothing. Times are UTC in the form `2026-09-29T17:38:18Z`; IDs are full lowercase hex. Every text that came from a transcript, a record or Git is the value itself, with what a reader cannot see written as JSON escapes (ARCHITECTURE §7.5). The examples in `crates/cli/tests/json/` are compared whole with real output.
+
+**Session** (in `show` and `sessions`):
+
+| Key | Value |
+|---|---|
+| `key`, `id` | the session key and the session ID |
+| `provider` | `{kind, agent?, client?, model?, version?}` |
+| `startedAt?`, `endedAt?`, `tokens?`, `title?` | from the current snapshot's entry and manifest |
+| `steps?` | `{prompts, tools, responses}` |
+| `transcript` | `{state, snapshot?, bytes?, format?, otherSnapshots, scrubbedSnapshots, removedAt?}`. `state` is one of `here`, `not here`, `never captured`, `purged`, `scrubbed`, `newer format`, `damaged`. `otherSnapshots` are the current snapshots besides the one shown, when the session diverged |
+| `diverged` | whether more than one snapshot is current |
+| `mayBeIncomplete` | whether a record of a newer format touches the session (§3.0) |
+
+**`show`**: `{commits, rangeIsCut, mayBeIncomplete}`. Each commit is `{id, subject?, isHere?, sessions, mayBeIncomplete}`, in the order asked for. Each of its sessions is a Session with, in addition:
+
+| Key | Value |
+|---|---|
+| `links` | one `{kind, evidence, origin?, at, observations}` per logical link (§3.1): `evidence` is the union of the tags of its observations, `at` the earliest, `observations` their number. Empty for a pair that is withdrawn |
+| `withdrawn`, `withdrawnAt?` | whether the pair is withdrawn, and since when; such a pair is listed only with `--all` |
+| `firstPrompt?` | `{text, bytesLeftOut}`: the start of the first prompt, when it can be shown |
+
+**`sessions`**: `{sessions, rangeIsCut, mayBeIncomplete}`. Each is a Session with `commits` (the number of commits it is linked to) or, when a range was given, `commitsInRange`. Neither is there when the ledger is too large to count them, which standard error then says.
+
+**`link`, `unlink`**: `{result, commit: {id, subject?, isHere?}, session: {key, id}, wasLinked, recordsWritten, sessionPurged, mayBeIncomplete}`. `result` is one of `linked`, `linked again`, `already linked`, `withdrawn`, `already withdrawn`.
+
+**`transcript`**: the AgentSession view of §5.2. When there is no transcript to print: `{session: {key, id}, transcript: {state, removedAt?}, error}` and status 2.
+
+**Any command that could not do what was asked** (status 2): a document with `error`, a sentence that says what could not be done and what to do next.
+
