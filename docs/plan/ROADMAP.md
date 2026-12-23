@@ -69,8 +69,10 @@ M4 starts with a spike packet in `tests/e2e` against plain Git remotes, before a
 | `M3-2-adapter-claude` | adapters: Claude Code session files, sub-agent files included; a counting run over real files | M3-0 |
 | `M3-3-adapter-codex` | adapters: Codex rollout files, in the pattern M3-2 sets | M3-2 |
 | `M3-4-events-hooks` | host, cli: the event files, the `hook` entry points for Git (`post-commit`, `post-rewrite`, `pre-push`, `prepare-commit-msg`) and for the agents, inside the 20 ms budget; fail open | M2-3b |
-| `M3-5-drain` | core, cli: events into one plan (links by M3-1, captures by `core::capture` with the files of sub-sessions, state), written in the three steps of §5.1; `Store::tidy` and packing (D30, D31) | M3-1, M3-2, M3-4, M2-6 |
-| `M3-6-install` | cli: `init` installs and `uninstall` removes the Git hooks and the agents' hook settings beside what is there; `pause`, `resume`, `private`, `register.exclude` | M3-4 |
+| `M3-5a-drain-plan` | core: every decision of the drain as functions of values (the queue, the session state, the facts kept for linking, which commit events wait, are decided again or are settled, failures); the state files `session-state`, `facts`, `tried` | M3-1, M3-2, M3-4 part a |
+| `M3-5b-drain-sessions` | cli, host: `drain` for `session` events: reads the queue, captures with the files of sub-sessions, writes state, in the three steps of §5.1; started detached by the hooks and run by every command that reads; `Store::tidy` and packing (D30, D31) | M3-5a, M3-4, M2-6 |
+| `M3-5c-drain-commits` | cli, host: `drain` for `commit` events: the candidates, the file a marker names, what Git is asked about a commit, the links; decided again while a transcript is behind | M3-5b |
+| `M3-6-install` | core, cli: `init` installs and `uninstall` removes the Git hooks (own files, hooks in the configuration, or lines in existing scripts: D34) and the agents' hook settings, as text edits that keep every other byte; `pause`, `resume`, `private`, `allow`. Part a (the pure texts and edits) depends on nothing | M3-4, M2-5b |
 | `M3-7-rewrites-scan` | core, cli: `post-rewrite` and the lineage of §5.4; `scan` with `--since` | M3-5 |
 | `M3-8-e2e` | acceptance tester: the attribution, rewrite and hook rows of the scenario matrix; a real Claude Code session and a real Codex session, when the owner allows the run | M3-5 onwards |
 

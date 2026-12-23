@@ -344,6 +344,32 @@ Drain; read the local ledger tree for the commits asked about (direct path looku
 
 A record of unknown format (a newer version, or a type the reader does not know) passes structure if it meets the envelope rules of FORMATS §3.0; it is counted and reported as "newer format" (REQ-NFR-007).
 
+### 5.9 Installation
+
+**Git hooks** (REQ-INST-001, DECISIONS D34). Four hooks call `gitregister hook <name>` with the hook's arguments: `post-commit`, `post-rewrite`, `pre-push`, `prepare-commit-msg`. There are two ways to install them, and `init` takes the first that applies, for all four together:
+
+1. **Own files.** `core.hooksPath` is not set in any scope, and in `<git common dir>/hooks` none of the four names exists, or each that exists is a file that only `init` wrote. `init` writes four files. Every Git runs them.
+2. **Configuration.** Git runs hooks that the configuration defines (found by asking it: `git hook list` with a probe hook given on the command line, not by its version). `init` sets, in the repository's own configuration, `hook.gitregister-<name>.event` and `hook.gitregister-<name>.command` for each of the four. Git runs them before the hook file, each with its own copy of standard input, and the hook file still runs and still decides. No file of anybody is touched, whatever `core.hooksPath` says. A Git client older than 2.54 does not run them; `init` and `doctor` say so.
+3. **Lines in the hooks that are there.** Neither applies (an older Git, and somebody's hooks). In the repository's own hooks directory `init` writes its files where no hook is, and adds its lines to a hook that is an executable shell script (a first line `#!` that names `sh`, `bash`, `dash`, `zsh` or `ksh`, directly or through `env`), right after that line. A hook that is anything else (a program, a script of another language, a symbolic link, a file that is not executable) is not changed: `init` prints the one line to add to it by hand, installs the others, and ends with status 1. With `core.hooksPath` set, the directory is somebody else's (other repositories, tracked files of the project, or a hook manager that writes it again), and `init` refuses unless `--shared-hooks` is given.
+
+`--hooks files` and `--hooks config` choose a way; `init` never leaves both in place, and running it again moves from one to the other.
+
+Whatever the way, the lines are the same shell text: they run the binary at the path where `init` found it, or else `gitregister` on `PATH`, or else nothing; they print nothing and their status is always 0 (in a configuration hook a program that is missing would otherwise stop the commit). In a hook file they stand between two marker lines; they give `gitregister` an empty standard input, except in `post-rewrite`, where they read the input, pass it on, and give the rest of the script the same bytes again. Names they define begin with `gitregister_`.
+
+`uninstall` removes the marker lines and what is between them, deletes a file of which then only the first line is left, and unsets the configuration keys. A hook file that existed before `init` is the same bytes afterwards as before; what the user added around the markers stays.
+
+**Agent hooks** (REQ-INST-002). The agents read hooks from files of the user: Claude Code from `settings.json` in `CLAUDE_CONFIG_DIR` or `~/.claude`, Codex from `hooks.json` in `CODEX_HOME` or `~/.codex` (`docs/research/agent-hooks.md`). A file inside the working tree would be a change of the working tree and would be missing in every other worktree, so `init` uses the user's files. An agent is found when its directory exists. For each of `SessionStart`, `Stop`, `SubagentStop` and `SessionEnd` `init` adds one group with one handler, a command of the same shape as above that runs `gitregister hook agent <provider>`. In a repository without a store that command does nothing.
+
+- The file is changed as text: `init` finds the place by reading the JSON and inserts bytes there; every other byte stays, key order and spacing included. A file that does not exist is created with only these hooks. Running `init` again changes nothing.
+- A file that is not JSON of the expected shape (no object at the top, `hooks` not an object, an event that is not an array, a key twice), a symbolic link, and a file that cannot be written are left alone; `init` prints what to add by hand and goes on, because a commit finds its session without these hooks (§5.3).
+- The new text is written beside the file and renamed over it, after the file was read once more and found unchanged.
+- A handler is ours when its command is one that a version of `init` writes; `uninstall --agents` removes those handlers, then a group, an event and a `hooks` object that are empty because of that, and nothing else. Without `--agents`, `uninstall` leaves the agents' files and says so: they serve every repository of the user.
+- Codex runs a hook only after the user has reviewed it in the program (`/hooks`). `init` says so when it writes Codex hooks, and `doctor` says that it cannot see whether that was done.
+
+`init --dry-run` prints every change of both kinds, with the paths, and makes none. `doctor` has a check for each: the way the Git hooks are installed and whether each of the four is still in effect (the keys or the lines are there, the file is executable, `core.hooksPath` did not change under the own files, the binary is where the lines look for it), and for each agent found whether its hooks are there.
+
+**Pause, private, allow** (REQ-PRIV-004). `pause` creates `state/paused` and `resume` removes it; while it is there the hooks write no event and the drain captures nothing, and events already queued wait. `private <session>` and `allow <session>` write `never` and `allow` to `state/sharing/<session id>`; they change nothing in the store, and `sync` reads them (§5.5).
+
 ## 6. Redaction
 
 ```rust
