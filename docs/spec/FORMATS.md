@@ -425,13 +425,14 @@ What `--json` prints (REQ-QUERY-006). One document on one line. A key marked `?`
 |---|---|
 | `links` | one `{kind, evidence, origin?, at, observations}` per logical link (§3.1): `evidence` is the union of the tags of its observations, `at` the earliest, `observations` their number. Empty for a pair that is withdrawn |
 | `withdrawn`, `withdrawnAt?` | whether the pair is withdrawn, and since when; such a pair is listed only with `--all` |
+| `withdrawals` | every withdrawal of the pair, the oldest first: `{at, answered}`, where `answered` says that a person linked the pair again afterwards (§3.2). The text form shows them with `--all` |
 | `firstPrompt?` | `{text, bytesLeftOut}`: the start of the first prompt, when it can be shown |
 
-**`sessions`**: `{sessions, rangeIsCut, mayBeIncomplete}`. Each is a Session with `commits` (the number of commits it is linked to) or, when a range was given, `commitsInRange`. Neither is there when the ledger is too large to count them, which standard error then says.
+**`sessions`**: `{sessions, rangeIsCut, mayBeIncomplete, linksNotRead}`. Each is a Session with `commits` (the number of commits it is linked to) or, when a range was given, `commitsInRange`. `linksNotRead` is true when the ledger is over the limits within which it is read whole: then no session has `commits`, and a session that the ledger knows only from links is not listed. The text form says both in a last line. A range is never answered in part: with `linksNotRead` it is answered from the commits of the range alone, which is complete.
 
 **`link`, `unlink`**: `{result, commit: {id, subject?, isHere?}, session: {key, id}, wasLinked, recordsWritten, sessionPurged, mayBeIncomplete}`. `result` is one of `linked`, `linked again`, `already linked`, `withdrawn`, `already withdrawn`.
 
-**`transcript`**: the AgentSession view of §5.2. When there is no transcript to print: `{session: {key, id}, transcript: {state, removedAt?}, error}` and status 2.
+**`transcript`**: the AgentSession view of §5.2. When the links of the session could not be read (the ledger is over its limits), `links` is empty and `access.redacted` has `"links"`; the text form says that they were not read. When there is no transcript to print: `{session: {key, id}, transcript: {state, removedAt?}, error}` and status 2; a session tree over its limits is `damaged` here like any other tree that cannot be read.
 
 **Any command that could not do what was asked** (status 2): a document with `error`, a sentence that says what could not be done and what to do next.
 
