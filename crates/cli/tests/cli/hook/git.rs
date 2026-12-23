@@ -426,14 +426,11 @@ fn a_hook_runs_git_once_or_twice() {
     ];
     for (args, env, input, expected) in cases {
         let env = [env, &[("PATH", path.as_str())]].concat();
-        call(code, args, &env, input);
+        let hook = format!("{} ", call(code, args, &env, input));
+        // The drain that the hook started has calls of its own.
         let ran = fs::read_to_string(&calls).unwrap_or_default();
-        let _ = fs::remove_file(&calls);
-        assert_eq!(
-            ran.lines().collect::<Vec<_>>(),
-            expected,
-            "{args:?} {env:?}"
-        );
+        let ran = ran.lines().filter_map(|line| line.strip_prefix(&hook));
+        assert_eq!(ran.collect::<Vec<_>>(), expected, "{args:?} {env:?}");
     }
     assert_eq!(wired.events().len(), 4);
 }

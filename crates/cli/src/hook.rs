@@ -20,6 +20,7 @@ use register_host::log::{self, Entry, Kind};
 use register_host::{HookPlace, HostError};
 
 use crate::directories;
+use crate::drain;
 use crate::machine::Machine;
 use crate::parse::{Request, parse};
 use crate::place::{StoreState, store_state, there};
@@ -59,14 +60,12 @@ pub fn call(arguments: &[OsString]) -> Option<Call<'_>> {
     None
 }
 
-/// Whether the arguments of the program call a hook.
-pub fn is_hook(arguments: &[OsString]) -> bool {
-    call(arguments).is_some()
-}
-
-/// From here on a panic ends this process with status 0 and without a word.
+/// From here on a panic ends this process with status 0 and without a word. That of a drain is a line in the log.
 pub fn end_quietly() {
-    std::panic::set_hook(Box::new(|_| exit(0)));
+    std::panic::set_hook(Box::new(|_| {
+        drain::note_panic();
+        exit(0)
+    }));
 }
 
 /// Does what the hook is for. `open` is that of [`crate::run`].

@@ -1,6 +1,6 @@
 //! Reading a session, and the bytes of its commit.
 
-use register_core::ids::{SessionKey, SnapshotId};
+use register_core::ids::{CommitId, SessionKey, SnapshotId};
 use register_core::json::{self, Json, Limits as JsonLimits};
 use register_core::ledger::Ledger;
 use register_core::plan::{PlanError, Snapshot, Transcript};
@@ -214,5 +214,44 @@ fn the_writer_makes_no_session_that_the_reader_refuses() {
             error.to_string().contains("not a valid session tree"),
             "{error}"
         );
+    }
+}
+
+// REQ-CAPTURE-005, REQ-NFR-004: whether snapshots are here is one question for all of them. Both files have to be there, as
+// files, in the tree of the very commit.
+#[test]
+fn the_snapshots_that_are_here_are_found_with_one_command() {
+    for format in FORMATS {
+        let mut fixture = Fixture::new(format);
+        let ids =
+            ["a", "b", "c", "d", "e"].map(|digit| SnapshotId::new(&digit.repeat(64)).unwrap());
+        let path = |at: usize, name: &str| format!("snapshots/{}/{name}", ids[at].as_str());
+        let store = fixture.layout.store();
+        let files = [
+            session_format(),
+            file(path(0, "manifest"), "x"),
+            file(path(0, "transcript"), ""),
+            file(path(1, "manifest"), "x"),
+            file(path(2, "transcript"), "x"),
+            file(path(3, "manifest"), "x"),
+            file(path(3, "transcript/x"), "x"),
+        ];
+        let commit = commit_at(&store, AT, "x", None, &files);
+        let other = commit_at(&store, AT, "x", None, &[session_format()]);
+        let gone = CommitId::new(&"1".repeat(commit.as_str().len())).unwrap();
+        let mut asked: Vec<_> = ids.iter().map(|id| (commit.clone(), id.clone())).collect();
+        asked.push((other, ids[0].clone()));
+        asked.push((gone, ids[0].clone()));
+        asked.push((commit, ids[0].clone()));
+
+        let mut watched = Watched::new(host(&fixture.code));
+        let mut reader = Store::new(&mut watched, &fixture.layout, Limits::default());
+        let found = reader.have_snapshots(&asked).unwrap();
+        assert_eq!(
+            found,
+            [true, false, false, false, false, false, false, true]
+        );
+        assert_eq!(watched.asked("--batch-check").len(), 2 * asked.len());
+        assert_eq!(fixture.store().have_snapshots(&[]), Ok(vec![]));
     }
 }

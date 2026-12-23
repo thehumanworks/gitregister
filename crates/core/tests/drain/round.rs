@@ -207,7 +207,8 @@ fn a_captured_session_is_not_read_again() {
     assert_eq!(world.trees[&key(ONE)].len(), 1);
 }
 
-// REQ-CAPTURE-009: a start is settled by its state alone, and while capture is paused so is a stop.
+// REQ-CAPTURE-009: a start is settled by its state alone. While capture is paused a stop is remembered and waits, however
+// many drains there are, and is captured by the first one after the pause.
 #[test]
 fn a_start_and_a_pause_capture_nothing() {
     let mut started = a_session();
@@ -216,12 +217,15 @@ fn a_start_and_a_pause_capture_nothing() {
     let mut paused = with_commit(&[ONE]);
     paused.is_paused = true;
     for (mut world, phase) in [(started, Phase::Start), (paused, Phase::End)] {
-        world.drain();
-        assert!(
-            world.queue.is_empty() && world.reads.is_empty(),
-            "{phase:?}"
-        );
-        assert!(world.trees.is_empty() && world.log.is_empty());
+        let mut waiting = world.queue.clone();
+        waiting.retain(|_, bytes| world.is_paused && is_session(bytes));
+        assert_eq!(waiting.len(), usize::from(phase == Phase::End));
+        for _ in 0..4 {
+            world.drain();
+            assert_eq!(world.queue, waiting, "{phase:?}");
+            assert!(world.reads.is_empty());
+            assert!(world.trees.is_empty() && world.log.is_empty());
+        }
         assert_eq!(world.state(&key(ONE)).unwrap().phase(), phase);
         // The link does not need the transcript when a marker names the session.
         let links = world.links();
@@ -230,6 +234,39 @@ fn a_start_and_a_pause_capture_nothing() {
             _ => &["claude-code:one agent env:claude-code"],
         };
         assert_eq!(links, expected);
+        world.is_paused = false;
+        world.drain();
+        assert!(world.queue.is_empty());
+        assert_eq!(world.trees.len(), usize::from(phase == Phase::End));
+    }
+}
+
+fn is_session(bytes: &[u8]) -> bool {
+    let event = register_core::event::parse(bytes);
+    let Ok(register_core::event::Parsed::Known(event)) = event else {
+        return false;
+    };
+    matches!(event.body(), Body::Session(_))
+}
+
+// REQ-CAPTURE-008, REQ-CAPTURE-009: what cannot be read or written while capture is paused counts no try, so that nothing
+// is set aside for it.
+#[test]
+fn a_pause_sets_no_event_aside() {
+    for is_written in [true, false] {
+        let mut world = a_session();
+        world.is_paused = true;
+        world.states_fail = true;
+        if is_written {
+            world.drain();
+            world.states_fail = false;
+        }
+        let queue = world.queue.clone();
+        for _ in 0..4 {
+            world.drain();
+        }
+        assert_eq!((&world.queue, world.set_aside.len()), (&queue, 0));
+        assert!(world.log.is_empty());
     }
 }
 

@@ -19,6 +19,7 @@ mod code;
 mod config;
 mod content;
 mod doctor;
+pub mod drain;
 pub mod help;
 mod hook;
 mod import;
@@ -52,7 +53,7 @@ use register_host::{Host, HostError, Limits};
 use register_render::Kinds;
 use register_render::terminal::Safe;
 
-pub use hook::{end_quietly, is_hook};
+pub use hook::end_quietly;
 use link::Wish;
 pub use machine::Machine;
 use output::{Answer, Form, Status, print};
@@ -71,6 +72,16 @@ pub struct Start<'a> {
     pub arguments: &'a [OsString],
     /// Whether standard output is a terminal.
     pub is_terminal: bool,
+}
+
+/// Whether the arguments of the program call a command that runs behind a user's back, where Git must not ask for
+/// anything and nobody sees a message: a hook, or the drain that it starts.
+pub fn runs_in_background(arguments: &[OsString]) -> bool {
+    let is_drain = |request: &Request<'static>| {
+        let action = request.command.map(|command| command.action);
+        action == Some(Action::Drain) && !request.has(&HELP) && !request.has(&table::VERSION)
+    };
+    hook::call(arguments).is_some() || parse(COMMANDS, arguments).as_ref().is_ok_and(is_drain)
 }
 
 /// Runs a command and gives the exit status. `open` gives the machine as seen from the working directory, after going
@@ -177,6 +188,13 @@ fn answer<M: Machine>(
                 }
             }
         }),
+        Action::Drain => {
+            // Without a machine there is nobody to tell either.
+            if let Ok(mut machine) = machine() {
+                drain::run(&mut machine);
+            }
+            Answer::done(Vec::new())
+        }
         Action::Redact if !request.has(&table::CHECK) => {
             let file = file(request);
             Answer::failed(format!(

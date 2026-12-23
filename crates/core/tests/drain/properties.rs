@@ -144,7 +144,8 @@ fn assert_done(before: &World, world: &World, name: &str) {
         Body::Session(event) => {
             let state = world.state(&event.session).unwrap();
             assert!(state.first() <= event.at && event.at <= state.last());
-            if event.phase != Phase::Start && !world.is_paused {
+            assert!(!world.is_paused, "{name} did not wait");
+            if event.phase != Phase::Start {
                 assert_captured(world, &event.session);
             }
         }
@@ -205,6 +206,7 @@ fn every_event_is_accounted_for() {
         // When all is well again and every session has ended, nothing waits for more than a day.
         world.unreadable.clear();
         (world.store_fails, world.states_fail, world.search_fails) = (false, false, false);
+        world.is_paused = false;
         for made in world.commits.values_mut() {
             made.standing = Standing::Here;
         }

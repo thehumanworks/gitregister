@@ -17,7 +17,7 @@ const BYTES: usize = 30 * 1024 * 1024;
 const TIMES: usize = 15;
 
 /// A transcript of about 30 MiB: prompts, tool calls with long results, and a secret in every fiftieth entry.
-fn large() -> String {
+pub fn large() -> String {
     let mut text: String = EXAMPLE.split_inclusive('\n').take(1).collect();
     let mut number = 0;
     while text.len() < BYTES {

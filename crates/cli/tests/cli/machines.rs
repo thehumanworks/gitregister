@@ -173,7 +173,15 @@ impl<H: Host> Host for &mut With<H> {
         self.look("read", path)?.read_file(path, limit)
     }
 
+    fn read_start(&mut self, path: &str, limit: u64) -> Result<Vec<u8>, HostError> {
+        self.look("read", path)?.read_start(path, limit)
+    }
+
     fn write_file_atomic(&mut self, path: &str, _: &[u8]) -> Result<(), HostError> {
+        panic!("wrote {path}")
+    }
+
+    fn write_unsynced(&mut self, path: &str, _: &[u8]) -> Result<(), HostError> {
         panic!("wrote {path}")
     }
 

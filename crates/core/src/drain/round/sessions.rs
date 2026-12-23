@@ -52,7 +52,7 @@ impl Begun {
         for queued in std::mem::take(&mut round.batch.sessions) {
             let session = &queued.event.session;
             if round.barred.contains(session.id()) {
-                if unreadable.contains(session.id()) {
+                if unreadable.contains(session.id()) && !round.is_paused {
                     let about = Some(About::Session(session.id().clone()));
                     round.fail(queued.name, (Operation::Capture, Kind::State, about));
                 } else {

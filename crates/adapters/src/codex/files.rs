@@ -4,7 +4,7 @@ use register_kernel::names;
 
 use crate::{Candidate, Moment, Name};
 
-const DAY: u64 = 86_400;
+pub(crate) const DAY: u64 = 86_400;
 /// How the name of a file ends, as it is written and as it is compressed.
 const ENDINGS: [&str; 2] = [".jsonl", ".jsonl.zst"];
 /// The most days that later files are looked for in. The ID of a thread can state any time since 1970.
@@ -92,7 +92,7 @@ pub(super) fn time_of_id(id: &str) -> Option<u64> {
 }
 
 /// The names of the directories for a day, which is a number of days since 1970: year, month, day.
-fn names_of_day(day: u64) -> Option<[Name; 3]> {
+pub(crate) fn names_of_day(day: u64) -> Option<[Name; 3]> {
     let date = Moment::from_seconds(day.checked_mul(DAY)?)?.to_rfc3339();
     let part = |start, end| Some(Name::Exact(date.get(start..end)?.to_string()));
     Some([part(0, 4)?, part(5, 7)?, part(8, 10)?])

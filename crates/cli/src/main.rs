@@ -9,14 +9,14 @@ use std::io::{IsTerminal, stderr, stdout};
 use std::path::Path;
 use std::process::ExitCode;
 
-use register_cli::{Start, end_quietly, is_hook, run};
+use register_cli::{Start, end_quietly, run, runs_in_background};
 use register_host::{HostError, Mode, RealHost};
 
 fn main() -> ExitCode {
     let mut arguments = args_os();
     let called = arguments.next().unwrap_or_default();
     let arguments: Vec<OsString> = arguments.collect();
-    let mode = if is_hook(&arguments) {
+    let mode = if runs_in_background(&arguments) {
         end_quietly();
         Mode::Background
     } else {

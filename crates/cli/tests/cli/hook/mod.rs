@@ -14,7 +14,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use register_core::event::{Body, Event, EventName, Parsed, parse};
 
-use crate::{Fixture, TempDir, git};
+use register_host::{Host, Locked, RealHost};
+
+use crate::{Fixture, TempDir, git, real};
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_gitregister");
 
@@ -35,6 +37,8 @@ const AGENT: [(&str, &str); 2] = [("CLAUDECODE", "1"), ("CLAUDE_CODE_SESSION_ID"
 /// A repository whose hooks call the program.
 struct Wired {
     fixture: Fixture,
+    /// It has the lock of the store, so that a drain that a hook starts leaves the events to the test.
+    _locked: RealHost,
 }
 
 impl Wired {
@@ -42,7 +46,13 @@ impl Wired {
     fn new(object_format: &str) -> Wired {
         let fixture = Fixture::with_store(object_format);
         wire(&fixture.code);
-        Wired { fixture }
+        let mut host = real(&fixture.code);
+        let locked = host.try_lock(&fixture.layout().lock()).unwrap();
+        assert_ne!(locked, Locked::Busy);
+        Wired {
+            fixture,
+            _locked: host,
+        }
     }
 
     fn code(&self) -> &str {
@@ -202,24 +212,27 @@ fn git_in(cwd: &str, args: &[&str], env: &[(&str, &str)]) -> Output {
     output
 }
 
-/// Calls a hook of the built program with an input, and sees that it prints nothing and that its status is 0.
-fn call(cwd: &str, args: &[&str], env: &[(&str, &str)], input: &[u8]) {
+/// Calls a hook of the built program with an input, and sees that it prints nothing and that its status is 0. Gives the ID
+/// of its process.
+fn call(cwd: &str, args: &[&str], env: &[(&str, &str)], input: &[u8]) -> u32 {
     let args = [&["hook"], args].concat();
-    assert_silent(command(PROGRAM, cwd, &args, env), input);
+    assert_silent(command(PROGRAM, cwd, &args, env), input)
 }
 
-fn assert_silent(mut command: Command, input: &[u8]) {
+fn assert_silent(mut command: Command, input: &[u8]) -> u32 {
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
+    let id = child.id();
     // A hook may end without reading. Git and the agents do not mind either.
     let _ = child.stdin.take().unwrap().write_all(input);
     let output = child.wait_with_output().unwrap();
     let said = (output.status.code(), &*output.stdout, &*output.stderr);
     assert_eq!(said, (Some(0), &b""[..], &b""[..]), "{command:?}");
+    id
 }
 
 /// The ID of a commit.
@@ -254,14 +267,14 @@ impl Twins {
     }
 }
 
-/// A `git` that writes down each call and passes it on, and the `PATH` with it.
+/// A `git` that writes down each call after the ID of the process that made it, and passes it on, and the `PATH` with it.
 fn counting_git(dir: &TempDir) -> (String, String) {
     let path = std::env::var("PATH").unwrap();
     let real = std::env::split_paths(&path).map(|dir| dir.join("git"));
     let real = real.into_iter().find(|git| git.is_file()).unwrap();
     let calls = dir.at("calls");
     let body = format!(
-        "#!/bin/sh\necho \"$*\" >> '{calls}'\nexec '{}' \"$@\"\n",
+        "#!/bin/sh\necho \"$PPID $*\" >> '{calls}'\nexec '{}' \"$@\"\n",
         real.display()
     );
     write_program(&dir.at("bin/git"), &body);

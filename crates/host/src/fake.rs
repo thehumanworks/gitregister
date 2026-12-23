@@ -258,6 +258,12 @@ impl Host for FakeHost {
         }
     }
 
+    fn read_start(&mut self, path: &str, limit: u64) -> Result<Vec<u8>, HostError> {
+        let mut bytes = self.read_file(path, u64::MAX)?;
+        bytes.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+        Ok(bytes)
+    }
+
     fn write_file_atomic(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {
         self.begin();
         self.put("write", path, bytes.to_vec())
@@ -269,6 +275,10 @@ impl Host for FakeHost {
             return Ok(false);
         }
         self.put("create", path, bytes.to_vec()).map(|()| true)
+    }
+
+    fn write_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {
+        self.write_file_atomic(path, bytes)
     }
 
     fn create_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError> {

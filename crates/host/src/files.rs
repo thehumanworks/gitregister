@@ -30,22 +30,38 @@ const PAUSE: Duration = Duration::from_millis(2);
 /// The content of the regular file at `at`, unless it has more than `limit` bytes.
 pub(crate) fn read(at: &Path, path: &str, limit: u64) -> Result<Vec<u8>, HostError> {
     let failed = HostError::io("read", path);
-    // Before opening, because opening a named pipe waits for somebody who writes to it.
-    let metadata = fs::metadata(at).map_err(&failed)?;
-    if !metadata.is_file() {
-        return Err(HostError::NotAFile {
-            path: path.to_string(),
-        });
-    }
+    let size = size_of_file(at, path)?;
     let too_large = HostError::FileTooLarge {
         path: path.to_string(),
         limit,
     };
-    if metadata.len() > limit {
+    if size > limit {
         return Err(too_large);
     }
     let file = File::open(at).map_err(&failed)?;
     read_limited(file, limit).map_err(&failed)?.ok_or(too_large)
+}
+
+/// The first bytes of the regular file at `at`, at most `limit`.
+pub(crate) fn read_start(at: &Path, path: &str, limit: u64) -> Result<Vec<u8>, HostError> {
+    let failed = HostError::io("read", path);
+    size_of_file(at, path)?;
+    let mut bytes = Vec::new();
+    let file = File::open(at).map_err(&failed)?;
+    file.take(limit).read_to_end(&mut bytes).map_err(&failed)?;
+    Ok(bytes)
+}
+
+/// The size of the regular file at `at`. It is asked before the file is opened, because opening a named pipe waits for
+/// somebody who writes to it.
+fn size_of_file(at: &Path, path: &str) -> Result<u64, HostError> {
+    let metadata = fs::metadata(at).map_err(HostError::io("read", path))?;
+    if metadata.is_file() {
+        return Ok(metadata.len());
+    }
+    Err(HostError::NotAFile {
+        path: path.to_string(),
+    })
 }
 
 /// Everything `source` gives, or None when that is more than `limit` bytes. A file can grow after its
@@ -61,6 +77,12 @@ fn read_limited(source: impl Read, limit: u64) -> io::Result<Option<Vec<u8>>> {
 /// Replaces the file at `at` in one step.
 pub(crate) fn write_atomic(at: &Path, bytes: &[u8]) -> io::Result<()> {
     let temporary = Temporary::write(at, bytes, flush)?;
+    fs::rename(&temporary.path, at).inspect_err(|_| temporary.remove())
+}
+
+/// The same without a flush (DECISIONS D39).
+pub(crate) fn write_unsynced(at: &Path, bytes: &[u8]) -> io::Result<()> {
+    let temporary = Temporary::write(at, bytes, |_| Ok(()))?;
     fs::rename(&temporary.path, at).inspect_err(|_| temporary.remove())
 }
 
@@ -103,6 +125,19 @@ fn create(temporary: Temporary, at: &Path) -> io::Result<bool> {
 pub(crate) fn append(at: &Path, line: &[u8]) -> io::Result<()> {
     create_parent(at)?;
     private_file().append(true).open(at)?.write_all(line)
+}
+
+/// Gives the file at `from` the name `to`, whose directory is made when it is not there.
+pub(crate) fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    match fs::rename(from, to) {
+        // One of the two is not there. Without the file nothing is made.
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            fs::symlink_metadata(from)?;
+            create_parent(to)?;
+            fs::rename(from, to)
+        }
+        renamed => renamed,
+    }
 }
 
 /// Removes the file at `at`, if there is one.

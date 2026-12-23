@@ -96,8 +96,14 @@ pub trait Host {
     /// The content of a regular file, unless it is larger than `limit` bytes. A symbolic link to one is
     /// followed.
     fn read_file(&mut self, path: &str, limit: u64) -> Result<Vec<u8>, HostError>;
+    /// The first bytes of a regular file, at most `limit` and all of them when it has fewer. A symbolic link to one is
+    /// followed.
+    fn read_start(&mut self, path: &str, limit: u64) -> Result<Vec<u8>, HostError>;
     /// Replaces a file. Whatever happens, the old content or the new is there, never a part.
     fn write_file_atomic(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError>;
+    /// The same for a file that can be made again, so nobody waits until the content is on the disk (DECISIONS D39).
+    /// After a power cut the file can be missing, empty, cut short, or have its old content.
+    fn write_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError>;
     /// Creates a file that is whole or not there. False when the name is taken.
     fn create_exclusive(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError>;
     /// The same for a hook, which does not wait until the content is on the disk (DECISIONS D39). After a power cut the
@@ -107,7 +113,8 @@ pub trait Host {
     fn replace_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError>;
     /// Adds a line with one write at the end of a file, which it creates.
     fn append(&mut self, path: &str, line: &[u8]) -> Result<(), HostError>;
-    /// Gives a file another name in the same filesystem. It replaces a file that has that name.
+    /// Gives a file another name in the same filesystem. It replaces a file that has that name, and creates the directory
+    /// for it.
     fn rename(&mut self, from: &str, to: &str) -> Result<(), HostError>;
     /// Removes a file. One that is not there counts as removed.
     fn remove_file(&mut self, path: &str) -> Result<(), HostError>;

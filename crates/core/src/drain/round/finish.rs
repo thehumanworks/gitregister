@@ -262,6 +262,11 @@ impl Applied {
         let mut round = self.round.clone();
         self.note_captures(&mut round);
         for queued in &self.round.batch.sessions {
+            // Capture is paused, so it waits until capture goes on, whatever became of its state.
+            if round.is_paused {
+                round.fates.insert(queued.name, Fate::Kept);
+                continue;
+            }
             let event = &queued.event;
             let id = event.session.id();
             if unwritten.contains(id) {
@@ -269,7 +274,7 @@ impl Applied {
                 round.fail(queued.name, (Operation::Write, Kind::State, about));
                 continue;
             }
-            let outcome = match event.phase == Phase::Start || round.is_paused {
+            let outcome = match event.phase == Phase::Start {
                 true => Ok(Fate::Settled),
                 false => self.outcome(&event.session),
             };

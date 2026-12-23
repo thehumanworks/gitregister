@@ -6,10 +6,10 @@ use std::process::{Command, Output, Stdio};
 use crate::import::{EXAMPLE, word};
 use crate::{Fixture, Footprint, TempDir, assert_is_plain, git};
 
-const PROGRAM: &str = env!("CARGO_BIN_EXE_gitregister");
+pub const PROGRAM: &str = env!("CARGO_BIN_EXE_gitregister");
 
 /// Runs a shell script in which `$1` is the program, in the repository of a fixture or anywhere.
-fn shell(script: &str, cwd: &str, path: &str) -> Output {
+pub fn shell(script: &str, cwd: &str, path: &str) -> Output {
     let output = Command::new("/bin/sh")
         .args(["-c", script, "sh", PROGRAM])
         .current_dir(cwd)
@@ -26,7 +26,7 @@ fn shell(script: &str, cwd: &str, path: &str) -> Output {
     output
 }
 
-fn path() -> String {
+pub fn path() -> String {
     std::env::var("PATH").unwrap()
 }
 

@@ -62,6 +62,7 @@ use crate::{AdapterError, Entry, Header, Kind, Limits, Moment};
 use index::Index;
 
 pub use files::codex_transcripts;
+pub(crate) use files::{DAY, names_of_day};
 pub use parts::{CodexPart, CodexPartsError, codex_join, codex_order};
 
 const PROVIDER: &str = "codex";

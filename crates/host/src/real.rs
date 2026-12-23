@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::ErrorKind;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -228,9 +228,18 @@ impl Host for RealHost {
         files::read(&self.at(path), path, limit)
     }
 
+    fn read_start(&mut self, path: &str, limit: u64) -> Result<Vec<u8>, HostError> {
+        files::read_start(&self.at(path), path, limit)
+    }
+
     fn write_file_atomic(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {
         self.before_change(path)?;
         files::write_atomic(&self.at(path), bytes).map_err(HostError::io("write", path))
+    }
+
+    fn write_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {
+        self.before_change(path)?;
+        files::write_unsynced(&self.at(path), bytes).map_err(HostError::io("write", path))
     }
 
     fn create_exclusive(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError> {
@@ -256,7 +265,7 @@ impl Host for RealHost {
     fn rename(&mut self, from: &str, to: &str) -> Result<(), HostError> {
         self.before_change(from)?;
         self.before_change(to)?;
-        fs::rename(self.at(from), self.at(to)).map_err(HostError::io("rename", from))
+        files::rename(&self.at(from), &self.at(to)).map_err(HostError::io("rename", from))
     }
 
     fn remove_file(&mut self, path: &str) -> Result<(), HostError> {
@@ -335,6 +344,8 @@ impl Host for RealHost {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
     use crate::files::flushes;
 
@@ -351,6 +362,7 @@ mod tests {
         let before = flushes();
         assert_eq!(host.create_unsynced("event", b"x"), Ok(true));
         host.replace_unsynced("event", b"y").unwrap();
+        host.write_unsynced("facts", b"x").unwrap();
         assert_eq!(flushed(before), 0);
 
         host.write_file_atomic("state", b"x").unwrap();

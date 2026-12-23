@@ -26,6 +26,7 @@
 //!
 //! A line reads `<seconds since 1970> <operation> <kind> [<name>=<number>]... [<kind of ID>=<ID>]...`.
 
+use register_core::drain::{self, About, LogLine};
 use register_core::ids::{CommitId, RecordId, SessionId, SnapshotId};
 
 use crate::{Host, HostError, Layout};
@@ -60,6 +61,26 @@ pub enum Kind {
     Input,
     /// The operating system refused.
     Io,
+    /// Files of the queue are no events.
+    Damaged,
+    /// A file is not there.
+    Missing,
+    /// A file cannot be read.
+    Unreadable,
+    /// A state file was not written, or could not be read.
+    State,
+    /// A transcript is not of the session that an event names, or of no format that this version knows.
+    OtherSession,
+    /// A setting is of no use.
+    Config,
+    /// Something is over a limit of the formats.
+    Limit,
+    /// A newer version of the program wrote what is in the way.
+    Newer,
+    /// The program has a mistake and stopped.
+    Panic,
+    /// A session started more sessions than are taken.
+    LeftOut,
 }
 
 impl Kind {
@@ -75,6 +96,32 @@ impl Kind {
             Kind::TooLarge => "too-large",
             Kind::Input => "input",
             Kind::Io => "io",
+            Kind::Damaged => "damaged",
+            Kind::Missing => "missing",
+            Kind::Unreadable => "unreadable",
+            Kind::State => "state",
+            Kind::OtherSession => "other-session",
+            Kind::Config => "config",
+            Kind::Limit => "limit",
+            Kind::Newer => "newer",
+            Kind::Panic => "panic",
+            Kind::LeftOut => "left-out",
+        }
+    }
+}
+
+impl From<drain::Kind> for Kind {
+    fn from(kind: drain::Kind) -> Kind {
+        match kind {
+            drain::Kind::Damaged => Kind::Damaged,
+            drain::Kind::Missing => Kind::Missing,
+            drain::Kind::Unreadable => Kind::Unreadable,
+            drain::Kind::Git => Kind::Git,
+            drain::Kind::State => Kind::State,
+            drain::Kind::TooLarge => Kind::TooLarge,
+            drain::Kind::OtherSession => Kind::OtherSession,
+            drain::Kind::Limit => Kind::Limit,
+            drain::Kind::LeftOut => Kind::LeftOut,
         }
     }
 }
@@ -137,6 +184,26 @@ impl Entry {
             Some(number) => entry.with_number(name, number),
             None => entry,
         }
+    }
+
+    /// A line that a round of the drain gives. A number that is zero says nothing and is left out.
+    pub fn of_drain(line: &LogLine) -> Entry {
+        let mut entry = Entry::new(line.operation.as_str(), Kind::from(line.kind));
+        let numbers = [
+            ("events", line.events),
+            ("tries", line.tries),
+            ("left-out", line.left_out),
+        ];
+        entry
+            .numbers
+            .extend(numbers.into_iter().filter(|(_, number)| *number > 0));
+        entry
+            .ids
+            .extend(line.about.clone().map(|about| match about {
+                About::Commit(id) => Id::Commit(id),
+                About::Session(id) => Id::Session(id),
+            }));
+        entry
     }
 
     /// The entry with a number, under a name in the source code.

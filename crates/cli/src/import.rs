@@ -2,10 +2,11 @@
 //!
 //! What to do is decided by `core::capture`. This module gets it what it asks for, and writes what it says.
 
-mod neutral;
-mod read;
+pub mod neutral;
+pub mod read;
 mod show;
 mod store;
+pub mod tree;
 
 use register_core::capture::{Captured, Prepared, Settings, Source, prepare, settled};
 use register_core::ids::SnapshotId;
@@ -186,7 +187,7 @@ fn import(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Resul
 }
 
 /// What this clone captured last of the session. It only saves work, so whatever is wrong with it, it counts as none.
-fn captured(machine: &mut impl Machine, path: &str) -> Option<Captured> {
+pub fn captured(machine: &mut impl Machine, path: &str) -> Option<Captured> {
     let bytes = machine.read_file(path, MAX_CANONICAL_BYTES as u64).ok()?;
     Captured::parse(&bytes)
 }

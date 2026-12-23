@@ -80,6 +80,17 @@ impl Fixture {
         ran.out
     }
 
+    /// Records that a session was purged, and removes what the store has of it.
+    pub fn purge(&self, session: &SessionKey) {
+        let (mut host, layout) = (real(&self.code), self.layout());
+        let mut store = Store::new(&mut host, &layout, Limits::default());
+        let head = store.ledger_head().unwrap();
+        let tombstone = Tombstone::new(session.clone(), None, make::at(0));
+        let record = Record::new(Body::Tombstone(tombstone)).unwrap();
+        let plan = adding(head, vec![record]);
+        store.apply(&plan, Locked::Unsupported).unwrap();
+    }
+
     /// Sets a key of the configuration.
     pub fn configure(&self, key: &str, value: &str) {
         git(&self.code, &["config", "--add", key, value]);

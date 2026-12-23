@@ -422,8 +422,17 @@ fn the_program_knows_a_hook_from_a_command() {
     assert_eq!(fs::read_to_string(&asked).unwrap(), "0\n");
     fs::remove_file(&asked).unwrap();
 
+    // A drain too, which asks for the configuration only when there is something to do.
+    let gone = crate::drain::claude("gone");
+    wired.fixture.stop(1, &gone, "/no/such/file");
+    drop(wired._locked);
+    let drained = command(PROGRAM, &wired.fixture.code, &["drain"], &env);
+    assert_silent(drained, b"");
+    assert_eq!(fs::read_to_string(&asked).unwrap(), "0\n");
+    fs::remove_file(&asked).unwrap();
+
     let redact = ["redact", "--check", ".git/COMMIT_EDITMSG"];
-    let output = command(PROGRAM, wired.code(), &redact, &env).output();
+    let output = command(PROGRAM, &wired.fixture.code, &redact, &env).output();
     let output = output.unwrap();
     assert!(output.status.success(), "{output:?}");
     assert_eq!(fs::read_to_string(&asked).unwrap(), "unset\n");
@@ -431,7 +440,7 @@ fn the_program_knows_a_hook_from_a_command() {
 
 // REQ-CAPTURE-008
 #[test]
-fn what_is_a_hook_is_told_by_the_arguments() {
+fn what_runs_in_the_background_is_told_by_the_arguments() {
     for (arguments, is_one) in [
         ("hook", true),
         ("hook post-commit", true),
@@ -447,9 +456,19 @@ fn what_is_a_hook_is_told_by_the_arguments() {
         ("redact hook", false),
         ("status", false),
         ("", false),
+        ("drain", true),
+        ("-C drain drain", true),
+        ("--json drain", false),
+        ("drain --help", false),
+        ("-h drain", false),
+        ("--version drain", false),
+        ("help drain", false),
+        ("-C drain status", false),
+        // A person can have typed it, and is told what is wrong.
+        ("drain nope", false),
     ] {
         let words = arguments.split_whitespace().map(Into::into);
-        let is_hook = register_cli::is_hook(&words.collect::<Vec<_>>());
-        assert_eq!(is_hook, is_one, "{arguments}");
+        let runs = register_cli::runs_in_background(&words.collect::<Vec<_>>());
+        assert_eq!(runs, is_one, "{arguments}");
     }
 }

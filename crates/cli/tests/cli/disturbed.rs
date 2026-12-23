@@ -32,12 +32,16 @@ pub struct Disturbed {
     /// The fault, and at which call from 1 on.
     pub fault: Option<(usize, Fault)>,
     pub calls: usize,
+    /// Which of the calls can have changed something on the disk.
+    pub changes: Vec<usize>,
     /// Which of the calls gave Git an input.
     pub with_input: Vec<usize>,
     /// Each command of Git.
     pub git: Vec<String>,
     /// How long the commands of Git took together.
     pub in_git: Duration,
+    /// How long the writing of files took together.
+    pub in_writes: Duration,
     /// How often a lock was asked for.
     pub locked: usize,
     /// How often the lock is still found busy.
@@ -49,6 +53,12 @@ pub struct Disturbed {
     pub meanwhile: Option<Box<dyn FnMut()>>,
     /// What another program does after a file was read, given its path.
     pub after_read: Option<AfterRead>,
+    /// Whether the command may write to the log and move files, as only the drain does.
+    pub drains: bool,
+    /// A word of a command of Git that is always refused.
+    pub refuses: Option<&'static str>,
+    /// A part of the path of files that cannot be removed or renamed.
+    pub keeps: Option<&'static str>,
     /// Each file that was read, with its size.
     pub read: Vec<(String, usize)>,
 }
@@ -60,15 +70,20 @@ impl Disturbed {
             now: 1_800_000_000_000_000_000,
             fault: None,
             calls: 0,
+            changes: Vec::new(),
             with_input: Vec::new(),
             git: Vec::new(),
             in_git: Duration::ZERO,
+            in_writes: Duration::ZERO,
             locked: 0,
             busy: 0,
             without_locks: false,
             pauses: 0,
             meanwhile: None,
             after_read: None,
+            drains: false,
+            refuses: None,
+            keeps: None,
             read: Vec::new(),
         }
     }
@@ -105,6 +120,19 @@ impl Disturbed {
             }
             _ => gone,
         }
+    }
+
+    /// The failure of a call that this machine never makes.
+    fn refusal<T>(&self, path: &str) -> Option<Result<T, HostError>> {
+        let is_kept = self.keeps.is_some_and(|part| path.contains(part));
+        is_kept.then(|| {
+            Err(HostError::Io {
+                operation: "remove",
+                path: path.to_string(),
+                kind: std::io::ErrorKind::PermissionDenied,
+                code: Some(13),
+            })
+        })
     }
 
     /// The same for a call that is made whole or not at all.
@@ -145,11 +173,25 @@ impl Machine for &mut Disturbed {
 
 impl Host for &mut Disturbed {
     fn git(&mut self, repo: Repo, args: &[&str], stdin: &[u8]) -> Result<Output, HostError> {
-        self.git.push(format!("{repo:?}: git {}", args.join(" ")));
+        let command = format!("{repo:?}: git {}", args.join(" "));
+        let is_refused = self.refuses.is_some_and(|word| command.contains(word));
+        self.git.push(command);
+        if is_refused {
+            return Err(HostError::Killed {
+                program: "git".to_string(),
+                signal: 9,
+            });
+        }
         if args.contains(&"fast-import")
             && let Some(meanwhile) = &mut self.meanwhile
         {
             meanwhile();
+        }
+        if ["fast-import", "update-ref", "gc"]
+            .iter()
+            .any(|word| args.contains(word))
+        {
+            self.changes.push(self.calls + 1);
         }
         if !stdin.is_empty() {
             self.with_input.push(self.calls + 1);
@@ -188,7 +230,12 @@ impl Host for &mut Disturbed {
         read
     }
 
+    fn read_start(&mut self, path: &str, limit: u64) -> Result<Vec<u8>, HostError> {
+        self.whole(|host| host.read_start(path, limit))
+    }
+
     fn write_file_atomic(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {
+        assert!(!self.drains, "waited for the disk with {path}");
         self.whole(|host| host.write_file_atomic(path, bytes))
     }
 
@@ -204,15 +251,35 @@ impl Host for &mut Disturbed {
         panic!("replaced {path} as a hook does")
     }
 
-    fn append(&mut self, path: &str, _: &[u8]) -> Result<(), HostError> {
-        panic!("wrote to {path}")
+    fn write_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {
+        assert!(self.drains, "wrote {path} without a sync");
+        self.changes.push(self.calls + 1);
+        let start = Instant::now();
+        let written = self.whole(|host| host.write_unsynced(path, bytes));
+        self.in_writes += start.elapsed();
+        written
     }
 
-    fn rename(&mut self, from: &str, _: &str) -> Result<(), HostError> {
-        panic!("renamed {from}")
+    fn append(&mut self, path: &str, line: &[u8]) -> Result<(), HostError> {
+        assert!(self.drains, "wrote to {path}");
+        self.changes.push(self.calls + 1);
+        self.whole(|host| host.append(path, line))
+    }
+
+    fn rename(&mut self, from: &str, to: &str) -> Result<(), HostError> {
+        assert!(self.drains, "renamed {from}");
+        if let Some(refusal) = self.refusal(from) {
+            return refusal;
+        }
+        self.changes.push(self.calls + 1);
+        self.whole(|host| host.rename(from, to))
     }
 
     fn remove_file(&mut self, path: &str) -> Result<(), HostError> {
+        if let Some(refusal) = self.refusal(path) {
+            return refusal;
+        }
+        self.changes.push(self.calls + 1);
         self.whole(|host| host.remove_file(path))
     }
 

@@ -4,17 +4,16 @@ use std::collections::BTreeMap;
 use std::slice::from_ref;
 
 use register_core::capture::{
-    Captured, Decision, Known, Prepared, Stored as StoredTranscript, Writing, decide, to_compare,
+    Captured, Decision, Prepared, Stored as StoredTranscript, Writing, decide, to_compare,
 };
 use register_core::ids::{CommitId, SessionId, SessionKey, SnapshotId, Time};
 use register_core::ledger::{Ledger, SessionState};
 use register_core::plan::PlanError;
 use register_core::record::Manifest;
 use register_core::session_tree::{MAX_SNAPSHOTS, SessionTreeProblem};
-use register_host::{
-    Applied, Host, Layout, LedgerPart, Locked, SessionManifests, Store, StoreError,
-};
+use register_host::{Applied, Host, Layout, LedgerPart, Locked, Store, StoreError};
 
+use super::tree::{Compared, Tree};
 use super::{Asked, Content, Outcome, Report};
 use crate::advice;
 use crate::machine::Machine;
@@ -35,12 +34,7 @@ struct Seen {
     head: Option<CommitId>,
     part: LedgerPart,
     state: Option<SessionState>,
-    /// The commit of the session ref, which can be one that is not valid.
-    old: Option<CommitId>,
-    /// The manifests, when the tree is valid.
-    manifests: Option<SessionManifests>,
-    /// Those of the current snapshots.
-    local: Vec<Manifest>,
+    tree: Tree,
 }
 
 /// `key` is that of the session, unless only the ledger can say it.
@@ -63,9 +57,7 @@ fn see<H: Host>(
         head,
         part,
         state,
-        old: None,
-        manifests: None,
-        local: Vec::new(),
+        tree: Tree::default(),
     };
     if seen.state.as_ref().is_some_and(SessionState::purged) {
         return Ok(seen);
@@ -73,31 +65,8 @@ fn see<H: Host>(
     let Some(key) = key.or(seen.state.as_ref().map(SessionState::session)) else {
         return Ok(seen);
     };
-    match store.read_session(key) {
-        Ok(Some(manifests)) => {
-            let judged = manifests.judge(&seen.part.ledger);
-            let current = judged.used.iter().chain(&judged.mismatched);
-            let local = current.filter_map(|id| manifests.manifest(id));
-            seen.local = local.cloned().collect();
-            seen.old = Some(manifests.commit().clone());
-            seen.manifests = Some(manifests);
-        }
-        Ok(None) => {}
-        Err(error) => seen.old = Some(replaceable(error)?),
-    }
+    seen.tree = Tree::read(store, key, &seen.part.ledger)?;
     Ok(seen)
-}
-
-/// The commit of a session tree that holds nothing of use and is replaced by a tree that is written (FORMATS section 4,
-/// "Invalid trees").
-fn replaceable(error: StoreError) -> Result<CommitId, StoreError> {
-    match error {
-        StoreError::Session { commit, error } if error.problem != SessionTreeProblem::Newer => {
-            Ok(commit)
-        }
-        StoreError::SessionCommit { commit } => Ok(commit),
-        error => Err(error),
-    }
 }
 
 /// The report about an unchanged file, when the snapshot that it gave is still current, its content is here and it is
@@ -110,7 +79,10 @@ pub fn still_there(
     asked: &Asked<'_>,
 ) -> Option<Report> {
     let seen = see(&mut open(machine, layout), session, None).ok()?;
-    let manifest = known(&seen, None).local(&captured.snapshot)?;
+    let manifest = seen
+        .tree
+        .known(seen.state.as_ref(), None)
+        .local(&captured.snapshot)?;
     let body = manifest.body();
     let is_as_asked = |asked: Option<&str>, stated| asked.is_none_or(|asked| asked == stated);
     if !is_as_asked(asked.provider, body.session().provider())
@@ -125,14 +97,6 @@ pub fn still_there(
         Outcome::Unchanged,
         Some(content),
     ))
-}
-
-fn known<'s>(seen: &'s Seen, captured: Option<&'s Captured>) -> Known<'s> {
-    Known {
-        state: seen.state.as_ref(),
-        local: &seen.local,
-        captured,
-    }
 }
 
 /// Decides what to do with a capture and does it. `lock` is held from before this reads the store.
@@ -171,26 +135,13 @@ fn try_once(
     let failed = |error: StoreError| of_store(&error, session, program);
     let mut seen = see(&mut store, session.id(), Some(session)).map_err(failed)?;
 
-    let mut longer = None;
-    for snapshot in to_compare(prepared, &known(&seen, captured)) {
-        match store.read_session_content(session, Some(&snapshot)) {
-            Ok(Some(content)) => {
-                let transcript = content.transcript().unwrap_or_default();
-                if transcript.starts_with(prepared.transcript().as_bytes()) {
-                    longer = Some((snapshot, transcript.to_vec()));
-                    break;
-                }
-            }
-            Ok(None) => return Ok(None),
-            // A transcript is not the one that its manifest describes, so the whole tree is of no use.
-            Err(error) => {
-                seen.old = Some(replaceable(error).map_err(failed)?);
-                seen.manifests = None;
-                seen.local.clear();
-                break;
-            }
-        }
-    }
+    let wanted = to_compare(prepared, &seen.tree.known(seen.state.as_ref(), captured));
+    let compared = seen.tree.compare(&mut store, prepared, wanted);
+    let longer = match compared.map_err(failed)? {
+        Compared::Longer(snapshot, transcript) => Some((snapshot, transcript)),
+        Compared::None => None,
+        Compared::Gone => return Ok(None),
+    };
     let longer = longer
         .as_ref()
         .map(|(snapshot, transcript)| StoredTranscript {
@@ -198,7 +149,7 @@ fn try_once(
             transcript,
         });
 
-    let known = known(&seen, captured);
+    let known = seen.tree.known(seen.state.as_ref(), captured);
     let decision = decide(prepared, &known, longer.as_slice()).map_err(|error| {
         format!(
             "the capture of {} cannot be recorded, and nothing was stored: {error}.",
@@ -227,19 +178,14 @@ fn try_once(
             without_writing(Outcome::Known, Some(content), None)
         }
         Decision::Write(writing) => {
-            let kept = writing.kept.iter().map(|id| {
-                let manifests = seen.manifests.as_ref();
-                manifests.and_then(|manifests| manifests.kept(id))
-            });
-            // The decision keeps only what it was given, and that came from the same manifests.
-            let kept = kept.collect::<Option<Vec<_>>>().ok_or_else(|| {
+            let kept = seen.tree.kept(&writing).ok_or_else(|| {
                 format!(
                     "a snapshot of {} has gone while it was read. Run the command again.",
                     session.as_str()
                 )
             })?;
             let plan = writing
-                .plan(prepared, seen.head.clone(), at, seen.old.clone(), kept)
+                .plan(prepared, seen.head.clone(), at, seen.tree.old.clone(), kept)
                 .map_err(|error| refused(&error, session))?;
             match store.apply(&plan, lock).map_err(failed)? {
                 Applied::Moved => Ok(None),

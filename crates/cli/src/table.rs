@@ -16,6 +16,7 @@ pub enum Action {
     Transcript,
     Redact,
     Hook,
+    Drain,
 }
 
 /// What a value given on the command line may be.
@@ -405,6 +406,18 @@ pub const COMMANDS: &[Command] = &[
             "Git calls it with the name of a hook (post-commit, post-rewrite, pre-push, prepare-commit-msg) and that hook's arguments, and an agent calls 'hook agent <provider>' with one JSON object on standard input.",
             "It notes in the register what happened and returns; the work is done later, in the background. prepare-commit-msg adds the trailer 'Agent-Session' to the message of a commit that an agent makes, if register.trailer is true.",
             "It prints nothing and its status is always 0, so that no commit, push or session fails because of it. What went wrong is shown by '{program} status'. In a repository without a register, and while capture is paused, it does nothing.",
+        ],
+    },
+    Command {
+        name: "drain",
+        action: Action::Drain,
+        summary: "Record what waits; the hooks start it themselves",
+        positionals: &[],
+        options: &[],
+        json: false,
+        help: &[
+            "Captures the sessions that the hooks of the agents have reported since the last time, and puts the register in order. The hooks start it in the background.",
+            "It prints nothing and its exit status is always 0. The newest failure is in 'status'. When another gitregister command is at work it waits for 10 seconds at most, and what waits is recorded the next time.",
         ],
     },
     Command {

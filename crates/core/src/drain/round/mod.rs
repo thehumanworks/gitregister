@@ -51,7 +51,7 @@ pub struct Opening {
     pub tried: Result<Parsed<Tried>, StateError>,
     /// The clock.
     pub now: Time,
-    /// Whether `state/paused` exists.
+    /// Whether `state/paused` exists. Then every event of a session stays, and nothing is captured.
     pub is_paused: bool,
     /// The top directories of all worktrees of the repository.
     pub worktrees: Vec<AbsolutePath>,
@@ -79,8 +79,8 @@ pub enum States {
 /// facts that `facts/` does not have, and holds on to what it prepared. While capture is paused it reads no transcript.
 ///
 /// The scope of the session is in the manifest that `capture::decide` makes, and nothing here looks at it. So
-/// `Prepared::decide_scope`, with the names that the shell has resolved, comes between `capture::prepare` and
-/// `capture::decide`.
+/// `Prepared::decide_scope`, with the names that the shell has resolved and the places that say nothing
+/// (`capture::Neutral`), comes between `capture::prepare` and `capture::decide`.
 ///
 /// The shell looks at a file once in a round: a session that comes up again, as a sub-session of another one, has the same
 /// answer.

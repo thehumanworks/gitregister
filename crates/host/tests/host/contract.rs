@@ -52,6 +52,41 @@ fn a_file_is_read_up_to_its_limit() {
     });
 }
 
+// REQ-NFR-008: a file of any size is looked at without reading more of it than was asked for.
+#[test]
+fn the_start_of_a_file_is_read() {
+    on_both(|host, root| {
+        let path = format!("{root}/file");
+        host.write_file_atomic(&path, b"12345").unwrap();
+        for (limit, expected) in [(0, ""), (3, "123"), (5, "12345"), (u64::MAX, "12345")] {
+            let start = host.read_start(&path, limit).unwrap();
+            assert_eq!(start, expected.as_bytes(), "{limit}");
+        }
+        let missing = host.read_start(&format!("{root}/none"), 5).unwrap_err();
+        assert!(missing.is_not_found());
+        assert_eq!(
+            host.read_start(root, 5),
+            Err(HostError::NotAFile {
+                path: root.to_string()
+            })
+        );
+    });
+}
+
+// REQ-CAPTURE-008: the first event that is set aside goes to a directory that nobody has made yet.
+#[test]
+fn a_file_is_renamed_into_a_new_directory() {
+    on_both(|host, root| {
+        let (from, to) = (format!("{root}/one"), format!("{root}/new/one"));
+        host.write_file_atomic(&from, b"x").unwrap();
+        host.rename(&from, &to).unwrap();
+        assert_eq!(host.read_file(&to, 9).unwrap(), b"x");
+        assert!(host.read_file(&from, 9).unwrap_err().is_not_found());
+        let missing = host.rename(&from, &format!("{root}/other/one"));
+        assert!(missing.unwrap_err().is_not_found());
+    });
+}
+
 // REQ-STORE-007
 #[test]
 fn a_write_replaces_and_an_exclusive_one_does_not() {
@@ -92,6 +127,13 @@ fn a_write_of_a_hook_is_whole_and_replaces_only_what_is_there() {
 
         host.replace_unsynced(&event, b"new").unwrap();
         assert_eq!(host.read_file(&event, 9).unwrap(), b"new");
+        // The one of the drain also creates.
+        let state = format!("{root}/state/facts/1");
+        for text in [&b"first"[..], b"", b"x"] {
+            host.write_unsynced(&state, text).unwrap();
+            assert_eq!(host.read_file(&state, 9).unwrap(), text);
+        }
+        assert!(host.write_unsynced(&format!("{root}/state"), b"x").is_err());
         let nothing = format!("{root}/events/2");
         let refused = host.replace_unsynced(&nothing, b"x").unwrap_err();
         assert!(refused.is_not_found(), "{refused:?}");

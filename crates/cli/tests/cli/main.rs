@@ -4,6 +4,7 @@ mod binary;
 mod counting;
 mod disturbed;
 mod doctor;
+mod drain;
 mod excluded;
 mod hook;
 mod import;

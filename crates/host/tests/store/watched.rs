@@ -182,11 +182,19 @@ impl Host for Watched {
         })
     }
 
+    fn read_start(&mut self, _: &str, _: u64) -> Result<Vec<u8>, HostError> {
+        panic!("the store reads files whole")
+    }
+
     fn write_file_atomic(&mut self, _: &str, _: &[u8]) -> Result<(), HostError> {
         panic!("the store writes no file itself")
     }
 
     fn create_exclusive(&mut self, _: &str, _: &[u8]) -> Result<bool, HostError> {
+        panic!("the store writes no file itself")
+    }
+
+    fn write_unsynced(&mut self, _: &str, _: &[u8]) -> Result<(), HostError> {
         panic!("the store writes no file itself")
     }
 

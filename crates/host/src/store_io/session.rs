@@ -90,6 +90,26 @@ impl SessionContent {
 }
 
 impl<H: Host> Store<'_, H> {
+    /// Whether each snapshot is in the tree of its session commit, by the names and the kinds of its two files. It is one
+    /// question to Git for all of them, and nothing of what they hold is read.
+    pub fn have_snapshots(
+        &mut self,
+        snapshots: &[(CommitId, SnapshotId)],
+    ) -> Result<Vec<bool>, StoreError> {
+        let of = |(commit, snapshot): &(CommitId, SnapshotId)| {
+            let (commit, snapshot) = (commit.as_str(), snapshot.as_str());
+            ["manifest", "transcript"].map(|file| format!("{commit}:snapshots/{snapshot}/{file}"))
+        };
+        let names: Vec<String> = snapshots.iter().flat_map(of).collect();
+        let is_file = |found: &Option<Object>| {
+            let object = found.as_ref();
+            object.is_some_and(|object| object.kind == ObjectKind::Blob)
+        };
+        let found = self.measure(&names)?;
+        let pairs = found.chunks(2);
+        Ok(pairs.map(|files| files.iter().all(is_file)).collect())
+    }
+
     /// The manifests of a session, or none when the session has no ref. No transcript is read.
     pub fn read_session(
         &mut self,

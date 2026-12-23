@@ -11,10 +11,10 @@ use crate::support::plain_env;
 use crate::{Fixture, git, run_on};
 
 /// The names and the values.
-type Variables<'a> = &'a [(&'a str, &'a str)];
+pub type Variables<'a> = &'a [(&'a str, &'a str)];
 
 /// The machine of a user with these variables in `cwd`.
-fn with(cwd: &str, variables: Variables) -> RealHost {
+pub fn with(cwd: &str, variables: Variables) -> RealHost {
     let mut env = plain_env(Path::new("/dev/null"));
     env.retain(|(name, _)| !variables.iter().any(|(other, _)| name == other));
     let variables = variables.iter();
@@ -23,7 +23,7 @@ fn with(cwd: &str, variables: Variables) -> RealHost {
 }
 
 /// A session of Claude Code in the directory `cwd` that changed `files`.
-fn claude_session(cwd: &str, files: &[&str]) -> String {
+pub fn claude_session(cwd: &str, files: &[&str]) -> String {
     let line = |kind: &str, content: &str| {
         format!(
             "{{\"type\":\"{kind}\",\"uuid\":\"u\",\"sessionId\":\"5b1e6f0a-1c2d-4e3f-8a9b-0c1d2e3f4a5b\",\"cwd\":\"{cwd}\",\"version\":\"2.1.356\",\"timestamp\":\"2026-09-29T17:38:10Z\",\"message\":{{\"role\":\"{kind}\",\"content\":{content}}}}}\n"

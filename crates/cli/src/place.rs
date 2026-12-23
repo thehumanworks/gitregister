@@ -68,19 +68,27 @@ pub fn open<'h, H: Host>(host: &'h mut H, layout: &Layout) -> Store<'h, H> {
     Store::new(host, layout, limits)
 }
 
-/// Takes the lock of the store, or gives up after a while.
+/// Takes the lock of the store, or gives up after a while with words for a person.
 pub fn take_lock(machine: &mut impl Machine, path: &str, program: &str) -> Result<Locked, String> {
+    match wait_for_lock(machine, path) {
+        Ok(Some(lock)) => Ok(lock),
+        Ok(None) => Err("another gitregister command is running; try again.".to_string()),
+        Err(error) => Err(advice::of_host(&error, program)),
+    }
+}
+
+/// The answer of the lock of the store, or none when somebody else still has it after a while.
+pub fn wait_for_lock(machine: &mut impl Machine, path: &str) -> Result<Option<Locked>, HostError> {
     for attempt in 0..LOCK_TRIES {
         if attempt > 0 {
             machine.pause(LOCK_PAUSE);
         }
-        match machine.try_lock(path) {
-            Ok(Locked::Busy) => {}
-            Ok(lock) => return Ok(lock),
-            Err(error) => return Err(advice::of_host(&error, program)),
+        match machine.try_lock(path)? {
+            Locked::Busy => {}
+            lock => return Ok(Some(lock)),
         }
     }
-    Err("another gitregister command is running; try again.".to_string())
+    Ok(None)
 }
 
 /// None for what is not there.

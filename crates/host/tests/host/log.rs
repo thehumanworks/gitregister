@@ -1,6 +1,7 @@
 //! The log is bounded and cannot hold text that was read from somewhere.
 
-use register_core::ids::CommitId;
+use register_core::drain::{About, Kind as Of, LogLine, Operation};
+use register_core::ids::{CommitId, SessionId};
 use register_host::fake::FakeHost;
 use register_host::log::{Entry, Id, Kind, MAX_LOG_BYTES, write};
 use register_host::{GitVersion, Host, HostError, Layout, ObjectFormat, Repo};
@@ -39,6 +40,45 @@ fn a_line_has_the_time_the_names_the_numbers_and_the_ids() {
         host.file("/code/.git/register/log"),
         Some(expected.as_bytes())
     );
+}
+
+// REQ-NFR-006, REQ-CAPTURE-008: a line of the drain has the form of every other, with the numbers that say something.
+#[test]
+fn a_line_of_the_drain_has_the_form_of_the_log() {
+    let id = "ab".repeat(32);
+    let session = About::Session(SessionId::new(&id).unwrap());
+    let commit = About::Commit(CommitId::new(&id[..40]).unwrap());
+    let line = |operation, kind, about| LogLine {
+        operation,
+        kind,
+        about,
+        events: 0,
+        tries: 0,
+        left_out: 0,
+    };
+    let failed = LogLine {
+        events: 2,
+        tries: 3,
+        ..line(Operation::Capture, Of::OtherSession, Some(session))
+    };
+    let left_out = LogLine {
+        left_out: 7,
+        ..line(Operation::Queue, Of::LeftOut, None)
+    };
+    let commit = line(Operation::Link, Of::Git, Some(commit));
+    for (line, expected) in [
+        (
+            failed,
+            format!("drain-capture other-session events=2 tries=3 session={id}"),
+        ),
+        (left_out, "drain-queue left-out left-out=7".to_string()),
+        (commit, format!("drain-link git commit={}", &id[..40])),
+    ] {
+        let mut host = FakeHost::new();
+        write(&mut host, &layout(), &Entry::of_drain(&line)).unwrap();
+        let written = String::from_utf8(host.file("/code/.git/register/log").unwrap().to_vec());
+        assert_eq!(written.unwrap(), format!("0 {expected}\n"));
+    }
 }
 
 // REQ-NFR-006: paths and programs can be private too.
