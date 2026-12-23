@@ -156,7 +156,7 @@ fn tool(tool: Tool) -> Json {
 
 /// The time in which the session was at work: the spans of the entries, each moment once, and the gaps of at most
 /// 300 seconds before them. `None` when no entry has a time.
-fn active_millis(entries: impl Iterator<Item = Entry>) -> Option<u64> {
+pub fn active_millis(entries: impl Iterator<Item = Entry>) -> Option<u64> {
     let mut sum: u64 = 0;
     // The latest end of a span so far.
     let mut latest: Option<u64> = None;

@@ -7,7 +7,7 @@ cd "$(dirname "$0")/../.." || exit 2
 command -v cargo-mutants >/dev/null 2>&1 || { echo "cargo-mutants is not available"; exit 77; }
 out="${MUTANTS_OUT:-target/mutants}"
 mkdir -p "$out"
-cargo mutants --package register-kernel --package register-core --package register-adapters --no-shuffle --output "$out" "$@" >"$out/run.log" 2>&1
+cargo mutants --package register-kernel --package register-core --package register-adapters --package register-render --no-shuffle --output "$out" "$@" >"$out/run.log" 2>&1
 rc=$?
 missed="$out/mutants.out/missed.txt"
 [ -f "$missed" ] || { tail -20 "$out/run.log"; exit "$rc"; }

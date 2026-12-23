@@ -1,0 +1,7 @@
+declaration doctype html
+start html | lang=en
+start head
+start meta | charset=utf-8
+start meta | http-equiv=Content-Security-Policy | content=default-src 'none'; style-src 'unsafe-inline'
+start meta | name=referrer | content=no-referrer
+start meta | name=viewport | content=width=device-width, initial-scale=1

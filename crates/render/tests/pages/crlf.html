@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>a</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --page: #ffffff;
+  --text: #1f2328;
+  --muted: #57606a;
+  --accent: #0550ae;
+  --prompt: #eaf2fd;
+  --code: #f4f6f8;
+  --good: #1a6334;
+  --bad: #a40e26;
+  --rule: #d0d7de;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #0d1117;
+    --text: #e6edf3;
+    --muted: #9ea7b3;
+    --accent: #79b8ff;
+    --prompt: #14233a;
+    --code: #1a2029;
+    --good: #7ee2a0;
+    --bad: #ff9a92;
+    --rule: #3d444d;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  max-width: 56rem;
+  margin: 0 auto;
+  padding: 1.5rem 1rem 4rem;
+  background: var(--page);
+  color: var(--text);
+  font: 1rem/1.55 system-ui, sans-serif;
+}
+h1 { margin: 0 0 1rem; font-size: 1.6rem; line-height: 1.25; overflow-wrap: anywhere; }
+h2 { margin: 0; font-size: 1rem; }
+a { color: var(--accent); }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+/* The facts: names on the left, what they say on the right. */
+dl { margin: 0 0 2rem; }
+dl div { display: grid; grid-template-columns: 9rem 1fr; gap: 0 1rem; padding: 0.15rem 0; }
+dt { color: var(--muted); }
+dd { margin: 0; overflow-wrap: anywhere; }
+ul { margin: 0; padding-left: 1.25rem; }
+dd ul { padding: 0; list-style: none; }
+
+/* The filter: one bar that stays in view, as wide as the page, so that nothing shows beside or through it. */
+.filter {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0 -1rem 1.25rem;
+  padding: 0.6rem 1rem;
+  border-bottom: 1px solid var(--rule);
+  background: var(--page);
+}
+/* A pill holds its box: outlined when the kind is hidden, filled when it is shown. */
+label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.25rem 0.75rem;
+  border: 1px solid var(--muted);
+  border-radius: 1rem;
+  white-space: nowrap;
+  color: var(--muted);
+  background: var(--page);
+  cursor: pointer;
+}
+label:has(:checked) { border-color: var(--accent); color: var(--page); background: var(--accent); }
+label:has(:focus-visible) { outline: 3px solid var(--accent); outline-offset: 2px; }
+label:has(:focus-visible) input { outline: none; }
+input { margin: 0; accent-color: var(--page); }
+main:has(#show-prompt:not(:checked)) .prompt,
+main:has(#show-tool:not(:checked)) .tool,
+main:has(#show-response:not(:checked)) .response { display: none; }
+/* What is jumped to stops below the bar, also when the bar has two lines. */
+article, article a, summary { scroll-margin-top: 7.5rem; }
+
+/* Prompts stand out, because a reader looks for them first; tool calls stand back. */
+article { margin: 0 0 1.25rem; padding: 0.75rem 1rem; border-left: 4px solid var(--rule); }
+article:target { outline: 3px solid var(--accent); }
+.prompt { border-left-color: var(--accent); background: var(--prompt); }
+.tool { padding-top: 0.25rem; padding-bottom: 0.25rem; }
+p { margin: 0.5rem 0 0; }
+main > p { margin: 0 0 1rem; }
+.about { margin: 0; color: var(--muted); font-size: 0.875rem; }
+.success { color: var(--good); }
+.failure { color: var(--bad); font-weight: bold; }
+
+/* Texts keep their spaces and line ends, and long lines wrap. */
+pre { margin: 0.5rem 0 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+code, details pre { font-family: ui-monospace, monospace; font-size: 0.875rem; }
+code { white-space: pre-wrap; overflow-wrap: anywhere; }
+details pre { padding: 0.75rem; background: var(--code); }
+summary { width: fit-content; cursor: pointer; }
+
+@media print {
+  body { max-width: none; padding: 0; }
+  .filter { display: none; }
+  h2 { break-after: avoid; }
+}
+</style>
+</head>
+<body>
+<header>
+<h1 dir="auto">a</h1>
+<dl>
+<div><dt>Agent</dt><dd><code dir="auto">a</code></dd></div>
+<div><dt>Status</dt><dd>Finished</dd></div>
+<div><dt>Started</dt><dd>1970-01-01 00:16:40 UTC</dd></div>
+<div><dt>Ended</dt><dd>1970-01-01 00:16:41 UTC</dd></div>
+<div><dt>Active time</dt><dd>1 s</dd></div>
+<div><dt>Steps</dt><dd>2 (1 prompt, 0 tool calls, 1 response)</dd></div>
+<div><dt>Linked commits</dt><dd><ul><li><code dir="auto">3f786850e387550fdab836ed7e6dc881de23001b</code></li><li><code dir="auto">89e6c98d92887913cadf06b2adb97f26cde4849b89e6c98d92887913cadf06b2</code></li></ul></dd></div>
+<div><dt>Transcript</dt><dd>included</dd></div>
+<div><dt>Session</dt><dd><code dir="auto">a:s</code></dd></div>
+<div><dt>Session ID</dt><dd><code dir="auto">cf9f558cb6723c0b6f7851928e82ee8bcc33fc6467200384c7ae86e91eccabd0</code></dd></div>
+</dl>
+</header>
+<main>
+<div class="filter">
+<label><input type="checkbox" id="show-prompt" checked> Prompts</label>
+<label><input type="checkbox" id="show-tool" checked> Tool calls</label>
+<label><input type="checkbox" id="show-response" checked> Responses</label>
+</div>
+<div class="entries">
+<article class="prompt" id="e1">
+<h2><a href="#e1">1. Prompt</a></h2>
+<p class="about"><time datetime="1970-01-01T00:16:40Z">1970-01-01 00:16:40 UTC</time>, line 2</p>
+<pre dir="auto">
+a</pre>
+</article>
+<article class="response" id="e2">
+<h2><a href="#e2">2. Response</a></h2>
+<p class="about"><time datetime="1970-01-01T00:16:41Z">1970-01-01 00:16:41 UTC</time>, line 4</p>
+<pre dir="auto">
+b
+</pre>
+</article>
+</div>
+</main>
+</body>
+</html>

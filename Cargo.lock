@@ -49,6 +49,7 @@ version = "0.1.0"
 name = "register-render"
 version = "0.1.0"
 dependencies = [
+ "register-adapters",
  "register-core",
  "register-kernel",
 ]

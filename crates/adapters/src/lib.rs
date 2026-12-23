@@ -30,4 +30,4 @@ pub use error::AdapterError;
 pub use facts::{Bounded, Call, Edit, Facts, Times, facts};
 pub use format::{Entries, Format, Header, Limits, detect, entries};
 pub use moment::Moment;
-pub use view::write_view;
+pub use view::{active_millis, write_view};

@@ -4,5 +4,6 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+register-adapters.workspace = true
 register-core.workspace = true
 register-kernel.workspace = true

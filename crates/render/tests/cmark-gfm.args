@@ -1,0 +1,7 @@
+--unsafe
+-e autolink
+-e table
+-e strikethrough
+-e tagfilter
+-e tasklist
+-t xml
