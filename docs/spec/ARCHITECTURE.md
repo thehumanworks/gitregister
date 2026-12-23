@@ -253,7 +253,7 @@ Triggered by `session` events with phase stop or end, by a commit that links to 
 
 `captured/` only saves work and supplies the second rule of step 6. A source file with the path, size and modification time of the last capture, under the same rules, whose snapshot is still current and here, is not read again; the time is not recorded when the capture ran within two seconds of it, as Git treats its index. No digest of bytes before redaction is written anywhere: beside the stored transcript it would let somebody who reads `.git` test guesses of a short secret. For the same reason the rules have a name only when the user named no secrets. So a session in which something was redacted is shown as diverged after a change of redaction rules, as it is when `captured/` is lost; `scrub` settles that.
 
-Sessions matching `register.exclude`, and all sessions while `paused` exists, are skipped at step 2.
+Sessions matching `register.exclude`, and all sessions while `paused` exists, are skipped at step 2. A changed file is compared by its name as the transcript has it and by its resolved name at the time of the capture (symbolic links followed, also ones whose target is gone, at most 40). Two things this cannot see, and the documentation says so: a link that was changed after the session wrote through it, and a second hard link to an excluded file under a name that is not excluded.
 
 ### 5.4 Rewrites
 
