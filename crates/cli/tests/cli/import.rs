@@ -194,6 +194,46 @@ fn a_file_is_captured_as_it_changes() {
     }
 }
 
+// REQ-CAPTURE-010, REQ-CAPTURE-003: a file that names its parent is stored with it, in the manifest and in the ledger,
+// and the ledger then finds the root.
+#[test]
+fn a_file_with_a_parent_is_stored_with_it() {
+    let fixture = Fixture::with_store("sha1");
+    let header = r#""session":"run_42""#;
+    let child = EXAMPLE.replace(header, r#""session":"run_42","parent":"run_41""#);
+    assert_eq!(word(&fixture.imported(&child)), "captured");
+    let parent = SessionKey::new("my-agent:run_41").unwrap();
+    let state = fixture.state();
+    let [id] = state.current() else {
+        panic!("{state:?}");
+    };
+    let [entry] = state.entries(id) else {
+        panic!("{state:?}");
+    };
+    assert_eq!(entry.body().parent(), Some(&parent));
+    let session = fixture.session();
+    let manifest = session.manifest(id).unwrap();
+    assert_eq!(manifest.body().parent(), Some(&parent));
+    assert_eq!(manifest.entry(), entry);
+    assert_eq!(word(&fixture.imported(&child)), "unchanged");
+
+    // The parent has no entry yet.
+    assert_eq!(fixture.ledger().root(&key()), &key());
+    fixture.imported(&EXAMPLE.replace(header, r#""session":"run_41""#));
+    let ledger = fixture.ledger();
+    assert_eq!(ledger.root(&key()), &parent);
+    assert_eq!(ledger.family(&parent), [&parent, &key()]);
+
+    // A file that names itself is not taken.
+    let own = EXAMPLE.replace(header, r#""session":"run_42","parent":"run_42""#);
+    fixture.put_at(own, 1_790_000_009);
+    let refs = fixture.refs();
+    let ran = fixture.import();
+    assert_eq!(ran.status, 2);
+    assert!(ran.err.contains("`parent`"), "{}", ran.err);
+    assert_eq!(fixture.refs(), refs);
+}
+
 // REQ-CAPTURE-003, REQ-CAPTURE-005: the same facts as one JSON document.
 #[test]
 fn json_has_the_same_facts() {
@@ -785,6 +825,7 @@ fn content_with_a_false_entry_is_kept() {
     let body = session.manifest(&id).unwrap().body().clone();
     let false_body = SessionBody::new(SessionParts {
         session: key(),
+        parent: None,
         provider: body.provider().clone(),
         started: None,
         ended: make::at(0),

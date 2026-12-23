@@ -1,5 +1,6 @@
 //! The records of `docs/spec/vectors/records.json` through `register_core::record`.
 
+use register_core::ids::SessionKey;
 use register_core::json::{self, Json, Limits};
 use register_core::record::{Body, Manifest, Parsed, Record, RecordError, parse};
 use register_kernel::names;
@@ -48,7 +49,7 @@ fn every_valid_record_has_the_stated_bytes_id_and_path() {
     }
 }
 
-// REQ-STORE-006
+// REQ-STORE-006, REQ-CAPTURE-010
 #[test]
 fn every_manifest_has_the_stated_snapshot_id_and_its_session_record() {
     let session_records: Vec<Record> = vectors("valid")
@@ -57,6 +58,7 @@ fn every_manifest_has_the_stated_snapshot_id_and_its_session_record() {
         .map(|entry| known(field(entry, "canonical_text")))
         .collect();
     let mut entries = Vec::new();
+    let mut parents = 0;
     for vector in vectors("snapshots") {
         let text = field(&vector, "canonical_text");
         let manifest = Manifest::parse(text.as_bytes()).unwrap();
@@ -65,7 +67,11 @@ fn every_manifest_has_the_stated_snapshot_id_and_its_session_record() {
             manifest.snapshot_id().as_str(),
             field(&vector, "snapshot_id")
         );
-        assert_eq!(manifest.title(), Some("Add a Clear completed action"));
+        let stated = vector.get("manifest").unwrap();
+        assert_eq!(manifest.title(), Some(field(stated, "title")));
+        let parent = stated.get("parent").map(|parent| parent.as_str().unwrap());
+        assert_eq!(manifest.body().parent().map(SessionKey::native), parent);
+        parents += usize::from(parent.is_some());
         let title = manifest.title().map(str::to_string);
         assert_eq!(
             Manifest::new(manifest.body().clone(), title),
@@ -73,8 +79,8 @@ fn every_manifest_has_the_stated_snapshot_id_and_its_session_record() {
         );
         entries.push(Record::new(Body::Session(manifest.entry().clone())).unwrap());
     }
-    assert_eq!(session_records.len(), 2);
-    assert_eq!(entries[..2], session_records[..]);
+    assert_eq!((session_records.len(), parents), (3, 1));
+    assert_eq!(entries, session_records);
 }
 
 /// Why each invalid record is refused, so that none is refused by accident.
@@ -162,12 +168,18 @@ fn reason(name: &str) -> Option<RecordError> {
         "session: client starting with a dot" => BadValue("client"),
         "session: version of 65 characters" => BadValue("version"),
         "session: replaces with 17 IDs" => Rule("replaces holds at most 16 IDs"),
+        "session: parent is the session itself" => Rule("a session must not be its own parent"),
+        "session: parent is a session key, not a native ID"
+        | "session: empty parent"
+        | "session: parent of 129 characters"
+        | "session: parent with a space" => BadValue("parent"),
+        "session: parent that is not a string" => WrongType("parent"),
         "session: transcript sha256 too short" => BadValue("sha256"),
         _ => return None,
     })
 }
 
-// REQ-LEDGER-001, REQ-LINK-004, REQ-LINK-006, REQ-LINK-009, REQ-NFR-008
+// REQ-LEDGER-001, REQ-LINK-004, REQ-LINK-006, REQ-LINK-009, REQ-NFR-008, REQ-CAPTURE-010
 #[test]
 fn every_invalid_record_is_refused_for_its_own_reason() {
     for entry in vectors("invalid") {
@@ -189,6 +201,9 @@ fn every_invalid_manifest_is_refused_for_its_own_reason() {
         let expected = match name {
             "a snapshot key in a manifest" => RecordError::UnknownKey,
             "type session in a manifest" => RecordError::UnknownType,
+            "a manifest whose parent is its own session" => {
+                RecordError::Rule("a session must not be its own parent")
+            }
             _ => RecordError::BadValue("title"),
         };
         assert_eq!(error, expected, "{name}");
@@ -225,6 +240,7 @@ fn assert_no_free_text(path: &str, text: &str) {
     let is_allowed = match path {
         "t" => ["link", "void", "session", "tombstone"].contains(&text),
         "commit" | "origin" => names::is_commit_id(text),
+        "parent" => names::is_native_id(text),
         "session" => names::split_session_key(text).is_some(),
         "kind" => ["agent", "assisted", "rewritten", "derived", "manual"].contains(&text),
         "snapshot" | "after[]" | "replaces[]" | "transcript.sha256" => names::is_hash_id(text),

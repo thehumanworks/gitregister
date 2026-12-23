@@ -1,4 +1,4 @@
-{"session": "a:s", "provider": {"kind": "a", "agent": null, "client": null, "model": null, "version": null}, "cwd": "/w", "started": 1790703518, "ended": 1790713498, "prompts": 250, "responses": 240, "tools": 499, "tokens": 119760, "otherLines": 10, "edits": [{"at": 1790703518, "path": "/w/2.rs"},
+{"session": "a:s", "parent": null, "provider": {"kind": "a", "agent": null, "client": null, "model": null, "version": null}, "cwd": "/w", "started": 1790703518, "ended": 1790713498, "prompts": 250, "responses": 240, "tools": 499, "tokens": 119760, "otherLines": 10, "edits": [{"at": 1790703518, "path": "/w/2.rs"},
 {"at": 1790703558, "path": "/w/6.rs"},
 {"at": 1790703598, "path": "/w/3.rs"},
 {"at": 1790703638, "path": "/w/0.rs"},

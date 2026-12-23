@@ -1,0 +1,360 @@
+{
+ "note": "FORMATS 3.3, sub-sessions. sessions: the sessions that have an entry, each with the parent its entries state (a native ID, or null). roots: for each of them, the session key of its root.",
+ "cases": [
+  {
+   "name": "one session",
+   "sessions": [
+    {
+     "session": "p:a",
+     "parent": null
+    }
+   ],
+   "roots": {
+    "p:a": "p:a"
+   }
+  },
+  {
+   "name": "a session and two it started",
+   "sessions": [
+    {
+     "session": "p:a",
+     "parent": null
+    },
+    {
+     "session": "p:a.1",
+     "parent": "a"
+    },
+    {
+     "session": "p:a.2",
+     "parent": "a"
+    }
+   ],
+   "roots": {
+    "p:a": "p:a",
+    "p:a.1": "p:a",
+    "p:a.2": "p:a"
+   }
+  },
+  {
+   "name": "three levels",
+   "sessions": [
+    {
+     "session": "p:a",
+     "parent": null
+    },
+    {
+     "session": "p:b",
+     "parent": "a"
+    },
+    {
+     "session": "p:c",
+     "parent": "b"
+    }
+   ],
+   "roots": {
+    "p:a": "p:a",
+    "p:b": "p:a",
+    "p:c": "p:a"
+   }
+  },
+  {
+   "name": "a parent that the ledger has no entry for",
+   "sessions": [
+    {
+     "session": "p:b",
+     "parent": "a"
+    },
+    {
+     "session": "p:c",
+     "parent": "b"
+    }
+   ],
+   "roots": {
+    "p:b": "p:b",
+    "p:c": "p:b"
+   }
+  },
+  {
+   "name": "the same native ID under two providers is two sessions",
+   "sessions": [
+    {
+     "session": "p:a",
+     "parent": null
+    },
+    {
+     "session": "q:a",
+     "parent": null
+    },
+    {
+     "session": "q:b",
+     "parent": "a"
+    },
+    {
+     "session": "p:b",
+     "parent": "a"
+    }
+   ],
+   "roots": {
+    "p:a": "p:a",
+    "p:b": "p:a",
+    "q:a": "q:a",
+    "q:b": "q:a"
+   }
+  },
+  {
+   "name": "a cycle of two: each is its own root",
+   "sessions": [
+    {
+     "session": "p:a",
+     "parent": "b"
+    },
+    {
+     "session": "p:b",
+     "parent": "a"
+    }
+   ],
+   "roots": {
+    "p:a": "p:a",
+    "p:b": "p:b"
+   }
+  },
+  {
+   "name": "a session under a cycle is its own root",
+   "sessions": [
+    {
+     "session": "p:a",
+     "parent": "b"
+    },
+    {
+     "session": "p:b",
+     "parent": "a"
+    },
+    {
+     "session": "p:c",
+     "parent": "a"
+    }
+   ],
+   "roots": {
+    "p:a": "p:a",
+    "p:b": "p:b",
+    "p:c": "p:c"
+   }
+  },
+  {
+   "name": "a chain of 16 steps reaches the root",
+   "sessions": [
+    {
+     "session": "p:s0",
+     "parent": null
+    },
+    {
+     "session": "p:s1",
+     "parent": "s0"
+    },
+    {
+     "session": "p:s2",
+     "parent": "s1"
+    },
+    {
+     "session": "p:s3",
+     "parent": "s2"
+    },
+    {
+     "session": "p:s4",
+     "parent": "s3"
+    },
+    {
+     "session": "p:s5",
+     "parent": "s4"
+    },
+    {
+     "session": "p:s6",
+     "parent": "s5"
+    },
+    {
+     "session": "p:s7",
+     "parent": "s6"
+    },
+    {
+     "session": "p:s8",
+     "parent": "s7"
+    },
+    {
+     "session": "p:s9",
+     "parent": "s8"
+    },
+    {
+     "session": "p:s10",
+     "parent": "s9"
+    },
+    {
+     "session": "p:s11",
+     "parent": "s10"
+    },
+    {
+     "session": "p:s12",
+     "parent": "s11"
+    },
+    {
+     "session": "p:s13",
+     "parent": "s12"
+    },
+    {
+     "session": "p:s14",
+     "parent": "s13"
+    },
+    {
+     "session": "p:s15",
+     "parent": "s14"
+    },
+    {
+     "session": "p:s16",
+     "parent": "s15"
+    }
+   ],
+   "roots": {
+    "p:s0": "p:s0",
+    "p:s1": "p:s0",
+    "p:s10": "p:s0",
+    "p:s11": "p:s0",
+    "p:s12": "p:s0",
+    "p:s13": "p:s0",
+    "p:s14": "p:s0",
+    "p:s15": "p:s0",
+    "p:s16": "p:s0",
+    "p:s2": "p:s0",
+    "p:s3": "p:s0",
+    "p:s4": "p:s0",
+    "p:s5": "p:s0",
+    "p:s6": "p:s0",
+    "p:s7": "p:s0",
+    "p:s8": "p:s0",
+    "p:s9": "p:s0"
+   }
+  },
+  {
+   "name": "a chain of 17 steps: the last session is its own root",
+   "sessions": [
+    {
+     "session": "p:s0",
+     "parent": null
+    },
+    {
+     "session": "p:s1",
+     "parent": "s0"
+    },
+    {
+     "session": "p:s2",
+     "parent": "s1"
+    },
+    {
+     "session": "p:s3",
+     "parent": "s2"
+    },
+    {
+     "session": "p:s4",
+     "parent": "s3"
+    },
+    {
+     "session": "p:s5",
+     "parent": "s4"
+    },
+    {
+     "session": "p:s6",
+     "parent": "s5"
+    },
+    {
+     "session": "p:s7",
+     "parent": "s6"
+    },
+    {
+     "session": "p:s8",
+     "parent": "s7"
+    },
+    {
+     "session": "p:s9",
+     "parent": "s8"
+    },
+    {
+     "session": "p:s10",
+     "parent": "s9"
+    },
+    {
+     "session": "p:s11",
+     "parent": "s10"
+    },
+    {
+     "session": "p:s12",
+     "parent": "s11"
+    },
+    {
+     "session": "p:s13",
+     "parent": "s12"
+    },
+    {
+     "session": "p:s14",
+     "parent": "s13"
+    },
+    {
+     "session": "p:s15",
+     "parent": "s14"
+    },
+    {
+     "session": "p:s16",
+     "parent": "s15"
+    },
+    {
+     "session": "p:s17",
+     "parent": "s16"
+    }
+   ],
+   "roots": {
+    "p:s0": "p:s0",
+    "p:s1": "p:s0",
+    "p:s10": "p:s0",
+    "p:s11": "p:s0",
+    "p:s12": "p:s0",
+    "p:s13": "p:s0",
+    "p:s14": "p:s0",
+    "p:s15": "p:s0",
+    "p:s16": "p:s0",
+    "p:s17": "p:s17",
+    "p:s2": "p:s0",
+    "p:s3": "p:s0",
+    "p:s4": "p:s0",
+    "p:s5": "p:s0",
+    "p:s6": "p:s0",
+    "p:s7": "p:s0",
+    "p:s8": "p:s0",
+    "p:s9": "p:s0"
+   }
+  },
+  {
+   "name": "two families",
+   "sessions": [
+    {
+     "session": "p:a",
+     "parent": null
+    },
+    {
+     "session": "p:a.1",
+     "parent": "a"
+    },
+    {
+     "session": "p:x",
+     "parent": null
+    },
+    {
+     "session": "p:x.1",
+     "parent": "x"
+    }
+   ],
+   "roots": {
+    "p:a": "p:a",
+    "p:a.1": "p:a",
+    "p:x": "p:x",
+    "p:x.1": "p:x"
+   }
+  }
+ ]
+}

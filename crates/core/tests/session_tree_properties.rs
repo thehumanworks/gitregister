@@ -84,6 +84,7 @@ fn body(session: &str, ended: u64, replaces: Vec<SnapshotId>, transcript: &[u8])
     let body = SessionBody::new(SessionParts {
         provider: Provider::new(session.provider(), None, None, None, None).unwrap(),
         session,
+        parent: None,
         started: None,
         ended: Time::new(ended).unwrap(),
         stats: Stats::new(counts).unwrap(),

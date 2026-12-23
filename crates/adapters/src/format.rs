@@ -64,6 +64,8 @@ impl Limits {
 #[derive(Clone, PartialEq, Eq)]
 pub struct Header {
     pub session: SessionKey,
+    /// The session that started this one, when the transcript states it.
+    pub parent: Option<SessionKey>,
     /// The agent program, as the identifiers that a record can hold (FORMATS section 3.3).
     pub provider: Provider,
     /// The directory that the session started in.
@@ -74,6 +76,7 @@ impl fmt::Debug for Header {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Header")
             .field("session", &self.session)
+            .field("parent", &self.parent)
             .field("provider", &self.provider)
             .field("cwd", &len(&self.cwd))
             .finish()

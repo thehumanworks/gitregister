@@ -122,8 +122,11 @@ fn session_body(rng: &mut Rng, size: usize) -> SessionBody {
     let tokens = (rng.below(2) == 0).then_some(tokens);
     let (a, b) = (time(rng), time(rng));
     let format = word(rng, b"az09-", 32);
+    let key = session(rng, kind);
+    let parent = (rng.below(2) == 0).then(|| session(rng, kind));
     SessionBody::new(SessionParts {
-        session: session(rng, kind),
+        parent: parent.filter(|parent| *parent != key),
+        session: key,
         provider: provider.unwrap(),
         started: (rng.below(3) > 0).then_some(a.min(b)),
         ended: a.max(b),

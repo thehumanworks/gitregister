@@ -65,6 +65,7 @@ pub fn manifest(of: &SessionKey, seconds: u64, transcript: &[u8]) -> Manifest {
     let sha256 = hex_digest(transcript);
     let body = SessionBody::new(SessionParts {
         session: of.clone(),
+        parent: None,
         provider: Provider::new(of.provider(), None, None, None, None).unwrap(),
         started: None,
         ended: at(seconds),

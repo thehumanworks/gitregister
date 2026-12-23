@@ -193,6 +193,8 @@ impl Scope {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionParts {
     pub session: SessionKey,
+    /// The session that started this one, as the agent program states it. It is of the same provider.
+    pub parent: Option<SessionKey>,
     /// Its kind is the provider of `session`.
     pub provider: Provider,
     /// The first time in the transcript, not after `ended`.
@@ -213,8 +215,9 @@ pub struct SessionBody(Box<SessionParts>);
 
 impl SessionBody {
     /// The keys of a body in a record.
-    const KEYS: [&'static str; 8] = [
+    const KEYS: [&'static str; 9] = [
         "ended",
+        "parent",
         "provider",
         "replaces",
         "scope",
@@ -231,6 +234,16 @@ impl SessionBody {
                 "the provider kind must be that of the session key",
             ));
         }
+        if let Some(parent) = &parts.parent {
+            if parent.provider() != parts.session.provider() {
+                return Err(RecordError::Rule(
+                    "the parent must be a session of the same provider",
+                ));
+            }
+            if *parent == parts.session {
+                return Err(RecordError::Rule("a session must not be its own parent"));
+            }
+        }
         if parts.started.is_some_and(|started| started > parts.ended) {
             return Err(RecordError::Rule("started must not be after ended"));
         }
@@ -245,6 +258,11 @@ impl SessionBody {
     /// The session.
     pub fn session(&self) -> &SessionKey {
         &self.0.session
+    }
+
+    /// The session that started this one, when the agent program states one (FORMATS section 3.3).
+    pub fn parent(&self) -> Option<&SessionKey> {
+        self.0.parent.as_ref()
     }
 
     /// The agent program.
@@ -285,8 +303,12 @@ impl SessionBody {
     /// The body in the fields of a record that has the keys of a body, those in `more`, and no others.
     pub(super) fn read(fields: Fields<'_>, more: &[&str]) -> Result<SessionBody, RecordError> {
         let fields = fields.only(&[&Self::KEYS, more].concat())?;
+        let session = fields.required("session", parsed(SessionKey::new))?;
+        // The record has the native ID alone, because the provider is that of the session.
+        let parent = |native: &str| SessionKey::new(&[session.provider(), ":", native].concat());
         SessionBody::new(SessionParts {
-            session: fields.required("session", parsed(SessionKey::new))?,
+            parent: fields.optional("parent", parsed(parent))?,
+            session,
             provider: Provider::read(fields.required("provider", object)?)?,
             started: fields.optional("started", time)?,
             ended: fields.required("ended", time)?,
@@ -302,6 +324,7 @@ impl SessionBody {
         let replaces = self.replaces().iter().map(SnapshotId::as_str);
         let entries = [
             ("session", Some(to_text(self.session().as_str()))),
+            ("parent", self.parent().map(|key| to_text(key.native()))),
             ("provider", Some(self.provider().to_value())),
             (
                 "started",

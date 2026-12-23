@@ -53,6 +53,8 @@ pub struct Settings<'a> {
 #[derive(Clone)]
 pub struct Facts {
     pub session: SessionKey,
+    /// The session that started this one. None when the transcript states none.
+    pub parent: Option<SessionKey>,
     pub provider: Provider,
     /// The first and the last time, when there is one.
     pub times: Option<(Time, Time)>,
@@ -79,7 +81,7 @@ pub enum Refusal {
     TooManyLines {
         limit: u64,
     },
-    /// After redaction the transcript does not name the session any more.
+    /// After redaction the transcript does not name the session, or the one that started it, any more.
     NameRedacted,
     /// What it says does not fit in a record.
     Record(RecordError),
@@ -95,7 +97,7 @@ impl fmt::Display for Refusal {
             ),
             Refusal::NameRedacted => write!(
                 f,
-                "redaction changes the first line of the transcript so that it does not name its session any more, and the transcript is not stored; the session ID or the provider holds a secret, so give the session another ID in the file"
+                "redaction changes the first line of the transcript so that it does not name its session or its parent any more, and the transcript is not stored; the parent, the session ID or the provider holds a secret, so write another ID in the file"
             ),
             Refusal::Record(error) => write!(
                 f,
@@ -204,6 +206,7 @@ pub fn prepare<'a>(
         rules: settings.rules.digest().map(str::to_string),
         parts: SessionParts {
             session: facts.session,
+            parent: facts.parent,
             provider: facts.provider,
             started,
             ended,

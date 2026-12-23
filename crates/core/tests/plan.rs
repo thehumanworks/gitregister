@@ -76,6 +76,7 @@ fn manifest(session: &str, ended: u64, transcript: &str) -> Manifest {
     let body = SessionBody::new(SessionParts {
         provider: Provider::new(session.provider(), None, None, None, None).unwrap(),
         session,
+        parent: None,
         started: None,
         ended: at(ended),
         stats: Stats::new(counts).unwrap(),

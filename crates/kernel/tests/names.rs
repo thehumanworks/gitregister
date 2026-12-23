@@ -32,7 +32,7 @@ fn unhex(field: &str) -> String {
 #[test]
 fn every_vector_line_has_a_known_kind() {
     let known = [
-        ("session", 3),
+        ("session", 4),
         ("bad-session", 13),
         ("commit", 2),
         ("bad-commit", 8),

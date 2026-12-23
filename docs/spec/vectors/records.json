@@ -246,6 +246,41 @@
    "path": "sessions/d1/d1de53364dcedff973dd88afc76b7cd6b6aba5cb8ec46cb081a8debd6c94b404/d82447e1c7f8ae44d0466c89d24185faee60e658d0991cc80e95f6f0ec154d97"
   },
   {
+   "type": "session",
+   "value": {
+    "ended": 1766430040,
+    "provider": {
+     "agent": "claude-code",
+     "client": "cli",
+     "kind": "claude-code",
+     "model": "claude-opus-5-6",
+     "version": "2.1.284"
+    },
+    "replaces": [],
+    "scope": "repo",
+    "session": "claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f.a5381778ea3dc70c7",
+    "started": 1766429500,
+    "stats": {
+     "prompts": 1,
+     "redactions": 0,
+     "responses": 3,
+     "tools": 7
+    },
+    "t": "session",
+    "transcript": {
+     "bytes": 9120,
+     "format": "claude-code-jsonl",
+     "sha256": "9d8f4ca2e628e012256abcd3ba2f604236ebc25f5cdf634c3f9a8a66918b3ec7"
+    },
+    "v": 1,
+    "parent": "5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f",
+    "snapshot": "951c0f45a99337a15dd4cbc77fe30177fc5859fef54ffed9aac3bb1ba09f881e"
+   },
+   "canonical_text": "{\"ended\":1766430040,\"parent\":\"5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"provider\":{\"agent\":\"claude-code\",\"client\":\"cli\",\"kind\":\"claude-code\",\"model\":\"claude-opus-5-6\",\"version\":\"2.1.284\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f.a5381778ea3dc70c7\",\"snapshot\":\"951c0f45a99337a15dd4cbc77fe30177fc5859fef54ffed9aac3bb1ba09f881e\",\"started\":1766429500,\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":3,\"tools\":7},\"t\":\"session\",\"transcript\":{\"bytes\":9120,\"format\":\"claude-code-jsonl\",\"sha256\":\"9d8f4ca2e628e012256abcd3ba2f604236ebc25f5cdf634c3f9a8a66918b3ec7\"},\"v\":1}",
+   "record_id": "890cbc2f219cd7c140b3b1f905306b2791958a5194c89344514efd0f7ae36f71",
+   "path": "sessions/6f/6f80e9fa6223b5ce0e77847c94fe468b4eb2df22ceff49282b25890d7a911fa3/890cbc2f219cd7c140b3b1f905306b2791958a5194c89344514efd0f7ae36f71"
+  },
+  {
    "type": "tombstone",
    "value": {
     "at": 1766440000,
@@ -346,6 +381,43 @@
    "paths": [
     "snapshots/f91d049376177bff3df4bbffb8315bd8b8f65eeb20821d25ac8464d2ce7f08f3/manifest",
     "snapshots/f91d049376177bff3df4bbffb8315bd8b8f65eeb20821d25ac8464d2ce7f08f3/transcript"
+   ]
+  },
+  {
+   "manifest": {
+    "ended": 1766430040,
+    "provider": {
+     "agent": "claude-code",
+     "client": "cli",
+     "kind": "claude-code",
+     "model": "claude-opus-5-6",
+     "version": "2.1.284"
+    },
+    "replaces": [],
+    "scope": "repo",
+    "session": "claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f.a5381778ea3dc70c7",
+    "started": 1766429500,
+    "stats": {
+     "prompts": 1,
+     "redactions": 0,
+     "responses": 3,
+     "tools": 7
+    },
+    "t": "snapshot",
+    "title": "Find where the list is rendered",
+    "transcript": {
+     "bytes": 9120,
+     "format": "claude-code-jsonl",
+     "sha256": "9d8f4ca2e628e012256abcd3ba2f604236ebc25f5cdf634c3f9a8a66918b3ec7"
+    },
+    "v": 1,
+    "parent": "5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f"
+   },
+   "canonical_text": "{\"ended\":1766430040,\"parent\":\"5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"provider\":{\"agent\":\"claude-code\",\"client\":\"cli\",\"kind\":\"claude-code\",\"model\":\"claude-opus-5-6\",\"version\":\"2.1.284\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f.a5381778ea3dc70c7\",\"started\":1766429500,\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":3,\"tools\":7},\"t\":\"snapshot\",\"title\":\"Find where the list is rendered\",\"transcript\":{\"bytes\":9120,\"format\":\"claude-code-jsonl\",\"sha256\":\"9d8f4ca2e628e012256abcd3ba2f604236ebc25f5cdf634c3f9a8a66918b3ec7\"},\"v\":1}",
+   "snapshot_id": "951c0f45a99337a15dd4cbc77fe30177fc5859fef54ffed9aac3bb1ba09f881e",
+   "paths": [
+    "snapshots/951c0f45a99337a15dd4cbc77fe30177fc5859fef54ffed9aac3bb1ba09f881e/manifest",
+    "snapshots/951c0f45a99337a15dd4cbc77fe30177fc5859fef54ffed9aac3bb1ba09f881e/transcript"
    ]
   }
  ],
@@ -639,6 +711,30 @@
    "canonical_text": "{\"ended\":1766430050,\"provider\":{\"agent\":\"claude-code\",\"client\":\"cli\",\"kind\":\"claude-code\",\"model\":\"claude-opus-5-6\",\"version\":\"2.1.284\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"103b8dc9b0249be464dd3effcebe68bb27bb0a934b9f99d8a61c047fbf871566\",\"started\":1766429000,\"stats\":{\"cost\":3,\"prompts\":4,\"redactions\":1,\"responses\":9,\"tokens\":37043,\"tools\":21},\"t\":\"session\",\"transcript\":{\"bytes\":48211,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2413191740c26cf658ab49d0426494d9432c362666b4f062589ec6521dbb03e\"},\"v\":1}"
   },
   {
+   "name": "session: parent is the session itself",
+   "canonical_text": "{\"ended\":1766430050,\"parent\":\"5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"provider\":{\"agent\":\"claude-code\",\"client\":\"cli\",\"kind\":\"claude-code\",\"model\":\"claude-opus-5-6\",\"version\":\"2.1.284\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"103b8dc9b0249be464dd3effcebe68bb27bb0a934b9f99d8a61c047fbf871566\",\"started\":1766429000,\"stats\":{\"prompts\":4,\"redactions\":1,\"responses\":9,\"tokens\":37043,\"tools\":21},\"t\":\"session\",\"transcript\":{\"bytes\":48211,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2413191740c26cf658ab49d0426494d9432c362666b4f062589ec6521dbb03e\"},\"v\":1}"
+  },
+  {
+   "name": "session: parent is a session key, not a native ID",
+   "canonical_text": "{\"ended\":1766430040,\"parent\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"provider\":{\"agent\":\"claude-code\",\"client\":\"cli\",\"kind\":\"claude-code\",\"model\":\"claude-opus-5-6\",\"version\":\"2.1.284\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f.a5381778ea3dc70c7\",\"snapshot\":\"951c0f45a99337a15dd4cbc77fe30177fc5859fef54ffed9aac3bb1ba09f881e\",\"started\":1766429500,\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":3,\"tools\":7},\"t\":\"session\",\"transcript\":{\"bytes\":9120,\"format\":\"claude-code-jsonl\",\"sha256\":\"9d8f4ca2e628e012256abcd3ba2f604236ebc25f5cdf634c3f9a8a66918b3ec7\"},\"v\":1}"
+  },
+  {
+   "name": "session: empty parent",
+   "canonical_text": "{\"ended\":1766430040,\"parent\":\"\",\"provider\":{\"agent\":\"claude-code\",\"client\":\"cli\",\"kind\":\"claude-code\",\"model\":\"claude-opus-5-6\",\"version\":\"2.1.284\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f.a5381778ea3dc70c7\",\"snapshot\":\"951c0f45a99337a15dd4cbc77fe30177fc5859fef54ffed9aac3bb1ba09f881e\",\"started\":1766429500,\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":3,\"tools\":7},\"t\":\"session\",\"transcript\":{\"bytes\":9120,\"format\":\"claude-code-jsonl\",\"sha256\":\"9d8f4ca2e628e012256abcd3ba2f604236ebc25f5cdf634c3f9a8a66918b3ec7\"},\"v\":1}"
+  },
+  {
+   "name": "session: parent of 129 characters",
+   "canonical_text": "{\"ended\":1766430040,\"parent\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"provider\":{\"agent\":\"claude-code\",\"client\":\"cli\",\"kind\":\"claude-code\",\"model\":\"claude-opus-5-6\",\"version\":\"2.1.284\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f.a5381778ea3dc70c7\",\"snapshot\":\"951c0f45a99337a15dd4cbc77fe30177fc5859fef54ffed9aac3bb1ba09f881e\",\"started\":1766429500,\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":3,\"tools\":7},\"t\":\"session\",\"transcript\":{\"bytes\":9120,\"format\":\"claude-code-jsonl\",\"sha256\":\"9d8f4ca2e628e012256abcd3ba2f604236ebc25f5cdf634c3f9a8a66918b3ec7\"},\"v\":1}"
+  },
+  {
+   "name": "session: parent with a space",
+   "canonical_text": "{\"ended\":1766430040,\"parent\":\"a b\",\"provider\":{\"agent\":\"claude-code\",\"client\":\"cli\",\"kind\":\"claude-code\",\"model\":\"claude-opus-5-6\",\"version\":\"2.1.284\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f.a5381778ea3dc70c7\",\"snapshot\":\"951c0f45a99337a15dd4cbc77fe30177fc5859fef54ffed9aac3bb1ba09f881e\",\"started\":1766429500,\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":3,\"tools\":7},\"t\":\"session\",\"transcript\":{\"bytes\":9120,\"format\":\"claude-code-jsonl\",\"sha256\":\"9d8f4ca2e628e012256abcd3ba2f604236ebc25f5cdf634c3f9a8a66918b3ec7\"},\"v\":1}"
+  },
+  {
+   "name": "session: parent that is not a string",
+   "canonical_text": "{\"ended\":1766430040,\"parent\":7,\"provider\":{\"agent\":\"claude-code\",\"client\":\"cli\",\"kind\":\"claude-code\",\"model\":\"claude-opus-5-6\",\"version\":\"2.1.284\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f.a5381778ea3dc70c7\",\"snapshot\":\"951c0f45a99337a15dd4cbc77fe30177fc5859fef54ffed9aac3bb1ba09f881e\",\"started\":1766429500,\"stats\":{\"prompts\":1,\"redactions\":0,\"responses\":3,\"tools\":7},\"t\":\"session\",\"transcript\":{\"bytes\":9120,\"format\":\"claude-code-jsonl\",\"sha256\":\"9d8f4ca2e628e012256abcd3ba2f604236ebc25f5cdf634c3f9a8a66918b3ec7\"},\"v\":1}"
+  },
+  {
    "name": "tombstone: reason text",
    "canonical_text": "{\"at\":1,\"reason\":\"leaked key\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"t\":\"tombstone\",\"v\":1}"
   }
@@ -671,6 +767,10 @@
   {
    "name": "a snapshot key in a manifest",
    "canonical_text": "{\"ended\":1766430050,\"provider\":{\"agent\":\"claude-code\",\"client\":\"cli\",\"kind\":\"claude-code\",\"model\":\"claude-opus-5-6\",\"version\":\"2.1.284\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"snapshot\":\"103b8dc9b0249be464dd3effcebe68bb27bb0a934b9f99d8a61c047fbf871566\",\"started\":1766429000,\"stats\":{\"prompts\":4,\"redactions\":1,\"responses\":9,\"tokens\":37043,\"tools\":21},\"t\":\"snapshot\",\"title\":\"Add a Clear completed action\",\"transcript\":{\"bytes\":48211,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2413191740c26cf658ab49d0426494d9432c362666b4f062589ec6521dbb03e\"},\"v\":1}"
+  },
+  {
+   "name": "a manifest whose parent is its own session",
+   "canonical_text": "{\"ended\":1766430050,\"parent\":\"5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"provider\":{\"agent\":\"claude-code\",\"client\":\"cli\",\"kind\":\"claude-code\",\"model\":\"claude-opus-5-6\",\"version\":\"2.1.284\"},\"replaces\":[],\"scope\":\"repo\",\"session\":\"claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f\",\"started\":1766429000,\"stats\":{\"prompts\":4,\"redactions\":1,\"responses\":9,\"tokens\":37043,\"tools\":21},\"t\":\"snapshot\",\"title\":\"Add a Clear completed action\",\"transcript\":{\"bytes\":48211,\"format\":\"claude-code-jsonl\",\"sha256\":\"c2413191740c26cf658ab49d0426494d9432c362666b4f062589ec6521dbb03e\"},\"v\":1}"
   },
   {
    "name": "type session in a manifest",

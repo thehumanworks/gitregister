@@ -158,6 +158,10 @@ fn a_header_that_does_not_fit_is_refused_and_the_error_says_why() {
         r#"{{"gitregister":"transcript","v":1,"provider":"{}","session":"s"}}"#,
         "a".repeat(33)
     );
+    let long_parent = format!(
+        r#"{{"gitregister":"transcript","v":1,"provider":"a","session":"s","parent":"{}"}}"#,
+        "p".repeat(129)
+    );
     let cases: &[(&str, AdapterError, &str)] = &[
         ("", Empty, "empty"),
         ("\n", HeaderNotJson(JsonError::UnexpectedEnd(0)), "line 1"),
@@ -253,6 +257,33 @@ fn a_header_that_does_not_fit_is_refused_and_the_error_says_why() {
             BadValue("session"),
             "`session`",
         ),
+        // REQ-CAPTURE-010
+        (
+            r#"{"gitregister":"transcript","v":1,"provider":"a","session":"s","parent":"s"}"#,
+            BadValue("parent"),
+            "`parent`",
+        ),
+        (
+            r#"{"gitregister":"transcript","v":1,"provider":"a","session":"s","parent":""}"#,
+            BadValue("parent"),
+            "`parent`",
+        ),
+        (
+            r#"{"gitregister":"transcript","v":1,"provider":"a","session":"s","parent":"a:r"}"#,
+            BadValue("parent"),
+            "`parent`",
+        ),
+        (&long_parent, BadValue("parent"), "`parent`"),
+        (
+            r#"{"gitregister":"transcript","v":1,"provider":"a","session":"s","parent":7}"#,
+            WrongType("parent"),
+            "`parent`",
+        ),
+        (
+            r#"{"gitregister":"transcript","v":1,"provider":"a","session":"s","parent":null}"#,
+            WrongType("parent"),
+            "`parent`",
+        ),
     ];
     for (index, (text, expected, words)) in cases.iter().enumerate() {
         let error = facts(GENERIC, text.as_bytes(), LIMITS).expect_err("refused");
@@ -260,6 +291,39 @@ fn a_header_that_does_not_fit_is_refused_and_the_error_says_why() {
         assert!(error.to_string().contains(words), "case {index}");
         let entries = entries(GENERIC, text.as_bytes(), LIMITS).map(|_| ());
         assert_eq!(entries, Err(error), "case {index}");
+    }
+}
+
+// REQ-CAPTURE-010: the parent is of the provider of the session, and the longest ID is allowed.
+#[test]
+fn the_header_can_name_the_session_that_started_this_one() {
+    let native = "p".repeat(128);
+    for (more, parent) in [
+        (String::new(), None),
+        (r#","parent":"r""#.to_string(), Some("a:r".to_string())),
+        // The names are case-sensitive.
+        (r#","parent":"S""#.to_string(), Some("a:S".to_string())),
+        (
+            format!(r#","parent":"{native}""#),
+            Some(format!("a:{native}")),
+        ),
+        // Of two members with one name the first counts, as everywhere in the format.
+        (
+            r#","parent":"r","parent":7"#.to_string(),
+            Some("a:r".to_string()),
+        ),
+    ] {
+        let text =
+            format!(r#"{{"gitregister":"transcript","v":1,"provider":"a","session":"s"{more}}}"#);
+        let bytes = text.as_bytes();
+        let facts = facts_of(bytes);
+        let stated = facts.parent.as_ref().map(|key| key.as_str());
+        assert_eq!(stated, parent.as_deref());
+        let entries = entries(GENERIC, bytes, LIMITS).expect("a transcript");
+        assert_eq!(entries.header().parent, facts.parent);
+        assert_eq!(facts.session.as_str(), "a:s");
+        // The view of FORMATS 5.2 has no field for it.
+        assert!(view_of(bytes) == view_of(HEADER.as_bytes()));
     }
 }
 
@@ -273,6 +337,7 @@ fn an_error_does_not_quote_the_file() {
         r#"{"gitregister":"transcript","v":"SENTINEL"}"#,
         r#"{"gitregister":"transcript","v":1,"provider":"SENTINEL","session":"s"}"#,
         r#"{"gitregister":"transcript","v":1,"provider":"a","session":"SENTINEL!"}"#,
+        r#"{"gitregister":"transcript","v":1,"provider":"a","session":"s","parent":"SENTINEL!"}"#,
     ] {
         let error = facts(GENERIC, text.as_bytes(), LIMITS).expect_err("refused");
         assert!(!format!("{error} {error:?}").contains("SENTINEL"));

@@ -34,6 +34,7 @@ fn parts_of(manifest: &Manifest) -> SessionParts {
     let body = manifest.body();
     SessionParts {
         session: body.session().clone(),
+        parent: body.parent().cloned(),
         provider: body.provider().clone(),
         started: body.started(),
         ended: body.ended(),

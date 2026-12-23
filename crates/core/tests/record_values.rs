@@ -38,6 +38,7 @@ fn counts() -> StatsParts {
 fn parts() -> SessionParts {
     SessionParts {
         session: key("codex:s1"),
+        parent: None,
         provider: Provider::new("codex", None, None, None, None).unwrap(),
         started: None,
         ended: time(20),
@@ -251,6 +252,7 @@ fn records_give_back_what_they_were_made_of() {
     assert_eq!(provider.version(), Some("1"));
 
     let session = SessionBody::new(SessionParts {
+        parent: Some(key("codex:s0")),
         provider: provider.clone(),
         started: Some(time(10)),
         stats: Stats::new(StatsParts {
@@ -266,6 +268,8 @@ fn records_give_back_what_they_were_made_of() {
     })
     .unwrap();
     assert_eq!(session.session(), &key("codex:s1"));
+    assert_eq!(session.parent(), Some(&key("codex:s0")));
+    assert_eq!(body().parent(), None);
     assert_eq!(session.provider(), &provider);
     assert_eq!(session.started(), Some(time(10)));
     assert_eq!(session.ended(), time(20));
@@ -308,6 +312,21 @@ fn a_session_body_keeps_the_rules_that_join_its_parts() {
             "the provider kind must be that of the session key"
         ))
     );
+    assert_eq!(with(|parts| parts.parent = Some(key("codex:S1"))), None);
+    assert_eq!(
+        with(|parts| parts.parent = Some(key("codex:s1"))),
+        Some(RecordError::Rule("a session must not be its own parent"))
+    );
+    // Also when it has the same native ID.
+    for other in ["claude-code:s0", "claude-code:s1"] {
+        let parent = Some(key(other));
+        assert_eq!(
+            SessionBody::new(SessionParts { parent, ..parts() }),
+            Err(RecordError::Rule(
+                "the parent must be a session of the same provider"
+            ))
+        );
+    }
 
     let ids = |count: u32| {
         (0..count)
@@ -605,6 +624,7 @@ fn the_largest_values_of_every_kind_have_a_canonical_form() {
     let last = time(99_999_999_999);
     let body = SessionBody::new(SessionParts {
         session: session.clone(),
+        parent: Some(key(&format!("{kind}:{}", "t".repeat(128)))),
         provider: Provider::new(&kind, field, field, field, field).unwrap(),
         started: Some(last),
         ended: last,

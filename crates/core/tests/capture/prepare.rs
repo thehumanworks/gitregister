@@ -3,7 +3,7 @@
 use register_core::capture::{Decision, Refusal, Settings, Source, prepare};
 use register_core::ids::SessionKey;
 use register_core::json;
-use register_core::record::Scope;
+use register_core::record::{Body, Record, Scope};
 use register_core::redaction::RedactionError;
 use register_kernel::sha256::hex_digest;
 
@@ -40,6 +40,58 @@ fn the_manifest_says_what_the_facts_say() {
     assert_eq!(body.scope(), Scope::Repo);
     assert!(body.replaces().is_empty());
     assert_eq!(one.title(), Some("Fix the bug"));
+}
+
+// REQ-CAPTURE-010: a file that names no parent has the snapshot ID that it had before there was a `parent`. The ID was
+// taken from the program as it was then.
+#[test]
+fn a_file_without_a_parent_keeps_its_snapshot_id() {
+    let text = [
+        header(",\"agent\":\"My Agent\",\"cwd\":\"/work/project/sub\""),
+        prompt("  Fix\tthe\nbug ", Some(100)),
+        prompt("again", Some(160)),
+    ]
+    .concat();
+    assert_eq!(
+        manifest(&text, 500).snapshot_id().as_str(),
+        "f6c68639ce5ca557b8d479f20f4e11cfdaf9a341f35b6e5e6b5340891fcb866d"
+    );
+}
+
+// REQ-CAPTURE-010: the parent of the transcript is in the manifest and in its entry, and two captures of one file make
+// one snapshot.
+#[test]
+fn the_parent_of_the_transcript_is_in_the_record() {
+    let text = header(",\"parent\":\"zero\"") + &prompt("p", Some(100));
+    let one = manifest(&text, 500);
+    assert_eq!(one, manifest(&text, 900));
+    let parent = SessionKey::new("tester:zero").unwrap();
+    assert_eq!(one.body().parent(), Some(&parent));
+    let stated = "\"parent\":\"zero\"";
+    let record = Record::new(Body::Session(one.entry().clone())).unwrap();
+    for bytes in [one.encode(), record.encode()] {
+        let text = std::str::from_utf8(bytes).unwrap();
+        assert_eq!(text.matches(stated).count(), 1, "{text}");
+    }
+    let mut world = World::default();
+    let first = world.capture(source(text.as_bytes(), 500), &rules(&[]));
+    assert!(matches!(first, Decision::Write(_)));
+    let again = world.capture(source(text.as_bytes(), 500), &rules(&[]));
+    assert!(matches!(again, Decision::Unchanged { captured: None, .. }));
+
+    let without = manifest(&(header("") + &prompt("p", Some(100))), 500);
+    assert_eq!(without.body().parent(), None);
+    assert!(!String::from_utf8_lossy(without.encode()).contains("parent"));
+}
+
+// REQ-CAPTURE-010, REQ-REDACT-001: a parent whose ID holds a secret is not left out in silence, and not stored.
+#[test]
+fn a_parent_that_is_a_secret_is_refused() {
+    let text = header(&format!(",\"parent\":\"{TOKEN}\""));
+    let error = prepared(source(text.as_bytes(), 1), &rules(&[])).unwrap_err();
+    assert_eq!(error, Refusal::NameRedacted);
+    let shown = error.to_string();
+    assert!(shown.contains("the parent, the session ID") && !shown.contains("ghp_"));
 }
 
 // REQ-CAPTURE-005: the time of the file counts only when the transcript has none, so that a clock or a copy that moved

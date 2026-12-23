@@ -135,6 +135,7 @@ fn entry(rng: &mut Rng) -> SessionEntry {
     let body = SessionBody::new(SessionParts {
         provider: Provider::new(key.provider(), None, None, None, None).unwrap(),
         session: key,
+        parent: None,
         started: None,
         ended: Time::new(START).unwrap(),
         stats: Stats::new(counts).unwrap(),

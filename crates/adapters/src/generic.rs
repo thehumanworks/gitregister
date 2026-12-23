@@ -175,8 +175,15 @@ fn header(mut members: Members) -> Result<Header, AdapterError> {
     check_version(&take(&mut members, "v").ok_or(AdapterError::MissingKey("v"))?)?;
     let provider = name(&mut members, "provider", names::is_provider)?;
     let session = name(&mut members, "session", names::is_native_id)?;
-    let session = SessionKey::new(&[provider.as_str(), ":", &session].concat())
-        .ok_or(AdapterError::BadValue("session"))?;
+    let key = |native: &str| SessionKey::new(&[provider.as_str(), ":", native].concat());
+    let session = key(&session).ok_or(AdapterError::BadValue("session"))?;
+    let parent = match name(&mut members, "parent", names::is_native_id) {
+        Err(AdapterError::MissingKey(_)) => None,
+        native => {
+            let parent = key(&native?).filter(|parent| *parent != session);
+            Some(parent.ok_or(AdapterError::BadValue("parent"))?)
+        }
+    };
     let mut field = |key| Provider::clean(&text(&mut members, key)?);
     let provider = Provider::new(
         &provider,
@@ -188,6 +195,7 @@ fn header(mut members: Members) -> Result<Header, AdapterError> {
     .map_err(|_| AdapterError::BadValue("provider"))?;
     Ok(Header {
         session,
+        parent,
         provider,
         cwd: text(&mut members, "cwd").map(Arc::from),
     })

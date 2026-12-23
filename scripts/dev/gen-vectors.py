@@ -158,6 +158,7 @@ C256 = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"   # a 
 C256B = "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752"
 K1 = "claude-code:5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f"
 K2 = "codex:0198d000-0000-7000-8000-000000000001"
+K3 = K1 + ".a5381778ea3dc70c7"   # a sub-session of K1 (FORMATS 3.3, DECISIONS D32)
 
 
 def sid(key):
@@ -165,7 +166,7 @@ def sid(key):
 
 
 ids = []
-for key in [K1, K2, "my-agent:run_42.b"]:
+for key in [K1, K2, "my-agent:run_42.b", K3]:
     s = sid(key)
     ids.append({"session_key": key, "session_id": s,
                 "session_ref": "refs/register/sessions/%s/%s" % (s[:2], s),
@@ -213,6 +214,10 @@ manifest2 = dict(manifest1, ended=1766431000, replaces=[snap1],
                  stats=dict(stats, prompts=5, responses=12, tools=30, tokens=51220),
                  transcript={"bytes": 70333, "format": "claude-code-jsonl", "sha256": sha(b"example transcript, longer")})
 snap2 = sha(canon(manifest2))
+manifest3 = dict(manifest1, session=K3, parent=K1.split(":")[1], ended=1766430040, started=1766429500, title="Find where the list is rendered",
+                 stats={"prompts": 1, "redactions": 0, "responses": 3, "tools": 7},
+                 transcript={"bytes": 9120, "format": "claude-code-jsonl", "sha256": sha(b"example transcript of a sub-agent")})
+snap3 = sha(canon(manifest3))
 
 
 def entry(manifest, snap):
@@ -236,6 +241,7 @@ records = [
     record("link", {"after": [void1["record_id"]], "at": 1766437000, "commit": C2, "evidence": [], "kind": "manual", "session": K2, "t": "link", "v": 1}, link_path(C2)),
     record("session", entry(manifest1, snap1), sess_path("sessions", K1)),
     record("session", entry(manifest2, snap2), sess_path("sessions", K1)),
+    record("session", entry(manifest3, snap3), sess_path("sessions", K3)),
     record("tombstone", {"at": 1766440000, "session": K1, "snapshot": snap1, "t": "tombstone", "v": 1}, sess_path("tombstones", K1)),
     record("tombstone", {"at": 1766441000, "session": K2, "t": "tombstone", "v": 1}, sess_path("tombstones", K2)),
 ]
@@ -244,6 +250,8 @@ snapshots = [
      "paths": ["snapshots/%s/manifest" % snap1, "snapshots/%s/transcript" % snap1]},
     {"manifest": manifest2, "canonical_text": canon(manifest2).decode(), "snapshot_id": snap2,
      "paths": ["snapshots/%s/manifest" % snap2, "snapshots/%s/transcript" % snap2]},
+    {"manifest": manifest3, "canonical_text": canon(manifest3).decode(), "snapshot_id": snap3,
+     "paths": ["snapshots/%s/manifest" % snap3, "snapshots/%s/transcript" % snap3]},
 ]
 
 L = lambda **kw: dict({"at": 1766430000, "commit": C1, "evidence": ["files:1"], "kind": "assisted", "session": K1, "t": "link", "v": 1}, **kw)
@@ -326,6 +334,12 @@ invalid = [
     ("session: replaces with 17 IDs", dict(entry(manifest1, snap1), replaces=sorted(sha(bytes([i])) for i in range(17)))),
     ("session: transcript sha256 too short", dict(entry(manifest1, snap1), transcript=dict(transcript, sha256="abcd"))),
     ("session: unknown stats key", dict(entry(manifest1, snap1), stats=dict(stats, cost=3))),
+    ("session: parent is the session itself", dict(entry(manifest1, snap1), parent=K1.split(":")[1])),
+    ("session: parent is a session key, not a native ID", dict(entry(manifest3, snap3), parent=K1)),
+    ("session: empty parent", dict(entry(manifest3, snap3), parent="")),
+    ("session: parent of 129 characters", dict(entry(manifest3, snap3), parent="x" * 129)),
+    ("session: parent with a space", dict(entry(manifest3, snap3), parent="a b")),
+    ("session: parent that is not a string", dict(entry(manifest3, snap3), parent=7)),
     ("tombstone: reason text", {"at": 1, "reason": "leaked key", "session": K1, "t": "tombstone", "v": 1}),
 ]
 write("records.json", {
@@ -341,6 +355,7 @@ write("records.json", {
         ("title with a tab", dict(manifest1, title="a\tb")),
         ("title with U+007F", dict(manifest1, title="a\x7fb")),
         ("a snapshot key in a manifest", dict(manifest1, snapshot=snap1)),
+        ("a manifest whose parent is its own session", dict(manifest1, parent=K1.split(":")[1])),
         ("type session in a manifest", dict(manifest1, t="session")),
     ]],
     "newer": [{"name": n, "canonical_text": canon(v).decode()} for n, v in [
@@ -349,6 +364,55 @@ write("records.json", {
         ("a type this version does not know, with fields", {"about": C1, "t": "note", "v": 4}),
         ("tombstone with version 3", {"at": 1, "session": K1, "t": "tombstone", "v": 3, "why": 2}),
     ]],
+})
+
+# ---- families -------------------------------------------------------------------------------
+# FORMATS 3.3, "Sub-sessions": the root of each session, from the parents alone. A session that is
+# not listed has no entry in the ledger.
+def roots(parents):
+    out = {}
+    for key in sorted(parents):
+        provider = key.split(":")[0]
+        cur, passed, root = key, {key}, None
+        for _ in range(16):
+            p = parents[cur]
+            nxt = None if p is None else provider + ":" + p
+            if nxt is None or nxt not in parents:
+                root = cur
+                break
+            if nxt in passed:
+                break
+            passed.add(nxt)
+            cur = nxt
+        else:
+            p = parents[cur]
+            if p is None or provider + ":" + p not in parents:
+                root = cur
+        out[key] = key if root is None else root
+    return out
+
+
+def fam(name, pairs):
+    parents = {k: p for k, p in pairs}
+    return {"name": name, "sessions": [{"session": k, "parent": p} for k, p in pairs], "roots": roots(parents)}
+
+
+chain = lambda n: [("p:s0", None)] + [("p:s%d" % i, "s%d" % (i - 1)) for i in range(1, n + 1)]
+families = [
+    fam("one session", [("p:a", None)]),
+    fam("a session and two it started", [("p:a", None), ("p:a.1", "a"), ("p:a.2", "a")]),
+    fam("three levels", [("p:a", None), ("p:b", "a"), ("p:c", "b")]),
+    fam("a parent that the ledger has no entry for", [("p:b", "a"), ("p:c", "b")]),
+    fam("the same native ID under two providers is two sessions", [("p:a", None), ("q:a", None), ("q:b", "a"), ("p:b", "a")]),
+    fam("a cycle of two: each is its own root", [("p:a", "b"), ("p:b", "a")]),
+    fam("a session under a cycle is its own root", [("p:a", "b"), ("p:b", "a"), ("p:c", "a")]),
+    fam("a chain of 16 steps reaches the root", chain(16)),
+    fam("a chain of 17 steps: the last session is its own root", chain(17)),
+    fam("two families", [("p:a", None), ("p:a.1", "a"), ("p:x", None), ("p:x.1", "x")]),
+]
+write("families.json", {
+    "note": "FORMATS 3.3, sub-sessions. sessions: the sessions that have an entry, each with the parent its entries state (a native ID, or null). roots: for each of them, the session key of its root.",
+    "cases": families,
 })
 
 # ---- ledger trees ---------------------------------------------------------------------------

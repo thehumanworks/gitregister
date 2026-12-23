@@ -1,5 +1,6 @@
 {
   "session": "my-agent:run_42",
+  "parent": null,
   "provider": {"kind": "my-agent", "agent": "My-Agent", "client": "cli", "model": "m-1", "version": "0.3"},
   "cwd": "/work/project",
   "started": 1790703498,

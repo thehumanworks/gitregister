@@ -60,11 +60,22 @@ pub fn read(format: &str, transcript: &Redacted) -> Option<Facts> {
     let mut values = lines.map(|line| json::parse(line.as_bytes(), LIMITS.line).ok());
     let header = values.next()??;
     let session = SessionKey::new(header.get("session")?.as_str()?)?;
+    let parent = match header.get("parent") {
+        Some(native) => {
+            let native = native.as_str()?;
+            Some(SessionKey::new(&format!(
+                "{}:{native}",
+                session.provider()
+            ))?)
+        }
+        None => None,
+    };
     let agent = header.get("agent").and_then(Json::as_str);
     let agent = agent.and_then(Provider::clean);
     let mut facts = Facts {
         provider: Provider::new(session.provider(), agent.as_deref(), None, None, None).ok()?,
         session,
+        parent,
         times: None,
         prompts: 0,
         responses: 2,

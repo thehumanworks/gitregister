@@ -58,6 +58,7 @@ for number in range(2, 1001):
 
 facts = {
     "session": "a:s",
+    "parent": None,
     "provider": {"kind": "a", "agent": None, "client": None, "model": None, "version": None},
     "cwd": "/w",
     "started": seconds(START) + 20,

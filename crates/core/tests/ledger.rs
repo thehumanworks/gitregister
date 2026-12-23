@@ -54,6 +54,7 @@ fn entry(name: &str, bytes: u64) -> SessionEntry {
     };
     let body = SessionBody::new(SessionParts {
         session: session(),
+        parent: None,
         provider: Provider::new("codex", None, None, None, None).unwrap(),
         started: None,
         ended: time(1),

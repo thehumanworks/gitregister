@@ -131,6 +131,7 @@ pub fn links() -> Vec<CommitId> {
 pub fn manifest(facts: &Facts) -> Manifest {
     let body = SessionBody::new(SessionParts {
         session: facts.session.clone(),
+        parent: facts.parent.clone(),
         provider: facts.provider.clone(),
         started: facts.times.map(|times| times.started),
         ended: facts
@@ -182,6 +183,7 @@ fn list<T>(bounded: &Bounded<T>, item: impl Fn(&T) -> Json) -> Json {
 pub fn facts_json(facts: &Facts) -> Json {
     let Facts {
         session,
+        parent,
         provider,
         cwd,
         times,
@@ -204,6 +206,10 @@ pub fn facts_json(facts: &Facts) -> Json {
     ]);
     object(vec![
         ("session", text_or_null(Some(session.as_str()))),
+        (
+            "parent",
+            text_or_null(parent.as_ref().map(|key| key.as_str())),
+        ),
         ("provider", provider),
         ("cwd", text_or_null(cwd.as_deref())),
         ("started", time_or_null(times.map(|times| times.started))),

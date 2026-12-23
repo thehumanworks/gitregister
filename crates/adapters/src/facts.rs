@@ -22,6 +22,8 @@ use crate::{AdapterError, Entry, Format, Header, Kind, Limits, Moment, entries};
 #[derive(Clone, PartialEq, Eq)]
 pub struct Facts {
     pub session: SessionKey,
+    /// The session that started this one, when the transcript states it.
+    pub parent: Option<SessionKey>,
     /// The agent program, as the identifiers that a record can hold.
     pub provider: Provider,
     /// The directory of the header.
@@ -129,6 +131,7 @@ impl Sum {
             limits,
             facts: Facts {
                 session: header.session.clone(),
+                parent: header.parent.clone(),
                 provider: header.provider.clone(),
                 cwd: header.cwd.clone(),
                 times: None,
@@ -233,6 +236,7 @@ impl fmt::Debug for Facts {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Facts")
             .field("session", &self.session)
+            .field("parent", &self.parent)
             .field("provider", &self.provider)
             .field("cwd", &len(&self.cwd))
             .field("times", &self.times)

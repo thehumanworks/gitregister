@@ -1,5 +1,6 @@
 {
   "session": "a:s",
+  "parent": null,
   "provider": {"kind": "a", "agent": null, "client": null, "model": null, "version": null},
   "cwd": null, "started": 1000, "ended": 1001,
   "prompts": 1, "responses": 0, "tools": 4, "tokens": 7, "otherLines": 4,

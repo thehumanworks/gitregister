@@ -126,6 +126,9 @@ fn transcript(rng: &mut Rng, size: usize) -> Vec<Json> {
         ("provider", string("a")),
         ("session", string("s")),
     ];
+    if rng.one_in(2) {
+        header.push(("parent", string("r")));
+    }
     for key in ["agent", "client", "model", "version", "cwd"] {
         if rng.one_in(2) {
             let value = string(rng.pick(&["/w", "m-1", "My Agent"]));
@@ -455,6 +458,7 @@ fn plant(rng: &mut Rng, value: &mut Json, key: &str, keys_too: bool) {
                 "gitregister",
                 "provider",
                 "session",
+                "parent",
                 "kind",
                 "at",
                 "end",
@@ -529,6 +533,7 @@ fn redacting_first_changes_no_count_time_or_kind_and_leaves_no_secret() {
         let redacted = redact(&source, &custom);
         let (before, after) = (facts_of(&source), facts_of(&redacted));
         ensure(before.session == after.session, "the session")?;
+        ensure(before.parent == after.parent, "the parent")?;
         ensure(before.times == after.times, "the first and last time")?;
         let counts = |facts: &Facts| {
             let Facts {
@@ -600,6 +605,17 @@ fn a_session_id_that_is_a_secret_is_refused_once_it_is_redacted() {
     let redacted = redact(header.as_bytes(), &Custom::none());
     let error = facts(GENERIC, &redacted, LIMITS).expect_err("refused");
     assert_eq!(error, AdapterError::BadValue("session"));
+}
+
+// REQ-CAPTURE-010, REQ-REDACT-001: the same for the ID of its parent.
+#[test]
+fn a_parent_that_is_a_secret_is_refused_once_it_is_redacted() {
+    let secret = SECRETS[0].0.to_string() + SECRETS[0].1;
+    let header = HEADER.replace('}', &format!(r#","parent":{secret:?}}}"#));
+    assert!(facts(GENERIC, header.as_bytes(), LIMITS).is_ok());
+    let redacted = redact(header.as_bytes(), &Custom::none());
+    let error = facts(GENERIC, &redacted, LIMITS).expect_err("refused");
+    assert_eq!(error, AdapterError::BadValue("parent"));
 }
 
 /// Known limit: a marker can turn a line that was not JSON into one that is (FORMATS section 5), so the stored

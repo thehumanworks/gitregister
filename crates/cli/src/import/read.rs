@@ -25,6 +25,7 @@ pub fn facts(format: &str, transcript: &Redacted) -> Option<Facts> {
     let directories = facts.directories.items.iter();
     Some(Facts {
         session: facts.session,
+        parent: facts.parent,
         provider: facts.provider,
         times: facts.times.map(|times| (times.started, times.ended)),
         prompts: facts.prompts,

@@ -3,6 +3,7 @@
 //! Every answer is about the records given, which may be only a part of the ledger. Nothing here removes or
 //! changes a record.
 
+mod family;
 mod pair;
 mod plan;
 mod session;
