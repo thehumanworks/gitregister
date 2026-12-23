@@ -123,7 +123,7 @@ Git configuration of the code repository:
 | `register.<remote>.fetch` | `false`; set by `share` and `fetch` | Whether `sync` fetches the ledger from that remote |
 | `register.<remote>.auto` | `false` | Run `sync` for that remote in the background after a push to it (REQ-SYNC-008) |
 | `register.trailer` | `false` | REQ-LINK-005 |
-| `register.maxTranscriptBytes` | `33554432` | REQ-STORE-005 |
+| `register.maxTranscriptBytes` | `33554432`; from 1 to 267386880 (255 MiB: one answer of Git is read up to 256 MiB) | REQ-STORE-005 |
 | `register.redact.literal`, `register.redact.env` | none (multi-valued) | REQ-REDACT-003 |
 | `register.exclude` | none (multi-valued pathspecs) | REQ-PRIV-004 |
 | `register.sign` | follows `commit.gpgsign` | REQ-LEDGER-004 |
@@ -134,7 +134,7 @@ Git configuration of the code repository:
 
 ```
 sessions/<session id>       what the agent hooks told us: session key, transcript path, working directories, first and last event time
-captured/<session id>       source path, size and SHA-256 at the last capture, a digest of the redaction rules used, and the snapshot it produced (a cache, §5.3)
+captured/<session id>       source path, size and modification time at the last capture, a name for the redaction rules used, the snapshot it produced, and whether that snapshot is the file byte for byte (a cache, §5.3)
 sharing/<session id>        `never` (`private`) or `allow` (`allow`); absent means the default: shared, except a session of mixed scope
 index/                      which commits each session is linked to, built from the ledger commit it names; rebuilt when the ledger moved
 remotes/<remote>/trusted    the last ledger commit accepted from that remote (REQ-LEDGER-005)
@@ -214,18 +214,18 @@ Triggered by `session` events with phase stop or end, by a commit that links to 
 
 1. If the ledger has a purge tombstone for the session, stop: a purged session is never captured again.
 2. Read the transcript file up to the size limit. Larger: refuse whole (REQ-STORE-005).
-3. Parse it with the adapter's tolerant reader. Collect facts: provider and model, times, counts, edits and tool calls, title, and whether any entry worked outside this repository's worktrees (scope `mixed`).
+3. Parse it with the adapter's tolerant reader. Collect facts: provider and model, times, counts, edits and tool calls, title, and whether any entry worked outside this repository's worktrees (scope `mixed`). A transcript that names no directory at all is `mixed` too: nothing shows that it stayed inside.
 4. Redact (§6). The result is the only value the blob writer accepts. If it breaks a limit of FORMATS §5, refuse whole.
 5. **Nothing new?** Stop without a new snapshot in two cases. (a) A current snapshot of the session has this transcript's size and SHA-256: the ledger alone answers this, so the answer survives the loss of local state. If the store lacks that snapshot's content (an interrupted write, §5.1, or a clone that never fetched it), write the content now; no record is added. (b) The store has a current snapshot's transcript and this transcript is a prefix of it: the source went back to an earlier state of itself, and the longer capture already holds every byte.
 6. **What it replaces.** The new snapshot replaces each current snapshot that it continues, at most 16, smallest IDs first:
    - by content: the first `bytes` bytes of the new transcript have the SHA-256 that the snapshot's entry states (the old transcript is a prefix of the new one). One pass over the new transcript checks all candidates;
-   - by local knowledge: `captured/<session id>` says this clone made that snapshot from the same source file, and the file as it was then is a prefix of the file now. This covers a capture whose redaction rules changed, where the stored bytes are no longer a prefix.
+   - by local knowledge: `captured/<session id>` says this clone made that snapshot from the same source file and stored the file byte for byte (nothing was redacted then), and the first bytes of the file now have that snapshot's SHA-256. This covers a capture after the redaction rules changed, where the stored bytes are no longer a prefix of what is stored now.
    A source file that was rewritten, so that neither transcript is a prefix of the other, continues nothing: its capture stands beside the earlier one and the session is shown as diverged, so the earlier transcript is not lost.
 7. Build the manifest; its hash is the snapshot ID. If the ledger already has an entry for that ID, stop: this exact capture was made before, whether it is current, replaced or scrubbed, and a snapshot ID is never used for a second capture.
 8. Plan: the new session tree (the current snapshots after this capture whose content is local, plus the new one), a parentless commit for the session ref, and a SessionEntry in the ledger. The drain writes both refs in one transaction (§5.1).
 9. Update `captured/<session id>`.
 
-`captured/` only saves work (an unchanged source file is not read again) and supplies the second rule of step 6. Losing it can leave a session shown as diverged after a change of redaction rules; `scrub` settles that.
+`captured/` only saves work and supplies the second rule of step 6. A source file with the path, size and modification time of the last capture, under the same rules, whose snapshot is still current and here, is not read again; the time is not recorded when the capture ran within two seconds of it, as Git treats its index. No digest of bytes before redaction is written anywhere: beside the stored transcript it would let somebody who reads `.git` test guesses of a short secret. For the same reason the rules have a name only when the user named no secrets. So a session in which something was redacted is shown as diverged after a change of redaction rules, as it is when `captured/` is lost; `scrub` settles that.
 
 Sessions matching `register.exclude`, and all sessions while `paused` exists, are skipped at step 2.
 
