@@ -18,6 +18,7 @@ pub mod capture;
 pub mod detect;
 pub mod event;
 pub mod ids;
+pub mod install;
 pub mod json;
 pub mod ledger;
 pub mod link;

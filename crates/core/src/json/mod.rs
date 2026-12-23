@@ -4,11 +4,13 @@
 //! member order, duplicate keys and the text of numbers. Ledger records do not use it; their single byte form
 //! is the kernel's canonical encoding.
 
+mod locate;
 mod parse;
 mod write;
 
 use std::fmt;
 
+pub use locate::{Located, Member, Shape, locate};
 pub use parse::parse;
 pub use write::{write, write_string};
 

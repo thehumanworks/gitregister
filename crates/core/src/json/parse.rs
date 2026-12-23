@@ -4,19 +4,7 @@ use super::{Json, JsonError, Limits};
 
 /// The JSON value that `text` holds: one value, with optional whitespace around it.
 pub fn parse(text: &[u8], limits: Limits) -> Result<Json, JsonError> {
-    if text.len() > limits.max_bytes {
-        return Err(JsonError::TooLong(limits.max_bytes));
-    }
-    let text = str::from_utf8(text).map_err(|error| JsonError::InvalidUtf8(error.valid_up_to()))?;
-    if text.starts_with('\u{feff}') {
-        return Err(JsonError::ByteOrderMark(0));
-    }
-    let mut reader = Reader {
-        len: text.len(),
-        rest: text,
-    };
-    // The ceiling of `Limits::max_depth`.
-    let max_depth = limits.max_depth.min(Limits::TRANSCRIPT_LINE.max_depth);
+    let (mut reader, max_depth) = Reader::new(text, limits)?;
     reader.document(max_depth)
 }
 
@@ -27,7 +15,7 @@ enum Open {
     Object(Vec<(String, Json)>, String),
 }
 
-struct Reader<'a> {
+pub(super) struct Reader<'a> {
     /// The length of the whole input.
     len: usize,
     /// What has not been read yet.
@@ -35,6 +23,30 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
+    /// A reader at the start of `text`, and the depth that it may go to.
+    pub(super) fn new(text: &[u8], limits: Limits) -> Result<(Reader<'_>, usize), JsonError> {
+        if text.len() > limits.max_bytes {
+            return Err(JsonError::TooLong(limits.max_bytes));
+        }
+        let text =
+            str::from_utf8(text).map_err(|error| JsonError::InvalidUtf8(error.valid_up_to()))?;
+        if text.starts_with('\u{feff}') {
+            return Err(JsonError::ByteOrderMark(0));
+        }
+        let reader = Reader {
+            len: text.len(),
+            rest: text,
+        };
+        // The ceiling of `Limits::max_depth`.
+        let max_depth = limits.max_depth.min(Limits::TRANSCRIPT_LINE.max_depth);
+        Ok((reader, max_depth))
+    }
+
+    /// Whether everything has been read.
+    pub(super) fn is_at_end(&self) -> bool {
+        self.rest.is_empty()
+    }
+
     /// Reads the whole input. Every turn of the outer loop reads at least one byte, and every turn of the inner
     /// one closes a container.
     fn document(&mut self, max_depth: usize) -> Result<Json, JsonError> {
@@ -98,7 +110,7 @@ impl Reader<'_> {
     }
 
     /// Reads a key and the colon after it.
-    fn key(&mut self) -> Result<String, JsonError> {
+    pub(super) fn key(&mut self) -> Result<String, JsonError> {
         self.skip_whitespace();
         if !self.eat('"') {
             return Err(self.missing(JsonError::ExpectedKey));
@@ -112,7 +124,7 @@ impl Reader<'_> {
     }
 
     /// Reads a value that is not a container.
-    fn scalar(&mut self) -> Result<Json, JsonError> {
+    pub(super) fn scalar(&mut self) -> Result<Json, JsonError> {
         if self.eat('"') {
             return Ok(Json::String(self.string()?));
         }
@@ -245,12 +257,12 @@ impl Reader<'_> {
         u16::from_str_radix(digits, 16).map_err(|_| invalid)
     }
 
-    fn skip_whitespace(&mut self) {
+    pub(super) fn skip_whitespace(&mut self) {
         self.rest = self.rest.trim_start_matches([' ', '\t', '\n', '\r']);
     }
 
     /// Reads `expected` if it comes next, and says whether it did.
-    fn eat(&mut self, expected: char) -> bool {
+    pub(super) fn eat(&mut self, expected: char) -> bool {
         match self.rest.strip_prefix(expected) {
             Some(after) => {
                 self.rest = after;
@@ -261,7 +273,7 @@ impl Reader<'_> {
     }
 
     /// The error for something that should come next and does not: `kind`, or the end of the input.
-    fn missing(&self, kind: fn(usize) -> JsonError) -> JsonError {
+    pub(super) fn missing(&self, kind: fn(usize) -> JsonError) -> JsonError {
         if self.rest.is_empty() {
             JsonError::UnexpectedEnd(self.offset())
         } else {
@@ -270,7 +282,7 @@ impl Reader<'_> {
     }
 
     /// The offset of the next byte.
-    fn offset(&self) -> usize {
+    pub(super) fn offset(&self) -> usize {
         self.len.saturating_sub(self.rest.len())
     }
 }
