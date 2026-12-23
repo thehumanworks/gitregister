@@ -276,7 +276,7 @@ What `transcript --format json` and the viewer endpoints return, with the field 
 | `actor`, `summary` | `null` |
 | `startedAt`, `endedAt` | RFC 3339 from `started`, `ended` |
 | `links` | one `{type:"commit", ref:<commit id>, title:null, url:null}` per logical link that is not void |
-| `metrics` | `steps` = prompts + responses + tools, `tokens`, `costUsd` = `null`, `activeDurationMs` |
+| `metrics` | `steps` = prompts + responses + tools, `tokens`, `costUsd` = `null`, `activeDurationMs` = the sum of the gaps of at most 300 seconds between the times of the shown entries in transcript order (a tool call counts from `at` to `end`; a gap that is longer, negative or next to an entry without a time counts as 0), in milliseconds; `null` when fewer than two entries have a time |
 | `transcript[]` | `id` (the entry's own ID, else its line number), `kind`, `at`, `actor` = `null`, `text`, `tool` (`name`, `args`, `summary`, `result`, `status`), `subType` = `null` |
 | `access` | `{level:"full", reason:"local", transcriptAvailable:true, redacted:[]}`; with no local transcript: `level:"summary"`, `transcriptAvailable:false`, `redacted:["transcript"]` and an empty `transcript` |
 | `origin` | `{adapter:"gitregister", nativeId:<native session id>, url:null}` |

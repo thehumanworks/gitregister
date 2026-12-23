@@ -29,6 +29,7 @@ Updated: 2026-12-23
 | `M2-1-host` | accepted: the `Host` trait, the real host and the fake, finding the repository, creating the store, the environment rules for Git, files, the lock, the log. Verified on macOS with Git 2.56.1 only (also in the Nix sandbox); Linux and older Gits are M7 |
 | `M2-2-store-io` | running |
 | `M2-3-cli` | packet written; starts when M2-2 is accepted |
+| `M2-4-adapter-generic` | running (`crates/adapters` only, beside M2-2) |
 | `V-1-kani-k1-k5-k7` | accepted: 13 harnesses for K1, K5 and K7, each shown to fail on broken code; all verified in 12 minutes; limits in ARCHITECTURE §8.4; SHA-256 vectors for every length from 0 to 200 bytes added |
 | `V-2-kani-k2-k3-k4-k6` | running |
 
