@@ -338,3 +338,11 @@ The counting run of M3-3 over the owner's Codex sessions found 3,657 of 3,728 ro
 
 **Alternatives.** A decoder of our own in `std`-only Rust: about two thousand lines that read bytes other programs wrote, to maintain against a format that still grows, for a case where the reference program is one package away. Leaving the files unread and documenting it: honest, and it makes `scan` useless for Codex after a week. A third-party crate: against rule 1.
 
+## D37. An agent's own files and temporary files do not make a session `mixed` (2026-12-23)
+
+**Decision.** For the scope of a session, a directory or a written file under the agent's own directory or under a temporary directory of the system counts neither as inside nor as outside the repository. Every other place outside this repository's worktrees makes the session `mixed`, as before, and a session still needs one directory inside a worktree to be `repo`.
+
+**Why.** The end-to-end tests showed that the scope looked only at working directories; with the files that a session wrote taken in (ARCHITECTURE §5.3, as the text always said), an agent that writes its plan, its memory or a scratch file makes every such session `mixed`, and `mixed` is not shared until a person allows it. Agents do this in most long sessions, so sharing would hold back most of what people turn it on for. Those two kinds of place are not work on another project: one is the agent's bookkeeping about this session, the other is scratch space by convention. The packet that builds this counts, over real transcripts and by classes of place only, how many sessions each rule makes `mixed`, and the numbers are added here.
+
+**Alternatives.** Every place outside is `mixed` (the letter of the old text): safest, and it turns the default into "nothing is shared". Only another Git repository makes a session `mixed`: closer to the purpose, but it needs a walk up the directories for each place, and a private file outside any repository (a dotfile, a note in the home directory) would pass. A list that the person configures: one more thing to set before the tool is useful; `register.exclude` already lets a person keep sessions out by path.
+
