@@ -1,0 +1,159 @@
+//! The `gitregister` command: argument parsing, command dispatch and the wiring of the other crates.
+//!
+//! A command never prints. It gives back an [`Answer`](output::Answer) made of text that is safe for a terminal, and
+//! [`run`] prints it.
+
+#![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::print_stdout,
+        clippy::print_stderr
+    )
+)]
+
+mod advice;
+mod doctor;
+pub mod help;
+mod init;
+mod machine;
+mod nearest;
+pub mod output;
+pub mod parse;
+mod place;
+pub mod status;
+pub mod table;
+pub mod tally;
+
+use std::ffi::{OsStr, OsString};
+use std::io::Write;
+use std::path::Path;
+
+use register_host::{Host, HostError};
+use register_render::terminal::Safe;
+
+pub use machine::Machine;
+use output::{Answer, print};
+use parse::{Request, UsageError, Value, asks_for_json, parse};
+use table::{Action, COMMANDS, DIRECTORY, HELP, JSON};
+
+/// The version of the program.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// How the program was started.
+pub struct Start<'a> {
+    /// The first of the arguments that the system gives: the name that it was called by.
+    pub called: &'a OsStr,
+    /// The other arguments.
+    pub arguments: &'a [OsString],
+    /// Whether standard output is a terminal.
+    pub is_terminal: bool,
+}
+
+/// Runs a command and gives the exit status. `open` gives the machine as seen from the working directory, after going
+/// into each of the directories in turn. It is not called for what needs no machine.
+pub fn run<M: Machine>(
+    start: &Start<'_>,
+    open: impl FnOnce(&[&Path]) -> Result<M, HostError>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
+    let program = name_of(start.called);
+    let (answer, as_json) = match parse(COMMANDS, start.arguments) {
+        Ok(request) => (answer(&request, program, start, open), request.has(&JSON)),
+        Err(error) => {
+            let as_json = asks_for_json(COMMANDS, start.arguments);
+            (refuse(&error, program), as_json)
+        }
+    };
+    print(answer, as_json, out, err)
+}
+
+/// The name to use in the help and in advice: the way in which the person called the program.
+fn name_of(called: &OsStr) -> &'static str {
+    match Path::new(called).file_name() {
+        Some(name) if name == "git-register" => "git register",
+        _ => "gitregister",
+    }
+}
+
+fn answer<M: Machine>(
+    request: &Request<'static>,
+    program: &str,
+    start: &Start<'_>,
+    open: impl FnOnce(&[&Path]) -> Result<M, HostError>,
+) -> Answer {
+    if request.has(&HELP) {
+        return show_help(request.command, program);
+    }
+    if request.has(&table::VERSION) {
+        return Answer::done(vec![Safe::escape(&format!("gitregister {VERSION}"))]);
+    }
+    let Some(command) = request.command else {
+        return show_help(None, program);
+    };
+    let directories = request.values(&DIRECTORY).filter_map(|value| match value {
+        Value::Path(path) => Some(Path::new(path)),
+        Value::Text(_) => None,
+    });
+    let machine = || open(&directories.collect::<Vec<_>>());
+    match command.action {
+        Action::Help => explain(request.positionals.first(), program),
+        Action::Init => with(machine(), program, |machine| init::run(machine, program)),
+        Action::Status => with(machine(), program, |machine| status::run(machine, program)),
+        Action::Doctor => with(machine(), program, |machine| {
+            let colour = has_colour(start.is_terminal, machine);
+            doctor::run(machine, program, colour)
+        }),
+    }
+}
+
+/// Runs a command on the machine, if there is one.
+fn with<M: Machine>(
+    machine: Result<M, HostError>,
+    program: &str,
+    command: impl FnOnce(&mut M) -> Answer,
+) -> Answer {
+    match machine {
+        Ok(mut machine) => command(&mut machine),
+        Err(error) => Answer::failed(advice::of_host(&error, program)),
+    }
+}
+
+/// The answer of `gitregister help`.
+fn explain(topic: Option<&Value>, program: &str) -> Answer {
+    let Some(Value::Text(topic)) = topic else {
+        return show_help(None, program);
+    };
+    match table::find(COMMANDS, topic) {
+        Some(command) => show_help(Some(command), program),
+        None => refuse(&UsageError::unknown_command(COMMANDS, topic), program),
+    }
+}
+
+fn show_help(command: Option<&'static table::Command>, program: &str) -> Answer {
+    let lines = match command {
+        Some(command) => help::command(command, program),
+        None => help::list(COMMANDS, program),
+    };
+    Answer::done(lines.iter().map(|line| Safe::escape(line)).collect())
+}
+
+/// The answer to arguments that the table does not allow.
+fn refuse(error: &UsageError, program: &str) -> Answer {
+    let topic = match error {
+        UsageError::UnknownOption {
+            command: Some(command),
+            ..
+        } => format!(" {command}"),
+        _ => String::new(),
+    };
+    Answer::failed(format!("{error} Run '{program} help{topic}'."))
+}
+
+/// Whether the output may have colours (ARCHITECTURE section 7.5).
+fn has_colour(is_terminal: bool, host: &impl Host) -> bool {
+    is_terminal && host.env("NO_COLOR").is_none() && host.env("TERM").as_deref() != Some("dumb")
+}

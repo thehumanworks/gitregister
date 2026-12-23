@@ -3,6 +3,9 @@ name = "gitregister"
 version.workspace = true
 edition.workspace = true
 
+[lib]
+name = "register_cli"
+
 [dependencies]
 register-host.workspace = true
 register-serve.workspace = true

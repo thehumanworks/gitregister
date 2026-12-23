@@ -11,8 +11,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::environment::{Environment, git_dir_option, store_options};
 use crate::process::capture;
 use crate::{
-    Host, HostError, Layout, Listing, Locked, MAX_DIR_ENTRIES, Mode, Output, Repo, code_commands,
-    discover, files, store,
+    Host, HostError, Layout, Listing, Locked, MAX_DIR_ENTRIES, Metadata, Mode, Output, Repo,
+    code_commands, discover, files, store,
 };
 
 /// The machine, seen from one working directory with one environment.
@@ -183,6 +183,10 @@ impl Host for RealHost {
 
     fn list_dir(&mut self, path: &str) -> Result<Listing, HostError> {
         files::list(&self.at(path), path, MAX_DIR_ENTRIES)
+    }
+
+    fn metadata(&mut self, path: &str) -> Result<Metadata, HostError> {
+        files::metadata(&self.at(path)).map_err(HostError::io("look at", path))
     }
 
     fn try_lock(&mut self, path: &str) -> Result<Locked, HostError> {

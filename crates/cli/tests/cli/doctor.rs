@@ -1,0 +1,597 @@
+//! `doctor`: each outcome of each check made for real, or through the machine in memory where that is not possible.
+
+use std::ffi::OsString;
+use std::fs;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::Path;
+
+use register_core::json::Json;
+use register_host::fake::{Call, FakeHost};
+use register_host::{Host, HostError, Locked, Mode, RealHost};
+use register_kernel::names::LEDGER_REF;
+
+use crate::machines::{fake, layout, printed, watched};
+use crate::make::link;
+use crate::plant::{self, file, ledger_format};
+use crate::{Fixture, Ran, TempDir, git, make_repository, plain_env, real, run_on, write};
+
+const NAMES: [&str; 9] = [
+    "git",
+    "repository",
+    "store",
+    "permissions",
+    "lock",
+    "leftovers",
+    "objects",
+    "ledger",
+    "binary",
+];
+
+/// The lines of a check: its result, what was found, and the fix.
+fn check(ran: &Ran, name: &str) -> (String, String, Option<String>) {
+    let mut lines = ran.out.lines().peekable();
+    while let Some(line) = lines.next() {
+        let (result, rest) = (line[..6].trim(), &line[6..]);
+        if rest.split_whitespace().next() == Some(name) && !result.is_empty() {
+            let fix = lines.next_if(|line| line.starts_with("      fix: "));
+            let fix = fix.map(|line| line["      fix: ".len()..].to_string());
+            return (result.to_string(), rest[13..].to_string(), fix);
+        }
+    }
+    panic!("no {name} in {}", ran.out)
+}
+
+/// Asserts the result, a part of what was found, and the fix.
+#[track_caller]
+fn expect(ran: &Ran, name: &str, result: &str, found: &str, fix: Option<&str>) {
+    let (is, says, how) = check(ran, name);
+    assert_eq!(is, result, "{}", ran.out);
+    assert!(says.contains(found), "{says}");
+    assert_eq!(how.as_deref(), fix, "{}", ran.out);
+    assert_eq!(ran.err, "");
+}
+
+/// A machine in memory whose `git version` prints this.
+fn with_git(version: &str) -> FakeHost {
+    let mut host = FakeHost::new();
+    host.expect(Call::run("git", &["version"], b""), printed(version));
+    host
+}
+
+// REQ-INST-003: a repository in good order: a line for each check, in one order, and nothing is changed.
+#[test]
+fn a_healthy_register_has_a_line_for_each_check() {
+    for format in ["sha1", "sha256"] {
+        let fixture = Fixture::with_store(format);
+        let bin = TempDir::new();
+        symlink(env!("CARGO_BIN_EXE_gitregister"), bin.at("git-register")).unwrap();
+        let before = fixture.everything();
+        let ran = run_on(&["doctor"], on_path(&fixture.code, &bin));
+        assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{}", ran.out);
+        let names: Vec<&str> = ran
+            .out
+            .lines()
+            .map(|line| line.split_whitespace().nth(1).unwrap())
+            .collect();
+        assert_eq!(names, NAMES);
+        for (name, found) in [
+            ("repository", &*format!("{}/.git", fixture.code)),
+            ("store", &*format!("{} ({format})", fixture.store())),
+            ("permissions", "only you can read the register"),
+            ("lock", "not used yet"),
+            ("leftovers", "none"),
+            ("objects", "packed well enough"),
+            ("ledger", "nothing is recorded yet"),
+            ("binary", "'git register' runs this version"),
+        ] {
+            expect(&ran, name, "ok", found, None);
+        }
+        assert_eq!(fixture.everything(), before, "doctor changes nothing");
+    }
+}
+
+/// A machine whose `PATH` starts with a directory.
+fn on_path(cwd: &str, bin: &TempDir) -> RealHost {
+    let mut env = plain_env(Path::new("/dev/null"));
+    let path = std::env::var("PATH").unwrap();
+    let path = format!("{}:{path}", bin.path().display());
+    env.push((OsString::from("PATH"), path.into()));
+    RealHost::new(cwd.into(), env, "/bin/sh".into(), Mode::Foreground)
+}
+
+// REQ-INST-003, REQ-NFR-001
+#[test]
+fn the_version_of_git_decides() {
+    let no_repository = || {
+        Err(HostError::NotARepository {
+            directory: "/x".to_string(),
+        })
+    };
+    let update = Some("install Git 2.45 or later");
+    for (version, result, found, fix) in [
+        (
+            "git version 2.33.8\n",
+            "fail",
+            "Git 2.33 is older than 2.34",
+            update,
+        ),
+        ("git version 2.34.0\n", "warn", "another user", update),
+        ("git version 2.37.9\n", "warn", "another user", update),
+        ("git version 2.38.0\n", "warn", "partial clone", update),
+        (
+            "git version 2.44.1 (Apple Git-154)\n",
+            "warn",
+            "partial clone",
+            update,
+        ),
+        ("git version 2.45.0\n", "ok", "Git 2.45", None),
+        ("git version 3.0.0\n", "ok", "Git 3.0", None),
+        (
+            "\u{1b}[2J\n",
+            "fail",
+            "'git version' does not print a version",
+            Some("check which git is first on PATH"),
+        ),
+    ] {
+        let ran = run_on(&["doctor"], &mut fake(with_git(version), no_repository()));
+        expect(&ran, "git", result, found, fix);
+        assert_eq!(ran.status, 1);
+        // Without a Git that works, the repository was not looked at.
+        let repository = if result == "fail" { "skip" } else { "fail" };
+        assert_eq!(check(&ran, "repository").0, repository, "{version}");
+    }
+    // Between 2.38 and 2.45 only one of the two reasons is left.
+    let ran = run_on(
+        &["doctor"],
+        &mut fake(with_git("git version 2.38.0\n"), no_repository()),
+    );
+    assert!(!ran.out.contains("another user"));
+
+    let mut host = FakeHost::new();
+    let missing = HostError::ProgramNotFound {
+        program: "git".to_string(),
+    };
+    host.expect(Call::run("git", &["version"], b""), Err(missing));
+    let ran = run_on(&["doctor"], &mut fake(host, Err(HostError::GitNotFound)));
+    let fix = Some("install Git 2.45 or later, or add it to PATH");
+    expect(&ran, "git", "fail", "there is no git on PATH", fix);
+    assert_eq!(ran.status, 1);
+    for name in &NAMES[1..] {
+        assert_eq!(check(&ran, name).0, "skip", "{name}");
+    }
+}
+
+// REQ-NFR-001: the host refuses the same versions as this check.
+#[test]
+fn the_oldest_git_is_the_one_of_the_host() {
+    let version = register_host::GitVersion { major: 1, minor: 0 };
+    let refusal = HostError::GitTooOld(version).to_string();
+    assert!(refusal.contains("Install Git 2.34 or later"), "{refusal}");
+}
+
+// REQ-INST-003: outside a repository every other check is there and skipped.
+#[test]
+fn without_a_repository_the_rest_is_skipped() {
+    let dir = TempDir::new();
+    let ran = run_on(&["doctor"], real(dir.path()));
+    assert_eq!(ran.status, 1);
+    let fix = Some("change to a repository, or run 'git init'");
+    expect(
+        &ran,
+        "repository",
+        "fail",
+        "is not in a Git repository",
+        fix,
+    );
+    for name in &NAMES[2..] {
+        expect(&ran, name, "skip", "needs a repository", None);
+    }
+    assert!(crate::everything(dir.path().to_str().unwrap()).is_empty());
+
+    let refused = |error| {
+        run_on(
+            &["doctor"],
+            &mut fake(with_git("git version 2.50.0\n"), Err(error)),
+        )
+    };
+    let directory = || "/x".to_string();
+    let ran = refused(HostError::NotTrusted {
+        directory: directory(),
+    });
+    let fix = "if you trust it: git config --global --add safe.directory <its directory>";
+    expect(
+        &ran,
+        "repository",
+        "fail",
+        "another user owns it",
+        Some(fix),
+    );
+    let ran = refused(HostError::UnsupportedPath {
+        directory: directory(),
+    });
+    let fix = "move the repository to another path";
+    expect(&ran, "repository", "fail", "has a line break", Some(fix));
+    let ran = refused(HostError::GitFailed {
+        operation: "rev-parse",
+        status: 1,
+    });
+    let fix = "check that 'git rev-parse --git-dir' works in this directory";
+    expect(
+        &ran,
+        "repository",
+        "fail",
+        "`git rev-parse` failed",
+        Some(fix),
+    );
+}
+
+// REQ-INST-003: warnings alone give 0.
+#[test]
+fn without_a_register_it_warns() {
+    let fixture = Fixture::new("sha1");
+    let ran = fixture.run(&["doctor"]);
+    assert_eq!(ran.status, 0, "{}", ran.out);
+    expect(
+        &ran,
+        "store",
+        "warn",
+        "there is no register yet",
+        Some("gitregister init"),
+    );
+    expect(
+        &ran,
+        "permissions",
+        "skip",
+        "there is no register yet",
+        None,
+    );
+    expect(&ran, "lock", "ok", "not used yet", None);
+    for name in ["leftovers", "objects", "ledger"] {
+        expect(&ran, name, "skip", "needs a register", None);
+    }
+    assert!(!Path::new(&fixture.register()).exists());
+}
+
+// REQ-INST-003, REQ-STORE-003
+#[test]
+fn a_store_that_is_not_the_right_repository_fails() {
+    let fixture = Fixture::with_store("sha1");
+    let store = fixture.store();
+    let fix = format!("move \"{store}\" to another place, then run 'gitregister init'");
+    let fails = |found: &str| {
+        let ran = fixture.run(&["doctor"]);
+        assert_eq!(ran.status, 1);
+        expect(&ran, "store", "fail", found, Some(&fix));
+        ran
+    };
+
+    git(&store, &["config", "core.bare", "false"]);
+    fails("is not a bare repository");
+
+    fs::remove_dir_all(&store).unwrap();
+    git(
+        "/",
+        &["init", "-q", "--bare", "--object-format=sha256", &store],
+    );
+    fails("the register has sha256 object names and this repository has sha1");
+
+    fs::remove_dir_all(&store).unwrap();
+    write(&format!("{store}/HEAD"), b"\x1b[2J");
+    let ran = fails("is not a Git repository");
+    expect(&ran, "ledger", "skip", "needs a register", None);
+
+    fs::remove_file(format!("{store}/HEAD")).unwrap();
+    fails("is not a Git repository");
+}
+
+fn point_at(fixture: &Fixture, files: &[plant::File]) {
+    let store = fixture.store();
+    let id = plant::commit(&store, files);
+    plant::point(&store, LEDGER_REF, id.as_str());
+}
+
+// REQ-INST-003, REQ-NFR-007
+#[test]
+fn a_ledger_of_a_newer_format_asks_for_an_update() {
+    let fixture = Fixture::with_store("sha1");
+    point_at(&fixture, &[file("format", "gitregister-ledger 2\n")]);
+    let ran = fixture.run(&["doctor"]);
+    assert_eq!(ran.status, 1);
+    let found = "a format that this version does not know";
+    expect(&ran, "store", "fail", found, Some("update gitregister"));
+    expect(&ran, "ledger", "skip", "not known to this version", None);
+}
+
+// REQ-INST-003
+#[test]
+fn a_ledger_is_readable_or_names_what_is_wrong() {
+    let fixture = Fixture::with_store("sha1");
+    let store = fixture.store();
+    let record = link(1, 1, 0);
+    let record = file(record.path(), record.encode());
+    point_at(&fixture, &[record.clone(), ledger_format()]);
+    let ran = fixture.run(&["doctor"]);
+    assert_eq!(ran.status, 0);
+    expect(&ran, "ledger", "ok", "readable", None);
+
+    let fails = |found: &str| {
+        let ran = fixture.run(&["doctor"]);
+        assert_eq!(ran.status, 1);
+        expect(&ran, "ledger", "fail", found, Some("gitregister verify"));
+        expect(&ran, "store", "ok", &store, None);
+    };
+    point_at(&fixture, &[record]);
+    fails("format: this file is missing");
+    let blob = plant::object(&store, "blob", b"x");
+    let tree = plant::object(&store, "tree", b"");
+    let point = |id: &str| {
+        write(
+            &format!("{store}/{LEDGER_REF}"),
+            format!("{id}\n").as_bytes(),
+        )
+    };
+    point(&blob);
+    fails(&format!("{LEDGER_REF} ({blob}) is a blob and not a commit"));
+    point(&tree);
+    fails(&format!("{LEDGER_REF} ({tree}) is a tree and not a commit"));
+    let tag = format!("object {blob}\ntype blob\ntag x\ntagger a <a@b> 1 +0000\n\nx\n");
+    let tag = plant::object(&store, "tag", tag.as_bytes());
+    point(&tag);
+    fails(&format!("{LEDGER_REF} ({tag}) is a tag and not a commit"));
+    let missing = "1".repeat(40);
+    point(&missing);
+    fails(&format!("{LEDGER_REF} ({missing}) is missing"));
+    point("nonsense");
+    fails(&format!("{LEDGER_REF} is not a readable ref"));
+}
+
+// REQ-INST-003
+#[test]
+fn a_register_that_others_can_read_is_a_warning() {
+    let fixture = Fixture::with_store("sha1");
+    let register = fixture.register();
+    for (mode, is_open) in [
+        (0o700, false),
+        (0o500, false),
+        (0o710, true),
+        (0o704, true),
+        (0o702, true),
+        (0o1777, true),
+    ] {
+        fs::set_permissions(&register, fs::Permissions::from_mode(mode)).unwrap();
+        let ran = fixture.run(&["doctor"]);
+        assert_eq!(ran.status, 0, "{}", ran.out);
+        if is_open {
+            let found = format!("others can read or change the register (mode {mode:04o})");
+            let fix = format!("chmod go-rwx '{register}'");
+            expect(&ran, "permissions", "warn", &found, Some(&fix));
+        } else {
+            expect(&ran, "permissions", "ok", "only you", None);
+        }
+    }
+}
+
+// REQ-INST-003: the fix can be given to a shell whatever the path is, and it works.
+#[test]
+fn the_fix_for_permissions_works_as_it_is_printed() {
+    let dir = TempDir::new();
+    let code = dir.at("it's $HOME; x");
+    make_repository(&code, "sha1");
+    assert_eq!(run_on(&["init"], real(&code)).status, 0);
+    let register = real(&code).discover().unwrap().register();
+    fs::set_permissions(&register, fs::Permissions::from_mode(0o755)).unwrap();
+    let ran = run_on(&["doctor"], real(&code));
+    let fix = check(&ran, "permissions").2.unwrap();
+    let done = std::process::Command::new("/bin/sh")
+        .args(["-c", &fix])
+        .status();
+    assert!(done.unwrap().success());
+    let ran = run_on(&["doctor"], real(&code));
+    assert_eq!(check(&ran, "permissions").0, "ok");
+}
+
+// REQ-INST-003: the lock is tried only when its file is there, and let go of at once.
+#[test]
+fn the_lock_is_free_or_held_or_not_supported() {
+    let fixture = Fixture::with_store("sha1");
+    let lock = format!("{}/lock", fixture.register());
+    let mut machine = watched(real(&fixture.code));
+    expect(
+        &run_on(&["doctor"], &mut machine),
+        "lock",
+        "ok",
+        "not used yet",
+        None,
+    );
+    assert!(!machine.calls.iter().any(|call| call.contains("_lock")));
+    assert!(!Path::new(&lock).exists());
+
+    write(&lock, b"");
+    let before = fixture.everything();
+    let mut machine = watched(real(&fixture.code));
+    expect(
+        &run_on(&["doctor"], &mut machine),
+        "lock",
+        "ok",
+        "free",
+        None,
+    );
+    let calls = &machine.calls;
+    let at = calls
+        .iter()
+        .position(|call| call.starts_with("try_lock"))
+        .unwrap();
+    assert_eq!(
+        calls[at..at + 2],
+        [format!("try_lock {lock}"), format!("unlock {lock}")]
+    );
+    let mut other = real(&fixture.code);
+    assert_eq!(other.try_lock(&lock), Ok(Locked::Held), "it was let go of");
+
+    let mut machine = watched(real(&fixture.code));
+    let ran = run_on(&["doctor"], &mut machine);
+    expect(&ran, "lock", "ok", "held right now", None);
+    assert!(!machine.calls.iter().any(|call| call.starts_with("unlock")));
+    assert_eq!(ran.status, 0);
+    assert_eq!(fixture.everything(), before);
+
+    let mut host = with_git("git version 2.50.0\n");
+    host.append("/code/.git/register/lock", b"").unwrap();
+    host.without_locks = true;
+    let ran = run_on(&["doctor"], &mut fake(host, Ok(layout())));
+    let fix = Some("keep the repository on a local disk");
+    expect(&ran, "lock", "warn", "this filesystem has no locks", fix);
+    assert_eq!(ran.status, 0);
+}
+
+// REQ-INST-003
+#[test]
+fn leftovers_are_counted_by_kind() {
+    let fixture = Fixture::with_store("sha1");
+    let store = fixture.store();
+    let warns = |found: &str| {
+        let ran = fixture.run(&["doctor"]);
+        assert_eq!(ran.status, 0);
+        expect(&ran, "leftovers", "warn", found, Some("gitregister repair"));
+    };
+    write(&format!("{store}/fast_import_crash_12"), b"secret");
+    warns("0 temporary refs, 1 crash reports, 0 unfinished files");
+    write(&format!("{store}/objects/pack/tmp_pack_x"), b"");
+    write(&format!("{store}/objects/pack/pack-1.keep"), b"");
+    write(&format!("{store}/objects/pack/pack-1.pack"), b"");
+    warns("0 temporary refs, 1 crash reports, 2 unfinished files");
+    let blob = plant::object(&store, "blob", b"x");
+    for name in [
+        "refs/register/tmp/a/b",
+        "refs/register/tmp/a/c",
+        "refs/register/tmp/d",
+    ] {
+        plant::point(&store, name, &blob);
+    }
+    warns("3 temporary refs, 1 crash reports, 2 unfinished files");
+}
+
+// REQ-INST-003, DECISIONS D29: an empty directory that a killed Git left is no leftover.
+#[test]
+fn an_empty_directory_for_temporary_refs_is_none() {
+    let fixture = Fixture::with_store("sha1");
+    fs::create_dir_all(format!("{}/refs/register/tmp/1-2-3", fixture.store())).unwrap();
+    expect(&fixture.run(&["doctor"]), "leftovers", "ok", "none", None);
+}
+
+// REQ-INST-003, DECISIONS D30: the number at which Git would pack.
+#[test]
+fn many_loose_objects_are_a_warning() {
+    for (format, digits) in [("sha1", 38), ("sha256", 62)] {
+        let fixture = Fixture::with_store(format);
+        let one = format!("{}/objects/17", fixture.store());
+        // Names that are not those of objects do not count.
+        write(&format!("{one}/tmp_obj_x"), b"");
+        write(&format!("{one}/{}", "g".repeat(digits)), b"");
+        write(&format!("{one}/{}", "a".repeat(digits - 1)), b"");
+        for number in 0..27 {
+            write(&format!("{one}/{number:0digits$x}"), b"");
+        }
+        expect(&fixture.run(&["doctor"]), "objects", "ok", "packed", None);
+        write(&format!("{one}/{:0digits$x}", 27), b"");
+        let ran = fixture.run(&["doctor"]);
+        let found = "about 7168 objects are not packed";
+        expect(&ran, "objects", "warn", found, Some("gitregister repair"));
+        assert_eq!(ran.status, 0);
+    }
+}
+
+/// Puts a program into a directory. A second process writes it: Linux does not start a file that is open for writing,
+/// and a child of another test could still have it open.
+fn script(at: &str, body: &str) {
+    let write = "printf '%s' \"$1\" > \"$2\" && chmod +x \"$2\"";
+    let done = std::process::Command::new("/bin/sh")
+        .args(["-c", write, "sh", &format!("#!/bin/sh\n{body}\n"), at])
+        .status();
+    assert!(done.unwrap().success());
+}
+
+// REQ-INST-003, REQ-INST-005
+#[test]
+fn git_register_has_to_be_this_program() {
+    let fixture = Fixture::with_store("sha1");
+    let fix = "put a link with the name git-register to this gitregister into a directory at the start of PATH";
+    let bin = TempDir::new();
+    // Another program of that name before any that the machine may have.
+    for body in [
+        "echo gitregister 0.0.1",
+        "echo \"$0\" >&2; exit 1",
+        "printf '\\033[2J'",
+    ] {
+        script(&bin.at("git-register"), body);
+        let ran = run_on(&["doctor"], on_path(&fixture.code, &bin));
+        expect(&ran, "binary", "warn", "runs another program", Some(fix));
+        assert_eq!(ran.status, 0);
+    }
+
+    // Only Git on `PATH`, and no git-register.
+    let path = std::env::var_os("PATH").unwrap();
+    let git = std::env::split_paths(&path).map(|dir| dir.join("git"));
+    let git = git.into_iter().find(|git| git.is_file()).unwrap();
+    let only = TempDir::new();
+    symlink(git, only.at("git")).unwrap();
+    let mut env = plain_env(Path::new("/dev/null"));
+    env.push(("PATH".into(), only.path().into()));
+    let host = RealHost::new(
+        fixture.code.clone().into(),
+        env,
+        "/bin/sh".into(),
+        Mode::Foreground,
+    );
+    let ran = run_on(&["doctor"], host);
+    expect(
+        &ran,
+        "binary",
+        "warn",
+        "there is no git-register on PATH",
+        Some(fix),
+    );
+}
+
+// REQ-INST-003: the same list for a program.
+#[test]
+fn json_has_the_same_list() {
+    let fixture = Fixture::new("sha1");
+    let text = fixture.run(&["doctor"]);
+    let ran = fixture.run(&["doctor", "--json"]);
+    assert_eq!((ran.status, ran.err.as_str()), (0, ""));
+    let json = ran.json();
+    let checks = json.get("checks").unwrap().as_array().unwrap();
+    assert_eq!(checks.len(), NAMES.len());
+    for (one, name) in checks.iter().zip(NAMES) {
+        let member = |name: &str| one.get(name).and_then(Json::as_str).map(str::to_string);
+        assert_eq!(member("check").as_deref(), Some(name));
+        let (result, found, fix) = check(&text, name);
+        assert_eq!(member("result"), Some(result));
+        assert_eq!(member("found"), Some(found));
+        assert_eq!(member("fix"), fix);
+    }
+}
+
+// REQ-INST-003: what cannot be looked at is a failure that names the place, and not a pass.
+#[test]
+fn a_fact_that_cannot_be_read_is_a_failure() {
+    let fixture = Fixture::with_store("sha1");
+    let register = fixture.register();
+    write(&format!("{register}/lock"), b"");
+    for (path, name) in [
+        (register.clone(), "permissions"),
+        (format!("{register}/lock"), "lock"),
+        (fixture.store(), "store"),
+        (format!("{}/objects/pack", fixture.store()), "leftovers"),
+        (format!("{}/objects/17", fixture.store()), "objects"),
+    ] {
+        let mut machine = watched(real(&fixture.code));
+        machine.refused = path.clone();
+        let ran = run_on(&["doctor"], &mut machine);
+        assert_eq!(ran.status, 1, "{path}");
+        let found = format!("Cannot look at \"{path}\": permission denied");
+        let fix = "check the permissions of that path, and that its disk works";
+        expect(&ran, name, "fail", &found, Some(fix));
+    }
+}

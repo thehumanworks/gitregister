@@ -1,7 +1,11 @@
 //! The cases that the real host and the fake answer alike, from one body each.
 
+use std::fs;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::time::{Duration, UNIX_EPOCH};
+
 use register_host::fake::{Call, FakeHost};
-use register_host::{DirEntry, EntryKind, Host, HostError, Locked, Output, Repo};
+use register_host::{DirEntry, EntryKind, Host, HostError, Locked, Metadata, Output, Repo};
 
 use crate::host;
 use crate::support::TempDir;
@@ -126,6 +130,59 @@ fn a_listing_is_in_byte_order_with_kinds_and_sizes() {
         let missing = host.list_dir(&format!("{root}/none")).unwrap_err();
         assert!(missing.is_not_found());
     });
+}
+
+/// Whether a file was changed in this time. The clock of a filesystem can be a little behind; a second is plenty.
+fn is_between(before: u64, modified: u64, after: u64) -> bool {
+    (before - 1_000_000_000..=after).contains(&modified)
+}
+
+// REQ-INST-003: what `doctor` needs about `register/`, and the time.
+#[test]
+fn metadata_is_that_of_the_path_itself() {
+    on_both(|host, root| {
+        let file = format!("{root}/deep/file");
+        let before = host.now();
+        host.write_file_atomic(&file, b"x").unwrap();
+        for (path, mode) in [(file, 0o600), (format!("{root}/deep"), 0o700)] {
+            let metadata = host.metadata(&path).unwrap();
+            assert_eq!(metadata.mode, mode, "{path}");
+            assert!(is_between(before, metadata.modified, host.now()));
+        }
+        let missing = host.metadata(&format!("{root}/none")).unwrap_err();
+        assert!(missing.is_not_found());
+    });
+
+    // The trait makes no links and sets no modes or times, so here each host is prepared in its own way.
+    let dir = TempDir::new();
+    let mut real = host("/");
+    let before = real.now();
+    let (file, link, dangling) = (dir.at("file"), dir.at("link"), dir.at("dangling"));
+    fs::write(&file, "x").unwrap();
+    let time = UNIX_EPOCH + Duration::new(1_700_000_000, 123_456_000);
+    let open = fs::File::open(&file).unwrap();
+    open.set_modified(time).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o604)).unwrap();
+    symlink(&file, &link).unwrap();
+    symlink(dir.at("none"), &dangling).unwrap();
+    let set = Metadata {
+        mode: 0o604,
+        modified: 1_700_000_000_123_456_000,
+    };
+    assert_eq!(real.metadata(&file), Ok(set));
+    for link in [&link, &dangling] {
+        let own = fs::symlink_metadata(link).unwrap().permissions().mode() & 0o7777;
+        let metadata = real.metadata(link).unwrap();
+        assert_eq!(metadata.mode, own);
+        assert!(is_between(before, metadata.modified, real.now()));
+    }
+    let old = UNIX_EPOCH - Duration::from_secs(1);
+    open.set_modified(old).unwrap();
+    assert_eq!(real.metadata(&file).unwrap().modified, 0, "before 1970");
+
+    let mut fake = FakeHost::new();
+    fake.metadata.insert("/link".to_string(), set);
+    assert_eq!(fake.metadata("/link"), Ok(set));
 }
 
 // REQ-STORE-007

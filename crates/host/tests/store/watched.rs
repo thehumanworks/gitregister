@@ -1,6 +1,6 @@
 //! The real host with every call written down, and with one fault if a test asks for it.
 
-use register_host::{Host, HostError, Listing, Locked, Output, RealHost, Repo};
+use register_host::{Host, HostError, Listing, Locked, Metadata, Output, RealHost, Repo};
 
 /// How a call goes wrong.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,6 +133,10 @@ impl Host for Watched {
 
     fn list_dir(&mut self, path: &str) -> Result<Listing, HostError> {
         self.pass(|host, _| host.list_dir(path))
+    }
+
+    fn metadata(&mut self, _: &str) -> Result<Metadata, HostError> {
+        panic!("the store looks at no permissions and no times")
     }
 
     fn try_lock(&mut self, _: &str) -> Result<Locked, HostError> {

@@ -1,0 +1,160 @@
+//! `status`: one screen about the register. It reads, takes no lock and writes nothing.
+
+mod last_failure;
+pub mod recorded;
+mod show;
+
+use register_host::{EntryKind, Host, HostError, Layout, StoreError};
+
+use crate::advice;
+use crate::machine::Machine;
+use crate::output::Answer;
+use crate::place::{StoreState, count_files, store_state};
+use last_failure::Failure;
+use recorded::Recorded;
+
+/// The most directory entries that are looked at to add up the disk space.
+const MAX_WALK: usize = 50_000;
+
+/// A number that may be a lower bound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Count {
+    number: u64,
+    is_exact: bool,
+}
+
+/// Everything that `status` says.
+#[derive(Debug)]
+struct Facts {
+    layout: Layout,
+    store: StoreState,
+    paused: bool,
+    recorded: Result<Recorded, StoreError>,
+    events: Count,
+    failed_events: Count,
+    last_failure: Option<Failure>,
+    disk: Count,
+}
+
+/// The answer of `gitregister status`.
+pub fn run(machine: &mut impl Machine, program: &str) -> Answer {
+    match gather(machine) {
+        Ok(facts) => show::answer(&facts, program),
+        Err(error) => Answer::failed(advice::of_host(&error, program)),
+    }
+}
+
+fn gather(machine: &mut impl Machine) -> Result<Facts, HostError> {
+    let layout = machine.discover()?;
+    let register = layout.register();
+    let store = store_state(machine, &layout)?;
+    let events = |machine: &mut _, directory: &str| {
+        let (number, is_exact) = count_files(machine, &format!("{register}/{directory}"))?;
+        let number = number as u64;
+        Ok::<_, HostError>(Count { number, is_exact })
+    };
+    Ok(Facts {
+        store,
+        paused: exists(machine, &format!("{register}/state/paused"))?,
+        recorded: match store {
+            StoreState::Present => recorded::read(machine, &layout, recorded::MAX_OPENED),
+            StoreState::Absent | StoreState::Broken => Ok(Recorded::default()),
+        },
+        events: events(machine, "events")?,
+        failed_events: events(machine, "events/failed")?,
+        last_failure: last_failure::read(machine, &register)?,
+        disk: disk(machine, &register, MAX_WALK)?,
+        layout,
+    })
+}
+
+fn exists(host: &mut impl Host, path: &str) -> Result<bool, HostError> {
+    match host.metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.is_not_found() => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// The bytes in all files below `top`. After `limit` entries it stops, and the number is what it saw until then.
+fn disk(host: &mut impl Host, top: &str, limit: usize) -> Result<Count, HostError> {
+    let mut disk = Count {
+        number: 0,
+        is_exact: true,
+    };
+    let mut seen = 0;
+    let mut directories = vec![top.to_string()];
+    while let Some(directory) = directories.pop() {
+        if seen > limit {
+            disk.is_exact = false;
+            break;
+        }
+        let listing = match host.list_dir(&directory) {
+            Ok(listing) => listing,
+            // Git and other commands work at the same time, so a directory can be gone by now.
+            Err(error) if error.is_not_found() => continue,
+            Err(HostError::TooManyEntries { .. }) => {
+                disk.is_exact = false;
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        // Nothing here writes such names, so what they are and how large is not known.
+        disk.is_exact &= listing.not_utf8 == 0;
+        seen += listing.entries.len();
+        for entry in listing.entries {
+            match entry.kind {
+                EntryKind::File => disk.number = disk.number.saturating_add(entry.size),
+                EntryKind::Dir => directories.push(format!("{directory}/{}", entry.name)),
+                EntryKind::Other => {}
+            }
+        }
+    }
+    Ok(disk)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use register_host::fake::FakeHost;
+
+    fn tree() -> FakeHost {
+        let mut host = FakeHost::new();
+        for (path, size) in [("/r/a", 1), ("/r/b/c", 20), ("/r/b/d/e", 300), ("/s", 4000)] {
+            host.write_file_atomic(path, &vec![b'x'; size]).unwrap();
+        }
+        host
+    }
+
+    // REQ-QUERY-009
+    #[test]
+    fn the_disk_space_is_that_of_every_file_below() {
+        let mut host = tree();
+        let exact = |number| Count {
+            number,
+            is_exact: true,
+        };
+        assert_eq!(disk(&mut host, "/r", 99), Ok(exact(321)));
+        assert_eq!(disk(&mut host, "/r", 4), Ok(exact(321)));
+        assert_eq!(disk(&mut host, "/none", 99), Ok(exact(0)));
+    }
+
+    // REQ-QUERY-009: past the limit it says so and does not go on.
+    #[test]
+    fn a_large_tree_is_not_walked_to_its_end() {
+        let mut host = tree();
+        let least = Count {
+            number: 1,
+            is_exact: false,
+        };
+        assert_eq!(disk(&mut host, "/r", 1), Ok(least));
+    }
+
+    // REQ-QUERY-009
+    #[test]
+    fn a_path_is_there_or_not() {
+        let mut host = tree();
+        assert_eq!(exists(&mut host, "/r/a"), Ok(true));
+        assert_eq!(exists(&mut host, "/r/none"), Ok(false));
+    }
+}

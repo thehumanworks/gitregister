@@ -64,6 +64,15 @@ pub struct Listing {
     pub not_utf8: usize,
 }
 
+/// What the filesystem keeps beside the content of a file or a directory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Metadata {
+    /// The permission bits, as `chmod` takes them.
+    pub mode: u32,
+    /// When the content was changed last, in nanoseconds since 1970-01-01 UTC, like [`Host::now`].
+    pub modified: u64,
+}
+
 /// The machine, as the rest of the program sees it. A path that is not absolute starts at the working
 /// directory of the host. The methods that write a file create the directories above it, readable by
 /// their owner only.
@@ -89,6 +98,8 @@ pub trait Host {
     fn remove_file(&mut self, path: &str) -> Result<(), HostError>;
     /// What a directory holds, unless it has more than [`crate::MAX_DIR_ENTRIES`] entries.
     fn list_dir(&mut self, path: &str) -> Result<Listing, HostError>;
+    /// What the filesystem says about a file or a directory. A symbolic link is not followed.
+    fn metadata(&mut self, path: &str) -> Result<Metadata, HostError>;
     /// Takes the lock on a file, which it creates and which stays. It never waits. The operating system
     /// releases the lock when this process ends, however it ends.
     fn try_lock(&mut self, path: &str) -> Result<Locked, HostError>;

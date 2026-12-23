@@ -13,9 +13,9 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
-use crate::{DirEntry, EntryKind, HostError, Listing, Locked};
+use crate::{DirEntry, EntryKind, HostError, Listing, Locked, Metadata};
 
 /// The most entries of a directory that are listed.
 pub const MAX_DIR_ENTRIES: usize = 100_000;
@@ -88,6 +88,16 @@ pub(crate) fn remove(at: &Path) -> io::Result<()> {
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
         removed => removed,
     }
+}
+
+/// The permission bits and the time of what is at `at` itself, also when that is a symbolic link.
+pub(crate) fn metadata(at: &Path) -> io::Result<Metadata> {
+    let metadata = fs::symlink_metadata(at)?;
+    // A time before 1970 is wrong anyway, and one after 2554 does not fit.
+    let since_1970 = metadata.modified()?.duration_since(UNIX_EPOCH);
+    let modified = since_1970.map_or(0, |time| u64::try_from(time.as_nanos()).unwrap_or(u64::MAX));
+    let mode = metadata.mode() & 0o7777;
+    Ok(Metadata { mode, modified })
 }
 
 /// What the directory at `at` holds, unless it has more than `limit` entries.

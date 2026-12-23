@@ -1,0 +1,338 @@
+//! The checks: each a function from a fact to an outcome.
+
+use register_core::ledger::TreeProblem;
+use register_host::{
+    Damage, GitVersion, HostError, Layout, Locked, ObjectFormat, ObjectKind, StoreError,
+};
+
+/// What a check found out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    Ok(String),
+    Warn {
+        found: String,
+        fix: String,
+    },
+    Fail {
+        found: String,
+        fix: String,
+    },
+    /// The check could not be made, and why.
+    Skip(String),
+}
+
+/// A line of the answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Check {
+    pub name: &'static str,
+    pub outcome: Outcome,
+}
+
+/// The names of the checks, in the order in which they are printed.
+pub const NAMES: [&str; 9] = [
+    "git",
+    "repository",
+    "store",
+    "permissions",
+    "lock",
+    "leftovers",
+    "objects",
+    "ledger",
+    "binary",
+];
+
+fn ok(found: impl Into<String>) -> Outcome {
+    Outcome::Ok(found.into())
+}
+
+fn warn(found: impl Into<String>, fix: impl Into<String>) -> Outcome {
+    let (found, fix) = (found.into(), fix.into());
+    Outcome::Warn { found, fix }
+}
+
+fn fail(found: impl Into<String>, fix: impl Into<String>) -> Outcome {
+    let (found, fix) = (found.into(), fix.into());
+    Outcome::Fail { found, fix }
+}
+
+/// The outcome of a check whose fact could not be read.
+fn unreadable(error: &HostError) -> Outcome {
+    fail(
+        error.to_string(),
+        "check the permissions of that path, and that its disk works",
+    )
+}
+
+/// From here on Git reads `safe.directory` on the command line (DECISIONS D27).
+const SAFE_DIRECTORY: GitVersion = GitVersion {
+    major: 2,
+    minor: 38,
+};
+
+/// From here on Git can be kept from fetching (ARCHITECTURE section 7.3).
+const NO_LAZY_FETCH: GitVersion = GitVersion {
+    major: 2,
+    minor: 45,
+};
+
+/// The oldest Git that works.
+const OLDEST: GitVersion = GitVersion {
+    major: 2,
+    minor: 34,
+};
+
+pub fn git(version: &Result<GitVersion, HostError>) -> Outcome {
+    let version = match version {
+        Ok(version) => *version,
+        Err(HostError::ProgramNotFound { .. } | HostError::GitNotFound) => {
+            return fail(
+                "there is no git on PATH",
+                format!("install Git {NO_LAZY_FETCH} or later, or add it to PATH"),
+            );
+        }
+        Err(HostError::GitVersionUnknown) => {
+            return fail(
+                "'git version' does not print a version",
+                "check which git is first on PATH",
+            );
+        }
+        Err(error) => return fail(error.to_string(), "check which git is first on PATH"),
+    };
+    let update = format!("install Git {NO_LAZY_FETCH} or later");
+    if version < OLDEST {
+        fail(
+            format!("Git {version} is older than {OLDEST}, the oldest that works"),
+            update,
+        )
+    } else if version < SAFE_DIRECTORY {
+        warn(
+            format!(
+                "Git {version} can refuse a register that another user owns, and skips commits of a partial clone"
+            ),
+            update,
+        )
+    } else if version < NO_LAZY_FETCH {
+        warn(
+            format!("with Git {version}, commits of a partial clone are skipped"),
+            update,
+        )
+    } else {
+        ok(format!("Git {version}"))
+    }
+}
+
+pub fn repository(layout: &Result<Layout, HostError>) -> Outcome {
+    match layout {
+        Ok(layout) => ok(layout.common_dir.clone()),
+        Err(HostError::NotARepository { directory }) => fail(
+            format!("{directory:?} is not in a Git repository"),
+            "change to a repository, or run 'git init'",
+        ),
+        Err(HostError::NotTrusted { directory }) => fail(
+            format!(
+                "Git does not use the repository of {directory:?}, because another user owns it"
+            ),
+            "if you trust it: git config --global --add safe.directory <its directory>",
+        ),
+        Err(HostError::UnsupportedPath { directory }) => fail(
+            format!("the path of the repository of {directory:?} has a line break or is not UTF-8"),
+            "move the repository to another path",
+        ),
+        Err(error) => fail(
+            error.to_string(),
+            "check that 'git rev-parse --git-dir' works in this directory",
+        ),
+    }
+}
+
+/// What is under the name of the store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StoreFact {
+    Absent,
+    /// A directory that Git does not take for a repository.
+    NotARepository,
+    Repository {
+        is_bare: bool,
+        /// As Git names it.
+        object_format: String,
+        /// Whether the ledger has a `format` that this version does not know.
+        has_newer_format: bool,
+    },
+}
+
+pub fn store(fact: &Result<StoreFact, HostError>, layout: &Layout, program: &str) -> Outcome {
+    let path = layout.store();
+    let expected = layout.object_format.as_str();
+    let replace = format!("move {path:?} to another place, then run '{program} init'");
+    match fact {
+        Err(error) => unreadable(error),
+        Ok(StoreFact::Absent) => warn("there is no register yet", format!("{program} init")),
+        Ok(StoreFact::NotARepository) => fail(format!("{path:?} is not a Git repository"), replace),
+        Ok(StoreFact::Repository { is_bare: false, .. }) => {
+            fail(format!("{path:?} is not a bare repository"), replace)
+        }
+        Ok(StoreFact::Repository { object_format, .. }) if object_format != expected => fail(
+            format!(
+                "the register has {object_format} object names and this repository has {expected}"
+            ),
+            replace,
+        ),
+        Ok(StoreFact::Repository {
+            has_newer_format: true,
+            ..
+        }) => fail(
+            "the ledger has a format that this version does not know",
+            "update gitregister",
+        ),
+        Ok(StoreFact::Repository { .. }) => ok(format!("{path} ({expected})")),
+    }
+}
+
+/// `fact` is none when there is no such directory.
+pub fn permissions(fact: &Result<Option<u32>, HostError>, layout: &Layout) -> Outcome {
+    match fact {
+        Err(HostError::Io {
+            kind: std::io::ErrorKind::Unsupported,
+            ..
+        }) => Outcome::Skip("this system has no permission bits".to_string()),
+        Err(error) => unreadable(error),
+        Ok(None) => Outcome::Skip("there is no register yet".to_string()),
+        Ok(Some(mode)) if mode & 0o077 == 0 => ok("only you can read the register"),
+        Ok(Some(mode)) => warn(
+            format!(
+                "others can read or change the register (mode {:04o})",
+                mode & 0o7777
+            ),
+            format!("chmod go-rwx {}", quoted(&layout.register())),
+        ),
+    }
+}
+
+/// A path for a shell. In single quotes everything but a single quote stands for itself.
+fn quoted(path: &str) -> String {
+    format!("'{}'", path.replace('\'', "'\\''"))
+}
+
+/// `fact` is none when there is no lock file.
+pub fn lock(fact: &Result<Option<Locked>, HostError>) -> Outcome {
+    match fact {
+        Err(error) => unreadable(error),
+        Ok(None) => ok("not used yet"),
+        Ok(Some(Locked::Held)) => ok("free"),
+        Ok(Some(Locked::Busy)) => ok("held right now by another gitregister"),
+        Ok(Some(Locked::Unsupported)) => warn(
+            "this filesystem has no locks; two commands at once are safe but do some work twice",
+            "keep the repository on a local disk",
+        ),
+    }
+}
+
+/// What interrupted writes left in the store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Leftovers {
+    pub refs: usize,
+    pub crash_reports: usize,
+    pub files: usize,
+}
+
+pub fn leftovers(fact: &Result<Leftovers, HostError>, program: &str) -> Outcome {
+    match fact {
+        Err(error) => unreadable(error),
+        Ok(left) if *left == Leftovers::default() => ok("none"),
+        Ok(left) => warn(
+            format!(
+                "from an interrupted write, or from one that is running: {} temporary refs, {} crash reports, {} unfinished files",
+                left.refs, left.crash_reports, left.files
+            ),
+            format!("{program} repair"),
+        ),
+    }
+}
+
+/// How many loose objects Git's own `gc --auto` leaves alone, as files in one of the 256 directories: it divides its
+/// limit of 6,700 by 256 and rounds up.
+const LOOSE_IN_ONE: usize = 27;
+
+/// `in_one` is the number of loose objects in the directory `17`.
+pub fn objects(in_one: &Result<usize, HostError>, program: &str) -> Outcome {
+    match in_one {
+        Err(error) => unreadable(error),
+        Ok(in_one) if *in_one <= LOOSE_IN_ONE => ok("packed well enough"),
+        Ok(in_one) => warn(
+            format!(
+                "about {} objects are not packed, which makes commands slow",
+                in_one.saturating_mul(256)
+            ),
+            format!("{program} repair"),
+        ),
+    }
+}
+
+/// The names of a loose object's file: the ID without its first two digits.
+pub fn is_loose_object(name: &str, format: ObjectFormat) -> bool {
+    let digits = match format {
+        ObjectFormat::Sha1 => 38,
+        ObjectFormat::Sha256 => 62,
+    };
+    let is_hex = |byte: u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
+    name.len() == digits && name.bytes().all(is_hex)
+}
+
+/// Whether the ledger has a `format` that this version does not know.
+pub fn is_newer(error: &StoreError) -> bool {
+    let StoreError::Ledger { error, .. } = error else {
+        return false;
+    };
+    error.problem == TreeProblem::BadFormat
+}
+
+/// The fact is whether there is a ledger.
+pub fn ledger(fact: &Result<bool, StoreError>, program: &str) -> Outcome {
+    let found = match fact {
+        Ok(true) => return ok("readable"),
+        Ok(false) => return ok("nothing is recorded yet"),
+        Err(error) if is_newer(error) => {
+            return Outcome::Skip("its format is not known to this version".to_string());
+        }
+        Err(StoreError::Damaged { name, id, damage }) => {
+            let id = id.as_ref().map_or(String::new(), |id| format!(" ({id})"));
+            let what = match damage {
+                Damage::Unreadable => "is not a readable ref",
+                Damage::Missing => "is missing",
+                Damage::Kind { found, .. } => match found {
+                    ObjectKind::Commit => "is a commit, which does not belong there",
+                    ObjectKind::Tree => "is a tree and not a commit",
+                    ObjectKind::Blob => "is a blob and not a commit",
+                    ObjectKind::Tag => "is a tag and not a commit",
+                },
+            };
+            format!("{name}{id} {what}")
+        }
+        Err(error) => error.to_string(),
+    };
+    fail(found, format!("{program} verify"))
+}
+
+/// What answers to the name `git-register`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BinaryFact {
+    NotFound,
+    /// A program that is not this version of gitregister.
+    Other,
+    This,
+}
+
+pub fn binary(fact: &BinaryFact) -> Outcome {
+    let fix = "put a link with the name git-register to this gitregister into a directory at the start of PATH";
+    match fact {
+        BinaryFact::This => ok("'git register' runs this version"),
+        BinaryFact::NotFound => warn(
+            "'git register' does not work: there is no git-register on PATH",
+            fix,
+        ),
+        BinaryFact::Other => warn(
+            "'git register' runs another program, or another version of this one",
+            fix,
+        ),
+    }
+}

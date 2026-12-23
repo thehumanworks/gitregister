@@ -1,6 +1,6 @@
 # M2-2b-store-hardening: what the review of M2-2 found
 
-Milestone: M2    Agent: implementer    Depends on: M2-2-store-io, M2-3-cli (accepted; M2-3 added `Host::metadata`)
+Milestone: M2    Agent: implementer    Depends on: M2-2-store-io, M2-3-cli (both accepted; M2-3 added `Host::metadata`)
 
 ## Goal
 
@@ -52,11 +52,13 @@ Test: the review's sequence, with `Unsupported` all the way: stale locks, a fail
 - `code_commands::check` refuses `--textconv`, `--ext-diff` and `--filters` (they run programs that the repository's configuration names), with a test for each on every command that accepts it.
 - `ensure_store` creates the store with the `files` ref format on every Git that knows `--ref-format` (2.45 and later; `Layout::git_version` says which), so that a Git whose default changes cannot give a store whose lock files are elsewhere. Test with the Git in the dev shell that `extensions.refStorage` is absent or `files`.
 - `Host::remove_dir` (empty directories only), and `tidy` removes the empty `refs/register/tmp/<run>/` directories that a killed Git leaves.
+- From M2-3: `status` lists the ledger's paths and asks for objects through `Host::git` from `crates/cli/src/status/recorded.rs`, because `Store` has no such reads. Give `Store` the two reads (`ledger_paths(&commit)`, under the ledger file ceiling, and the presence of a list of objects by name) and let `status` call them; `cli` then runs no Git command of its own for the store. `OLDEST_GIT` becomes public in host and `doctor` uses it instead of its own 2.34.
+- Tests of host that rest on the speed of the machine. One run of `register-host --test host` failed in the Nix sandbox under a load of 60 and the log is lost. Suspects: `process.rs:141` ("it was waited for" within 250 ms: compare with what the script itself shows, not with a clock), the two kill loops in `tests/host/files.rs` and `tests/host/store.rs` (fixed delays; do their final assertions need kills on both sides?), and `support::collect`, which panics when a file vanishes while it reads. Find every assertion in `crates/host/tests` that a slow machine can fail, fix the test without weakening what it checks, and show 15 runs of both test programs under 40 busy loops.
 
 ## Files
 
-May create or change: `crates/core/src/plan/**`, `crates/core/src/session_tree*` (the constant, the two refusals and the merge rule only), `crates/core/tests/plan.rs`, `crates/core/tests/session_tree*.rs`, `crates/host/**`.
-Must not change: kernel, adapters, render, cli (if `cli` stops compiling because of a trait method you add, add the method to its test doubles only and say so), specification, vectors, scripts. If a vector in `docs/spec/vectors/trees.json` now disagrees with FORMATS §4, do not edit it: say which, and I regenerate.
+May create or change: `crates/cli/src/status/recorded.rs`, `crates/cli/src/doctor/**` and their tests (only for the two moves from M2-3 above), `crates/core/src/plan/**`, `crates/core/src/session_tree*` (the constant, the two refusals and the merge rule only), `crates/core/tests/plan.rs`, `crates/core/tests/session_tree*.rs`, `crates/host/**`.
+Must not change: kernel, adapters, render, the rest of cli (if `cli` stops compiling because of a trait method you add, add the method to its test doubles only and say so), specification, vectors, scripts. If a vector in `docs/spec/vectors/trees.json` now disagrees with FORMATS §4, do not edit it: say which, and I regenerate.
 
 ## Acceptance
 

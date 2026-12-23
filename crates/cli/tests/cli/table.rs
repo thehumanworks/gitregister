@@ -1,0 +1,199 @@
+//! The table and everything that is made from it: parsing, the lists, the help of each command, the nearest name.
+
+use std::ffi::OsString;
+
+use register_cli::help;
+use register_cli::parse::{options_of, parse};
+use register_cli::table::{COMMANDS, Command, DIRECTORY, HELP, VERSION};
+use register_host::HostError;
+use register_host::fake::FakeHost;
+
+use crate::machines::{fake, layout};
+use crate::{Ran, run_as, run_on};
+
+fn explain(arguments: &[&str]) -> Ran {
+    let ran = run_on(arguments, &mut fake(FakeHost::new(), Ok(layout())));
+    assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{arguments:?}");
+    ran
+}
+
+/// The names in the list of commands that the help prints.
+fn listed(help: &str) -> Vec<&str> {
+    let (_, after) = help.split_once("\nCommands:\n").unwrap();
+    let (list, _) = after.split_once("\n\n").unwrap();
+    list.lines()
+        .map(|line| line.split_whitespace().next().unwrap())
+        .collect()
+}
+
+/// A name with two letters exchanged.
+fn mistyped(name: &str) -> String {
+    let mut letters: Vec<char> = name.chars().collect();
+    letters.swap(1, 2);
+    letters.into_iter().collect()
+}
+
+// REQ-INST-005: a command that is in one of them and not in the others fails here.
+#[test]
+fn a_command_is_known_everywhere_or_nowhere() {
+    let names: Vec<&str> = COMMANDS.iter().map(|command| command.name).collect();
+    assert_eq!(names, ["init", "status", "doctor", "help"]);
+    let list = explain(&["help"]).out;
+    assert_eq!(listed(&list), names, "the list of commands");
+
+    for command in COMMANDS {
+        let name = command.name;
+        // Parsing.
+        let request = parse(COMMANDS, &[OsString::from(name)]).unwrap();
+        assert_eq!(request.command, Some(command));
+        // The list has its summary, and its own help all that it accepts.
+        assert!(list.contains(command.summary), "{name}");
+        let help = explain(&["help", name]).out;
+        assert_eq!(explain(&[name, "--help"]).out, help);
+        assert_eq!(explain(&["--help", name]).out, help);
+        assert_eq!(explain(&[name, "-h"]).out, help);
+        assert!(help.starts_with(&format!("Usage: gitregister {name}")));
+        for option in options_of(Some(command)) {
+            assert!(help.contains(option.name), "{name} {}", option.name);
+            assert!(help.contains(option.summary), "{name} {}", option.name);
+        }
+        // A typing error, as a command and as the topic of `help`.
+        let wrong = mistyped(name);
+        for arguments in [vec![wrong.as_str()], vec!["help", &wrong]] {
+            let ran = run_on(&arguments, &mut fake(FakeHost::new(), Ok(layout())));
+            assert_eq!((ran.status, ran.out.as_str()), (2, ""));
+            assert_eq!(
+                ran.err,
+                format!(
+                    "gitregister: there is no command '{wrong}'. Did you mean '{name}'? Run 'gitregister help'.\n"
+                )
+            );
+        }
+        // Running: a command that needs a repository says that there is none, and `help` does not need one.
+        let nowhere = Err(HostError::NotARepository {
+            directory: "/x".to_string(),
+        });
+        let mut nowhere = fake(FakeHost::new(), nowhere);
+        let ran = run_on(&[name], &mut nowhere);
+        assert_eq!(
+            ran.status,
+            if name == "help" { 0 } else { ran.status.max(1) }
+        );
+    }
+}
+
+// REQ-INST-005: `--json` is accepted, listed and answered by the same commands.
+#[test]
+fn json_is_an_option_of_the_commands_that_say_so() {
+    for command in COMMANDS {
+        let help = explain(&["help", command.name]).out;
+        assert_eq!(help.contains("--json"), command.json, "{}", command.name);
+        let given = [OsString::from(command.name), OsString::from("--json")];
+        assert_eq!(parse(COMMANDS, &given).is_ok(), command.json);
+    }
+    let with_json = COMMANDS.iter().filter(|command| command.json);
+    let names: Vec<&str> = with_json.map(|command| command.name).collect();
+    assert_eq!(names, ["status", "doctor"]);
+}
+
+// REQ-INST-005: the whole list on one screen, and every help readable on a narrow one.
+#[test]
+fn every_help_fits_on_a_screen() {
+    for program in ["gitregister", "git-register"] {
+        let run = |arguments: &[&str]| {
+            run_as(
+                program,
+                arguments,
+                Ok(&mut fake(FakeHost::new(), Ok(layout()))),
+            )
+            .out
+        };
+        let mut helps = vec![run(&[])];
+        helps.extend(COMMANDS.iter().map(|command| run(&["help", command.name])));
+        for help in helps {
+            assert!(help.lines().count() < 40, "{help}");
+            for line in help.lines() {
+                assert!(line.chars().count() < 80, "{line}");
+                assert_eq!(line.trim_end(), line);
+            }
+        }
+    }
+}
+
+// REQ-INST-005
+#[test]
+fn the_list_is_what_one_gets_without_a_command() {
+    let list = explain(&[]).out;
+    for arguments in [vec!["--help"], vec!["-h"], vec!["help"], vec!["-C", "x"]] {
+        assert_eq!(explain(&arguments).out, list, "{arguments:?}");
+    }
+    // The short form belongs to the help and to nothing else.
+    assert!(list.contains("\n  -h, --help  Print the help"), "{list}");
+    assert!(list.contains("\n  --version   Print the version"), "{list}");
+    assert_eq!(list.matches("-h, ").count(), 1);
+    for option in [&HELP, &VERSION, &DIRECTORY] {
+        assert!(list.contains(option.name) && list.contains(option.summary));
+    }
+    assert!(list.contains("Run 'gitregister help <command>' to read about one command."));
+}
+
+// REQ-INST-005: the help shows the name that the program was called by.
+#[test]
+fn the_help_has_the_name_that_was_used() {
+    let list = |called: &str| {
+        run_as(
+            called,
+            &["help"],
+            Ok(&mut fake(FakeHost::new(), Ok(layout()))),
+        )
+        .out
+    };
+    let own = list("gitregister");
+    assert!(
+        own.contains("Usage: gitregister [-C <dir>] <command>"),
+        "{own}"
+    );
+    for called in ["git-register", "/usr/local/bin/git-register"] {
+        let git = list(called);
+        assert!(
+            git.contains("Usage: git register [-C <dir>] <command>"),
+            "{git}"
+        );
+        assert!(git.contains("Run 'git register help <command>'"));
+        assert_eq!(listed(&git), listed(&own), "the same commands");
+    }
+    for called in ["", "/", "/tmp/git-register/other", "\u{1b}[2J"] {
+        assert_eq!(list(called), own);
+    }
+}
+
+// REQ-INST-005: arguments that a command takes are shown in its first line.
+#[test]
+fn the_usage_line_shows_the_arguments() {
+    let first = |command: &'static Command| help::command(command, "x").remove(0);
+    let lines: Vec<String> = COMMANDS.iter().map(first).collect();
+    assert_eq!(
+        lines,
+        [
+            "Usage: x init",
+            "Usage: x status [<options>]",
+            "Usage: x doctor [<options>]",
+            "Usage: x help [<command>]",
+        ]
+    );
+}
+
+// REQ-INST-005
+#[test]
+fn the_version_is_that_of_the_package() {
+    let expected = format!("gitregister {}\n", env!("CARGO_PKG_VERSION"));
+    for arguments in [vec!["--version"], vec!["status", "--version"]] {
+        assert_eq!(explain(&arguments).out, expected);
+    }
+    let ran = run_as(
+        "git-register",
+        &["--version"],
+        Ok(&mut fake(FakeHost::new(), Ok(layout()))),
+    );
+    assert_eq!(ran.out, expected);
+}

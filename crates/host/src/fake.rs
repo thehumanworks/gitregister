@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::ErrorKind;
 
 use crate::{
-    DirEntry, EntryKind, Host, HostError, Listing, Locked, MAX_DIR_ENTRIES, Output, Repo,
+    DirEntry, EntryKind, Host, HostError, Listing, Locked, MAX_DIR_ENTRIES, Metadata, Output, Repo,
     code_commands,
 };
 
@@ -57,6 +57,9 @@ pub struct FakeHost {
     pub locked_elsewhere: BTreeSet<String>,
     /// Whether the filesystem has no locks.
     pub without_locks: bool,
+    /// What [`Host::metadata`] answers for these paths. For others that are there it answers 0600 for a file, 0700 for
+    /// a directory, and the time that it is now.
+    pub metadata: BTreeMap<String, Metadata>,
     /// The arguments of each background start, in order.
     pub spawned: Vec<Vec<String>>,
     files: BTreeMap<String, Vec<u8>>,
@@ -231,6 +234,22 @@ impl Host for FakeHost {
             entries,
             not_utf8: 0,
         })
+    }
+
+    fn metadata(&mut self, path: &str) -> Result<Metadata, HostError> {
+        let modified = self.now;
+        match self.metadata.get(path) {
+            Some(metadata) => Ok(*metadata),
+            None if self.files.contains_key(path) => Ok(Metadata {
+                mode: 0o600,
+                modified,
+            }),
+            None if self.dirs.contains(path) => Ok(Metadata {
+                mode: 0o700,
+                modified,
+            }),
+            None => Err(refusal("look at", path, ErrorKind::NotFound)),
+        }
     }
 
     fn try_lock(&mut self, path: &str) -> Result<Locked, HostError> {
