@@ -1,4 +1,4 @@
-//! The writer: compact form, with the string escaping of FORMATS section 1.
+//! The writer: compact form, with the string escaping of a stored transcript line (FORMATS section 5).
 
 use std::slice::Iter;
 
@@ -87,15 +87,23 @@ fn must_escape(c: char) -> bool {
     c == '"' || c == '\\' || c < ' '
 }
 
-/// Appends the escape for a character that needs one.
+/// Appends the escape for a character that needs one: the short one if JSON has it.
 fn escape(c: char, out: &mut String) {
     out.push('\\');
-    if c == '"' || c == '\\' {
-        out.push(c);
-        return;
-    }
-    out.push_str("u00");
-    let code = u32::from(c);
-    out.extend(char::from_digit(code >> 4, 16));
-    out.extend(char::from_digit(code & 0x0f, 16));
+    let short = match c {
+        '"' | '\\' => c,
+        '\u{8}' => 'b',
+        '\u{c}' => 'f',
+        '\n' => 'n',
+        '\r' => 'r',
+        '\t' => 't',
+        _ => {
+            out.push_str("u00");
+            let code = u32::from(c);
+            out.extend(char::from_digit(code >> 4, 16));
+            out.extend(char::from_digit(code & 0x0f, 16));
+            return;
+        }
+    };
+    out.push(short);
 }

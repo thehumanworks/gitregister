@@ -420,7 +420,7 @@ fn errors_say_what_and_where_but_show_no_input() {
     assert_eq!(error.to_string(), "invalid JSON: not UTF-8 (byte offset 1)");
 }
 
-// REQ-REDACT-004 (valid JSON): the escaping of FORMATS section 1.
+// REQ-REDACT-004 (valid JSON): the escaping of FORMATS section 5.
 #[test]
 fn strings_are_written_with_the_fewest_escapes() {
     let mut out = String::from("x");
@@ -429,7 +429,15 @@ fn strings_are_written_with_the_fewest_escapes() {
     for byte in 0..0x20u8 {
         let mut out = String::new();
         write_string(&char::from(byte).to_string(), &mut out);
-        assert_eq!(out, format!("\"\\u{byte:04x}\""));
+        let escape = match byte {
+            0x08 => "\\b".to_string(),
+            0x0c => "\\f".to_string(),
+            b'\n' => "\\n".to_string(),
+            b'\r' => "\\r".to_string(),
+            b'\t' => "\\t".to_string(),
+            _ => format!("\\u{byte:04x}"),
+        };
+        assert_eq!(out, format!("\"{escape}\""));
     }
     let mut out = String::new();
     write_string("", &mut out);
@@ -440,7 +448,7 @@ fn strings_are_written_with_the_fewest_escapes() {
 #[test]
 fn values_are_written_without_whitespace() {
     let text = " { \"a\" : [ 1 , [ ] , { } , [ [ 2 ] , 3 ] ] , \"\\u000A\\/\" : { \"b\" : null } , \"c\" : [ true , false ] } ";
-    let written = r#"{"a":[1,[],{},[[2],3]],"\u000a/":{"b":null},"c":[true,false]}"#;
+    let written = r#"{"a":[1,[],{},[[2],3]],"\n/":{"b":null},"c":[true,false]}"#;
     assert_eq!(write(&read(text)), written);
     assert_eq!(write(&read(written)), written);
 }

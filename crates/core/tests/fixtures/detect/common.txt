@@ -1,0 +1,17 @@
+# Text that holds no secret of any kind. Every line counts as "must not match" for every kind.
+#
+# Format of the files in this folder, read by tests/detect.rs:
+#   + text    the kind of the file is found at exactly the places between « and », which can nest
+#   - text    the kind of the file is not found
+#   0 text    nothing is found
+# In a text, ⟨abc*3⟩ is abcabcabc, ⟨nl⟩ ⟨cr⟩ ⟨tab⟩ ⟨nbsp⟩ are single characters and ⟨⟩ is nothing. No file holds
+# a whole secret, not even a made-up one, so that no secret scanner reports this repository.
+0 The token and the secret are checked before the password is stored.
+0 Pick a strong password; a token expires, a secret does not. See the api_key and private_key docs.
+0 commit 3f786850e387550fdab836ed7e6dc881de23001b
+0 123e4567-e89b-12d3-a456-426614174000
+0 iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==
+0 https://git@example.com/group/project.git and ssh://git@example.com:2222/x
+0 http://localhost:8080/index.html?a=b:c@d
+0 max_tokens: 4096, secrets = 3, passwords: none of them
+0 task-list-of-a-very-long-name-with-dashes desk-lamp-on-a-very-long-table

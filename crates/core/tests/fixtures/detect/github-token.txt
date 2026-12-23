@@ -1,0 +1,25 @@
++ «gh⟨⟩p_⟨a1B2*9⟩»
++ use «gh⟨⟩o_⟨a1B2*9⟩».
++ x=«gh⟨⟩u_⟨a1B2*10⟩»&y
++ ("«gh⟨⟩s_⟨a1B2*63⟩abc»")
++ é«gh⟨⟩r_⟨a1B2*9⟩»é
++ «gh⟨⟩p_⟨a*255⟩»a
++ «github_⟨⟩pat_⟨a_1B*5⟩ab»
++ _«github_⟨⟩pat_⟨a_1B*63⟩abc»de
++ «gh⟨⟩p_⟨a1B2*9⟩» «gh⟨⟩p_⟨a1B2*9⟩»
++ in a nested string: a\n«gh⟨⟩p_⟨a1B2*9⟩»\n
++ «gh⟨⟩p_⟨a1B2*9⟩»_«gh⟨⟩p_⟨a1B2*9⟩»
++ \u001b«gh⟨⟩p_⟨a1B2*9⟩»[REDACTED:jwt]
+0 gh⟨⟩p_⟨a1B2*8⟩[REDACTED:jwt]⟨a1B2*8⟩
+0 \u01gh⟨⟩p_⟨a1B2*9⟩ \u00ggh⟨⟩p_⟨a1B2*9⟩ u000agh⟨⟩p_⟨a1B2*9⟩
+0 gh⟨⟩p_
+0 github_⟨⟩pat_
+0 gh⟨⟩p_⟨a1B2*8⟩abc
+0 github_⟨⟩pat_⟨a_1B*5⟩a
+0 xgh⟨⟩p_⟨a1B2*9⟩
+0 9github_⟨⟩pat_⟨a_1B*6⟩
+0 gh⟨⟩x_⟨a1B2*9⟩
+0 GH⟨⟩P_⟨a1B2*9⟩
+0 gh⟨⟩p-⟨a1B2*9⟩
+0 [REDACTED:github-token]
+0 [REDACTED:github-token]gh⟨⟩p_⟨a1B2*9⟩

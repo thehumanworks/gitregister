@@ -1,0 +1,18 @@
++ «AK⟨⟩IA⟨A1B2*4⟩»
++ «AS⟨⟩IA⟨A1B2*4⟩».
++ -«AK⟨⟩IA⟨A1B2*4⟩»-
++ "«AK⟨⟩IA⟨A1B2*4⟩»"
++ followed by a small letter: «AK⟨⟩IA⟨A1B2*4⟩»a
++ \t«AK⟨⟩IA⟨A1B2*4⟩»[
++ «AK⟨⟩IA⟨A1B2*4⟩»⟨nl⟩«AS⟨⟩IA⟨A1B2*4⟩»
+0 AK⟨⟩IA
+0 AK⟨⟩IA⟨A1B2*3⟩A1B
+0 AK⟨⟩IA⟨A1B2*4⟩A
+0 AK⟨⟩IA⟨A1B2*4⟩7
+0 xAK⟨⟩IA⟨A1B2*4⟩
+0 AK⟨⟩IA⟨A1b2*4⟩
+0 ak⟨⟩ia⟨A1B2*4⟩
+0 AI⟨⟩DA⟨A1B2*4⟩
+0 AK⟨⟩IA⟨A1B2*4⟩[REDACTED:jwt]
+0 [REDACTED:aws-access-key]
+0 [REDACTED:aws-access-key]AK⟨⟩IA⟨A1B2*4⟩

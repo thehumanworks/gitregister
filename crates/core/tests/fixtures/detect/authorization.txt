@@ -1,0 +1,53 @@
++ Authorization: Bearer «abc»
++ authorization=«abc»
++ send -H 'AUTHORIZATION:Basic «dXNlcjpwYXNz»' https://example.com
++ "Authorization" : "token «abc def»"
++ {'authorization': '«abc»'}
++ {\"Authorization\": \"Bearer «abc»\"} {\\\'authorization\\\': \\\'«abc»\\\'}
++ Proxy-Authorization: Digest «username=x, realm=y» ⟨tab⟩ ⟨cr⟩
++ Authorization⟨tab⟩⟨ *7⟩:⟨ *8⟩Bearer «abc»⟨nl⟩next
++ a scheme alone: Authorization: «Bearer»
++ a scheme alone: "Authorization: «Bearer» "
++ a scheme of 20 letters: Authorization: ⟨a*20⟩ «abc»
++ one of 21: Authorization: «⟨a*21⟩ abc»
++ no scheme: Authorization: «1abc def»
++ no scheme: Authorization: «a_b def»
++ no scheme: Authorization: «Bearer⟨tab⟩abc»
++ a header in a nested string: x\nAuthorization: Bearer «abc, \u000aAuthorization: Bearer «abc»»
++ Authorization: «⟨a*9000⟩»
++ Authorization: Bearer « abc»
++ Authorization: "« abc»"
++ Authorization: Bearer «abc»\\"; Authorization: Bearer «def»
++ one inside another: Authorization: Bearer «abc, authorization=«def»»
+0 Authorization
+0 Authorization:
+0 Authorization: "" and Authorization: ''
+0 Authorization: \"\" and Authorization: "\\\" and
+0 The authorization of this request is checked first.
+0 xAuthorization: Bearer abc
+0 Authorization Bearer abc
+0 Authorization⟨ *9⟩: Bearer abc
+0 Authorization:⟨ *9⟩Bearer abc
+0 Authorization\\\\\\\\": Bearer abc
+0 Authorizations: Bearer abc
+# References.
+0 Authorization: Bearer $TOKEN
+0 "Authorization: Bearer ${TOKEN}" 'Authorization: $TOKEN' "Authorization: Bearer $(cat x)y"
+0 "Authorization: Bearer {{ token }}" "Authorization: Bearer <your token>" 'Authorization: %TOKEN%'
++ "Authorization: Bearer «$1»" "Authorization: Bearer «${A:-abc}»" 'Authorization: «null»'
+# Markers.
+0 [REDACTED:authorization]
+0 Authorization: [REDACTED:authorization]
+0 Authorization: Bearer [REDACTED:authorization]
+0 Authorization: Bearer [REDACTED:jwt] and more
+0 Authorization: \"[REDACTED:jwt] Authorization: \\\[REDACTED:jwt]
+0 Authorization: Bear[REDACTED:jwt] Authorization: Bearer[REDACTED:jwt] Authorization: Bearer \[REDACTED:jwt]
+0 [REDACTED:jwt]Authorization: Bearer abc
+0 Author[REDACTED:jwt]ization: Bearer abc Authorization[REDACTED:jwt]: Bearer abc
+0 Authorization: Bearer $a-b[REDACTED:jwt] Authorization: Bearer %a-b[REDACTED:jwt]
+0 Authorization: Bearer <a b[REDACTED:jwt] Authorization: Bearer {a[REDACTED:jwt] Authorization: $a-b[REDACTED:jwt]
++ Authorization: Bearer «abc»[REDACTED:jwt]def
++ Authorization: Bearer «abc» ⟨tab⟩\\[REDACTED:jwt]
++ Authorization: «1» [REDACTED:jwt]
++ Authorization: «⟨a*21⟩»[REDACTED:jwt]
++ [REDACTED:jwt] Authorization: Bearer «abc»

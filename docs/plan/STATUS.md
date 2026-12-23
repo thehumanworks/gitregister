@@ -1,6 +1,6 @@
 # Status
 
-Updated: 2026-12-22
+Updated: 2026-12-23
 
 **Milestone:** M1 (data contracts), starting. M0 is closed (tag `M0-done`).
 
@@ -22,8 +22,9 @@ Updated: 2026-12-22
 | `M1-3-json-reader` | accepted (`e8045e6`) |
 | `M1-2-names-union-replace` | accepted (`0825a7a`) |
 | `M1-4-records` | accepted |
-| `M1-5-detectors` | running |
-| `M1-6-ledger`, `M1-7-session-tree` | packets written, with their vectors (`trees.json`); after M1-5 |
+| `M1-5-detectors` | accepted, after three rounds: the detector grammar is at version 2 (`docs/spec/DETECTORS.md`), attacked by the second model (`docs/plan/reviews/detectors-v2.md`) and by a long generated run (6,000,000 texts, 1,500,000 transcripts) |
+| `M1-6-ledger` | running |
+| `M1-7-session-tree` | packet written, with its vectors (`trees.json`); after M1-6 |
 | `V-1-kani-k1-k5-k7` | running |
 | `V-2` | harnesses for K2, K3, K4, K6; before M1 closes |
 
@@ -37,5 +38,7 @@ Then: codex review of the M1 diff, `scripts/gate full`, close M1.
 
 - The colima profile `rattle` (stopped) is left over from the dropped Rattle plan. `colima delete rattle` removes it.
 - Hardening, to settle before M1 closes: `Assembler::json_string` escapes a whole piece before it checks the size (up to six times the piece in memory for a moment); `UnionError` has no `Display`; `RecordError::Encoding` cannot be reached by a test.
+- The core test suite takes about 28 s of the gate's 30 s (detector fixtures 11 s, redaction properties 10 s). To settle before M1-6 and M1-7 add theirs: a larger limit, or fewer generated cases in the gate with the long run moved to `gate full`.
+- The branch `dev` is on the owner's GitLab remote since 2026-12-23 (one push, on request). Later commits are local until the owner asks again.
 - Remote names that differ only by case can collide as loose refs on a file system that ignores case, as in Git itself. To document with `init` (M2).
 - Design review 2 was run on revision 2 before the formats met more code; its dispositions are DECISIONS D23. Revision 3 itself is reviewed with the M1 diff.

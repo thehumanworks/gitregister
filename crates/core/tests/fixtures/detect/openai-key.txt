@@ -1,0 +1,15 @@
++ «sk⟨⟩-⟨a1B2*5⟩»
++ «sk⟨⟩-proj-⟨a_1-*10⟩»
++ «sk⟨⟩-svcacct-⟨a1B2*5⟩».
++ key='«sk⟨⟩-⟨a1B2*75⟩»a'
++ too short for the other kind: «sk-⟨⟩ant-⟨a1B2*4⟩»
++ /«sk⟨⟩-⟨a1B2*5⟩»/
+0 sk⟨⟩-
+0 sk⟨⟩-⟨a1B2*4⟩abc
+0 ask⟨⟩-⟨a1B2*5⟩
+- sk-⟨⟩ant-⟨a1B2*5⟩
+0 SK⟨⟩-⟨a1B2*5⟩
+0 sk_⟨a1B2*5⟩
+0 sk⟨⟩-abc def⟨a1B2*5⟩
+0 [REDACTED:openai-key]
+0 [REDACTED:openai-key]sk⟨⟩-⟨a1B2*5⟩

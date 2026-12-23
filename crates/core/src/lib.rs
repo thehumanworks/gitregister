@@ -1,5 +1,5 @@
-//! The pure logic of gitregister: the model, JSON reader, SHA-256, ledger tree, linking rules, lineage,
-//! policies and planning. It turns values into plans and never touches the outside world.
+//! The pure logic of gitregister: the model, JSON reader, SHA-256, secret detection and redaction, ledger tree,
+//! linking rules, lineage, policies and planning. It turns values into plans and never touches the outside world.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -14,6 +14,8 @@
     )
 )]
 
+pub mod detect;
 pub mod ids;
 pub mod json;
 pub mod record;
+pub mod redaction;

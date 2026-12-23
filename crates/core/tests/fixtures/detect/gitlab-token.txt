@@ -1,0 +1,17 @@
++ «gl⟨⟩pat-⟨a1_B-*4⟩»
++ «gl⟨⟩dt-⟨a1_B-*4⟩» «gl⟨⟩rt-⟨a1_B-*4⟩»
++ («gl⟨⟩cbt-⟨a1_B-*4⟩»)
++ a sentence ends: «gl⟨⟩ptt-⟨a1B2*5⟩»...
++ «gl⟨⟩ft-⟨a1B2*5⟩.01.abc»
++ «gl⟨⟩soat-⟨a1B2*75⟩»a
++ -«gl⟨⟩pat-⟨a1B2*5⟩»/
++ «gl⟨⟩pat-⟨a*299⟩».a
+0 gl⟨⟩pat-
+0 gl⟨⟩pat-⟨a1B2*4⟩abc
+0 gl⟨⟩pat-⟨a1B2*4⟩abc.
+0 agl⟨⟩pat-⟨a1B2*5⟩
+0 gl⟨⟩xat-⟨a1B2*5⟩
+0 gl⟨⟩pat_⟨a1B2*5⟩
+0 gl⟨⟩pat-⟨.*20⟩
+0 GL⟨⟩PAT-⟨a1B2*5⟩
+0 [REDACTED:gitlab-token]

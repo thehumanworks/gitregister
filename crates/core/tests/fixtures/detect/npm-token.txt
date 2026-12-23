@@ -1,0 +1,14 @@
++ «npm⟨⟩_⟨a1B2*9⟩»
++ //registry.npmjs.org/:_authToken=«npm⟨⟩_⟨a1B2*9⟩»⟨nl⟩
++ "«npm⟨⟩_⟨a1B2*10⟩»"
++ «npm⟨⟩_⟨a1B2*25⟩»a
++ -«npm⟨⟩_⟨a1B2*9⟩»-
++ \n«npm⟨⟩_⟨a1B2*9⟩»[REDACTED:jwt]
+0 npm⟨⟩_
+0 npm⟨⟩_⟨a1B2*8⟩abc
+0 xnpm⟨⟩_⟨a1B2*9⟩
+0 npm⟨⟩-⟨a1B2*9⟩
+0 NPM⟨⟩_⟨a1B2*9⟩
+0 npm⟨⟩_config_registry npm⟨⟩_lifecycle_event
+0 [REDACTED:npm-token]
+0 [REDACTED:npm-token]npm⟨⟩_⟨a1B2*9⟩

@@ -1,0 +1,113 @@
+# Names.
++ PASSWORD=«hunter2»
++ export GITHUB_TOKEN="«hunter2»"
++ client-secret: '«hunter2»'
++ db.passwd=`«hunter2»`
++ x_api_key=«a» APIKEY=«a» AWS_SECRET_ACCESS_KEY=«a» private_key=«a» DB_PASS=«a» my-pwd=«a»
++ PassWord=«hunter2»
++ ⟨a*5000⟩TOKEN=«x»
++ étoken=«x»
++ \npassword=«x» \u000aPassword=«x»
+0 tokens=hunter2 secret_name=hunter2 passwordless=hunter2 PWD=hunter2 bypass=hunter2 public_key=hunter2
+# What stands between the name and the value.
++ {"password": "«hunter2»"}
++ {\"password\": \"«hunter2»\"} {\\\'password\\\' : \\\'«hunter2»\\\'}
++ password⟨ *8⟩=⟨ *8⟩«x»
++ 'password'⟨tab⟩:⟨tab⟩«hunter2»
++ a password === «x» password == «x» password := «x» password => «x» password = «x»
++ password:=«x»,y password==«x»,y password===«x»,y password=>«x»,y
+0 password
+0 password=
+0 password hunter2
+0 password⟨ *9⟩=x
+0 password=⟨ *9⟩x
+0 password"" = x
+0 password.: hunter2
+0 Token::from_str(x) password::hunter2 password :: hunter2 password ! hunter2
+0 password\\\\\\\\": hunter2
+# Flags.
++ run --password «hunter2» -token⟨tab⟩«hunter2» --db-pass⟨ *8⟩«hunter2» x
++ run --password "«a»" --token '«-x»' --token \"«a»\"
++ run --password=«a» --token = «a» '--password' «hunter2»
+0 run --password --user me; run --password -x; run --password hunte; run --password⟨ *9⟩hunter2
+0 run --password⟨nl⟩hunter2 --password
+0 run --password"hunter2 --token'hunter2 --token/hunter2
+0 run --password $PASSWORD --token null
+# Values in quotes.
++ password="«a b;c,d'e`f»" password='«a"b»' password=`«a'b»`
++ password: "«abc»"
++ password="«⟨é*5000⟩»"
++ password="«a\"b\\\"c»" password=\"«a"b\\"c»\"
++ password=\\\\\\\"«a\"b»\\\\\\\"
++ no quote: x password=«\\\\\\\\»"abc" password: «\\\\\\\\»"abc"
++ no end: password="«abc d'e »⟨nl⟩" password='«abc»⟨cr⟩⟨nl⟩' password=`«ab\\`»
++ a CR ends the line: password="«abc»⟨cr⟩⟨nl⟩ password=`«a»⟨cr⟩b` password=\'«abc »⟨cr⟩
+0 password="true⟨cr⟩ password='⟨cr⟩abc' password="$NAME⟨cr⟩"
++ but does not start one: x⟨cr⟩PASSWORD=«a»,b
++ no end: password=\"«abc" d»
+0 password="" password='' password=`` password=\"\"
+0 password="⟨nl⟩" password='⟨cr⟩⟨nl⟩'
+0 password="
+# To the end of the word.
++ PASSWORD=«a"b,c;d&e)f»⟨cr⟩⟨nl⟩⟨tab⟩export⟨tab⟩ DB_PASS=«<a}`»⟨nl⟩ TOKEN=\"«⟨nbsp⟩»⟨nl⟩TOKEN=«\a⟨nbsp⟩"» y
++ x PASSWORD=«a»,b my export PASSWORD=«a»,b
++ PASSWORD =«a»,b⟨nl⟩PASSWORD= «a»,b⟨nl⟩PASSWORD==«a»,b⟨nl⟩x⟨cr⟩PASSWORD=«a»,b
++ export export PASSWORD=«a»,b
++ [REDACTED:jwt]⟨ *2⟩PASSWORD=«a»,b
++ [REDACTED:jwt]export PASSWORD=«a»,b
++ [REDACTED:jwt]⟨nl⟩PASSWORD=«a,b»
++ PASSWORD=«{"x»[REDACTED:jwt]⟨nl⟩PASSWORD=«$;x»[REDACTED:jwt]⟨nl⟩export PASSWORD=«%,x»[REDACTED:jwt]
+0 PASSWORD=<"x[REDACTED:jwt]⟨nl⟩PASSWORD=$A;x[REDACTED:jwt]⟨nl⟩PASSWORD=$(;x[REDACTED:jwt]
+0 PASSWORD=$(cat⟨nl⟩export TOKEN=<x>⟨nl⟩TOKEN=true
+# Up to a stop.
++ x password=«a[b|c\d⟨nbsp⟩e» f
++ x password=«ab»"c password=«ab»'c password=«ab»`c password=«ab»;c password=«ab»,c password=«ab»&c
++ x password=«ab»)c password=«ab»}c password=«ab»]c password=«ab»<c password=«ab»>c
++ x password=«ab»⟨tab⟩c password=«ab»⟨cr⟩c password=«ab»⟨nl⟩c
++ x password=«⟨a*5000⟩»
++ password: «sixsix» password="«ab»"
++ x password=«token=«abc»»
+0 password: fivef password: fivef,g
+# Words.
+0 x password=true password=FALSE password=null password=None password=nil password=await password=new
+0 x password=undefined password=required password=Optional password=string
+0 password: "undefined" password: required
++ x password=«truex» password="«true »" password=«no»
+# References.
+0 x password=$NAME password="$name_1" password=$_x
++ x password=«$1» password=«$a-b» password=«$a$b» password=«$» password=«x$NAME»
+0 x password=%NAME% password="%name_1%"
++ x password=«%NAME» password=«%a-b%» password=«%%» password=«%A%b%» password=«%1a%» password=«%»
+0 password="<your password>" password=<x> password="<>"
++ password="«<x»" password="«<x>y»" password="«<»"
+0 x password=$(cat x) password="$(cat x)y" password={{ x }} password={{x}} password="{{x"
++ x password=«{x»}
+0 x password=${NAME} password="${NAME}b" password="${NAME" password=${a.b} password="${f(x)-y}" password="${"
+0 x password=${NAME:-} password="${NAME-}" password="${NAME:?not set}" password="${NAME:-" password="${NAME::-x}"
+0 x password=${{ secrets.X }} password="${{ secrets.X }}"
++ x password=«${NAME:-abc»} password="«${NAME:-abc}»" password="«${NAME-abc}»" password="«${-a}»"
++ password="«${NAME:=abc}»" password="«${NAME=abc}»" password="«${NAME:+abc}»" password="«${A_1:- }»"
++ password="«${⟨a*64⟩:-abc}»"
+0 password="${⟨a*65⟩:-abc}"
+# A secret inside a value that is no secret.
+0 x password=$(get password=true)
++ x password=$(get password=«abc»)
++ password="$(get password='«abc»')"
+# Markers.
+0 [REDACTED:assignment]
+0 password=[REDACTED:assignment] password="[REDACTED:assignment]" password: [REDACTED:jwt]
+0 password=[REDACTED:assignment]abc password="[REDACTED:assignment]abc" --password [REDACTED:jwt]
+0 password=\"[REDACTED:jwt] password=\\\[REDACTED:jwt] password="\\[REDACTED:jwt]
+0 [REDACTED:jwt]PASSWORD=hunter2 pass[REDACTED:jwt]word=hunter2 password[REDACTED:jwt]=hunter2
+0 password:[REDACTED:jwt]:hunter2
++ x password=«abc»[REDACTED:assignment]def password="«a b »[REDACTED:jwt]def" password=\"«abc»[REDACTED:jwt]\"
++ x password=«a\b»\\[REDACTED:jwt] password='«x»\[REDACTED:jwt]
++ PASSWORD=«a,b»[REDACTED:jwt],c
++ password=[REDACTED:assignment] password=«abc»
++ password: «sixsix»[REDACTED:jwt] --password «sixsix»[REDACTED:jwt]
+0 password: fivef[REDACTED:jwt]ghi password: fivef\[REDACTED:jwt]
+0 x password=tr[REDACTED:jwt] password="Non[REDACTED:jwt] password=TRUE[REDACTED:jwt] password=n\[REDACTED:jwt]
++ x password=«tra»[REDACTED:jwt] password=«truex»[REDACTED:jwt]
+0 x password=$a-b[REDACTED:jwt] password=%a-b[REDACTED:jwt] password="<a b[REDACTED:jwt]
+0 x password="{a[REDACTED:jwt] password=${A:-abc[REDACTED:jwt]
++ almost a marker: password=«[REDACTED:other»] password=«[REDACTED:jwt»

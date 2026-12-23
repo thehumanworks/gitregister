@@ -1,0 +1,39 @@
++ «-----BEGIN ⟨⟩PRIVATE KEY-----⟨nl⟩⟨MIIabc+/*20⟩⟨nl⟩-----END ⟨⟩PRIVATE KEY-----»
++ x«-----BEGIN RSA ⟨⟩PRIVATE KEY-----⟨nl⟩abc⟨nl⟩-----END RSA ⟨⟩PRIVATE KEY-----»y
++ «-----BEGIN OPENSSH ⟨⟩PRIVATE KEY-----\nabc\n-----END OPENSSH ⟨⟩PRIVATE KEY-----»\n
++ «-----BEGIN PGP ⟨⟩PRIVATE KEY BLOCK-----⟨nl⟩Version: x.y (z)⟨nl⟩abc=⟨nl⟩-----END PGP ⟨⟩PRIVATE KEY BLOCK-----»⟨nl⟩
++ «-----BEGIN PGP ⟨⟩PRIVATE KEY BLOCK-----a.b-----END ⟨⟩PRIVATE KEY-----» the labels differ
++ two: «-----BEGIN ⟨⟩PRIVATE KEY-----a-----END ⟨⟩PRIVATE KEY-----»? «-----BEGIN ⟨⟩PRIVATE KEY-----b-----END ⟨⟩PRIVATE KEY-----»?
++ --«-----BEGIN ⟨⟩PRIVATE KEY----------END ⟨⟩PRIVATE KEY-----»-----
++ «-----BEGIN ⟨A*39⟩ ⟨⟩PRIVATE KEY-----a?-----END ⟨9*40⟩⟨⟩PRIVATE KEY BLOCK-----» after
++ «-----BEGIN ⟨A*46⟩⟨⟩PRIVATE KEY-----»?
++ other ends do not count: «-----BEGIN ⟨⟩PRIVATE KEY-----?-----END CERTIFICATE-----b-----END ⟨⟩PRIVATE KEY-----» after
++ an end 16,384 bytes after the first line: «-----BEGIN ⟨⟩PRIVATE KEY-----?⟨a*16383⟩-----END ⟨⟩PRIVATE KEY-----» after
++ one byte more: «-----BEGIN ⟨⟩PRIVATE KEY-----»?⟨a*16384⟩-----END ⟨⟩PRIVATE KEY----- after
++ one inside another: «-----BEGIN ⟨⟩PRIVATE KEY-----?«-----BEGIN ⟨⟩PRIVATE KEY-----?-----END ⟨⟩PRIVATE KEY-----»»?
+# Without an end: the body only.
++ «-----BEGIN ⟨⟩PRIVATE KEY-----»
++ cut off: «-----BEGIN EC ⟨⟩PRIVATE KEY-----⟨cr⟩⟨nl⟩Proc-Type: 4,ENCRYPTED⟨nl⟩⟨nl⟩ab+/=⟨tab⟩\n»"é
++ in prose: "«-----BEGIN ⟨⟩PRIVATE KEY-----»" starts a key.
+# Markers.
++ [REDACTED:private-key]«-----BEGIN ⟨⟩PRIVATE KEY-----a-----END ⟨⟩PRIVATE KEY-----».
++ «-----BEGIN ⟨⟩PRIVATE KEY-----a.b»[REDACTED:literal]b-----END ⟨⟩PRIVATE KEY-----
++ «-----BEGIN ⟨⟩PRIVATE KEY-----a»[REDACTED:literal]b
++ «-----BEGIN ⟨⟩PRIVATE KEY-----a»?[REDACTED:literal]b
++ «-----BEGIN ⟨⟩PRIVATE KEY-----a\n »\\\[REDACTED:literal]
++ «-----BEGIN ⟨⟩PRIVATE KEY-----»[REDACTED:literal]
++ «-----BEGIN ⟨⟩PRIVATE KEY-----a-----END ⟨⟩PRIVATE KEY-----»[REDACTED:literal]
+0 -----BEGIN
+0 -----BEGIN ⟨⟩PRIVATE KEY----
+0 ----BEGIN ⟨⟩PRIVATE KEY-----
+0 -----BEGIN ⟨⟩PRIVATE KEYS-----
+0 -----BEGIN ⟨⟩PRIVATE KEY BLOCKS-----
+0 -----BEGIN PGP PUBLIC KEY BLOCK-----abc-----END PGP PUBLIC KEY BLOCK-----
+0 -----BEGIN PUBLIC KEY-----abc-----END PUBLIC KEY-----
+0 -----BEGIN CERTIFICATE-----⟨nl⟩MIIabc⟨nl⟩-----END CERTIFICATE-----
+0 -----BEGIN rsa ⟨⟩PRIVATE KEY-----abc
+0 -----BEGIN ⟨A*47⟩⟨⟩PRIVATE KEY-----abc
+0 -----END ⟨⟩PRIVATE KEY-----
+0 [REDACTED:private-key]
+0 -----BEGIN [REDACTED:literal]⟨⟩PRIVATE KEY-----
+0 -----BEGIN ⟨⟩PRIVATE KEY[REDACTED:literal]-----
