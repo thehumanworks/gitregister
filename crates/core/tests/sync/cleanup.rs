@@ -64,7 +64,7 @@ fn what_was_purged_scrubbed_or_replaced_elsewhere_goes() {
     }
 }
 
-// REQ-SYNC-005, REQ-PRIV-002
+// REQ-PRIV-002
 #[test]
 fn the_voids_and_tombstones_that_arrived_are_counted() {
     let old = [void('a', ROOT), purge(OTHER), entry(ROOT, 1)];

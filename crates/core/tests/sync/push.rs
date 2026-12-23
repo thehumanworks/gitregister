@@ -17,6 +17,7 @@ fn push(ledger: &Ledger, tree: Tree, selected: &[usize], not_moved: bool) -> Pus
     session_push(&SessionPush {
         session: &key(ROOT),
         ledger,
+        known: ledger,
         tree: &tree,
         selected: &ids(selected),
         not_moved,
@@ -98,7 +99,7 @@ fn a_ref_gets_what_is_current_of_both_sides() {
     }
 }
 
-// REQ-SYNC-005
+// ARCHITECTURE section 5.5, step 7.
 #[test]
 fn a_snapshot_without_an_entry_means_that_the_ledger_has_moved() {
     let ledger = ledger([&entry(ROOT, 1), &entry(ROOT, 2)]);
@@ -188,7 +189,7 @@ fn a_snapshot_with_conflicting_entries_stays_where_it_is_and_goes_nowhere() {
     );
 }
 
-// REQ-SYNC-005
+// ARCHITECTURE section 5.5, step 7.
 #[test]
 fn an_invalid_tree_is_replaced_only_by_something() {
     let ledger = ledger([&entry(ROOT, 1)]);
@@ -270,6 +271,7 @@ fn a_write_has_only_current_snapshots_and_what_the_remote_had_of_them() {
         let push = session_push(&SessionPush {
             session: &key(ROOT),
             ledger: &case.ledger,
+            known: &case.ledger,
             tree: &case.tree,
             selected: &case.selected,
             not_moved: case.not_moved,
@@ -294,7 +296,7 @@ fn a_write_has_only_current_snapshots_and_what_the_remote_had_of_them() {
     });
 }
 
-// REQ-SYNC-005, REQ-PRIV-002
+// REQ-PRIV-002
 #[test]
 fn only_refs_that_something_can_happen_to_are_visited() {
     let (old, new) = (entry(ROOT, 1), Entry::new(ROOT, 2).replacing(1).record());
@@ -303,6 +305,7 @@ fn only_refs_that_something_can_happen_to_are_visited() {
         let refs: BTreeMap<_, _> = refs.into_iter().collect();
         let visit = Visit {
             ledger,
+            known: ledger,
             selection,
             refs: &refs,
         };
@@ -354,6 +357,13 @@ fn only_refs_that_something_can_happen_to_are_visited() {
             true,
         ),
         ("purged and gone from there", &purged, None, false),
+        ("an empty tree", &current, Some(Some(&[])), false),
+        (
+            "only one without an entry",
+            &current,
+            Some(Some(&[9])),
+            false,
+        ),
         ("without an entry", &current, Some(Some(&[1, 9])), false),
         ("unknown format", &unknown, Some(Some(&[1])), false),
         ("unknown format, not known", &unknown, Some(None), false),
@@ -389,8 +399,10 @@ fn the_sessions_to_visit_are_sorted_by_key() {
         .flat_map(|one| [entry(one, 1), purge(one)])
         .collect();
     let refs = sessions.map(|one| (key(one).id().clone(), None)).into();
+    let ledger = ledger(&entries);
     let visit = Visit {
-        ledger: &ledger(&entries),
+        ledger: &ledger,
+        known: &ledger,
         selection: &Selection::default(),
         refs: &refs,
     };

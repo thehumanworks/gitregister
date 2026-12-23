@@ -15,9 +15,10 @@ use register_core::sync::{
 use crate::support::{Rng, check};
 use crate::world::*;
 
-const CASES: u64 = 3_000;
-const MAX_SIZE: usize = 24;
+pub const CASES: u64 = 3_000;
+pub const MAX_SIZE: usize = 24;
 const SESSIONS: [&str; 4] = [ROOT, SUB, DEEP, OTHER];
+/// Two of 40 digits and two of 64.
 const COMMITS: [char; 4] = ['a', 'b', 'c', 'd'];
 
 fn an_entry(rng: &mut Rng) -> Record {
@@ -60,7 +61,7 @@ fn a_record(rng: &mut Rng) -> Record {
     }
 }
 
-fn a_world(rng: &mut Rng, size: usize) -> World {
+pub fn a_world(rng: &mut Rng, size: usize) -> World {
     let mut world = World::new();
     for _ in 0..rng.below(size + 1) {
         let record = a_record(rng);
@@ -92,7 +93,13 @@ fn a_world(rng: &mut Rng, size: usize) -> World {
             (1..=4).filter(|_| rng.below(4) < of).collect()
         };
         let (here, there) = (some(rng, 3), some(rng, 1));
-        world = world.here(session, &here).there(session, &there);
+        world = world.here(session, &here);
+        world = match rng.below(12) {
+            0 => world.tree(session, Tree::Newer),
+            1 => world.tree(session, Tree::Invalid),
+            2 => world,
+            _ => world.there(session, &there),
+        };
         if rng.below(5) == 0 {
             world = world.state(session, *rng.pick(&[State::Never, State::Allow]));
         }
@@ -240,7 +247,7 @@ fn every_selected_snapshot_has_its_entry_there_and_is_current_there() {
                 })
                 && !known.records_under("").any(is_newer)
                 && world.here[one.session.id()].contains(&one.snapshot)
-                && !world.there[one.session.id()].contains(&one.snapshot)
+                && !world.held_there(&one.session).contains(&one.snapshot)
         })
     });
 }
@@ -296,8 +303,10 @@ fn a_second_run_sends_nothing() {
         let mut world = world.clone();
         world.remote = after(&world.remote, &world.local, &first).unwrap();
         for one in &first.snapshots {
-            let held = world.there.entry(one.session.id().clone()).or_default();
+            let mut held = world.held_there(&one.session);
             held.insert(one.snapshot.clone());
+            let id = one.session.id().clone();
+            world.there.insert(id, Tree::Holds(held));
         }
         let second = world.select();
         second.records.is_empty() && second.snapshots.is_empty() && second.held == first.held
@@ -345,6 +354,7 @@ fn a_second_run_sends_nothing_of_a_session_with_more_snapshots_than_a_tree_holds
         let push = session_push(&SessionPush {
             session: &key(ROOT),
             ledger: &world.remote,
+            known: &world.local,
             tree: &Tree::Holds(ids(there)),
             selected: &sent,
             not_moved: false,
@@ -378,7 +388,8 @@ fn a_second_run_sends_nothing_of_a_session_with_more_snapshots_than_a_tree_holds
             .filter(|held| held.why == Why::OverLimit)
             .map(|held| held.what.clone())
             .collect();
-        world.there.insert(key(ROOT).id().clone(), tree.clone());
+        let there = Tree::Holds(tree.clone());
+        world.there.insert(key(ROOT).id().clone(), there);
         let second = world.select();
         tree == expected && held == over && second.records.is_empty() && second.snapshots.is_empty()
     });
@@ -432,11 +443,11 @@ fn whatever_the_remote_lacks_is_sent_or_held_back_with_a_reason() {
         };
         let is_path = |item: &Item, path: &str| match item {
             Item::Record(held) => held.as_str() == path,
-            Item::Session(_) | Item::Snapshot(..) => false,
+            Item::Session(_) | Item::Snapshot(..) | Item::Ref(_) => false,
         };
         let is_session = |item: &Item, session: &str| match item {
             Item::Session(held) => held.as_str() == session,
-            Item::Record(_) | Item::Snapshot(..) => false,
+            Item::Record(_) | Item::Snapshot(..) | Item::Ref(_) => false,
         };
         let records = world.local.records_under("").all(|(path, stored)| {
             if world.remote.get(path).is_some() {
@@ -456,7 +467,7 @@ fn whatever_the_remote_lacks_is_sent_or_held_back_with_a_reason() {
         let known = world.local.merge(&world.remote).unwrap();
         let contents = known.sessions().into_iter().all(|state| {
             let session = state.session();
-            let missing = |id: &&SnapshotId| !world.there[session.id()].contains(*id);
+            let missing = |id: &&SnapshotId| !world.held_there(session).contains(*id);
             world.level == Level::Ledger
                 || state.current().iter().filter(missing).all(|id| {
                     let is_sent =

@@ -9,7 +9,10 @@ use register_core::record::{
     SessionParts, Stats, StatsParts, Tombstone, TranscriptInfo, Void,
 };
 use register_core::sync::commits::Standing;
-use register_core::sync::{Input, Item, Level, Selection, Snapshots, State, States, Why, select};
+use register_core::sync::{
+    Input, Item, Level, Push, Selection, SessionPush, Snapshots, State, States, Tree, Trees, Visit,
+    Why, after, select, session_push, sessions_to_visit,
+};
 use register_kernel::names::{LEDGER_FORMAT, LedgerPath, ledger_path};
 use register_kernel::sha256::hex_digest;
 
@@ -28,9 +31,14 @@ pub fn time(seconds: u64) -> Time {
     Time::new(seconds).unwrap()
 }
 
-/// The commit whose ID repeats `digit`.
+/// The commit whose ID repeats `digit`: 64 times for every other digit, as in a repository with SHA-256, and 40 times for
+/// the rest.
 pub fn commit(digit: char) -> CommitId {
-    CommitId::new(&digit.to_string().repeat(40)).unwrap()
+    let digits = match digit {
+        'b' | 'd' | 'f' | '1' => 64,
+        _ => 40,
+    };
+    CommitId::new(&digit.to_string().repeat(digits)).unwrap()
 }
 
 /// A snapshot ID. A smaller number has a smaller ID.
@@ -128,6 +136,13 @@ pub fn link(digit: char, session: &str) -> Record {
     Record::new(Body::Link(link.unwrap())).unwrap()
 }
 
+/// The link of a person that answers nothing.
+pub fn by_hand(digit: char, session: &str) -> Record {
+    let (of, session) = (commit(digit), key(session));
+    let link = Link::new(of, session, LinkKind::Manual, vec![], None, vec![], time(1));
+    Record::new(Body::Link(link.unwrap())).unwrap()
+}
+
 /// The link of a person that answers `void`.
 pub fn manual(digit: char, session: &str, void: &Record) -> Record {
     let (of, session) = (commit(digit), key(session));
@@ -210,7 +225,7 @@ pub struct World {
     pub states: States,
     pub commits: BTreeMap<CommitId, Standing>,
     pub here: Snapshots,
-    pub there: Snapshots,
+    pub there: Trees,
 }
 
 /// An item that is held back, as a test names it.
@@ -219,6 +234,7 @@ pub enum What {
     Record(String),
     Session(&'static str),
     Snapshot(&'static str, usize),
+    Ref(&'static str),
 }
 
 pub fn of(record: &Record) -> What {
@@ -244,7 +260,7 @@ impl World {
             states: States::new(),
             commits: BTreeMap::new(),
             here: Snapshots::new(),
-            there: Snapshots::new(),
+            there: Trees::new(),
         }
     }
 
@@ -291,9 +307,66 @@ impl World {
         self
     }
 
-    pub fn there(mut self, session: &str, numbers: &[usize]) -> World {
-        self.there.insert(key(session).id().clone(), ids(numbers));
+    pub fn there(self, session: &str, numbers: &[usize]) -> World {
+        self.tree(session, Tree::Holds(ids(numbers)))
+    }
+
+    pub fn tree(mut self, session: &str, tree: Tree) -> World {
+        self.there.insert(key(session).id().clone(), tree);
         self
+    }
+
+    /// The snapshots that a readable tree on the remote holds.
+    pub fn held_there(&self, session: &SessionKey) -> BTreeSet<SnapshotId> {
+        match self.there.get(session.id()) {
+            Some(Tree::Holds(held)) => held.clone(),
+            _ => BTreeSet::new(),
+        }
+    }
+
+    /// What step 7 does after the selected records are on the remote: for each session that it visits, its push. The host
+    /// knows what the readable trees hold, unless `is_unknown`.
+    pub fn pushes(&self, is_unknown: bool) -> BTreeMap<SessionKey, Push> {
+        let selection = self.select();
+        let known = self.local.merge(&self.remote).unwrap();
+        let ledger = after(&self.remote, &self.local, &selection).unwrap();
+        let there = self.there.iter().filter(|(_, tree)| **tree != Tree::Absent);
+        let refs = there.map(|(id, tree)| {
+            let held = match tree {
+                Tree::Holds(held) if !is_unknown => Some(held.clone()),
+                _ => None,
+            };
+            (id.clone(), held)
+        });
+        let visited = sessions_to_visit(&Visit {
+            ledger: &ledger,
+            known: &known,
+            selection: &selection,
+            refs: &refs.collect(),
+        });
+        let push = |session: SessionKey| {
+            let sent = selection
+                .snapshots
+                .iter()
+                .filter(|one| one.session == session);
+            let selected = sent.map(|one| one.snapshot.clone()).collect();
+            let ask = |not_moved| {
+                session_push(&SessionPush {
+                    session: &session,
+                    ledger: &ledger,
+                    known: &known,
+                    tree: self.there.get(session.id()).unwrap_or(&Tree::Absent),
+                    selected: &selected,
+                    not_moved,
+                })
+            };
+            let push = match ask(false) {
+                Push::LookAgain => ask(true),
+                push => push,
+            };
+            (session, push)
+        };
+        visited.into_iter().map(push).collect()
     }
 
     pub fn select(&self) -> Selection {
@@ -353,6 +426,7 @@ fn named(item: &Item) -> What {
     match item {
         Item::Record(path) => What::Record(path.as_str().to_string()),
         Item::Session(session) => What::Session(name(session)),
+        Item::Ref(session) => What::Ref(name(session)),
         Item::Snapshot(session, id) => {
             let number = usize::from_str_radix(id.as_str(), 16).unwrap();
             What::Snapshot(name(session), number)

@@ -2,11 +2,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::ancestry::Ancestry;
 use super::file::{self, FileError, Parsed, field, text};
-use super::view::entries;
 use crate::ids::{SessionId, SessionKey, Time};
 use crate::ledger::Ledger;
-use crate::record::Scope;
 
 /// The type of the state file.
 const TYPE: &str = "sharing";
@@ -83,74 +82,67 @@ pub enum Sharing {
 /// Whether `session` may be shared, by its own state, or else by that of the nearest session above it that has one, or
 /// else by the scope that its entries and those of the sessions above it state.
 ///
-/// Where entries disagree about the session above, the most private of the answers counts.
+/// Where entries disagree about the session above, the most private of the answers counts. This reads the whole ledger, so
+/// it is for a question about one session.
 pub fn effective(session: &SessionKey, ledger: &Ledger, states: &States) -> Sharing {
-    let state_of = |session: &SessionKey| states.get(session.id()).copied();
-    match state_of(session) {
-        Some(State::Never) => return Sharing::Never,
-        Some(State::Allow) => return Sharing::Allow,
-        None => {}
-    }
-    // What is above a session with a state does not matter: that state covers what is below it.
-    let above = Above::of(session, ledger, |above| state_of(above).is_none());
-    let is_never = |session: &SessionKey| state_of(session) == Some(State::Never);
-    if above.sessions.iter().any(is_never) {
-        return Sharing::Never;
-    }
-    let line = ledger.ancestors(session);
-    let nearest = line.into_iter().find_map(state_of);
-    if above.agreed && nearest == Some(State::Allow) {
-        return Sharing::Allow;
-    }
-    let is_mixed = |session: &SessionKey| {
-        let mut entries = entries(ledger, session);
-        entries.any(|entry| entry.body().scope() == Scope::Mixed)
-    };
-    Sharing::Default {
-        shared: !is_mixed(session) && !above.sessions.iter().any(is_mixed),
-    }
+    Sharings::new(ledger, &Ancestry::new(ledger), states).of(session)
 }
 
-/// The sessions that started a session, those that started them, and so on, by every entry there is.
-///
-/// `Ledger::ancestors` settles entries that disagree by one of them, and ends where a session has no entry. That is right
-/// for showing a family. Here one false entry could free a session from a private one that way, so whatever makes a
-/// session more private is looked for in all of these.
-pub(super) struct Above {
-    /// All of them, without the session itself.
-    pub(super) sessions: Vec<SessionKey>,
-    /// True when no session on the way has entries that disagree.
-    pub(super) agreed: bool,
+/// Whether each session of a ledger may be shared. All of them take about as long as one.
+pub(super) struct Sharings<'a> {
+    ledger: &'a Ledger,
+    states: &'a States,
+    /// The sessions without a state of their own that get `Never` from above.
+    private: BTreeSet<&'a SessionKey>,
+    /// Those that are of mixed scope, or have a session of mixed scope above them.
+    mixed: BTreeSet<&'a SessionKey>,
+    /// Those whose entries disagree about what is above them, or those of a session above.
+    disputed: BTreeSet<&'a SessionKey>,
 }
 
-impl Above {
-    /// What is above `session`. The search does not go on above a session for which `goes_on` is false.
-    pub(super) fn of(
-        session: &SessionKey,
-        ledger: &Ledger,
-        goes_on: impl Fn(&SessionKey) -> bool,
-    ) -> Above {
-        let mut above = Above {
-            sessions: Vec::new(),
-            agreed: true,
-        };
-        let mut seen = BTreeSet::from([session.clone()]);
-        let mut waiting = vec![session.clone()];
-        // A session waits once at most, so the loop ends.
-        while let Some(session) = waiting.pop() {
-            let parents = entries(ledger, &session).map(|entry| entry.body().parent().cloned());
-            let parents: BTreeSet<Option<SessionKey>> = parents.collect();
-            above.agreed &= parents.len() < 2;
-            for parent in parents.into_iter().flatten() {
-                if !seen.insert(parent.clone()) {
-                    continue;
-                }
-                if goes_on(&parent) {
-                    waiting.push(parent.clone());
-                }
-                above.sessions.push(parent);
-            }
+impl<'a> Sharings<'a> {
+    pub(super) fn new(
+        ledger: &'a Ledger,
+        ancestry: &Ancestry<'a>,
+        states: &'a States,
+    ) -> Sharings<'a> {
+        let state_of = |session: &SessionKey| states.get(session.id()).copied();
+        // What is above a session with a state does not matter: that state covers what is below it.
+        let is_open = |session: &SessionKey| state_of(session).is_none();
+        let private = ancestry.parents();
+        let private = private.filter(|session| state_of(session) == Some(State::Never));
+        let mut mixed = ancestry.below(ancestry.mixed().iter().copied(), is_open);
+        mixed.extend(ancestry.mixed());
+        let own: Vec<_> = ancestry.disputed().filter(|one| is_open(one)).collect();
+        let mut disputed = ancestry.below(own.iter().copied(), is_open);
+        disputed.extend(own);
+        Sharings {
+            ledger,
+            states,
+            private: ancestry.below(private, is_open),
+            mixed,
+            disputed,
         }
-        above
+    }
+
+    pub(super) fn of(&self, session: &SessionKey) -> Sharing {
+        let state_of = |session: &SessionKey| self.states.get(session.id()).copied();
+        match state_of(session) {
+            Some(State::Never) => return Sharing::Never,
+            Some(State::Allow) => return Sharing::Allow,
+            None => {}
+        }
+        if self.private.contains(session) {
+            return Sharing::Never;
+        }
+        // The line of ancestors has 16 steps at most.
+        let line = self.ledger.ancestors(session);
+        let nearest = line.into_iter().find_map(state_of);
+        if nearest == Some(State::Allow) && !self.disputed.contains(session) {
+            return Sharing::Allow;
+        }
+        Sharing::Default {
+            shared: !self.mixed.contains(session),
+        }
     }
 }

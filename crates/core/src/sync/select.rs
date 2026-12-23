@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::commits::Standing;
-use super::push::tree_of;
+use super::push::{Tree, gone, tree_of};
 use super::view::{View, has_unknown_format, known, pair_of};
 use super::{Level, States};
 use crate::ids::{CommitId, SessionId, SessionKey, SnapshotId};
@@ -12,6 +12,9 @@ use crate::record::{Body, EnvelopeKey, Record, SessionEntry};
 
 /// The snapshots that a place holds, by session.
 pub type Snapshots = BTreeMap<SessionId, BTreeSet<SnapshotId>>;
+
+/// The refs of sessions in one place, by session.
+pub type Trees = BTreeMap<SessionId, Tree>;
 
 /// What the selection depends on.
 #[derive(Debug, Clone, Copy)]
@@ -28,8 +31,8 @@ pub struct Input<'a> {
     pub commits: &'a BTreeMap<CommitId, Standing>,
     /// The snapshots whose content is in the store: `Judged::used` of the session trees there.
     pub here: &'a Snapshots,
-    /// The snapshots that the session refs of the remote hold.
-    pub there: &'a Snapshots,
+    /// The session refs of the remote. A session that is not here has none.
+    pub there: &'a Trees,
 }
 
 /// The path of a record in a ledger: a class, IDs, and nothing else. Only `select` makes one, from a ledger.
@@ -63,6 +66,8 @@ pub enum Item {
     Session(SessionKey),
     /// The content of one snapshot.
     Snapshot(SessionKey, SnapshotId),
+    /// What should be removed from the ref of a session on the remote, which stays as it is.
+    Ref(SessionKey),
 }
 
 /// Why something is held back.
@@ -75,7 +80,8 @@ pub enum Why {
     MixedScope,
     /// This many commits that it is about are not published for the remote, and none that is.
     Unpublished(usize),
-    /// The session has this many other commits that are only local.
+    /// The session has this many other commits that are only local. They are counted for the session and the nearest above
+    /// it, 64 in all, which is more than an honest family has.
     PendingWork(usize),
     /// The session was purged, or one above it.
     Purged,
@@ -87,6 +93,10 @@ pub enum Why {
     OverLimit,
     /// The store does not have the content.
     NoContentHere,
+    /// The ref of the session on the remote has a tree of a newer format.
+    NewerTree,
+    /// The ref of the session on the remote has an invalid tree, and nothing goes that would replace it.
+    InvalidTree,
     /// The session has no link that counts and that the remote has or gets.
     NoLinkShared,
 }
@@ -106,7 +116,8 @@ pub struct Selection {
     pub records: Vec<RecordPath>,
     /// The snapshots to send, sorted by session key, then by ID.
     pub snapshots: Vec<Sending>,
-    /// What is held back: records by path, then sessions by key, then snapshots by session key and ID.
+    /// What is held back: records by path, then sessions by key, then snapshots by session key and ID,
+    /// then refs by session key.
     pub held: Vec<Held>,
 }
 
@@ -147,8 +158,9 @@ pub fn select(input: &Input<'_>) -> Selection {
             },
         }
     }
+    let gates = view.gates(standing);
     for state in known.sessions() {
-        let gate = view.gate(state.session(), standing);
+        let gate = gates.of(state.session());
         let lacking = lacking.remove(state.session()).unwrap_or_default();
         found.session(input, &known, &state, gate, lacking);
     }
@@ -241,26 +253,55 @@ impl Found {
         } else {
             waiting.extend(lacking.tombstones);
         }
-        let there = input.there.get(session.id());
+        let unknown = has_unknown_format(known, session);
+        let is_sent = self.content(input, state, gate, !waiting.is_empty(), unknown);
+        // What should leave a ref that cannot be read, or not by this version. A purge deletes the ref whatever it holds, and
+        // over a record of unknown format nothing is decided.
+        if state.purged() || unknown || gone(known, state).is_empty() {
+            return;
+        }
+        let why = match input.there.get(session.id()) {
+            Some(Tree::Newer) => Why::NewerTree,
+            Some(Tree::Invalid) if !is_sent => Why::InvalidTree,
+            Some(Tree::Absent | Tree::Invalid | Tree::Holds(_)) | None => return,
+        };
+        self.hold(Item::Ref(session.clone()), why);
+    }
+
+    /// Adds the content of a session, or why it is held back, which is also the reason for the records that wait. True when
+    /// any content goes.
+    fn content(
+        &mut self,
+        input: &Input<'_>,
+        state: &SessionState,
+        gate: Result<(), Why>,
+        has_waiting: bool,
+        unknown: bool,
+    ) -> bool {
+        let session = state.session();
+        let tree = input.there.get(session.id());
+        let there = match tree {
+            Some(Tree::Holds(held)) => Some(held),
+            Some(Tree::Absent | Tree::Newer | Tree::Invalid) | None => None,
+        };
         let is_missing = |id: &&SnapshotId| {
             input.level == Level::All && !there.is_some_and(|there| there.contains(*id))
         };
         let missing: Vec<&SnapshotId> = state.current().iter().filter(is_missing).collect();
-        if waiting.is_empty() && missing.is_empty() {
-            return;
+        if !has_waiting && missing.is_empty() {
+            return false;
         }
-        let why = match gate {
-            Err(why) => Some(why),
-            Ok(()) => has_unknown_format(known, session).then_some(Why::UnknownFormat),
-        };
+        let why = gate.err().or(unknown.then_some(Why::UnknownFormat));
         if let Some(why) = why {
-            return self.hold(Item::Session(session.clone()), why);
+            self.hold(Item::Session(session.clone()), why);
+            return false;
         }
         let here = input.here.get(session.id());
         let mut candidates: BTreeMap<&SnapshotId, &SessionEntry> = BTreeMap::new();
         for id in missing {
             let is_here = here.is_some_and(|here| here.contains(id));
             let why = match state.entries(id) {
+                _ if tree == Some(&Tree::Newer) => Why::NewerTree,
                 [entry] if is_here => {
                     candidates.insert(id, entry);
                     continue;
@@ -273,11 +314,13 @@ impl Found {
         let current = state.current().iter();
         let kept = current.filter(|id| there.is_some_and(|there| there.contains(*id)));
         let tree = tree_of(kept, candidates.keys().copied());
+        let mut is_sent = false;
         for (id, entry) in candidates {
             if !tree.contains(id) {
                 self.hold(Item::Snapshot(session.clone(), id.clone()), Why::OverLimit);
                 continue;
             }
+            is_sent = true;
             self.snapshots.insert(Sending {
                 session: session.clone(),
                 snapshot: id.clone(),
@@ -285,6 +328,7 @@ impl Found {
                 redactions: entry.body().stats().redactions(),
             });
         }
+        is_sent
     }
 }
 

@@ -183,6 +183,7 @@ fn push_after(world: &World, there: &[usize]) -> Push {
     let refs = BTreeMap::from([(key(ROOT).id().clone(), Some(ids(there)))]);
     let visit = Visit {
         ledger: &ledger,
+        known: &world.local,
         selection: &selection,
         refs: &refs,
     };
@@ -193,6 +194,7 @@ fn push_after(world: &World, there: &[usize]) -> Push {
     session_push(&SessionPush {
         session: &key(ROOT),
         ledger: &ledger,
+        known: &world.local,
         tree: &Tree::Holds(ids(there)),
         selected: &sent.map(|one| one.snapshot.clone()).collect(),
         not_moved: false,

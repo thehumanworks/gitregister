@@ -29,6 +29,8 @@ pub struct SessionPush<'a> {
     pub session: &'a SessionKey,
     /// The remote's ledger, after the selected records were published.
     pub ledger: &'a Ledger,
+    /// The local ledger, merged with the remote's in this run. It can have records of unknown format that the remote lacks.
+    pub known: &'a Ledger,
     /// The ref of the session on the remote.
     pub tree: &'a Tree,
     /// The snapshots selected for the session.
@@ -89,7 +91,7 @@ pub fn session_push(input: &SessionPush<'_>) -> Push {
             Tree::Newer | Tree::Invalid | Tree::Holds(_) => Push::Delete,
         };
     }
-    if has_unknown_format(input.ledger, input.session) {
+    if is_unknown(input.ledger, input.known, input.session) {
         return Push::Leave(Left::UnknownFormat);
     }
     let nothing = BTreeSet::new();
@@ -143,6 +145,8 @@ pub(super) fn tree_of<'a>(
 pub struct Visit<'a> {
     /// The remote's ledger, after the selected records were published.
     pub ledger: &'a Ledger,
+    /// The local ledger, merged with the remote's in this run. It can have records of unknown format that the remote lacks.
+    pub known: &'a Ledger,
     pub selection: &'a Selection,
     /// The session refs on the remote, each with the snapshots it holds when that is known without fetching it.
     pub refs: &'a BTreeMap<SessionId, Option<BTreeSet<SnapshotId>>>,
@@ -164,7 +168,7 @@ pub fn sessions_to_visit(input: &Visit<'_>) -> Vec<SessionKey> {
                     Some(held) => !gone.is_disjoint(held),
                     None => !gone.is_empty(),
                 };
-                is_there && !has_unknown_format(input.ledger, session)
+                is_there && !is_unknown(input.ledger, input.known, session)
             }
         };
         if is_visited {
@@ -172,6 +176,12 @@ pub fn sessions_to_visit(input: &Visit<'_>) -> Vec<SessionKey> {
         }
     }
     sessions.into_iter().collect()
+}
+
+/// True when either ledger has an entry or a tombstone of unknown format for a session. One that only this clone has does
+/// not go to the remote, and still nothing is decided over it (FORMATS section 3.0).
+fn is_unknown(ledger: &Ledger, known: &Ledger, session: &SessionKey) -> bool {
+    has_unknown_format(ledger, session) || has_unknown_format(known, session)
 }
 
 /// The snapshots that the ledger knows and does not call current. One without an entry or a tombstone is not among them:

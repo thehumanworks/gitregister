@@ -6,6 +6,7 @@
 //! less: a commit without an answer is unpublished work, and entries that disagree about where a session comes from
 //! never make it less private.
 
+mod ancestry;
 mod cleanup;
 pub mod commits;
 pub mod consent;
@@ -19,7 +20,7 @@ pub use cleanup::{Arrived, Cleanup, arrived, local_cleanup};
 pub use file::{FileError, Parsed};
 pub use push::{Left, Push, SessionPush, Tree, Visit, session_push, sessions_to_visit};
 pub use select::{
-    Held, Input, Item, RecordPath, Selection, Sending, Snapshots, Why, after, select,
+    Held, Input, Item, RecordPath, Selection, Sending, Snapshots, Trees, Why, after, select,
 };
 pub use sharing::{Sharing, State, StateFile, States, effective};
 

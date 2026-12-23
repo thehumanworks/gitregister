@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use super::States;
-use super::view::{Open, View, entries, known, pair_of};
+use super::view::{View, known, pair_of};
 use crate::ids::CommitId;
 use crate::ledger::Ledger;
 
@@ -33,11 +33,6 @@ pub fn commits_to_ask(local: &Ledger, remote: &Ledger, states: &States) -> BTree
             commits.insert(commit.clone());
         }
     }
-    // Pending work holds back nothing of a session that the user allowed, or that has no entry.
-    for session in view.sessions() {
-        if view.open(session) == Ok(Open::ByDefault) && entries(&known, session).next().is_some() {
-            commits.extend(view.work(session).map(|link| link.commit.clone()));
-        }
-    }
+    commits.extend(view.can_hold_back().cloned());
     commits
 }
