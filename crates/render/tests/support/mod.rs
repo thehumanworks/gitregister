@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::thread;
 
 use register_adapters::{
-    Entry, Format, Kind, Limits, Moment, Status, Times, Tool, facts, write_view,
+    Entry, Format, Kind, Limits, Links, Moment, Status, Times, Tool, facts, write_view,
 };
 use register_core::ids::{CommitId, SessionKey, Time};
 use register_core::json::{Json, write};
@@ -22,12 +22,19 @@ use register_render::{Kinds, Session, html, markdown};
 pub mod adapters;
 pub use adapters::{Rng, parse_json};
 
+/// What the page is told of the links.
+#[derive(Clone, Copy)]
+pub enum Known {
+    Whole,
+    Part,
+    NotRead,
+}
+
 /// A session with everything that a page is made from.
 pub struct Case {
     pub manifest: Manifest,
     pub links: Vec<CommitId>,
-    /// Whether the page is told of the links, or that they were not read.
-    pub are_links_read: bool,
+    pub known: Known,
     pub entries: Option<Vec<Entry>>,
 }
 
@@ -44,7 +51,11 @@ impl Case {
     pub fn session(&self) -> Session<'_> {
         Session {
             manifest: &self.manifest,
-            links: self.are_links_read.then_some(&self.links),
+            links: match self.known {
+                Known::Whole => Links::Whole(&self.links),
+                Known::Part => Links::Part(&self.links),
+                Known::NotRead => Links::NotRead,
+            },
         }
     }
 
@@ -95,7 +106,7 @@ pub fn case(entries: Option<Vec<Entry>>) -> Case {
     Case {
         manifest: Manifest::new(body, Some("A title".to_string())).unwrap(),
         links: adapters::links(),
-        are_links_read: true,
+        known: Known::Whole,
         entries,
     }
 }
@@ -353,7 +364,7 @@ pub fn hostile_case(rng: &mut Rng, size: usize) -> Case {
     Case {
         manifest: Manifest::new(body, title).unwrap(),
         links,
-        are_links_read: true,
+        known: Known::Whole,
         entries: maybe(rng, |rng| {
             (0..rng.below(size + 1))
                 .map(|_| hostile_entry(rng, size))
@@ -670,10 +681,16 @@ pub fn expected_facts(case: &Case) -> Vec<(&'static str, Said)> {
     let commits = at(&["links"]);
     let commits = commits.as_array().unwrap().iter();
     let commits = commits.map(|link| link.get("ref").unwrap().as_str().unwrap().to_string());
-    let linked = match case.are_links_read {
-        true => Said::Commits(commits.collect()),
-        false => Said::Ours("not read, because the register is too large".to_string()),
+    let linked = match case.known {
+        Known::Part if case.links.is_empty() => {
+            Said::Ours("none that this version can read".to_string())
+        }
+        Known::Whole | Known::Part => Said::Commits(commits.collect()),
+        Known::NotRead => Said::Ours("not read, because the register is too large".to_string()),
     };
+    let unread = matches!(case.known, Known::Part).then(|| {
+        Said::Ours("some records of links are of a newer format and may be about this session: update gitregister to read them".to_string())
+    });
     let stats = case.manifest.body().stats();
     let plural = |count: u64, noun: &str| {
         let end = if count == 1 { "" } else { "s" };
@@ -714,6 +731,7 @@ pub fn expected_facts(case: &Case) -> Vec<(&'static str, Said)> {
             number("tokens").map(|tokens| Said::Ours(grouped(tokens))),
         ),
         ("Linked commits", Some(linked)),
+        ("Unread links", unread),
         ("Transcript", Some(Said::Ours(transcript.to_string()))),
         ("Session", Some(Said::Text(session))),
         ("Session ID", text(&at(&["id"]))),

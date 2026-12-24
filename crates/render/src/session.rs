@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use register_adapters::{Entry, Kind, Moment, active_millis};
+use register_adapters::{Entry, Kind, Links, Moment, active_millis};
 use register_core::ids::{CommitId, Time};
 use register_core::record::Manifest;
 
@@ -12,9 +12,9 @@ use crate::words::Words;
 #[derive(Clone, Copy)]
 pub struct Session<'a> {
     pub manifest: &'a Manifest,
-    /// The commits that the session is linked to, by a link that is not void. A page has each once, in the order of
-    /// the IDs, however they are passed. None when they could not be read, and the page then says so.
-    pub links: Option<&'a [CommitId]>,
+    /// The commits that the session is linked to. A page has each once, in the order of the IDs, however they are passed,
+    /// and says so when they are not known to be all.
+    pub links: Links<'a>,
 }
 
 /// The kinds of entries to show, at least one.
@@ -71,6 +71,8 @@ impl Kinds {
 pub(crate) const WHOLE_SESSION: &str = " The facts above are those of the whole session.";
 /// Stands where a transcript has nothing to show.
 pub(crate) const NO_ENTRIES: &str = "No entries to show.";
+/// Stands under the linked commits when a newer version recorded some of the links or withdrawals.
+const NEWER_LINKS: &str = "some records of links are of a newer format and may be about this session: update gitregister to read them";
 /// Stands for the text of a prompt or a response that has none.
 pub(crate) const NO_TEXT: &str = "(no text)";
 
@@ -138,11 +140,19 @@ impl<'a> Session<'a> {
             (
                 "Linked commits",
                 Some(match self.links {
-                    Some(links) => Value::Commits(links.iter().collect()),
-                    None => {
+                    Links::Part([]) => Value::Ours(Words::fixed("none that this version can read")),
+                    Links::Whole(links) | Links::Part(links) => {
+                        Value::Commits(links.iter().collect())
+                    }
+                    Links::NotRead => {
                         Value::Ours(Words::fixed("not read, because the register is too large"))
                     }
                 }),
+            ),
+            (
+                "Unread links",
+                matches!(self.links, Links::Part(_))
+                    .then(|| Value::Ours(Words::fixed(NEWER_LINKS))),
             ),
             ("Transcript", Some(Value::Ours(Words::fixed(transcript)))),
             ("Session", Some(Value::Text(body.session().as_str()))),

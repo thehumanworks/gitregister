@@ -8,7 +8,7 @@ use register_adapters::{Entry, Kind};
 use register_core::json::write;
 use register_render::{Kinds, html};
 use support::{
-    CWD_MARK, Case, Said, argument_pairs, by_case, case, check_hostile, difference, entry,
+    CWD_MARK, Case, Known, Said, argument_pairs, by_case, case, check_hostile, difference, entry,
     expected_facts, html_events, json_problems, kind_word, readable_time, visible, visible_json,
     word_for,
 };
@@ -306,12 +306,38 @@ const HEADING: [&str; 4] = [
 #[test]
 fn links_that_were_not_read_are_a_fact_like_the_others() {
     let mut unread = case(Some(vec![entry(Kind::Prompt)]));
-    unread.are_links_read = false;
+    unread.known = Known::NotRead;
     let page = unread.html(Kinds::ALL);
     let words = "not read, because the register is too large";
     assert_eq!(page.matches(words).count(), 1, "{page}");
     let wanted = expected(&unread, Kinds::ALL, None);
     assert_eq!(difference(&html_events(&[page])[0], &wanted), None);
+}
+
+// REQ-QUERY-005, REQ-NFR-007, FORMATS section 8: links that may not be all are shown, with a fact that says so. None of them
+// is not "none".
+#[test]
+fn links_that_may_not_be_all_have_a_fact_beside_them() {
+    let mut part = case(Some(vec![entry(Kind::Prompt)]));
+    part.known = Known::Part;
+    let mut empty = case(Some(vec![entry(Kind::Prompt)]));
+    empty.known = Known::Part;
+    empty.links.clear();
+    for (case, lacks) in [(&part, false), (&empty, true)] {
+        let page = case.html(Kinds::ALL);
+        assert_eq!(
+            page.matches("some records of links are of a newer format")
+                .count(),
+            1
+        );
+        assert_eq!(
+            page.contains("none that this version can read"),
+            lacks,
+            "{page}"
+        );
+        let wanted = expected(case, Kinds::ALL, None);
+        assert_eq!(difference(&html_events(&[page])[0], &wanted), None);
+    }
 }
 
 // REQ-QUERY-005

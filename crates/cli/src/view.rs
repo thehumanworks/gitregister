@@ -242,9 +242,9 @@ pub fn reasons(link: &LogicalLink) -> Vec<String> {
 fn reason(evidence: &Evidence, from: &str) -> String {
     match evidence {
         Evidence::Env(_) => "the committing process had the agent's marker".to_string(),
-        // What was observed, and no more: the command need not have made the commit (ARCHITECTURE section 5.2).
+        // What was observed, and no more: `echo git commit` names such a command too (ARCHITECTURE section 5.2).
         Evidence::ToolCommit => {
-            "a shell command of the session ran Git while the commit was made, or printed its ID"
+            "heuristic: a shell command of the session ran when the commit was made, and names a committing Git command or printed the ID"
                 .to_string()
         }
         Evidence::Files(MOST_FILES) => {
@@ -332,7 +332,7 @@ mod tests {
             ("env:codex", "the committing process had the agent's marker"),
             (
                 "tool-commit",
-                "a shell command of the session ran Git while the commit was made, or printed its ID",
+                "heuristic: a shell command of the session ran when the commit was made, and names a committing Git command or printed the ID",
             ),
             ("files:1", "the session edited 1 file of the commit"),
             (

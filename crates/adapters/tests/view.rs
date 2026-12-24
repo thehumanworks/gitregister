@@ -8,7 +8,8 @@ use std::iter::{Empty, repeat_n};
 use std::rc::Rc;
 
 use register_adapters::{
-    Entry, Format, Kind, Limits, Moment, Status, Tool, facts, write_filtered_view, write_view,
+    Entry, Format, Kind, Limits, Links, Moment, Status, Tool, facts, write_filtered_view,
+    write_view,
 };
 use register_core::ids::CommitId;
 use register_core::json::{Json, write};
@@ -311,12 +312,12 @@ fn a_view_without_links_or_entries_has_empty_lists() {
     );
 }
 
-// REQ-QUERY-005, REQ-NFR-007, FORMATS section 8: links that were not read are said to be missing. Nothing else in the view
-// changes, and a view with the links is the one that `write_view` gives.
+// REQ-QUERY-005, REQ-NFR-007, FORMATS section 8: links that were not read, or not all, are said to be missing. Nothing else in
+// the view changes, and a view with the links is the one that `write_view` gives.
 #[test]
 fn links_that_were_not_read_are_named() {
     let entries = [entry(Kind::Prompt)];
-    let view = |links: Option<&[CommitId]>, is_local: bool| {
+    let view = |links: Links<'_>, is_local: bool| {
         let mut out = String::new();
         let entries = is_local.then(|| entries.iter().cloned());
         write_filtered_view(&some_manifest(), links, entries, |_| true, &mut out).unwrap();
@@ -330,13 +331,18 @@ fn links_that_were_not_read_are_named() {
             "\"redacted\":[\"transcript\",\"links\"]",
         ),
     ] {
-        let none = view(Some(&[]), is_local);
+        let none = view(Links::Whole(&[]), is_local);
         assert!(none.contains(before) && none.contains("\"links\":[],"));
-        assert_eq!(view(None, is_local), none.replace(before, after));
+        assert_eq!(view(Links::NotRead, is_local), none.replace(before, after));
+        // Those of a list that may lack some are there, as they are in one that lacks none.
+        let whole = view(Links::Whole(&links()), is_local);
+        let part = view(Links::Part(&links()), is_local);
+        assert!(whole.contains(before) && !whole.contains("\"links\":[],"));
+        assert_eq!(part, whole.replace(before, after));
         let mut same = String::new();
         let all = is_local.then(|| entries.iter().cloned());
         write_view(&some_manifest(), &links(), all, &mut same).unwrap();
-        assert_eq!(view(Some(&links()), is_local), same);
+        assert_eq!(whole, same);
     }
 }
 
@@ -365,7 +371,14 @@ fn a_filter_leaves_every_number_alone() {
         let mut out = String::new();
         let is_shown = |entry: &Entry| shown.contains(&entry.kind);
         let all = Some(entries.iter().cloned());
-        write_filtered_view(&some_manifest(), Some(&links()), all, is_shown, &mut out).unwrap();
+        write_filtered_view(
+            &some_manifest(),
+            Links::Whole(&links()),
+            all,
+            is_shown,
+            &mut out,
+        )
+        .unwrap();
         let kept = entries.iter().filter(|entry| is_shown(entry));
         let kept = view_of(kept.cloned().collect());
         let Json::Object(members) = parse_json(&out) else {

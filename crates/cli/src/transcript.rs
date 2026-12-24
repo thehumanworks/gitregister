@@ -5,7 +5,7 @@
 
 mod missing;
 
-use register_adapters::AdapterError;
+use register_adapters::{AdapterError, Links};
 use register_core::ids::{CommitId, SessionKey, SnapshotId};
 use register_core::ledger::Ledger;
 use register_core::query::{Current, Standing, removed_at, session_facts, showing};
@@ -47,6 +47,8 @@ struct Known {
     ledger: Ledger,
     /// The commits that it is linked to. None when the ledger is too large to look for them.
     links: Option<Vec<CommitId>>,
+    /// Whether there is a link or a withdrawal of a newer format, of whatever commit. It does not say of which session.
+    has_newer_links: bool,
     /// Whether a record of a newer format can be about the session.
     may_be_incomplete: bool,
 }
@@ -143,6 +145,7 @@ fn known(
             let links = pairs.map(|pair| pair.commit().clone()).collect();
             Known {
                 links: Some(links),
+                has_newer_links: has_newer_links(&ledger),
                 may_be_incomplete: has_records_of_any_session(&ledger) || is_newer(&ledger),
                 ledger,
             }
@@ -152,11 +155,18 @@ fn known(
             let part = open(machine, layout).read_ledger_part(head, &[], &ids)?;
             Known {
                 links: None,
+                has_newer_links: false,
                 may_be_incomplete: part.has_unknown_classes || is_newer(&part.ledger),
                 ledger: part.ledger,
             }
         }
     })
+}
+
+fn has_newer_links(ledger: &Ledger) -> bool {
+    let records = ["links/", "voids/"].map(|class| ledger.records_under(class));
+    let mut records = records.into_iter().flatten();
+    records.any(|(_, stored)| stored.known().is_none())
 }
 
 /// The snapshot to show: the one that was asked for, or the one that readers show (FORMATS section 3.3).
@@ -261,16 +271,20 @@ fn page(
         notes.push(UNKNOWN_CLASSES.to_string());
     }
     let links = known.links.clone();
+    let is_part = known.has_newer_links;
+    let page = written(manifest, links, is_part, content, asked.form, asked.kinds);
     Ok(Answer {
-        page: Some(written(manifest, links, content, asked.form, asked.kinds)),
+        page: Some(page),
         notes,
         ..Answer::done(Vec::new())
     })
 }
 
+/// The page. `is_part` says that `links` may not be all.
 fn written(
     manifest: Manifest,
     links: Option<Vec<CommitId>>,
+    is_part: bool,
     content: SessionContent,
     form: Form,
     kinds: Kinds,
@@ -278,7 +292,11 @@ fn written(
     Box::new(move |sheet| {
         let session = Session {
             manifest: &manifest,
-            links: links.as_deref(),
+            links: match &links {
+                Some(links) if is_part => Links::Part(links),
+                Some(links) => Links::Whole(links),
+                None => Links::NotRead,
+            },
         };
         // The same bytes were read before, to know that they can be.
         let entries = read(&manifest, content.transcript().unwrap_or_default());

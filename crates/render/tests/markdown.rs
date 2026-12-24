@@ -7,9 +7,9 @@ use register_core::json::{Json, write};
 use register_render::markdown::Options;
 use register_render::{Kinds, markdown};
 use support::{
-    CWD_MARK, Case, EVERYTHING, Said, argument_pairs, by_case, case, check_hostile, difference,
-    entry, expected_facts, json_problems, kind_word, markdown_events, readable_time, visible,
-    visible_json, word_for,
+    CWD_MARK, Case, EVERYTHING, Known, Said, argument_pairs, by_case, case, check_hostile,
+    difference, entry, expected_facts, json_problems, kind_word, markdown_events, readable_time,
+    visible, visible_json, word_for,
 };
 
 /// The part of each run of backticks after the 79th, written as cmark-gfm needs it.
@@ -329,12 +329,31 @@ fn the_filter_leaves_out_entries_and_says_so() {
 #[test]
 fn links_that_were_not_read_are_a_fact_like_the_others() {
     let mut unread = case(Some(vec![entry(Kind::Prompt)]));
-    unread.are_links_read = false;
+    unread.known = Known::NotRead;
     let page = unread.markdown(EVERYTHING);
     let line = "- Linked commits: not read, because the register is too large\n";
     assert!(page.contains(line), "{page}");
     let wanted = expected(&unread, Kinds::ALL, None);
     assert_eq!(difference(&markdown_events(&page), &wanted), None);
+}
+
+// REQ-QUERY-005, REQ-NFR-007, FORMATS section 8: links that may not be all are shown, with a fact that says so. None of them
+// is not "none".
+#[test]
+fn links_that_may_not_be_all_have_a_fact_beside_them() {
+    let mut part = case(Some(vec![entry(Kind::Prompt)]));
+    part.known = Known::Part;
+    let mut empty = case(Some(vec![entry(Kind::Prompt)]));
+    empty.known = Known::Part;
+    empty.links.clear();
+    for (case, lacks) in [(&part, false), (&empty, true)] {
+        let page = case.markdown(EVERYTHING);
+        assert!(page.contains("\n- Unread links: some records of links are of a newer format"));
+        let none = "\n- Linked commits: none that this version can read\n";
+        assert_eq!(page.contains(none), lacks, "{page}");
+        let wanted = expected(case, Kinds::ALL, None);
+        assert_eq!(difference(&markdown_events(&page), &wanted), None);
+    }
 }
 
 // REQ-QUERY-005

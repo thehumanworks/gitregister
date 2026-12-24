@@ -14,6 +14,9 @@ use crate::words::{digits, repeated};
 /// The fewest digits of a session ID that name a session.
 const FEWEST_DIGITS: usize = 8;
 
+/// The digits of a whole session ID.
+const ALL_DIGITS: usize = 64;
+
 /// The most sessions that a message lists.
 const MOST_LISTED: usize = 10;
 
@@ -33,7 +36,7 @@ pub fn parse(name: &str, program: &str) -> Result<Name, String> {
     }
     let start = name.to_ascii_lowercase();
     let is_hex = start.bytes().all(|byte| byte.is_ascii_hexdigit());
-    if !is_hex || !(FEWEST_DIGITS..=64).contains(&start.len()) {
+    if !is_hex || !(FEWEST_DIGITS..=ALL_DIGITS).contains(&start.len()) {
         return Err(format!(
             "'{}' does not name a session. Give its key, which is the agent in small letters, a colon and the agent's own ID, such as my-agent:run_42; or at least {FEWEST_DIGITS} digits of its session ID. '{program} sessions' lists the keys.",
             repeated(name)
@@ -57,8 +60,9 @@ impl Name {
         })
     }
 
-    /// The same for the ledger at `head`, which is too large to be read whole. Digits are then those of a session that was
-    /// captured or purged, or of none that can be told.
+    /// The same for the ledger at `head`, which is too large to be read whole. Digits are then the whole ID of a session that
+    /// was captured or purged. Fewer name none: a session that only a link names can have the same start, and nobody would
+    /// see it (ARCHITECTURE section 7.5).
     pub fn among_captured(
         &self,
         machine: &mut impl Host,
@@ -72,9 +76,12 @@ impl Name {
         };
         let captured = captured(machine, layout, head, start);
         let captured = captured.map_err(|error| advice::of_store(&error, program))?;
+        if start.len() < ALL_DIGITS {
+            return Err(only_a_start(start, &captured));
+        }
         only(start, captured.into_iter())?.ok_or_else(|| {
             format!(
-                "no captured or purged session has an ID that starts with '{start}', and the register is too large to look for it among the links. Give the key of the session, such as my-agent:run_42."
+                "no captured or purged session has the ID '{start}', and the register is too large to look for it among the links. Give the key of the session, such as my-agent:run_42."
             )
         })
     }
@@ -155,6 +162,27 @@ pub fn whole_ledger<H: Host>(
 
 /// The words for the start of several IDs.
 fn ambiguous(start: &str, keys: &[SessionKey]) -> String {
+    format!(
+        "'{start}' is the start of the IDs of {} sessions: {}. Give the key of one, or more digits.",
+        digits(keys.len() as u64),
+        listed(keys)
+    )
+}
+
+/// The words for the start of an ID when the links cannot be read. `captured` are the sessions with this start that are
+/// known without them.
+fn only_a_start(start: &str, captured: &[SessionKey]) -> String {
+    let fitting = match captured {
+        [] => String::new(),
+        keys => format!(" Captured or purged with this start: {}.", listed(keys)),
+    };
+    format!(
+        "'{start}' is only the start of a session ID, and the register is too large for its links to be read: a session that only a link names may have the same start. Give the key of the session, such as my-agent:run_42, or the whole ID of {ALL_DIGITS} digits of one that was captured or purged.{fitting}"
+    )
+}
+
+/// The keys of sessions with the first digits of their IDs, at most ten of them.
+fn listed(keys: &[SessionKey]) -> String {
     let listed = keys.iter().take(MOST_LISTED);
     let listed: Vec<String> = listed
         .map(|key| format!("{} ({})", key.as_str(), short(key.id().as_str())))
@@ -163,11 +191,7 @@ fn ambiguous(start: &str, keys: &[SessionKey]) -> String {
         0 => String::new(),
         more => format!(", and {} more", digits(more as u64)),
     };
-    format!(
-        "'{start}' is the start of the IDs of {} sessions: {}{more}. Give the key of one, or more digits.",
-        digits(keys.len() as u64),
-        listed.join(", ")
-    )
+    listed.join(", ") + &more
 }
 
 /// The first twelve digits of an ID, as Git shows its own.

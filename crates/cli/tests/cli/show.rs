@@ -110,7 +110,7 @@ fn a_commit_with_sessions_in_every_state() {
   my-agent:run_42  My-Agent m-1  2026-09-29 17:39 UTC  4 steps in 54 s
     link        agent      the committing process had the agent's marker (env:my-agent)
                            the session edited 2 files of the commit (files:2)
-                           a shell command of the session ran Git while the commit was made, or printed its ID (tool-commit)
+                           heuristic: a shell command of the session ran when the commit was made, and names a committing Git command or printed the ID (tool-commit)
     link        manual     linked by hand
     transcript  here
     prompt      Pick up issue 1.

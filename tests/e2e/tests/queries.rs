@@ -1029,6 +1029,36 @@ fn a_link_of_a_newer_version_is_not_passed_over() {
     }
 }
 
+// REQ-NFR-007, REQ-QUERY-005, REQ-QUERY-006: a reader of the document would take the commits of a session for all of them.
+#[test]
+fn a_transcript_says_that_a_newer_version_recorded_links() {
+    let sandbox = Sandbox::new();
+    let repo = with_sample(&sandbox);
+    repo.register(&["link", "HEAD", SESSION]).ok();
+    let head = repo.head();
+    let answer = || {
+        let json = repo.register(&["transcript", SESSION, "--json"]);
+        let document = json.ok().json();
+        let links = document.at("links").items().iter();
+        let links: Vec<String> = links.map(|one| one.at("ref").text().to_string()).collect();
+        assert_eq!(links, std::slice::from_ref(&head));
+        let redacted = document.at("access").at("redacted").items().iter();
+        redacted
+            .map(|one| one.text().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert!(answer().is_empty());
+    let record = format!("{{\"commit\":\"{head}\",\"t\":\"void\",\"v\":2}}");
+    let id = e2e::sha256::hex(record.as_bytes());
+    let path = format!("voids/{}/{head}/{id}", &head[..2]);
+    repo.store().add_records(&[(path, record.into_bytes())]);
+    assert_eq!(answer(), ["links"]);
+    let run = repo.register_watched(&["transcript", SESSION]);
+    run.ok()
+        .says(&head[..12])
+        .says("links are of a newer format");
+}
+
 // REQ-LEDGER-001, REQ-STORE-001: a query would write a record.
 #[test]
 fn queries_change_nothing_in_the_store() {

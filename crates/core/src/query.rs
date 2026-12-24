@@ -8,9 +8,9 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::ids::{CommitId, SessionKey, SnapshotId, Time};
+use crate::ids::{CommitId, RecordId, SessionKey, SnapshotId, Time};
 use crate::ledger::{Ledger, LogicalLink, Pair, SessionState, Stored};
-use crate::record::{Body, EnvelopeKey, Manifest, SessionEntry};
+use crate::record::{Body, EnvelopeKey, Manifest, Record, SessionEntry};
 
 /// What the ledger says about a commit.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,10 +122,12 @@ pub struct SessionRow {
 
 /// What the ledger says about a commit. `with_withdrawn` adds the sessions that somebody withdrew from it.
 pub fn commit_sessions(ledger: &Ledger, commit: &CommitId, with_withdrawn: bool) -> CommitAnswer {
-    let pairs = ledger.pairs_of_commit(commit).into_iter();
-    let shown = pairs.filter(|pair| !pair.links().is_empty() || with_withdrawn);
+    let pairs = ledger.pairs_of_commit(commit);
+    let mut withdrawals = withdrawals(voids_of(ledger, commit), &pairs);
+    let shown = pairs.iter();
+    let shown = shown.filter(|pair| !pair.links().is_empty() || with_withdrawn);
     let sessions = shown.map(|pair| {
-        let withdrawals = withdrawals(ledger, &pair);
+        let withdrawals = withdrawals.remove(&pair.session()).unwrap_or_default();
         let mut open = withdrawals.iter().filter(|one| !one.answered);
         LinkedSession {
             facts: session_facts(ledger, pair.session()),
@@ -265,24 +267,41 @@ fn ended(facts: &SessionFacts) -> Option<Time> {
     }
 }
 
-/// The voids of the pair, by time.
-fn withdrawals(ledger: &Ledger, pair: &Pair) -> Vec<Withdrawal> {
-    let commit = pair.commit().as_str();
-    let Some(fan_out) = commit.get(..2) else {
-        return Vec::new();
-    };
+/// The withdrawals of a commit, whichever session they are of.
+fn voids_of<'a>(
+    ledger: &'a Ledger,
+    commit: &CommitId,
+) -> impl Iterator<Item = &'a Record> + use<'a> {
+    let commit = commit.as_str();
+    let fan_out = commit.get(..2).unwrap_or_default();
     let directory = format!("voids/{fan_out}/{commit}/");
-    let voids = ledger.records_under(&directory).filter_map(|(_, stored)| {
-        let record = stored.known()?;
-        match record.body() {
-            Body::Void(void) if void.session() == pair.session() => Some(Withdrawal {
-                at: void.at(),
-                answered: !pair.open_voids().contains(record.id()),
-            }),
-            Body::Void(_) | Body::Link(_) | Body::Session(_) | Body::Tombstone(_) => None,
-        }
-    });
-    let mut voids: Vec<Withdrawal> = voids.collect();
-    voids.sort_by_key(|one| one.at);
-    voids
+    let records = ledger.records_under(&directory);
+    let known: Vec<&Record> = records.filter_map(|(_, stored)| stored.known()).collect();
+    known.into_iter()
 }
+
+/// The withdrawals of each session that `voids` name, by time. `pairs` are those of the same commit, and tell which voids
+/// are answered. A commit can have thousands of both, so each void is looked at once.
+fn withdrawals<'a>(
+    voids: impl Iterator<Item = &'a Record>,
+    pairs: &[Pair],
+) -> BTreeMap<&'a SessionKey, Vec<Withdrawal>> {
+    // An ID is that of a record with its session, so the open ones of all pairs can be one set.
+    let open: BTreeSet<&RecordId> = pairs.iter().flat_map(Pair::open_voids).collect();
+    let mut found: BTreeMap<&SessionKey, Vec<Withdrawal>> = BTreeMap::new();
+    for record in voids {
+        if let Body::Void(void) = record.body() {
+            found.entry(void.session()).or_default().push(Withdrawal {
+                at: void.at(),
+                answered: !open.contains(record.id()),
+            });
+        }
+    }
+    for withdrawals in found.values_mut() {
+        withdrawals.sort_by_key(|one| one.at);
+    }
+    found
+}
+
+#[cfg(test)]
+mod tests;

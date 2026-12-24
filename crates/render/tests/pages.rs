@@ -11,7 +11,7 @@ use register_core::json::{Json, write};
 use register_core::record::Manifest;
 use register_render::Kinds;
 use support::{
-    Case, EVERYTHING, Rng, adapters, grouped, hostile_case, html_events, kind_word, length,
+    Case, EVERYTHING, Known, Rng, adapters, grouped, hostile_case, html_events, kind_word, length,
     markdown_events, readable_time,
 };
 
@@ -38,7 +38,7 @@ fn fixture(name: &str) -> Case {
     Case {
         manifest: adapters::manifest(&facts),
         links: adapters::links(),
-        are_links_read: true,
+        known: Known::Whole,
         entries: Some(entries.collect()),
     }
 }

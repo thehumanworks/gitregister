@@ -9,7 +9,7 @@ use register_core::json::{Json, write};
 use register_render::Kinds;
 use register_render::terminal::{JsonText, Safe, write_session};
 use support::{
-    Case, HIDDEN, Said, case, check_errors, check_hostile, check_lazy, edges, entry,
+    Case, HIDDEN, Known, Said, case, check_errors, check_hostile, check_lazy, edges, entry,
     expected_facts, kind_word, parse_json, readable_time, visible, visible_json, word_for,
 };
 
@@ -226,11 +226,29 @@ fn a_filter_leaves_entries_out_and_keeps_their_numbers() {
 #[test]
 fn links_that_were_not_read_are_a_fact_like_the_others() {
     let mut unread = case(Some(vec![entry(Kind::Prompt)]));
-    unread.are_links_read = false;
+    unread.known = Known::NotRead;
     let page = text(&unread, Kinds::ALL, false);
     let line = "  Linked commits  not read, because the register is too large\n";
     assert!(page.contains(line), "{page}");
     assert_eq!(page, expected(&unread));
+}
+
+// REQ-QUERY-005, REQ-NFR-007, FORMATS section 8: links that may not be all are shown, with a fact that says so. None of them
+// is not "none".
+#[test]
+fn links_that_may_not_be_all_have_a_fact_beside_them() {
+    let mut part = case(Some(vec![entry(Kind::Prompt)]));
+    part.known = Known::Part;
+    let mut empty = case(Some(vec![entry(Kind::Prompt)]));
+    empty.known = Known::Part;
+    empty.links.clear();
+    for (case, lacks) in [(&part, false), (&empty, true)] {
+        let page = text(case, Kinds::ALL, false);
+        assert!(page.contains("\n  Unread links    some records of links are of a newer format"));
+        let none = "\n  Linked commits  none that this version can read\n";
+        assert_eq!(page.contains(none), lacks, "{page}");
+        assert_eq!(page, expected(case));
+    }
 }
 
 // REQ-QUERY-005, REQ-NFR-009

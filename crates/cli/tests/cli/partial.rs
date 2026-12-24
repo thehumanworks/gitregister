@@ -17,6 +17,8 @@ const KEY: &str = "my-agent:run_42";
 const LINKED: &str = "codex:linked";
 const LATER: &str = "The register has records of a kind that only a newer gitregister knows, so this may be incomplete: update to see everything.";
 
+const UNREAD: &str = "some records of links are of a newer format and may be about this session: update gitregister to read them";
+
 /// The value of `mayBeIncomplete` of a document, and of each session by its key.
 fn flags(fixture: &Fixture, arguments: &[&str]) -> (bool, Vec<(String, bool)>) {
     let flag = |json: &Json| json.get("mayBeIncomplete").unwrap().as_bool().unwrap();
@@ -85,8 +87,53 @@ fn newer_links_and_withdrawals_are_not_passed_over() {
                 (ran.status, ran.err),
                 (0, format!("gitregister: {LATER}\n"))
             );
+            // Those that could be read are there, and the page says that they may not be all.
+            let read = fixture.id("HEAD~1");
+            assert!(ran.out.contains(&read[..12]), "{}", ran.out);
+            assert!(!ran.out.contains("because the register is too large"));
+            let says = match form {
+                "json" => "\"redacted\":[\"links\"]",
+                _ => UNREAD,
+            };
+            assert_eq!(ran.out.matches(says).count(), 1, "{}", ran.out);
         }
     }
+}
+
+// REQ-NFR-007, REQ-QUERY-006, FORMATS section 8: `access.redacted` speaks of links, so records of other kinds that a newer
+// version wrote do not touch it.
+#[test]
+fn other_newer_records_say_nothing_of_the_links() {
+    let fixture = Fixture::with_store("sha1");
+    fixture.imported(EXAMPLE);
+    fixture.ok(&["link", "HEAD", KEY]);
+    let whole = fixture.ok(&["transcript", KEY, "--json"]);
+    assert!(whole.contains("\"redacted\":[]"), "{whole}");
+    assert!(!fixture.ok(&["transcript", KEY]).contains(UNREAD));
+    let id = key(LINKED).id().as_str().to_string();
+    let record = format!("{{\"session\":\"{LINKED}\",\"t\":\"session\",\"v\":2}}");
+    fixture.plant(&[(&format!("sessions/{id}"), &record)]);
+    assert_eq!(fixture.ok(&["transcript", KEY, "--json"]), whole);
+}
+
+// REQ-NFR-007, REQ-QUERY-005, REQ-QUERY-006: no link of the session can be read, which is not the same as none.
+#[test]
+fn a_transcript_with_a_newer_link_alone() {
+    let fixture = Fixture::with_store("sha1");
+    fixture.imported(EXAMPLE);
+    let head = fixture.id("HEAD");
+    let record = format!("{{\"commit\":\"{head}\",\"t\":\"link\",\"v\":2}}");
+    fixture.plant(&[(&format!("links/{head}"), &record)]);
+    let json = fixture.run(&["transcript", KEY, "--json"]).json();
+    assert_eq!(json.get("links"), Some(&Json::Array(vec![])));
+    let redacted = json.get("access").unwrap().get("redacted").unwrap();
+    assert_eq!(redacted.as_array().unwrap(), [Json::String("links".into())]);
+    let text = fixture.run(&["transcript", KEY]).out;
+    assert!(
+        text.contains("  Linked commits  none that this version can read\n"),
+        "{text}"
+    );
+    assert!(text.contains(UNREAD), "{text}");
 }
 
 // REQ-NFR-007, REQ-QUERY-005: the range has nothing but a record that this version cannot read.
@@ -187,6 +234,7 @@ fn a_register_over_the_limits_says_that_its_links_are_not_read() {
             out.contains("not read, because the register is too large"),
             "{out}"
         );
+        assert!(!out.contains(UNREAD), "{out}");
         let head = &fixture.id("HEAD")[..12];
         assert!(!out.contains(head), "{out}");
     }
@@ -233,42 +281,95 @@ fn newer_records_in_a_register_over_the_limits() {
     );
 }
 
-// REQ-LINK-009, REQ-NFR-007: digits that only an unread link may explain are not said to name nothing.
+// REQ-LINK-009, REQ-QUERY-005, REQ-NFR-007, ARCHITECTURE section 7.5: without the links nobody can tell that the start of an
+// ID names one session only. The one that is captured and the one that is only linked have the same first eight digits, and
+// the start may not name the captured one.
 #[test]
-fn digits_in_a_register_over_the_limits() {
-    let ([purged, other], start) = two_alike();
+fn the_start_of_an_id_names_nothing_in_a_register_over_the_limits() {
+    let ([captured, linked], start) = two_alike();
     let fixture = Fixture::with_store("sha1");
-    fixture.imported(EXAMPLE);
-    fixture.ok(&["link", "HEAD", LINKED]);
-    fixture.add(vec![tombstone(purged.as_str(), None)]);
+    fixture.record(captured.as_str(), "A prompt", 1);
+    fixture.ok(&["link", "HEAD", linked.as_str()]);
     fixture.overfill();
-    let [linked, captured] = [LINKED, KEY].map(|name| key(name).id().as_str()[..8].to_string());
-    let (linked, captured) = (linked.as_str(), captured.as_str());
-    for arguments in [
-        &["transcript", linked][..],
-        &["link", "HEAD", linked],
-        &["unlink", "HEAD", linked],
+    let id = captured.id().as_str();
+    let all_but_one = &id[..63];
+    // A start that fits nothing captured gets the same advice, without a session that fits.
+    let (nothing, of_the_linked) = ("0123456789", &linked.id().as_str()[..63]);
+    for (name, fits) in [
+        (start.as_str(), true),
+        (&start.to_ascii_uppercase(), true),
+        (all_but_one, true),
+        (of_the_linked, false),
+        (nothing, false),
+    ] {
+        for arguments in [
+            &["unlink", "HEAD", name][..],
+            &["link", "HEAD~1", name],
+            &["transcript", name],
+            &["transcript", name, "--format", "html"],
+        ] {
+            let refs = fixture.refs();
+            let mut expected = format!(
+                "gitregister: '{}' is only the start of a session ID, and the register is too large for its links to be read: a session that only a link names may have the same start. Give the key of the session, such as my-agent:run_42, or the whole ID of 64 digits of one that was captured or purged.",
+                name.to_ascii_lowercase()
+            );
+            if fits {
+                expected += &format!(
+                    " Captured or purged with this start: {} ({}).",
+                    captured.as_str(),
+                    &id[..12]
+                );
+            }
+            assert_eq!(fixture.refused(arguments), expected + "\n");
+            assert_eq!(fixture.refs(), refs, "{arguments:?}");
+        }
+    }
+
+    // The whole ID of the captured one names it, and a key names its session, whatever the links say.
+    for (name, result) in [(id, "linked"), (captured.as_str(), "already linked")] {
+        assert!(fixture.ok(&["transcript", name]).contains("A prompt"));
+        let out = fixture.ok(&["link", "HEAD~1", name]);
+        let start_of_line = format!("{result}  {}  to ", captured.as_str());
+        assert!(out.starts_with(&start_of_line), "{out}");
+    }
+    let out = fixture.ok(&["unlink", "HEAD~1", id]);
+    let start_of_line = format!("withdrawn  {}  from ", captured.as_str());
+    assert!(out.starts_with(&start_of_line), "{out}");
+    let out = fixture.ok(&["unlink", "HEAD", linked.as_str()]);
+    let start_of_line = format!("withdrawn  {}  from ", linked.as_str());
+    assert!(out.starts_with(&start_of_line), "{out}");
+    let ran = fixture.run(&["transcript", linked.as_str()]);
+    assert!(
+        ran.status == 2 && ran.err.contains("never captured"),
+        "{ran:?}"
+    );
+}
+
+// REQ-LINK-009, REQ-NFR-007: a whole ID that only an unread link may explain is not said to name nothing.
+#[test]
+fn a_whole_id_in_a_register_over_the_limits() {
+    const PURGED: &str = "codex:purged";
+    let fixture = Fixture::with_store("sha1");
+    fixture.ok(&["link", "HEAD", LINKED]);
+    fixture.add(vec![tombstone(PURGED, None)]);
+    fixture.overfill();
+    let [linked, purged] = [LINKED, PURGED].map(|name| key(name).id().as_str().to_string());
+    for command in [
+        &["transcript", &linked][..],
+        &["link", "HEAD", &linked],
+        &["unlink", "HEAD", &linked],
     ] {
         let refs = fixture.refs();
         assert_eq!(
-            fixture.refused(arguments),
+            fixture.refused(command),
             format!(
-                "gitregister: no captured or purged session has an ID that starts with '{linked}', and the register is too large to look for it among the links. Give the key of the session, such as my-agent:run_42.\n"
+                "gitregister: no captured or purged session has the ID '{linked}', and the register is too large to look for it among the links. Give the key of the session, such as my-agent:run_42.\n"
             )
         );
         assert_eq!(fixture.refs(), refs);
     }
-    // What was captured or purged is found, and a key needs nothing.
-    assert!(fixture.ok(&["transcript", captured]).contains("Pick up"));
-    for (name, session) in [
-        (captured, KEY),
-        (&start, purged.as_str()),
-        (LINKED, LINKED),
-        (other.as_str(), other.as_str()),
-    ] {
-        let out = fixture.ok(&["link", "HEAD~1", name]);
-        assert!(out.starts_with(&format!("linked  {session}  to ")), "{out}");
-    }
+    let out = fixture.ok(&["link", "HEAD~1", &purged]);
+    assert!(out.starts_with("linked  codex:purged  to "), "{out}");
 }
 
 // REQ-NFR-007, REQ-QUERY-005: a session tree with as many files as it can have is read, and with one more it is damaged

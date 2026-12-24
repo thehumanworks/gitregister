@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::ffi::OsString;
 use std::io::{self, ErrorKind, Write};
 
-use register_adapters::{Entry, Format, Kind, Limits, entries, write_filtered_view};
+use register_adapters::{Entry, Format, Kind, Limits, Links, entries, write_filtered_view};
 use register_cli::{Start, run};
 use register_core::json::{Json, parse};
 use register_core::plan::{Snapshot, Transcript};
@@ -36,7 +36,7 @@ fn rendered(fixture: &Fixture, form: &str, kinds: Kinds) -> String {
         .collect();
     let session = Session {
         manifest,
-        links: Some(&links),
+        links: Links::Whole(&links),
     };
     let read = || {
         let bytes = content.transcript()?;
@@ -55,7 +55,8 @@ fn rendered(fixture: &Fixture, form: &str, kinds: Kinds) -> String {
         "html" => html::write_session(&session, read(), kinds, &mut out),
         _ => {
             let is_shown = |entry: &Entry| kinds.contains(entry.kind);
-            write_filtered_view(manifest, Some(&links), read(), is_shown, &mut out).unwrap();
+            write_filtered_view(manifest, Links::Whole(&links), read(), is_shown, &mut out)
+                .unwrap();
             out.push('\n');
             Ok(())
         }
