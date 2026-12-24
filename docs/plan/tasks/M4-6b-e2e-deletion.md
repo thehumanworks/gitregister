@@ -8,7 +8,7 @@ Black-box tests, written from the specification alone, of what removes and what 
 
 ## Requirements
 
-REQ-PRIV-002, REQ-PRIV-003, REQ-SYNC-005, REQ-SYNC-007, REQ-SYNC-008, REQ-LEDGER-004, REQ-QUERY-009, REQ-PRIV-001, REQ-NFR-003, REQ-NFR-006 (read each in `docs/spec/PRODUCT.md` and name it in the tests that cover it).
+REQ-PRIV-002, REQ-PRIV-003, REQ-SYNC-005, REQ-SYNC-007, REQ-SYNC-008, REQ-LEDGER-004, REQ-QUERY-009, REQ-PRIV-001, REQ-NFR-004, REQ-NFR-006 (read each in `docs/spec/PRODUCT.md` and name it in the tests that cover it).
 
 ## What to read, and what not
 
@@ -18,10 +18,10 @@ Read: `docs/spec/PRODUCT.md`; ARCHITECTURE §5.5 ("Signing", "A transcript that 
 
 Purge:
 1. A shares a session at level `all`, B has it after `sync`. A purges: nothing in A's store holds the transcript's markers (search the objects after the packing that the specification names), `show` says `purged` and never the first prompt, the remote's session ref is gone and its ledger has the tombstone, and after B's `sync` B's copy is gone as well.
-2. The session cannot come back: `import` of the same transcript and a capture of the same session are refused as purged, on A and, after `sync`, on B.
+2. The session cannot come back: `import` of the same transcript and a capture of the same session end with status 0 and the result `purged`, and record nothing, on A and, after `sync`, on B.
 3. A remote that refuses: reported as refused with status 2, remembered, finished by a second `purge` or by `sync` once the remote accepts. A remote that cannot be reached: the same, as unreachable.
 4. No consent is needed to delete: after `share origin none` a `purge` still removes from the remote. `--dry-run` changes nothing, byte for byte, and starts no Git process with a URL.
-5. A second session that shares content with the purged one keeps it. Purging twice says so and ends with 0. A key that names no session: status 2, nothing written.
+5. A second session that shares content with the purged one keeps it. Purging twice says so and ends with 0. A full key that the register does not know is accepted (ARCHITECTURE §5.6, `wasKnown` false); digits that name no session, fewer than 8 digits, and text that is no key: status 2, nothing written.
 
 Scrub:
 6. A value that no rule knew at capture, then a rule for it, then `scrub`: the new snapshot lacks the value everywhere (store, remote, B after `sync`), the old snapshot is gone from all three, and the ledger says which replaced which. Nothing new to find: nothing is written.
@@ -38,7 +38,7 @@ Signing:
 13. `verify` with signing required: passes when every published commit is signed, fails and names the commit when one is not.
 
 The automatic sync:
-14. With `register.<remote>.auto` true, `git push` is followed by a sync that publishes what became shareable; the push itself is not delayed beyond the bound of REQ-NFR-003, never fails because of it, and prints nothing of it. Wait for the result with a condition and a bound, never a fixed sleep.
+14. With `register.<remote>.auto` true, `git push` is followed by a sync that publishes what became shareable; the push itself is not delayed beyond the bound of REQ-NFR-004, never fails because of it, and prints nothing of it. Wait for the result with a condition and a bound, never a fixed sleep.
 15. A rejected push and `git push --dry-run` publish nothing. With a remembered refusal nothing is tried at the next push; a plain `sync` tries again. With `auto` unset a push starts nothing and `status` shows a push that no sync followed.
 16. It can ask nothing: with a transport that would ask for a login (the scene of M4-6a), the background sync ends without waiting for input, and the next `status` says what went wrong.
 17. `status` for a remote, in text and `--json` (`remotes`): never shared; shared and all there; records waiting; URLs changed; an error remembered; a purge unfinished.

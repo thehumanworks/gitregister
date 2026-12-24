@@ -24,6 +24,8 @@ Fixed: ARCHITECTURE §5.5 "Signing", §5.8 (the `signatures` row), §7.1; FORMAT
 - A hook, the drain and anything started by one never call the signing command: a test over the recording host for `hook`, `drain` and `sync --after-push` when it exists (M4-5 adds its own).
 - Yours to choose: names, module layout, the wording of the lines.
 
+D57 (after this packet was written): the automatic sync signs as `sync` does and stops after one failure (the `error` file); the hooks and the drain never sign. A purge or scrub whose commit cannot be signed ends that remote as `not signed` (M4-4a, M4-4b use what this packet builds).
+
 ## Files
 
 May create or change: `crates/core/src/sync/sign.rs` (new) and its tests, `crates/host/src/code_commands.rs`, `crates/host/src/environment.rs` (the variables kept for signing; small and local), `crates/host/src/store_io/**` or `transport/**` only for the one function that makes the commit (say where and why), `crates/cli/src/sync/**` (step 6 only), `crates/cli/src/verify.rs`, `verify/**`, `crates/cli/tests/cli/{sync,verify}/**`, `tests/e2e/tests/verify_repair.rs` (the test `verify_can_require_signatures`, which was taken out with M2-6, comes back), `crates/host/src/fake.rs`.

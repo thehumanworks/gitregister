@@ -23,6 +23,8 @@ Fixed: ARCHITECTURE §5.6 (Purge, "The commands", why a later sync cannot undo i
 - **The drain and capture** already refuse a purged session (M3); one test here that an event for it that waited is dropped and counted.
 - **Output** as FORMATS §8; the text form is one line for this clone and one for each remote, then the sentence about the agent's own file when it exists. Never a title or a prompt.
 
+D57 (after this packet was written): when signing is required and fails, the session ref is deleted all the same, the tombstones wait, and the remote ends as `not signed` and stays in `purging/`; a refusal or a failed signature is remembered in `remotes/<remote>/error`; `here.bytes` counts transcripts; the routine that removes objects is also what a refused fetched tree needs (M4-5a calls it), so give it an interface that takes the objects or refs to drop.
+
 ## Files
 
 May create or change: `crates/core/src/sync/purge.rs` and tests, `crates/cli/src/purge.rs`, `purge/**` (new), `crates/cli/src/sync/**` (the selection as a parameter; the `purging/` part of `sync`), `crates/cli/src/{lib,parse,help}.rs`, `crates/cli/src/status*` (the count of `purging/` files, one line), `crates/host/src/store_io/**` (removing unreferenced objects now), `crates/core/src/plan/**` only if a plan step is missing (say which), `crates/cli/tests/cli/purge/**`, `crates/host/tests/**`, `crates/host/src/fake.rs`.

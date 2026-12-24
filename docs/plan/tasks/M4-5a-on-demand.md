@@ -23,6 +23,8 @@ Fixed: ARCHITECTURE §5.5 "A transcript that is not here", §7.2, §7.3 (the row
 - A purged session, a scrubbed snapshot and a session of a newer format are answered from the ledger before any network use.
 - `sync` must not publish from a remote's ref: one test with two remotes at level `all`.
 
+D57 (after this packet was written): a fetched tree that fails the check gets no ref and its objects are removed from the store before the command ends, with purge's routine (M4-4a). `transcript --fetch` uses no network when the transcript is here.
+
 ## Files
 
 May create or change: `crates/core/src/sync/demand.rs` and tests, `crates/cli/src/transcript.rs`, `transcript/**`, `crates/cli/src/{parse,help}.rs`, `crates/host/src/store_io/**` (reading content from a remote's ref; the plan step for that ref), `crates/cli/src/content.rs` or what M2-5c left of it, `crates/cli/tests/cli/transcript/**`, `crates/host/src/fake.rs`.

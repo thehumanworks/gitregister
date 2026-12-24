@@ -24,6 +24,8 @@ Fixed: ARCHITECTURE §5.5 "Auto" (with the four differences), §5.1 (how the dra
 - **`doctor`** gets checks, each with what to do: a remote with `share` set and no consent; a consent whose URLs changed; an unfit remote that is shared; a `trusted`, `error` or `purging` file that cannot be read; `auto` true while `core.hooksPath` or the installation has no `pre-push` hook of ours; signing required and no key that Git can find (`user.signingkey` empty with a format that needs one).
 - Nothing here contacts a remote except the background sync itself.
 
+D57 (after this packet was written): the automatic sync sets `GIT_ASKPASS` and `SSH_ASKPASS` to a program that fails without asking and `GCM_INTERACTIVE=never` (a test: an askpass program that writes a marker file is never started); it writes one `log` line for each run, also a good one, without the remote's name; a run that did not reach the remote writes no `error` file and leaves the `pushed` marker, so `hasPushWaiting` stays true; it signs as `sync` does.
+
 ## Files
 
 May create or change: `crates/cli/src/hook/git.rs` (the start, small), `crates/cli/src/sync/**` (`--after-push`), `crates/cli/src/{parse,help}.rs`, `crates/cli/src/status*`, `status/**`, `crates/cli/src/doctor/**`, `crates/core/src/sync/**` only for a pure function that `status` needs (what the remote's copy lacks), `crates/host/**` for the detached start and the waiting if the drain's cannot be reused as it is (say why), tests beside each, `tests/e2e/tests/hooks.rs` only by a new test.
