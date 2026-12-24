@@ -16,7 +16,7 @@ if printf '%s' "$flat" | grep -qE '(mktemp|/tmp/|\$TMPDIR|/var/folders/)'; then 
 if printf '%s' "$flat" | grep -qE '(^|[;&|[:space:]])git([[:space:]]+-[^[:space:]]+([[:space:]]+[^-][^[:space:]]*)?)*[[:space:]]+push([[:space:]]|$)' && [ "$in_temp" -eq 0 ]; then
   deny "git push is not allowed for agents in this repository. In tests, push only between temporary repositories (create them with mktemp -d)."
 fi
-if printf '%s' "$flat" | grep -qE '(^|[;&|[:space:]])git([[:space:]]+-[^[:space:]]+([[:space:]]+[^-][^[:space:]]*)?)*[[:space:]]+(commit|reset|stash|clean|rebase|merge|restore|tag|update-ref|filter-branch|gc|checkout[[:space:]]+(--|\.)|branch[[:space:]]+-[dDmM]|config[[:space:]]+--(global|system))' && [ "$in_temp" -eq 0 ]; then
+if printf '%s' "$flat" | grep -qE '(^|[;&|[:space:]])git([[:space:]]+-[^[:space:]]+([[:space:]]+[^-][^[:space:]]*)?)*[[:space:]]+(commit|reset|stash|clean|rebase|merge([[:space:]]|$)|restore|tag|update-ref|filter-branch|gc|checkout[[:space:]]+(--|\.)|branch[[:space:]]+-[dDmM]|config[[:space:]]+--(global|system))' && [ "$in_temp" -eq 0 ]; then
   deny "This git command changes the project's history, refs or working tree, which only the architect does. For experiments use a temporary repository: d=\$(mktemp -d) && git -C \"\$d\" init … (the check allows commands that work in a temporary directory)."
 fi
 if printf '%s' "$flat" | grep -qE -- '--no-verify'; then deny "--no-verify is not allowed."; fi
