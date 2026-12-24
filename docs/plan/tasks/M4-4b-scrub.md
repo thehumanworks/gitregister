@@ -22,7 +22,7 @@ Fixed: ARCHITECTURE §5.6 (Scrub, "The commands"), §6; FORMATS §3.3 (`replaces
 - **Rules of now** means the detectors of this build and the user's configuration that capture reads (`register.redact*`); the result line says how many values more were replaced, never which.
 - Output as FORMATS §8; never a part of the transcript.
 
-D57 (after this packet was written): content "cannot be obtained" only when every remote that may hold something of the session answered and none has it; when one did not answer, `scrub` writes nothing and ends with 2. The new snapshot is kept here whenever this run sent it to no remote. `not signed` as for purge. The new entries follow the SessionEntry row of §5.5; the tombstones always go. A second `scrub` finishes unfinished remotes also when no snapshot changes.
+D57 (after this packet was written): content "cannot be obtained" only when every remote that may hold something of the session answered and none has it; when the content of a current snapshot was not obtained and one did not answer, `scrub` writes nothing and ends with 2; when every current snapshot's content was obtained (from this clone or from a remote that answered), a remote that is away holds nothing back and is finished later (ARCHITECTURE 5.6 as of 2026-12-24). The new snapshot is kept here whenever this run sent it to no remote. `not signed` as for purge. The new entries follow the SessionEntry row of §5.5; the tombstones always go. A second `scrub` finishes unfinished remotes also when no snapshot changes.
 
 ## Files
 
