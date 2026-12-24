@@ -21,9 +21,9 @@ use core::str::pattern::{Pattern, Utf8Pattern};
 
 use register_kernel::names::{
     LedgerPath, SessionPath, is_class, is_commit_id, is_hash_id, is_native_id, is_provider,
-    is_remote_name, ledger_path, parse_ledger_path, parse_record_path, parse_remote_session_ref,
-    parse_session_path, parse_session_ref, remote_ledger_ref, remote_session_ref, session_path,
-    session_ref, split_session_key,
+    is_record_type, is_remote_name, ledger_path, parse_ledger_path, parse_record_path,
+    parse_remote_session_ref, parse_session_path, parse_session_ref, remote_ledger_ref,
+    remote_session_ref, session_path, session_ref, split_session_key,
 };
 
 use crate::stand_ins::{is_same, text_at_start};
@@ -42,7 +42,7 @@ fn all(text: &[u8], allowed: fn(u8) -> bool) -> bool {
 }
 
 /// `[0-9a-f]{len}`
-fn is_hex(text: &[u8], len: usize) -> bool {
+pub fn is_hex(text: &[u8], len: usize) -> bool {
     text.len() == len && all(text, |byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
@@ -77,9 +77,14 @@ fn is_native(text: &[u8]) -> bool {
     1 <= text.len() && text.len() <= 128 && all(text, is_word)
 }
 
-/// `[a-z]{1,16}`. That `format` is no class (FORMATS §3.0) is checked by the ledger, not here.
-fn is_kind_of_record(text: &[u8]) -> bool {
+/// `[a-z]{1,16}`: the type of a record.
+fn is_type(text: &[u8]) -> bool {
     1 <= text.len() && text.len() <= 16 && all(text, |byte| matches!(byte, b'a'..=b'z'))
+}
+
+/// `[a-z]{1,16}` and not `format`: a class directory. `format` is the file at the top of the tree.
+fn is_class_directory(text: &[u8]) -> bool {
+    is_type(text) && !matches!(text, [b'f', b'o', b'r', b'm', b'a', b't'])
 }
 
 /// `[A-Za-z0-9_][A-Za-z0-9._-]{0,63}`, not ending in `.` or `.lock`: a remote name, but for the
@@ -146,7 +151,7 @@ fn up_to<const MAX: usize>(text: &[Char; MAX]) -> &str {
 }
 
 /// Any ASCII text of 0 to `MAX` characters that stays for the whole run.
-fn part_up_to<const MAX: usize>() -> &'static str {
+pub fn part_up_to<const MAX: usize>() -> &'static str {
     let text: &'static [Char; MAX] = Box::leak(Box::new(any_ascii::<MAX>()));
     up_to(text)
 }
@@ -222,19 +227,31 @@ fn validators_are_right_about_short_texts() {
     assert!(is_hash_id(text) == is_hex(bytes, 64));
     assert!(is_provider(text) == is_agent(bytes));
     assert!(is_native_id(text) == is_native(bytes));
-    assert!(is_class(text) == is_kind_of_record(bytes));
+    assert!(is_record_type(text) == is_type(bytes));
+    assert!(is_class(text) == is_class_directory(bytes));
     assert!(is_remote_name(text) == is_remote(bytes));
 }
 
-/// `is_class` and `is_provider` accept exactly their grammars. Bound: every ASCII text of 0 to 33
-/// characters. The longest valid class has 16, the longest valid provider 32.
+/// `is_class` and `is_provider` accept exactly their grammars, `is_class` every word that is short
+/// enough but `format`. Bound: every ASCII text of 0 to 33 characters. The longest valid class has
+/// 16, the longest valid provider 32.
 #[kani::proof]
 #[kani::unwind(35)]
 fn a_class_and_a_provider_are_told_from_other_text() {
     let text = any_ascii::<33>();
     let text = up_to(&text);
-    assert!(is_class(text) == is_kind_of_record(text.as_bytes()));
+    assert!(is_class(text) == is_class_directory(text.as_bytes()));
     assert!(is_provider(text) == is_agent(text.as_bytes()));
+}
+
+/// `is_record_type` accepts exactly its grammar, and with it `format`. Bound: every ASCII text of 0
+/// to 33 characters, as for a class. The longest valid type has 16.
+#[kani::proof]
+#[kani::unwind(35)]
+fn a_record_type_is_told_from_other_text() {
+    let text = any_ascii::<33>();
+    let text = up_to(&text);
+    assert!(is_record_type(text) == is_type(text.as_bytes()));
 }
 
 /// `is_native_id` accepts exactly its grammar. Bound: every ASCII text of 0 to 129 characters. The
@@ -291,7 +308,7 @@ fn a_long_remote_name_is_told_from_other_text() {
 // ---- Builders
 
 /// Whether `part` stands in `name` from `at` on.
-fn stands(name: &[u8], at: usize, part: &[u8]) -> bool {
+pub fn stands(name: &[u8], at: usize, part: &[u8]) -> bool {
     let mut same = true;
     let mut i = 0;
     while i < part.len() {
@@ -304,7 +321,7 @@ fn stands(name: &[u8], at: usize, part: &[u8]) -> bool {
 /// Compares a built name with the parts that it has to be made of. It looks at one place of the
 /// name, which can be any: what holds for it holds for all of them. The solver does not get
 /// through names of this length byte by byte.
-struct Built<'a> {
+pub struct Built<'a> {
     name: &'a [u8],
     /// The place: a byte of the name, or its end.
     at: usize,
@@ -314,7 +331,7 @@ struct Built<'a> {
 }
 
 impl<'a> Built<'a> {
-    fn new(name: &'a str) -> Self {
+    pub fn new(name: &'a str) -> Self {
         let name = name.as_bytes();
         let at: usize = kani::any();
         let at = if at < name.len() { at } else { name.len() };
@@ -334,7 +351,7 @@ impl<'a> Built<'a> {
     }
 
     /// The next part has to be `part`.
-    fn then(mut self, part: &str) -> Self {
+    pub fn then(mut self, part: &str) -> Self {
         let part = part.as_bytes();
         if self.at < self.name.len() && self.next <= self.at && self.at - self.next < part.len() {
             self.right &= self.name[self.at] == part[self.at - self.next];
@@ -344,7 +361,7 @@ impl<'a> Built<'a> {
     }
 
     /// Whether the name is these parts and nothing else, and safe.
-    fn is_right(self) -> bool {
+    pub fn is_right(self) -> bool {
         self.right && self.next == self.name.len()
     }
 }
@@ -354,7 +371,7 @@ impl<'a> Built<'a> {
 /// validators; a builder has to ask them, and to put the ID where it belongs. (The kernel cuts an
 /// ID after two characters, if one begins there. With a digit in the third place the solver knows
 /// that one does, and so how long the parts of the name are.)
-fn an_id<const LEN: usize>() -> [Char; LEN] {
+pub fn an_id<const LEN: usize>() -> [Char; LEN] {
     let mut text = [Char::Digit7; LEN];
     text[0] = one();
     text[1] = one();
@@ -580,7 +597,7 @@ fn characters() -> [[[Char; 4]; 4]; 11] {
 }
 
 /// Any ASCII text of 0 to 176 characters.
-fn any_text() -> &'static str {
+pub fn any_text() -> &'static str {
     let text: &'static [[[Char; 4]; 4]; 11] = Box::leak(Box::new(characters()));
     let text = text.as_flattened().as_flattened();
     let len: usize = kani::any();
@@ -650,7 +667,7 @@ fn is_fan_out(dir: &str, id: &str) -> bool {
 }
 
 /// Whether `text` is `word`.
-fn is(text: &str, word: &[u8]) -> bool {
+pub fn is(text: &str, word: &[u8]) -> bool {
     text.len() == word.len() && stands(text.as_bytes(), 0, word)
 }
 
@@ -667,9 +684,9 @@ fn part_like_an_id<const LEN: usize>() -> &'static str {
 }
 
 /// 65 hex digits, one more than the longest ID has.
-const DIGITS: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0";
+pub const DIGITS: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0";
 /// An ID of 40 digits, one of 64, and the directory of both.
-const SHORT: &str = DIGITS.split_at(40).0;
+pub const SHORT: &str = DIGITS.split_at(40).0;
 const LONG: &str = DIGITS.split_at(64).0;
 const DIR: &str = DIGITS.split_at(2).0;
 
@@ -726,7 +743,7 @@ fn reads_a_record_path(path: &'static str, parts: [&'static str; 4]) {
     cuts_begin(path, parts);
     let result = parse_record_path(path);
     let [class, dir, key, record] = parts;
-    let valid = is_kind_of_record(class.as_bytes())
+    let valid = is_class_directory(class.as_bytes())
         && is_fan_out(dir, key)
         && is_commit(key.as_bytes())
         && is_hex(record.as_bytes(), 64);
@@ -746,6 +763,16 @@ fn finds_too_few_parts(path: &'static str, cuts: usize) {
     cuts_begin(path, ["links", DIR, SHORT, LONG]);
     CUTS.store(cuts, Relaxed);
     assert!(parse_record_path(path).is_none());
+}
+
+/// The class of a record path can be any class directory and nothing else: a path below `format/` is
+/// refused, one below `forma/` or `formats/` is read. Bound: every path with an ASCII class of 0 to
+/// 17 characters, one more than the longest class has; the other parts are fixed valid ones.
+#[kani::proof]
+#[kani::unwind(66)]
+#[kani::stub(str::split_once, split_anywhere)]
+fn a_path_below_format_is_no_record_path() {
+    reads_a_record_path(any_text(), [part_up_to::<17>(), DIR, SHORT, LONG]);
 }
 
 /// The longest text that `is_same_word` compares: one character more than `tombstones` has.

@@ -10,10 +10,10 @@
 //! - `#[kani::stub]` replaces only public functions of std, never the product's, each by a
 //!   stand-in that a harness compares with the original, up to the bound that this harness
 //!   states. A stand-in fails the harness that uses it for inputs that it is not made for.
-//!   Three kinds are not compared, and each says why where it stands: the two of `k6_names` that
-//!   answer without reading the text, with any answer or with pieces that the harness chose;
-//!   `text_made_before`, which hands back the text that the bytes were taken from; and the two
-//!   that leave out the `Drop` of a value.
+//!   Three kinds are not compared, and each says why where it stands: the two of `k6_names` and the
+//!   three of `k6_temp_refs` that give any answer, or one that the harness chose, whatever the text
+//!   or the number is; `text_made_before`, which hands back the text that the bytes were taken
+//!   from; and the two that leave out the `Drop` of a value.
 #![forbid(unsafe_code)]
 // What the stand-ins need of std. Only Kani builds with these, and with its own toolchain.
 #![cfg_attr(
@@ -44,6 +44,8 @@ mod k4_replace;
 mod k5_sha256;
 #[cfg(kani)]
 mod k6_names;
+#[cfg(kani)]
+mod k6_temp_refs;
 #[cfg(kani)]
 mod k7_limits;
 #[cfg(kani)]
