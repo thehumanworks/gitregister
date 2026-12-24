@@ -2,12 +2,13 @@
 
 use std::collections::BTreeMap;
 
-use register_core::record::{Provider, derive_title};
+use register_core::record::{Prompt, Provider};
 use register_kernel::sha256::digest;
 
 use super::files::time_of_id;
 use super::{Meta, Record, sent, text};
 use crate::line::{Line, Lines, Members};
+use crate::typed::Typed;
 use crate::{Entry, Kind, Limits, Status};
 
 /// What began a turn whose prompts nobody typed.
@@ -26,6 +27,8 @@ pub(super) struct Index<'a> {
     /// The last model that a record can hold.
     pub model: Option<String>,
     pub title: Option<String>,
+    /// The first prompt that a person typed.
+    pub prompt: Option<Prompt>,
     /// The tokens of the session, and the line of the entry that they stand on.
     pub tokens: Option<(u64, u64)>,
     /// The calls after the limit, whose output was not looked for.
@@ -71,11 +74,14 @@ impl<'a> Index<'a> {
         }
         let entries = own.entries;
         let line = entries.last_response.or(entries.last);
+        let typed = entries.typed.filter(|_| !is_automatic);
+        let (title, prompt) = typed.map(|one| (one.title, one.prompt)).unzip();
         Index {
             own_from: own_from.unwrap_or(u64::MAX),
             has_items,
             model: own.model,
-            title: entries.title.filter(|_| !is_automatic),
+            title,
+            prompt,
             tokens: line.zip(own.tokens),
             left_out: entries.left_out,
             outputs: entries.outputs,
@@ -124,7 +130,8 @@ struct Own<'a> {
 /// What the entries so far say, of the one or the other kind of lines.
 #[derive(Default)]
 struct Entries<'a> {
-    title: Option<String>,
+    /// The first prompt that a person typed.
+    typed: Option<Typed>,
     last: Option<u64>,
     last_response: Option<u64>,
     calls: usize,
@@ -186,12 +193,9 @@ impl<'a> Entries<'a> {
         match entry.kind {
             Kind::Response => self.last_response = Some(entry.line),
             Kind::Prompt => {
-                // What the program wrapped in a tag, or began itself, is a prompt but says nothing to a person.
-                let text = entry
-                    .text
-                    .filter(|text| !text.trim_start().starts_with('<'));
-                if self.title.is_none() && !is_automatic {
-                    self.title = text.and_then(|text| derive_title(&text));
+                // What the program began itself is a prompt but says nothing to a person.
+                if self.typed.is_none() && !is_automatic {
+                    self.typed = entry.text.as_deref().and_then(Typed::of);
                 }
             }
             Kind::Tool if has_items => {}

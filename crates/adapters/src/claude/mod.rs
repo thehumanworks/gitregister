@@ -6,14 +6,14 @@
 //! | Field | Where it goes |
 //! |---|---|
 //! | `type` | `user` or `assistant`; a line of any other type is an other line. `custom-title` and `ai-title` state a title |
-//! | `customTitle`, `aiTitle` | The title: the last one that a person gave, else the last one that the program made up, else the first prompt that a person typed |
+//! | `customTitle`, `aiTitle` | The title: the last one that a person gave, else the last one that the program made up, else the first prompt that a person typed. That prompt is a fact of its own whatever the title is |
 //! | `sessionId`, `uuid` | Both strings: the line can be the first of the conversation. `sessionId` of that line is the session. `uuid` is the ID of a prompt or response |
 //! | `isSidechain`, `agentId` | `true` and a string on the first line of the conversation: the file is a sub-agent's, its session is `<sessionId>.<agentId>` and its parent `<sessionId>` |
 //! | `entrypoint`, `version` | Of the first line of the conversation: the provider's client and version |
 //! | `timestamp` | The time of an entry; on the line of a result, the end of its call |
 //! | `cwd` | Of the first line of the conversation: the directory of the session. Of an entry's line: that of the entry |
 //! | `isMeta`, `isCompactSummary` | `true`: a user line that nobody typed, so it is no prompt |
-//! | `scheduledTaskId`, `textNotTyped` | A string, or `true`: the prompt was not typed by a person and gives no title. Neither does one that begins with `<` |
+//! | `scheduledTaskId`, `textNotTyped` | A string, or `true`: the prompt was not typed by a person, so it is neither the title nor the first prompt. Neither is one that begins with `<` |
 //! | `message.model` | Of the last assistant line where it is an identifier: the provider's model |
 //! | `message.id` | Assistant lines with the same one are one reply, whose tokens count once |
 //! | `message.usage` | `input_tokens` + `output_tokens` + `cache_creation_input_tokens`: the tokens |
@@ -38,7 +38,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use register_core::ids::SessionKey;
-use register_core::record::Provider;
+use register_core::record::{Prompt, Provider};
 use register_kernel::names;
 use register_kernel::sha256::digest;
 
@@ -110,6 +110,11 @@ impl<'a> Reader<'a> {
     /// The title of the session, as `derive_title` makes one.
     pub fn title(&self) -> Option<&str> {
         self.index.title.as_deref()
+    }
+
+    /// The first prompt that a person typed, also when the title is another text.
+    pub fn prompt(&self) -> Option<&Prompt> {
+        self.index.prompt.as_ref()
     }
 
     /// How many calls of the file are past the limit, so that no result was looked for.

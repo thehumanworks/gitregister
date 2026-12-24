@@ -3,21 +3,21 @@
 use register_core::capture::{Decision, Facts, Neutral, Refusal, Settings, Source, prepare};
 use register_core::ids::SessionKey;
 use register_core::json;
-use register_core::record::{Body, Record, Scope};
+use register_core::record::{Body, Manifest, Record, Scope};
 use register_core::redaction::RedactionError;
 use register_kernel::redact::Redacted;
 use register_kernel::sha256::hex_digest;
 
 use crate::world::{LIMITS, TOKEN, World, header, prepared, prompt, read, rules, source, time};
 
-fn manifest(text: &str, modified: u64) -> register_core::record::Manifest {
+fn manifest(text: &str, modified: u64) -> Manifest {
     match World::default().capture(source(text.as_bytes(), modified), &rules(&[])) {
         Decision::Write(writing) => writing.manifest,
         other => panic!("{other:?}"),
     }
 }
 
-// REQ-CAPTURE-005, REQ-PRIV-005: every value of the manifest, and its entry is the manifest without the title.
+// REQ-CAPTURE-005, REQ-PRIV-005: every value of the manifest, and its entry is the manifest without the title and the prompt.
 #[test]
 fn the_manifest_says_what_the_facts_say() {
     let text = [
@@ -41,10 +41,16 @@ fn the_manifest_says_what_the_facts_say() {
     assert_eq!(body.scope(), Scope::Repo);
     assert!(body.replaces().is_empty());
     assert_eq!(one.title(), Some("Fix the bug"));
+    let began = one.prompt().map(|prompt| (prompt.start(), prompt.bytes()));
+    assert_eq!(began, Some(("Fix the\nbug", 11)));
+    let record = Record::new(Body::Session(one.entry().clone())).unwrap();
+    let text = std::str::from_utf8(record.encode()).unwrap();
+    assert!(!text.contains("title") && !text.contains("prompt\""));
+    assert!(!text.contains("Fix"), "{text}");
 }
 
-// REQ-CAPTURE-010: a file that names no parent has the snapshot ID that it had before there was a `parent`. The ID was
-// taken from the program as it was then.
+// REQ-CAPTURE-010, REQ-STORE-006: a file that names no parent has the snapshot ID that it had before there was a `parent`,
+// but for the prompt, which came later. The first ID was taken from the program as it was then.
 #[test]
 fn a_file_without_a_parent_keeps_its_snapshot_id() {
     let text = [
@@ -53,10 +59,18 @@ fn a_file_without_a_parent_keeps_its_snapshot_id() {
         prompt("again", Some(160)),
     ]
     .concat();
+    let one = manifest(&text, 500);
+    let title = one.title().map(str::to_string);
+    let without_prompt = Manifest::new(one.body().clone(), title).unwrap();
     assert_eq!(
-        manifest(&text, 500).snapshot_id().as_str(),
+        without_prompt.snapshot_id().as_str(),
         "f6c68639ce5ca557b8d479f20f4e11cfdaf9a341f35b6e5e6b5340891fcb866d"
     );
+    let bytes = String::from_utf8(without_prompt.encode().to_vec()).unwrap();
+    let prompt = "\"prompt\":{\"bytes\":11,\"start\":\"Fix the\\u000abug\"},\"provider\":";
+    let bytes = bytes.replace("\"provider\":", prompt);
+    assert_eq!(std::str::from_utf8(one.encode()), Ok(bytes.as_str()));
+    assert_eq!(one.snapshot_id().as_str(), hex_digest(bytes.as_bytes()));
 }
 
 // REQ-CAPTURE-010: the parent of the transcript is in the manifest and in its entry, and two captures of one file make
@@ -120,6 +134,8 @@ fn everything_in_the_manifest_comes_from_the_redacted_transcript() {
     .concat();
     let one = manifest(&text, 500);
     assert_eq!(one.title(), Some("use [REDACTED:github-token] now"));
+    let start = one.prompt().map(|prompt| prompt.start());
+    assert_eq!(start, Some("use [REDACTED:github-token] now"));
     assert_eq!(
         one.body().provider().agent(),
         Some("a--REDACTED:github-token-")

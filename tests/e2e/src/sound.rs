@@ -284,14 +284,15 @@ fn check_keys(kind: &str, record: &Json) -> Option<String> {
     }
 }
 
-/// The SessionEntry of a manifest (FORMATS §3.3): without the title, as type `session`, with the snapshot's ID.
+/// The SessionEntry of a manifest (FORMATS §3.3): without the title and the prompt, as type `session`, with the
+/// snapshot's ID.
 fn projection(manifest: &Json, id: &str) -> Json {
     let Json::Object(members) = manifest else {
         panic!("a manifest is an object: {manifest:?}");
     };
     let mut members: Vec<(String, Json)> = members
         .iter()
-        .filter(|(name, _)| name != "title" && name != "t")
+        .filter(|(name, _)| name != "title" && name != "prompt" && name != "t")
         .cloned()
         .collect();
     members.push(("t".to_string(), Json::Text("session".to_string())));

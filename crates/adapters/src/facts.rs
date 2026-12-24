@@ -7,7 +7,7 @@ use std::sync::Arc;
 use register_core::ids::{SessionKey, Time};
 use register_core::json::Json;
 use register_core::link::HexWords;
-use register_core::record::Provider;
+use register_core::record::{Prompt, Provider, derive_prompt};
 use register_kernel::limits::MAX_INT;
 
 use crate::entry::len;
@@ -48,6 +48,9 @@ pub struct Facts {
     pub unpaired: u64,
     /// The text that the title is derived from: that of the first prompt, or a title that the transcript states.
     pub title: Option<String>,
+    /// How the session began: the first prompt that a person typed and that has any text, also when the title is another
+    /// text.
+    pub prompt: Option<Prompt>,
 }
 
 impl Facts {
@@ -133,7 +136,9 @@ pub fn facts(format: Format, bytes: &[u8], limits: Limits) -> Result<Facts, Adap
     let mut facts = sum.finish();
     facts.other_lines = entries.other_lines();
     facts.unpaired = entries.unpaired();
-    facts.title = entries.title(facts.title.take());
+    if let Some(began) = entries.began() {
+        (facts.title, facts.prompt) = began;
+    }
     Ok(facts)
 }
 
@@ -166,6 +171,7 @@ impl Sum {
                 directories: Bounded::new(),
                 unpaired: 0,
                 title: None,
+                prompt: None,
             },
             directories: BTreeSet::new(),
             open: Vec::new(),
@@ -224,6 +230,9 @@ impl Sum {
                     if let Some(call) = facts.calls.items.get_mut(index) {
                         call.end = at;
                     }
+                }
+                if facts.prompt.is_none() {
+                    facts.prompt = entry.text.as_deref().and_then(derive_prompt);
                 }
                 if facts.prompts == 0 {
                     facts.title = entry.text;
@@ -289,6 +298,7 @@ impl fmt::Debug for Facts {
             .field("unpaired", &self.unpaired)
             .field("is_partial", &self.is_partial())
             .field("title", &len(&self.title))
+            .field("prompt", &self.prompt)
             .finish()
     }
 }

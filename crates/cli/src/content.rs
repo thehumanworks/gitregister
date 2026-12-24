@@ -1,4 +1,4 @@
-//! What this store holds of sessions: their manifests, and the first prompt of a transcript.
+//! What this store holds of sessions: their manifests, and whether the transcripts are there. No transcript is opened.
 //!
 //! `Store::read_session` answers for one session with four commands of Git. A list has many sessions, so here one command
 //! measures what is asked for of all of them and one reads it.
@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use register_adapters::{Entries, Entry, Format, Kind, Limits, entries};
+use register_adapters::{Entries, Format, Limits, entries};
 use register_core::ids::{CommitId, SessionId, SessionKey};
 use register_core::ledger::{Content as Bytes, Leaf, Ledger, MODE_FILE, Stored};
 use register_core::query::{Current, SessionFacts, Standing};
@@ -17,7 +17,6 @@ use register_core::session_tree::{SessionTree, SessionTreeProblem};
 use register_host::{Host, HostError, Layout, Object, ObjectKind, Repo, StoreError};
 use register_kernel::limits::MAX_CANONICAL_BYTES;
 use register_kernel::names::{FORMAT_PATH, SessionPath, session_path, session_ref};
-use register_kernel::sha256::hex_digest;
 
 use crate::place::open;
 
@@ -30,7 +29,7 @@ const MOST_COMMITS_AT_ONCE: usize = 1_000;
 /// What the store holds of the snapshot that a reader shows.
 #[derive(Clone)]
 pub enum Content {
-    /// The manifest, and the transcript under its object ID.
+    /// The manifest is here, and so is the transcript.
     Here(Box<Held>),
     /// The snapshot is not in this clone.
     NotHere,
@@ -44,7 +43,6 @@ pub enum Content {
 #[derive(Clone)]
 pub struct Held {
     pub manifest: Manifest,
-    transcript: Object,
 }
 
 /// Looks for the snapshots that are shown of these sessions, and gives an answer for each. A session of which nothing is
@@ -231,51 +229,15 @@ fn judge(
         Err(error) if error.problem == SessionTreeProblem::Newer => Content::Newer,
         Err(_) => Content::Damaged,
         Ok(tree) => match (tree.manifest(&current.shown), transcript) {
-            (Some(manifest), Some(transcript)) if current.is_described_by(manifest) => {
+            (Some(manifest), Some(_)) if current.is_described_by(manifest) => {
                 Content::Here(Box::new(Held {
                     manifest: manifest.clone(),
-                    transcript: transcript.clone(),
                 }))
             }
             (Some(_), _) => Content::Damaged,
             (None, _) => Content::NotHere,
         },
     }
-}
-
-/// How each session began, as its person wrote it: the text of the first prompt. None when the transcript has none, or is
-/// not the one that its manifest describes.
-pub fn first_prompts(
-    machine: &mut impl Host,
-    held: &[&Held],
-) -> Result<Vec<Option<String>>, StoreError> {
-    let mut found = Vec::new();
-    let mut rest = held;
-    while !rest.is_empty() {
-        let mut bytes: u64 = 0;
-        let fits = |held: &&&Held| {
-            bytes = bytes.saturating_add(held.transcript.size);
-            bytes <= MOST_AT_ONCE
-        };
-        // One that is larger than that is read alone.
-        let count = rest.iter().take_while(fits).count().max(1);
-        let (now, later) = rest.split_at(count);
-        let loaded = load(machine, now.iter().map(|held| &held.transcript))?;
-        found.extend(now.iter().map(|held| first_prompt(held, &loaded)));
-        rest = later;
-    }
-    Ok(found)
-}
-
-fn first_prompt(held: &Held, loaded: &BTreeMap<String, Vec<u8>>) -> Option<String> {
-    let stated = held.manifest.body().transcript();
-    let bytes = loaded.get(&held.transcript.id)?;
-    if hex_digest(bytes) != stated.sha256() {
-        return None;
-    }
-    let mut entries = read(&held.manifest, bytes).ok()?;
-    let prompt = entries.find(|entry: &Entry| entry.kind == Kind::Prompt && entry.text.is_some());
-    prompt?.text
 }
 
 /// The entries of a stored transcript.
@@ -315,7 +277,7 @@ fn load<'o>(
                 status: output.status,
             }));
         }
-        take_apart(output.stdout, &now, &mut loaded).ok_or(StoreError::Unexpected {
+        take_apart(&output.stdout, &now, &mut loaded).ok_or(StoreError::Unexpected {
             operation: "cat-file",
         })?;
     }
@@ -324,7 +286,7 @@ fn load<'o>(
 
 /// Reads `<id> blob <size>`, a line feed, the content and a line feed for each of the blobs that were asked for.
 fn take_apart(
-    mut printed: Vec<u8>,
+    printed: &[u8],
     asked: &[(&str, u64)],
     loaded: &mut BTreeMap<String, Vec<u8>>,
 ) -> Option<()> {
@@ -339,13 +301,6 @@ fn take_apart(
         let end = at + usize::try_from(*size).ok()?;
         if printed.get(end) != Some(&b'\n') {
             return None;
-        }
-        if asked.len() == 1 {
-            // A transcript can be large, so there is no second copy of it.
-            printed.truncate(end);
-            printed.drain(..at);
-            loaded.insert(id.to_string(), printed);
-            return Some(());
         }
         loaded.insert(id.to_string(), printed.get(at..end)?.to_vec());
         at = end + 1;

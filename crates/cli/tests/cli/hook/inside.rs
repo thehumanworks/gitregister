@@ -254,6 +254,7 @@ fn the_drain_works_on_the_repository_of_the_hook() {
             host,
             layout: Ok(layout()),
             calls: Vec::new(),
+            given: Vec::new(),
             refused: String::new(),
             not_utf8: String::new(),
             without_locks: false,

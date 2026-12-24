@@ -152,7 +152,7 @@ Two clones that withdraw one pair in the same second write the same Void: it is 
 
 ### 3.3 SessionEntry
 
-Describes one snapshot of a session. It is the snapshot's manifest (§4) without `title`, with `t` = `"session"` and with the added key `snapshot`. It is therefore the same record on every machine.
+Describes one snapshot of a session. It is the snapshot's manifest (§4) without `title` and `prompt`, with `t` = `"session"` and with the added key `snapshot`. It is therefore the same record on every machine.
 
 | Key | Value | Required |
 |---|---|---|
@@ -203,9 +203,11 @@ snapshots/<snapshot id>/transcript      the redacted transcript
 
 Files have mode 100644 and directories mode 40000; the tree holds nothing else. It holds at most 511 snapshots (1,023 files): a reader refuses a larger tree unread, and a writer never makes one. A capture that would be the 512th is refused with the reason, and a merge of two trees that would pass the limit keeps the snapshots with the smallest IDs. Only a source file that was rewritten hundreds of times, so that no capture continues another (§3.3), gets there; `scrub` removes captures that are not wanted.
 
-**Manifest**: the keys of SessionEntry except `snapshot`, with `t` = `"snapshot"`, plus the optional `title`. The snapshot ID is the SHA-256 of the manifest's canonical bytes.
+**Manifest**: the keys of SessionEntry except `snapshot`, with `t` = `"snapshot"`, plus the optional `title` and the optional `prompt`. The snapshot ID is the SHA-256 of the manifest's canonical bytes.
 
 **Title**: 1 to 200 bytes, no character below U+0020, no U+007F, no space at either end. It is derived from the redacted text of the first prompt: each control character becomes a space, each run of whitespace becomes one space, the ends are trimmed, the text is cut at the last character boundary at or before 200 bytes, and trimmed again. If nothing is left there is no title. So that every writer derives the same title, and with it the same snapshot ID, the two classes are fixed lists and do not follow later Unicode versions: a control character is U+0000 to U+001F or U+007F to U+009F; whitespace is U+0009 to U+000D, U+0020, U+0085, U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F or U+3000.
+
+**Prompt**: `{start, bytes}`: how the session began, kept so that `show` says it without opening a transcript (DECISIONS D40). It is derived from the redacted text of the first prompt that a person typed, also when the title is a name that a person or the program gave: a U+000D that stands directly before a U+000A is left out, each other control character except U+000A becomes a space, and whitespace is trimmed at both ends (the two classes are the fixed lists of the title, and U+000A counts as whitespace here). `bytes` is the length in bytes of what is left. `start` is that text cut at the last character boundary at or before 1,024 bytes and trimmed at its end again. If nothing is left there is no `prompt`. Spaces inside the text stay as they are, and so do its lines. A manifest is valid when `start` has 1 to 1,024 bytes, no control character except U+000A, no U+000D and no whitespace at either end, and `bytes` is the length of `start` or a number above 1,024; the object has no other key. Like the title it is covered by the snapshot ID, is not part of the SessionEntry, and goes only where the transcript goes; it is made from the stored transcript, after redaction, so it holds nothing that the transcript beside it does not.
 
 A session tree is valid when each manifest hashes to its directory name, each transcript has the size and SHA-256 its manifest states, and all manifests name the session of the ref.
 
@@ -258,7 +260,7 @@ Line 1, the header:
 |---|---|
 | `kind` | `prompt`, `tool` or `response`. Lines of another kind are stored and not shown |
 | `at`, `end` | RFC 3339 times, or integer seconds. `end` is when a tool call finished |
-| `text` | The prompt or response |
+| `text` | The prompt or response. The first prompt of the session (§4) is the first `prompt` entry whose text gives a prompt, that is, has something left after the derivation; the title comes from the first `prompt` entry alone |
 | `tool` | `name`, `args` (any JSON), `summary`, `result`, `status` (`pending`, `success`, `failure`, `cancelled`, `unknown`) |
 | `files` | Absolute paths the tool call wrote. This is the evidence for `files:<n>` |
 | `shell` | `true` when the tool call ran a shell command. With `at` and `end`, this is the evidence for `tool-commit` |
@@ -433,7 +435,7 @@ What `--json` prints (REQ-QUERY-006). One document on one line. A key marked `?`
 | `links` | one `{kind, evidence, origin?, at, observations}` per logical link (§3.1): `evidence` is the union of the tags of its observations, `at` the earliest, `observations` their number. Empty for a pair that is withdrawn |
 | `withdrawn`, `withdrawnAt?` | whether the pair is withdrawn, and since when; such a pair is listed only with `--all` |
 | `withdrawals` | every withdrawal of the pair, the oldest first: `{at, answered}`, where `answered` says that a person linked the pair again afterwards (§3.2). The text form shows them with `--all` |
-| `firstPrompt?` | `{text, bytesLeftOut}`: the start of the first prompt, when it can be shown |
+| `firstPrompt?` | `{text, bytesLeftOut}`: the start of the first prompt, from the `prompt` of the current snapshot's manifest (§4) and from nothing else: no transcript is opened for it. `text` is at most the first three lines and 240 bytes of `start`, cut at a character boundary and trimmed at its end; `bytesLeftOut` is the manifest's `bytes` less the bytes of `text`. Absent when the manifest has no `prompt` |
 
 **`sessions`**: `{sessions, rangeIsCut, mayBeIncomplete, linksNotRead, queueNotRead}` (`queueNotRead` as for `show`). Each is a Session with `commits` (the number of commits it is linked to) or, when a range was given, `commitsInRange`. `linksNotRead` is true when the ledger is over the limits within which it is read whole: then no session has `commits`, and a session that the ledger knows only from links is not listed. The text form says both in a last line. A range is never answered in part, and with a range `linksNotRead` is always false: a range is answered from the links of its own commits, which are read whole whatever the size of the ledger.
 

@@ -5,6 +5,8 @@ use std::path::Path;
 
 use register_core::detect::{Custom, KINDS, scan};
 use register_core::ids::SessionKey;
+use register_core::json::{Json, write};
+use register_core::record::Manifest;
 use register_kernel::names::session_ref;
 use register_kernel::sha256::{Sha256, hex_digest};
 
@@ -250,4 +252,89 @@ fn no_secret_is_left_anywhere() {
     git(&store, &["repack", "-a", "-d", "-q"]);
     assert_eq!(count(&store, "count"), 0);
     assert!(has(&objects(&store), "control-text-9"));
+}
+
+// REQ-REDACT-001, REQ-QUERY-001: the start of the first prompt in the manifest is that of the stored transcript, so it has
+// the replacement of a secret, also where the secret stands across the end of what is kept: a part of one is a secret too,
+// and no detector finds it. This is so whether the session has a name or not.
+#[test]
+fn a_secret_in_the_first_prompt_is_not_in_the_manifest() {
+    let secret = ["gh", "p_", "Zq7Yx2Wv9Ut4Sr6Pn8Mk1Jh3Gf5Dc0BaLeKo"].concat();
+    let marker = "[REDACTED:github-token]";
+    let begins = "x".repeat(1_010);
+    let texts = [
+        (format!("Use {secret} now."), format!("Use {marker} now.")),
+        (
+            format!("{begins} {secret} now."),
+            format!("{begins} {}", &marker[..13]),
+        ),
+    ];
+    let time = "\"timestamp\":\"2026-09-29T17:38:18.000Z\"";
+    let claude = |text: &str| {
+        format!(
+            "{{\"type\":\"user\",\"uuid\":\"u1\",\"sessionId\":\"s1\",{time},\"message\":{{\"role\":\"user\",\"content\":{text}}}}}\n"
+        )
+    };
+    let named = |kind: &str, key: &str| {
+        format!("{{\"type\":\"{kind}\",\"{key}\":\"A name\",\"sessionId\":\"s1\"}}\n")
+    };
+    let codex = |text: &str| {
+        format!(
+            "{{{time},\"type\":\"session_meta\",\"payload\":{{\"id\":\"s1\"}}}}\n{{{time},\"type\":\"response_item\",\"payload\":{{\"type\":\"message\",\"role\":\"user\",\"content\":[{{\"type\":\"input_text\",\"text\":{text}}}]}}}}\n"
+        )
+    };
+    for (text, start) in &texts {
+        let quoted = write(&Json::String(text.clone()));
+        let prompt = claude(&quoted);
+        for (session, content, name) in [
+            ("claude-code:s1", prompt.clone(), None),
+            (
+                "claude-code:s1",
+                prompt.clone() + &named("ai-title", "aiTitle"),
+                Some("A name"),
+            ),
+            (
+                "claude-code:s1",
+                named("custom-title", "customTitle") + &prompt,
+                Some("A name"),
+            ),
+            ("codex:s1", codex(&quoted), None),
+        ] {
+            let fixture = Fixture::with_store("sha1");
+            assert!(has(content.as_bytes(), &secret));
+            let mut printed = fixture.imported(&content);
+            fixture.ok(&["link", "HEAD", session]);
+            for arguments in [&["show", "HEAD"][..], &["show", "HEAD", "--json"]] {
+                printed += &fixture.ok(arguments);
+            }
+
+            let store = fixture.store();
+            let key = SessionKey::new(session).unwrap();
+            let snapshot = &fixture.snapshots(session)[0];
+            let path = format!(
+                "{}:snapshots/{}/manifest",
+                session_ref(key.id().as_str()).unwrap(),
+                snapshot.as_str()
+            );
+            let manifest = git(&store, &["cat-file", "blob", &path]);
+            let manifest = Manifest::parse(manifest.as_bytes()).unwrap();
+            let prompt = manifest.prompt().expect("the manifest has a prompt");
+            assert_eq!(prompt.start(), start);
+            let whole = text.len() - secret.len() + marker.len();
+            assert_eq!(prompt.bytes(), whole as u64);
+            if name.is_some() {
+                assert_eq!(manifest.title(), name);
+            }
+
+            // Not the first eight bytes of the secret are anywhere either.
+            for part in [&secret[..], &secret[..8]] {
+                assert!(!has(&objects(&store), part), "{session} {name:?}");
+                assert!(!has(printed.as_bytes(), part), "{session} {name:?}");
+                for (path, bytes) in everything(&fixture.register()) {
+                    assert!(!has(&bytes, part), "{}", path.display());
+                }
+            }
+            assert!(has(&objects(&store), marker));
+        }
+    }
 }

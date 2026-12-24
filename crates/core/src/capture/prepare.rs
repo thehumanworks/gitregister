@@ -10,7 +10,8 @@ use super::{Neutral, Rules, scope};
 use crate::ids::{SessionKey, Time};
 use crate::json;
 use crate::record::{
-    Provider, RecordError, Scope, SessionParts, Stats, StatsParts, TranscriptInfo, derive_title,
+    Prompt, Provider, RecordError, Scope, SessionParts, Stats, StatsParts, TranscriptInfo,
+    derive_title,
 };
 use crate::redaction::{Found, Options, RedactionError, redact_transcript};
 
@@ -77,6 +78,8 @@ pub struct Facts {
     pub has_more_files: bool,
     /// The text that the title is derived from: a title that the transcript states, or its first prompt.
     pub title: Option<String>,
+    /// How the session began: of the first prompt that a person typed, also when the title is another text.
+    pub prompt: Option<Prompt>,
 }
 
 /// Reads the facts of a transcript in the named format, or none when it is not one. This crate has no readers, so the
@@ -128,6 +131,7 @@ pub struct Prepared<'a> {
     pub(super) transcript: Redacted,
     pub(super) parts: SessionParts,
     pub(super) title: Option<String>,
+    pub(super) prompt: Option<Prompt>,
     found: Vec<Found>,
     directories: Vec<String>,
     /// Where the files are that it changed.
@@ -263,6 +267,7 @@ pub fn prepare<'a>(
             scope,
         },
         title: facts.title.as_deref().and_then(derive_title),
+        prompt: facts.prompt,
         transcript,
         found: redacted.found,
         directories: facts.directories,

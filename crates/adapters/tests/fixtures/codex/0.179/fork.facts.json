@@ -22,5 +22,9 @@
     "/work/garden"
   ],
   "partial": false,
-  "title": "Try it with a pond."
+  "title": "Try it with a pond.",
+  "prompt": {
+    "start": "Try it with a pond.",
+    "bytes": 19
+  }
 }

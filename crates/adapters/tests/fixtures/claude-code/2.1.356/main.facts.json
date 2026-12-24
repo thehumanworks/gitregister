@@ -59,5 +59,9 @@
     "/work/garden/beds"
   ],
   "partial": false,
-  "title": "Watering plan for the garden"
+  "title": "Watering plan for the garden",
+  "prompt": {
+    "start": "Add a watering plan to the garden notes.",
+    "bytes": 40
+  }
 }

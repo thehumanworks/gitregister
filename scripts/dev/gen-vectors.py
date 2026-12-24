@@ -218,6 +218,69 @@ manifest3 = dict(manifest1, session=K3, parent=K1.split(":")[1], ended=176643004
                  stats={"prompts": 1, "redactions": 0, "responses": 3, "tools": 7},
                  transcript={"bytes": 9120, "format": "claude-code-jsonl", "sha256": sha(b"example transcript of a sub-agent")})
 snap3 = sha(canon(manifest3))
+# FORMATS section 4, Prompt (DECISIONS D40). The other manifests have none, which is as valid.
+PROMPT4 = "Add a \"Clear completed\" action:\n  - a button under the list\n  - it removes every item that is done"
+manifest4 = dict(manifest1, ended=1766432000, replaces=[snap2], prompt={"bytes": len(PROMPT4.encode()), "start": PROMPT4},
+                 transcript={"bytes": 81200, "format": "claude-code-jsonl", "sha256": sha(b"example transcript, with its prompt")})
+snap4 = sha(canon(manifest4))
+manifest5 = dict(manifest3, ended=1766430045, replaces=[snap3], prompt={"bytes": 5000, "start": "x" * 1021 + "\u00e9"},
+                 transcript={"bytes": 9500, "format": "claude-code-jsonl", "sha256": sha(b"example transcript of a sub-agent, with its prompt")})
+snap5 = sha(canon(manifest5))
+
+
+def prompt_of(text):
+    """The derivation of FORMATS section 4, written without the product's code."""
+    control = lambda c: ord(c) <= 0x1F or 0x7F <= ord(c) <= 0x9F
+    white = lambda c: (0x09 <= ord(c) <= 0x0D or ord(c) in (0x20, 0x85, 0xA0, 0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000)
+                       or 0x2000 <= ord(c) <= 0x200A)
+    out = []
+    for i, c in enumerate(text):
+        if c == "\r" and text[i + 1:i + 2] == "\n":
+            continue
+        out.append(" " if control(c) and c != "\n" else c)
+    a, b = 0, len(out)
+    while a < b and white(out[a]):
+        a += 1
+    while b > a and white(out[b - 1]):
+        b -= 1
+    whole = "".join(out[a:b])
+    if not whole:
+        return None
+    raw = whole.encode()
+    cut = raw[:1024]
+    while True:
+        try:
+            start = cut.decode()
+            break
+        except UnicodeDecodeError:
+            cut = cut[:-1]
+    e = len(start)
+    while e > 0 and white(start[e - 1]):
+        e -= 1
+    return {"bytes": len(raw), "start": start[:e]}
+
+
+prompt_cases = [(n, t, prompt_of(t)) for n, t in [
+    ("plain", "Add a button"),
+    ("spaces and lines around it", " \n\t Add a button \n\n"),
+    ("lines and indentation stay", "Do this:\n    first\n\n    then  that"),
+    ("carriage returns before line feeds go", "one\r\ntwo\r\n\r\nthree"),
+    ("a carriage return alone becomes a space", "one\rtwo"),
+    ("a tab becomes a space", "a\tb"),
+    ("other control characters become spaces", "a\x00b\x1bc\x7fd\u0085e\u009ff"),
+    ("only whitespace", " \n\t\u00a0\u2003\u3000 "),
+    ("only control characters", "\x00\x01\x1f"),
+    ("empty", ""),
+    ("whitespace of the list at the ends", "\u00a0\u1680\u2000\u200a\u2028\u2029\u202f\u205f\u3000x\u3000\u2029"),
+    ("characters that are no whitespace here stay at the ends", "\u200bx\u200b"),
+    ("exactly 1,024 bytes", "y" * 1024),
+    ("1,025 bytes", "y" * 1025),
+    ("the cut falls inside a character", "y" * 1023 + "\u00e9" + "z"),
+    ("the cut falls inside a character of four bytes", "y" * 1021 + "\U0001f600" + "z"),
+    ("the cut falls behind spaces", "y" * 1000 + " " * 30 + "z"),
+    ("the cut falls behind a line feed", "y" * 1023 + "\n" + "z"),
+    ("long, with whitespace around it", "  " + "w" * 3000 + "\n"),
+]]
 
 
 def entry(manifest, snap):
@@ -252,6 +315,10 @@ snapshots = [
      "paths": ["snapshots/%s/manifest" % snap2, "snapshots/%s/transcript" % snap2]},
     {"manifest": manifest3, "canonical_text": canon(manifest3).decode(), "snapshot_id": snap3,
      "paths": ["snapshots/%s/manifest" % snap3, "snapshots/%s/transcript" % snap3]},
+    {"manifest": manifest4, "canonical_text": canon(manifest4).decode(), "snapshot_id": snap4,
+     "paths": ["snapshots/%s/manifest" % snap4, "snapshots/%s/transcript" % snap4]},
+    {"manifest": manifest5, "canonical_text": canon(manifest5).decode(), "snapshot_id": snap5,
+     "paths": ["snapshots/%s/manifest" % snap5, "snapshots/%s/transcript" % snap5]},
 ]
 
 L = lambda **kw: dict({"at": 1766430000, "commit": C1, "evidence": ["files:1"], "kind": "assisted", "session": K1, "t": "link", "v": 1}, **kw)
@@ -319,6 +386,7 @@ invalid = [
     ("link: time above the limit", L(at=99999999999 + 1)),
     ("void: extra key", {"at": 1, "commit": C1, "kind": "agent", "session": K1, "t": "void", "v": 1}),
     ("session: title in a ledger record", dict(entry(manifest1, snap1), title="x")),
+    ("session: prompt in a ledger record", dict(entry(manifest1, snap1), prompt={"bytes": 1, "start": "x"})),
     ("session: missing snapshot", without(entry(manifest1, snap1), "snapshot")),
     ("session: bad snapshot ID", dict(entry(manifest1, snap1), snapshot=snap1[:40])),
     ("session: provider kind differs from the session key", dict(entry(manifest1, snap1), provider=dict(provider, kind="codex"))),
@@ -343,9 +411,10 @@ invalid = [
     ("tombstone: reason text", {"at": 1, "reason": "leaked key", "session": K1, "t": "tombstone", "v": 1}),
 ]
 write("records.json", {
-    "note": "valid: value must validate, encode to canonical_text, hash to record_id and live at path. snapshots: manifests. invalid: canonical, and a ledger record reader must refuse it. invalid_snapshots: canonical, and a manifest reader must refuse it. newer: unknown format (FORMATS 3.0), must be kept and reported, not refused.",
+    "note": "valid: value must validate, encode to canonical_text, hash to record_id and live at path. snapshots: manifests. prompts: the redacted text of a first prompt and the prompt object that a manifest gets for it (FORMATS 4), none where the key is absent. invalid: canonical, and a ledger record reader must refuse it. invalid_snapshots: canonical, and a manifest reader must refuse it. newer: unknown format (FORMATS 3.0), must be kept and reported, not refused.",
     "valid": records,
     "snapshots": snapshots,
+    "prompts": [dict({"name": n, "text": t}, **({"prompt": p} if p else {})) for n, t, p in prompt_cases],
     "invalid": [{"name": n, "canonical_text": canon(v).decode()} for n, v in invalid],
     "invalid_snapshots": [{"name": n, "canonical_text": canon(v).decode()} for n, v in [
         ("title with a leading space", dict(manifest1, title=" x")),
@@ -354,6 +423,22 @@ write("records.json", {
         ("title of 201 bytes", dict(manifest1, title="x" * 201)),
         ("title with a tab", dict(manifest1, title="a\tb")),
         ("title with U+007F", dict(manifest1, title="a\x7fb")),
+        ("prompt that is a string", dict(manifest1, prompt="x")),
+        ("prompt without bytes", dict(manifest1, prompt={"start": "x"})),
+        ("prompt without start", dict(manifest1, prompt={"bytes": 1})),
+        ("prompt with another key", dict(manifest1, prompt={"bytes": 1, "lines": 1, "start": "x"})),
+        ("prompt with an empty start", dict(manifest1, prompt={"bytes": 0, "start": ""})),
+        ("prompt with a start of 1,025 bytes", dict(manifest1, prompt={"bytes": 1025, "start": "x" * 1025})),
+        ("prompt with a leading space", dict(manifest1, prompt={"bytes": 2, "start": " x"})),
+        ("prompt with a trailing line feed", dict(manifest1, prompt={"bytes": 2, "start": "x\n"})),
+        ("prompt with a trailing U+3000", dict(manifest1, prompt={"bytes": 4, "start": "x\u3000"})),
+        ("prompt with a tab", dict(manifest1, prompt={"bytes": 3, "start": "a\tb"})),
+        ("prompt with a carriage return", dict(manifest1, prompt={"bytes": 4, "start": "a\r\nb"})),
+        ("prompt with U+007F", dict(manifest1, prompt={"bytes": 3, "start": "a\x7fb"})),
+        ("prompt with U+0085", dict(manifest1, prompt={"bytes": 4, "start": "a\u0085b"})),
+        ("prompt whose bytes are fewer than its start", dict(manifest1, prompt={"bytes": 2, "start": "abc"})),
+        ("prompt whose bytes are more than its start and not above 1,024", dict(manifest1, prompt={"bytes": 1024, "start": "abc"})),
+        ("prompt whose bytes are a string", dict(manifest1, prompt={"bytes": "3", "start": "abc"})),
         ("a snapshot key in a manifest", dict(manifest1, snapshot=snap1)),
         ("a manifest whose parent is its own session", dict(manifest1, parent=K1.split(":")[1])),
         ("type session in a manifest", dict(manifest1, t="session")),

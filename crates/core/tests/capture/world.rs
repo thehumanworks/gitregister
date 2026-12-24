@@ -11,7 +11,7 @@ use register_core::ids::{SessionKey, SnapshotId, Time};
 use register_core::json::{self, Json};
 use register_core::ledger::Ledger;
 use register_core::plan::{BlobId, Snapshot, Transcript};
-use register_core::record::{Body, Manifest, Provider, Record, Tombstone};
+use register_core::record::{Body, Manifest, Provider, Record, Tombstone, derive_prompt};
 use register_kernel::redact::Redacted;
 
 pub const PATH: &str = "/home/me/run.jsonl";
@@ -86,6 +86,7 @@ pub fn read(format: &str, transcript: &Redacted) -> Option<Facts> {
         files: Vec::new(),
         has_more_files: header.get("moreFiles").is_some(),
         title: None,
+        prompt: None,
     };
     let directory = header.get("cwd").and_then(Json::as_str);
     facts.directories.extend(directory.map(str::to_string));
@@ -100,6 +101,7 @@ pub fn read(format: &str, transcript: &Redacted) -> Option<Facts> {
         if let Some(text) = value.get("prompt").and_then(Json::as_str) {
             facts.prompts += 1;
             facts.title.get_or_insert(text.to_string());
+            facts.prompt = facts.prompt.or_else(|| derive_prompt(text));
         }
     }
     Some(facts)

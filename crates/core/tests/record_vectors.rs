@@ -2,7 +2,9 @@
 
 use register_core::ids::SessionKey;
 use register_core::json::{self, Json, Limits};
-use register_core::record::{Body, Manifest, Parsed, Record, RecordError, parse};
+use register_core::record::{
+    Body, Manifest, Parsed, Prompt, Record, RecordError, derive_prompt, parse,
+};
 use register_kernel::names;
 
 const VECTORS: &str = include_str!(concat!(
@@ -20,6 +22,17 @@ fn vectors(list: &str) -> Vec<Json> {
 
 fn field<'a>(entry: &'a Json, key: &str) -> &'a str {
     entry.get(key).unwrap().as_str().unwrap()
+}
+
+/// The start and the length that a vector states for a prompt, if it has one.
+fn stated_prompt(entry: &Json) -> Option<(&str, u64)> {
+    let prompt = entry.get("prompt")?;
+    let bytes = prompt.get("bytes").unwrap().as_u64().unwrap();
+    Some((field(prompt, "start"), bytes))
+}
+
+fn said(prompt: &Prompt) -> (&str, u64) {
+    (prompt.start(), prompt.bytes())
 }
 
 fn known(text: &str) -> Record {
@@ -58,7 +71,7 @@ fn every_manifest_has_the_stated_snapshot_id_and_its_session_record() {
         .map(|entry| known(field(entry, "canonical_text")))
         .collect();
     let mut entries = Vec::new();
-    let mut parents = 0;
+    let (mut parents, mut prompts) = (0, 0);
     for vector in vectors("snapshots") {
         let text = field(&vector, "canonical_text");
         let manifest = Manifest::parse(text.as_bytes()).unwrap();
@@ -73,14 +86,36 @@ fn every_manifest_has_the_stated_snapshot_id_and_its_session_record() {
         assert_eq!(manifest.body().parent().map(SessionKey::native), parent);
         parents += usize::from(parent.is_some());
         let title = manifest.title().map(str::to_string);
+        assert_eq!(manifest.prompt().map(said), stated_prompt(stated));
+        prompts += usize::from(manifest.prompt().is_some());
+        let prompt = manifest.prompt().cloned();
         assert_eq!(
-            Manifest::new(manifest.body().clone(), title),
+            Manifest::with_prompt(manifest.body().clone(), title, prompt),
             Ok(manifest.clone())
         );
         entries.push(Record::new(Body::Session(manifest.entry().clone())).unwrap());
     }
-    assert_eq!((session_records.len(), parents), (3, 1));
-    assert_eq!(entries, session_records);
+    assert_eq!((session_records.len(), parents, prompts), (3, 2, 2));
+    // The snapshots with a prompt stand behind those whose records are among the valid ones.
+    assert_eq!(entries[..3], session_records);
+    assert_eq!(entries.len(), 5);
+}
+
+// REQ-QUERY-001: what each first prompt gives a manifest, and that a manifest takes it.
+#[test]
+fn every_first_prompt_gives_the_stated_object() {
+    let vectors = vectors("prompts");
+    assert_eq!(vectors.len(), 19);
+    for vector in &vectors {
+        let name = field(vector, "name");
+        let prompt = derive_prompt(field(vector, "text"));
+        assert_eq!(prompt.as_ref().map(said), stated_prompt(vector), "{name}");
+        if let Some(prompt) = prompt {
+            let again = Prompt::new(prompt.start().to_string(), prompt.bytes());
+            assert_eq!(again.as_ref(), Ok(&prompt), "{name}");
+        }
+    }
+    assert!(vectors.iter().any(|vector| stated_prompt(vector).is_none()));
 }
 
 /// Why each invalid record is refused, so that none is refused by accident.
@@ -100,6 +135,7 @@ fn reason(name: &str) -> Option<RecordError> {
         "link: unknown key"
         | "void: extra key"
         | "session: title in a ledger record"
+        | "session: prompt in a ledger record"
         | "session: unknown stats key"
         | "tombstone: reason text" => UnknownKey,
         "link: missing session" => MissingKey("session"),
@@ -204,6 +240,16 @@ fn every_invalid_manifest_is_refused_for_its_own_reason() {
             "a manifest whose parent is its own session" => {
                 RecordError::Rule("a session must not be its own parent")
             }
+            "prompt that is a string" => RecordError::WrongType("prompt"),
+            "prompt without bytes" => RecordError::MissingKey("bytes"),
+            "prompt without start" => RecordError::MissingKey("start"),
+            "prompt with another key" => RecordError::UnknownKey,
+            "prompt whose bytes are a string" => RecordError::WrongType("bytes"),
+            "prompt whose bytes are fewer than its start"
+            | "prompt whose bytes are more than its start and not above 1,024" => {
+                RecordError::BadValue("bytes")
+            }
+            _ if name.starts_with("prompt") => RecordError::BadValue("start"),
             _ => RecordError::BadValue("title"),
         };
         assert_eq!(error, expected, "{name}");
@@ -295,14 +341,17 @@ fn ledger_records_hold_no_free_text() {
             &json::parse(record.encode(), Limits::TRANSCRIPT_LINE).unwrap(),
         );
     }
-    // The manifest has a title, and its ledger record must not.
+    // The manifest has a title, and may have a prompt, and its ledger record must have neither.
     for vector in vectors("snapshots") {
         let manifest = Manifest::parse(field(&vector, "canonical_text").as_bytes()).unwrap();
         assert!(manifest.title().is_some());
         let record = Record::new(Body::Session(manifest.entry().clone())).unwrap();
         let text = str::from_utf8(record.encode()).unwrap();
-        assert!(!text.contains("title"));
+        assert!(!text.contains("title") && !text.contains("prompt\""));
         let with_title = text.replace("\"transcript\":", "\"title\":\"x\",\"transcript\":");
         assert_eq!(parse(with_title.as_bytes()), Err(RecordError::UnknownKey));
+        let prompt = "\"prompt\":{\"bytes\":1,\"start\":\"x\"},\"provider\":";
+        let with_prompt = text.replace("\"provider\":", prompt);
+        assert_eq!(parse(with_prompt.as_bytes()), Err(RecordError::UnknownKey));
     }
 }

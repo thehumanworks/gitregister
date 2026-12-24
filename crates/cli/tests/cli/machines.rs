@@ -16,6 +16,8 @@ pub struct With<H> {
     pub layout: Result<Layout, HostError>,
     /// Each call that is not a question about the clock or the environment.
     pub calls: Vec<String>,
+    /// What each command of Git got as its input, beside its arguments.
+    pub given: Vec<(String, String)>,
     /// A path that may not be looked at.
     pub refused: String,
     /// A directory with an entry whose name is not UTF-8. Some filesystems do not take such a name.
@@ -66,6 +68,7 @@ pub fn fake(host: FakeHost, layout: Result<Layout, HostError>) -> With<FakeHost>
         host,
         layout,
         calls: Vec::new(),
+        given: Vec::new(),
         refused: String::new(),
         not_utf8: String::new(),
         without_locks: false,
@@ -82,6 +85,7 @@ pub fn watched(mut host: RealHost) -> With<RealHost> {
         layout: host.discover(),
         host,
         calls: Vec::new(),
+        given: Vec::new(),
         refused: String::new(),
         not_utf8: String::new(),
         without_locks: false,
@@ -172,6 +176,8 @@ impl<H: Host> Host for &mut With<H> {
         if let Some((_, answer)) = instead.find(|(part, _)| command.contains(part)) {
             return Ok(answer.clone());
         }
+        let input = String::from_utf8_lossy(stdin).into_owned();
+        self.given.push((command.clone(), input));
         self.note(command).git(repo, args, stdin)
     }
 

@@ -7,12 +7,12 @@ use std::collections::BTreeMap;
 use register_core::ids::{CommitId, SessionId, SessionKey};
 use register_core::ledger::Ledger;
 use register_core::query::{CommitAnswer, SessionFacts, commit_sessions};
-use register_core::record::derive_title;
+use register_core::record::{Prompt, derive_title};
 use register_host::{Host, Layout, StoreError};
 
 use crate::advice;
 use crate::code::{Code, Commit};
-use crate::content::{Content, contents, first_prompts, has_moved, sessions_of};
+use crate::content::{Content, contents, has_moved, sessions_of};
 use crate::machine::Machine;
 use crate::output::Answer;
 use crate::place::{enter_store, open};
@@ -47,7 +47,8 @@ struct Read {
 /// The start of a prompt.
 struct Start {
     text: String,
-    left_out: usize,
+    /// How many bytes of the prompt are not in the text.
+    left_out: u64,
 }
 
 /// What the ledger says of a commit.
@@ -133,50 +134,52 @@ fn read(
             restarts += 1;
             continue;
         }
-        let held = found.iter().filter_map(|content| match content {
-            Content::Here(held) => Some(&**held),
-            _ => None,
-        });
-        let prompts = first_prompts(machine, &held.collect::<Vec<_>>())?;
-        let mut prompts = prompts.into_iter();
-        let mut sessions = BTreeMap::new();
-        for (facts, content) in facts.into_iter().zip(found) {
-            let (prompt, title) = match &content {
-                Content::Here(held) => (prompts.next().flatten(), held.manifest.title()),
-                _ => (None, None),
-            };
-            let read = Read {
-                is_title_of_prompt: prompt.as_deref().and_then(derive_title).as_deref() == title,
-                prompt: prompt.as_deref().map(start_of),
-                content,
-            };
-            sessions.insert(facts.key.clone(), read);
-        }
+        let read = facts.into_iter().zip(found);
+        let sessions = read.map(|(facts, content)| (facts.key.clone(), Read::of(content)));
+        let sessions = sessions.collect();
         return Ok((answers, sessions, part.has_unknown_classes));
     }
 }
 
+impl Read {
+    /// What the manifest says of the beginning. No transcript is opened for it.
+    fn of(content: Content) -> Read {
+        let (prompt, title) = match &content {
+            Content::Here(held) => (held.manifest.prompt(), held.manifest.title()),
+            _ => (None, None),
+        };
+        let title_of_prompt = prompt.and_then(|prompt| derive_title(prompt.start()));
+        Read {
+            is_title_of_prompt: title_of_prompt.as_deref() == title,
+            prompt: prompt.map(start_of),
+            content,
+        }
+    }
+}
+
 /// The start of a prompt that is not longer than what is shown of one.
-fn start_of(prompt: &str) -> Start {
-    let prompt = prompt.trim();
+fn start_of(prompt: &Prompt) -> Start {
+    let start = prompt.start();
     let mut lines = 0;
-    let mut end = prompt.len();
-    for (at, c) in prompt.char_indices() {
+    let mut end = start.len();
+    for (at, c) in start.char_indices() {
         lines += usize::from(c == '\n');
         if lines == PROMPT_LINES || at + c.len_utf8() > PROMPT_BYTES {
             end = at;
             break;
         }
     }
-    let text = prompt.get(..end).unwrap_or_default().trim_end();
+    let text = start.get(..end).unwrap_or_default().trim_end();
     Start {
         text: text.to_string(),
-        left_out: prompt.len() - text.len(),
+        left_out: prompt.bytes().saturating_sub(text.len() as u64),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use register_core::record::derive_prompt;
+
     use super::*;
 
     // REQ-QUERY-001: at most 3 lines and 240 bytes, never a part of a character, and what is missing is said.
@@ -184,8 +187,6 @@ mod tests {
     fn the_start_of_a_prompt() {
         let bytes = |count| "x".repeat(count);
         let cases = [
-            (String::new(), String::new(), 0),
-            (" \n ".to_string(), String::new(), 0),
             ("a\nb\nc".to_string(), "a\nb\nc".to_string(), 0),
             ("a\nb\nc\n".to_string(), "a\nb\nc".to_string(), 0),
             ("a\nb\nc\nd".to_string(), "a\nb\nc".to_string(), 2),
@@ -193,9 +194,16 @@ mod tests {
             (bytes(241), bytes(240), 1),
             (bytes(239) + "é", bytes(239), 2),
             (bytes(238) + "é", bytes(238) + "é", 0),
+            // What the manifest does not have is left out too.
+            (bytes(3_000), bytes(240), 2_760),
+            (
+                "a\n".to_string() + &" \n".repeat(600) + "b",
+                "a".to_string(),
+                1_202,
+            ),
         ];
         for (prompt, text, left_out) in cases {
-            let start = start_of(&prompt);
+            let start = start_of(&derive_prompt(&prompt).unwrap());
             assert_eq!((start.text, start.left_out), (text, left_out), "{prompt:?}");
         }
     }

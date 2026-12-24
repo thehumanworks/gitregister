@@ -16,5 +16,5 @@
   ],
   "directories": ["/work/project"],
   "partial": false,
-  "title": "Pick up issue 1."
+  "title": "Pick up issue 1.", "prompt": {"start": "Pick up issue 1.", "bytes": 16}
 }

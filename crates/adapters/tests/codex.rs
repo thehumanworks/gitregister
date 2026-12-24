@@ -673,7 +673,8 @@ fn history_of_another_thread_gives_no_facts() {
     };
     let none = facts(&[]);
     assert_eq!((none.prompts, none.responses, none.tokens), (0, 0, None));
-    assert!(none.title.is_none() && none.provider.model().is_none());
+    assert!(none.title.is_none() && none.prompt.is_none());
+    assert!(none.provider.model().is_none());
     assert_eq!(none.other_lines, before.len() as u64 - 1);
     let own = facts(&[
         line("world_state", "{}"),
@@ -684,6 +685,7 @@ fn history_of_another_thread_gives_no_facts() {
     ]);
     assert_eq!((own.prompts, own.responses, own.tokens), (1, 1, Some(3)));
     assert!(own.title.as_deref() == Some("ours"));
+    assert!(own.prompt.is_some_and(|prompt| prompt.start() == "ours"));
     assert_eq!(own.provider.model(), Some("m-2"));
 }
 
@@ -1084,6 +1086,40 @@ fn the_title_is_one_that_a_person_would_recognise() {
     // A title is cut where a record would cut it, so a line of megabytes is not kept.
     let long = title(&[&prompt(&"x".repeat(1000))]);
     assert_eq!(long.map(|title| title.len()), Some(200));
+}
+
+// REQ-QUERY-001: how the session began: the prompt that the title is made of, with its lines, and nothing that the program
+// began or wrote.
+#[test]
+fn the_first_prompt_is_kept_beside_the_title() {
+    let first_of = |bytes: &[u8]| {
+        let prompt = facts_of(bytes).prompt;
+        prompt.map(|prompt| (prompt.start().to_string(), prompt.bytes()))
+    };
+    let first = |lines: &[&str]| first_of(&thread(lines));
+    let (p1, p2, x) = (prompt(" p\n  1\n"), prompt("p2"), prompt("x"));
+    let expected = Some(("p\n  1".to_string(), 5));
+    let user = turn(r#""user""#);
+    let automatic = turn(r#""guardian_review""#);
+    let (blank, tag, spaced) = (prompt(" \n"), prompt("<x>"), prompt(" \n<x>"));
+    assert!(first(&[&response("r"), &p1, &p2]) == expected);
+    assert!(first(&[&blank, &tag, &spaced, &p1]) == expected);
+    assert!(first(&[&automatic, &x, &user, &p1]) == expected);
+    assert!(first(&[&user, &p1, &automatic, &x]) == expected);
+    assert!(first(&[&blank, &tag, &spaced, &automatic, &x]).is_none());
+    let of_source = |source: &str| {
+        let meta = meta("t", &format!(r#","thread_source":"{source}""#));
+        first_of(&file(&[&meta, &p1]))
+    };
+    assert!(of_source("guardian_review").is_none());
+    assert!(of_source("subagent") == expected);
+    // What was sent does not count in a file that says what happened.
+    let content = r#"[{"type":"input_text","text":"sent"}]"#;
+    let sent = message("user", content, "");
+    assert!(first(&[&sent]) == Some(("sent".to_string(), 4)));
+    assert!(first(&[&sent, &p1]) == expected);
+    let long = first(&[&prompt(&"x".repeat(5_000)), &p1]);
+    assert!(long == Some(("x".repeat(1_024), 5_000)));
 }
 
 // REQ-CAPTURE-002: by the first object of the file.

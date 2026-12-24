@@ -68,5 +68,9 @@
     "/work/garden/north beds"
   ],
   "partial": false,
-  "title": "Write a watering plan for the garden."
+  "title": "Write a watering plan for the garden.",
+  "prompt": {
+    "start": "Write a watering plan\nfor the garden.",
+    "bytes": 37
+  }
 }

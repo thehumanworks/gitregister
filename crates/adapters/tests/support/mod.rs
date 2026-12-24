@@ -151,7 +151,8 @@ pub fn manifest(facts: &Facts) -> Manifest {
         scope: Scope::Repo,
     })
     .unwrap();
-    Manifest::new(body, facts.title.as_deref().and_then(derive_title)).unwrap()
+    let title = facts.title.as_deref().and_then(derive_title);
+    Manifest::with_prompt(body, title, facts.prompt.clone()).unwrap()
 }
 
 fn text_or_null(text: Option<&str>) -> Json {
@@ -204,6 +205,7 @@ pub fn facts_json(facts: &Facts) -> Json {
         // Shown by `partial`.
         unpaired: _,
         title,
+        prompt,
     } = facts;
     let provider = object(vec![
         ("kind", text_or_null(Some(provider.kind()))),
@@ -254,5 +256,14 @@ pub fn facts_json(facts: &Facts) -> Json {
         ),
         ("partial", Json::Bool(facts.is_partial())),
         ("title", text_or_null(title.as_deref())),
+        (
+            "prompt",
+            prompt.as_ref().map_or(Json::Null, |prompt| {
+                object(vec![
+                    ("start", text_or_null(Some(prompt.start()))),
+                    ("bytes", number(prompt.bytes())),
+                ])
+            }),
+        ),
     ])
 }

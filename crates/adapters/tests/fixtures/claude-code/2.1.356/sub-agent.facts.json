@@ -32,5 +32,9 @@
     "/work/garden"
   ],
   "partial": false,
-  "title": "Find where the beds are listed."
+  "title": "Find where the beds are listed.",
+  "prompt": {
+    "start": "Find where the beds are listed.",
+    "bytes": 31
+  }
 }

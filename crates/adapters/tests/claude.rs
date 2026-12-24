@@ -648,6 +648,42 @@ fn the_title_is_one_that_a_person_would_recognise() {
     assert_eq!(long.map(|title| title.len()), Some(200));
 }
 
+// REQ-QUERY-001: how the session began, whatever its title is. It is the first prompt that a person typed, and its lines
+// stay.
+#[test]
+fn the_first_prompt_is_kept_beside_a_name() {
+    let prompt = |lines: &[&str]| {
+        let start = start();
+        let facts = facts_of(&file(&[&[start.as_str()], lines].concat()));
+        let prompt = facts.prompt;
+        prompt.map(|prompt| (prompt.start().to_string(), prompt.bytes()))
+    };
+    let custom = r#"{"type":"custom-title","customTitle":"c","sessionId":"s"}"#;
+    let generated = r#"{"type":"ai-title","aiTitle":"g","sessionId":"s"}"#;
+    let typed = |text: &str, more: &str| user(&format!("{text:?}"), more);
+    let (p1, p2) = (typed(" p\n  1 ", ""), typed("p2", ""));
+    let expected = Some(("p\n  1".to_string(), 5));
+    let nobody = [
+        typed("x", r#","isCompactSummary":true"#),
+        typed("x", r#","scheduledTaskId":"t""#),
+        typed("x", r#","textNotTyped":true"#),
+        typed("x", r#","isSidechain":true"#),
+        typed("<command-name>x", ""),
+        typed(" \n<x>", ""),
+        typed(" \t", ""),
+    ];
+    for names in [&[][..], &[custom], &[generated], &[generated, custom]] {
+        for before in [&[][..], &nobody.each_ref().map(String::as_str)] {
+            assert!(prompt(&[names, before, &[&p1, &p2]].concat()) == expected);
+            assert!(prompt(&[before, &[&p1, &p2], names].concat()) == expected);
+            assert!(prompt(&[names, before].concat()).is_none());
+        }
+    }
+    // Only the start of a long one is kept, and the length of the whole.
+    let long = prompt(&[&typed(&"x".repeat(5_000), ""), &p1]);
+    assert!(long == Some(("x".repeat(1_024), 5_000)));
+}
+
 // REQ-CAPTURE-001: the lines before the conversation are not known in advance, so a bounded number is looked at.
 #[test]
 fn a_file_is_recognised_by_its_first_line_of_the_conversation() {

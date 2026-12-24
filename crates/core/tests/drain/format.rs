@@ -8,7 +8,7 @@ use register_core::drain::{Stated, StatedCall, StatedEdit};
 use register_core::ids::{SessionKey, Time};
 use register_core::json::{self, Json};
 use register_core::link::HexWords;
-use register_core::record::Provider;
+use register_core::record::{Provider, derive_prompt};
 use register_kernel::redact::Redacted;
 
 use crate::events::{HERE, time};
@@ -99,6 +99,9 @@ pub fn read_for_capture(_: &str, transcript: &Redacted) -> Option<capture::Facts
         title: lines
             .iter()
             .find_map(|line| Some(text(line, "prompt")?.to_string())),
+        prompt: lines
+            .iter()
+            .find_map(|line| derive_prompt(text(line, "prompt")?)),
     })
 }
 

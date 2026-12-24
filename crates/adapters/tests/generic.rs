@@ -12,6 +12,7 @@ use register_adapters::{
     AdapterError, Entry, Facts, Format, Kind, Limits, detect, entries, facts, write_view,
 };
 use register_core::json::{Json, JsonError, write};
+use register_core::record::{derive_prompt, derive_title};
 use support::{HEADER, difference, facts_json, links, manifest, parse_json};
 
 const GENERIC: Format = Format::GenericJsonl;
@@ -576,6 +577,40 @@ fn the_title_comes_from_the_first_prompt_only() {
     assert!(first(&[response]).is_none());
 }
 
+// REQ-QUERY-001: how the session began: the first prompt that has any text, with its lines.
+#[test]
+fn the_first_prompt_with_a_text_is_kept() {
+    let first = |lines: &[&str]| {
+        let prompt = facts_of(&transcript(lines)).prompt;
+        prompt.map(|prompt| (prompt.start().to_string(), prompt.bytes()))
+    };
+    let (a, b, none, blank) = (
+        r#"{"kind":"prompt","text":" a\n  b\n"}"#,
+        r#"{"kind":"prompt","text":"b"}"#,
+        r#"{"kind":"prompt"}"#,
+        r#"{"kind":"prompt","text":" \n"}"#,
+    );
+    let response = r#"{"kind":"response","text":"r"}"#;
+    let expected = Some(("a\n  b".to_string(), 5));
+    assert!(first(&[response, a, b]) == expected);
+    assert!(first(&[none, blank, a, b]) == expected);
+    assert!(first(&[none, blank, response]).is_none());
+    let long = format!(r#"{{"kind":"prompt","text":"{}"}}"#, "x".repeat(5_000));
+    assert!(first(&[&long]) == Some(("x".repeat(1_024), 5_000)));
+}
+
+// REQ-QUERY-001, FORMATS section 5.1: the title is that of the first `prompt` entry alone, the first prompt is that of the
+// first `prompt` entry that gives one.
+#[test]
+fn after_a_blank_first_prompt_the_second_is_the_prompt_and_not_the_title() {
+    let facts = facts_of(&transcript(&[
+        r#"{"kind":"prompt","text":" \t\r\n "}"#,
+        r#"{"kind":"prompt","text":"Fix it"}"#,
+    ]));
+    assert!(facts.prompt == derive_prompt("Fix it") && facts.prompt.is_some());
+    assert!(facts.title.as_deref().and_then(derive_title).is_none());
+}
+
 #[test]
 fn an_entry_has_what_its_line_says() {
     let bytes = transcript(&[
@@ -703,7 +738,7 @@ fn debug_output_shows_sizes_and_not_what_is_private() {
     assert!(shown.contains("cwd: Some(9) }, other_lines: 0, .. }"));
     let header = format!("{:?}", read.header());
     assert!(header.starts_with("Header {") && header.ends_with("cwd: Some(9) }"));
-    assert!(shown.contains("title: Some(8)"));
+    assert!(shown.contains("title: Some(8), prompt: Some(Prompt { start: 8, bytes: 8 })"));
     let edit = format!("{:?}", facts.edits.items[0]);
     let call = format!("{:?}", facts.calls.items[0]);
     assert!(!edit.contains("SENTINEL") && edit.contains("path: 9"));

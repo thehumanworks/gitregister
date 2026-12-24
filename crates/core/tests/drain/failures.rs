@@ -503,7 +503,7 @@ fn a_state_under_another_name_is_damage() {
     assert!(world.queue.is_empty() && world.links().is_empty() && world.reads.is_empty());
 }
 
-// REQ-NFR-006: the title of a session is text of its transcript. The store gets it, and no debug text of a step, no
+// REQ-NFR-006: the title and the prompt of a session are text of its transcript. The store gets it, and no debug text of a step, no
 // state file and no line of the log does.
 #[test]
 fn no_text_of_a_transcript_is_shown() {
@@ -516,6 +516,8 @@ fn no_text_of_a_transcript_is_shown() {
     world.drain();
     let tree: Vec<_> = world.trees[&key(ONE)].values().collect();
     assert_eq!(tree[0].0.title(), Some("sentinel words"));
+    let start = tree[0].0.prompt().map(|prompt| prompt.start());
+    assert_eq!(start, Some("sentinel words"));
     let shown = world.shown.as_ref().unwrap();
     assert_eq!(shown.len(), 5);
     assert!(shown[0].contains("Read(Write)"), "{}", shown[0]);

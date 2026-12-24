@@ -1,9 +1,10 @@
-//! The title of a session: something that a person would recognise.
+//! The title of a session, something that a person would recognise, and its first prompt.
 
-use register_core::record::derive_title;
+use register_core::record::{Prompt, derive_title};
 
 use super::turn::Turn;
 use crate::line::Members;
+use crate::typed::Typed;
 
 /// The titles that a file has. Each is a title already, so that a long text is not kept.
 #[derive(Default)]
@@ -13,7 +14,7 @@ pub(super) struct Titles {
     /// The last one that the program made up.
     generated: Option<String>,
     /// The first prompt that a person typed.
-    prompt: Option<String>,
+    typed: Option<Typed>,
 }
 
 impl Titles {
@@ -31,20 +32,21 @@ impl Titles {
         }
     }
 
-    /// Takes note of a user line. What a schedule sent, and what the program wrapped in a tag or marked as not typed, is a
-    /// prompt but says nothing to a person.
+    /// Takes note of a user line. What a schedule sent, and what the program marked as not typed, is a prompt but says
+    /// nothing to a person.
     pub fn add_prompt(&mut self, turn: &mut Turn) {
-        if self.prompt.is_none()
+        if self.typed.is_none()
             && turn.line.text("scheduledTaskId").is_none()
             && !turn.line.is_true("textNotTyped")
             && let Some(text) = turn.prompt()
-            && !text.trim_start().starts_with('<')
         {
-            self.prompt = derive_title(&text);
+            self.typed = Typed::of(&text);
         }
     }
 
-    pub fn choose(self) -> Option<String> {
-        self.custom.or(self.generated).or(self.prompt)
+    /// The title, and the first prompt also when that is not the title.
+    pub fn choose(self) -> (Option<String>, Option<Prompt>) {
+        let (title, prompt) = self.typed.map(|one| (one.title, one.prompt)).unzip();
+        (self.custom.or(self.generated).or(title), prompt)
     }
 }

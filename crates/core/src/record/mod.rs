@@ -3,10 +3,12 @@
 //! A value encodes to exactly one byte string. Bytes become a value only through `parse` or
 //! `Manifest::parse`, which refuse everything that the format does not allow.
 
+mod characters;
 mod error;
 mod fields;
 mod link;
 mod manifest;
+mod prompt;
 mod provider;
 mod removal;
 mod session;
@@ -14,6 +16,7 @@ mod session;
 pub use error::RecordError;
 pub use link::{Evidence, Forge, Link, LinkKind, Rewrite};
 pub use manifest::{Manifest, derive_title};
+pub use prompt::{Prompt, derive_prompt};
 pub use provider::Provider;
 pub use removal::{Tombstone, Void};
 pub use session::{

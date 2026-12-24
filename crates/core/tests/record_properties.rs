@@ -4,9 +4,9 @@ mod support;
 
 use register_core::ids::{CommitId, RecordId, SessionKey, SnapshotId, Time};
 use register_core::record::{
-    Body, Evidence, Forge, Link, LinkKind, Manifest, Parsed, Provider, Record, Rewrite, Scope,
-    SessionBody, SessionEntry, SessionParts, Stats, StatsParts, Tombstone, TranscriptInfo, Void,
-    derive_title, parse,
+    Body, Evidence, Forge, Link, LinkKind, Manifest, Parsed, Prompt, Provider, Record, Rewrite,
+    Scope, SessionBody, SessionEntry, SessionParts, Stats, StatsParts, Tombstone, TranscriptInfo,
+    Void, derive_prompt, derive_title, parse,
 };
 use register_kernel::sha256;
 use support::{Rng, check};
@@ -174,7 +174,9 @@ fn text(rng: &mut Rng, size: usize) -> String {
     (0..len)
         .map(|_| match rng.below(8) {
             0 => ' ',
-            1 => *rng.pick(&['\t', '\n', '\0', '\u{7f}', '\u{85}', '\u{a0}', '\u{3000}']),
+            1 => *rng.pick(&[
+                '\t', '\n', '\r', '\0', '\u{7f}', '\u{85}', '\u{a0}', '\u{3000}',
+            ]),
             2 => *rng.pick(&['\u{e9}', '\u{20ac}', '\u{1f980}', '"', '\\']),
             _ => char::from(b'a' + rng.below(26) as u8),
         })
@@ -215,7 +217,8 @@ fn a_record_survives_encode_and_parse() {
 fn a_manifest_survives_encode_and_parse() {
     let manifest = |rng: &mut Rng, size: usize| {
         let title = derive_title(&text(rng, size));
-        Manifest::new(session_body(rng, size), title).unwrap()
+        let prompt = derive_prompt(&prompt_text(rng, size));
+        Manifest::with_prompt(session_body(rng, size), title, prompt).unwrap()
     };
     check(CASES, MAX_SIZE, manifest, |manifest| {
         let entry = Record::new(Body::Session(manifest.entry().clone())).unwrap();
@@ -296,6 +299,73 @@ fn a_derived_title_is_a_title_and_derives_itself() {
             !text.contains(|c: char| c.is_ascii_graphic() || "\u{e9}\u{20ac}\u{1f980}".contains(c))
         }
     });
+}
+
+/// A text of up to a few thousand bytes, whose length is often near the 1,024 bytes that a manifest keeps.
+fn prompt_text(rng: &mut Rng, size: usize) -> String {
+    let filled = match rng.below(8) {
+        0 => {
+            let blanks = [' ', '\n', '\r', '\0', '\u{85}', '\u{3000}'];
+            return (0..rng.below(size)).map(|_| *rng.pick(&blanks)).collect();
+        }
+        1 => 0,
+        2 => rng.below(4_000),
+        _ => 1_024 - rng.below(size + 1).min(20),
+    };
+    let start = text(rng, size.min(6));
+    let filled = "x".repeat(filled.saturating_sub(start.trim().len()));
+    start + &filled + &text(rng, size) + &text(rng, size)
+}
+
+/// The rule of FORMATS section 4 for the start of a prompt, with the lists as it writes them.
+fn is_start(start: &str) -> bool {
+    let whitespace = |c: char| {
+        let code = u32::from(c);
+        (0x09..=0x0d).contains(&code)
+            || (0x2000..=0x200a).contains(&code)
+            || [
+                0x20, 0x85, 0xa0, 0x1680, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000,
+            ]
+            .contains(&code)
+    };
+    let control = |c: char| c != '\n' && matches!(u32::from(c), 0..=0x1f | 0x7f..=0x9f);
+    (1..=1_024).contains(&start.len())
+        && !start.contains(control)
+        && !start.starts_with(whitespace)
+        && !start.ends_with(whitespace)
+}
+
+// REQ-QUERY-001, REQ-NFR-008: what is derived is valid by the rule and by the reader, and a start that is the whole prompt
+// gives itself again.
+#[test]
+fn a_derived_prompt_is_valid_and_derives_itself() {
+    let seen = std::cell::Cell::new([0; 3]);
+    check(2 * CASES, MAX_SIZE, prompt_text, |text| {
+        let mut counts = seen.get();
+        let holds = match derive_prompt(text) {
+            None => {
+                counts[0] += 1;
+                derive_title(text).is_none()
+            }
+            Some(prompt) => {
+                let (start, bytes) = (prompt.start(), prompt.bytes());
+                let is_whole = bytes == start.len() as u64;
+                counts[1 + usize::from(is_whole)] += 1;
+                is_start(start)
+                    && (is_whole || bytes > 1_024)
+                    && bytes >= start.len() as u64
+                    && bytes <= text.len() as u64
+                    && Prompt::new(start.to_string(), bytes).as_ref() == Ok(&prompt)
+                    && derive_prompt(start).is_some_and(|again| {
+                        again.start() == start && again.bytes() == start.len() as u64
+                    })
+            }
+        };
+        seen.set(counts);
+        holds
+    });
+    let seen = seen.get();
+    assert!(seen.iter().all(|count| *count > 100), "{seen:?}");
 }
 
 // REQ-PRIV-005

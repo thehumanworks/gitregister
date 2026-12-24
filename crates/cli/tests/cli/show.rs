@@ -338,6 +338,18 @@ fn a_long_prompt_is_cut() {
         "é".repeat(120)
     );
     assert!(out.ends_with(&start), "{out}");
+    // More than a manifest keeps: 1,999 bytes, of which 239 are shown.
+    fixture.record("codex:3", &"word ".repeat(400), 1);
+    fixture.ok(&["unlink", "HEAD", "codex:1"]);
+    fixture.ok(&["link", "HEAD", "codex:3"]);
+    let shown = "word ".repeat(48);
+    let shown = shown.trim_end();
+    let out = fixture.ok(&["show", "HEAD"]);
+    let ends = format!("    prompt      {shown}\n                (1,760 bytes left out)\n");
+    assert!(out.ends_with(&ends), "{out}");
+    let json = fixture.run(&["show", "HEAD", "--json"]).out;
+    let expected = format!("\"firstPrompt\":{{\"text\":\"{shown}\",\"bytesLeftOut\":1760}}");
+    assert!(json.contains(&expected), "{json}");
 }
 
 // REQ-QUERY-001: the title stands there when it says something else than the first prompt.
@@ -425,8 +437,64 @@ fn records_of_a_newer_version_are_mentioned() {
     assert!(out.contains(&format!("\n\n{unknown}")), "{out}");
 }
 
-// REQ-NFR-005, ARCHITECTURE section 5.7: a few commands of Git however many sessions there are, one transcript read for
-// each prompt, no lock, and no file of anybody changed.
+// REQ-NFR-005, REQ-QUERY-001: `show` says how five sessions began, and no command of Git that it runs prints a transcript.
+#[test]
+fn show_reads_no_transcript() {
+    let fixture = Fixture::with_store("sha1");
+    let named = "{\"uuid\":\"u1\",\"type\":\"user\",\"sessionId\":\"s1\",\"timestamp\":\"2026-09-29T17:38:18.000Z\",\"message\":{\"role\":\"user\",\"content\":\"Prompt number 4\"}}\n{\"type\":\"ai-title\",\"aiTitle\":\"A name\",\"sessionId\":\"s1\"}\n";
+    let mut sessions: Vec<String> = (0..4).map(|number| format!("codex:{number}")).collect();
+    for (number, session) in sessions.iter().enumerate() {
+        fixture.record(session, &format!("Prompt number {number}"), 1);
+    }
+    fixture.imported(named);
+    sessions.push("claude-code:s1".to_string());
+    let blob = |session: &str, file: &str| {
+        let name = register_kernel::names::session_ref(key(session).id().as_str()).unwrap();
+        let snapshot = &fixture.snapshots(session)[0];
+        let path = format!("{name}:snapshots/{}/{file}", snapshot.as_str());
+        git(fixture.store(), &["rev-parse", &path])
+            .trim()
+            .to_string()
+    };
+    let blobs = |file: &str| -> Vec<String> {
+        let sessions = sessions.iter();
+        sessions.map(|session| blob(session, file)).collect()
+    };
+    let (manifests, transcripts) = (blobs("manifest"), blobs("transcript"));
+    for session in &sessions {
+        fixture.ok(&["link", "HEAD", session]);
+    }
+    // How many of these blobs the commands print. A command that only measures prints none.
+    let read = |arguments: &[&str], blobs: &[String]| {
+        let mut machine = watched(real(&fixture.code));
+        let ran = run_on(arguments, &mut machine);
+        assert_eq!(ran.status, 0, "{}", ran.err);
+        let printing = machine
+            .given
+            .iter()
+            .filter(|(command, _)| !command.contains("--batch-check"))
+            .map(|(command, input)| format!("{command}\n{input}"));
+        let printing: String = printing.collect();
+        // Nor does one name a transcript by its path.
+        assert!(arguments[0] == "transcript" || !printing.contains("/transcript"));
+        let found = blobs.iter().filter(|blob| printing.contains(*blob)).count();
+        (found, ran.out)
+    };
+    for arguments in [&["show", "HEAD"][..], &["show", "HEAD", "--json"]] {
+        let (found, out) = read(arguments, &transcripts);
+        assert_eq!(found, 0, "{arguments:?}");
+        for number in 0..5 {
+            assert!(out.contains(&format!("Prompt number {number}")), "{out}");
+        }
+        // The search finds what is read.
+        assert_eq!(read(arguments, &manifests).0, 5, "{arguments:?}");
+    }
+    let one = &["transcript", "claude-code:s1"];
+    assert_eq!(read(one, &transcripts).0, 1);
+}
+
+// REQ-NFR-005, ARCHITECTURE section 5.7: a few commands of Git however many sessions there are, no lock, and no file of
+// anybody changed.
 #[test]
 fn queries_only_read_and_ask_git_little() {
     let fixture = Fixture::with_store("sha1");
@@ -438,8 +506,8 @@ fn queries_only_read_and_ask_git_little() {
     let (before, footprint) = (fixture.everything(), Footprint::of(&fixture.code));
     let whole = everything(fixture.dir.path().to_str().unwrap());
     for (arguments, most) in [
-        (&["show", "HEAD"][..], 11),
-        (&["show", "HEAD", "--json"], 11),
+        (&["show", "HEAD"][..], 10),
+        (&["show", "HEAD", "--json"], 10),
         (&["sessions"], 7),
         (&["sessions", "HEAD~1..HEAD", "--path", "file"], 15),
         (&["transcript", "codex:1"], 9),
@@ -540,7 +608,7 @@ fn content_that_the_ledger_does_not_describe_is_not_shown() {
         let ran = fixture.run(&["transcript", KEY]);
         assert_eq!((ran.status, ran.out.as_str()), (2, ""), "{}", ran.err);
     }
-    // The right size and other bytes: the prompt is not taken from them.
+    // The right size and other bytes: `show` does not open them. What it says is the manifest's.
     let forged = EXAMPLE.replace("Pick up issue 1", "Drop it all now");
     assert_eq!(forged.len(), EXAMPLE.len());
     fixture.replace_content(
@@ -552,10 +620,7 @@ fn content_that_the_ledger_does_not_describe_is_not_shown() {
         ],
     );
     let out = fixture.ok(&["show", "HEAD"]);
-    assert!(
-        !out.contains("Drop it") && !out.contains("prompt "),
-        "{out}"
-    );
+    assert!(out.ends_with("    prompt      Pick up issue 1.\n"), "{out}");
     assert_eq!(fixture.run(&["transcript", KEY]).status, 2);
 }
 

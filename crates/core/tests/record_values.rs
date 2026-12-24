@@ -3,9 +3,9 @@
 use register_core::ids::{CommitId, RecordId, SessionKey, SnapshotId, Time};
 use register_core::ledger::{Content, Leaf, Ledger, MODE_FILE, TreeProblem};
 use register_core::record::{
-    Body, EnvelopeKey, Evidence, Forge, Link, LinkKind, Manifest, Parsed, Provider, Record,
+    Body, EnvelopeKey, Evidence, Forge, Link, LinkKind, Manifest, Parsed, Prompt, Provider, Record,
     RecordError, Scope, SessionBody, SessionEntry, SessionParts, Stats, StatsParts, Tombstone,
-    TranscriptInfo, Void, derive_title, parse,
+    TranscriptInfo, Void, derive_prompt, derive_title, parse,
 };
 use register_kernel::canonical;
 use register_kernel::names::LEDGER_FORMAT;
@@ -160,10 +160,13 @@ fn a_record_of_a_type_named_format_is_kept_but_not_in_a_class_of_that_name() {
     }
 }
 
-// REQ-NFR-006: the title is text of the first prompt, and the canonical bytes hold it. The store gets it, and no message.
+// REQ-NFR-006: the title and the prompt are text of the transcript, and the canonical bytes hold them. The store gets it,
+// and no message.
 #[test]
-fn the_debug_text_of_a_manifest_shows_no_title() {
-    let manifest = Manifest::new(body(), Some("sentinel".to_string())).unwrap();
+fn the_debug_text_of_a_manifest_shows_no_title_and_no_prompt() {
+    let prompt = Prompt::new("sentinel words".to_string(), 14);
+    let title = Some("sentinel".to_string());
+    let manifest = Manifest::with_prompt(body(), title, prompt.ok()).unwrap();
     let shown = format!("{manifest:?}");
     assert!(!shown.contains("sentinel"), "{shown}");
     let bytes = format!("{:?}", manifest.encode());
@@ -171,7 +174,9 @@ fn the_debug_text_of_a_manifest_shows_no_title() {
     let (length, entry) = (manifest.encode().len(), manifest.entry());
     assert_eq!(
         shown,
-        format!("Manifest {{ title: Some(8), bytes: {length}, entry: {entry:?} }}")
+        format!(
+            "Manifest {{ title: Some(8), prompt: Some(Prompt {{ start: 14, bytes: 14 }}), bytes: {length}, entry: {entry:?} }}"
+        )
     );
 }
 
@@ -663,6 +668,102 @@ fn exactly_the_listed_characters_separate_the_words_of_a_title() {
     assert_eq!(separators, 65 + 19);
 }
 
+// REQ-NFR-008: FORMATS section 4, what makes the prompt of a manifest valid.
+#[test]
+fn a_prompt_is_a_start_and_the_length_of_the_whole() {
+    let x = |count| "x".repeat(count);
+    let start = Some(RecordError::BadValue("start"));
+    let bytes = Some(RecordError::BadValue("bytes"));
+    let cases = [
+        (x(1), 1, None),
+        ("a  b\n\n  c \u{200b}\u{1f980}".to_string(), 17, None),
+        (x(1024), 1024, None),
+        (x(1024), 1025, None),
+        (x(1023), 1023, None),
+        // The cut can fall behind any amount of whitespace.
+        (x(1), 1025, None),
+        (x(1), MAX_INT, None),
+        (x(1), MAX_INT + 1, bytes.clone()),
+        (x(1025), 1025, start.clone()),
+        (x(1025), 1026, start.clone()),
+        (String::new(), 0, start.clone()),
+        (String::new(), 1025, start.clone()),
+        (x(2), 1, bytes.clone()),
+        (x(2), 0, bytes.clone()),
+        (x(2), 3, bytes.clone()),
+        (x(2), 1024, bytes.clone()),
+        (x(1024), 1023, bytes),
+        ("\nx".to_string(), 2, start.clone()),
+        ("x\n".to_string(), 2, start.clone()),
+        ("x\n".to_string(), 1025, start),
+    ];
+    for (text, length, expected) in cases {
+        let error = Prompt::new(text.clone(), length).err();
+        assert_eq!(error, expected, "{text:?} {length}");
+    }
+}
+
+// REQ-QUERY-001: a carriage return goes only when it stands directly before a line feed, and the length is that of the
+// text after that.
+#[test]
+fn a_carriage_return_before_a_line_feed_is_left_out() {
+    let whole = format!("{}\r\n\r\n{}", "x".repeat(1020), "y".repeat(10));
+    let start = format!("{}\n\nyy", "x".repeat(1020));
+    for (text, start, bytes) in [
+        ("a\r\nb", "a\nb", 3),
+        ("a\r\r\nb", "a \nb", 4),
+        ("a\n\rb", "a\n b", 4),
+        ("a\r\tb\r", "a  b", 4),
+        (whole.as_str(), start.as_str(), 1032),
+    ] {
+        let prompt = derive_prompt(text).unwrap();
+        assert_eq!((prompt.start(), prompt.bytes()), (start, bytes), "{text:?}");
+    }
+}
+
+// REQ-QUERY-001, REQ-NFR-008: the lists of FORMATS section 4 as it writes them, for each character there is. Not from
+// `char`, whose answers can change with the Unicode version of the standard library.
+#[test]
+fn exactly_the_listed_characters_are_changed_and_trimmed_in_a_prompt() {
+    let derived = |text: &str| {
+        let prompt = derive_prompt(text)?;
+        assert_eq!(prompt.bytes(), prompt.start().len() as u64, "{text:?}");
+        Some(prompt.start().to_string())
+    };
+    let (mut controls, mut spaces) = (0, 0);
+    for c in '\0'..=char::MAX {
+        let code = u32::from(c);
+        let is_control = matches!(code, 0x00..=0x1f | 0x7f..=0x9f) && c != '\n';
+        let is_space = matches!(
+            code,
+            0x09..=0x0d | 0x20 | 0x85 | 0xa0 | 0x1680 | 0x2000..=0x200a
+                | 0x2028 | 0x2029 | 0x202f | 0x205f | 0x3000
+        );
+        controls += u32::from(is_control);
+        spaces += u32::from(is_space && !is_control);
+        let within = if is_control { ' ' } else { c };
+        let (inside, around) = (format!("a{c}b"), format!("{c}a{c}"));
+        assert_eq!(
+            derived(&inside),
+            Some(format!("a{within}b")),
+            "U+{code:04X}"
+        );
+        let is_valid = Prompt::new(inside.clone(), inside.len() as u64).is_ok();
+        assert_eq!(is_valid, !is_control, "U+{code:04X}");
+        let is_trimmed = is_control || is_space;
+        let expected = if is_trimmed { "a" } else { &around };
+        assert_eq!(derived(&around).as_deref(), Some(expected), "U+{code:04X}");
+        let expected = (!is_trimmed).then(|| c.to_string());
+        assert_eq!(derived(&c.to_string()), expected, "U+{code:04X}");
+        for at_an_end in [format!("a{c}"), format!("{c}a")] {
+            let is_valid = Prompt::new(at_an_end.clone(), at_an_end.len() as u64).is_ok();
+            assert_eq!(is_valid, !is_trimmed, "U+{code:04X}");
+        }
+    }
+    // 64 control characters without the line feed, and 19 of whitespace beside it.
+    assert_eq!((controls, spaces), (64, 20));
+}
+
 // REQ-STORE-006, REQ-NFR-008: values that the types accept always have canonical bytes, an ID and a path, so there is no
 // error for a record that cannot be encoded.
 #[test]
@@ -696,6 +797,13 @@ fn the_largest_values_of_every_kind_have_a_canonical_form() {
     .unwrap();
     for title in ["\\".repeat(200), "\"".repeat(200), "\u{1f980}".repeat(50)] {
         let manifest = Manifest::new(body.clone(), Some(title)).unwrap();
+        assert_eq!(Manifest::parse(manifest.encode()), Ok(manifest));
+    }
+    for start in ["\\", "\"", "\u{1f980}"] {
+        let start = start.repeat(1024 / start.len());
+        let prompt = Prompt::new(start.clone(), MAX_INT).unwrap();
+        let title = Some("\\".repeat(200));
+        let manifest = Manifest::with_prompt(body.clone(), title, Some(prompt)).unwrap();
         assert_eq!(Manifest::parse(manifest.encode()), Ok(manifest));
     }
 

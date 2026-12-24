@@ -9,5 +9,5 @@
     {"start": 1000, "end": null, "cwd": null, "command": null, "output": []},
     {"start": 1001, "end": null, "cwd": null, "command": null, "output": null}
   ],
-  "directories": [], "partial": false, "title": null
+  "directories": [], "partial": false, "title": null, "prompt": null
 }

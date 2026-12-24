@@ -163,7 +163,7 @@ fn about(
             lines.push(labelled(label, &Safe::escape(line)));
         }
         if prompt.left_out > 0 {
-            let left_out = things(prompt.left_out as u64, "byte");
+            let left_out = things(prompt.left_out, "byte");
             lines.push(labelled(
                 "",
                 &Safe::escape(&format!("({left_out} left out)")),
@@ -212,7 +212,7 @@ fn session_json(session: &LinkedSession, read: &Read, shown: &Shown<'_>) -> Json
     let prompt = read.prompt.as_ref().map(|prompt| {
         Json::Object(present([
             ("text", Some(text(&prompt.text))),
-            ("bytesLeftOut", Some(integer(prompt.left_out as u64))),
+            ("bytesLeftOut", Some(integer(prompt.left_out))),
         ]))
     });
     members.extend(present([

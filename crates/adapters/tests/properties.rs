@@ -9,6 +9,7 @@ use register_adapters::{
 };
 use register_core::detect::Custom;
 use register_core::json::{Json, write};
+use register_core::record::derive_prompt;
 use register_core::redaction::{Options, redact_transcript};
 use support::{HEADER, Rng, check, ensure, facts_json, links, manifest, parse_json};
 
@@ -269,6 +270,9 @@ fn facts_and_entries_agree() {
         let first = entries.iter().find(|entry| entry.kind == Kind::Prompt);
         let first = first.and_then(|entry| entry.text.as_ref());
         ensure(facts.title.as_ref() == first, "the title")?;
+        let prompts = entries.iter().filter(|entry| entry.kind == Kind::Prompt);
+        let mut texts = prompts.filter_map(|entry| entry.text.as_deref());
+        ensure(facts.prompt == texts.find_map(derive_prompt), "the prompt")?;
         let is_listed = |entry: &Entry| match &entry.cwd {
             Some(cwd) => facts.directories.items.contains(cwd),
             None => facts.cwd.is_none(),

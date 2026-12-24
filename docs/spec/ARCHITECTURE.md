@@ -102,7 +102,7 @@ A session ref points to a commit with no parents whose tree is a set of snapshot
 
 ```
 format
-snapshots/<snapshot id>/manifest      what was captured: provider, times, counts, transcript size and hash, the snapshots it replaces, title
+snapshots/<snapshot id>/manifest      what was captured: provider, times, counts, transcript size and hash, the snapshots it replaces, title, the start of the first prompt
 snapshots/<snapshot id>/transcript    the redacted transcript
 ```
 

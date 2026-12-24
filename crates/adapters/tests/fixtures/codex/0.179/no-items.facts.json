@@ -22,5 +22,9 @@
     "/work/garden"
   ],
   "partial": false,
-  "title": "How deep is the well?"
+  "title": "How deep is the well?",
+  "prompt": {
+    "start": "How deep is the well?",
+    "bytes": 21
+  }
 }

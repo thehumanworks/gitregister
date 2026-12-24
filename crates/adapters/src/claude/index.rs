@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use register_core::json::Json;
-use register_core::record::Provider;
+use register_core::record::{Prompt, Provider};
 use register_kernel::sha256::digest;
 
 use super::time;
@@ -26,6 +26,8 @@ pub(super) struct Index<'a> {
     /// The last model that a record can hold.
     pub model: Option<String>,
     pub title: Option<String>,
+    /// The first prompt that a person typed.
+    pub prompt: Option<Prompt>,
 }
 
 /// How a call ended.
@@ -44,6 +46,7 @@ impl<'a> Index<'a> {
             left_out: 0,
             model: None,
             title: None,
+            prompt: None,
         };
         let mut titles = Titles::default();
         // The calls that wait for a result, by a hash of their ID, which can be as long as a line.
@@ -87,7 +90,7 @@ impl<'a> Index<'a> {
                 }
             }
         }
-        index.title = titles.choose();
+        (index.title, index.prompt) = titles.choose();
         index
     }
 

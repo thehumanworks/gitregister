@@ -29,6 +29,7 @@ mod home;
 mod line;
 mod moment;
 mod sub_sessions;
+mod typed;
 mod view;
 
 pub use candidate::{Candidate, Name};

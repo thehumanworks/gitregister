@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use register_core::ids::SessionKey;
 use register_core::json;
-use register_core::record::Provider;
+use register_core::record::{Prompt, Provider};
 
 use crate::entry::len;
 use crate::{AdapterError, Entry, claude, codex, generic};
@@ -160,14 +160,15 @@ impl Entries<'_> {
         }
     }
 
-    /// The text that the session's title is derived from. In a format that states no title it is that of the first prompt,
-    /// which the caller passes.
-    pub(crate) fn title(&self, first_prompt: Option<String>) -> Option<String> {
-        match &self.0 {
-            Reader::Generic(_) => first_prompt,
-            Reader::Claude(reader) => reader.title().map(str::to_string),
-            Reader::Codex(reader) => reader.title().map(str::to_string),
-        }
+    /// The text that the session's title is derived from, and the first prompt that a person typed. None in the generic
+    /// format, where the prompts among the entries say both.
+    pub(crate) fn began(&self) -> Option<(Option<String>, Option<Prompt>)> {
+        let (title, prompt) = match &self.0 {
+            Reader::Generic(_) => return None,
+            Reader::Claude(reader) => (reader.title(), reader.prompt()),
+            Reader::Codex(reader) => (reader.title(), reader.prompt()),
+        };
+        Some((title.map(str::to_string), prompt.cloned()))
     }
 
     /// How many tool calls of the transcript are past `Limits::calls`, so that no result was looked for. They are

@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 
+use register_core::json;
+use register_core::record::{Body, Manifest, Record, derive_prompt, derive_title};
 use register_core::sync::commits::Standing::{Local, Other, Published};
 use register_core::sync::{
     Level, Push, SessionPush, State, Tree, Visit, Why, after, session_push, sessions_to_visit,
@@ -38,6 +40,46 @@ fn with_level_ledger_the_records_go_and_no_content() {
     });
     // REQ-SYNC-001
     world.level(Level::None).gives(Expected::default());
+}
+
+// REQ-SYNC-002, REQ-PRIV-005: the snapshot that is here has a prompt. With level `ledger` only its entry goes, which holds
+// nothing of it, and the manifest that does is not among what goes.
+#[test]
+fn with_level_ledger_no_prompt_goes() {
+    let words = "sentinel words that a person typed";
+    let entry = entry(ROOT, 1);
+    let Body::Session(described) = entry.body() else {
+        panic!("not an entry")
+    };
+    let (title, prompt) = (derive_title(words), derive_prompt(words));
+    let manifest = Manifest::with_prompt(described.body().clone(), title, prompt).unwrap();
+    let has_words = |bytes: &[u8]| String::from_utf8_lossy(bytes).contains("sentinel");
+    assert!(manifest.prompt().is_some() && has_words(manifest.encode()));
+    let entry = Record::new(Body::Session(manifest.entry().clone())).unwrap();
+    let link = link('a', ROOT);
+
+    let mut world = World::new().local([&link, &entry]).answer('a', Published);
+    let here = [manifest.snapshot_id().clone()].into();
+    world.here.insert(key(ROOT).id().clone(), here);
+    let all = world.select();
+    assert_eq!(all.snapshots.len(), 1);
+    assert_eq!(&all.snapshots[0].snapshot, manifest.snapshot_id());
+
+    let world = world.level(Level::Ledger);
+    let selection = world.select();
+    assert!(selection.snapshots.is_empty() && selection.held.is_empty());
+    let sent: Vec<&str> = selection.records.iter().map(|path| path.as_str()).collect();
+    let mut expected = [link.path(), entry.path()];
+    expected.sort();
+    assert_eq!(sent, expected);
+    let there = after(&world.remote, &world.local, &selection).unwrap();
+    assert_eq!(there.records_under("").count(), 2);
+    for (path, stored) in there.records_under("") {
+        let bytes = stored.bytes();
+        assert!(!has_words(bytes), "{path}");
+        let value = json::parse(bytes, json::Limits::TRANSCRIPT_LINE).unwrap();
+        assert!(value.get("prompt").is_none() && value.get("title").is_none());
+    }
 }
 
 // REQ-SYNC-004

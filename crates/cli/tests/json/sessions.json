@@ -21,11 +21,11 @@
       "title": "Pick up issue 1.",
       "transcript": {
         "state": "here",
-        "snapshot": "c6642113e06586f42c4dc3ae24135de88c31b144e52bbe60bfd50ae9f6fab075",
+        "snapshot": "f434d0596a446196e0a4e55159c4379159a0957ec1e9c3581b622ae1cdd4afdf",
         "bytes": 736,
         "format": "generic-jsonl",
         "otherSnapshots": [
-          "17691982fa1df5e2abfd41c64c52001c7cef2574152367e2a5be3b982005cc06"
+          "09a0bf68553e4981205c56bea401b93d31b32718b7318c68d09a1cdad1b093c8"
         ],
         "scrubbedSnapshots": []
       },
@@ -49,7 +49,7 @@
       },
       "transcript": {
         "state": "not here",
-        "snapshot": "8860731c58b76bc83f4eeedb3ae8cd6757c51fb26d139fb4fd236d4a6007eca8",
+        "snapshot": "6d3bb16860c6ce71bd8bb137e12200fba1a6051816f11dbe90d6d40e76a6310d",
         "bytes": 188,
         "format": "generic-jsonl",
         "otherSnapshots": [],

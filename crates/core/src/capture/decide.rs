@@ -158,7 +158,7 @@ pub fn decide(
     // Steps 6 and 7.
     let mut parts = prepared.parts.clone();
     parts.replaces = replaced(prepared, known);
-    let manifest = Manifest::new(SessionBody::new(parts)?, prepared.title.clone())?;
+    let manifest = manifest(prepared, SessionBody::new(parts)?)?;
     let snapshot = manifest.snapshot_id();
     let is_known = known.state.is_some_and(|state| {
         !state.entries(snapshot).is_empty() || state.scrubbed().contains(snapshot)
@@ -182,15 +182,20 @@ fn is_same(prepared: &Prepared<'_>, body: &SessionBody) -> bool {
     (new.bytes(), new.sha256()) == (stated.bytes(), stated.sha256())
 }
 
+/// The manifest with this body, and with the title and the prompt of the stored transcript.
+fn manifest(prepared: &Prepared<'_>, body: SessionBody) -> Result<Manifest, RecordError> {
+    Manifest::with_prompt(body, prepared.title.clone(), prepared.prompt.clone())
+}
+
 /// The manifest of a current snapshot that has the transcript of the capture and whose content the store lacks. The
-/// ledger has all of it but the title, which follows from the transcript. Where that does not give the ID of the
-/// snapshot, the entry is false or the title was made in another way, and nothing can be written under that ID.
+/// ledger has all of it but the title and the prompt, which follow from the transcript. Where that does not give the ID of
+/// the snapshot, the entry is false or they were made in another way, and nothing can be written under that ID.
 fn missing_content(prepared: &Prepared<'_>, known: &Known<'_>) -> Option<Manifest> {
     let entries = known.current().iter().flat_map(|id| known.entries(id));
     entries
         .filter(|entry| is_same(prepared, entry.body()))
         .find_map(|entry| {
-            let manifest = Manifest::new(entry.body().clone(), prepared.title.clone()).ok()?;
+            let manifest = manifest(prepared, entry.body().clone()).ok()?;
             (manifest.snapshot_id() == entry.snapshot()).then_some(manifest)
         })
 }

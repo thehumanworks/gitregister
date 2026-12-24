@@ -23,7 +23,7 @@
 //! | **`turn_context`** | |
 //! | `payload.model` | On the last own line where it is an identifier: the provider's model |
 //! | **`event_msg`** | By `payload.type`: |
-//! | `task_started`: `turn_attribution.turn_trigger` | `guardian_review`, `app_update_resume`, `resume_interrupted_task` or `plugin_onboarding`: nobody typed the prompts of this turn, so they give no title. Neither does one that begins with `<` |
+//! | `task_started`: `turn_attribution.turn_trigger` | `guardian_review`, `app_update_resume`, `resume_interrupted_task` or `plugin_onboarding`: nobody typed the prompts of this turn, so none is the title or the first prompt. Neither is one that begins with `<` |
 //! | `token_count`: `info.total_token_usage.total_tokens` | An event with the same number as the own one before it repeats that one and does not count |
 //! | `token_count`: `info.last_token_usage` | `input_tokens` − `cached_input_tokens` + `output_tokens`, summed over the own events: the tokens of the session. They stand on the last response, or without a response on the last entry |
 //! | `item_completed`: `started_at_ms`, `completed_at_ms` | The start and the end of a call |
@@ -55,7 +55,7 @@ use std::sync::Arc;
 
 use register_core::ids::SessionKey;
 use register_core::json::Json;
-use register_core::record::Provider;
+use register_core::record::{Prompt, Provider};
 
 use crate::line::{Line, Lines, Members, value};
 use crate::{AdapterError, Entry, Header, Kind, Limits, Moment};
@@ -125,6 +125,11 @@ impl<'a> Reader<'a> {
     /// The title of the session, as `derive_title` makes one.
     pub fn title(&self) -> Option<&str> {
         self.index.title.as_deref()
+    }
+
+    /// The first prompt that a person typed, also when the title is another text.
+    pub fn prompt(&self) -> Option<&Prompt> {
+        self.index.prompt.as_ref()
     }
 
     /// How many calls of the file are past the limit, so that no output was looked for.

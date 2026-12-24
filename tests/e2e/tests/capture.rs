@@ -55,6 +55,7 @@ fn an_import_records_the_facts_of_the_transcript() {
     let manifest = format!(
         concat!(
             r#"{{"ended":1790703553,"parent":"run_1","#,
+            r#""prompt":{{"bytes":17,"start":"Pick up\u000a issue 1."}},"#,
             r#""provider":{{"agent":"My-Agent","client":"cli","kind":"my-agent","model":"m-1","version":"0.3"}},"#,
             r#""replaces":[],"scope":"repo","session":"my-agent:run_42.b","started":1790703498,"#,
             r#""stats":{{"prompts":1,"redactions":0,"responses":2,"tokens":1234,"tools":2}},"t":"snapshot","#,

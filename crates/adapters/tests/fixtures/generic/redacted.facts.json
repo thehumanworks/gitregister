@@ -6,5 +6,5 @@
   "prompts": 1, "responses": 0, "tools": 1, "tokens": null, "otherLines": 0,
   "edits": [{"at": 1001, "path": "/w/[REDACTED:env].rs"}],
   "calls": [{"start": 1001, "end": 1002, "cwd": "/w/[REDACTED:literal]", "command": "git commit -m [REDACTED:literal]", "output": []}],
-  "directories": ["/w/[REDACTED:literal]"], "partial": false, "title": "use [REDACTED:github-token] now"
+  "directories": ["/w/[REDACTED:literal]"], "partial": false, "title": "use [REDACTED:github-token] now", "prompt": {"start": "use [REDACTED:github-token] now", "bytes": 31}
 }

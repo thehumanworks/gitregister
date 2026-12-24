@@ -73,6 +73,7 @@ facts = {
     "directories": ["/w", "/w/0", "/w/1", "/w/2"],
     "partial": False,
     "title": "prompt 4",
+    "prompt": {"start": "prompt 4", "bytes": 8},
 }
 view = {
     "contractVersion": 1,

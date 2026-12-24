@@ -48,6 +48,7 @@ pub fn facts(format: &str, transcript: &Redacted) -> Option<Facts> {
             .map(|edit| edit.path)
             .collect(),
         title: facts.title,
+        prompt: facts.prompt,
     })
 }
 

@@ -1,12 +1,13 @@
-//! Snapshot manifests and their titles (FORMATS section 4).
+//! Snapshot manifests and their titles (FORMATS section 4). Their prompts are in `prompt`.
 
 use std::fmt;
 
 use register_kernel::canonical::{self, Value};
 use register_kernel::sha256::hex_digest;
 
-use super::fields::{text, to_text};
-use super::{Envelope, RecordError, SessionBody, SessionEntry};
+use super::characters::{is_control, is_whitespace};
+use super::fields::{object, text, to_text};
+use super::{Envelope, Prompt, RecordError, SessionBody, SessionEntry};
 use crate::ids::SnapshotId;
 
 /// The most bytes in a title.
@@ -16,15 +17,17 @@ const MAX_TITLE_BYTES: usize = 200;
 #[derive(Clone, PartialEq, Eq)]
 pub struct Manifest {
     title: Option<String>,
+    prompt: Option<Prompt>,
     bytes: Vec<u8>,
     entry: SessionEntry,
 }
 
-// The title is text of the first prompt, and the canonical bytes hold it. No message may show it.
+// The title and the prompt are text of the transcript, and the canonical bytes hold them. No message may show it.
 impl fmt::Debug for Manifest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Manifest")
             .field("title", &self.title.as_deref().map(str::len))
+            .field("prompt", &self.prompt)
             .field("bytes", &self.bytes.len())
             .field("entry", &self.entry)
             .finish()
@@ -32,8 +35,17 @@ impl fmt::Debug for Manifest {
 }
 
 impl Manifest {
-    /// The manifest, if the title follows the title rule.
+    /// The manifest of a session without a prompt, if the title follows the title rule.
     pub fn new(body: SessionBody, title: Option<String>) -> Result<Manifest, RecordError> {
+        Manifest::with_prompt(body, title, None)
+    }
+
+    /// The manifest, if the title follows the title rule.
+    pub fn with_prompt(
+        body: SessionBody,
+        title: Option<String>,
+        prompt: Option<Prompt>,
+    ) -> Result<Manifest, RecordError> {
         if title.as_deref().is_some_and(|title| !is_title(title)) {
             return Err(RecordError::BadValue("title"));
         }
@@ -41,6 +53,7 @@ impl Manifest {
             ("t", Some(to_text("snapshot"))),
             ("v", Some(Value::Int(1))),
             ("title", title.as_deref().map(to_text)),
+            ("prompt", prompt.as_ref().map(Prompt::to_value)),
         ]);
         let bytes = canonical::encode(&value).map_err(|_| RecordError::NO_CANONICAL_FORM)?;
         let snapshot =
@@ -48,6 +61,7 @@ impl Manifest {
         let entry = SessionEntry::new(snapshot, body)?;
         Ok(Manifest {
             title,
+            prompt,
             bytes,
             entry,
         })
@@ -63,9 +77,10 @@ impl Manifest {
         if v != 1 {
             return Err(RecordError::NewerVersion);
         }
-        let body = SessionBody::read(fields, &["t", "title", "v"])?;
+        let body = SessionBody::read(fields, &["prompt", "t", "title", "v"])?;
         let title = fields.optional("title", text)?;
-        Manifest::new(body, title.map(str::to_string))
+        let prompt = fields.optional("prompt", object)?.map(Prompt::read);
+        Manifest::with_prompt(body, title.map(str::to_string), prompt.transpose()?)
     }
 
     /// The canonical bytes.
@@ -91,6 +106,11 @@ impl Manifest {
     /// The title, when the first prompt gave one.
     pub fn title(&self) -> Option<&str> {
         self.title.as_deref()
+    }
+
+    /// How the session began, when a person typed anything.
+    pub fn prompt(&self) -> Option<&Prompt> {
+        self.prompt.as_ref()
     }
 }
 
@@ -122,20 +142,6 @@ pub fn derive_title(redacted_prompt: &str) -> Option<String> {
 }
 
 /// True for the control characters and the whitespace of FORMATS section 4.
-///
-/// The lists are part of the format. The functions of `char` follow the Unicode version of the toolchain,
-/// and a change there would give the same capture another snapshot ID.
 fn separates_words(c: char) -> bool {
-    matches!(
-        c,
-        '\0'..='\u{20}'
-            | '\u{7f}'..='\u{a0}'
-            | '\u{1680}'
-            | '\u{2000}'..='\u{200a}'
-            | '\u{2028}'
-            | '\u{2029}'
-            | '\u{202f}'
-            | '\u{205f}'
-            | '\u{3000}'
-    )
+    is_control(c) || is_whitespace(c)
 }

@@ -495,4 +495,4 @@
 {"start": 1790713348, "end": 1790713351, "cwd": "/w", "command": "make 985", "output": []},
 {"start": 1790713388, "end": 1790713391, "cwd": "/w", "command": "make 989", "output": []},
 {"start": 1790713428, "end": 1790713431, "cwd": "/w", "command": "make 993", "output": []},
-{"start": 1790713468, "end": 1790713471, "cwd": "/w", "command": "make 997", "output": []}], "directories": ["/w", "/w/0", "/w/1", "/w/2"], "partial": false, "title": "prompt 4"}
+{"start": 1790713468, "end": 1790713471, "cwd": "/w", "command": "make 997", "output": []}], "directories": ["/w", "/w/0", "/w/1", "/w/2"], "partial": false, "title": "prompt 4", "prompt": {"start": "prompt 4", "bytes": 8}}
