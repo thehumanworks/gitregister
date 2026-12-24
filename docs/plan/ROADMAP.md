@@ -60,6 +60,9 @@ M4 starts with a spike packet in `tests/e2e` against plain Git remotes, before a
 | `M2-2b-store-hardening` | The findings of the second-model review of M2-2 (D31): Git writers hold the lock, every ref a plan depends on is in its transaction, leftovers do not depend on the next plan, age decides without locks, 511 snapshots per session at most. Host: `remove_dir`, the store created with the `files` ref format on every Git that has the option, code commands refuse `--textconv`, `--ext-diff` and `--filters` | M2-3 (both change `crates/host`) |
 | `M2-2c-store-review` | The findings of the second-model review of M2-2b (D35): without locks no fixed-name lock file is removed by a writer, a failed lock is a failed write, ref listings are read as bytes, the snapshot count before the content, the atomic-write test | M2-2b |
 | `M2-7-e2e` | acceptance tester: the footprint, repository and crash rows of the scenario matrix, written from the specification alone | M2-3 onwards, beside the others |
+| `M2-5c-host-reads` | host, cli: the reads of a query in few Git processes | M2-6 |
+| `M2-8-prompt-in-manifest` | core, adapters, cli: the start of the first prompt in the manifest (D40, FORMATS 4), so that `show` opens no transcript; the format text and vectors come with the packet | M2-5e |
+| `M3-9-parent-shown` | core, render, cli: outputs say which session started which (REQ-CAPTURE-010, FORMATS 8) | M2-5e |
 
 ## M3 packets
 
