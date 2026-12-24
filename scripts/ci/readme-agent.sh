@@ -109,7 +109,7 @@ run_agent() {
     --agent readme-keeper \
     --permission-mode dontAsk \
     --allowedTools "Read,Grep,Glob,Edit,Write,Bash(git log *),Bash(git diff *),Bash(git show *)" \
-    --max-budget-usd "${README_AGENT_BUDGET_USD:-5}" >"$out" || {
+    --max-budget-usd "${README_AGENT_BUDGET_USD:-5}" </dev/null >"$out" || {
     cat "$out"
     fail "the agent ended with an error"
   }

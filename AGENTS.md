@@ -17,6 +17,7 @@ The owner's bar: complete, impressively implemented, and above all practical and
 | `docs/plan/tasks/<id>.md` | Task packets: one unit of work each | architect |
 | `docs/plan/reports/`, `docs/plan/reviews/` | Agent reports and review results | anyone |
 | `docs/research/` | What is known about GitLab GitRegister and similar tools, with sources | architect |
+| `README.md` | What somebody who found the repository reads first: what works today and what is planned | the `readme-keeper` agent (`scripts/ci/readme-agent.sh`), after pushes; nobody by hand |
 
 Skills (in `.claude/skills/`, also plain Markdown for agents that are not Claude): `gitregister-dev` (how to work a packet; required), `verifiable-rust` (how to write the pure crates and proof harnesses; required for them), `codex-review`, `orchestrate` (architect only).
 
