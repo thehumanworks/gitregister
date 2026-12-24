@@ -82,6 +82,10 @@ A good packet states the purpose, fixes interfaces across packet boundaries, and
 | A decision changes scope, architecture, the perimeter or a contract | Write it in `docs/spec/DECISIONS.md` first, then change the spec, then issue packets |
 | A tool is missing | Add it to `flake.nix` (`toolsFor`), never to the host; `nix flake check` must stay green |
 
+## The README
+
+`README.md` belongs to the `readme-keeper` agent (`.claude/agents/readme-keeper.md`). Do not edit it by hand: change the sources it reads (`docs/plan/STATUS.md` first), then run `scripts/ci/readme-agent.sh <before>` in a clean clone under `.work/`, or let the CI job do it. Keep `STATUS.md` current when a packet lands, because the README says what `STATUS.md` says. Once the owner has turned the CI job on, `dev` on the remote gains commits that change only `README.md`: before a push, `git pull --rebase origin dev`.
+
 ## What needs the owner
 
 Anything that leaves this machine other than pushing `dev` to the owner's remote after an accepted packet (approved, with local commits, DECISIONS D10), publishing, anything that spends money or touches accounts, live tests against real GitHub or GitLab repositories, and changes to the product's scope.
