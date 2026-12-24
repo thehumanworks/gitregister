@@ -28,6 +28,8 @@ Each item is its own commit-sized change inside this packet, with its own sectio
 
 Added on 2026-12-24 (audit of M6-4), item 13: the exclusion and calls that the facts do not keep. In the Claude Code and Codex readers `is_excluded` does not see the path of a file-writing call that has no result yet, nor of one after call 100,000 (`claude/index.rs:72`, `claude/mod.rs:176`, and the same places for Codex). REQ-PRIV-004 says "touched": the exclusion looks at the path of every file-writing call, whatever became of it and however many came before (FORMATS §5.5 says so for Antigravity since M6-4; say it in §5.3 and §5.4 with this packet). Tests per reader: a pending edit of an excluded path, a failed one, and one after 100,000 calls; the files of link evidence stay as they are. This may change `crates/adapters/**`.
 
+Added on 2026-12-24 (audit of M3-12), item 14: `import` of a transcript that grew gives no news (audit of M3-12): `crates/cli/src/import.rs:221` writes `captured/` without touching `tried`, so a commit that waits for that session is decided only at the session's next event, or after a day when it says nothing more. ARCHITECTURE §5.1 step 3 says whoever caused the capture. Test first (a commit waits, the transcript is imported, the next drain decides it), then the fix. Its test is one more of acceptance point 2.
+
 ## Files
 May create or change: `crates/host/src/**`, `crates/cli/src/**`, `crates/core/src/sync/**` (item 3), their tests, `crates/host/tests/**` (item 12)
 Must not change: formats (`docs/spec/FORMATS.md` is the architect's: a format question goes into the report), the verification layer, `scripts/**`
@@ -40,4 +42,3 @@ Must not change: formats (`docs/spec/FORMATS.md` is the architect's: a format qu
 
 ## Out of scope
 New commands or flags. Performance work (M7-1). Linux (M7-4).
-13. `import` of a transcript that grew gives no news (audit of M3-12): `crates/cli/src/import.rs:221` writes `captured/` without touching `tried`, so a commit that waits for that session is decided only at the session's next event, or after a day when it says nothing more. ARCHITECTURE §5.1 step 3 says whoever caused the capture. Test first (a commit waits, the transcript is imported, the next drain decides it), then the fix.
