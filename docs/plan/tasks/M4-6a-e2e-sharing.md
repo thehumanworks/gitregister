@@ -47,7 +47,7 @@ Transport:
 18. A URL rewrite (`url.<base>.insteadOf`) in the code repository's local configuration is honoured; so is a credential helper there (a helper that records that it was asked, with the ssh stand-in or a `file://` remote as far as Git asks one).
 19. The second clone is a shallow clone, then a partial clone (`--filter=blob:none` from a `file://` remote with `uploadpack.allowFilter`): `fetch`, `show`, `sync` work or say what they could not read (REQ-NFR-009), and the code repository gained no object and no ref (compare `count-objects -v` and `for-each-ref`).
 20. ssh through the stand-in: scenarios 3 and 8 once more.
-21. Footprint after all of it, in every clone: `git status --porcelain` empty, `git log --all` shows no register commit, `git for-each-ref` of the code repository unchanged apart from what the test's own pushes moved, `git push --mirror --dry-run` names no `refs/register` ref, the configuration differs only in `register.*`.
+21. Footprint after all of it, in every clone: `git status --porcelain` empty, `git log --all` shows no register commit, `git for-each-ref` of the code repository unchanged apart from what the test's own pushes moved, `git push --mirror --dry-run` to a new, empty repository names no `refs/register` ref (against a remote that holds shared records it names them, because a mirror push deletes them there), the configuration differs only in `register.*`.
 22. Both Gits where the harness has the switch (`GITREGISTER_TEST_OLD_GIT`).
 
 ## Files

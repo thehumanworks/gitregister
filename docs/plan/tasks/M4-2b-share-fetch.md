@@ -41,7 +41,7 @@ Must not change: `crates/host/src/transport/**` and `crates/core/src/sync/transp
 
 1. `share origin ledger` in a scratch repository with a bare remote: prints both URLs, the level sentence, the three sentences about readers, writes the three keys and then the consent; a second run says `unchanged`. `share origin` afterwards changes nothing; after `git remote set-url` it renews. `share origin none` removes the consent and keeps `fetch`. `share origin` with nothing configured writes nothing and exits 0. A URL with a password is never printed with it, in text, `--json`, or an error.
 2. A test kills `share` between the configuration and the consent (or drives the two steps apart): nothing is enabled (`standing` is not `Good`).
-3. Each unfit remote of §5.5 (mirror, a fetch mapping over `refs/register/`, `ext::`, `fd::`, no URL, empty URL, a hook name that cannot be turned off) and an unknown remote: status 2, the setting named, nothing written.
+3. Each unfit remote of §5.5 (mirror, more than one push URL, a fetch mapping over `refs/register/`, `ext::`, `fd::`, no URL, empty URL, a hook name that cannot be turned off) and an unknown remote: status 2, the setting named, nothing written.
 4. `fetch origin` with two clones and a bare remote (put a ledger on the remote with plain Git from the first clone's store in the test): the second clone's `show` then prints the first clone's link. The code repository of the second clone is byte for byte as before (refs, objects, `FETCH_HEAD`, configuration except `register.origin.fetch`).
 5. The step-3 cases, each a test with the expected `fetched` value, status and `error` file: no ledger on the remote (done, status 0); unchanged; fast-forward; a ledger that does not descend from the trusted one (`replaced`: nothing merged, no ref moved); a ledger that is gone (`missing`); a new commit that removes or changes a record (`invalid`); a record that is not at the path of its hash; a record over the limits; a record of unknown format (merged, counted in `newerFormat`); a `trusted` file that is damaged; a `trusted` file that is lost while the store's ref is there.
 6. A tombstone that arrives removes the local snapshot it names and `fetch` says how many (`removedHere`).
@@ -50,6 +50,14 @@ Must not change: `crates/host/src/transport/**` and `crates/core/src/sync/transp
 9. A branch on the remote called `refs/heads/refs/register/ledger` (ARCHITECTURE §5.5, "What a push did"): `fetch` is not confused by it. If `Seen` does not let a caller know that such a branch exists, add the smallest read-only accessor for it to `crates/core/src/sync/transport/listing.rs` (M4-2c names the branch in a message) and say so.
 10. Decision function of step 3: a property test over its inputs (it never answers "merge" for a ledger that does not descend from a trusted one unless `accept` was asked).
 11. `scripts/gate fast` passes; mutation check on the changed lines with no survivor you cannot explain; a hand trial with the built binary (two clones, one bare remote) whose output is in the report.
+
+## Decided after this packet was written (DECISIONS D50)
+
+ARCHITECTURE §5.5 and FORMATS §6, §8 changed on 2026-12-24; read them again rather than this list, which only says where to look. `fetch` and a `share` that sets a level make the store when there is none. `share`: the three sentences about readers have fixed words; without `--commits` the key stays; a consent renewed for other URLs keeps `trusted` and names `sync --restore`; one sentence when the push URL is spelled differently from the fetch URL. `fetch` without a name and with no remote enabled: status 0 and the two commands named. `fetched` is `unfit` only for a setting that stops the fetch (the two transports, the URL cases, the hook name); a mirror, several push URLs and the refspec are fetched as usual. With status 2 the document has `error` as well as each remote that was not done. The message for `missing` names the differing URLs as a possible cause.
+
+The refusal of more than one push URL is not Transport's: `check_push` and its tests with two push URLs stay as they are (the configuration can change after the check, and Transport must still read each URL's result). It is a check of its own beside it, a pure function in `crates/core/src/sync/` that `share` asks here and `sync` asks in M4-2c.
+
+The acceptance tester's tests for these commands are in your copy (`tests/e2e/tests/sharing.rs`, `tests/e2e/tests/transport.rs`, `tests/e2e/src/scene.rs`; packet M4-6a). Those that need only `share` and `fetch` must pass when you report; say which still fail and that each fails for want of `sync` alone. Do not change them: where one seems wrong, say so in the report with the place in the specification.
 
 ## Out of scope
 
