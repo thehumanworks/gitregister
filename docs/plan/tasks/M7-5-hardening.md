@@ -24,9 +24,10 @@ Each item is its own commit-sized change inside this packet, with its own sectio
 9. **`uninstall` after `core.hooksPath` changed** since `init`: it removes what `init` wrote where `init` wrote it, and says where the hooks now are.
 10. **The message pass.** Read every message the binary can print (they are fixed sentences in few places: list the places in the report) against three rules: it says what happened, what was not changed, and what to do next; it names a command as the user called the program (`git register` or `gitregister`); no message blames the user. Change words only; a test that compared the old words changes with them and the report lists each.
 11. **A remote that stalls.** The store's lock is held while `git fetch` runs (ARCHITECTURE §5.5), and nothing bounds a remote that accepts the connection and then sends nothing. Show first what happens (a stand-in remote that stops answering after the advertisement: how long is the lock held, what do a commit's drain and `show` do meanwhile). Then bound it with what Git offers (`http.lowSpeedLimit` and `http.lowSpeedTime` for http, `ServerAliveInterval` for ssh when the user set no ssh command of their own), passed for gitregister's own fetches only, or report why that is not enough.
+12. **Test programs that outlive a killed test run.** Two loops of stand-ins in `crates/host/tests` end when their directory goes but not when the test program is killed (`host/lock.rs` near line 48, `store/killed.rs` near line 127; found in M3-6d round 3). Give them the bound and the group that `crates/cli/tests/cli/running.rs` and `install/held.rs` have, shared if that is cheap, with the trial of M3-6d: the test program killed with signal 9, and nothing of it alive after the bound.
 
 ## Files
-May create or change: `crates/host/src/**`, `crates/cli/src/**`, `crates/core/src/sync/**` (item 3), their tests
+May create or change: `crates/host/src/**`, `crates/cli/src/**`, `crates/core/src/sync/**` (item 3), their tests, `crates/host/tests/**` (item 12)
 Must not change: formats (`docs/spec/FORMATS.md` is the architect's: a format question goes into the report), the verification layer, `scripts/**`
 
 ## Acceptance
