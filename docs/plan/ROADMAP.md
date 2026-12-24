@@ -101,3 +101,17 @@ M4 starts with a spike packet in `tests/e2e` against plain Git remotes, before a
 | `M4-5b-auto-status` | cli: `sync --after-push` started by `pre-push` (never asks, never repeats a remembered failure), and what `status` and `doctor` say about remotes | M4-2c, M4-3, M4-4a |
 | `M4-6a-e2e-sharing` | acceptance tester: the sharing and transport rows of the scenario matrix with two clones and bare remotes, written from the specification before the commands exist; the list of what the specification did not decide | the specification |
 | `M4-6b-e2e-deletion` | acceptance tester: the deletion row (`purge`, `scrub`, an offline clone), `transcript --fetch`, signing, the automatic sync | M4-6a |
+
+## M5 packets
+
+The MUST items first (DECISIONS D52). The SHOULD items (`why`, `export`, `stats`, `forge sync`, `forge comment`, the CI definitions, forge detection) get their design and packets when these are in work.
+
+| Packet | Content | Depends on |
+|---|---|---|
+| `M5-1-reading-core` | core: reading a message for named sessions and agent marks, named sessions of a commit, what `resolve` records, the verdicts of `check`, all as functions of values | none |
+| `M5-2-log-named` | cli, render: `log` written in pieces with its filters; `named` in `show` and `log` | M5-1 |
+| `M5-3-blame` | core, cli, host: `blame` over Git's `blame --porcelain`, nothing written | M5-2 |
+| `M5-4-resolve` | cli, host: `resolve` (named, candidates by patch ID, `--from`), `--write` as one transaction | M5-2 |
+| `M5-5-check` | cli: `check` with `linked`, `transcripts`, `signed` and the three statuses | M5-2, M4-3, M4-5a |
+| `M5-6-e2e-reading` | acceptance tester: these commands from the specification, and what it leaves open | M4-6b (the tester's time) |
+
