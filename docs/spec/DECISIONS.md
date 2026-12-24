@@ -391,3 +391,19 @@ The counting run of M3-3 over the owner's Codex sessions found 3,657 of 3,728 ro
 
 **Consequences.** On such a file system a drain that is killed delays capture by up to one hour (readers say `queueNotRead`; `status` and `doctor` show a drain that seems to be running, with its age; `repair --nothing-running` removes the file). `tried` needs nothing more: it is written by one drain at a time now. Where locks work nothing changes and the directory is never created.
 
+## D42. A commit whose marker names a session that is not here yet waits for it (2026-12-24)
+
+**Context.** Seen when packets M3-6 part b and M3-5c met (the test `what_the_hooks_queue_is_done_in_the_background`): a commit whose committing process named a session (D33) was decided by a quick drain before anything of that session had reached the register. Nothing was open in the worktree, so nobody was waited for, the commit's event went, and the session that was captured seconds later never got its link. The same happens to a session that was started in another directory and commits here (`git -C`, a `cd` inside a shell call, a monorepo with several repositories): its transcript is not in the folder that belongs to the commit's worktree, where the drain looked, and its own hooks say nothing to this repository because its working directory is elsewhere.
+
+**Decision.** When the marker of a commit names a session of which the register has no snapshot and no event:
+
+1. The drain looks for the transcript by the session's ID in every folder where that agent keeps transcripts (ARCHITECTURE §7.2), not only the one of the commit's worktree, within a bound on the directory entries it looks at. A file it finds is captured like any session and then read from the store.
+2. If it finds none, the commit waits as it does for a transcript that is behind (ARCHITECTURE §5.2, decided again): it is decided again when a session with that ID is captured, and one last time when its day is over.
+
+A session found this way is in scope for this repository because it committed here; the scope rules for its content (`register.exclude`, the size limit) apply as to any session.
+
+**Why.** The marker is the strongest evidence there is and the only one that needs no guessing; losing it to timing or to where the agent was started makes the automatic link unreliable in ordinary use. Waiting costs nothing between decisions (`state/tried`).
+
+**Alternatives.** *Leave it to `scan`*: a scan sees no committing process, so the marker is lost for good and only `tool-commit` or `files` can come back. *Let the hook resolve the transcript*: the hook has 20 ms and must not read the agent's folders. *Capture every session of the agent on this machine*: out of scope and a privacy problem.
+
+**Cost.** A commit whose marker names a session that never shows up (a stale `CLAUDE_CODE_SESSION_ID` in a shell that a session left behind, D33) waits one day before it is decided without it; `status` counts it among the commits waiting for a transcript.

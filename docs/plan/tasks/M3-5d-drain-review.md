@@ -37,3 +37,11 @@ Must not change: `docs/**`, the formats of FORMATS, `verify`/`repair` code of M2
 ## Out of scope
 
 Rewrites (M3-7), `scan`, sync. Findings 1 and 12 of the review are packet M2-5e.
+
+## Added on 2026-12-24 (after M3-5c and M3-6 part b met; DECISIONS D42, ARCHITECTURE 5.2 "A named session that is not here yet")
+
+13. **A marker-named session elsewhere.** The search for the transcript of a session that a marker names goes through every folder where the agent keeps transcripts (Claude Code: every directory under `projects/`, the file is `<session ID>.jsonl`; Codex: the day directories under `sessions/`, newest first, the thread ID is in the file name), with a bound on the directory entries looked at that you choose and state, and never outside those folders (point 2 of this packet applies). Tests: a Claude Code session whose transcript lies in the folder of another directory and whose marker is on a commit here is captured and linked `agent` with `env:claude-code`; the same for Codex; the bound is met and the commit then waits (point 14).
+14. **The commit waits.** A commit whose marker names a session with no snapshot, no event and no file found is not decided: it waits as for a transcript that is behind, is decided when a session with that ID is captured, and one last time when its day is over. `status` counts it under `waitingForTranscript`. Tests in core (`crates/core/tests/drain/`) for the three outcomes, and in the cli: restore the assertion in `crates/cli/tests/cli/install/drained.rs::what_the_hooks_queue_is_done_in_the_background` that the architect loosened at the merge: after the session is captured, `status` has "1 link of a commit and a session" and no event waits. The test must pass 20 times in a row.
+15. **One place for "this Git could fetch"**: `standing.rs` repeats the check of `code.rs` (your observation in the M3-5c report); `crates/cli/src/code.rs` is in your file list for this.
+
+Files added to the list for 13 to 15: `crates/core/src/drain/**`, `crates/core/tests/drain/**`, `crates/cli/src/code.rs`, `crates/cli/tests/cli/install/drained.rs` (that one test only).
