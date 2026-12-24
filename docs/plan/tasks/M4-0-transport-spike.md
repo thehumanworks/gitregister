@@ -39,7 +39,7 @@ Must not change: anything else. Do not read `crates/`.
 
 ## Acceptance
 
-1. `nix develop -c cargo test -p register-e2e --test transport_spike` passes, three times in a row; the race test is not flaky at 50 rounds.
+1. `nix develop -c cargo test -p e2e --test transport_spike` passes, three times in a row; the race test is not flaky at 50 rounds.
 2. No test depends on the network, the user's configuration or the time of day.
 3. `scripts/gate fast` passes.
 4. The report has a table: fact, holds or not, the exact command line, the status and output that the product has to recognise. Anything that surprised you comes first.
