@@ -6,7 +6,7 @@ Today a person who commits in the same worktree in the second in which an agent'
 
 ## Requirements
 - REQ-LINK-006: every output shows the evidence beside the kind, and the evidence says only what was seen.
-- REQ-LINK-005 (the link decision of ARCHITECTURE 5.2).
+- REQ-CAPTURE-002 and the link decision of ARCHITECTURE 5.2: a commit is linked to the session whose command made it.
 
 ## Design
 ARCHITECTURE 5.2, row `tool-commit` (fixed): a line of the output that Git prints for a new commit is `[`, then the branch or `detached HEAD`, then optional words in round brackets such as `(root-commit)`, a space, 7 to 64 hex digits, `]`. When the output of the call has at least one such line and none of them names this commit (the digits are a prefix of its ID), the call does not qualify by the words of its command. A call whose output has no such line (a rebase, an output that was cut, an open call) qualifies as before. The rule "held back while another open session stops before the commit" is unchanged.
