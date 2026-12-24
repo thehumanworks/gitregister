@@ -586,7 +586,6 @@ pub trait Host {
     fn spawn_detached(&mut self, args: &[&str]) -> Result<(), HostError>;                         // this binary, streams closed
     fn read_file(&mut self, path: &str, limit: u64) -> Result<Vec<u8>, HostError>;
     fn write_file_atomic(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError>;
-    fn create_exclusive(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError>;          // an event file: whole or not at all; false when the name is taken
     fn try_lock(&mut self, path: &str) -> Result<Locked, HostError>;                              // Held, Busy, or Unsupported by this filesystem (only when the system says "not supported"; every other failure is an error, §5.1)
     fn unlock(&mut self, path: &str) -> Result<(), HostError>;
     fn append(&mut self, path: &str, line: &[u8]) -> Result<(), HostError>;                       // the log: one write at the end
@@ -613,6 +612,7 @@ Rules for running Git:
 - Commands on the store read no system and no user configuration (`GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL` set to the null device), so an alias, a hooks path, a signing or fsync setting or a `transfer.fsckObjects` of the user cannot change what the store does. They also lose every other `GIT_*` variable except `GIT_EXEC_PATH` (so that `GIT_DEFAULT_REF_FORMAT`, `GIT_QUARANTINE_PATH` and the like cannot steer them; the cost is that `GIT_TRACE` shows nothing of the store). They run with automatic maintenance off and a hooks path that holds no hooks. Because Git reads `safe.directory` only from the configuration that these commands leave out, they name the store as safe on the command line; the store is inside a Git directory that Git accepted when the repository was found. Commands on the code repository keep the user's configuration (DECISIONS D27).
 - Finding the repository is the one call that keeps the environment as it is, because inside a hook `GIT_DIR` is how Git names the repository. Every later call names its repository explicitly. A background process that this binary starts is given the `GIT_DIR` and `GIT_WORK_TREE` of the repository that was found, so that it finds the same one.
 - `git` and every other program are looked up on `PATH` by the host, which skips entries that are not absolute: a relative entry would run a program out of the repository the command was started in.
+- The host keeps one reading Git (`cat-file --batch`) for the store open between its calls, so a command that reads many objects starts few processes. It ends that reader before it starts any program that writes to the store, and starts a new one at the next read: a write never runs beside the host's own reader, and no read answers from before a write (M2-5c).
 - A program's standard output is refused past 256 MiB; of its standard error the first 64 KiB are kept and never logged.
 - Writes to the store are objects through `fast-import` (or the transport fetch) and then refs through one `update-ref --stdin` transaction with expected old values, while holding `lock` (§5.1).
 
