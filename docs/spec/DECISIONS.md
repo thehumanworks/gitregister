@@ -442,7 +442,7 @@ A session found this way is in scope for this repository because it committed he
 1. *A fetch refspec over `refs/register/` makes a push write a ref into the code repository.* Such a remote is refused by `share` and by `sync`. Deleting the ref after each push would be a write to the code repository, and a process that dies in between leaves `git gc` broken there.
 2. *`ext::` and `fd::` remotes get the object-directory variables.* Refused. The tests stand in for ssh with a replacement of the `ssh` program, not with `ext::`.
 3. *A partial clone's filter applies to the fetch.* `--no-filter`.
-4. *Git leaves out of the store what the code repository has.* `fetch.unpackLimit=1`, and a check with a copy after each fetch: the store alone must hold what was fetched. `--refetch` would download the whole ledger at every sync and needs Git 2.36.
+4. *Git leaves out of the store what the code repository has.* Three things together, tried on Git 2.34.8 and 2.56.1: `fetch.unpackLimit=1`; a negotiation that offers only what the store has (`core.alternateRefsCommand=true` with `--negotiation-tip`, or the `noop` algorithm for the first fetch); and a check after each fetch that the store alone holds what was fetched, with a pack made from the code repository's objects where it does not. `--refetch` would download the whole ledger at every sync and needs Git 2.36.
 5. *`pre-push` is not told about the deletions of `--mirror`.* The hook warns for a remote configured as a mirror; the next look reports the missing ledger. REQ-SYNC-006 says so now. Reading the command line of the pushing Git from the process table was not taken: it costs a process in a hook that has 20 ms, and its format differs between systems.
 6. *An empty hooks path does not turn off hooks of the configuration.* Each is turned off by name, and gitregister's own hook commands end under a Git that gitregister started.
 7. *Git has many words for "the remote moved", and a hook's refusal looks the same.* No words are read: after a push that was not taken, look again and compare.
@@ -450,4 +450,4 @@ A session found this way is in scope for this repository because it committed he
 9. *`ls-remote` matches the ends of names and its `--exit-code` counts branches.* Whole names are compared.
 10. *`fetch.writeCommitGraph` writes a graph of the code repository's commits into the store.* Off.
 
-**Not known.** Nothing of this was run on Git 2.34, the oldest that §7.1 allows, on ssh or on http(s). Packet M4-2 runs the spike's tests with an old Git from the dev shell before it builds on them.
+**Not known.** Nothing of this was run on ssh or on http(s). The spike's tests pass on Git 2.34.8 (the dev shell has one, `nix/git-old.nix`) and on 2.56.1; on 2.34.8 a remote that moved during the push answers `[remote rejected] (failed to update ref)`, and a few warnings are spelled differently, which point 7 makes harmless.
