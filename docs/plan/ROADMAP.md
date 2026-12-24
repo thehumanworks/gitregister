@@ -97,4 +97,5 @@ M4 starts with a spike packet in `tests/e2e` against plain Git remotes, before a
 | `M4-4b-scrub` | core, cli: `scrub`: each current snapshot redacted again, replaced here and on the remotes, sent only where sending is allowed | M4-4a |
 | `M4-5a-on-demand` | core, cli, host: `transcript --fetch` (D49): one session from a remote, checked, kept under the remote's name, read from there and never sent on; shallow and partial clones (REQ-NFR-009) | M4-2c |
 | `M4-5b-auto-status` | cli: `sync --after-push` started by `pre-push` (never asks, never repeats a remembered failure), and what `status` and `doctor` say about remotes | M4-2c, M4-3, M4-4a |
-| `M4-6-e2e` | acceptance tester: two clones and a bare remote; the sharing, transport and deletion rows of the scenario matrix, an offline clone that syncs later | M4-2 onwards |
+| `M4-6a-e2e-sharing` | acceptance tester: the sharing and transport rows of the scenario matrix with two clones and bare remotes, written from the specification before the commands exist; the list of what the specification did not decide | the specification |
+| `M4-6b-e2e-deletion` | acceptance tester: the deletion row (`purge`, `scrub`, an offline clone), `transcript --fetch`, signing, the automatic sync | M4-6a |
