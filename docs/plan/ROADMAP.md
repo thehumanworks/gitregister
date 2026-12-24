@@ -90,7 +90,8 @@ M4 starts with a spike packet in `tests/e2e` against plain Git remotes, before a
 | `M4-1-sync-plan` | core: what a remote may receive as functions of values: the consent and whether it still stands, the sharing state of a session, eligibility, the selection with what is held back and why, what is written to a session ref on the remote, what a merge removes locally | M1, M3-0 |
 | `M4-0-transport-spike` | acceptance tester: what plain Git does with the commands of ARCHITECTURE 5.5, as tests on Git 2.34.8 and the Git of the dev shell; its results are D45 | none |
 | `M4-2a-transport` | core, host: look, fetch into the store, push from it, exactly as 5.5 and D45 say; each surprise of the spike has a test | M4-0, M2-2c |
-| `M4-2b-sync` | cli: `share`, `fetch`, `sync` with `--dry-run`, `--restore` and `--accept`; the retry when the remote moved; the remembered refusal | M4-1, M4-2a, M2-6 |
+| `M4-2b-share-fetch` | core, cli: `share` (the view, the consent, the configuration) and `fetch` (look, fetch into the store, validate against what was trusted, merge): the receiving half that `sync` calls | M4-1, M4-2a, M2-6 |
+| `M4-2c-sync` | cli: `sync` with `--dry-run`, `--accept` and `--restore`: selection, the published ledger commit, the session refs, the retry when the remote moved, the second try and the remembered refusal | M4-2b |
 | `M4-3-signing` | cli, host: signed ledger commits and the `signatures` result of `verify` | M4-2b |
 | `M4-4-purge-scrub` | core, cli: `purge` and `scrub`, locally and on each remote, with what is not finished kept in `purging/` | M4-2 |
 | `M4-5-on-demand` | cli: a transcript that a command needs and that is not local; shallow and partial clones (REQ-NFR-009); `sync --after-push` | M4-2 |

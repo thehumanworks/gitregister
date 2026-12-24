@@ -1,0 +1,60 @@
+# M4-2c-sync: `sync` publishes what a remote may have
+
+Milestone: M4    Agent: implementer    Depends on: M4-2b-share-fetch
+
+## Goal
+
+`git register sync` brings a remote and a clone to the same records: it receives (M4-2b), selects what the remote lacks and may have (M4-1), publishes the ledger and then the transcripts, and says exactly what went and what is held back and why. `--dry-run` shows the same without sending or writing. After this packet two clones share links and, at level `all`, transcripts through a plain bare remote.
+
+## Requirements
+
+- REQ-SYNC-001: nothing is sent to a remote without a consent that stands; after a change of URLs nothing is sent until `share` again.
+- REQ-SYNC-002: a transcript is only ever sent to a remote that also has its ledger entry.
+- REQ-SYNC-003: `sync [<remote>]` fetches, merges and publishes for the enabled remotes; `--dry-run` sends nothing and lists exactly what would be sent: each record, each session with its size and redaction count, what is held back and why, and the destination URLs.
+- REQ-SYNC-004: only records about published commits are sent; a session with other, unpushed commits keeps its newer transcript local.
+- REQ-SYNC-005: a push rejected because the remote moved is resolved by fetch, merge and retry, a bounded number of times; a push refused for lack of permission is reported once, remembered, and not retried until the user runs `sync` again.
+- REQ-LEDGER-005: `sync --accept <remote>` accepts a replaced or missing history. REQ-SYNC-006: `sync --restore <remote>` publishes the records again from the local store.
+- REQ-PRIV-001, REQ-PRIV-004 (`private`, `allow` decide what goes), REQ-PRIV-005 (shared records hold no free text), REQ-NFR-006, REQ-NFR-008 must hold.
+
+## Design
+
+Fixed: ARCHITECTURE §5.5 whole (the table of eligibility, steps 5 to 7 with the four cases where step 7 holds back, "The commands", "What a push did"), §7.5; FORMATS §8 `sync`, §6 `remote-error`; DECISIONS D45 (points 7 and 16), D46. The decisions are M4-1's functions (`commits_to_ask`, `select`, `after`, `session_push`, `sessions_to_visit`, `standing`, `effective`); this packet executes them and decides nothing itself. If a case of §5.5 has no function, say so and add it to `crates/core/src/sync/` with its tests, not to the command.
+
+- `sync` drains first (as `show` does), then for each remote: `receive` (M4-2b), then, when the consent stands, steps 5 to 7.
+- **Published commits**: the heads come from the look of step 1 (or a second look at the `commits` remote); `Standing` for each commit of `commits_to_ask` from the code repository (ancestry of the heads that the code repository has; heads it lacks are skipped and counted). Few Git processes: one `rev-list`/`merge-base` plan for all commits, not one process per commit; state the count in the report for 1, 100 and 10,000 links.
+- **Step 6**: the commit is built in the store (parent the remote's ledger, tree its records plus the selection: `after`), pushed with the fetched commit as the expected value. `End::Moved` → back to step 1, at most five times in all, then `kept moving`. `End::Refused` → once more for that ref (D45 point 7: the caller's second try), then the `error` file with kind `refused` and the next remote. After `Taken`: merge the pushed commit into the local ledger and move the store's ref and `trusted`.
+- **Step 7** only after step 6 was taken or had nothing to do: for each session of `sessions_to_visit`, read the remote's session ref (fetch it into the store when it differs from `refs/register/remotes/<remote>/sessions/…`), ask `session_push`, build the tree in the store, push with the remote's value as the expected one (creation: absent; deletion included), then write or delete the store's ref for it. `LookAgain` goes back to step 1 and counts as a try. Sessions are pushed in one `push` call where their changes are independent; a second try pushes only the refused ones (the report of M4-2a says how `at` behaves then: keep the first answer of a URL that already took a deletion).
+- **Several push URLs**: the remote is done when every URL took it; a URL that keeps refusing is named (without credentials).
+- **A branch called like the ledger** (D45 point 16): when the ledger push is refused and the look shows such a branch, the message names it and says that it has to be deleted on the remote.
+- **`--dry-run`**: steps 1 to 5 with nothing written (no ref, no state file, no merge; D46 point 4). The selection is computed against the union in memory. What it lists must equal what a `sync` right after it sends: one test compares the two documents.
+- **`--accept`, `--restore`** as "The commands" says. `--restore` on a remote whose ledger is there is refused with a sentence that says so.
+- **Remembered refusal**: a plain `sync` removes `error` before it tries. (The automatic sync that respects it is M4-5; give it one function to ask.)
+- Output: text and `--json` as FORMATS §8. Never a title, a prompt, a path of a file in a transcript, or a URL with credentials. Status as "The commands" says.
+
+## Files
+
+May create or change: `crates/cli/src/sync/**`, `crates/cli/src/sync.rs`, `crates/cli/src/{lib,parse,help}.rs` (wiring), `crates/cli/tests/cli/sync/**`, `crates/core/src/sync/**` and `crates/core/tests/sync/**` (only for a case without a function, or a bug with a failing test first), `crates/host/src/store_io/**`, `crates/core/src/plan/**` and `crates/host/src/code_commands.rs` only where building the published commit, the session tree or the ancestry question needs something they lack (say what and why), `crates/host/src/fake.rs`.
+Must not change: `crates/host/src/transport/**`, `crates/core/src/sync/transport/**`, `share`, `fetch` and `receive` beyond a bug with a failing test first, the drain, `docs/**` other than your report.
+
+## Acceptance
+
+Each with two clones (A, B) and a bare remote in a scratch directory, real Git, both Gits where the harness allows it.
+
+1. Without `share`: `sync` sends nothing (the remote has no `refs/register/*`), says `not shared`, status 0. After `git remote set-url`: `share again`, nothing sent, status 2.
+2. Level `ledger`: A links a pushed commit, `sync`; B `sync`; B's `show` prints the link. The remote has the ledger and no session ref. A link to an unpushed commit stays local and is listed as held (`unpublished`); after `git push` and `sync` it goes.
+3. Level `all`: the transcript goes after its entry; B's store has the session ref of the remote after `sync`. A session with pending work keeps its newer snapshot local until the work is pushed or `allow` is run. `private` keeps links and transcript local; a mixed-scope session waits for `allow`.
+4. `--dry-run`: the remote, every ref of the store and every state file are byte for byte as before; its document's `records`, `transcripts`, `refs` and `held` equal those of the `sync` that follows.
+5. Race: A and B both `sync` new records at once (drive the order: B publishes between A's look and A's push) → A retries and both sets are on the remote; with a remote that moves five times, `kept moving` and status 2.
+6. Refused: a remote whose `pre-receive` hook declines `refs/register/*` → tried twice, `error` file with kind `refused`, reported once, status 2; a second plain `sync` removes the file and tries again. A refusal for a moment (the directory of a neighbouring session ref removed during the push, as in the spike's test) is taken at the second try without a word.
+7. Replaced and missing history: after the remote's ledger was replaced, `sync` says `replaced` and sends nothing; `sync --accept origin` goes on from the new one and the local records are published again by the selection. After `git push --mirror` from a clone without the store's refs (the ledger is gone), `sync` says `missing`; `sync --restore origin` brings the ledger and, at level `all`, the session refs back, each equal to what the store knew.
+8. Removal: a snapshot that the remote's ledger no longer calls current (replaced by a newer one; scrub and purge are M4-4, so build the tombstone with the test harness) leaves the remote's session ref at the next `sync`, also for a session that is now `private`; a ref with nothing left is deleted.
+9. The four cases where step 7 holds back, each a test (a snapshot without any entry while the ledger moved and while it did not; a session with a record of unknown format; a tree of a newer format, with and without a purge tombstone; conflicting entries).
+10. Two push URLs, one of which refuses: the other has the records, the refusing URL is named, status 2.
+11. A branch `refs/heads/refs/register/ledger` on the remote: the message names it; nothing is written to it.
+12. A second `sync` with nothing new starts no push (count the Git processes) and says `nothing to send`.
+13. Nothing in any output or state file of these tests holds a title, a prompt or a password (search the outputs for the fixtures' marker strings).
+14. `scripts/gate fast` passes; mutation check on the changed lines; a hand trial with the built binary whose output is in the report (levels `ledger` and `all`, a dry run, a held-back session).
+
+## Out of scope
+
+Signing the published commit (M4-3: leave one place where it will be signed), `purge` and `scrub` (M4-4), transcripts on demand, shallow and partial clones beyond what M4-2a's fetch already gives, `sync --after-push` and `register.<remote>.auto`, `status`/`doctor` lines about remotes (M4-5), the black-box matrix (M4-6), ssh and http(s).
