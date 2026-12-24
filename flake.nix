@@ -60,7 +60,8 @@
       kaniFor = pkgs: pkgs.callPackage ./nix/kani.nix { };
 
       # Git 2.34, the oldest that ARCHITECTURE 7.1 allows (nix/git-old.nix). Dev shell only and
-      # never on PATH: a test asks for it by GITREGISTER_TEST_OLD_GIT.
+      # never on PATH: a test asks for it by GITREGISTER_OLD_GIT (crates) or
+      # GITREGISTER_TEST_OLD_GIT (tests/e2e).
       gitOldFor = pkgs: pkgs.callPackage ./nix/git-old.nix { };
 
       # Only what cargo needs, so a change to docs or scripts does not rebuild the product.
@@ -137,6 +138,10 @@
             GITREGISTER_DEVSHELL = "1";
             # The `git` of nix/git-old.nix; not on PATH.
             GITREGISTER_OLD_GIT = "${gitOldFor pkgs}/bin/git";
+            # The end-to-end tests read this name (tests/e2e/src/transport.rs). Until
+            # 2026-12-24 only the name above was set, so in the dev shell they ran with
+            # one Git.
+            GITREGISTER_TEST_OLD_GIT = "${gitOldFor pkgs}/bin/git";
             # cargo looks for `cargo-clippy`, `cargo-fmt` and other subcommands in
             # $CARGO_HOME/bin before PATH, so with the user's own ~/.cargo the gate ran
             # the host's clippy and rustfmt, not the pinned ones (REQ-TOOL-001). A cargo
