@@ -33,6 +33,8 @@ pub enum Refused {
     OtherSession,
     /// It breaks another limit of the formats, or a record cannot say what it says.
     Limit,
+    /// What the store has of the session is of a newer format (FORMATS section 4), which this version does not write over.
+    Newer,
 }
 
 impl From<&Refusal> for Refused {

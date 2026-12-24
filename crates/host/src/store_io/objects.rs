@@ -6,7 +6,7 @@ use super::refs::damaged;
 use super::{Damage, ObjectKind, Store, StoreError};
 use crate::Host;
 
-const CAT_FILE: &str = "cat-file";
+pub(super) const CAT_FILE: &str = "cat-file";
 pub(super) const LS_TREE: &str = "ls-tree";
 
 /// The mode that Git has for a directory.

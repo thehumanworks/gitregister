@@ -15,6 +15,34 @@ use crate::support::collect;
 use crate::watched::Watched;
 use crate::{FORMATS, Fixture, host};
 
+// REQ-NFR-007, REQ-CAPTURE-008 (ARCHITECTURE section 5.1): a newer format is told from damage, and costs one command.
+#[test]
+fn a_ledger_of_a_newer_format_is_known_by_its_first_file() {
+    for object_format in FORMATS {
+        let mut fixture = Fixture::new(object_format);
+        for (format, is_newer) in [
+            ("gitregister-ledger 1\n", false),
+            ("gitregister-ledger 2\n", true),
+            ("gitregister-ledger 10\n", true),
+            ("gitregister-ledger 0\n", false),
+            ("gitregister-ledger 2", false),
+            ("gitregister-ledger two\n", false),
+            ("gitregister-session 2\n", false),
+            ("", false),
+        ] {
+            let commit = plant::commit(&fixture.layout.store(), &[file("format", format)]);
+            let mut watched = Watched::new(host(&fixture.code));
+            let mut store = Store::new(&mut watched, &fixture.layout, Limits::default());
+            let found = store.is_ledger_newer(&commit);
+            assert_eq!(found, Ok(is_newer), "{format:?}");
+            assert_eq!(watched.git.len(), 1);
+        }
+        let files = [file("x", "gitregister-ledger 2\n")];
+        let other = plant::commit(&fixture.layout.store(), &files);
+        assert!(fixture.store().is_ledger_newer(&other).is_err());
+    }
+}
+
 /// Numbers that look random and are the same in every run.
 pub struct Numbers(u64);
 

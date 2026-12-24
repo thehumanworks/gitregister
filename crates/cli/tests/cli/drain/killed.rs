@@ -5,11 +5,10 @@ use std::fs;
 use std::path::PathBuf;
 
 use register_core::event::Phase;
+use register_core::ids::{CommitId, SessionKey};
 use register_kernel::names::LEDGER_REF;
 
-use super::{
-    CLAUDE, CLAUDE_ID, CLAUDE_SUB, CODEX, CODEX_ID, another_prompt, claude, codex, name, said,
-};
+use super::{CLAUDE, CLAUDE_ID, CLAUDE_SUB, CODEX, CODEX_ID, another_prompt, claude, codex, name};
 use crate::copy;
 use crate::disturbed::{Disturbed, Fault};
 use crate::{Fixture, everything, git};
@@ -116,13 +115,23 @@ fn disturb_everywhere(fixture: &Fixture, trouble: Trouble) {
     assert!(repeated > 3 && done > 0, "{repeated} {done}");
 }
 
-/// Puts a session of Claude Code with a new sub-agent and a new session of Codex into the queue.
-fn queue_all(fixture: &Fixture, text: &str) {
+/// Puts a session of Claude Code with a new sub-agent, a new session of Codex and a commit of the sub-agent into the queue.
+fn queue_all(fixture: &Fixture, text: &str) -> CommitId {
+    let commit = fixture.commit(602, &["plan.txt"]);
     let transcript = fixture.place("p/s.jsonl", text);
-    fixture.place("p/s/subagents/agent-a1b2c3d4e5f60718.jsonl", CLAUDE_SUB);
-    let other = fixture.place("c/s.jsonl", CODEX);
+    let sub = fixture.told(CLAUDE_SUB, &commit);
+    fixture.place("p/s/subagents/agent-a1b2c3d4e5f60718.jsonl", sub);
+    let other = fixture.place("c/s.jsonl", fixture.told(CODEX, &commit));
     fixture.stop(1, &claude(CLAUDE_ID), &transcript);
-    fixture.queue(2, said(Phase::End, &codex(CODEX_ID), &other));
+    fixture.said_here(2, Phase::End, &codex(CODEX_ID), &other);
+    fixture.queue_commit(3, 602, &commit);
+    commit
+}
+
+/// The sessions that the commit is linked to.
+fn linked(fixture: &Fixture, commit: &CommitId) -> Vec<SessionKey> {
+    let links = fixture.links(commit).into_iter();
+    links.map(|(session, _, _)| session).collect()
 }
 
 /// A drain that makes a capture take the place of an earlier one, and captures two sessions for the first time. So it makes
@@ -134,8 +143,9 @@ fn replacing_drain(trouble: Trouble) {
     fixture.stop(1, &session, &transcript);
     fixture.drain_with(&mut Disturbed::new(&fixture.code));
     let grown = [CLAUDE, &another_prompt("And the hedge.")].concat();
-    queue_all(&fixture, &grown);
+    let commit = queue_all(&fixture, &grown);
     disturb_everywhere(&fixture, trouble);
+    assert_eq!(linked(&fixture, &commit).len(), 2);
     assert_eq!(fixture.stored(&session), [grown]);
     assert_eq!(fixture.current(&session).len(), 1);
     assert_eq!(fixture.ledger().sessions().len(), 3);
@@ -145,8 +155,9 @@ fn replacing_drain(trouble: Trouble) {
 #[test]
 fn a_first_drain_that_ends_anywhere_is_completed_by_the_next_one() {
     let fixture = Fixture::with_store("sha1");
-    queue_all(&fixture, CLAUDE);
+    let commit = queue_all(&fixture, CLAUDE);
     disturb_everywhere(&fixture, Trouble::End);
+    assert_eq!(linked(&fixture, &commit).len(), 2);
     assert_eq!(fixture.ledger().sessions().len(), 3);
 }
 

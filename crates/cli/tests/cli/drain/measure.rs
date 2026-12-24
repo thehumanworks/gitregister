@@ -10,6 +10,7 @@ use register_core::ids::SessionKey;
 use super::CLAUDE;
 use super::{CLAUDE_ID, claude};
 use crate::Fixture;
+use crate::binary::{path, shell};
 use crate::disturbed::Disturbed;
 use crate::import::key;
 use crate::measure::large;
@@ -31,6 +32,58 @@ fn run(name: &str, fixture: &Fixture) {
         done.most_held
     );
     assert_eq!(fixture.queued(), [""; 0]);
+}
+
+/// A repository of 10,000 commits, each of another file, with a session that edited two of the files.
+fn long_history() -> Fixture {
+    let fixture = Fixture::with_store("sha1");
+    let commits = (0..10_000).map(|number| (number, format!("d{}/f{number}", number % 100)));
+    fixture.commit_all(commits);
+    fixture
+}
+
+// REQ-NFR-004, REQ-LINK-008
+#[test]
+fn measure_commits() {
+    if std::env::var_os("GITREGISTER_MEASURE").is_none() {
+        return;
+    }
+    let files = &["plan.txt", "beds/north.txt"];
+    for commits in [1, 100] {
+        let fixture = long_history();
+        let made: Vec<_> = (0..commits)
+            .map(|number| fixture.commit(20_030 + number, files))
+            .collect();
+        let transcript = fixture.place("p/s.jsonl", fixture.told(CLAUDE, &made[0]));
+        for (number, commit) in (1..).zip(&made) {
+            fixture.queue_commit(number, 20_030 + commits, commit);
+        }
+        fixture.stop(500, &claude(CLAUDE_ID), &transcript);
+        run(
+            &format!("{commits} commits and a session in 10,000 commits"),
+            &fixture,
+        );
+        assert_eq!(fixture.links(&made[0]).len(), 1);
+        let program = |arguments: &str| {
+            let mut took: Vec<f64> = (0..20)
+                .map(|_| {
+                    let start = Instant::now();
+                    assert!(shell(arguments, &fixture.code, &path()).status.success());
+                    start.elapsed().as_secs_f64() * 1000.0
+                })
+                .collect();
+            took.sort_by(f64::total_cmp);
+            println!(
+                "{arguments}: {:.1} ms, the middle of 20, and {:.1} ms at best",
+                took[10], took[0]
+            );
+        };
+        // The same command of the program before readers drained, when there is one.
+        if let Some(old) = std::env::var_os("GITREGISTER_BEFORE") {
+            program(&format!("'{}' show HEAD", old.to_str().unwrap()));
+        }
+        program("\"$1\" show HEAD");
+    }
 }
 
 // REQ-NFR-004, REQ-CAPTURE-009

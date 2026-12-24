@@ -5,11 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use register_core::ids::{CommitId, SessionId};
 use register_core::ledger::{Content, Leaf, Ledger, MODE_FILE, TreeError, TreeProblem};
 use register_kernel::limits::MAX_CANONICAL_BYTES;
-use register_kernel::names::{self, FORMAT_PATH, LEDGER_REF, LedgerPath};
+use register_kernel::names::{self, FORMAT_PATH, LEDGER_FORMAT, LEDGER_REF, LedgerPath};
 
 use super::objects::{
-    LS_TREE, MODE_TREE, Object, TreeEntry, TreeFile, check_commit, listed, read_tree, tree_of,
-    unexpected,
+    CAT_FILE, LS_TREE, MODE_TREE, Object, TreeEntry, TreeFile, check_commit, listed, read_tree,
+    tree_of, unexpected,
 };
 use super::refs::damaged;
 use super::{Damage, ObjectKind, Store, StoreError};
@@ -37,6 +37,20 @@ impl<H: Host> Store<'_, H> {
     /// it fits together whatever another process writes meanwhile.
     pub fn ledger_head(&mut self) -> Result<Option<CommitId>, StoreError> {
         self.resolve(LEDGER_REF)
+    }
+
+    /// Whether the ledger of a commit says that it is of a newer format than this version knows. That is no damage: a
+    /// newer version of the program wrote it, and this one can neither read it nor write to it.
+    pub fn is_ledger_newer(&mut self, commit: &CommitId) -> Result<bool, StoreError> {
+        let name = at(commit, FORMAT_PATH);
+        let bytes = self.ask(CAT_FILE, &[CAT_FILE, "blob", &name], b"")?;
+        let version = |bytes: &[u8]| {
+            let line = std::str::from_utf8(bytes).ok()?.strip_suffix('\n')?;
+            line.strip_prefix("gitregister-ledger ")?
+                .parse::<u64>()
+                .ok()
+        };
+        Ok(version(&bytes).is_some_and(|found| Some(found) > version(LEDGER_FORMAT)))
     }
 
     /// The whole ledger of a commit.

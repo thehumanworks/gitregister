@@ -1,10 +1,12 @@
 //! How often a drain starts Git (REQ-NFR-004, ARCHITECTURE section 5.1).
 
 use register_core::ids::SessionKey;
+use register_kernel::names::LEDGER_REF;
 
 use super::{CLAUDE, CLAUDE_ID, CLAUDE_SUB, claude};
 use crate::Fixture;
 use crate::disturbed::Disturbed;
+use crate::git as git_in;
 
 /// The commands of a drain in which each session has an event, and none of the transcripts changed.
 fn commands(sessions: usize) -> Vec<String> {
@@ -33,6 +35,11 @@ fn commands(sessions: usize) -> Vec<String> {
         let expected = if git.is_empty() { 2 * sessions } else { 0 };
         assert_eq!(read, expected);
         git = std::mem::take(&mut machine.git);
+        // The one ID in the commands is another in each ledger.
+        let ledger = git_in(fixture.store(), &["rev-parse", LEDGER_REF]);
+        for command in &mut git {
+            *command = command.replace(ledger.trim_end(), "<ledger>");
+        }
     }
     assert_eq!(fixture.ledger().sessions().len(), 2 * sessions);
     git

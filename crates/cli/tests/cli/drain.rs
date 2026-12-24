@@ -1,5 +1,6 @@
 //! `drain`, from the queue to the store: what the sessions of the queue leave there, in the state files and in the queue.
 
+pub mod commits;
 mod counted;
 mod damaged;
 mod families;
@@ -7,9 +8,11 @@ mod killed;
 mod leftovers;
 mod measure;
 mod quiet;
+mod readers;
 mod refused;
 mod stale;
 mod together;
+mod waiting;
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -53,14 +56,19 @@ pub fn absolute(path: &str) -> AbsolutePath {
     AbsolutePath::new(path).unwrap()
 }
 
-/// What an agent's hook says about a session.
+/// What an agent's hook says about a session that works in `/`.
 pub fn said(phase: Phase, session: &SessionKey, transcript: &str) -> Body {
+    spoke("/", NOW, phase, session, transcript)
+}
+
+/// The same at another time and of a session that works in another directory.
+pub fn spoke(cwd: &str, at: u64, phase: Phase, session: &SessionKey, transcript: &str) -> Body {
     Body::Session(Session {
-        at: Time::new(NOW).unwrap(),
+        at: Time::new(at).unwrap(),
         session: session.clone(),
         phase,
         transcript: absolute(transcript),
-        cwd: absolute("/"),
+        cwd: absolute(cwd),
     })
 }
 
@@ -98,7 +106,12 @@ impl Fixture {
     }
 
     pub fn stop(&self, number: u64, session: &SessionKey, transcript: &str) {
-        self.queue(number, said(Phase::Stop, session, transcript));
+        self.said_here(number, Phase::Stop, session, transcript);
+    }
+
+    /// Puts an event of a session that works in the repository in the queue.
+    pub fn said_here(&self, number: u64, phase: Phase, session: &SessionKey, transcript: &str) {
+        self.queue(number, spoke(&self.code, NOW, phase, session, transcript));
     }
 
     /// Runs the program itself, which says nothing whatever happens.

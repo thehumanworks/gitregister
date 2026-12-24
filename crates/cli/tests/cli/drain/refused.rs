@@ -4,9 +4,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
-use register_core::event::{Body, Commit, Pairs, Rewrite};
+use register_core::event::{Body, Pairs, Rewrite};
 use register_core::ids::{CommitId, SessionKey, Time};
-use register_core::marker::Markers;
 use register_core::record::{Rewrite as How, Scope};
 use register_kernel::names::session_ref;
 
@@ -210,22 +209,13 @@ fn a_purged_session_is_not_captured_again() {
     assert_eq!(fixture.queued(), [""; 0]);
 }
 
-// REQ-CAPTURE-009: the events of the packets that follow stay as they are, beside sessions and alone.
+// REQ-CAPTURE-009: the events of rewrites stay as they are until a drain can copy links, beside sessions and alone.
 #[test]
-fn events_of_commits_and_rewrites_are_left_alone() {
+fn events_of_rewrites_are_left_alone() {
     let fixture = Fixture::with_store("sha1");
     let at = Time::new(NOW).unwrap();
     let id = |digit: &str| CommitId::new(&digit.repeat(40)).unwrap();
     let worktree = absolute(&fixture.code);
-    fixture.queue(
-        1,
-        Body::Commit(Commit {
-            at,
-            commit: id("a"),
-            worktree: worktree.clone(),
-            markers: Markers::new(BTreeMap::new()).unwrap(),
-        }),
-    );
     fixture.queue(
         2,
         Body::Rewrite(Rewrite {

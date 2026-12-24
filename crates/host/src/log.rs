@@ -122,6 +122,7 @@ impl From<drain::Kind> for Kind {
             drain::Kind::OtherSession => Kind::OtherSession,
             drain::Kind::Limit => Kind::Limit,
             drain::Kind::LeftOut => Kind::LeftOut,
+            drain::Kind::Newer => Kind::Newer,
         }
     }
 }

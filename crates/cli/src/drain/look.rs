@@ -9,12 +9,13 @@ use register_core::capture::{
 };
 use register_core::drain::round::Stock;
 use register_core::drain::{Fault, Looked, Parsed, Refused, SessionFacts};
-use register_core::ids::{SessionId, SessionKey, Time};
-use register_core::ledger::SessionState;
+use register_core::ids::{CommitId, SessionId, SessionKey, SnapshotId, Time};
+use register_core::ledger::{Ledger, SessionState};
+use register_core::redaction::{Options, redact_transcript};
 use register_host::{EntryKind, Host, HostError, Metadata};
 
 use super::arena::Arena;
-use super::places::Places;
+use super::places::{Places, format_of};
 use super::round::Around;
 use super::stated::stated;
 use super::view::View;
@@ -46,8 +47,12 @@ pub struct Taken {
 pub struct Looker<'l, 'r, 'p, 's: 'p, M> {
     pub machine: &'l mut M,
     pub around: &'l mut Around<'r>,
-    /// What the store knows, or none when it cannot be read.
-    pub view: Option<View>,
+    /// The commit of the ledger, or why it is not known.
+    head: Result<Option<CommitId>, Fault>,
+    /// Whether capture is paused. Then no transcript is read.
+    is_paused: bool,
+    /// What the store knows. None before somebody asks for it, and when it cannot be read.
+    view: Option<View>,
     pub places: Places,
     neutral: BTreeMap<&'static str, Neutral>,
     taken: &'s Arena<Taken>,
@@ -59,21 +64,10 @@ pub struct Looker<'l, 'r, 'p, 's: 'p, M> {
     pub seen: BTreeMap<SessionKey, Looked>,
     /// Of the captures that are to be written.
     pub stock: BTreeMap<SessionKey, Stock<'p>>,
-    /// The sessions whose tree in the store is of a newer version. They are not captured.
-    pub newer_trees: BTreeSet<SessionId>,
     /// The sessions of which a newer version wrote `facts/`. That is left as it is.
     pub newer_facts: BTreeSet<SessionId>,
     /// How many bytes it holds.
     pub held: usize,
-}
-
-/// The format of the transcripts of a provider. Any other program writes the format that anybody can write.
-pub fn format_of(session: &SessionKey) -> Format {
-    match session.provider() {
-        "claude-code" => Format::ClaudeCodeJsonl,
-        "codex" => Format::CodexJsonl,
-        _ => Format::GenericJsonl,
-    }
 }
 
 /// A file of an agent before it is read.
@@ -86,14 +80,17 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
     pub fn new(
         machine: &'l mut M,
         around: &'l mut Around<'r>,
-        view: Option<View>,
+        head: Result<Option<CommitId>, Fault>,
+        is_paused: bool,
         taken: &'s Arena<Taken>,
         prepared: &'p Arena<Prepared<'s>>,
     ) -> Self {
         Looker {
             machine,
             around,
-            view,
+            head,
+            is_paused,
+            view: None,
             places: Places::default(),
             neutral: BTreeMap::new(),
             taken,
@@ -101,32 +98,92 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
             captured: BTreeMap::new(),
             seen: BTreeMap::new(),
             stock: BTreeMap::new(),
-            newer_trees: BTreeSet::new(),
             newer_facts: BTreeSet::new(),
             held: 0,
         }
     }
 
+    /// What the store knows, or none when it cannot be read.
+    fn view(&mut self) -> Option<&View> {
+        if self.view.is_none()
+            && let Ok(head) = &self.head
+        {
+            self.view = View::new(self.machine, self.around.layout, head.clone()).ok();
+        }
+        self.view.as_ref()
+    }
+
+    /// What the ledger has of these commits.
+    pub fn links(&mut self, commits: &[CommitId]) -> Result<Ledger, Fault> {
+        self.view().ok_or(Fault::Git)?;
+        let view = self.view.as_ref().ok_or(Fault::Git)?;
+        view.links(self.machine, self.around.layout, commits)
+    }
+
     /// Asks all that Git has to say about these sessions at once, before they are looked at one by one: what the ledger
     /// has of them, and whether what their files gave the last time is still here.
     pub fn prepare<'k>(&mut self, sessions: impl IntoIterator<Item = &'k SessionKey>) {
-        let sessions: BTreeSet<&SessionKey> = sessions.into_iter().collect();
+        let sessions = sessions.into_iter();
+        let sessions: BTreeSet<&SessionKey> = sessions
+            .filter(|session| !self.seen.contains_key(*session))
+            .collect();
+        self.view();
         let layout = self.around.layout;
         let Some(view) = &mut self.view else {
             return;
         };
         // One that cannot be asked about now is asked about alone when it is looked at.
         let _ = view.learn(self.machine, layout, sessions.iter().copied());
-        for session in sessions {
+        for session in &sessions {
             let id = session.id().as_str();
             let path = format!("{}/state/captured/{id}", layout.register());
             if let Some(captured) = captured(self.machine, &path) {
-                self.captured.insert(session.clone(), captured);
+                self.captured.insert(SessionKey::clone(session), captured);
             }
         }
         let snapshots = self.captured.iter();
-        let snapshots = snapshots.map(|(session, captured)| (session, &captured.snapshot));
+        let snapshots = snapshots
+            .filter(|(session, _)| sessions.contains(session))
+            .map(|(session, captured)| (session, &captured.snapshot));
         view.look_for(self.machine, layout, snapshots);
+    }
+
+    /// The facts of a current snapshot of a session whose file cannot be used. The link decision is made from what is stored
+    /// (ARCHITECTURE section 5.2), so it does not need the file.
+    pub fn stored_facts(&mut self, session: &SessionKey) -> Option<SessionFacts> {
+        let captured = self.captured.get(session).map(|one| one.snapshot.clone());
+        let current = self.view()?.state(session)?.current();
+        let captured = captured.filter(|snapshot| current.contains(snapshot));
+        let snapshot = captured.or_else(|| current.first().cloned())?;
+        if let Some(facts) = self.facts(session)
+            && *facts.snapshot() == snapshot
+        {
+            return Some(facts);
+        }
+        let mut store = open(self.machine, self.around.layout);
+        let content = store
+            .read_session_content(session, Some(&snapshot))
+            .ok()??;
+        self.facts_of(session, snapshot, content.transcript()?)
+    }
+
+    /// The facts of a transcript that the store has. It is redacted, and only what the kernel redacted is read for facts,
+    /// so it is redacted once more, which finds nothing new, or what the rules of today find.
+    fn facts_of(
+        &self,
+        session: &SessionKey,
+        snapshot: SnapshotId,
+        transcript: &[u8],
+    ) -> Option<SessionFacts> {
+        let options = Options {
+            custom: self.around.config.rules.custom(),
+            // It was within the limit when it was stored.
+            max_bytes: usize::MAX,
+            line: limits(&self.around.config).line,
+        };
+        let redacted = redact_transcript(transcript, &options).ok()?;
+        let format = format_of(session).as_str();
+        SessionFacts::read(snapshot, format, &redacted.transcript, stated)
     }
 
     /// Looks at the transcript of a session at `path`. `last` is the time of its last event.
@@ -173,6 +230,10 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
         };
         if let Some(facts) = facts.filter(is_of_it) {
             return Ok(Looked::AsCaptured(facts));
+        }
+        if self.is_paused {
+            let stored = self.stored_facts(session);
+            return Ok(stored.map_or(Looked::Skipped, Looked::AsCaptured));
         }
 
         let limit = self.around.config.max_bytes;
@@ -239,9 +300,7 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
         let view = self.view.as_ref().ok_or(Fault::Git)?;
         let tree = view.tree(self.machine, layout, session)?;
         let Some(mut tree) = tree else {
-            // To try again cannot help until this program is updated.
-            self.newer_trees.insert(session.id().clone());
-            return Ok(Looked::Skipped);
+            return Ok(Looked::Refused(Refused::Newer));
         };
         let wanted = to_compare(&prepared, &tree.known(state.as_ref(), captured.as_ref()));
         let compared = tree.compare(&mut open(self.machine, layout), &prepared, wanted);
@@ -263,8 +322,17 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
             Decision::Unchanged { snapshot, .. } | Decision::Known { snapshot } => snapshot,
             Decision::Write(writing) => writing.manifest.snapshot_id(),
         };
-        let transcript = prepared.transcript();
-        let facts = SessionFacts::read(snapshot.clone(), format.as_str(), transcript, stated);
+        // Facts are those of the snapshot that they name. A file that got shorter has fewer than the stored transcript.
+        let facts = match &longer {
+            Some(Stored { transcript, .. }) => match self.facts(session) {
+                Some(facts) if facts.snapshot() == snapshot => Some(facts),
+                _ => self.facts_of(session, snapshot.clone(), transcript),
+            },
+            None => {
+                let transcript = prepared.transcript();
+                SessionFacts::read(snapshot.clone(), format.as_str(), transcript, stated)
+            }
+        };
         let Some(facts) = facts else {
             return Ok(Looked::Refused(Refused::Limit));
         };

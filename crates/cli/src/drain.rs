@@ -1,32 +1,36 @@
 //! `drain`: does what the events in the queue ask for (ARCHITECTURE section 5.1).
 //!
-//! Every decision is in `core::drain` and `core::capture`. This module lists the queue, reads what a round asks for, and
-//! writes what it says, in the order in which a drain that is killed loses nothing: the store, the state files, and only
-//! then the events. The hooks start it as a command of its own, and a command that is about to read the store will call
-//! [`drain`] itself.
+//! Every decision is in `core::drain`, `core::capture` and `core::link`. This module lists the queue, reads what a round
+//! asks for, and writes what it says, in the order in which a drain that is killed loses nothing: the store, the state
+//! files, and only then the events. The hooks start it as a command of its own, and a command that is about to read the
+//! store calls [`before_reading`].
 
 mod arena;
 mod family;
+mod history;
 mod look;
 mod places;
 mod queue;
 mod round;
+mod standing;
 mod stated;
 mod view;
 
 use std::sync::OnceLock;
 
-use register_core::drain::{Carried, Parsed, StateError, Tried};
-use register_host::log::{self, Entry, Id, Kind};
+use register_core::drain::{Carried, Fault, Parsed, StateError, Tried};
+use register_core::ids::{CommitId, Time};
+use register_host::log::{self, Entry, Kind};
 use register_host::{Host, HostError, Layout, Locked, Mode, RealHost, Repo};
 
 use crate::config::{self, ConfigError};
 use crate::machine::Machine;
-use crate::place::{StoreState, store_state, there, wait_for_lock_of_store};
+use crate::place::{StoreState, open, store_state, there, wait_for_lock_of_store};
 use crate::real_paths::RealPaths;
 use crate::worktrees;
 use queue::Queue;
 use round::{Around, Given};
+use standing::is_busy;
 
 /// The most bytes of `state/tried` (FORMATS section 6).
 const MAX_TRIED: u64 = 1024 * 1024;
@@ -75,6 +79,8 @@ pub enum Stopped {
     Config,
     /// The clock says a time that no record can have.
     Clock,
+    /// The ledger is of a newer format, so nothing can be added to it. No event was tried.
+    Newer,
     Host(&'static str, HostError),
 }
 
@@ -86,6 +92,7 @@ impl Stopped {
             Stopped::Broken => Some(Entry::new(QUEUE, Kind::NoStore)),
             Stopped::Config => Some(Entry::new(CAPTURE, Kind::Config)),
             Stopped::Clock => Some(Entry::new(QUEUE, Kind::Limit)),
+            Stopped::Newer => Some(Entry::new(QUEUE, Kind::Newer)),
             Stopped::Host(operation, error) => Some(Entry::of(operation, error)),
         }
     }
@@ -100,6 +107,31 @@ pub fn run(machine: &mut impl Machine) {
         && let Some(entry) = stopped.entry()
     {
         note(machine, &layout, &entry);
+    }
+}
+
+/// Drains for a command that is about to read the store, which waits for it. False when events may wait of which the store
+/// does not know, because the drain did not come to its end.
+pub fn before_reading(machine: &mut impl Machine) -> bool {
+    let layout = match machine.discover() {
+        Ok(layout) => layout,
+        // Another try can do better, and then the command answers.
+        Err(HostError::Killed { .. } | HostError::Io { .. } | HostError::GitFailed { .. }) => {
+            return false;
+        }
+        // The command says itself why there is no repository for it.
+        Err(_) => return true,
+    };
+    match drain(machine, &layout, Packing::Never) {
+        Ok(_) => true,
+        // The command says this itself too.
+        Err(Stopped::Link(_) | Stopped::Broken) => true,
+        Err(stopped) => {
+            if let Some(entry) = stopped.entry() {
+                note(machine, &layout, &entry);
+            }
+            false
+        }
     }
 }
 
@@ -125,7 +157,8 @@ pub fn drain(
     let _ = AT.set(layout.clone());
     let mut queue = Queue::new(layout);
     queue.list(machine).map_err(of_queue)?;
-    if !queue.has_work() {
+    // All that this asks is the file system, because a command that reads the store asks it every time.
+    if queue.is_empty() || !has_work(machine, layout, &queue).map_err(of_queue)? {
         return Ok(Done::default());
     }
     let mut around = around(machine, layout)?;
@@ -140,6 +173,41 @@ pub fn drain(
     // The system releases it when this program ends, if this fails.
     let _ = machine.unlock(&path);
     done
+}
+
+/// Whether a round can do something for one of the events now.
+fn has_work(machine: &mut impl Machine, layout: &Layout, queue: &Queue) -> Result<bool, HostError> {
+    let tried = match tried(machine, layout) {
+        Ok(Parsed::Known(tried)) => tried,
+        // Nothing says that a commit was decided.
+        Ok(Parsed::Newer) | Err(_) => Tried::new(),
+    };
+    let is_paused = is_paused(machine, layout)?;
+    let now = Time::new(machine.now() / 1_000_000_000);
+    // Of a worktree that cannot be looked at, a round says so.
+    let is_busy = |worktree: &str| is_busy(machine, layout, worktree).unwrap_or(false);
+    Ok(queue.has_work(&tried, is_paused, now, is_busy))
+}
+
+fn is_paused(machine: &mut impl Machine, layout: &Layout) -> Result<bool, HostError> {
+    let paused = machine.metadata(&format!("{}/state/paused", layout.register()));
+    Ok(there(paused)?.is_some())
+}
+
+/// The commit of the ledger, of which a round has to know the format before it tries an event.
+fn ledger_head(
+    machine: &mut impl Machine,
+    layout: &Layout,
+) -> Result<Result<Option<CommitId>, Fault>, Stopped> {
+    let mut store = open(machine, layout);
+    let head = store.ledger_head();
+    if let Ok(Some(head)) = &head
+        && store.is_ledger_newer(head) == Ok(true)
+    {
+        return Err(Stopped::Newer);
+    }
+    // A failure is one of the events that need the ledger.
+    Ok(head.map_err(|_| Fault::Git))
 }
 
 /// What all rounds need to know of the repository.
@@ -175,12 +243,12 @@ fn rounds(
     let mut is_packed = packing == Packing::Never;
     queue.list(machine).map_err(of_queue)?;
     loop {
-        let paused = machine.metadata(&format!("{}/state/paused", layout.register()));
         let given = Given {
             files: queue.files(),
             carried,
             tried: tried.clone(),
-            is_paused: there(paused).map_err(of_queue)?.is_some(),
+            is_paused: is_paused(machine, layout).map_err(of_queue)?,
+            head: ledger_head(machine, layout)?,
             lock,
         };
         let (ended, did) = round::run(machine, around, given)?;
@@ -201,10 +269,6 @@ fn rounds(
         for line in &ended.log {
             note(machine, layout, &Entry::of_drain(line));
         }
-        for session in did.newer_trees {
-            let entry = Entry::new(CAPTURE, Kind::Newer).with_id(Id::Session(session));
-            note(machine, layout, &entry);
-        }
         carried = ended.carried;
 
         // A hook that finds the lock busy leaves its event to whoever has it, so the queue is looked at once more.
@@ -223,7 +287,7 @@ fn rounds(
 }
 
 /// What `state/tried` says.
-fn tried(machine: &mut impl Machine, layout: &Layout) -> Result<Parsed<Tried>, StateError> {
+pub fn tried(machine: &mut impl Machine, layout: &Layout) -> Result<Parsed<Tried>, StateError> {
     let path = format!("{}/state/tried", layout.register());
     match machine.read_file(&path, MAX_TRIED) {
         Ok(bytes) => Tried::parse(&bytes),

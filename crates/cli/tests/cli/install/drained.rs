@@ -81,9 +81,11 @@ fn what_the_hooks_queue_is_done_in_the_background() {
         world.env.clear();
         world.stop();
         wait_until("the session", || world.has_captured());
-        // Whoever has the lock has ended when this returns. The commits wait for what links them.
+        // Whoever has the lock has ended when this returns, and the drains have decided both commits. Whether the agent's
+        // commit got its link is open here: the transcript is written after the commit, so a drain that was quick decided
+        // without the session that the marker names (packet M3-5d makes such a commit wait).
         let queue = world.hold_queue();
-        assert_eq!(world.take().kinds, ["commit", "commit"], "{way}");
+        assert_eq!(world.take().kinds, [""; 0], "{way}");
         drop(queue);
         assert_eq!(git(world.code(), &["status", "--porcelain"]), "");
         assert!(!fs::exists(format!("{}/log", world.register())).unwrap());

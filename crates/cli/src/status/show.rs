@@ -3,6 +3,7 @@
 use register_core::json::Json;
 use register_render::terminal::Safe;
 
+use super::events::Waiting;
 use super::recorded::{MAX_OPENED, Recorded};
 use super::{Count, Counted, Facts};
 use crate::output::{Answer, Status, integer, object};
@@ -58,6 +59,8 @@ fn lines(facts: &Facts, program: &str) -> Vec<Safe> {
             number(facts.waiting.failed)
         ),
     ));
+    let details = waiting_lines(&facts.waiting, program).into_iter();
+    rows.extend(details.map(|text| ("", text)));
     if facts.waiting.others.number > 0 {
         rows.push(("", others(facts.waiting.others)));
     }
@@ -77,6 +80,37 @@ fn lines(facts: &Facts, program: &str) -> Vec<Safe> {
 
     let line = |(name, text): (&str, String)| Safe::escape(&format!("{name:<13} {text}"));
     rows.into_iter().map(line).collect()
+}
+
+/// What the events are about and what becomes of them, as far as there is something to say.
+fn waiting_lines(waiting: &Waiting, program: &str) -> Vec<String> {
+    let mut rows = Vec::new();
+    let is_there = |count: Count| count.number > 0 || !count.is_exact;
+    if waiting.events.number > 0 {
+        rows.push(format!(
+            "{} of sessions, {} of commits, {} of rewrites",
+            number(waiting.sessions),
+            number(waiting.commits),
+            number(waiting.rewrites)
+        ));
+        if is_there(waiting.tried_again) {
+            let failed = some(waiting.tried_again, "event");
+            rows.push(format!(
+                "{failed} failed before, tried again by the next drain"
+            ));
+        }
+        if is_there(waiting.undecided) {
+            let commits = some(waiting.undecided, "commit");
+            rows.push(format!("{commits} waiting for a transcript"));
+        }
+    }
+    if waiting.failed.number > 0 {
+        let failed = number(waiting.failed);
+        rows.push(format!(
+            "{failed} failed and set aside: run '{program} repair' to try them again"
+        ));
+    }
+    rows
 }
 
 /// The rows of the ledger. By name they make no statement about pairs or current snapshots: a name does not say.
@@ -177,12 +211,22 @@ fn json(facts: &Facts) -> Vec<(String, Json)> {
         ("events", integer(waiting.events.number)),
         ("failed", integer(waiting.failed.number)),
         ("otherEntries", integer(waiting.others.number)),
+        ("sessionEvents", integer(waiting.sessions.number)),
+        ("commitEvents", integer(waiting.commits.number)),
+        ("rewriteEvents", integer(waiting.rewrites.number)),
+        ("triedAgain", integer(waiting.tried_again.number)),
+        ("waitingForTranscript", integer(waiting.undecided.number)),
         (
             "lowerBounds",
             lower_bounds([
                 ("events", !waiting.events.is_exact),
                 ("failed", !waiting.failed.is_exact),
                 ("otherEntries", !waiting.others.is_exact),
+                ("sessionEvents", !waiting.sessions.is_exact),
+                ("commitEvents", !waiting.commits.is_exact),
+                ("rewriteEvents", !waiting.rewrites.is_exact),
+                ("triedAgain", !waiting.tried_again.is_exact),
+                ("waitingForTranscript", !waiting.undecided.is_exact),
             ]),
         ),
     ]);

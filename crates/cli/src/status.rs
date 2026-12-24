@@ -9,16 +9,23 @@ use register_core::install::agent::Agent;
 use register_host::{EntryKind, Host, HostError, Layout, MAX_DIR_ENTRIES, StoreError};
 
 use crate::advice;
+use crate::drain;
 use crate::install::agents;
 use crate::machine::Machine;
 use crate::output::Answer;
 use crate::place::{StoreState, enter, store_state, there};
-use events::Waiting;
+use events::{Bounds, Waiting};
 use last_failure::Failure;
 use recorded::Recorded;
 
 /// The most directory entries that are looked at to add up the disk space.
 const MAX_WALK: usize = 50_000;
+
+/// How much of the queue is looked at. As many events are opened as the drains remember.
+const QUEUE: Bounds = Bounds {
+    entries: MAX_DIR_ENTRIES,
+    opened: 10_000,
+};
 
 /// A number that may be a lower bound.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,6 +74,7 @@ pub fn run(machine: &mut impl Machine, program: &str) -> Answer {
 fn gather(machine: &mut impl Machine, layout: Layout, program: &str) -> Result<Facts, HostError> {
     let register = layout.register();
     let store = store_state(machine, &layout)?;
+    let tried = events::known(drain::tried(machine, &layout));
     Ok(Facts {
         store,
         paused: there(machine.metadata(&format!("{register}/state/paused")))?.is_some(),
@@ -79,7 +87,7 @@ fn gather(machine: &mut impl Machine, layout: Layout, program: &str) -> Result<F
             },
             StoreState::Present => count(machine, &layout, program),
         },
-        waiting: events::count(machine, &register, MAX_DIR_ENTRIES)?,
+        waiting: events::count(machine, &register, QUEUE, tried.as_ref())?,
         last_failure: last_failure::read(machine, &register)?,
         disk: disk(machine, &register, MAX_WALK)?,
         layout,

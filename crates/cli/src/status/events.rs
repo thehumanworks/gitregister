@@ -1,7 +1,9 @@
-//! The events that wait in `events/`, counted by their names (FORMATS section 6).
+//! The events that wait in `events/` (FORMATS section 6): counted by their names, and by what they are about.
 
-use register_core::event::EventName;
+use register_core::drain::{Parsed as State, Tried};
+use register_core::event::{self, Body, EventName, Parsed};
 use register_host::{EntryKind, Host, HostError};
+use register_kernel::limits::MAX_CANONICAL_BYTES;
 
 use super::Count;
 
@@ -13,57 +15,174 @@ pub struct Waiting {
     pub failed: Count,
     /// Entries of both directories that are no events.
     pub others: Count,
+    /// Of the events: those of a session, of a commit and of a rewrite.
+    pub sessions: Count,
+    pub commits: Count,
+    pub rewrites: Count,
+    /// The events that failed before and are tried again by the next drain.
+    pub tried_again: Count,
+    /// The commits that wait for a transcript.
+    pub undecided: Count,
 }
 
-/// Counts the entries of the two directories. In each it looks at no more than `limit` events and `limit` other entries.
-/// The two have a bound of their own, so that other entries do not make the number of events a lower bound before there
-/// are as many of them.
-pub fn count(host: &mut impl Host, register: &str, limit: usize) -> Result<Waiting, HostError> {
-    let (events, others) = of_directory(host, &format!("{register}/events"), limit)?;
-    let (failed, more) = of_directory(host, &format!("{register}/events/failed"), limit)?;
-    Ok(Waiting {
-        events,
-        failed,
-        others: Count {
-            number: others.number.saturating_add(more.number),
-            is_exact: others.is_exact && more.is_exact,
-        },
-    })
+/// How much is looked at.
+#[derive(Debug, Clone, Copy)]
+pub struct Bounds {
+    /// The events, and the other entries, of a directory.
+    pub entries: usize,
+    /// The events that are opened. The oldest are first.
+    pub opened: usize,
 }
 
-/// The events in one directory, and the other entries. Both are lower bounds when there was more of either than `limit`,
-/// because the rest was not looked at.
-fn of_directory(
+/// Counts the entries of the two directories. The events and the other entries have a bound of their own, so that other
+/// entries do not make the number of events a lower bound before there are as many of them. `tried` is what the drains
+/// remember of the events, or none when it cannot be read.
+pub fn count(
     host: &mut impl Host,
-    path: &str,
-    limit: usize,
-) -> Result<(Count, Count), HostError> {
-    let (mut events, mut others) = (0, 0);
+    register: &str,
+    bounds: Bounds,
+    tried: Option<&Tried>,
+) -> Result<Waiting, HostError> {
+    let directory = format!("{register}/events");
+    let events = of_directory(host, &directory, bounds.entries)?;
+    let failed = of_directory(host, &format!("{directory}/failed"), bounds.entries)?;
+    let mut waiting = Waiting {
+        events: events.count(events.names.len()),
+        failed: failed.count(failed.names.len()),
+        others: Count {
+            number: events.others.saturating_add(failed.others),
+            is_exact: events.is_exact && failed.is_exact,
+        },
+        sessions: events.count(0),
+        commits: events.count(0),
+        rewrites: events.count(0),
+        tried_again: events.count(0),
+        undecided: events.count(0),
+    };
+    for name in events.names.iter().take(bounds.opened) {
+        let of_kind =
+            match host.read_file(&format!("{directory}/{name}"), MAX_CANONICAL_BYTES as u64) {
+                Ok(bytes) => match event::parse(&bytes) {
+                    Ok(Parsed::Known(event)) => match event.body() {
+                        Body::Session(_) => &mut waiting.sessions,
+                        Body::Commit(_) => &mut waiting.commits,
+                        Body::Rewrite(_) => &mut waiting.rewrites,
+                        // No drain does anything with it yet.
+                        Body::Pushed(_) => continue,
+                    },
+                    // It is of a newer version or damaged, and the next drain says so. It counts as an event and no more.
+                    Ok(Parsed::Newer) | Err(_) => continue,
+                },
+                // A drain has handled it since the directory was read.
+                Err(error) if error.is_not_found() => continue,
+                Err(_) => {
+                    for kind in [
+                        &mut waiting.sessions,
+                        &mut waiting.commits,
+                        &mut waiting.rewrites,
+                    ] {
+                        kind.is_exact = false;
+                    }
+                    continue;
+                }
+            };
+        of_kind.number = of_kind.number.saturating_add(1);
+    }
+    if events.names.len() > bounds.opened {
+        waiting.sessions.is_exact = false;
+        waiting.commits.is_exact = false;
+        waiting.rewrites.is_exact = false;
+    }
+    let names = events.names.iter();
+    match tried {
+        Some(tried) => {
+            let of = |is: &dyn Fn(&EventName) -> bool| {
+                events.count(names.clone().filter(|name| is(name)).count())
+            };
+            waiting.tried_again = of(&|name| tried.count(name) > 0);
+            waiting.undecided = of(&|name| tried.is_decided(name));
+        }
+        None => {
+            waiting.tried_again.is_exact = false;
+            waiting.undecided.is_exact = false;
+        }
+    }
+    Ok(waiting)
+}
+
+/// What one directory has.
+struct Seen {
+    /// The events, the oldest first.
+    names: Vec<EventName>,
+    others: u64,
+    /// False when there was more of either than the limit, because the rest was not looked at.
+    is_exact: bool,
+}
+
+impl Seen {
+    /// A number of these events.
+    fn count(&self, number: usize) -> Count {
+        Count {
+            number: number as u64,
+            is_exact: self.is_exact,
+        }
+    }
+}
+
+fn of_directory(host: &mut impl Host, path: &str, limit: usize) -> Result<Seen, HostError> {
+    let (mut names, mut others) = (Vec::new(), 0);
     let seen = host.visit_dir(path, &mut |name, kind| {
         match (name, kind) {
-            (Some(name), EntryKind::File) if EventName::parse(name).is_some() => events += 1,
+            (Some(text), EntryKind::File) => match EventName::parse(text) {
+                Some(event) => names.push(event),
+                None => others += 1,
+            },
             // The directory of the events that were given up.
             (Some("failed"), EntryKind::Dir) => {}
             _ => others += 1,
         }
-        events <= limit && others <= limit
+        names.len() <= limit && others <= limit
     });
     match seen {
         Err(error) if !error.is_not_found() => return Err(error),
         _ => {}
     }
-    let is_exact = events <= limit && others <= limit;
-    let count = |number: usize| Count {
-        number: number.min(limit) as u64,
+    let is_exact = names.len() <= limit && others <= limit;
+    names.truncate(limit);
+    names.sort_unstable();
+    Ok(Seen {
+        names,
+        others: others.min(limit) as u64,
         is_exact,
-    };
-    Ok((count(events), count(others)))
+    })
+}
+
+/// What the drains remember, as far as it can be used.
+pub fn known<E>(tried: Result<State<Tried>, E>) -> Option<Tried> {
+    match tried {
+        Ok(State::Known(tried)) => Some(tried),
+        // The next drain begins with nothing in the place of a damaged file.
+        Err(_) => Some(Tried::new()),
+        Ok(State::Newer) => None,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use register_host::fake::FakeHost;
+
+    const BOUNDS: Bounds = Bounds {
+        entries: 9,
+        opened: 9,
+    };
+
+    /// The events, those that were given up and the other entries, looked at up to a bound.
+    fn in_directories(host: &mut FakeHost, entries: usize) -> [Count; 3] {
+        let bounds = Bounds { entries, ..BOUNDS };
+        let waiting = count(host, "/r", bounds, Some(&Tried::new())).unwrap();
+        [waiting.events, waiting.failed, waiting.others]
+    }
 
     fn exact(number: u64) -> Count {
         Count {
@@ -99,7 +218,7 @@ mod tests {
         ] {
             let mut host = FakeHost::new();
             host.append(&format!("/r/events/{name}"), b"").unwrap();
-            let waiting = count(&mut host, "/r", 9).unwrap();
+            let waiting = count(&mut host, "/r", BOUNDS, None).unwrap();
             let expected = (exact(u64::from(is_event)), exact(u64::from(!is_event)));
             assert_eq!((waiting.events, waiting.others), expected, "{name}");
         }
@@ -109,12 +228,8 @@ mod tests {
     #[test]
     fn a_directory_is_looked_at_up_to_a_bound() {
         let mut host = FakeHost::new();
-        let nothing = Waiting {
-            events: exact(0),
-            failed: exact(0),
-            others: exact(0),
-        };
-        assert_eq!(count(&mut host, "/r", 3), Ok(nothing));
+        let nothing = [exact(0), exact(0), exact(0)];
+        assert_eq!(in_directories(&mut host, 3), nothing);
         // In the order of the names it comes first.
         host.append("/r/events/.x", b"").unwrap();
         let event = |number: u64| format!("{number:020}-{:010}-{:06}", 1, 0);
@@ -130,31 +245,23 @@ mod tests {
             .unwrap();
         let link = format!("/r/events/{}", event(9));
         host.links.insert(link, path);
-        let expected = Waiting {
-            events: exact(3),
-            failed: exact(1),
-            others: exact(4),
-        };
-        assert_eq!(count(&mut host, "/r", 3), Ok(expected));
+        let expected = [exact(3), exact(1), exact(4)];
+        assert_eq!(in_directories(&mut host, 3), expected);
 
         // One event too many.
         let mut more = host.clone();
         more.append(&format!("/r/events/{}", event(3)), b"")
             .unwrap();
-        let waiting = count(&mut more, "/r", 3).unwrap();
-        assert_eq!((waiting.events, waiting.failed), (least(3), exact(1)));
-        assert!(!waiting.others.is_exact);
-        assert_eq!(count(&mut more, "/r", 4).unwrap().events, exact(4));
+        let [events, failed, others] = in_directories(&mut more, 3);
+        assert_eq!((events, failed), (least(3), exact(1)));
+        assert!(!others.is_exact);
+        assert_eq!(in_directories(&mut more, 4)[0], exact(4));
 
         // One other entry too many, before every event.
         host.append("/r/events/.y", b"").unwrap();
         host.append("/r/events/.z", b"").unwrap();
         host.append("/r/events/.zz", b"").unwrap();
-        let expected = Waiting {
-            events: least(0),
-            failed: exact(1),
-            others: least(4),
-        };
-        assert_eq!(count(&mut host, "/r", 3), Ok(expected));
+        let expected = [least(0), exact(1), least(4)];
+        assert_eq!(in_directories(&mut host, 3), expected);
     }
 }

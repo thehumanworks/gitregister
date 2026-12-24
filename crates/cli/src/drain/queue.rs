@@ -3,8 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use register_core::drain::round::Ended;
-use register_core::drain::{Carried, Content, FAILED, File, batch};
-use register_core::event::{self, Body, Parsed};
+use register_core::drain::{Before, Carried, Content, FAILED, File, Queued, Tried, batch, is_due};
+use register_core::event::{self, Body, Commit, Parsed};
+use register_core::ids::Time;
 use register_host::{Host, HostError, Layout, MAX_DIR_ENTRIES};
 use register_kernel::limits::MAX_CANONICAL_BYTES;
 
@@ -61,10 +62,38 @@ impl Queue {
         Ok(is_new)
     }
 
-    /// Whether the files hold something for a drain. If not, it does not take the lock.
-    pub fn has_work(&self) -> bool {
+    /// Whether nothing at all was found.
+    pub fn is_empty(&self) -> bool {
+        self.files.is_empty()
+    }
+
+    /// Whether the files hold something for a drain at `now`. If not, it does not take the lock. `is_busy` says of a worktree
+    /// that Git is at work there, so that its commits wait.
+    pub fn has_work(
+        &self,
+        tried: &Tried,
+        is_paused: bool,
+        now: Option<Time>,
+        mut is_busy: impl FnMut(&str) -> bool,
+    ) -> bool {
         let batch = batch(self.files(), &Carried::default());
-        !batch.sessions.is_empty() || !batch.damaged.is_empty()
+        // While capture is paused the events of the sessions stay, and are of use only to a commit.
+        let has_sessions = !batch.sessions.is_empty() && (!is_paused || !batch.commits.is_empty());
+        if has_sessions || !batch.damaged.is_empty() || batch.more {
+            return true;
+        }
+        // A commit that waits has no news without an event of a session, and nobody ends without one.
+        let is_due = |queued: &&Queued<Commit>| {
+            let before = Before {
+                is_decided: tried.is_decided(&queued.name),
+                has_news: false,
+                is_awaited: true,
+            };
+            now.is_none_or(|now| is_due(queued.event.at, now, before))
+        };
+        let due = batch.commits.iter().filter(is_due);
+        let worktrees: BTreeSet<&str> = due.map(|queued| queued.event.worktree.as_str()).collect();
+        worktrees.into_iter().any(|worktree| !is_busy(worktree))
     }
 
     /// The files for a round.
@@ -96,15 +125,67 @@ impl Queue {
     }
 }
 
-/// Whether this version's drain handles a file. The events of commits and rewrites are written before the drain can link
-/// them, so they wait here untouched. This is the only place that knows about it: packet M3-5c takes it away, and the
-/// round gets every file.
+/// Whether this version's drain handles a file. The events of rewrites are written before the drain can copy links, so
+/// they wait here untouched. This is the only place that knows about it: packet M3-7 takes it away, and the round gets
+/// every file.
 fn is_handled(content: &Content) -> bool {
     let Content::Bytes(bytes) = content else {
         return true;
     };
     match event::parse(bytes) {
-        Ok(Parsed::Known(event)) => !matches!(event.body(), Body::Commit(_) | Body::Rewrite(_)),
+        Ok(Parsed::Known(event)) => !matches!(event.body(), Body::Rewrite(_)),
         Ok(Parsed::Newer) | Err(_) => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use register_core::drain::MAX_EVENTS;
+    use register_core::event::{AbsolutePath, Event};
+    use register_core::ids::CommitId;
+    use register_core::marker::Markers;
+
+    use super::*;
+
+    // REQ-LINEAGE-001, REQ-CAPTURE-009: the commits of a sequence start no round, unless there are more than a round takes,
+    // because then a commit of another worktree can be behind them.
+    #[test]
+    fn a_round_has_work_when_a_commit_is_not_held_up() {
+        let mut queue = Queue {
+            directory: String::new(),
+            files: BTreeMap::new(),
+            staying: BTreeSet::new(),
+        };
+        let asked = RefCell::new(0);
+        let has_work = |queue: &Queue| {
+            queue.has_work(&Tried::new(), false, Time::new(9), |worktree| {
+                *asked.borrow_mut() += 1;
+                worktree == "/busy"
+            })
+        };
+        let add = |queue: &mut Queue, number: usize, worktree: &str| {
+            let commit = Commit {
+                at: Time::new(1).unwrap(),
+                commit: CommitId::new(&"a".repeat(40)).unwrap(),
+                worktree: AbsolutePath::new(worktree).unwrap(),
+                markers: Markers::new(BTreeMap::new()).unwrap(),
+            };
+            let content = Event::new(Body::Commit(commit)).unwrap().encode().to_vec();
+            let name = format!("{number:020}-{:010}-{:06}", 1, 0);
+            queue.files.insert(name, Content::Bytes(content));
+        };
+        assert!(!has_work(&queue));
+        (0..MAX_EVENTS).for_each(|number| add(&mut queue, number, "/busy"));
+        assert!(!has_work(&queue));
+        // Each worktree is asked about once.
+        assert_eq!(*asked.borrow(), 1);
+        add(&mut queue, MAX_EVENTS, "/free");
+        assert!(has_work(&queue));
+        queue.files.pop_first();
+        assert!(has_work(&queue));
+        queue.files.pop_last();
+        assert!(!has_work(&queue));
     }
 }

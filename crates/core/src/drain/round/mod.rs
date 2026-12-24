@@ -113,6 +113,7 @@ pub fn begin(opening: Opening) -> Begun {
         states: BTreeMap::new(),
         changed: BTreeSet::new(),
         barred: BTreeSet::new(),
+        has_unread_state: false,
         families: BTreeMap::new(),
         to_store: BTreeSet::new(),
         fates: BTreeMap::new(),
@@ -162,6 +163,8 @@ struct Round {
     changed: BTreeSet<SessionKey>,
     /// The sessions whose state file is there and cannot be used. It is not written over.
     barred: BTreeSet<SessionId>,
+    /// Whether the state file of a session that has an event could not be read, so that nobody knows where it works.
+    has_unread_state: bool,
     families: BTreeMap<SessionKey, Family>,
     /// The families whose captures are written.
     to_store: BTreeSet<SessionKey>,

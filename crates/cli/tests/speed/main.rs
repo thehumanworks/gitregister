@@ -58,6 +58,9 @@ fn each_hook_returns_quickly() {
     make_repository(code, "sha1");
     assert!(command(code, &["init"], &[]).status().unwrap().success());
 
+    // A rebase is under way, so the drains that the hooks start leave every event, and the test can count them.
+    fs::create_dir(format!("{code}/.git/rebase-merge")).unwrap();
+
     let pairs = |number: usize| {
         let file = dir.at(&format!("pairs-{number}"));
         let pair = |number| format!("{number:040x} {:040x}\n", number + (1 << 40));

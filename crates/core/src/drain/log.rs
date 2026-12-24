@@ -46,6 +46,8 @@ pub enum Kind {
     Limit,
     /// A session started more sessions than are taken.
     LeftOut,
+    /// A newer version of the program wrote what is in the way.
+    Newer,
 }
 
 impl Kind {
@@ -61,6 +63,7 @@ impl Kind {
             Kind::OtherSession => "other-session",
             Kind::Limit => "limit",
             Kind::LeftOut => "left-out",
+            Kind::Newer => "newer",
         }
     }
 }
@@ -81,6 +84,7 @@ impl From<Refused> for Kind {
             Refused::TooLarge => Kind::TooLarge,
             Refused::OtherSession => Kind::OtherSession,
             Refused::Limit => Kind::Limit,
+            Refused::Newer => Kind::Newer,
         }
     }
 }

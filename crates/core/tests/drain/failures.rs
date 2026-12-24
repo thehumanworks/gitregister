@@ -103,6 +103,89 @@ fn what_failed_is_done_by_the_next_drain() {
     }
 }
 
+// REQ-CAPTURE-008, REQ-LINK-008: a session that ended is not waited for, but while its own event is tried again the commit is
+// not decided without it. Also when only a session that it started cannot be read, or the file that says where it works.
+#[test]
+fn a_commit_is_not_decided_without_a_session_that_is_tried_again() {
+    let sub = |world: &mut World| {
+        let text = header(TWO, Some(ONE)) + &edit(90, "src/a.rs") + &moment(150);
+        world.write(TWO, &text);
+    };
+    let main: fn(&mut World) = |_| {};
+    let one = "claude-code:one assisted files:1".to_string();
+    let two = format!("{TWO} assisted files:1");
+    let state = |world: &mut World| {
+        let place = (Directory::Sessions, key(ONE).id().clone());
+        world.states.insert(place, Vec::new());
+    };
+    for (plant, unread, session, kind, expected) in [
+        (
+            main,
+            transcript_of(ONE),
+            Kind::Unreadable,
+            Kind::Unreadable,
+            vec![one.clone()],
+        ),
+        (
+            sub,
+            transcript_of(TWO),
+            Kind::Unreadable,
+            Kind::Unreadable,
+            vec![one.clone(), two],
+        ),
+        (
+            state,
+            key(ONE).id().as_str().to_string(),
+            Kind::State,
+            Kind::State,
+            vec![one],
+        ),
+    ] {
+        // The commit's event is the first or the last.
+        for number in [0, 5] {
+            let mut world = a_session();
+            plant(&mut world);
+            world.made(&id(), 101, &["src/a.rs"]);
+            world.add(number, Body::Commit(commit(101, &id(), &[])));
+            world.unreadable.insert(unread.clone());
+            world.drain();
+            assert!(world.has_event(1) && world.has_event(number));
+            let lines = [
+                (Operation::Capture, session, 1, 1),
+                (Operation::Link, kind, 1, 1),
+            ];
+            assert_eq!(kinds(&world), lines);
+            world.unreadable.clear();
+            world.drain();
+            assert!(world.queue.is_empty());
+            assert_eq!(world.links(), expected);
+        }
+    }
+}
+
+// REQ-CAPTURE-008, REQ-LINK-008: a session without an event of its own holds up no commit, because it may never be readable
+// again. While capture is paused no event of a session is tried, so none of these does.
+#[test]
+fn an_old_session_that_cannot_be_read_holds_up_no_commit() {
+    let mut world = a_session();
+    world.drain();
+    let text = world.transcripts[&transcript_of(ONE)].clone();
+    world.write(ONE, &(text + &moment(155)));
+    world.unreadable.insert(transcript_of(ONE));
+    world.made(&id(), 101, &["src/a.rs"]);
+    world.add(5, Body::Commit(commit(101, &id(), &[])));
+    world.drain();
+    assert!(world.queue.is_empty() && world.links().is_empty());
+
+    let mut world = with_commit(&[]);
+    world.is_paused = true;
+    let place = (Directory::Sessions, key(ONE).id().clone());
+    world.states.insert(place, Vec::new());
+    world.unreadable.insert(key(ONE).id().as_str().to_string());
+    world.drain();
+    assert!(world.has_event(1) && !world.has_event(5) && world.log.is_empty());
+}
+
 // REQ-CAPTURE-009: a session tree holds 511 snapshots. One more is refused, and so another try is of no use.
 #[test]
 fn a_full_session_tree_takes_no_more() {
@@ -171,6 +254,11 @@ fn a_refused_transcript_settles_its_event() {
         assert_eq!(kinds(&world), expected);
         assert_eq!(world.trees.is_empty(), kind.is_some());
     }
+    let mut newer = a_session();
+    newer.newer_trees.insert(key(ONE));
+    newer.drain();
+    assert!(newer.queue.is_empty() && newer.trees.is_empty() && newer.set_aside.is_empty());
+    assert_eq!(kinds(&newer), [(Operation::Capture, Kind::Newer, 0, 0)]);
     let mut excluded = a_session();
     excluded.excluded.insert(key(ONE));
     let mut purged = a_session();
@@ -327,6 +415,7 @@ fn the_words_of_the_log_are_a_closed_set() {
         (Kind::OtherSession, "other-session"),
         (Kind::Limit, "limit"),
         (Kind::LeftOut, "left-out"),
+        (Kind::Newer, "newer"),
     ];
     for (kind, word) in kinds {
         assert_eq!(kind.as_str(), word);

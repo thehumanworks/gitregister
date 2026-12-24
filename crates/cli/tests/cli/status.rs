@@ -2,11 +2,15 @@
 
 use std::fs;
 
+use register_core::event::Phase;
 use register_core::json::Json;
 use register_host::fake::{Call, FakeHost};
 use register_host::{Applied, Host, Locked, Repo, Store};
 use register_kernel::names::LEDGER_REF;
 
+use crate::disturbed::Disturbed;
+use crate::drain::commits::BEGIN;
+use crate::drain::{CLAUDE_ID, CODEX, CODEX_ID, claude, codex, name, spoke};
 use crate::machines::{fake, layout, printed, watched};
 use crate::make::{adding, entry, link, redacted, session, snapshot, void};
 use crate::{Fixture, git, plant, real, row, run_on, write};
@@ -49,7 +53,7 @@ fn without_a_register_every_row_is_there() {
         ran.out,
         "{\"store\":null,\"isStoreDamaged\":false,\"capture\":{\"isPaused\":false,\"hasAgentHooks\":false},\
          \"recorded\":{\"sessions\":0,\"sessionsWithoutTranscript\":0,\"links\":0,\"withdrawn\":0,\"newerFormat\":0,\"recordsNotOpened\":0,\"lowerBounds\":[]},\
-         \"waiting\":{\"events\":0,\"failed\":0,\"otherEntries\":0,\"lowerBounds\":[]},\"lastFailure\":null,\"disk\":{\"bytes\":0,\"lowerBounds\":[]}}\n"
+         \"waiting\":{\"events\":0,\"failed\":0,\"otherEntries\":0,\"sessionEvents\":0,\"commitEvents\":0,\"rewriteEvents\":0,\"triedAgain\":0,\"waitingForTranscript\":0,\"lowerBounds\":[]},\"lastFailure\":null,\"disk\":{\"bytes\":0,\"lowerBounds\":[]}}\n"
     );
     assert_eq!(fixture.everything(), before);
 }
@@ -354,7 +358,16 @@ fn entries_that_are_no_events_are_counted_apart() {
     let line = "(at least 100,000 other entries in the directory of the events are not counted)\n";
     assert!(out.contains(&format!("\n              {line}")), "{out}");
     assert_eq!(numbers, [1, 0, 100_000]);
-    let names = ["events", "otherEntries"].map(|name| Json::String(name.to_string()));
+    let names = [
+        "events",
+        "otherEntries",
+        "sessionEvents",
+        "commitEvents",
+        "rewriteEvents",
+        "triedAgain",
+        "waitingForTranscript",
+    ];
+    let names = names.map(|name| Json::String(name.to_string()));
     assert_eq!(bounds, Json::Array(names.to_vec()));
 
     // One whose name is not UTF-8 is such an entry, and `failed` is none.
@@ -366,6 +379,93 @@ fn entries_that_are_no_events_are_counted_apart() {
     let out = run_on(&["status"], &mut machine).out;
     assert_eq!(row(&out, "waiting"), "0 events, 0 failed");
     assert!(out.contains("(1 other entry in the directory of the events is not counted)"));
+}
+
+/// The rows about the events, without their names.
+fn waiting_rows(out: &str) -> Vec<&str> {
+    let rows = out.lines().skip_while(|line| !line.starts_with("waiting"));
+    let rows = rows.take_while(|line| !line.starts_with("last failure"));
+    rows.map(|line| &line[14..]).collect()
+}
+
+// REQ-QUERY-009, REQ-CAPTURE-008: what the events are about, which were tried before, and what becomes of them.
+#[test]
+fn the_events_that_wait_are_told_apart() {
+    let fixture = Fixture::with_store("sha1");
+    let (session, other) = (codex(CODEX_ID), claude(CLAUDE_ID));
+    let commit = fixture.commit(11, &["x"]);
+    let text = fixture.told(CODEX, &commit);
+    let end = text[..text.find("\"id\":\"exec-1\"").unwrap()].rfind('\n');
+    let transcript = fixture.place("c/s.jsonl", &text[..end.unwrap() + 1]);
+    let drain = || {
+        let mut machine = Disturbed::new(&fixture.code);
+        machine.now = (BEGIN + 60) * 1_000_000_000;
+        fixture.drain_with(&mut machine);
+    };
+    let stop = |number, session, transcript: &str| {
+        let stopped = spoke(&fixture.code, BEGIN + 12, Phase::Stop, session, transcript);
+        fixture.queue(number, stopped);
+    };
+    // The commit waits for the rest of the transcript, and the other session has none yet.
+    fixture.queue_commit(1, 11, &commit);
+    stop(2, &session, &transcript);
+    stop(3, &other, &fixture.dir.at("p/late.jsonl"));
+    let failed = "1 event failed before, tried again by the next drain";
+    // Two tries fail, and a third would set the event aside.
+    for _ in 0..2 {
+        drain();
+        assert_eq!(waiting_rows(&fixture.run(&["status"]).out)[2], failed);
+    }
+    let aside = format!("{}/events/failed/{}", fixture.register(), name(9));
+    write(&aside, b"no event");
+    stop(4, &session, &transcript);
+    fixture.queue_bytes(&name(5), b"{\"prompt\":\"secret\"}");
+
+    let before = fixture.everything();
+    let ran = fixture.run(&["status"]);
+    assert_eq!((ran.status, ran.err.as_str()), (0, ""));
+    let expected = [
+        "4 events, 1 failed",
+        "2 of sessions, 1 of commits, 0 of rewrites",
+        failed,
+        "1 commit waiting for a transcript",
+        "1 failed and set aside: run 'gitregister repair' to try them again",
+    ];
+    assert_eq!(waiting_rows(&ran.out), expected);
+    let numbers = |json: &Json| {
+        let names = [
+            "events",
+            "failed",
+            "sessionEvents",
+            "commitEvents",
+            "rewriteEvents",
+            "triedAgain",
+            "waitingForTranscript",
+        ];
+        names.map(|name| number(json, &format!("waiting.{name}")))
+    };
+    let json = fixture.run(&["status", "--json"]).json();
+    assert_eq!(numbers(&json), [4, 1, 2, 1, 0, 1, 1]);
+    assert_eq!(member(&json, "waiting.lowerBounds"), &Json::Array(vec![]));
+    // It does not drain.
+    assert_eq!(fixture.everything(), before);
+
+    // What a newer version remembers of the events is not known, and is not told as nothing.
+    let tried = format!("{}/state/tried", fixture.register());
+    write(&tried, b"{\"t\":\"tried\",\"v\":2}");
+    let ran = fixture.run(&["status"]);
+    let rows = waiting_rows(&ran.out);
+    assert_eq!(
+        rows[2],
+        "at least 0 events failed before, tried again by the next drain"
+    );
+    assert_eq!(rows[3], "at least 0 commits waiting for a transcript");
+    let json = fixture.run(&["status", "--json"]).json();
+    let names = ["triedAgain", "waitingForTranscript"].map(|name| Json::String(name.to_string()));
+    assert_eq!(
+        member(&json, "waiting.lowerBounds"),
+        &Json::Array(names.to_vec())
+    );
 }
 
 // REQ-QUERY-009: the whole of what is asked when nothing was recorded yet.

@@ -53,6 +53,8 @@ pub struct World {
     /// What goes wrong.
     pub unreadable: BTreeSet<String>,
     pub excluded: BTreeSet<SessionKey>,
+    /// The sessions whose tree in the store is of a newer format.
+    pub newer_trees: BTreeSet<SessionKey>,
     pub store_fails: bool,
     pub states_fail: bool,
     pub search_fails: bool,
@@ -489,6 +491,9 @@ impl World {
         let files = self.resolve(prepared.files());
         let worktrees = self.resolve(settings.worktrees);
         prepared.decide_scope(&directories, &files, &worktrees, &self.neutral);
+        if self.newer_trees.contains(session) {
+            return Looked::Refused(Refused::Newer);
+        }
         let local = tree.iter().filter(|(id, _)| current.contains(id));
         let local: Vec<Manifest> = local.map(|(_, (manifest, _))| manifest.clone()).collect();
         let known = Known {

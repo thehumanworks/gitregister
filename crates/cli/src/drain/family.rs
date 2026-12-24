@@ -1,17 +1,18 @@
 //! Looking at a session together with those that it started (REQ-CAPTURE-010).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use register_core::drain::round::LookAt;
+use register_core::drain::round::{LookAt, SearchFor, Searched};
 use register_core::drain::{Family, Fault, Looked, SubSessions};
+use register_core::event::AbsolutePath;
 use register_core::ids::SessionKey;
 
-use super::look::{Looker, format_of};
-use super::places::{Child, Started, started};
+use super::look::Looker;
+use super::places::{Child, Started, find, format_of, started};
 use crate::machine::Machine;
 
 /// A session with those that it started, before any of them is looked at.
-pub struct Relatives {
+struct Relatives {
     /// The session itself.
     main: Relative,
     /// The others, each with its level.
@@ -31,15 +32,79 @@ struct Relative {
 
 impl Relatives {
     /// All the sessions.
-    pub fn sessions(&self) -> impl Iterator<Item = &SessionKey> {
+    fn sessions(&self) -> impl Iterator<Item = &SessionKey> {
         let subs = self.subs.iter().map(|(_, sub)| sub);
         [&self.main].into_iter().chain(subs).map(|one| &one.session)
     }
 }
 
 impl<M: Machine> Looker<'_, '_, '_, '_, M> {
+    /// Looks at sessions, each with those that it started.
+    pub fn families(&mut self, asks: &[LookAt<'_>]) -> BTreeMap<SessionKey, Family> {
+        if asks.is_empty() {
+            return BTreeMap::new();
+        }
+        let relatives: Vec<Relatives> = asks.iter().map(|ask| self.relatives(ask)).collect();
+        self.prepare(relatives.iter().flat_map(Relatives::sessions));
+        let asks = asks.iter().zip(&relatives);
+        asks.map(|(ask, relatives)| (ask.session.clone(), self.family(ask, relatives)))
+            .collect()
+    }
+
+    /// Looks at the candidates of the commits, and for the sessions that only a marker names.
+    pub fn candidates(
+        &mut self,
+        asks: &[LookAt<'_>],
+        searches: &[SearchFor<'_>],
+    ) -> (BTreeMap<SessionKey, Family>, BTreeMap<SessionKey, Searched>) {
+        let mut searched = BTreeMap::new();
+        let mut found = Vec::new();
+        for search in searches {
+            let session = search.session;
+            match find(self.machine, session, search.worktree.as_str()) {
+                Ok(path) => match path.as_deref().and_then(AbsolutePath::new) {
+                    Some(transcript) => found.push((search, transcript)),
+                    None => {
+                        searched.insert(session.clone(), Searched::NotFound);
+                    }
+                },
+                Err(_) => {
+                    let failed = Searched::Failed(Fault::Unreadable);
+                    searched.insert(session.clone(), failed);
+                }
+            }
+        }
+        let of_found = found.iter().map(|(search, transcript)| LookAt {
+            session: search.session,
+            transcript,
+            last: search.at,
+            is_required: search.is_required,
+        });
+        let all: Vec<LookAt<'_>> = asks.iter().cloned().chain(of_found).collect();
+        let mut families = self.families(&all);
+        for (search, transcript) in &found {
+            if let Some(family) = families.remove(search.session) {
+                let found = Searched::Found {
+                    transcript: transcript.clone(),
+                    family: Box::new(family),
+                };
+                searched.insert(search.session.clone(), found);
+            }
+        }
+        for (session, family) in &mut families {
+            if matches!(
+                family.main,
+                Looked::Failed(Fault::Missing | Fault::Unreadable) | Looked::Refused(_)
+            ) && let Some(facts) = self.stored_facts(session)
+            {
+                family.main = Looked::AsCaptured(facts);
+            }
+        }
+        (families, searched)
+    }
+
     /// Finds the sessions that the one that `ask` is about started, by the places and the starts of their files.
-    pub fn relatives(&mut self, ask: &LookAt<'_>) -> Relatives {
+    fn relatives(&mut self, ask: &LookAt<'_>) -> Relatives {
         let format = format_of(ask.session);
         let limit = u64::try_from(self.around.config.max_bytes).unwrap_or(u64::MAX);
         let mut members = BTreeSet::from([ask.session.clone()]);
@@ -111,7 +176,7 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
     }
 
     /// Looks at everything that `ask` is about.
-    pub fn family(&mut self, ask: &LookAt<'_>, relatives: &Relatives) -> Family {
+    fn family(&mut self, ask: &LookAt<'_>, relatives: &Relatives) -> Family {
         let main = self.member(ask, &relatives.main);
         let mut subs = SubSessions::new();
         // In the next round everything is asked again.

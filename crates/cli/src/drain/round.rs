@@ -3,18 +3,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use register_core::drain::round::{Directory, Ended, Found, Opening, States, Written, begin};
-use register_core::drain::{Carried, Fault, File, Parsed, SessionState, StateError, Tried};
+use register_core::drain::{
+    Carried, Fault, File, Parsed, SessionState, Standing, StateError, Tried,
+};
 use register_core::event::AbsolutePath;
-use register_core::ids::{SessionId, Time};
+use register_core::ids::{CommitId, SessionId, Time};
 use register_core::ledger::Ledger;
 use register_host::{Applied, Host, HostError, Layout, Locked};
 use register_kernel::limits::MAX_CANONICAL_BYTES;
 
 use super::Stopped;
 use super::arena::Arena;
-use super::family::Relatives;
+use super::history::histories;
 use super::look::Looker;
-use super::view::View;
+use super::standing::standings;
 use crate::config::Config;
 use crate::machine::Machine;
 use crate::place::{list, open};
@@ -37,6 +39,8 @@ pub struct Given {
     pub carried: Carried,
     pub tried: Result<Parsed<Tried>, StateError>,
     pub is_paused: bool,
+    /// The commit of the ledger, or why it is not known.
+    pub head: Result<Option<CommitId>, Fault>,
     pub lock: Locked,
 }
 
@@ -45,8 +49,6 @@ pub struct Did {
     /// The most bytes of transcripts that it held.
     pub held: usize,
     pub has_written: bool,
-    /// The sessions that were not captured because their tree in the store is of a newer version.
-    pub newer_trees: BTreeSet<SessionId>,
 }
 
 /// Runs a round as far as the state files. The events are left to the caller.
@@ -72,37 +74,54 @@ pub fn run(
 
     // What is read of the transcripts lives as long as the plan that borrows it.
     let (taken, prepared) = (Arena::new(), Arena::new());
-    let asked = folded.sessions();
-    let view = match asked.is_empty() {
-        true => None,
-        false => View::new(machine, layout).ok(),
+    let base = given.head.clone().ok().flatten();
+    let mut looker = Looker::new(
+        machine,
+        around,
+        given.head,
+        given.is_paused,
+        &taken,
+        &prepared,
+    );
+    let families = looker.families(&folded.sessions());
+    let captured = folded.answer(families);
+
+    let none = Ledger::new();
+    // The step names every commit. For one that waits without news nothing is asked, and the next step knows which do.
+    let due: BTreeSet<CommitId> = match captured.commits().is_empty() {
+        true => BTreeSet::new(),
+        false => {
+            let sorted = captured.clone().answer(&none);
+            let commits = sorted.commits();
+            commits.map(|(_, commit)| commit.commit.clone()).collect()
+        }
     };
-    let mut looker = Looker::new(machine, around, view, &taken, &prepared);
-    let relatives: Vec<Relatives> = asked.iter().map(|ask| looker.relatives(ask)).collect();
-    looker.prepare(relatives.iter().flat_map(Relatives::sessions));
-    let families = asked
-        .iter()
-        .zip(&relatives)
-        .map(|(ask, relatives)| (ask.session.clone(), looker.family(ask, relatives)))
-        .collect();
+    let links = match due.is_empty() {
+        true => Ok(Ledger::new()),
+        false => looker.links(&due.into_iter().collect::<Vec<_>>()),
+    };
+    let sorted = captured.answer(links.as_ref().unwrap_or(&none));
+    let standings = match &links {
+        Ok(_) => standings(looker.machine, layout, sorted.commits()),
+        Err(fault) => {
+            let commits = sorted.commits();
+            commits
+                .map(|(name, _)| (name, Standing::Failed(*fault)))
+                .collect()
+        }
+    };
+    let matched = sorted.answer(&standings);
+    let (families, searched) = looker.candidates(&matched.sessions(), &matched.searches());
+    let weighed = matched.answer(families, searched);
+    let histories = histories(looker.machine, &weighed.commits());
+    let drafted = weighed.answer(&histories);
+
     let Looker {
-        view,
         stock,
-        newer_trees,
         newer_facts,
         held,
         ..
     } = looker;
-    let captured = folded.answer(families);
-
-    // The steps about commits have nothing to ask: the queue keeps those events back (packet M3-5c).
-    let ledger = Ledger::new();
-    let sorted = captured.answer(&ledger);
-    let matched = sorted.answer(&BTreeMap::new());
-    let weighed = matched.answer(BTreeMap::new(), BTreeMap::new());
-    let drafted = weighed.answer(&BTreeMap::new());
-
-    let base = view.and_then(|view| view.head);
     let (planned, plan) = drafted.plan(base, &stock);
     let written = match plan.is_empty() {
         true => Written::Whole,
@@ -128,11 +147,7 @@ pub fn run(
         }
     }
     let ended = applied.answer(&unwritten);
-    let did = Did {
-        held,
-        has_written,
-        newer_trees,
-    };
+    let did = Did { held, has_written };
     Ok((ended, did))
 }
 

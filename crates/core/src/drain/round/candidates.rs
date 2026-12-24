@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::commits::Case;
 use super::decision::Weighed;
 use super::{Fate, LookAt, Round};
-use crate::drain::{Family, Fault, Kind, Looked, Refused, SessionState};
+use crate::drain::{Family, Fault, Kind, Looked, Refused, SessionState, is_over};
 use crate::event::{self, AbsolutePath, Phase};
 use crate::ids::{SessionKey, Time};
 use crate::ledger::Ledger;
@@ -133,6 +133,10 @@ impl<'l> Matched<'l> {
                     case.candidates.sessions.push(session);
                 }
             }
+            if let Some(kind) = round.missing(case) {
+                round.fail(case.name, case.failure(kind));
+                return false;
+            }
             let families = case.candidates.sessions.iter();
             let mut families = families.filter_map(|session| round.families.get(session));
             let is_postponed = families.any(Family::has_no_room);
@@ -165,5 +169,28 @@ impl Round {
             self.states.insert(session.clone(), state);
             self.changed.insert(session.clone());
         }
+    }
+}
+
+impl Round {
+    /// Why a commit cannot be decided now: a session that can have made it was not read, and is looked at once more for its
+    /// own event. Without this the link would be lost, because nobody decides again about a commit whose event is gone. An
+    /// open session is waited for in any case, and one without an event may never be readable again.
+    fn missing(&self, case: &Case) -> Option<Kind> {
+        if self.has_unread_state {
+            return Some(Kind::State);
+        }
+        let is_last = is_over(case.event.at, self.now);
+        let candidates = case.candidates.sessions.iter();
+        let tried_again = candidates.filter(|session| self.to_store.contains(*session));
+        let families = tried_again.filter_map(|main| Some((main, self.families.get(main)?)));
+        let mut members = families.flat_map(|(main, family)| family.members(main));
+        members.find_map(|(session, looked)| match looked {
+            Looked::Failed(fault @ (Fault::Unreadable | Fault::Git)) => {
+                let is_open = self.states.get(session).is_some_and(SessionState::is_open);
+                (is_last || !is_open).then(|| Kind::from(*fault))
+            }
+            _ => None,
+        })
     }
 }

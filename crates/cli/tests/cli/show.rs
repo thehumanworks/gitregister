@@ -598,16 +598,26 @@ fn a_git_that_fails_is_a_failure_of_the_query() {
         let mut machine = Disturbed::new(&fixture.code);
         let expected = run_on(arguments, &mut machine);
         assert_eq!(expected.status, 0);
+        let mut queue = 0;
         for at in 1..=machine.calls {
             let mut machine = Disturbed::new(&fixture.code);
+            // The failure of the look at the queue goes to the log.
+            machine.drains = true;
             machine.fault = Some((at, Fault::Fails));
             let ran = run_on(arguments, &mut machine);
+            assert_eq!(ran.err.lines().count(), 1);
+            // When it is the look at the queue that fails, the answer is right as far as it goes, and says so.
+            if ran.err.contains("the events that wait") {
+                assert_eq!((ran.status, ran.out), (0, expected.out.clone()));
+                queue += 1;
+                continue;
+            }
             assert_eq!(
                 (ran.status, ran.out.as_str()),
                 (2, ""),
                 "{arguments:?} at {at}"
             );
-            assert_eq!(ran.err.lines().count(), 1);
         }
+        assert!((1..machine.calls / 2).contains(&queue), "{queue}");
     }
 }

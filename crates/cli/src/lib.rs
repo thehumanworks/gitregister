@@ -183,7 +183,9 @@ fn answer<M: Machine>(
                 with_withdrawn: request.has(&table::ALL),
                 has_colour: has_colour(start.is_terminal, machine),
             };
-            show::run(machine, &asked, program)
+            up_to_date(machine, program, true, |machine| {
+                show::run(machine, &asked, program)
+            })
         }),
         Action::Sessions => with(machine(), program, |machine| {
             let asked = sessions::Asked {
@@ -191,12 +193,16 @@ fn answer<M: Machine>(
                 range: text(request.positionals.first()),
                 paths: &texts(request.values(&table::PATH)),
             };
-            sessions::run(machine, &asked, Limits::default(), program)
+            up_to_date(machine, program, true, |machine| {
+                sessions::run(machine, &asked, Limits::default(), program)
+            })
         }),
         Action::Transcript => with(machine(), program, |machine| {
             let has_colour = has_colour(start.is_terminal, machine);
             match transcript_asked(request, has_colour) {
-                Ok(asked) => transcript::run(machine, &asked, program),
+                Ok(asked) => up_to_date(machine, program, false, |machine| {
+                    transcript::run(machine, &asked, program)
+                }),
                 Err(problem) => {
                     Answer::failed(format!("{problem} Run '{program} help transcript'."))
                 }
@@ -325,6 +331,30 @@ fn with<M: Machine>(
         Ok(mut machine) => command(&mut machine),
         Err(error) => Answer::failed(advice::of_host(&error, program)),
     }
+}
+
+/// Runs a command that answers from the store after a drain, so that the answer has what the hooks queued a moment ago
+/// (ARCHITECTURE section 5.1). When that drain cannot come to its end the answer is the one that the store has, and says so.
+/// `has_document` is for a command whose document has a place for it (FORMATS section 8).
+fn up_to_date<M: Machine>(
+    machine: &mut M,
+    program: &str,
+    has_document: bool,
+    command: impl FnOnce(&mut M) -> Answer,
+) -> Answer {
+    let is_read = drain::before_reading(machine);
+    let mut answer = command(machine);
+    if !is_read {
+        answer.notes.push(format!(
+            "the events that wait could not be handled now, so what they tell of is not in this answer. Run '{program} status' to see what waits."
+        ));
+    }
+    // A command that failed has no document of its own, only an error.
+    if has_document && !answer.json.is_empty() {
+        let member = ("queueNotRead".to_string(), Json::Bool(!is_read));
+        answer.json.push(member);
+    }
+    answer
 }
 
 /// The answer of `gitregister help`.

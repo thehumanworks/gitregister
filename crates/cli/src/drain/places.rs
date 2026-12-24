@@ -3,7 +3,10 @@
 
 use std::collections::BTreeMap;
 
-use register_adapters::{Format, Limits, Moment, Name, entries, sub_session, sub_sessions};
+use register_adapters::{
+    Format, Limits, Moment, Name, claude_transcripts, codex_transcripts, entries, own_directory,
+    sub_session, sub_sessions,
+};
 use register_core::drain::Fault;
 use register_core::ids::SessionKey;
 use register_host::{EntryKind, Host, HostError};
@@ -12,6 +15,18 @@ use crate::place::list;
 
 /// How much of a file is read to find out whose it is. Nearly always the first is enough.
 const STARTS: [u64; 2] = [64 * 1024, 1024 * 1024];
+
+/// How the name of a file ends that Codex has compressed.
+const PACKED: &str = ".zst";
+
+/// The format of the transcripts of a provider. Any other program writes the format that anybody can write.
+pub fn format_of(session: &SessionKey) -> Format {
+    match session.provider() {
+        "claude-code" => Format::ClaudeCodeJsonl,
+        "codex" => Format::CodexJsonl,
+        _ => Format::GenericJsonl,
+    }
+}
 
 /// What the start of a transcript says.
 #[derive(Clone)]
@@ -85,6 +100,50 @@ impl Places {
         }
         Ok(found)
     }
+}
+
+/// The transcript of a session that only the marker of a commit in `worktree` names (ARCHITECTURE section 5.3): the first
+/// file at the places that the adapter knows that says it is of that session.
+pub fn find(
+    host: &mut impl Host,
+    session: &SessionKey,
+    worktree: &str,
+) -> Result<Option<String>, HostError> {
+    let format = format_of(session);
+    let Some(own) = own_directory(format, |name| host.env(name)) else {
+        return Ok(None);
+    };
+    let today = Moment::from_seconds(host.now() / 1_000_000_000);
+    let candidates = match (format, today) {
+        (Format::ClaudeCodeJsonl, _) => claude_transcripts(session.native(), worktree, &own),
+        (Format::CodexJsonl, Some(today)) => codex_transcripts(session.native(), &own, today),
+        _ => Vec::new(),
+    };
+    for candidate in candidates {
+        let Some((file, steps)) = candidate.names.split_last() else {
+            continue;
+        };
+        // One that goes on with a thread is not its beginning.
+        if matches!(file, Name::Around { .. }) {
+            continue;
+        }
+        for directory in directories(host, candidate.directory, steps)? {
+            for name in names(host, &directory, is_file)? {
+                // Nothing here can unpack a file.
+                if !file.matches(&name) || name.ends_with(PACKED) {
+                    continue;
+                }
+                let path = format!("{directory}/{name}");
+                match started(host, format, &path, STARTS[1]) {
+                    Ok(Some(started)) if started.session == *session => return Ok(Some(path)),
+                    Ok(_) => {}
+                    Err(error) if error.is_not_found() => {}
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// The directories below `top` that the names lead to.

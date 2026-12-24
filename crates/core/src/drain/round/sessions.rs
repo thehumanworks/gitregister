@@ -55,6 +55,7 @@ impl Begun {
                 if unreadable.contains(session.id()) && !round.is_paused {
                     let about = Some(About::Session(session.id().clone()));
                     round.fail(queued.name, (Operation::Capture, Kind::State, about));
+                    round.has_unread_state = true;
                 } else {
                     round.fates.insert(queued.name, Fate::Kept);
                 }

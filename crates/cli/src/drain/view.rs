@@ -1,5 +1,5 @@
-//! What the store knows of the sessions of a round. The ledger is asked for many sessions at once, because each question
-//! costs a start of Git.
+//! What the store knows of the sessions and the commits of a round. The ledger is asked for many sessions at once, because
+//! each question costs a start of Git.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -29,10 +29,12 @@ pub struct View {
 }
 
 impl View {
-    pub fn new(host: &mut impl Host, layout: &Layout) -> Result<View, StoreError> {
-        let mut store = open(host, layout);
-        let head = store.ledger_head()?;
-        let refs = store.session_refs()?;
+    pub fn new(
+        host: &mut impl Host,
+        layout: &Layout,
+        head: Option<CommitId>,
+    ) -> Result<View, StoreError> {
+        let refs = open(host, layout).session_refs()?;
         Ok(View {
             head,
             refs,
@@ -72,6 +74,20 @@ impl View {
             self.parts.push(part);
         }
         Ok(())
+    }
+
+    /// What the ledger has of these commits.
+    pub fn links(
+        &self,
+        host: &mut impl Host,
+        layout: &Layout,
+        commits: &[CommitId],
+    ) -> Result<Ledger, Fault> {
+        let Some(head) = &self.head else {
+            return Ok(Ledger::new());
+        };
+        let part = open(host, layout).read_ledger_part(head, commits, &[]);
+        Ok(part.map_err(|_| Fault::Git)?.ledger)
     }
 
     /// What the ledger says of a session that it was asked about.
