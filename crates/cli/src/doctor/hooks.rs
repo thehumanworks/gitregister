@@ -156,24 +156,35 @@ impl Hooks {
             let fix = if is_shared { again(program) } else { init };
             return fail(format!("not in effect: {}", wrong.join("; ")), fix);
         }
-        let twice = hooks
-            .iter()
-            .filter(|(_, (is, _))| (is.by_file.is_some() || is.by_hand) && is.by_setting.is_some());
-        let twice: Vec<&str> = twice.map(|(name, _)| *name).collect();
+        // Each of these notes everything twice.
+        let names = |is_twice: &dyn Fn(&InEffect) -> bool| {
+            let twice = hooks.iter().filter(|(_, (is, _))| is_twice(is));
+            twice.map(|(name, _)| *name).collect::<Vec<&str>>()
+        };
+        let by_setting =
+            names(&|is| (is.by_file.is_some() || is.by_hand) && is.by_setting.is_some());
+        let by_hand = names(&|is| is.by_file.is_some() && is.by_hand);
+        let twice: Vec<String> = [
+            ("as files and in the configuration", by_setting),
+            (
+                "by the lines of init and by a call that was added by hand",
+                by_hand,
+            ),
+        ]
+        .into_iter()
+        .filter(|(_, names)| !names.is_empty())
+        .map(|(how, names)| format!("installed twice, {how}: {}", names.join(", ")))
+        .collect();
         if !twice.is_empty() {
-            // Beside lines whose program is gone a plain `init` leaves the configuration.
-            let fix = if self.is_missing_in_shared() {
-                again(program)
-            } else {
-                init
+            // What a plain `init` leaves in a directory that others use: lines beside a call, and lines whose program is gone,
+            // beside which it leaves the configuration too.
+            let mut each = Hook::ALL.into_iter().enumerate();
+            let is_left = each.any(|(at, hook)| state.is_shared(at) && state.calls_twice(at, hook));
+            let fix = match is_left || self.is_missing_in_shared() {
+                true => again(program),
+                false => init,
             };
-            return warn(
-                format!(
-                    "installed twice, as files and in the configuration: {}",
-                    twice.join(", ")
-                ),
-                fix,
-            );
+            return fail(twice.join("; "), fix);
         }
         // Here each is there in one way.
         let by_file = hooks.iter().filter(|(_, (is, _))| is.by_setting.is_none());

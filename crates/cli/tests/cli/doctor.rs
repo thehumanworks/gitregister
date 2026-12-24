@@ -442,7 +442,8 @@ fn the_lock_is_free_or_held_or_not_supported() {
     assert_eq!(fixture.everything(), before);
 
     let mut host = with_git("git version 2.50.0\n");
-    host.append("/code/.git/register/lock", b"").unwrap();
+    host.write_file_atomic("/code/.git/register/lock", b"")
+        .unwrap();
     host.without_locks = true;
     // The three questions about hooks.
     let hooks_path = "config --get --type=path -z core.hooksPath";
@@ -711,7 +712,8 @@ fn a_file_without_an_object_id_in_the_way_is_named() {
 #[test]
 fn a_lock_that_cannot_be_taken_is_a_failure_with_its_reason() {
     let mut host = with_git("git version 2.50.0\n");
-    host.append("/code/.git/register/lock", b"").unwrap();
+    host.write_file_atomic("/code/.git/register/lock", b"")
+        .unwrap();
     host.lock_errors.push_back(std::io::ErrorKind::OutOfMemory);
     let ran = run_on(&["doctor"], &mut fake(host, Ok(layout())));
     let found = "the lock cannot be taken, and nothing is recorded until it can: Cannot lock \"/code/.git/register/lock\": out of memory";

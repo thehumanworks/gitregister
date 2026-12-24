@@ -22,10 +22,17 @@ fn layout() -> Layout {
     }
 }
 
+/// A machine with the directory of the register, which a line needs.
+fn fake() -> FakeHost {
+    let mut host = FakeHost::new();
+    host.create_dir("/code/.git/register").unwrap();
+    host
+}
+
 // REQ-NFR-006
 #[test]
 fn a_line_has_the_time_the_names_the_numbers_and_the_ids() {
-    let mut host = FakeHost::new();
+    let mut host = fake();
     host.now = 1_766_000_000_999_999_999;
     let id = "a".repeat(40);
     let entry = Entry::new("drain", Kind::ProgramFailed)
@@ -78,7 +85,7 @@ fn a_line_of_the_drain_has_the_form_of_the_log() {
         (parts, "drain-capture parts".to_string()),
         (commit, format!("drain-link git commit={}", &id[..40])),
     ] {
-        let mut host = FakeHost::new();
+        let mut host = fake();
         write(&mut host, &layout(), &Entry::of_drain(&line)).unwrap();
         let written = String::from_utf8(host.file("/code/.git/register/log").unwrap().to_vec());
         assert_eq!(written.unwrap(), format!("0 {expected}\n"));
@@ -150,7 +157,7 @@ fn of_an_error_only_its_kind_and_its_number_are_logged() {
         ),
         (HostError::NotAFile { path: secret() }, "io"),
     ] {
-        let mut host = FakeHost::new();
+        let mut host = fake();
         write(&mut host, &layout(), &Entry::of("hook", &error)).unwrap();
         let line = String::from_utf8(host.file("/code/.git/register/log").unwrap().to_vec());
         assert_eq!(line.unwrap(), format!("0 hook {expected}\n"));
@@ -165,7 +172,11 @@ fn a_full_log_becomes_the_older_one_of_two() {
     let layout = host.discover().unwrap();
     let register = layout.register();
     let at = |name: &str| format!("{register}/{name}");
-    // The first failure can come before there is a register.
+    // A failure where there is no register, or no longer one, makes none (REQ-INST-004).
+    let none = write(&mut host, &layout, &Entry::new("none", Kind::Io));
+    assert!(none.unwrap_err().is_not_found());
+    assert!(!std::fs::exists(&register).unwrap());
+    std::fs::create_dir(&register).unwrap();
     write(&mut host, &layout, &Entry::new("first", Kind::Io)).unwrap();
 
     let line = host.read_file(&at("log"), 99).unwrap();
@@ -201,7 +212,7 @@ fn a_full_log_becomes_the_older_one_of_two() {
 // REQ-NFR-006
 #[test]
 fn a_wrong_input_is_a_line_and_nothing_of_the_input() {
-    let mut host = FakeHost::new();
+    let mut host = fake();
     host.now = 1_766_000_000_000_000_000;
     let entry = Entry::new("hook-agent", Kind::Input);
     write(&mut host, &layout(), &entry).unwrap();

@@ -4,12 +4,14 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use register_cli::Machine;
+use register_host::fake::FakeHost;
 use register_host::{
     EntryKind, HookPlace, Host, HostError, Layout, Listing, Locked, Metadata, Output, RealHost,
     Repo,
 };
 
-use crate::real;
+use crate::machines::{Writes, busy, fake, layout, unsupported, watched};
+use crate::{Fixture, real};
 
 /// How a call goes wrong.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -416,13 +418,13 @@ impl Host for &mut Disturbed {
         self.locked += 1;
         if self.busy > 0 {
             self.busy -= 1;
-            return Ok(Locked::Busy);
-        }
-        if self.without_locks {
-            return Ok(Locked::Unsupported);
+            return busy(&mut self.host, path);
         }
         if let Some(before_lock) = &mut self.before_lock {
             before_lock();
+        }
+        if self.without_locks {
+            return unsupported(&mut self.host, path);
         }
         self.whole(|host| host.try_lock(path))
     }
@@ -438,4 +440,32 @@ impl Host for &mut Disturbed {
     fn now(&self) -> u64 {
         self.now
     }
+}
+
+// REQ-INST-004: whatever a machine of the tests is told to say of locks, it says nothing of one whose directory is gone, as
+// the real one. Otherwise a command that relies on the directory would pass its test.
+#[test]
+fn no_machine_of_the_tests_has_a_lock_without_its_directory() {
+    fn is_refused(mut host: impl Host, path: &str) {
+        let refused = host.try_lock(path).unwrap_err();
+        let gone = refused.is_not_found()
+            && matches!(&refused, HostError::Io { operation: "lock", path: of, .. } if of == path);
+        assert!(gone, "{refused:?}");
+        assert!(host.append(path, b"x").unwrap_err().is_not_found());
+    }
+    let fixture = Fixture::with_store("sha1");
+    let directory = format!("{}/gone", fixture.register());
+    let lock = format!("{directory}/lock");
+    for (busy, without_locks) in [(0, false), (1, false), (0, true)] {
+        let mut machine = Disturbed::new(&fixture.code);
+        (machine.busy, machine.without_locks, machine.drains) = (busy, without_locks, true);
+        is_refused(&mut machine, &lock);
+        let mut machine = watched(real(&fixture.code));
+        (machine.without_locks, machine.writes) = (without_locks, Writes::Kept);
+        is_refused(&mut machine, &lock);
+        let mut machine = fake(FakeHost::new(), Ok(layout()));
+        (machine.without_locks, machine.writes) = (without_locks, Writes::Kept);
+        is_refused(&mut machine, &lock);
+    }
+    assert!(!std::fs::exists(directory).unwrap());
 }

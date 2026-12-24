@@ -27,7 +27,7 @@ const FIXED: [&str; 5] = [
 fn with_file(layout: &Layout, path: &str, age: u64) -> FakeHost {
     let mut fake = FakeHost::new();
     fake.now = NOW;
-    fake.append(path, b"of a killed writer").unwrap();
+    fake.write_file_atomic(path, b"of a killed writer").unwrap();
     let made = Metadata {
         mode: 0o600,
         modified: NOW - age,
@@ -35,7 +35,7 @@ fn with_file(layout: &Layout, path: &str, age: u64) -> FakeHost {
         kind: EntryKind::File,
     };
     fake.metadata.insert(path.to_string(), made);
-    fake.append(&layout.lock(), b"").unwrap();
+    fake.write_file_atomic(&layout.lock(), b"").unwrap();
     let format = "--format=%(refname) %(objectname)";
     let args = ["for-each-ref", format, "refs/register/tmp"];
     let nothing = Output {

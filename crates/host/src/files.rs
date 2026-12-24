@@ -156,9 +156,9 @@ fn create(temporary: Temporary, at: &Path) -> io::Result<bool> {
     }
 }
 
-/// Adds `line` at the end of the file at `at` with one write.
+/// Adds `line` at the end of the file at `at` with one write. It makes no directory: the register can have been deleted
+/// just now, and is not to be there again.
 pub(crate) fn append(at: &Path, line: &[u8]) -> io::Result<()> {
-    create_parent(at)?;
     private_file().append(true).open(at)?.write_all(line)
 }
 
@@ -363,8 +363,8 @@ fn arrange(found: Vec<(OsString, EntryKind, u64)>) -> Listing {
 /// there are no locks is an error (DECISIONS D35).
 pub(crate) fn open_lock(at: &Path) -> io::Result<(File, Locked)> {
     let file = match File::open(at) {
+        // It makes no directory, as `append`.
         Err(error) if error.kind() == ErrorKind::NotFound => {
-            create_parent(at)?;
             open_or_create(at)?;
             File::open(at)
         }

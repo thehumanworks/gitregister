@@ -127,7 +127,7 @@ pub trait Host {
         new: &[u8],
         mode: u32,
     ) -> Result<bool, HostError>;
-    /// Adds a line with one write at the end of a file, which it creates.
+    /// Adds a line with one write at the end of a file, which it creates in a directory that is there.
     fn append(&mut self, path: &str, line: &[u8]) -> Result<(), HostError>;
     /// Gives a file another name in the same filesystem. It replaces a file that has that name, and creates the directory
     /// for it.
@@ -163,8 +163,9 @@ pub trait Host {
     /// What a symbolic link says it leads to, whether that is there or not. It can be a relative path, which starts at the
     /// directory of the link.
     fn read_link(&mut self, path: &str) -> Result<String, HostError>;
-    /// Takes the lock on a file, which it creates and which stays. It never waits. The operating system
-    /// releases the lock when this process ends, however it ends, and every Git that was given it has ended too.
+    /// Takes the lock on a file, which it creates in a directory that is there, and which stays. It never waits. The
+    /// operating system releases the lock when this process ends, however it ends, and every Git that was given it has
+    /// ended too.
     /// An error says nothing about others, who can have the lock or get it: whoever gets one must not write.
     fn try_lock(&mut self, path: &str) -> Result<Locked, HostError>;
     /// What [`Host::try_lock`] would answer now, or none when there is no such file. It creates nothing and has no lock

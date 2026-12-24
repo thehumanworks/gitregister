@@ -96,6 +96,37 @@ pub fn watched(mut host: RealHost) -> With<RealHost> {
     }
 }
 
+/// The answer to a request for a lock where the filesystem has none. As on a real one the file is there then, and without
+/// its directory there is no answer.
+pub fn unsupported(host: &mut impl Host, path: &str) -> Result<Locked, HostError> {
+    let made = host.append(path, b"").map_err(|error| of_lock(error, path));
+    made.map(|()| Locked::Unsupported)
+}
+
+/// The answer to a request for a lock that somebody else is said to have. The directory of its file is there then, and so
+/// is the file, which a test puts there only if it looks at it.
+pub fn busy(host: &mut impl Host, path: &str) -> Result<Locked, HostError> {
+    let directory = path
+        .rsplit_once('/')
+        .map_or("/", |(directory, _)| directory);
+    let there = host.metadata(directory);
+    there.map_err(|error| of_lock(error, path))?;
+    Ok(Locked::Busy)
+}
+
+/// The same failure as one of the lock.
+fn of_lock(error: HostError, lock: &str) -> HostError {
+    match error {
+        HostError::Io { kind, code, .. } => HostError::Io {
+            operation: "lock",
+            path: lock.to_string(),
+            kind,
+            code,
+        },
+        other => other,
+    }
+}
+
 /// What a program that ended well printed.
 pub fn printed(text: &str) -> Result<Output, HostError> {
     Ok(Output {
@@ -309,7 +340,7 @@ impl<H: Host> Host for &mut With<H> {
         let without_locks = self.without_locks;
         let host = self.note(format!("try_lock {path}"));
         match without_locks {
-            true => Ok(Locked::Unsupported),
+            true => unsupported(host, path),
             false => host.try_lock(path),
         }
     }

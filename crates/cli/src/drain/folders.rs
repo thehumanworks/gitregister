@@ -95,7 +95,7 @@ mod tests {
             "/real/projects/p/a.jsonl",
             "/else/a.jsonl",
         ] {
-            host.append(file, b"x").unwrap();
+            host.write_file_atomic(file, b"x").unwrap();
         }
         for (link, target) in [
             ("/moved", "/real"),

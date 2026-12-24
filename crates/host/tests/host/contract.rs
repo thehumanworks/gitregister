@@ -20,6 +20,7 @@ fn on_both(body: fn(&mut dyn Host, &str)) {
     let mut fake = FakeHost::new();
     fake.now = 1_766_000_000_000_000_000;
     fake.env.insert("HOME".to_string(), "/dev/null".to_string());
+    fake.create_dir("/fake").unwrap();
     body(&mut fake, "/fake");
 }
 
@@ -468,14 +469,15 @@ fn the_entries_of_a_directory_are_shown_until_it_is_enough() {
 #[test]
 fn only_names_that_are_not_utf8_are_moved() {
     on_both(|host, root| {
-        host.append(&format!("{root}/events/a"), b"x").unwrap();
+        host.write_file_atomic(&format!("{root}/events/a"), b"x")
+            .unwrap();
         let (events, aside) = (format!("{root}/events"), format!("{root}/aside"));
         assert_eq!(host.move_unnamed(&events, &aside), Ok(0));
         assert_eq!(host.read_file(&format!("{events}/a"), 9), Ok(b"x".to_vec()));
         assert!(host.metadata(&aside).unwrap_err().is_not_found());
     });
     let mut fake = FakeHost::new();
-    fake.append("/events/a", b"x").unwrap();
+    fake.write_file_atomic("/events/a", b"x").unwrap();
     fake.unnamed.insert("/events".to_string(), 3);
     let mut seen = Vec::new();
     fake.visit_dir("/events", &mut |name, _| {
@@ -516,6 +518,44 @@ fn a_probe_of_a_lock_does_not_create_or_keep_it() {
             host.probe_lock(&lock) == Ok(Some(Locked::Held))
         });
         take(host, &lock);
+    });
+}
+
+// REQ-INST-004: neither a lock nor a line makes the directory again that somebody deleted a moment ago. The fake says so
+// too, or a test of a caller that relies on the directory would pass.
+#[test]
+fn a_lock_and_a_line_make_no_directory() {
+    on_both(|host, root| {
+        host.write_file_atomic(&format!("{root}/file"), b"x")
+            .unwrap();
+        for (directory, expected) in [
+            ("gone", ErrorKind::NotFound),
+            ("gone/deep", ErrorKind::NotFound),
+            ("file", ErrorKind::NotADirectory),
+            ("file/deep", ErrorKind::NotADirectory),
+        ] {
+            let path = format!("{root}/{directory}/name");
+            for (name, refused) in [
+                ("lock", host.try_lock(&path).map(drop)),
+                ("append to", host.append(&path, b"x\n")),
+            ] {
+                let Err(HostError::Io {
+                    operation, kind, ..
+                }) = refused
+                else {
+                    panic!("{path}: {refused:?}");
+                };
+                assert_eq!((operation, kind), (name, expected), "{path}");
+            }
+        }
+        let gone = host.metadata(&format!("{root}/gone")).unwrap_err();
+        assert!(gone.is_not_found());
+        // Where the directory is there, both work.
+        host.write_file_atomic(&format!("{root}/gone/deep/x"), b"")
+            .unwrap();
+        let (lock, log) = (format!("{root}/gone/lock"), format!("{root}/gone/log"));
+        assert_eq!(host.try_lock(&lock), Ok(Locked::Held));
+        assert_eq!(host.append(&log, b"x\n"), Ok(()));
     });
 }
 
@@ -617,6 +657,7 @@ fn the_fake_fails_a_lock_and_lets_another_process_act_at_a_chosen_call() {
 #[test]
 fn the_fake_lists_as_many_entries_as_the_real_one() {
     let mut fake = FakeHost::new();
+    fake.create_dir("/many").unwrap();
     for number in 0..MAX_DIR_ENTRIES {
         fake.append(&format!("/many/{number}"), b"").unwrap();
     }

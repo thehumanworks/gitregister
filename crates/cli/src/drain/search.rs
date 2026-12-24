@@ -205,7 +205,7 @@ mod tests {
         host.now = 1_800_000_000_000_000_000;
         host.env.insert("HOME".to_string(), "/me".to_string());
         for (path, text) in files {
-            host.append(path, text.as_bytes()).unwrap();
+            host.write_file_atomic(path, text.as_bytes()).unwrap();
         }
         host
     }
@@ -234,7 +234,7 @@ mod tests {
         assert_eq!(found(&mut host, "claude-code:s", 99), at);
         // The likely place comes first.
         let own = "/moved/projects/-w/s.jsonl";
-        host.append(own, claude("s").as_bytes()).unwrap();
+        host.write_file_atomic(own, claude("s").as_bytes()).unwrap();
         assert_eq!(found(&mut host, "claude-code:s", 99).as_deref(), Some(own));
     }
 

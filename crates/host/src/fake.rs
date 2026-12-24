@@ -110,6 +110,11 @@ impl FakeHost {
         self.files.get(path).map(Vec::as_slice)
     }
 
+    /// Makes the directory at `path` and those above it. On the real machine the test does this itself.
+    pub fn create_dir(&mut self, path: &str) -> Result<(), HostError> {
+        self.make_parents("create", &format!("{path}/"))
+    }
+
     /// Counts a call, and lets the other process act before it.
     fn begin(&mut self) {
         self.calls += 1;
@@ -209,6 +214,20 @@ impl FakeHost {
         self.make_parents(operation, path)?;
         self.files.insert(path.to_string(), bytes);
         Ok(())
+    }
+
+    /// Refuses a file whose directory is not there, for the calls that make none.
+    fn need_parent(&self, operation: &'static str, path: &str) -> Result<(), HostError> {
+        let parent = path.rsplit_once('/').map_or("", |(parent, _)| parent);
+        if parent.is_empty() || self.dirs.contains(parent) {
+            return Ok(());
+        }
+        let mut above = path.match_indices('/').filter_map(|(at, _)| path.get(..at));
+        let kind = match above.any(|at| self.files.contains_key(at)) {
+            true => ErrorKind::NotADirectory,
+            false => ErrorKind::NotFound,
+        };
+        Err(refusal(operation, path, kind))
     }
 
     fn make_parents(&mut self, operation: &'static str, path: &str) -> Result<(), HostError> {
@@ -315,6 +334,7 @@ impl Host for FakeHost {
 
     fn append(&mut self, path: &str, line: &[u8]) -> Result<(), HostError> {
         self.begin();
+        self.need_parent("append to", path)?;
         let mut bytes = self.files.get(path).cloned().unwrap_or_default();
         bytes.extend_from_slice(line);
         self.put("append to", path, bytes)
@@ -433,6 +453,7 @@ impl Host for FakeHost {
     fn try_lock(&mut self, path: &str) -> Result<Locked, HostError> {
         self.begin();
         if !self.files.contains_key(path) {
+            self.need_parent("lock", path)?;
             self.put("lock", path, Vec::new())?;
         }
         if let Some(kind) = self.lock_errors.pop_front() {

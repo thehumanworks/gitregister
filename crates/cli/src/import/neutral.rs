@@ -38,7 +38,7 @@ mod tests {
     fn a_temporary_directory_has_two_names() {
         let mut host = FakeHost::new();
         for file in ["/private/tmp/x", "/private/var/tmp/x", "/me/.codex/x"] {
-            host.append(file, b"").unwrap();
+            host.write_file_atomic(file, b"").unwrap();
         }
         for (link, target) in [("/tmp", "/private/tmp"), ("/var", "/private/var")] {
             host.links.insert(link.to_string(), target.to_string());

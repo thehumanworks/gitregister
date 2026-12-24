@@ -203,7 +203,7 @@ fn places(file: &[u8], marker: &str) -> impl Iterator<Item = (usize, usize)> {
 /// Whether the first line of a script names one of the shells, directly or through `env`, with or without its `-S`.
 ///
 /// A carriage return is part of the last word, as it is to the system that runs the script.
-fn is_shell(line: &[u8]) -> bool {
+pub(super) fn is_shell(line: &[u8]) -> bool {
     let line = line.strip_suffix(b"\n").unwrap_or(line);
     if line.contains(&b'\r') {
         return false;

@@ -67,7 +67,8 @@ mod tests {
         let mut host = FakeHost::new();
         for (name, text) in [("log", log), ("log.1", older)] {
             if let Some(text) = text {
-                host.append(&format!("/r/{name}"), text.as_bytes()).unwrap();
+                host.write_file_atomic(&format!("/r/{name}"), text.as_bytes())
+                    .unwrap();
             }
         }
         let failure = read(&mut host, "/r").unwrap()?;
@@ -131,7 +132,8 @@ mod tests {
     #[test]
     fn a_log_of_any_bytes_is_read() {
         let mut host = FakeHost::new();
-        host.append("/r/log", b"5 drain io\n\xff\xfe\n\n").unwrap();
+        host.write_file_atomic("/r/log", b"5 drain io\n\xff\xfe\n\n")
+            .unwrap();
         assert_eq!(read(&mut host, "/r").unwrap().unwrap().operation, "drain");
     }
 }

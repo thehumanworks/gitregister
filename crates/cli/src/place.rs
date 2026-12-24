@@ -82,8 +82,8 @@ pub fn wait_for_lock(machine: &mut impl Machine, path: &str) -> Result<Option<Lo
     wait_while(machine, path, |_| Ok(()))
 }
 
-/// The same for a drain, which nobody told that somebody deletes the register. Asking for a lock creates its file and the
-/// directory of it, so it asks only while there is a store. The error is [`HostError::NoStore`] when there is none.
+/// The same for a drain, which nobody told that somebody deletes the register. Asking for a lock creates its file, so it
+/// asks only while there is a store. The error is [`HostError::NoStore`] when there is none.
 pub fn wait_for_lock_of_store(
     machine: &mut impl Machine,
     layout: &Layout,
@@ -92,7 +92,11 @@ pub fn wait_for_lock_of_store(
         StoreState::Absent => Err(HostError::NoStore),
         StoreState::Broken | StoreState::Present => Ok(()),
     };
-    let locked = wait_while(machine, &layout.lock(), is_there)?;
+    let locked = match wait_while(machine, &layout.lock(), is_there) {
+        // The directory of the file went after the look.
+        Err(error) if error.is_not_found() => return Err(HostError::NoStore),
+        locked => locked?,
+    };
     // The deletion takes the store first and the lock file later, so a lock on a new file is seen here.
     if let Err(error) = is_there(machine) {
         let _ = machine.unlock(&layout.lock());

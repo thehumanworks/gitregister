@@ -321,14 +321,15 @@ mod tests {
             ),
         ] {
             let mut host = FakeHost::new();
-            host.append("/w/.git", link.as_bytes()).unwrap();
-            host.append(&format!("{directory}/rebase-merge/done"), b"")
+            host.write_file_atomic("/w/.git", link.as_bytes()).unwrap();
+            host.write_file_atomic(&format!("{directory}/rebase-merge/done"), b"")
                 .unwrap();
             assert_eq!(stand(&mut host, 50, "/w/", "a"), [Standing::Busy]);
         }
         // The environment names the Git directory of this one.
         let mut host = FakeHost::new();
-        host.append("/code/.git/sequencer/todo", b"").unwrap();
+        host.write_file_atomic("/code/.git/sequencer/todo", b"")
+            .unwrap();
         let mut layout = layout(50);
         layout.worktree = Some("/tree".to_string());
         assert_eq!(is_busy(&mut host, &layout, "/tree"), Ok(true));
@@ -336,7 +337,8 @@ mod tests {
         assert_eq!(is_busy(&mut host, &layout, "/gone"), Ok(false));
         // A file of that name is none.
         let mut host = FakeHost::new();
-        host.append("/code/.git/rebase-merge", b"").unwrap();
+        host.write_file_atomic("/code/.git/rebase-merge", b"")
+            .unwrap();
         assert_eq!(is_busy(&mut host, &layout, "/tree"), Ok(false));
     }
 }

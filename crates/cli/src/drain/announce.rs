@@ -177,7 +177,7 @@ mod tests {
         // Of two that seem to run the last one is told of.
         let mut two = host.clone();
         two.now += HOUR / 2;
-        two.append(&format!("{DRAINS}/{:020}-0", two.now), b"")
+        two.write_file_atomic(&format!("{DRAINS}/{:020}-0", two.now), b"")
             .unwrap();
         assert_eq!(running(&mut two, &layout()), Ok(Some(0)));
         // The clock was set back by more than an hour, so nobody knows how old it is.
@@ -194,7 +194,7 @@ mod tests {
         host.now = 5 * HOUR;
         for number in 0..MAX_DIR_ENTRIES - 1 {
             let path = format!("{DRAINS}/{number:020}-0");
-            host.append(&path, b"").unwrap();
+            host.write_file_atomic(&path, b"").unwrap();
         }
         let before = names(&mut host);
         let announced = announce(&mut host, &layout());
@@ -208,14 +208,16 @@ mod tests {
     fn a_strange_file_counts_by_its_time() {
         let mut host = FakeHost::new();
         host.now = HOUR;
-        host.append(&format!("{DRAINS}/x-y"), b"").unwrap();
+        host.write_file_atomic(&format!("{DRAINS}/x-y"), b"")
+            .unwrap();
         assert_eq!(running(&mut host, &layout()), Ok(Some(0)));
         assert_eq!(announce(&mut host, &layout()), Ok(None));
         assert_eq!(names(&mut host), ["x-y"]);
         // A directory is nothing that a drain makes, and none could remove it.
         let mut host = FakeHost::new();
         host.now = HOUR;
-        host.append(&format!("{DRAINS}/directory/x"), b"").unwrap();
+        host.write_file_atomic(&format!("{DRAINS}/directory/x"), b"")
+            .unwrap();
         assert_eq!(running(&mut host, &layout()), Ok(None));
         assert!(announce(&mut host, &layout()).unwrap().is_some());
     }

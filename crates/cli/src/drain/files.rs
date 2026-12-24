@@ -165,7 +165,8 @@ mod tests {
         let name = |end: &str| format!("/d/rollout-x-{THREAD}{end}.jsonl");
         let mut host = FakeHost::new();
         for (end, day) in files {
-            host.append(&name(end), file(*day).as_bytes()).unwrap();
+            host.write_file_atomic(&name(end), file(*day).as_bytes())
+                .unwrap();
         }
         let session = SessionKey::new(&format!("codex:{THREAD}")).unwrap();
         let parts = files.iter().map(|(end, _)| {

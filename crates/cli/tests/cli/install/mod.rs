@@ -3,6 +3,7 @@
 
 mod agents;
 mod asked;
+mod by_hand;
 mod doctor;
 mod drained;
 pub mod machine;

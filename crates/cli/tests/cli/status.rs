@@ -313,7 +313,7 @@ fn a_directory_with_too_many_events_is_a_lower_bound() {
     let mut host = FakeHost::new();
     let register = "/code/.git/register";
     for number in 0..=register_host::MAX_DIR_ENTRIES as u64 {
-        host.append(&format!("{register}/events/{}", event(number)), b"")
+        host.write_file_atomic(&format!("{register}/events/{}", event(number)), b"")
             .unwrap();
     }
     let ran = run_on(&["status"], &mut fake(host, Ok(layout())));
@@ -330,10 +330,10 @@ fn a_directory_with_too_many_events_is_a_lower_bound() {
 fn entries_that_are_no_events_are_counted_apart() {
     let mut host = FakeHost::new();
     let register = "/code/.git/register";
-    host.append(&format!("{register}/events/{}", event(1)), b"")
+    host.write_file_atomic(&format!("{register}/events/{}", event(1)), b"")
         .unwrap();
     for number in 0..register_host::MAX_DIR_ENTRIES {
-        host.append(&format!("{register}/events/x{number}"), b"")
+        host.write_file_atomic(&format!("{register}/events/x{number}"), b"")
             .unwrap();
     }
     let status = |host: &FakeHost| {
@@ -352,7 +352,8 @@ fn entries_that_are_no_events_are_counted_apart() {
     assert_eq!(bounds, Json::Array(vec![]));
 
     // The last one is not looked at, and it could be an event.
-    host.append(&format!("{register}/events/y"), b"").unwrap();
+    host.write_file_atomic(&format!("{register}/events/y"), b"")
+        .unwrap();
     let (out, numbers, bounds) = status(&host);
     assert_eq!(row(&out, "waiting"), "at least 1 event, 0 failed");
     let line = "(at least 100,000 other entries in the directory of the events are not counted)\n";
@@ -488,7 +489,7 @@ fn the_events_that_wait_are_told_apart() {
 fn an_empty_register_costs_one_question() {
     let mut host = FakeHost::new();
     let store = "/code/.git/register/store.git";
-    host.append(&format!("{store}/HEAD"), b"ref: refs/heads/main\n")
+    host.write_file_atomic(&format!("{store}/HEAD"), b"ref: refs/heads/main\n")
         .unwrap();
     let args = [
         "for-each-ref",

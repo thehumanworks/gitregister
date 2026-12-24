@@ -61,7 +61,8 @@ fn uninstall(machine: &mut impl Machine, asked: &Asked, program: &str) -> Result
     );
     let why_left = (!asked.shared_hooks).then_some(why_left.as_str());
     let steps = state.uninstall(machine, why_left, &manner);
-    let has_shared_lines = why_left.is_some() && state.has_shared_lines();
+    let is_still_called =
+        (why_left.is_some() && state.has_shared_lines()) || state.has_call_by_hand();
     let mut has_failed = steps.iter().any(Step::has_failed);
     let mut lines = section("Git hooks:", "No Git hook of gitregister is here.", &steps);
     let has_register = lock.is_some();
@@ -95,7 +96,7 @@ fn uninstall(machine: &mut impl Machine, asked: &Asked, program: &str) -> Result
             if !asked.agents && !steps.is_empty() {
                 lines.push(format!("  Sessions of these agents are still noted there; '{program} pause' stops that."));
             }
-            if has_shared_lines {
+            if is_still_called {
                 lines.push(format!("  Commits here are still noted there, by the hooks that were left; '{program} pause' stops that."));
             }
         }

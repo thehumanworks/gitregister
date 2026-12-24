@@ -8,7 +8,7 @@ use crate::doctor::{check, expect};
 
 /// Two repositories of one user whose hooks are in one directory, set for both in `scope`. The lines in it are of the
 /// program of the first.
-fn two(scope: &str) -> ([World; 2], String) {
+pub fn two(scope: &str) -> ([World; 2], String) {
     let first = World::new();
     let mut second = World::new();
     let home = first.dir.at("home");
@@ -23,15 +23,22 @@ fn two(scope: &str) -> ([World; 2], String) {
     ([first, second], shared)
 }
 
-/// Commits, and says whether that left its event.
-fn captures(world: &World) -> bool {
+/// Commits, and says how many events that left.
+pub fn events(world: &World) -> usize {
     let _queue = world.hold_queue();
     world.take();
     world.git(&["commit", "-q", "--allow-empty", "-m", "x"]);
-    match world.take().kinds[..] {
-        [] => false,
-        ["commit"] => true,
-        ref other => panic!("{other:?}"),
+    let kinds = world.take().kinds;
+    assert!(kinds.iter().all(|kind| *kind == "commit"), "{kinds:?}");
+    kinds.len()
+}
+
+/// Commits, and says whether that left its event.
+pub fn captures(world: &World) -> bool {
+    match events(world) {
+        0 => false,
+        1 => true,
+        more => panic!("{more} events"),
     }
 }
 
@@ -86,7 +93,7 @@ fn uninstall_leaves_the_hooks_of_another_repository() {
 }
 
 /// Puts the hooks into the configuration, and leaves the lines alone, which a move from one way to the other might not.
-fn install_in_config(world: &World, shared: &str, scope: &str) {
+pub fn install_in_config(world: &World, shared: &str, scope: &str) {
     let nothing = world.dir.at("nothing");
     world.git(&["config", "core.hooksPath", &nothing]);
     world.ok(&["init", "--hooks", "config", "--no-agents"]);
@@ -97,7 +104,7 @@ fn install_in_config(world: &World, shared: &str, scope: &str) {
 }
 
 /// The sections of our hooks in the configuration of a repository.
-fn sections(world: &World) -> usize {
+pub fn sections(world: &World) -> usize {
     let config = read(&world.dir.at("code/.git/config"));
     config.matches("[hook \"gitregister-").count()
 }
@@ -197,7 +204,7 @@ fn init_says_when_the_shared_lines_do_not_work() {
         if is_program_gone {
             let twice = "installed twice, as files and in the configuration";
             let ran = second.run(&["doctor"]);
-            expect(&ran, "git hooks", "warn", twice, Some(again));
+            expect(&ran, "git hooks", "fail", twice, Some(again));
         }
         second.ok(&["uninstall"]);
         let ran = second.run(&["doctor"]);

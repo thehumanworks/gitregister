@@ -2,6 +2,8 @@
 //! them. The script can be of any language, so this looks for the command and not for the text that `init` printed.
 
 use super::Hook;
+use super::file::is_shell;
+use super::shell::run;
 
 /// The names of the program, and of the variable that has its path in the line that `init` prints.
 const NAMES: [&str; 3] = ["gitregister", "git-register", "gitregister_bin"];
@@ -12,12 +14,20 @@ const COMMENTS: [&str; 3] = ["#", "//", "--"];
 /// Whether `file` has a call of the program for `hook` outside of a comment: its name or path, a variable in a script that
 /// names it, or `git register`, and right after that `hook` and the name of the hook.
 ///
-/// Known limits: the words of a message that is printed look like a call, and so does a comment of another form.
+/// In a shell script, which its first line tells, the words that `echo` and `printf` print and the lines of a here-document are no call.
+///
+/// Known limits: in a script of another language the words of a message that is printed look like a call, and so does a
+/// comment of another form.
 pub fn calls(file: &[u8], hook: Hook) -> bool {
     let text = String::from_utf8_lossy(file);
-    let lines: Vec<Vec<&str>> = text.lines().map(|line| words(code(line))).collect();
+    let mut lines: Vec<Vec<&str>> = text.lines().map(|line| words(code(line))).collect();
     let has_name = lines.iter().flatten().any(|word| is_program(word));
     let is_program = |word: &str| is_program(word) || (has_name && word.starts_with('$'));
+    let run =
+        is_shell(file.split(|byte| *byte == b'\n').next().unwrap_or_default()).then(|| run(&text));
+    if let Some(run) = &run {
+        lines = run.lines().map(words).collect();
+    }
     lines.iter().any(|words| {
         let by_git = ["git", "register", "hook", hook.name()];
         words.windows(4).any(|four| four == by_git)

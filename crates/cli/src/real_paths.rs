@@ -112,7 +112,7 @@ mod tests {
     fn a_path_is_resolved_as_far_as_it_is_there() {
         let mut host = FakeHost::new();
         for file in ["/w/private/x", "/w/src/a", "/far/deep/x"] {
-            host.append(file, b"").unwrap();
+            host.write_file_atomic(file, b"").unwrap();
         }
         for (link, target) in [
             ("/l", "/w"),
@@ -158,7 +158,7 @@ mod tests {
     #[test]
     fn a_place_is_certain_or_none() {
         let mut host = FakeHost::new();
-        host.append("/w/src/a", b"").unwrap();
+        host.write_file_atomic("/w/src/a", b"").unwrap();
         host.links.insert("/l".to_string(), "/w".to_string());
         host.links.insert("/w/up".to_string(), "/n/..".to_string());
         for (path, expected) in [

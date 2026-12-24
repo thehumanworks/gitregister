@@ -13,7 +13,7 @@ use register_host::{EntryKind, Host, HostError, Layout, Locked};
 
 use crate::advice;
 use crate::machine::Machine;
-use crate::place::{take_lock, there, wait_for_lock_of_store};
+use crate::place::{there, wait_for_lock, wait_for_lock_of_store};
 use step::Done;
 
 /// What is at the path of a file that hooks are read from.
@@ -173,12 +173,17 @@ pub fn take_lock_of_hooks(
     if !has_register(machine, layout).map_err(of_host)? {
         return Ok(None);
     }
-    match wait_for_lock_of_store(machine, layout) {
+    let mut locked = wait_for_lock_of_store(machine, layout);
+    if locked == Err(HostError::NoStore) && has_register(machine, layout).map_err(of_host)? {
+        // A directory without a store in it has a lock too.
+        locked = wait_for_lock(machine, &layout.lock());
+    }
+    match locked {
         Ok(Some(lock)) => Ok(Some(lock)),
         Ok(None) => Err("another gitregister command is running; try again.".to_string()),
-        // Somebody deleted the register while this waited, or there is a directory without a store in it.
-        Err(HostError::NoStore) if !has_register(machine, layout).map_err(of_host)? => Ok(None),
-        Err(HostError::NoStore) => take_lock(machine, &layout.lock(), program).map(Some),
+        // Somebody deleted the register while this waited.
+        Err(HostError::NoStore) => Ok(None),
+        Err(error) if error.is_not_found() => Ok(None),
         Err(error) => Err(of_host(error)),
     }
 }

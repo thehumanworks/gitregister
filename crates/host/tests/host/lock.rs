@@ -11,7 +11,7 @@ use crate::{child, fake_git, host, host_with, real_git, take, wait_until, with_r
 #[test]
 fn a_second_host_waits_for_the_first() {
     let dir = TempDir::new();
-    let path = dir.at("register/lock");
+    let path = dir.at("lock");
     let (mut one, mut two) = (host("/"), host("/"));
     assert_eq!(one.try_lock(&path), Ok(Locked::Held));
     assert_eq!(two.try_lock(&path), Ok(Locked::Busy));

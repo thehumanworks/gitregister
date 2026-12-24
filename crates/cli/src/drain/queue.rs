@@ -450,7 +450,7 @@ mod tests {
         let mut host = FakeHost::new();
         for (number, bytes) in files {
             let path = format!("/e/{}", name(number));
-            host.append(&path, &bytes).unwrap();
+            host.write_file_atomic(&path, &bytes).unwrap();
         }
         host
     }

@@ -2,6 +2,7 @@
 
 mod call;
 mod file;
+mod shell;
 mod way;
 
 use super::Program;

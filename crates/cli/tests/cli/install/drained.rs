@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::process::Stdio;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -249,6 +250,200 @@ fn a_drain_that_gets_the_lock_of_a_deleted_store_does_nothing() {
     assert_eq!((fixture.queued(), fixture.log()), (before, String::new()));
     assert!(!fs::exists(store).unwrap());
     assert_eq!(fixture.states(), [""; 0]);
+}
+
+// REQ-INST-004: the whole register went between the last look and the lock, after the drain had waited. Asking for the lock
+// makes no new register.
+#[test]
+fn asking_for_the_lock_does_not_bring_a_deleted_register_back() {
+    let fixture = Fixture::with_store("sha1");
+    let transcript = fixture.place("p/s.jsonl", CLAUDE);
+    fixture.stop(1, &claude(CLAUDE_ID), &transcript);
+    let mut machine = Disturbed::new(&fixture.code);
+    machine.busy = 2;
+    machine.before_lock = Some(deletion(&fixture));
+    fixture.drain_with(&mut machine);
+    assert_eq!((machine.locked, machine.pauses), (3, 2));
+    assert!(!fs::exists(fixture.register()).unwrap());
+}
+
+/// Somebody else deletes the register, if it is there.
+fn deletion(fixture: &Fixture) -> Box<dyn FnMut()> {
+    let register = fixture.register();
+    let mut other = crate::real(&fixture.code);
+    Box::new(move || {
+        if fs::exists(&register).unwrap() {
+            other.remove_register().unwrap();
+        }
+    })
+}
+
+// REQ-INST-004, REQ-STORE-007: the same for every command that asks for the lock, also where the filesystem has none. The
+// command says that it did not do its work.
+#[test]
+fn no_command_brings_a_deleted_register_back_with_its_lock() {
+    for without_locks in [false, true] {
+        let session = format!("claude-code:{CLAUDE_ID}");
+        for (command, status, says) in [
+            ("import", 2, "Cannot lock "),
+            ("link", 2, "Cannot lock "),
+            ("unlink", 2, "Cannot lock "),
+            ("repair", 2, "Cannot lock "),
+            ("init", 2, "somebody deleted the register at this moment"),
+            ("uninstall", 0, ""),
+            ("pause", 0, ""),
+        ] {
+            let fixture = Fixture::with_store("sha1");
+            let transcript = fixture.place("p/s.jsonl", CLAUDE);
+            let arguments = match command {
+                "import" => vec![command, transcript.as_str()],
+                "link" | "unlink" => vec![command, "HEAD", session.as_str()],
+                "init" => vec![command, "--no-agents"],
+                _ => vec![command],
+            };
+            let mut machine = Disturbed::new(&fixture.code);
+            machine.without_locks = without_locks;
+            machine.before_lock = Some(deletion(&fixture));
+            let ran = run_on(&arguments, &mut machine);
+            let case = format!("{command} {without_locks} {ran:?}");
+            assert!(machine.locked > 0, "{case}");
+            assert_eq!(ran.status, status, "{case}");
+            assert!(ran.err.contains(says), "{case}");
+            assert_eq!(ran.err.is_empty(), says.is_empty(), "{case}");
+            assert!(!fs::exists(fixture.register()).unwrap(), "{case}");
+        }
+    }
+}
+
+// REQ-INST-004, REQ-INST-006: `repair` lets go of the lock for the drain in between, and asks for it once more to pack.
+#[test]
+fn repair_does_not_bring_the_register_back_when_it_asks_again() {
+    let fixture = Fixture::with_store("sha1");
+    let aside = format!("{}/events/failed", fixture.register());
+    let transcript = fixture.place("p/s.jsonl", CLAUDE);
+    fixture.stop(1, &claude(CLAUDE_ID), &transcript);
+    let [event] = &fixture.queued()[..] else {
+        panic!("one event");
+    };
+    fs::create_dir_all(&aside).unwrap();
+    let queued = format!("{}/events/{event}", fixture.register());
+    fs::rename(queued, format!("{aside}/{event}")).unwrap();
+    let mut machine = Disturbed::new(&fixture.code);
+    machine.drains = true;
+    let (mut delete, mut asked) = (deletion(&fixture), 0);
+    machine.before_lock = Some(Box::new(move || {
+        asked += 1;
+        // The first is for the steps before the drain, the second that of the drain.
+        if asked == 3 {
+            delete();
+        }
+    }));
+    let ran = run_on(&["repair"], &mut machine);
+    assert_eq!((machine.locked, ran.status), (3, 2), "{ran:?}");
+    let failed = "the store cannot be packed: Cannot lock ";
+    assert!([ran.out, ran.err].concat().contains(failed));
+    assert!(!fs::exists(fixture.register()).unwrap());
+}
+
+// REQ-INST-004: there is a directory of the register without a store in it, and it goes before the lock.
+#[test]
+fn uninstall_finds_no_data_when_a_register_without_a_store_goes() {
+    let fixture = Fixture::with_store("sha1");
+    fs::remove_dir_all(fixture.store()).unwrap();
+    let mut machine = Disturbed::new(&fixture.code);
+    let register = fixture.register();
+    machine.before_lock = Some(Box::new(move || fs::remove_dir_all(&register).unwrap()));
+    let ran = run_on(&["uninstall", "--delete-data"], &mut machine);
+    assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{}", ran.out);
+    let nothing = "There is no recorded data here.\n";
+    assert!(ran.out.ends_with(nothing), "{}", ran.out);
+    assert_eq!(machine.locked, 1);
+    assert!(!fs::exists(fixture.register()).unwrap());
+}
+
+// REQ-INST-004: the same for a command of a person, which finds what it finds without a register.
+#[test]
+fn uninstall_finds_no_data_when_the_register_goes_before_its_lock() {
+    let fixture = Fixture::with_store("sha1");
+    let mut machine = Disturbed::new(&fixture.code);
+    machine.before_lock = Some(deletion(&fixture));
+    let ran = run_on(&["uninstall", "--delete-data"], &mut machine);
+    assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{}", ran.out);
+    let nothing = "There is no recorded data here.\n";
+    assert!(ran.out.ends_with(nothing), "{}", ran.out);
+    assert_eq!(machine.locked, 1);
+    assert!(!fs::exists(fixture.register()).unwrap());
+}
+
+// REQ-STORE-007: a lock that cannot be had for another reason does not mean that the register went. The log says so.
+#[test]
+fn a_lock_that_fails_is_a_line_in_the_log() {
+    let fixture = Fixture::with_store("sha1");
+    let transcript = fixture.place("p/s.jsonl", CLAUDE);
+    fixture.stop(1, &claude(CLAUDE_ID), &transcript);
+    let lock = format!("{}/lock", fixture.register());
+    fs::write(&lock, "").unwrap();
+    fs::set_permissions(&lock, fs::Permissions::from_mode(0o000)).unwrap();
+    let before = fixture.queued();
+    fixture.drain_with(&mut Disturbed::new(&fixture.code));
+    assert_eq!(fixture.logged().len(), 1, "{}", fixture.log());
+    assert!(
+        fixture.log().contains("drain-write io"),
+        "{}",
+        fixture.log()
+    );
+    assert_eq!(fixture.queued(), before);
+}
+
+// REQ-INST-001, REQ-INST-004, REQ-STORE-007: for the commands that change hooks it does not mean that either. They say why
+// and change nothing, also where the register has no store in it.
+#[test]
+fn a_lock_that_fails_stops_the_commands_for_hooks() {
+    for has_store in [true, false] {
+        let fixture = Fixture::with_store("sha1");
+        if !has_store {
+            fs::remove_dir_all(fixture.store()).unwrap();
+        }
+        let lock = format!("{}/lock", fixture.register());
+        fs::write(&lock, "").unwrap();
+        let before = fixture.everything();
+        let allow = |mode| fs::set_permissions(&lock, fs::Permissions::from_mode(mode)).unwrap();
+        allow(0o000);
+        let ran = run_on(
+            &["uninstall", "--delete-data"],
+            &mut Disturbed::new(&fixture.code),
+        );
+        assert_eq!((ran.status, ran.out.as_str()), (2, ""), "{ran:?}");
+        assert!(ran.err.contains("Cannot lock "), "{ran:?}");
+        allow(0o600);
+        assert_eq!(fixture.everything(), before);
+    }
+}
+
+// REQ-INST-004: the register went before a drain that has something to say in the log. There is no log then.
+#[test]
+fn a_line_in_the_log_does_not_bring_a_deleted_register_back() {
+    let fixture = Fixture::with_store("sha1");
+    let transcript = fixture.place("p/s.jsonl", CLAUDE);
+    git(
+        &fixture.code,
+        &["config", "register.maxTranscriptBytes", "x"],
+    );
+    for is_deleted in [false, true] {
+        fixture.stop(1, &claude(CLAUDE_ID), &transcript);
+        let mut machine = Disturbed::new(&fixture.code);
+        let mut other = crate::real(&fixture.code);
+        machine.after_read = Some(Box::new(move |path| {
+            if is_deleted && path.contains("/events/") {
+                other.remove_register().unwrap();
+            }
+        }));
+        fixture.drain_with(&mut machine);
+        assert_eq!(machine.locked, 0);
+        // It had something to say.
+        assert_eq!(fixture.log().lines().count(), usize::from(!is_deleted));
+        assert_eq!(fs::exists(fixture.register()).unwrap(), !is_deleted);
+    }
 }
 
 // REQ-INST-004: a hook that ran since before writes its event when the register was just deleted. The person hears of it.

@@ -221,7 +221,8 @@ mod tests {
             ("01766430000123456789-0000000042", false),
         ] {
             let mut host = FakeHost::new();
-            host.append(&format!("/r/events/{name}"), b"").unwrap();
+            host.write_file_atomic(&format!("/r/events/{name}"), b"")
+                .unwrap();
             let waiting = count(&mut host, "/r", BOUNDS, None).unwrap();
             let expected = (exact(u64::from(is_event)), exact(u64::from(!is_event)));
             assert_eq!((waiting.events, waiting.others), expected, "{name}");
@@ -235,17 +236,17 @@ mod tests {
         let nothing = [exact(0), exact(0), exact(0)];
         assert_eq!(in_directories(&mut host, 3), nothing);
         // In the order of the names it comes first.
-        host.append("/r/events/.x", b"").unwrap();
+        host.write_file_atomic("/r/events/.x", b"").unwrap();
         let event = |number: u64| format!("{number:020}-{:010}-{:06}", 1, 0);
         for number in 0..3 {
             let path = format!("/r/events/{}", event(number));
-            host.append(&path, b"").unwrap();
+            host.write_file_atomic(&path, b"").unwrap();
         }
         let path = format!("/r/events/failed/{}", event(7));
-        host.append(&path, b"").unwrap();
-        host.append("/r/events/failed/x", b"").unwrap();
+        host.write_file_atomic(&path, b"").unwrap();
+        host.write_file_atomic("/r/events/failed/x", b"").unwrap();
         // The name of an event that is a directory or a link is none.
-        host.append(&format!("/r/events/{}/x", event(8)), b"")
+        host.write_file_atomic(&format!("/r/events/{}/x", event(8)), b"")
             .unwrap();
         let link = format!("/r/events/{}", event(9));
         host.links.insert(link, path);
@@ -254,7 +255,7 @@ mod tests {
 
         // One event too many.
         let mut more = host.clone();
-        more.append(&format!("/r/events/{}", event(3)), b"")
+        more.write_file_atomic(&format!("/r/events/{}", event(3)), b"")
             .unwrap();
         let [events, failed, others] = in_directories(&mut more, 3);
         assert_eq!((events, failed), (least(3), exact(1)));
@@ -262,9 +263,9 @@ mod tests {
         assert_eq!(in_directories(&mut more, 4)[0], exact(4));
 
         // One other entry too many, before every event.
-        host.append("/r/events/.y", b"").unwrap();
-        host.append("/r/events/.z", b"").unwrap();
-        host.append("/r/events/.zz", b"").unwrap();
+        host.write_file_atomic("/r/events/.y", b"").unwrap();
+        host.write_file_atomic("/r/events/.z", b"").unwrap();
+        host.write_file_atomic("/r/events/.zz", b"").unwrap();
         let expected = [least(0), exact(1), least(4)];
         assert_eq!(in_directories(&mut host, 3), expected);
     }

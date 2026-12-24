@@ -19,7 +19,7 @@ use crate::{Fixture, run_on};
 fn machine(writes: Writes) -> With<FakeHost> {
     let mut host = FakeHost::new();
     host.now = 1_800_000_000_123_456_789;
-    host.append(
+    host.write_file_atomic(
         "/code/.git/register/store.git/HEAD",
         b"ref: refs/heads/main\n",
     )
@@ -60,7 +60,10 @@ fn a_name_that_is_taken_is_passed_over() {
     for (taken, is_written) in [(0, true), (1, true), (15, true), (16, false)] {
         let mut machine = machine(Writes::Kept);
         for number in 0..taken {
-            machine.host.append(&name(number), b"theirs").unwrap();
+            machine
+                .host
+                .write_file_atomic(&name(number), b"theirs")
+                .unwrap();
         }
         run(&mut machine, &["pre-push", "origin", "x"]);
         for number in 0..taken {
@@ -163,7 +166,10 @@ fn the_trailer_reads_the_message_and_one_setting() {
     // It has the trailer already, so nothing is written.
     let message = format!("one\n\nAgent-Session: claude-code:{}\n", super::SESSION);
     let file = "/code/.git/COMMIT_EDITMSG";
-    machine.host.append(file, message.as_bytes()).unwrap();
+    machine
+        .host
+        .write_file_atomic(file, message.as_bytes())
+        .unwrap();
     run(
         &mut machine,
         &["prepare-commit-msg", ".git/COMMIT_EDITMSG", "message"],
@@ -208,7 +214,7 @@ fn pairs_are_not_kept_in_memory() {
     // A queue that is a file stops the hook at the first event, so the counter says how much was read for that one.
     machine
         .host
-        .append("/code/.git/register/events", b"")
+        .write_file_atomic("/code/.git/register/events", b"")
         .unwrap();
     run(&mut machine, &["post-rewrite", "rebase"]);
     assert!((256..=512).contains(&taken.get()), "{}", taken.get());
@@ -296,7 +302,7 @@ fn a_hook_does_not_wait_for_the_disk() {
     let call = Call::git(Repo::Code, &ask, b"");
     machine.host.expect(call, printed("true\n"));
     let file = "/code/.git/COMMIT_EDITMSG";
-    machine.host.append(file, b"one\n").unwrap();
+    machine.host.write_file_atomic(file, b"one\n").unwrap();
     run(&mut machine, &["prepare-commit-msg", file, "message"]);
     assert!(machine.calls.contains(&format!("replace {file}")));
     let expected = format!("one\n\nAgent-Session: claude-code:{}\n", super::SESSION);
@@ -323,7 +329,7 @@ fn nothing_depends_on_the_version_of_git() {
             let mut machine = machine(Writes::Kept);
             machine.layout.as_mut().unwrap().git_version = GitVersion { major, minor };
             machine.input = Box::new(io::Cursor::new(given.clone()));
-            machine.host.append(file, b"one\n").unwrap();
+            machine.host.write_file_atomic(file, b"one\n").unwrap();
             let ask = ["config", "--get", "--type=bool", "register.trailer"];
             let call = Call::git(Repo::Code, &ask, b"");
             machine.host.expect(call, printed("true\n"));
@@ -368,7 +374,7 @@ fn a_hook_of_our_own_git_does_nothing() {
             let own = ("GITREGISTER_OWN_GIT".into(), value.into());
             machine.host.env.extend([own]);
             machine.input = Box::new(io::Cursor::new(given.clone()));
-            machine.host.append(file, b"one\n").unwrap();
+            machine.host.write_file_atomic(file, b"one\n").unwrap();
             run(&mut machine, &arguments);
             assert_eq!(machine.host.file(file), Some(&b"one\n"[..]));
             assert_eq!(machine.host.file(&name(0)), None, "{arguments:?}");

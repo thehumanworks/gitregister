@@ -157,6 +157,16 @@ fn new_files_and_directories_are_for_their_owner_only() {
     }
 }
 
+// REQ-INST-004: when the register was deleted a moment ago, neither the lock nor a line in the log makes it again.
+#[test]
+fn a_lock_and_a_line_need_a_directory_that_is_there() {
+    let dir = TempDir::new();
+    let mut host = host(dir.path());
+    assert!(host.try_lock("gone/lock").unwrap_err().is_not_found());
+    assert!(host.append("gone/log", b"x\n").unwrap_err().is_not_found());
+    assert_eq!(names(&dir), [""; 0]);
+}
+
 // REQ-NFR-008: a path from outside can name something that never ends or never answers.
 #[test]
 fn only_regular_files_are_read() {

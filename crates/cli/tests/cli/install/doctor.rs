@@ -135,7 +135,7 @@ fn doctor_names_each_hook_that_is_not_in_effect() {
     expect(
         &doctor(&world),
         "git hooks",
-        "warn",
+        "fail",
         "installed twice, as files and in the configuration: post-rewrite",
         INIT,
     );
