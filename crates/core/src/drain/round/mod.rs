@@ -8,7 +8,7 @@
 //! | [`begin`] | has the lock, and gives the files of the queue |
 //! | [`Begun`] | reads state files of sessions |
 //! | [`Folded`] | looks at the transcripts of the sessions to capture |
-//! | [`Captured`] | reads what the ledger has of the commits |
+//! | [`Captured`] | reads what the ledger has of the commits, and of those that Git replaced and put in their place |
 //! | [`Sorted`] | asks Git how the commits stand |
 //! | [`Matched`] | looks at the transcripts of the other candidates, and for the files of sessions that a marker names |
 //! | [`Weighed`] | asks Git which of the edited paths the commits changed |
@@ -24,20 +24,24 @@ mod candidates;
 mod commits;
 mod decision;
 mod finish;
+mod rewrites;
 mod sessions;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::log::Lines;
 use super::queue::{Batch, Carried, File, batch};
-use super::{About, Family, Fault, Kind, Operation, Parsed, SessionState, StateError, Tried};
-use crate::event::{AbsolutePath, EventName};
-use crate::ids::{SessionId, SessionKey, Time};
+use super::{
+    About, Family, Fault, Kind, Operation, Parsed, Queued, SessionState, StateError, Tried,
+};
+use crate::event::{self, AbsolutePath, EventName};
+use crate::ids::{CommitId, SessionId, SessionKey, Time};
 
 pub use candidates::{Matched, SearchFor, Searched};
 pub use commits::{Captured, Sorted};
 pub use decision::{Ask, Drafted, Weighed};
 pub use finish::{Applied, Directory, Ended, Planned, StateFile, Stock, Written};
+pub(super) use rewrites::Chains;
 pub use sessions::{Begun, Folded};
 
 /// What the shell knows when it begins a round.
@@ -57,6 +61,8 @@ pub struct Opening {
     pub worktrees: Vec<AbsolutePath>,
     /// Events of the queue that are not among `files`, at least those that `tried` names. They stay as they are.
     pub others: BTreeSet<EventName>,
+    /// The commits that rewrites of the queue replaced that are not among `files`.
+    pub replaced: BTreeSet<CommitId>,
     /// Of the sessions that markers of the queued commits name, those with news of which no event tells: this clone has
     /// captured one that has no state, as after an `import`, or one is silent ([`SessionState::is_silent`]) and its files are
     /// not as at its last capture any more ([`crate::capture::Captured::has_changed`]).
@@ -120,8 +126,15 @@ pub fn begin(opening: Opening) -> Begun {
     };
     let mut batch = batch(opening.files, &opening.carried);
     batch.names.extend(opening.others);
+    batch.replaced.extend(opening.replaced);
+    let commits = batch.commits.iter();
+    let commits = commits.map(|queued| (queued.name, queued.event.commit.clone()));
+    let commits = commits.collect();
     let mut round = Round {
         batch,
+        commits,
+        resting: Vec::new(),
+        here: BTreeSet::new(),
         carried: opening.carried,
         tried,
         now: opening.now,
@@ -143,9 +156,6 @@ pub fn begin(opening: Opening) -> Begun {
         let lines = &mut round.lines;
         lines.event(Operation::Queue, Kind::Damaged, None, 0);
     }
-    // The packet that copies links to rewritten commits handles these.
-    let rewrites = round.batch.rewrites.iter().map(|rewrite| rewrite.name);
-    round.fates = rewrites.map(|name| (name, Fate::Kept)).collect();
     Begun { round }
 }
 
@@ -156,10 +166,14 @@ enum Fate {
     Settled,
     /// It stays, and this drain does not look at it again.
     Kept,
-    /// It is a commit that waits for a transcript.
+    /// It is a commit that waits for a transcript, or a rewrite that waits for the event of its old commit. Every round looks
+    /// whether there is news.
     Waiting,
     /// It stays for the next round.
     Postponed,
+    /// It is a rewrite whose links went to a commit that is not there. When no rewrite is left it is known whether another
+    /// one leads on from there, and whether that one was handled.
+    Passed,
     /// It stays, and the failure is counted.
     Failed,
     /// It is moved to `events/failed/` at once, because no other try can go better.
@@ -173,6 +187,12 @@ type Failure = (Operation, Kind, Option<About>);
 #[derive(Debug, Clone)]
 struct Round {
     batch: Batch,
+    /// The commit of each event that has one.
+    commits: BTreeMap<EventName, CommitId>,
+    /// The rewrites for which there is no news.
+    resting: Vec<Queued<event::Rewrite>>,
+    /// Those of the commits that took the place of others that a ref reaches.
+    here: BTreeSet<CommitId>,
     carried: Carried,
     /// None when the file is of a newer version. Then nothing is counted.
     tried: Option<Tried>,

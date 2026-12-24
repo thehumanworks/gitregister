@@ -5,9 +5,13 @@
 use std::time::Instant;
 
 use register_cli::drain::{Packing, drain};
+use register_core::event::Phase;
 use register_core::ids::SessionKey;
+use register_core::record::Rewrite;
 
 use super::CLAUDE;
+use super::commits::{link, made};
+use super::rewrites::replaced;
 use super::{CLAUDE_ID, claude};
 use crate::Fixture;
 use crate::binary::{path, shell};
@@ -83,6 +87,45 @@ fn measure_commits() {
             program(&format!("'{}' show HEAD", old.to_str().unwrap()));
         }
         program("\"$1\" show HEAD");
+    }
+}
+
+// REQ-NFR-004, REQ-LINEAGE-001: what a rebase leaves, the events of the new commits and the one of the pairs. A session
+// made each of the old commits.
+#[test]
+fn measure_rebase() {
+    if std::env::var_os("GITREGISTER_MEASURE").is_none() {
+        return;
+    }
+    let files = &["plan.txt", "beds/north.txt"];
+    for commits in [1, 100] {
+        let fixture = long_history();
+        let make = |from: u64| -> Vec<_> {
+            let made = (0..commits).map(|number| fixture.commit(from + number, files));
+            made.collect()
+        };
+        let old = make(20_030);
+        let transcript = fixture.place("p/s.jsonl", fixture.told(CLAUDE, &old[0]));
+        let session = claude(CLAUDE_ID);
+        for (number, commit) in (1..).zip(&old) {
+            let markers = [("claude-code", Some(CLAUDE_ID))];
+            let event = made(&fixture.code, 20_030 + commits, commit, &markers);
+            fixture.queue(number, event);
+        }
+        fixture.said_here(500, Phase::End, &session, &transcript);
+        run(&format!("{commits} commits of a session"), &fixture);
+        let new = make(30_030);
+        for (number, commit) in (1..).zip(&new) {
+            fixture.queue_commit(number, 30_030 + commits, commit);
+        }
+        let pairs: Vec<_> = old.into_iter().zip(new.iter().cloned()).collect();
+        let event = replaced(&fixture, 30_030 + commits, Rewrite::Rebase, &pairs);
+        fixture.queue(500, event);
+        run(&format!("a rebase of {commits} commits"), &fixture);
+        for commit in [&new[0], &new[new.len() - 1]] {
+            let links = fixture.links(commit);
+            assert!(links.contains(&link(session.clone(), "rewritten", &["rewrite:rebase"])));
+        }
     }
 }
 

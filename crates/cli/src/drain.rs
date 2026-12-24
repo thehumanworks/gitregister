@@ -38,7 +38,7 @@ pub use announce::{announced, directory as announcements, running};
 use news::news;
 use queue::Queue;
 use round::{Around, Given};
-use standing::is_busy;
+use standing::{is_busy, wait_for_ends};
 
 /// The most bytes of `state/tried` (FORMATS section 6).
 const MAX_TRIED: u64 = 1024 * 1024;
@@ -173,6 +173,11 @@ pub fn drain(
     // All that this asks is the file system, because a command that reads the store asks it every time.
     let listed = queue.list(machine, &Tried::new(), &Carried::default());
     listed.map_err(of_queue)?;
+    if packing == Packing::Auto {
+        // Nobody waits for this drain.
+        let now = machine.now() / 1_000_000_000;
+        wait_for_ends(machine, layout, &queue.just_rebased(now));
+    }
     if queue.is_empty() || !has_work(machine, layout, &queue).map_err(of_queue)? {
         return Ok(Done::default());
     }
@@ -278,10 +283,11 @@ fn rounds(
     look(machine, layout, queue, &tried, &carried)?;
     loop {
         let news = news(machine, layout, queue).map_err(of_queue)?;
-        let (files, others) = queue.give();
+        let (files, others, replaced) = queue.give();
         let given = Given {
             files,
             others,
+            replaced,
             news,
             carried,
             tried: tried.clone(),

@@ -55,6 +55,8 @@ pub struct Disturbed {
     /// Whether the filesystem has no locks.
     pub without_locks: bool,
     pub pauses: usize,
+    /// What happens while a pause lasts, which then takes no time.
+    pub instead_of_pause: Option<Box<dyn FnMut()>>,
     /// What another program does before each `fast-import`.
     pub meanwhile: Option<Box<dyn FnMut()>>,
     /// What another program does just before the lock is taken.
@@ -100,6 +102,7 @@ impl Disturbed {
             busy: 0,
             without_locks: false,
             pauses: 0,
+            instead_of_pause: None,
             meanwhile: None,
             before_lock: None,
             after_removal: None,
@@ -202,6 +205,9 @@ impl Machine for &mut Disturbed {
 
     fn pause(&mut self, time: Duration) {
         self.pauses += 1;
+        if let Some(meanwhile) = &mut self.instead_of_pause {
+            return meanwhile();
+        }
         // Nobody waits for a busy lock that is only said to be. A lock that somebody has takes real time to get: a program
         // that another test starts has every open file of this process until it runs, and so also a lock that the
         // command before has given back.

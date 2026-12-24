@@ -479,6 +479,7 @@ fn a_missing_answer_is_a_failure() {
         ],
         carried: Carried::default(),
         others: BTreeSet::new(),
+        replaced: BTreeSet::new(),
         news: BTreeSet::new(),
         tried: Ok(Parsed::Known(Tried::new())),
         now: time(101),
@@ -492,7 +493,7 @@ fn a_missing_answer_is_a_failure() {
         .answer(BTreeMap::new())
         .answer(&ledger);
     let weighed = sorted
-        .answer(&BTreeMap::new())
+        .answer(&BTreeMap::new(), BTreeSet::new())
         .answer(BTreeMap::new(), BTreeMap::new());
     let (planned, plan) = weighed
         .answer(&BTreeMap::new())

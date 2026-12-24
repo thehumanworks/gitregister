@@ -1,70 +1,87 @@
 //! How the commits of the queue stand in the repository (ARCHITECTURE section 5.1).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
 use register_core::drain::{Fault, Standing};
-use register_core::event::{self, EventName};
+use register_core::event::EventName;
 use register_core::ids::CommitId;
 use register_host::{EntryKind, Host, HostError, Layout, Repo};
 
 use crate::code::can_fetch;
+use crate::machine::Machine;
 use crate::place::there;
 
 /// The most bytes in the file `.git` of a linked worktree.
 const MAX_GIT_FILE: u64 = 64 * 1024;
 
+/// How often a rebase is looked at that is about to end, and how long to wait between two times: ten seconds in all.
+const END_TRIES: usize = 200;
+const END_PAUSE: Duration = Duration::from_millis(50);
+
 /// What a rebase, `git am`, and a cherry-pick or revert of several commits have in the Git directory while they last.
 const SEQUENCES: [&str; 3] = ["rebase-merge", "rebase-apply", "sequencer"];
 
-/// Says it for each event. However many there are, Git is started twice.
+/// An event with the commits that Git is asked about for it.
+pub struct Asked<'c> {
+    pub event: EventName,
+    pub worktree: &'c str,
+    pub commits: Vec<&'c CommitId>,
+}
+
+/// Says it for each event, which is `Here` or `Unreached` when Git has all of its commits, and gives the commits that are
+/// here. However many there are, Git is started twice.
 pub fn standings<'c>(
     host: &mut impl Host,
     layout: &Layout,
-    commits: impl Iterator<Item = (EventName, &'c event::Commit)>,
-) -> BTreeMap<EventName, Standing> {
+    events: impl Iterator<Item = Asked<'c>>,
+) -> (BTreeMap<EventName, Standing>, BTreeSet<CommitId>) {
     let mut found = BTreeMap::new();
     let mut worktrees = BTreeMap::new();
-    let mut asked: Vec<(EventName, &CommitId)> = Vec::new();
-    for (name, commit) in commits {
-        let worktree = commit.worktree.as_str();
+    let mut asked: Vec<(EventName, Vec<&CommitId>)> = Vec::new();
+    for event in events {
+        let (name, worktree) = (event.event, event.worktree);
         let is_busy = worktrees
             .entry(worktree)
             .or_insert_with(|| is_busy(host, layout, worktree));
         match is_busy {
             Ok(true) => found.insert(name, Standing::Busy),
             Ok(false) => {
-                asked.push((name, &commit.commit));
+                asked.push((name, event.commits));
                 continue;
             }
             Err(_) => found.insert(name, Standing::Failed(Fault::Unreadable)),
         };
     }
     if asked.is_empty() {
-        return found;
+        return (found, BTreeSet::new());
     }
-    let ids: BTreeSet<&CommitId> = asked.iter().map(|(_, id)| *id).collect();
-    let reached = match can_fetch(host, layout) {
+    let ids = asked.iter().flat_map(|(_, ids)| ids);
+    let ids: BTreeSet<&CommitId> = ids.copied().collect();
+    let there = match can_fetch(host, layout) {
         // Git would fetch what it lacks. The events wait for a newer Git (ARCHITECTURE section 7.3).
         Ok(true) => Err(Standing::Busy),
-        Ok(false) => reached(host, &ids).ok_or(Standing::Failed(Fault::Git)),
+        Ok(false) => commits(host, &ids).ok_or(Standing::Failed(Fault::Git)),
         Err(_) => Err(Standing::Failed(Fault::Git)),
     };
-    for (name, id) in asked {
-        let standing = match &reached {
-            Ok(reached) if reached.contains(id) => Standing::Here,
+    for (name, ids) in asked {
+        let standing = match &there {
+            Ok(there) if ids.iter().all(|id| there.get(id) == Some(&true)) => Standing::Here,
+            Ok(there) if ids.iter().all(|id| there.contains_key(id)) => Standing::Unreached,
             Ok(_) => Standing::Gone,
             Err(standing) => *standing,
         };
         found.insert(name, standing);
     }
-    found
+    let here = there.into_iter().flatten().filter(|(_, is_here)| *is_here);
+    (found, here.map(|(id, _)| id.clone()).collect())
 }
 
-/// Those of the commits that are here and that a ref or the `HEAD` of a worktree reaches. None when Git fails.
-fn reached<'c>(
+/// Those of the commits that Git has, and whether a ref or the `HEAD` of a worktree reaches each. None when Git fails.
+fn commits<'c>(
     host: &mut impl Host,
     ids: &BTreeSet<&'c CommitId>,
-) -> Option<BTreeSet<&'c CommitId>> {
+) -> Option<BTreeMap<&'c CommitId, bool>> {
     let ids: Vec<&CommitId> = ids.iter().copied().collect();
     let printed = ask(host, &["cat-file", "--batch-check"], &lines(&ids))?;
     let kinds: Vec<&str> = printed.lines().collect();
@@ -76,21 +93,22 @@ fn reached<'c>(
         let rest = line.strip_prefix(id.as_str());
         rest.is_some_and(|rest| rest.starts_with(" commit "))
     };
-    let here: Vec<&CommitId> = ids
+    let there: Vec<&CommitId> = ids
         .into_iter()
         .zip(kinds)
         .filter(is_commit)
         .map(|(id, _)| id)
         .collect();
-    if here.is_empty() {
-        return Some(BTreeSet::new());
+    if there.is_empty() {
+        return Some(BTreeMap::new());
     }
     // It lists what the commits have and no ref does, so also every unreachable commit before them.
     let args = ["rev-list", "--stdin", "--not", "--all"];
-    let printed = ask(host, &args, &lines(&here))?;
+    let printed = ask(host, &args, &lines(&there))?;
     let lost: BTreeSet<&str> = printed.lines().collect();
-    let here = here.into_iter();
-    Some(here.filter(|id| !lost.contains(id.as_str())).collect())
+    let there = there.into_iter();
+    let there = there.map(|id| (id, !lost.contains(id.as_str())));
+    Some(there.collect())
 }
 
 fn ask(host: &mut impl Host, args: &[&str], stdin: &[u8]) -> Option<String> {
@@ -116,6 +134,19 @@ pub fn is_busy(host: &mut impl Host, layout: &Layout, worktree: &str) -> Result<
         }
     }
     Ok(false)
+}
+
+/// Waits while Git ends the rebases of these worktrees, for a while. It calls `post-rewrite` as the last thing of a rebase
+/// and removes the rebase after that, and no hook is called then. Without this the drain that the hook starts would find
+/// the rebase under way, and the events would lie there until something else happens.
+pub fn wait_for_ends(machine: &mut impl Machine, layout: &Layout, worktrees: &BTreeSet<String>) {
+    for _ in 0..END_TRIES {
+        let is_ending = |worktree: &String| is_busy(machine, layout, worktree).unwrap_or(false);
+        if !worktrees.iter().any(is_ending) {
+            return;
+        }
+        machine.pause(END_PAUSE);
+    }
 }
 
 /// The Git directory of a worktree, found as Git finds it. None when there is no such worktree any more.
@@ -148,7 +179,7 @@ fn git_directory(
 
 #[cfg(test)]
 mod tests {
-    use register_core::event::AbsolutePath;
+    use register_core::event::{self, AbsolutePath};
     use register_core::ids::Time;
     use register_core::marker::Markers;
     use register_host::fake::{Call, FakeHost};
@@ -194,7 +225,14 @@ mod tests {
         };
         let commits: Vec<event::Commit> = digits.chars().map(commit).collect();
         let names = (1..).map(|number| EventName::new(number, 1, 0).unwrap());
-        let found = standings(host, &layout(minor), names.zip(&commits));
+        let asked = names.zip(&commits).map(|(event, commit)| Asked {
+            event,
+            worktree: commit.worktree.as_str(),
+            commits: vec![&commit.commit],
+        });
+        let (found, here) = standings(host, &layout(minor), asked);
+        let is_here = |standing: &&Standing| **standing == Standing::Here;
+        assert_eq!(here.len(), found.values().filter(is_here).count());
         assert!(host.unexpected().is_empty(), "{:?}", host.unexpected());
         assert_eq!(host.missing(), 0);
         found.into_values().collect()
@@ -220,7 +258,7 @@ mod tests {
             answer(0, &lost),
         );
         let gone = Standing::Gone;
-        let expected = [Standing::Here, gone, gone, gone];
+        let expected = [Standing::Here, gone, Standing::Unreached, gone];
         assert_eq!(stand(&mut host, 50, "/code", "abce"), expected);
     }
 

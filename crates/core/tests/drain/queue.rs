@@ -2,7 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use register_core::drain::{Batch, Carried, Content, FAILED, File, MAX_EVENTS, Queued, batch};
+use register_core::drain::{
+    Batch, Carried, Content, FAILED, File, MAX_EVENTS, MAX_PAIRS, Queued, batch,
+};
 use register_core::event::{self, Body, Event, EventName, Pairs, Phase, Pushed, RemoteName};
 use register_core::record::Rewrite;
 
@@ -143,6 +145,38 @@ fn a_batch_has_a_limit_and_says_whether_more_wait() {
     let batch = of(sessions.chain([file(name(1), a_commit())]).collect());
     assert_eq!((batch.sessions.len(), batch.commits.len()), (MAX_EVENTS, 0));
     assert!(batch.more);
+}
+
+// REQ-CAPTURE-009, REQ-LINEAGE-001: rewrites come when no session and no commit is left for a later round, because the
+// links that these give are copied, and then until there are enough pairs.
+#[test]
+fn rewrites_come_last_and_have_a_limit_of_their_own() {
+    let most = MAX_EVENTS as u64;
+    let of_pairs = |count: usize| {
+        let pairs = (0..count).map(|n| (commit_id('a', n), commit_id('b', n)));
+        let mut event = rewrite();
+        event.pairs = Pairs::new(pairs.collect()).unwrap();
+        bytes(Body::Rewrite(event))
+    };
+    let first = || file(name(1), of_pairs(1));
+    for other in [a_session as fn() -> Vec<u8>, a_commit] {
+        let others = |count: u64| (0..count).map(move |n| file(name(100 + n), other()));
+        let batch = of(others(most).chain([first()]).collect());
+        assert_eq!((batch.rewrites.len(), batch.more), (1, false));
+        let batch = of(others(most + 1).chain([first()]).collect());
+        assert_eq!((batch.rewrites.len(), batch.more), (0, true));
+    }
+
+    // 40 times 250 pairs are exactly enough.
+    assert_eq!(MAX_PAIRS, 40 * 250);
+    let whole = |count: u64| (0..count).map(|n| file(name(100 + n), of_pairs(250)));
+    let batch = of(whole(40).collect());
+    assert_eq!((batch.rewrites.len(), batch.more), (40, false));
+    let batch = of(whole(41).collect());
+    assert_eq!((batch.rewrites.len(), batch.more), (40, true));
+    let batch = of(whole(41).chain([first()]).collect());
+    assert_eq!((batch.rewrites.len(), batch.more), (41, true));
+    assert_eq!(batch.rewrites[0].name, name(1));
 }
 
 // REQ-CAPTURE-009

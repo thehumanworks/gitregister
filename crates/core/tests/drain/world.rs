@@ -43,6 +43,8 @@ pub struct World {
     pub now: u64,
     pub is_paused: bool,
     pub queue: BTreeMap<String, Vec<u8>>,
+    /// The commits that rewrites replaced for which the queue that a round is given has no place.
+    pub replaced: BTreeSet<CommitId>,
     pub states: BTreeMap<(Directory, SessionId), Vec<u8>>,
     pub tried: Vec<u8>,
     pub ledger: Ledger,
@@ -75,6 +77,8 @@ pub struct World {
     pub git: usize,
     pub log: Vec<LogLine>,
     pub set_aside: Vec<String>,
+    /// The content of the events that were set aside, for a test that puts them back.
+    pub failed: BTreeMap<String, Vec<u8>>,
     /// The debug texts of the steps, when the test wants them.
     pub shown: Option<Vec<String>>,
 }
@@ -207,6 +211,7 @@ impl World {
         let begun = begin(Opening {
             files: files.collect(),
             others: BTreeSet::new(),
+            replaced: self.replaced.clone(),
             news,
             carried,
             tried,
@@ -250,7 +255,22 @@ impl World {
                 standing.insert(name, made.standing);
             }
         }
-        let matched = sorted.answer(&standing);
+        let mut here = BTreeSet::new();
+        for (name, rewrite) in sorted.rewrites() {
+            self.git += 1;
+            let mut one = Standing::Here;
+            for (_, new) in rewrite.pairs.as_slice() {
+                match self.commits.get(new).map(|made| made.standing) {
+                    Some(Standing::Here) => {
+                        here.insert(new.clone());
+                    }
+                    Some(Standing::Unreached | Standing::Gone) | None => {}
+                    Some(other) => one = other,
+                }
+            }
+            standing.insert(name, one);
+        }
+        let matched = sorted.answer(&standing, here);
 
         let families = self.look_at_all(matched.sessions(), &mut held);
         let mut searched = BTreeMap::new();
@@ -405,7 +425,8 @@ impl World {
             assert!(self.queue.remove(name).is_some());
         }
         for name in &ended.set_aside {
-            assert!(self.queue.remove(name).is_some());
+            let bytes = self.queue.remove(name).unwrap();
+            self.failed.insert(name.clone(), bytes);
             self.set_aside.push(name.clone());
         }
         if let Some(tried) = &ended.tried {

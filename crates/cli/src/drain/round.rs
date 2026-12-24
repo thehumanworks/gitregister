@@ -19,7 +19,7 @@ use super::Stopped;
 use super::arena::Arena;
 use super::history::histories;
 use super::look::{Known, Looker};
-use super::standing::standings;
+use super::standing::{Asked, standings};
 use crate::config::Config;
 use crate::machine::Machine;
 use crate::place::{list, open};
@@ -43,6 +43,7 @@ pub struct Given {
     pub files: Vec<File>,
     /// As in [`Opening`].
     pub others: BTreeSet<EventName>,
+    pub replaced: BTreeSet<CommitId>,
     pub news: BTreeSet<SessionKey>,
     pub carried: Carried,
     pub tried: Result<Parsed<Tried>, StateError>,
@@ -80,6 +81,7 @@ pub fn run(
             .filter_map(|path| AbsolutePath::new(path))
             .collect(),
         others: given.others,
+        replaced: given.replaced,
         news: given.news,
     });
     let (begun, ids) = match begun.states() {
@@ -104,13 +106,17 @@ pub fn run(
     let captured = folded.answer(families);
 
     let none = Ledger::new();
-    // The step names every commit. For one that waits without news nothing is asked, and the next step knows which do.
+    // The step names every commit. For one that waits without news nothing is asked, and the next step knows which do. The
+    // ledger is read once for all.
     let due: BTreeSet<CommitId> = match captured.commits().is_empty() {
         true => BTreeSet::new(),
         false => {
             let sorted = captured.clone().answer(&none);
-            let commits = sorted.commits();
-            commits.map(|(_, commit)| commit.commit.clone()).collect()
+            let commits = sorted.commits().map(|(_, commit)| &commit.commit);
+            let pairs = sorted.rewrites();
+            let pairs = pairs.flat_map(|(_, rewrite)| rewrite.pairs.as_slice());
+            let replaced = pairs.flat_map(|(old, new)| [old, new]);
+            commits.chain(replaced).cloned().collect()
         }
     };
     let links = match due.is_empty() {
@@ -118,16 +124,30 @@ pub fn run(
         false => looker.links(&due.into_iter().collect::<Vec<_>>()),
     };
     let sorted = captured.answer(links.as_ref().unwrap_or(&none));
-    let standings = match &links {
-        Ok(_) => standings(looker.machine, layout, sorted.commits()),
+    let commits = sorted.commits().map(|(name, commit)| Asked {
+        event: name,
+        worktree: commit.worktree.as_str(),
+        commits: vec![&commit.commit],
+    });
+    let rewrites = sorted.rewrites().map(|(name, rewrite)| Asked {
+        event: name,
+        worktree: rewrite.worktree.as_str(),
+        commits: rewrite
+            .pairs
+            .as_slice()
+            .iter()
+            .map(|(_, new)| new)
+            .collect(),
+    });
+    let asked = commits.chain(rewrites);
+    let (standings, here) = match &links {
+        Ok(_) => standings(looker.machine, layout, asked),
         Err(fault) => {
-            let commits = sorted.commits();
-            commits
-                .map(|(name, _)| (name, Standing::Failed(*fault)))
-                .collect()
+            let failed = asked.map(|asked| (asked.event, Standing::Failed(*fault)));
+            (failed.collect(), BTreeSet::new())
         }
     };
-    let matched = sorted.answer(&standings);
+    let matched = sorted.answer(&standings, here);
     let (families, searched) = looker.candidates(&matched.sessions(), &matched.searches());
     let weighed = matched.answer(families, searched);
     let histories = histories(looker.machine, &weighed.commits());

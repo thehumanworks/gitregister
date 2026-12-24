@@ -4,14 +4,12 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
-use register_core::event::{Body, Pairs, Rewrite};
-use register_core::ids::{CommitId, SessionKey, Time};
-use register_core::record::{Rewrite as How, Scope};
+use register_core::event::{Body, Pushed, RemoteName};
+use register_core::ids::{SessionKey, Time};
+use register_core::record::Scope;
 use register_kernel::names::session_ref;
 
-use super::{
-    CLAUDE, CLAUDE_ID, CODEX, CODEX_ID, NOW, absolute, another_prompt, claude, codex, name,
-};
+use super::{CLAUDE, CLAUDE_ID, CODEX, CODEX_ID, NOW, another_prompt, claude, codex, name};
 use crate::binary::{path, shell};
 use crate::disturbed::Disturbed;
 use crate::run_on;
@@ -209,22 +207,14 @@ fn a_purged_session_is_not_captured_again() {
     assert_eq!(fixture.queued(), [""; 0]);
 }
 
-// REQ-CAPTURE-009: the events of rewrites stay as they are until a drain can copy links, beside sessions and alone.
+// REQ-CAPTURE-009: the events of pushes stay as they are until a drain can look for their merge requests, beside sessions
+// and alone.
 #[test]
-fn events_of_rewrites_are_left_alone() {
+fn events_of_pushes_are_left_alone() {
     let fixture = Fixture::with_store("sha1");
     let at = Time::new(NOW).unwrap();
-    let id = |digit: &str| CommitId::new(&digit.repeat(40)).unwrap();
-    let worktree = absolute(&fixture.code);
-    fixture.queue(
-        2,
-        Body::Rewrite(Rewrite {
-            at,
-            worktree,
-            how: How::Amend,
-            pairs: Pairs::new(vec![(id("a"), id("b"))]).unwrap(),
-        }),
-    );
+    let remote = RemoteName::new("origin").unwrap();
+    fixture.queue(2, Body::Pushed(Pushed { at, remote }));
     let code = Footprint::of(&fixture.code);
     let before = fixture.everything();
     fixture.drain();

@@ -7,10 +7,9 @@ use register_core::drain::{
     About, Carried, Fault, History, Kind, MAX_EVENTS, Operation, Parsed, SessionState, Standing,
     Tried,
 };
-use register_core::event::{self, Body, Pairs, Phase, Rewrite};
+use register_core::event::{self, Body, Phase};
 use register_core::ids::CommitId;
 use register_core::ledger::Ledger;
-use register_core::record::Rewrite as How;
 
 use crate::events::{
     DAY, HERE, ONE, TWO, bytes, commit, commit_id, file, key, name, path, session, time,
@@ -62,6 +61,7 @@ fn a_round_goes_from_question_to_answer() {
         files: vec![file(name(1), bytes(Body::Commit(event.clone())))],
         carried: Carried::default(),
         others: BTreeSet::new(),
+        replaced: BTreeSet::new(),
         news: BTreeSet::new(),
         tried: Ok(Parsed::Known(Tried::new())),
         now: time(101 + DAY),
@@ -80,7 +80,7 @@ fn a_round_goes_from_question_to_answer() {
     let sorted = captured.answer(&ledger);
     assert!(sorted.commits().eq([(name(1), &event)]));
 
-    let matched = sorted.answer(&[(name(1), Standing::Here)].into());
+    let matched = sorted.answer(&[(name(1), Standing::Here)].into(), BTreeSet::new());
     assert!(matched.sessions().is_empty());
     let searches = matched.searches();
     assert_eq!(searches.len(), 1);
@@ -121,6 +121,7 @@ fn the_states_to_read_are_those_of_the_batch() {
             files,
             carried: Carried::default(),
             others: BTreeSet::new(),
+            replaced: BTreeSet::new(),
             news: BTreeSet::new(),
             tried: Ok(Parsed::Known(Tried::new())),
             now: time(101),
@@ -151,6 +152,7 @@ fn what_the_first_commit_needs_is_required() {
         files: files.to_vec(),
         carried: Carried::default(),
         others: BTreeSet::new(),
+        replaced: BTreeSet::new(),
         news: BTreeSet::new(),
         tried: Ok(Parsed::Known(Tried::new())),
         now: time(101),
@@ -174,12 +176,12 @@ fn what_the_first_commit_needs_is_required() {
         folded.answer(BTreeMap::new()).answer(&ledger)
     };
 
-    let matched = sorted(states.into()).answer(&standing);
+    let matched = sorted(states.into()).answer(&standing, BTreeSet::new());
     let asked = matched.sessions().into_iter();
     let asked = asked.map(|one| (one.session.clone(), one.is_required));
     assert!(asked.eq(expected.clone()));
     // The same without states, when their files are looked for.
-    let matched = sorted(BTreeMap::new()).answer(&standing);
+    let matched = sorted(BTreeMap::new()).answer(&standing, BTreeSet::new());
     let asked = matched.searches().into_iter();
     let asked = asked.map(|one| (one.session.clone(), one.is_required));
     assert!(asked.eq(expected));
@@ -624,26 +626,6 @@ fn a_commit_that_waits_is_decided_once_in_a_drain() {
     assert_eq!(world.drain().len(), 2);
     assert_eq!(world.links().len(), 2);
     assert!(world.has_event(5) && world.has_event(6));
-}
-
-// REQ-LINEAGE-001: the packet of rewritten commits takes these. Until then they stay.
-#[test]
-fn a_rewrite_stays_in_the_queue() {
-    let mut world = a_session();
-    let pair = (id(), commit_id('b', 1));
-    world.add(
-        9,
-        Body::Rewrite(Rewrite {
-            at: time(5),
-            worktree: path(HERE),
-            how: How::Amend,
-            pairs: Pairs::new(vec![pair]).unwrap(),
-        }),
-    );
-    world.now = 200 + 9 * DAY;
-    let rounds = world.drain();
-    assert_eq!(rounds[0].kept, [name(9)]);
-    assert!(world.has_event(9) && !world.has_event(1));
 }
 
 // REQ-LINK-004: two events of one commit give its links once.

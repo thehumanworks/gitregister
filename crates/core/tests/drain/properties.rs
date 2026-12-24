@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use register_core::drain::{Fault, Standing};
 use register_core::event::{Body, Pairs, Phase, Pushed, RemoteName, Rewrite};
 use register_core::ids::{CommitId, SessionKey};
-use register_core::record;
+use register_core::record::{self, LinkKind};
 
 use crate::events::{
     DAY, HERE, ONE, TWO, bytes, commit, commit_id, name, path, session, time, transcript_of,
@@ -41,7 +41,7 @@ fn a_line(rng: &mut Rng) -> String {
 fn step(rng: &mut Rng, world: &mut World, n: u64) {
     let one = *rng.pick(&SESSIONS);
     let at = 80 + rng.below(100) as u64;
-    match rng.below(14) {
+    match rng.below(16) {
         0..=2 => {
             let place = transcript_of(one);
             let text = world.transcripts.entry(place);
@@ -57,17 +57,11 @@ fn step(rng: &mut Rng, world: &mut World, n: u64) {
             world.add(n, Body::Commit(commit(at, &id, rng.pick(markers))));
         }
         9 => {
-            let bytes = match rng.below(4) {
+            let bytes = match rng.below(3) {
                 0 => b"?".to_vec(),
                 1 => bytes(Body::Pushed(Pushed {
                     at: time(at),
                     remote: RemoteName::new("origin").unwrap(),
-                })),
-                2 => bytes(Body::Rewrite(Rewrite {
-                    at: time(at),
-                    worktree: path(HERE),
-                    how: record::Rewrite::Rebase,
-                    pairs: Pairs::new(vec![(commit_id('a', 1), commit_id('b', 1))]).unwrap(),
                 })),
                 _ => br#"{"t":"later","v":9}"#.to_vec(),
             };
@@ -80,6 +74,7 @@ fn step(rng: &mut Rng, world: &mut World, n: u64) {
                 Standing::Here,
                 Standing::Busy,
                 Standing::Gone,
+                Standing::Unreached,
                 Standing::Failed(Fault::Git),
             ];
             world.commits.get_mut(&id).unwrap().standing = *rng.pick(&all);
@@ -98,6 +93,22 @@ fn step(rng: &mut Rng, world: &mut World, n: u64) {
             _ => world.room = *rng.pick(&[None, Some(1)]),
         },
         12 => world.now += *rng.pick(&[1, 60, DAY]),
+        13 | 14 => {
+            // Two of them, or one that is nowhere.
+            let mut some = commits();
+            some.push((commit_id('b', 1), at));
+            let mut one = || rng.pick(&some).0.clone();
+            let pairs = vec![(one(), one()), (one(), one())];
+            world.add(
+                n,
+                Body::Rewrite(Rewrite {
+                    at: time(at),
+                    worktree: path(HERE),
+                    how: *rng.pick(&[record::Rewrite::Amend, record::Rewrite::Rebase]),
+                    pairs: Pairs::new(pairs).unwrap(),
+                }),
+            );
+        }
         _ => drain(world),
     }
 }
@@ -151,7 +162,7 @@ fn assert_done(before: &World, world: &World, name: &str) {
         }
         Body::Commit(event) => {
             let commit = &world.commits[&event.commit];
-            if commit.standing == Standing::Gone {
+            if matches!(commit.standing, Standing::Gone | Standing::Unreached) {
                 return;
             }
             // Whoever this drain linked it to is captured, when the transcript could be read.
@@ -165,7 +176,10 @@ fn assert_done(before: &World, world: &World, name: &str) {
             }
             for pair in world.ledger.pairs_of_commit(&event.commit) {
                 let earlier = before.ledger.pair(&event.commit, pair.session());
-                if !earlier.links().is_empty() {
+                // What was copied from another commit says nothing new about the session.
+                let mut links = pair.links().iter();
+                let is_copied = links.all(|link| link.kind() == LinkKind::Rewritten);
+                if !earlier.links().is_empty() || is_copied {
                     continue;
                 }
                 let place = transcript_of(pair.session().as_str());
@@ -173,6 +187,21 @@ fn assert_done(before: &World, world: &World, name: &str) {
                     world.transcripts.contains_key(&place) && !world.unreadable.contains(&place);
                 if is_readable && !world.is_paused {
                     assert_captured(world, pair.session());
+                }
+            }
+        }
+        Body::Rewrite(event) => {
+            for (old, new) in event.pairs.as_slice() {
+                let made = world.commits.get(new);
+                if made.is_none_or(|made| made.standing != Standing::Here) {
+                    continue;
+                }
+                for pair in world.ledger.pairs_of_commit(old) {
+                    let copy = world.ledger.pair(new, pair.session());
+                    assert!(
+                        pair.links().is_empty() || !copy.links().is_empty(),
+                        "{name}"
+                    );
                 }
             }
         }
@@ -224,7 +253,7 @@ fn every_event_is_accounted_for() {
             let event = register_core::event::parse(bytes);
             match event {
                 Ok(register_core::event::Parsed::Known(event)) => {
-                    matches!(event.body(), Body::Rewrite(_) | Body::Pushed(_))
+                    matches!(event.body(), Body::Pushed(_))
                 }
                 Ok(register_core::event::Parsed::Newer) => true,
                 Err(_) => false,

@@ -13,6 +13,7 @@ mod parts;
 mod quiet;
 mod readers;
 mod refused;
+pub mod rewrites;
 mod stale;
 mod together;
 mod unlocked;

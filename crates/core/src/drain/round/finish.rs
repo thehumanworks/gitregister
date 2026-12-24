@@ -368,59 +368,40 @@ fn failed_capture(session: &SessionKey, kind: Kind) -> Failure {
 impl Round {
     /// Counts the failures and sorts the events.
     fn end(mut self) -> Ended {
+        self.note_chains();
         let failed: BTreeSet<EventName> = self.failures.keys().copied().collect();
         let gone = self.fates.iter();
         let gone = gone.filter(|(_, fate)| matches!(fate, Fate::Settled | Fate::SetAside));
-        let mut present = self.batch.names;
+        let mut present = std::mem::take(&mut self.batch.names);
         for (event, _) in gone {
             present.remove(event);
         }
-        let (tried, third) = match &self.tried {
-            Some(tried) => {
-                let (after, third) = tried.after(&failed, &present);
-                let of = |wanted: Fate| {
-                    let fates = self.fates.iter();
-                    fates.filter_map(move |(event, fate)| (*fate == wanted).then_some(*event))
-                };
-                // The news about a commit that had no room, or was in a rebase, is gone in the next round. So nothing says
-                // that it is decided.
-                let mut undecided: BTreeSet<EventName> =
-                    of(Fate::Postponed).chain(of(Fate::Kept)).collect();
-                // Neither did the round look what it means for a commit that it did not take.
-                if self.batch.has_more_commits {
-                    let is_taken = |event: &EventName| self.fates.contains_key(event);
-                    let present = present.iter().filter(|event| !is_taken(event));
-                    undecided.extend(present.copied());
-                }
-                let after = after.with_decided(of(Fate::Waiting), &undecided);
-                ((after != *tried).then_some(after), third)
-            }
-            None => (None, BTreeSet::new()),
-        };
-        for (event, (operation, kind, about)) in self.failures {
+        let counted = self.tried.as_ref();
+        let counted = counted.map(|tried| tried.after(&failed, &present));
+        let third = counted.as_ref().map(|(_, third)| third.clone());
+        let third = third.unwrap_or_default();
+        let aside = self.set_chains_aside(&third);
+        for (event, (operation, kind, about)) in std::mem::take(&mut self.failures) {
             let before = self.tried.as_ref().map_or(0, |tried| tried.count(&event));
             let tries = before.saturating_add(1);
             self.lines.event(operation, kind, about, tries);
         }
 
+        let left = self.left_rewrites();
         let mut ended = Ended {
             settled: Vec::new(),
             kept: Vec::new(),
             left: self.batch.left,
             set_aside: self.batch.damaged,
-            tried,
+            tried: None,
             log: self.lines.finish(),
             more: self.batch.more,
             is_unread: self.unlisted.is_some(),
             carried: self.carried,
         };
-        if self.batch.has_more_commits {
-            let is_taken = |event: &EventName| self.fates.contains_key(event);
-            ended.carried.waiting.retain(is_taken);
-        }
+        ended.carried.waiting.clear();
         for (event, fate) in self.fates {
             let carried = &mut ended.carried;
-            carried.waiting.remove(&event);
             match fate {
                 Fate::Settled => {
                     ended.settled.push(event);
@@ -445,8 +426,27 @@ impl Round {
                     carried.waiting.insert(event);
                 }
                 Fate::Postponed => ended.more = true,
+                Fate::Passed => continue,
             }
             ended.kept.push(event);
+        }
+        let chains = &mut ended.carried.chains;
+        let mut waiting = ended.carried.waiting.clone();
+        if ended.more {
+            ended.kept.extend(chains.passing());
+        } else {
+            // Nobody asks any more for what they gave.
+            let done = chains.passing().filter(|event| !left.contains(event));
+            ended.settled.extend(done);
+            ended.kept.extend(&left);
+            waiting.extend(&left);
+            chains.keep(&left);
+        }
+        if let (Some(tried), Some((after, _))) = (&self.tried, counted) {
+            // The news about an event that had no room, was in a rebase or was not taken is gone in the next round. So only
+            // those are named that this round knows to wait.
+            let after = after.without(&aside).with_decided(waiting);
+            ended.tried = (after != *tried).then_some(after);
         }
         ended
     }

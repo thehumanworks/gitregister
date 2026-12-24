@@ -388,6 +388,21 @@ fn waiting_rows(out: &str) -> Vec<&str> {
     rows.map(|line| &line[14..]).collect()
 }
 
+// REQ-QUERY-009 (FORMATS section 8): the rewrite of a commit that waits is named beside it in `state/tried`, and is no commit.
+#[test]
+fn a_rewrite_that_waits_is_no_commit_that_waits() {
+    let (fixture, _, _, _) = crate::drain::rewrites::waiting();
+    let expected = [
+        "2 events, 0 failed",
+        "0 of sessions, 1 of commits, 1 of rewrites",
+        "1 commit waiting for a transcript",
+    ];
+    assert_eq!(waiting_rows(&fixture.run(&["status"]).out), expected);
+    let json = fixture.run(&["status", "--json"]).json();
+    assert_eq!(number(&json, "waiting.waitingForTranscript"), 1);
+    assert_eq!(member(&json, "waiting.lowerBounds"), &Json::Array(vec![]));
+}
+
 // REQ-QUERY-009, REQ-CAPTURE-008: what the events are about, which were tried before, and what becomes of them.
 #[test]
 fn the_events_that_wait_are_told_apart() {

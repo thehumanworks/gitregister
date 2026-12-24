@@ -8,7 +8,12 @@ use register_core::event::Phase;
 use register_core::ids::{CommitId, SessionKey};
 use register_kernel::names::LEDGER_REF;
 
-use super::{CLAUDE, CLAUDE_ID, CLAUDE_SUB, CODEX, CODEX_ID, another_prompt, claude, codex, name};
+use super::commits::BEGIN;
+use super::rewrites::waiting;
+use super::waiting::at;
+use super::{
+    CLAUDE, CLAUDE_ID, CLAUDE_SUB, CODEX, CODEX_ID, another_prompt, claude, codex, name, spoke,
+};
 use crate::copy;
 use crate::disturbed::{Disturbed, Fault};
 use crate::{Fixture, everything, git};
@@ -53,10 +58,15 @@ enum Trouble {
 /// Disturbs a drain at every call, and lets the next one follow: it has to leave exactly what one that nobody disturbed
 /// leaves.
 fn disturb_everywhere(fixture: &Fixture, trouble: Trouble) {
+    disturb_on(fixture, trouble, || Disturbed::new(&fixture.code));
+}
+
+/// The same on machines of the test.
+fn disturb_on(fixture: &Fixture, trouble: Trouble, new_machine: impl Fn() -> Disturbed) {
     let register = fixture.register();
     let start = fixture.dir.at("start");
     copy(&register, &start);
-    let mut machine = Disturbed::new(&fixture.code);
+    let mut machine = new_machine();
     fixture.drain_with(&mut machine);
     let calls = machine.calls;
     assert!((30..200).contains(&calls), "{calls}");
@@ -79,7 +89,7 @@ fn disturb_everywhere(fixture: &Fixture, trouble: Trouble) {
     let mut seen: Vec<BTreeMap<PathBuf, Vec<u8>>> = Vec::new();
     for (at, fault) in faults {
         copy(&start, &register);
-        let mut machine = Disturbed::new(&fixture.code);
+        let mut machine = new_machine();
         machine.fault = Some((at, fault));
         fixture.drain_with(&mut machine);
         drop(machine);
@@ -94,7 +104,7 @@ fn disturb_everywhere(fixture: &Fixture, trouble: Trouble) {
             continue;
         }
         seen.push(disk);
-        fixture.drain_with(&mut Disturbed::new(&fixture.code));
+        fixture.drain_with(&mut new_machine());
         let (found, expected) = match fault {
             Fault::Fails => (
                 without_savings(left(fixture)),
@@ -171,4 +181,26 @@ fn a_drain_that_replaces_and_ends_anywhere_is_completed_by_the_next_one() {
 #[test]
 fn a_drain_in_which_a_call_fails_is_completed_by_the_next_one() {
     replacing_drain(Trouble::Failure);
+}
+
+// REQ-STORE-007, REQ-LINEAGE-001 (ARCHITECTURE section 5.1): a commit and its rewrite waited, and there is news. Wherever the
+// drain ends, `tried` says nothing that keeps the next one from the copy.
+#[test]
+fn a_drain_that_passes_links_on_and_ends_anywhere_is_completed_by_the_next_one() {
+    let (fixture, [old, new], transcript, text) = waiting();
+    fixture.place("c/s.jsonl", &text);
+    let session = codex(CODEX_ID);
+    let at_a_hundred = BEGIN + 100;
+    let stopped = spoke(
+        &fixture.code,
+        at_a_hundred,
+        Phase::Stop,
+        &session,
+        &transcript,
+    );
+    fixture.queue(6, stopped);
+    disturb_on(&fixture, Trouble::End, || at(&fixture, 101));
+    for commit in [&old, &new] {
+        assert_eq!(linked(&fixture, commit), std::slice::from_ref(&session));
+    }
 }

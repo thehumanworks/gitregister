@@ -26,23 +26,52 @@ pub fn wait_until(what: &str, mut is_so: impl FnMut() -> bool) {
 }
 
 impl World {
-    /// What Claude Code does when a turn of its session ends: the transcript is there, and the hook is run.
+    /// What Claude Code does when a turn of its session ends.
     fn stop(&self) {
-        let transcript = format!("home/.claude/projects/x/{CLAUDE_ID}.jsonl");
-        let transcript = self.dir.at(&transcript);
+        self.says("Stop");
+    }
+
+    /// The transcript is there, and the hook for this event of Claude Code is run.
+    pub fn says(&self, event: &str) {
         // The last thing that was said comes after every commit so far.
+        self.write_transcript(1);
+        self.tells(event);
+    }
+
+    fn transcript(&self) -> String {
+        let place = format!("home/.claude/projects/x/{CLAUDE_ID}.jsonl");
+        self.dir.at(&place)
+    }
+
+    /// Writes a transcript whose last words were said so many seconds from now.
+    pub fn write_transcript(&self, seconds: u64) {
         let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
-        let now = Moment::from_seconds(now.unwrap().as_secs() + 1).unwrap();
+        let now = Moment::from_seconds(now.unwrap().as_secs() + seconds).unwrap();
         let last =
             another_prompt("Thank you.").replace("2026-11-03T10:00:00.000Z", &now.to_rfc3339());
-        let text = [CLAUDE, &last].concat();
+        self.write_as_transcript(&[CLAUDE, &last].concat());
+    }
+
+    /// Writes the lines of the transcript that come before its first tool call.
+    pub fn write_transcript_without_calls(&self) {
+        let (before, _) = CLAUDE.split_once("\"tool_use\"").unwrap();
+        let (lines, _) = before.rsplit_once('\n').unwrap();
+        self.write_as_transcript(&format!("{lines}\n"));
+    }
+
+    fn write_as_transcript(&self, text: &str) {
         let text = text.replace("/work/garden", &self.code());
-        self.put(&transcript, text.as_bytes(), 0o600);
+        self.put(&self.transcript(), text.as_bytes(), 0o600);
+    }
+
+    /// Runs the hook for this event of Claude Code, whatever is there of the transcript.
+    pub fn tells(&self, event: &str) {
+        let transcript = self.transcript();
         let input = format!(
-            "{{\"session_id\":\"{CLAUDE_ID}\",\"transcript_path\":\"{transcript}\",\"cwd\":\"{}\",\"hook_event_name\":\"Stop\",\"stop_hook_active\":false}}",
+            "{{\"session_id\":\"{CLAUDE_ID}\",\"transcript_path\":\"{transcript}\",\"cwd\":\"{}\",\"hook_event_name\":\"{event}\",\"stop_hook_active\":false}}",
             self.code()
         );
-        let command = commands(&files(self)[0].1, "Stop").remove(0);
+        let command = commands(&files(self)[0].1, event).remove(0);
         let mut handler = self.command("/bin/sh", &["-c", &command]);
         let mut child = handler.stdin(Stdio::piped()).spawn().unwrap();
         child
@@ -60,7 +89,8 @@ impl World {
         !git(store, &["for-each-ref", &name]).is_empty()
     }
 
-    fn waiting(&self) -> usize {
+    /// How many events are in the queue.
+    pub fn waiting(&self) -> usize {
         let entries = fs::read_dir(format!("{}/events", self.register()));
         let names = entries.into_iter().flatten().flatten();
         names

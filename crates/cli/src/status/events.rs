@@ -65,7 +65,12 @@ pub fn count(
                 Ok(bytes) => match event::parse(&bytes) {
                     Ok(Parsed::Known(event)) => match event.body() {
                         Body::Session(_) => &mut waiting.sessions,
-                        Body::Commit(_) => &mut waiting.commits,
+                        Body::Commit(_) => {
+                            // A rewrite that waits for such a commit is named beside it, and waits for no transcript itself.
+                            let is_waiting = tried.is_some_and(|tried| tried.is_decided(name));
+                            waiting.undecided.number += u64::from(is_waiting);
+                            &mut waiting.commits
+                        }
                         Body::Rewrite(_) => &mut waiting.rewrites,
                         // No drain does anything with it yet.
                         Body::Pushed(_) => continue,
@@ -80,6 +85,7 @@ pub fn count(
                         &mut waiting.sessions,
                         &mut waiting.commits,
                         &mut waiting.rewrites,
+                        &mut waiting.undecided,
                     ] {
                         kind.is_exact = false;
                     }
@@ -92,15 +98,13 @@ pub fn count(
         waiting.sessions.is_exact = false;
         waiting.commits.is_exact = false;
         waiting.rewrites.is_exact = false;
+        waiting.undecided.is_exact = false;
     }
     let names = events.names.iter();
     match tried {
         Some(tried) => {
-            let of = |is: &dyn Fn(&EventName) -> bool| {
-                events.count(names.clone().filter(|name| is(name)).count())
-            };
-            waiting.tried_again = of(&|name| tried.count(name) > 0);
-            waiting.undecided = of(&|name| tried.is_decided(name));
+            let tried_again = names.filter(|name| tried.count(name) > 0);
+            waiting.tried_again = events.count(tried_again.count());
         }
         None => {
             waiting.tried_again.is_exact = false;

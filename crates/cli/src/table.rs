@@ -587,7 +587,7 @@ pub const COMMANDS: &[Command] = &[
         json: false,
         help: &[
             "Captures the sessions that the hooks of the agents have reported since the last time, and puts the register in order. The hooks start it in the background.",
-            "It prints nothing and its exit status is always 0. The newest failure is in 'status'. When another gitregister command is at work it waits for 10 seconds at most, and what waits is recorded the next time.",
+            "It prints nothing and its exit status is always 0. The newest failure is in 'status'. When another gitregister command is at work it waits for 10 seconds at most, and what waits is recorded the next time. Right after a rebase, which calls its hook before it has ended, it waits for the end, also for 10 seconds at most.",
         ],
     },
     Command {

@@ -1,4 +1,4 @@
-//! The state file `tried`: how often the handling of an event failed, and which waiting commits were decided.
+//! The state file `tried`: how often the handling of an event failed, and which waiting commits and rewrites were handled.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -10,7 +10,7 @@ use crate::event::EventName;
 /// The failure after which an event is set aside.
 const LAST_TRY: u64 = 3;
 
-/// The most events that are counted, and the most commits that are named.
+/// The most events that are counted, and the most waiting ones that are named.
 const MAX_ENTRIES: usize = 10_000;
 
 /// What one drain says to the next about the events that stay in the queue.
@@ -18,7 +18,8 @@ const MAX_ENTRIES: usize = 10_000;
 pub struct Tried {
     /// How often the handling of each event failed: once or twice. One that never failed is not there.
     counts: BTreeMap<EventName, u64>,
-    /// The waiting commits whose latest decision took in all the news there was.
+    /// The waiting commits whose latest decision took in all the news there was, and the rewrites that a round has handled
+    /// and that stay on purpose.
     decided: BTreeSet<EventName>,
 }
 
@@ -33,7 +34,7 @@ impl Tried {
         self.counts.get(event).copied().unwrap_or(0)
     }
 
-    /// Whether the event is a waiting commit that needs no decision until there is news.
+    /// Whether the event is a commit or a rewrite that waits, and that no round needs to look at until there is news.
     pub fn is_decided(&self, event: &EventName) -> bool {
         self.decided.contains(event)
     }
@@ -63,16 +64,18 @@ impl Tried {
         (Tried { counts, decided }, set_aside)
     }
 
-    /// The same with the commits of `waiting` named and those of `undecided` not. The oldest commits are named first, and
-    /// one that finds no place is only decided once more.
-    pub(super) fn with_decided(
-        mut self,
-        waiting: impl IntoIterator<Item = EventName>,
-        undecided: &BTreeSet<EventName>,
-    ) -> Tried {
-        self.decided.extend(waiting);
-        self.decided.retain(|event| !undecided.contains(event));
-        self.decided = self.decided.into_iter().take(MAX_ENTRIES).collect();
+    /// The same with these events named as those that wait. The oldest are named first, and one that finds no place is only
+    /// looked at once more.
+    pub(super) fn with_decided(self, waiting: BTreeSet<EventName>) -> Tried {
+        Tried {
+            decided: waiting.into_iter().take(MAX_ENTRIES).collect(),
+            ..self
+        }
+    }
+
+    /// The same without the counts of these events.
+    pub(super) fn without(mut self, events: &BTreeSet<EventName>) -> Tried {
+        self.counts.retain(|event, _| !events.contains(event));
         self
     }
 

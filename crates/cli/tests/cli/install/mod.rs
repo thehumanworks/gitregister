@@ -6,6 +6,7 @@ mod asked;
 mod doctor;
 mod drained;
 mod machine;
+mod rewritten;
 mod sections;
 mod serial;
 mod shared;

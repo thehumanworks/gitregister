@@ -34,10 +34,12 @@ pub struct Captured {
 }
 
 impl Captured {
-    /// The commits of which the shell reads the links and voids that the ledger has.
+    /// The commits of which the shell reads the links and voids that the ledger has: those of the events, and both of each
+    /// pair of a rewrite.
     pub fn commits(&self) -> BTreeSet<&CommitId> {
         let commits = self.round.batch.commits.iter();
-        commits.map(|queued| &queued.event.commit).collect()
+        let commits = commits.map(|queued| &queued.event.commit);
+        commits.chain(self.round.replaced()).collect()
     }
 
     /// Takes the ledger, or as much of it as was asked for.
@@ -89,6 +91,7 @@ impl Captured {
                 });
             }
         }
+        round.rest_rewrites(cases.iter().map(|case| &case.event.commit));
         Sorted {
             round,
             ledger,
@@ -130,16 +133,33 @@ impl<'l> Sorted<'l> {
         self.cases.iter().map(|case| (case.name, &case.event))
     }
 
-    /// Takes how each commit stands, by event.
-    pub fn answer(self, standing: &BTreeMap<EventName, Standing>) -> Matched<'l> {
+    /// The rewrites of which the shell asks Git the same, and which of the new commits are there.
+    pub fn rewrites(&self) -> impl Iterator<Item = (EventName, &event::Rewrite)> {
+        let rewrites = self.round.batch.rewrites.iter();
+        rewrites.map(|queued| (queued.name, &queued.event))
+    }
+
+    /// Takes how each commit stands, by event. A rewrite is `Here` or `Gone` when Git could be asked, and `here` has
+    /// those of its new commits that a ref or a `HEAD` reaches.
+    pub fn answer(
+        self,
+        standing: &BTreeMap<EventName, Standing>,
+        here: BTreeSet<CommitId>,
+    ) -> Matched<'l> {
         let mut round = self.round;
+        round.here = here;
+        round.sort_rewrites(standing);
         let mut cases = self.cases;
         cases.retain(|case| {
             let standing = standing.get(&case.name);
             match standing.unwrap_or(&Standing::Failed(Fault::Git)) {
                 Standing::Here => return true,
                 Standing::Busy => round.fates.insert(case.name, Fate::Kept),
-                Standing::Gone => round.fates.insert(case.name, Fate::Settled),
+                // What it would be linked to belongs to the commit that took its place.
+                Standing::Unreached if round.was_replaced(&case.event.commit) => return true,
+                Standing::Gone | Standing::Unreached => {
+                    round.fates.insert(case.name, Fate::Settled)
+                }
                 Standing::Failed(fault) => {
                     round.fail(case.name, case.failure(Kind::from(*fault)));
                     None

@@ -88,7 +88,7 @@ impl Weighed<'_> {
     /// Takes what Git said, by event, and decides.
     pub fn answer(self, histories: &BTreeMap<EventName, Result<History, Fault>>) -> Drafted {
         let mut round = self.round;
-        // The ledger does not have what this round adds, and two events can be of one commit.
+        // The ledger does not have what this round adds, two events can be of one commit, and one can have been replaced.
         let mut added = Ledger::new();
         let mut records = Vec::new();
         let mut asked = BTreeMap::new();
@@ -133,6 +133,7 @@ impl Weighed<'_> {
             };
             asked.insert(case.name, one);
         }
+        round.copy(self.ledger, &mut records, &mut asked);
         Drafted {
             round,
             records,

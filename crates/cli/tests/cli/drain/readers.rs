@@ -136,8 +136,42 @@ fn a_reader_with_nothing_to_drain_asks_git_nothing_for_it() {
         how: How::Amend,
         pairs: pairs.unwrap(),
     };
+    // In the middle of a rebase.
+    let rebase = format!("{}/.git/rebase-merge", fixture.code);
+    std::fs::create_dir(&rebase).unwrap();
     fixture.queue(3, Body::Rewrite(rewrite));
     assert_eq!(DOCUMENTS.map(commands), expected);
+    std::fs::remove_dir(&rebase).unwrap();
+
+    // The worktree is free, and the old commit of a rewrite waits for a transcript.
+    let (waiting, _, transcript, _) = super::rewrites::waiting();
+    let in_time = |fixture: &Fixture, arguments: &[&str], seconds| {
+        let mut machine = super::waiting::at(fixture, seconds);
+        let ran = read_with(arguments, &mut machine);
+        assert_eq!((ran.status, ran.err.as_str()), (0, ""));
+        (machine.git, machine.locked)
+    };
+    let register = waiting.register();
+    let events = [2, 4].map(|number| format!("{register}/events/{}", name(number)));
+    let texts = events.clone().map(|event| std::fs::read(event).unwrap());
+    let looks = || {
+        let seconds = [32, 80, 200].iter();
+        let looks = seconds.flat_map(|at| DOCUMENTS.map(|one| in_time(&waiting, one, *at)));
+        looks.collect::<Vec<_>>()
+    };
+    let found = looks();
+    assert!(found.iter().all(|(_, locked)| *locked == 0));
+    // They ask Git what they ask when the queue is empty.
+    events
+        .iter()
+        .for_each(|event| std::fs::remove_file(event).unwrap());
+    assert_eq!(looks(), found);
+    for (event, text) in events.iter().zip(texts) {
+        crate::write(event, &text);
+    }
+    waiting.stop(5, &codex(CODEX_ID), &transcript);
+    assert_eq!(in_time(&waiting, DOCUMENTS[0], 201).1, 1);
+    std::fs::create_dir(&rebase).unwrap();
 
     crate::write(&format!("{}/state/paused", fixture.register()), b"");
     let transcript = fixture.of_agent("c/s.jsonl");

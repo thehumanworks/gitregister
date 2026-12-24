@@ -3,11 +3,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::Kind;
+use super::chains::olds;
+use super::round::Chains;
 use crate::event::{self, Body, EventName, Parsed};
-use crate::ids::SessionKey;
+use crate::ids::{CommitId, SessionKey};
 
 /// The most events that one round takes.
 pub const MAX_EVENTS: usize = 10_000;
+
+/// A round takes events of rewrites until they have this many pairs. The last one can have more than are missing.
+pub const MAX_PAIRS: usize = 10_000;
 
 /// The directory in the queue for events that are set aside.
 pub const FAILED: &str = "failed";
@@ -32,22 +37,25 @@ pub enum Content {
 pub struct Carried {
     /// The events that stay in the queue and are not looked at again.
     pub(super) done: BTreeSet<EventName>,
-    /// The commits that were decided and wait for a transcript to grow. Every round looks whether one has.
+    /// The commits that were decided and wait for a transcript to grow, and the rewrites that were handled and wait for these.
+    /// Every round looks whether there is news.
     pub(super) waiting: BTreeSet<EventName>,
     /// The sessions with an event that failed, and why. The event is not looked at again in this drain, and no commit that
     /// the session can have made is decided without it.
     pub(super) failed: BTreeMap<SessionKey, Kind>,
     /// Whether the state file of a session with an event could not be read, so that nobody knows where it works.
     pub(super) has_unread_state: bool,
+    /// What the replaced commits have to do with each other.
+    pub(super) chains: Chains,
 }
 
 impl Carried {
     /// Whether an earlier round has left the event in the queue, so that no other round of this drain takes it.
     pub fn is_done(&self, event: &EventName) -> bool {
-        self.done.contains(event)
+        self.done.contains(event) || self.chains.has(event)
     }
 
-    /// Whether the event is a commit that every round looks at again.
+    /// Whether the event is a commit or a rewrite that every round looks at again.
     pub fn is_waiting(&self, event: &EventName) -> bool {
         self.waiting.contains(event)
     }
@@ -74,20 +82,22 @@ pub struct Batch {
     pub more: bool,
     /// Whether commits are among them. The round does not know what its news means for these.
     pub(super) has_more_commits: bool,
+    /// The commits that the rewrites of the queue replaced, whichever round takes these.
+    pub replaced: BTreeSet<CommitId>,
     /// The names of all files that are not damaged, also of those that wait for another round.
     pub(super) names: BTreeSet<EventName>,
 }
 
 /// The batch of the next round: the oldest events by name that no earlier round of this drain has taken, those of sessions
 /// before all others, and the commits that still wait. While an event of a session is left for a later round, no commit is
-/// taken: the session can have made it.
+/// taken: the session can have made it. While a commit is left, no rewrite is taken: the links of the commit are copied.
 pub fn batch(files: impl IntoIterator<Item = File>, carried: &Carried) -> Batch {
     let mut files: Vec<File> = files.into_iter().collect();
     files.retain(|file| file.name != FAILED);
     // Names have a fixed width, so their texts sort as they do.
     files.sort_by(|a, b| a.name.cmp(&b.name));
     let mut batch = Batch::default();
-    let mut others = Vec::new();
+    let (mut commits, mut rewrites) = (Vec::new(), Vec::new());
     let mut taken: usize = 0;
     for File {
         name: text,
@@ -110,36 +120,48 @@ pub fn batch(files: impl IntoIterator<Item = File>, carried: &Carried) -> Batch 
                 continue;
             }
         };
+        if let Body::Rewrite(event) = event {
+            batch.replaced.extend(olds(event).cloned());
+        }
         match event {
             Body::Pushed(_) => batch.left.push(text),
-            _ if carried.done.contains(&name) => {}
+            _ if carried.is_done(&name) => {}
             Body::Session(_) if taken >= MAX_EVENTS => batch.more = true,
             Body::Session(event) => {
                 taken = taken.saturating_add(1);
                 let event = event.clone();
                 batch.sessions.push(Queued { name, event });
             }
-            Body::Commit(_) | Body::Rewrite(_) => others.push((name, event.clone())),
+            Body::Commit(event) => commits.push((name, event.clone())),
+            Body::Rewrite(event) => rewrites.push((name, event.clone())),
         }
     }
     let has_more_sessions = batch.more;
-    for (name, event) in others {
-        let is_commit = matches!(event, Body::Commit(_));
+    for (name, event) in commits {
         // One that waits was counted in the round that took it.
         let is_waiting = carried.waiting.contains(&name);
         if has_more_sessions || (taken >= MAX_EVENTS && !is_waiting) {
             batch.more = true;
-            batch.has_more_commits |= is_commit;
+            batch.has_more_commits = true;
             continue;
         }
         if !is_waiting {
             taken = taken.saturating_add(1);
         }
-        match event {
-            Body::Commit(event) => batch.commits.push(Queued { name, event }),
-            Body::Rewrite(event) => batch.rewrites.push(Queued { name, event }),
-            Body::Session(_) | Body::Pushed(_) => {}
+        batch.commits.push(Queued { name, event });
+    }
+    let mut pairs: usize = 0;
+    for (name, event) in rewrites {
+        let is_waiting = carried.waiting.contains(&name);
+        // Those after it wait as well, because they can lead on from it.
+        if has_more_sessions || batch.has_more_commits || (pairs >= MAX_PAIRS && !is_waiting) {
+            batch.more = true;
+            break;
         }
+        if !is_waiting {
+            pairs = pairs.saturating_add(event.pairs.as_slice().len());
+        }
+        batch.rewrites.push(Queued { name, event });
     }
     batch
 }

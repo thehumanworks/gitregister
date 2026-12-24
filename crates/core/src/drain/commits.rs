@@ -80,8 +80,10 @@ fn place<'a>(commit: &'a event::Commit, worktrees: &'a [AbsolutePath]) -> Place<
 pub enum Standing {
     /// A rebase, a cherry-pick sequence or `git am` is under way in the worktree of the event.
     Busy,
-    /// No `HEAD` of a worktree and no ref reaches the commit.
+    /// Git does not have the commit.
     Gone,
+    /// Git has it, and no `HEAD` of a worktree and no ref reaches it: it was amended or rebased, or a rebase was aborted.
+    Unreached,
     /// It is there.
     Here,
     Failed(Fault),

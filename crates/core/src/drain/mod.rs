@@ -7,16 +7,19 @@
 //! Nothing here can give text of a transcript away. The facts that are kept have a place for paths, times and hex words
 //! only, a line of the log is made of words of closed sets, numbers and IDs, and no error holds what was read.
 
+mod chains;
 mod commits;
 mod facts;
 mod log;
 mod look;
 mod queue;
+mod rewrites;
 pub mod round;
 mod sessions;
 mod state;
 mod tried;
 
+pub use chains::{Around, resting};
 pub use commits::{
     Before, Candidates, Decided, History, Member, Presence, Standing, candidates, decide, is_due,
     is_over, paths, to_add,
@@ -24,7 +27,8 @@ pub use commits::{
 pub use facts::{Reader, SessionFacts, Stated, StatedCall, StatedEdit};
 pub use log::{About, Kind, LogLine, Operation};
 pub use look::{Family, Fault, Looked, Refused, SubSessions};
-pub use queue::{Batch, Carried, Content, FAILED, File, MAX_EVENTS, Queued, batch};
+pub use queue::{Batch, Carried, Content, FAILED, File, MAX_EVENTS, MAX_PAIRS, Queued, batch};
+pub use rewrites::{Copied, Replaced, Sessions, copy_links};
 pub use sessions::SessionState;
 pub(crate) use state::envelope;
 pub use state::{Parsed, StateError};
