@@ -486,3 +486,18 @@ What the implementation of the transport found beyond the spike (M4-2a, the same
 
 **Alternatives.** Signing every ledger commit (prompts inside commits). The user's identity on the published commit (personal data in every clone; nothing gained for Git's own check). A signature inside a record (a second trust model beside Git's).
 
+## D48. `purge` and `scrub` act at once, need no consent, and keep what is unfinished (2026-12-24)
+
+**Decision.** ARCHITECTURE §5.6 "The commands".
+
+1. *No question, no `--yes`.* The session must be named exactly (a key, or digits that name one session). The moment somebody runs `purge` is the moment after a leak; a second step would be skipped by habit within a week and would stand in the way in a script. `--dry-run` is there for whoever wants to look first.
+2. *A key that is unknown here can be purged.* "Never record this session" is a wish a user has before the session was captured (a capture that failed, a session on another machine).
+3. *Deleting needs no consent.* Consent protects against sending content to a place the user did not agree to. A tombstone holds an ID and a time, and a deletion sends nothing. Requiring a level would make `share <remote> none` a trap: the data stays and the tool that could remove it refuses.
+4. *The expected value of a deletion is what the remote has now,* not what the store remembered: the aim is that the session's content is gone there, and a colleague's newer snapshot of the same session is content of that session. The remembered value only decides which remotes are visited.
+5. *One publishing commit for the tombstones alone.* A purge that also published forty waiting links would be a `sync` that nobody asked for, to a remote whose consent may not stand.
+6. *Scrub removes everywhere and sends only where sending is allowed.* The removal is a deletion (point 3); the replacement is content and follows §5.5.
+7. *The agent's own file is not touched,* and the commands say that it is still there. gitregister never writes outside the register and the places `init` named; deleting a file of another program on a guess of its path is how a tool loses a user's work.
+8. *Objects are removed before the command ends,* not at the next packing: "deleted" must be true when the command says it.
+
+**Not covered, and said by the commands and the documentation:** a copy at a URL that the remote's name no longer points to; objects on a forge until the forge prunes them; clones that never sync again.
+

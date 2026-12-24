@@ -1,0 +1,49 @@
+# M4-4a-purge: `purge` removes a session here and on every remote that has it
+
+Milestone: M4    Agent: implementer    Depends on: M4-2c-sync
+
+## Goal
+
+`git register purge <session>` makes a session's content go away for good: a tombstone in the ledger, the transcript out of this clone's store (objects included), and on each remote the tombstone published and the session ref deleted. What could not be finished is kept in `purging/` and finished by the next `purge` or `sync`. Another clone that syncs afterwards loses its copy and never uploads it.
+
+## Requirements
+
+- REQ-PRIV-002: `purge <session>` records a tombstone, deletes the session's transcript locally, and deletes its ref on each remote it was shared to, in that order. It reports each destination as done, refused or unreachable, and can be run again to finish. After the tombstone, gitregister on any clone hides the session's content, deletes its local copy at the next sync, never uploads it, and never captures that session again.
+- REQ-LEDGER-001 (the ledger only grows: a purge is a new record), REQ-STORE-004, REQ-STORE-007 (a killed command leaves a state that the next one completes), REQ-NFR-006, REQ-NFR-008 must hold.
+
+## Design
+
+Fixed: ARCHITECTURE §5.6 (Purge, "The commands", why a later sync cannot undo it), §5.5 steps 1 to 7 and "What a push did"; FORMATS §3.4, §6 `purging`, §8 `purge`; DECISIONS D48.
+
+- **Pure first** (`crates/core/src/sync/purge.rs`, new): which remotes may hold something of a session (inputs: each remote's ledger as the store has it, the store's refs of the session per remote); the `purging` file (parse, write, remove a remote, record an ending; `Parsed` for a newer version as the other state files do); the selection for a remote (the session's tombstones that the remote's ledger lacks, and nothing else); the ending for a remote from what the steps returned. What `select` and `session_push` of M4-1 already decide for a purged session is used, not written again.
+- **Order and crash gaps.** Tombstone → `purging/` file → local refs and state → objects → remotes. A kill after any of them is completed by `purge <session>` run again (it finds the tombstone and goes on) and, for the remotes, by `sync`. A test for each gap. The tombstone alone already hides the session (queries read the ledger), so no gap shows content.
+- **Objects.** After the refs are gone the session's blobs must not be in the store in any form when the command returns: loose, packed, or in a pack with a `.keep`. Use the store's lock and one exact sequence of store commands (the report of M2-2c and `crates/host/src/store_io/pack.rs` say what packing does today); objects that another session's tree also names stay. A test reads every object in the store afterwards (`cat-file --batch-all-objects`) and searches the unpacked bytes for a marker string that only that transcript held.
+- **Remotes.** `receive` (M4-2b), then one publishing commit for the tombstones (M4-2c's step 6 with a given selection: ask for that function to take the selection as a parameter if it does not), then the deletion of the ref with the value that the look of this run saw, through M4-2c's step-7 push (second try, `LookAgain`, several URLs as there). No consent is asked; `check_push` is. Signing as M4-3 if it is there (the commit is a published one).
+- **`sync`** of a remote that is named in a `purging/` file does that remote's part first, also when the remote is not shared, and says so in one line; a file it cannot read is said, not skipped silently.
+- **The drain and capture** already refuse a purged session (M3); one test here that an event for it that waited is dropped and counted.
+- **Output** as FORMATS §8; the text form is one line for this clone and one for each remote, then the sentence about the agent's own file when it exists. Never a title or a prompt.
+
+## Files
+
+May create or change: `crates/core/src/sync/purge.rs` and tests, `crates/cli/src/purge.rs`, `purge/**` (new), `crates/cli/src/sync/**` (the selection as a parameter; the `purging/` part of `sync`), `crates/cli/src/{lib,parse,help}.rs`, `crates/cli/src/status*` (the count of `purging/` files, one line), `crates/host/src/store_io/**` (removing unreferenced objects now), `crates/core/src/plan/**` only if a plan step is missing (say which), `crates/cli/tests/cli/purge/**`, `crates/host/tests/**`, `crates/host/src/fake.rs`.
+Must not change: `crates/host/src/transport/**`, record formats, `docs/**` other than your report, `scrub` (M4-4b).
+
+## Acceptance
+
+Two clones (A, B) and a bare remote, real Git, both Gits.
+
+1. A shares a session at level `all`, B syncs and has it. A: `purge <session>` → A's store holds no object with the transcript's marker; `show` on A says `purged`, never the first prompt; the remote has the tombstone and no session ref; `purging/` is empty. B: `sync` → B's copy is gone (objects too) and B's `show` says `purged`. B never pushes the ref again (a `sync` of B right before A's deletion, driven in the test, is undone by B's or A's next `sync`).
+2. The remote refuses the push → that remote `refused`, status 2, the file keeps it with `last`; after the hook is removed, `purge` again finishes and removes the file. The same through `sync`. Unreachable likewise.
+3. `share origin none` after sharing, then `purge` → still deletes on the remote (no consent needed). A mirror or `ext::` remote → `unfit`, kept.
+4. The remote's name now points to another repository that knows nothing of the session → `nothing there`, the sentence about an earlier URL, status 0, the file loses the remote.
+5. A full key that was never seen → tombstone written, `wasKnown` false; an import of that session afterwards is refused as purged. Eight digits that name no session → status 2, nothing written. Digits that name two → status 2.
+6. Each crash gap (five) → run again → the same end state as an uninterrupted run.
+7. `--dry-run` → byte for byte nothing changed locally, no Git process with a remote's URL.
+8. A second session whose transcript shares blobs with the purged one keeps them.
+9. Purging twice says that it is purged already, status 0.
+10. The published commit adds the tombstones and no other record, also when other records wait (compare the trees).
+11. `scripts/gate fast` passes; mutation check on the changed lines; a hand trial with the built binary whose output is in the report.
+
+## Out of scope
+
+`scrub` (M4-4b), removing anything from a forge's own storage, the agent's session file, `status` and `doctor` beyond the one count.
