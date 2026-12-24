@@ -20,6 +20,8 @@ Fixed:
 6. The verdict is complete before the first byte is written, and a closed pipe does not change the status (§7.5). The same holds for `verify`, `doctor` and `redact --check`, which today end with 0 when their output is closed (`crates/cli/src/output.rs`): change the one place so that a listing command still ends with 0 and a command with a verdict keeps it, and add the test for each of the four.
 7. `--fetch` keeps apart what M4-5a's fetch reports: found, every remote asked and none has it, a remote not reached or refused.
 
+D58 (after this packet was written): `transcripts` is not checked over a queue that was not read to its end, whatever the transcripts are (`queue not read`); `signed` gets each remote's ledger history with a statement that it was listed whole, and a history that was not is not checked (`history not read`), never judged from the part.
+
 ## Files
 May create or change: `crates/cli/src/check.rs`, `crates/cli/src/check/**`, `crates/cli/src/verify.rs` and `crates/cli/src/verify/**` (only to share), `crates/cli/src/transcript.rs` and `transcript/**` (only to share), `crates/cli/src/code.rs`, `crates/cli/src/config.rs` (the new key), `crates/cli/src/output.rs` and the tests of the three other commands (point 6 only), `crates/cli/src/table.rs`, `crates/cli/src/help.rs`, `crates/cli/src/lib.rs`, `crates/render/src/**`, tests of these crates, `tests/e2e/tests/check.rs`, `docs/plan/reports/M5-5-check.md`.
 

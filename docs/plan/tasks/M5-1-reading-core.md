@@ -25,7 +25,7 @@ Fixed (names may differ where the crate's habits ask for it; the meaning may not
 Yours: the types, the module layout inside these files, the tests' fixtures.
 
 ## Files
-May create or change: `crates/core/src/message.rs`, `crates/core/src/resolve.rs`, `crates/core/src/check.rs`, `crates/core/src/query.rs`, `crates/core/src/trailer.rs` (only to share), `crates/core/src/lib.rs`, `crates/core/tests/{message,resolve,check,query}*`, `docs/plan/reports/M5-1-reading-core.md`.
+May create or change: `crates/core/src/message.rs`, `crates/core/src/resolve.rs`, `crates/core/src/check.rs` or `crates/core/src/check/**`, `crates/core/src/query.rs`, `crates/core/src/trailer.rs` (only to share), `crates/core/src/lib.rs`, `crates/core/tests/{message,resolve,check,query}*`, `docs/plan/reports/M5-1-reading-core.md`.
 Must not change: `crates/core/src/sync/**`, `crates/core/src/drain/**`, `crates/core/src/record/**`, `crates/core/src/ledger/**` (other packets work there; if you need something from them that is missing, say so in the report and build on what is there).
 
 ## Acceptance

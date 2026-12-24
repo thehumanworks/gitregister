@@ -654,3 +654,18 @@ The acceptance tester wrote the end-to-end tests of `purge`, `scrub`, transcript
 **Left open.** FORMATS §8 has no entry for `verify --json` (55), nor for `doctor`, `import`, `redact` and `repair`; they are written from the binary before M7's documentation.
 
 **Alternatives.** For 3: publish the tombstone unsigned (breaks `verify` for the remote, D54), or hold the whole deletion until a key is there (the leak stays published). For 4: never sign from the background (signing and automatic sync could then not be used together). For 6: the remote's name in the log (text from the configuration in a file that promises to hold none).
+
+## D58. What the audit of the reading core found (2026-12-24) — refines D52, D54
+
+Packet M5-1 (the pure rules of `resolve` and `check`) was audited against §5.7 before any command uses it. One finding was a place where the specification disagreed with itself.
+
+**Decisions.**
+
+1. **`transcripts` never holds over an unread queue.** The table named the queue only for a transcript that counts as never captured; the general rule says that what something unread could change is not checked. A waiting event can link another session to a commit of the range, so with every known transcript good, or with no link at all, the answer was `holds`. It is `not checked` with `queue not read`. What the ledger states (purged, scrubbed, damaged, no remote has it) stays a violation.
+2. **A session linked only through a commit that was not read whole is not judged**, also when the ledger calls it purged: the record that was not read may withdraw the link. This is D54 point 2 said in full.
+3. **An observation beside a hook's or a person's link is not written** (`already linked`). REQ-LINEAGE-002 makes the trailer a fallback for a commit without a direct link, and `resolve <range> --write` over ordinary history would have written one more record for every commit. Two `derived` observations beside each other are still both written (REQ-LINK-004).
+4. **`leftOut` may lack `session`** in one case: a commit of `--from` that is the commit itself and has no session.
+5. **`signed` is told whether a history was listed whole.** A part of a history is not judged (`history not read`).
+6. **Smaller.** The order of reasons in `leftOut` is fixed in FORMATS §8. A `Co-authored-by` line without a name is read: it can only add a mark, which is the careful side. `linked` over an unread queue is not checked also for a named session whose pair was withdrawn, as the table says: softer than needed, and never a false pass.
+
+**Alternatives.** For 1: follow the table (a pass that a waiting event could make wrong, in the one command whose status a pipeline trusts). For 3: write every trailer (complete evidence, at the price of a ledger that doubles when somebody resolves a whole branch).
