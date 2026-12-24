@@ -26,6 +26,8 @@ D57 (after this packet was written): content "cannot be obtained" only when ever
 
 Added on 2026-12-24 (tester, M4-6b round 3; ARCHITECTURE §5.6): a clone that fetched the content only to scrub it keeps the new snapshot while a remote of the session is in `purging/`, sends it when that remote is finished, and drops it then; which snapshots those are is the key `held` of the `purging` file (FORMATS §6), and a `sync` that finishes the remote must not fetch the session again or leave its objects in the store. Test: two remotes, one away during the scrub; after it is finished there, it holds the new snapshot's transcript and this clone no longer does.
 
+Added on 2026-12-24 (report of M4-2b round 2; ARCHITECTURE §5.6): a scrub that changes or removes a snapshot also writes a tombstone for every snapshot of the session that the ledger names as replaced and that has none, in the same ledger commit, and they are published with the others. Tests: a second clone that kept an older state of the session (its local snapshot was replaced by a fetched entry) no longer has that content in its store after its next `fetch`; a scrub that leaves every snapshot unchanged writes no tombstone.
+
 ## Files
 
 May create or change: `crates/core/src/sync/scrub.rs` and tests (what to do with each snapshot as a function of values; the selection for a remote), `crates/cli/src/scrub.rs`, `scrub/**` (new), `crates/cli/src/{lib,parse,help}.rs`, `crates/cli/src/purge/**` and `sync/**` only to share M4-4a's functions, `crates/cli/tests/cli/scrub/**`, `crates/host/src/fake.rs`.
