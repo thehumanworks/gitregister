@@ -25,6 +25,8 @@ Fixed: ARCHITECTURE §5.6 (Purge, "The commands", why a later sync cannot undo i
 
 D57 (after this packet was written): when signing is required and fails, the session ref is deleted all the same, the tombstones wait, and the remote ends as `not signed` and stays in `purging/`; a refusal or a failed signature is remembered in `remotes/<remote>/error`; `here.bytes` counts transcripts; the routine that removes objects is also what a refused fetched tree needs (M4-5a calls it), so give it an interface that takes the objects or refs to drop.
 
+Added on 2026-12-24 (audit of M4-2b): after a tombstone arrived through `fetch` as well as through `sync`, the content it names is gone from the store's objects (`git cat-file` no longer prints it), not only from the session's ref (FORMATS §3.4: "its content is deleted"). One path does both; a test for `fetch` alone.
+
 ## Files
 
 May create or change: `crates/core/src/sync/purge.rs` and tests, `crates/cli/src/purge.rs`, `purge/**` (new), `crates/cli/src/sync/**` (the selection as a parameter; the `purging/` part of `sync`), `crates/cli/src/{lib,parse,help}.rs`, `crates/cli/src/status*` (the count of `purging/` files, one line), `crates/host/src/store_io/**` (removing unreferenced objects now), `crates/core/src/plan/**` only if a plan step is missing (say which), `crates/cli/tests/cli/purge/**`, `crates/host/tests/**`, `crates/host/src/fake.rs`.

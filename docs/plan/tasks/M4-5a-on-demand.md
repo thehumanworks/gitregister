@@ -25,6 +25,8 @@ Fixed: ARCHITECTURE §5.5 "A transcript that is not here", §7.2, §7.3 (the row
 
 D57 (after this packet was written): a fetched tree that fails the check gets no ref and its objects are removed from the store before the command ends, with purge's routine (M4-4a). `transcript --fetch` uses no network when the transcript is here.
 
+Added on 2026-12-24 (audit of M4-2b; FORMATS §3.3, ARCHITECTURE §5.5 step 4): a session of this clone's own whose current snapshot is not here, while the content of a replaced one is, counts as `older`: `show`, `sessions`, `status` and their JSON say `older` where they say whether the transcript is here (report the member names; the architect puts them into FORMATS §8); `transcript` prints the older state after one line on standard error that says so and names `--fetch`, and with `--json` the document has `current: false` and the snapshot's ID. When `--fetch` brings the newer state, the session's own tree is not touched (a fetched transcript is kept under the remote's name); the older content goes at the next write of the session's tree, as the specification says. Tests: the three commands and `transcript` in that state, with text and `--json`; after `--fetch` the newer state is printed with no such line. For this the packet may change `crates/render/**` and the view code of `crates/cli` for those commands.
+
 ## Files
 
 May create or change: `crates/core/src/sync/demand.rs` and tests, `crates/cli/src/transcript.rs`, `transcript/**`, `crates/cli/src/{parse,help}.rs`, `crates/host/src/store_io/**` (reading content from a remote's ref; the plan step for that ref), `crates/cli/src/content.rs` or what M2-5c left of it, `crates/cli/tests/cli/transcript/**`, `crates/host/src/fake.rs`.
