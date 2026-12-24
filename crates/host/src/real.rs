@@ -200,12 +200,11 @@ impl Host for RealHost {
                 }
                 if transport.is_some_and(|operation| operation != Operation::Look) {
                     self.require_store(&layout)?;
-                }
-                if matches!(transport, Some(Operation::Fetch | Operation::FetchAlone))
-                    && let Some(lock) = self.lock_of_store(&layout)?
-                {
-                    // It writes to the store. What it says about the remote is needed, and it reads no input.
-                    lent = Lent::Input(lock);
+                    // It writes to the store, a push when it fetches in a partial clone. What it says about the remote is
+                    // needed, and it reads no input.
+                    if let Some(lock) = self.lock_of_store(&layout)? {
+                        lent = Lent::Input(lock);
+                    }
                 }
                 command
                     .arg(git_dir_option(&layout.git_dir))

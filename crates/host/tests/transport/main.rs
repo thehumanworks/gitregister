@@ -4,16 +4,22 @@
 //! the connection. The dev shell sets that variable; where it is not set the tests run once.
 
 mod answers;
+mod cleanup;
 mod environment;
 mod errors;
 mod fetch;
 mod hooks;
+mod limits;
+mod names;
+mod partial;
 mod private;
 mod push;
 mod race;
 mod refusals;
 mod remotes;
+mod reports;
 mod settings;
+mod stored;
 #[path = "../support/mod.rs"]
 mod support;
 mod whole;
@@ -200,7 +206,16 @@ impl Clone {
     }
 
     fn push(&mut self, changes: &[Change]) -> Result<Pushed, TransportError> {
-        self.transport().push(&origin(), changes.to_vec())
+        self.push_with(changes, None)
+    }
+
+    /// Pushes, given what the caller has of the lock.
+    fn push_with(
+        &mut self,
+        changes: &[Change],
+        lock: Option<Locked>,
+    ) -> Result<Pushed, TransportError> {
+        self.transport().push(&origin(), changes.to_vec(), lock)
     }
 
     /// What became of the only change.

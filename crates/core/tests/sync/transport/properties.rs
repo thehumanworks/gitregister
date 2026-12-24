@@ -68,7 +68,13 @@ fn output(rng: &mut Rng, size: usize) -> Vec<u8> {
         .collect()
 }
 
-/// A listing with the ledger, a report whose every line about the ledger says yes, or pieces: each about as often. In
+/// The changes that the reports are about: the ledger goes from `a` to `b`, and a session is new.
+fn asked() -> [Change; 2] {
+    let session = Change::write(session('7'), commit('b'), None);
+    [super::ledger(Some('a'), 'b'), session]
+}
+
+/// A listing with the ledger, a report whose lines about the ledger mostly say yes, or pieces: each about as often. In
 /// between the lines of the first two are others, right and wrong.
 fn answer(rng: &mut Rng, size: usize) -> Vec<u8> {
     let kind = rng.below(5);
@@ -85,19 +91,26 @@ fn answer(rng: &mut Rng, size: usize) -> Vec<u8> {
             (true, 1) => format!("{id}\trefs/tags/v^{{}}"),
             (true, 2) => format!("{id}\t{session}"),
             (true, _) => format!("{id}\trefs/heads/{LEDGER}"),
-            (false, 0) => format!("!\t{id}:{session}\t[rejected] (x)"),
+            (false, 0) => format!("!\t{id}^0:{session}\t[rejected] (x)"),
             (false, 1) => "Done\nTo y".to_string(),
-            (false, 2) => format!("*\t{id}:refs/heads/{LEDGER}\t[new branch]"),
-            (false, _) => format!("*\t{id}:{session}\t[new reference]"),
+            (false, 2) => format!("*\t{id}^0:refs/heads/{LEDGER}\t[new branch]"),
+            (false, _) => format!("*\t{id}^0:{session}\t[new reference]"),
         });
     }
-    let id = id(rng);
     if kind < 2 {
+        let id = id(rng);
         lines.insert(rng.below(lines.len() + 1), format!("{id}\t{LEDGER}"));
     } else {
         lines.insert(0, "To x".to_string());
-        let flag = *rng.pick(&["*", " ", "+", "-", "="]);
-        lines.push(format!("{flag}\t{id}:{LEDGER}\t[x]"));
+        // One in ten does not fit the change that is asked for, by its flag or by its source.
+        let mut flag = *rng.pick(&[" ", "+", "="]);
+        let mut source = format!("{}^0", "b".repeat(40));
+        match rng.below(20) {
+            0 => flag = *rng.pick(&["-", "*"]),
+            1 => source = rng.pick(&["", "(delete)", "aaaa^0"]).to_string(),
+            _ => {}
+        }
+        lines.push(format!("{flag}\t{source}:{LEDGER}\t[x]"));
         // Half of them say it for each URL.
         if rng.below(2) == 0 {
             lines.retain(|line| !line.contains("To y"));
@@ -116,7 +129,7 @@ fn check_answers(holds: impl Fn(&[u8]) -> bool) {
         let seen = Seen::read(output, &everything());
         listings.set(listings.get() + u64::from(seen.at(&ledger).is_some()));
         let says_yes = |at: &At| matches!(at.refs.get(&ledger), Some(Answer::Taken(_)));
-        yes.set(yes.get() + u64::from(read_push(output).iter().any(says_yes)));
+        yes.set(yes.get() + u64::from(read_push(output, &asked()).iter().any(says_yes)));
         holds(output)
     });
     let (listings, yes) = (listings.get(), yes.get());
@@ -160,17 +173,17 @@ fn what_is_found_stands_in_a_whole_line() {
                 .iter()
                 .any(|line| line.starts_with(&branch) || line.starts_with(&tag))
         });
-        let read = read_push(output);
+        let read = read_push(output, &asked());
         let urls = lines.iter().filter(|line| line.starts_with(b"To "));
         let is_reported = read.iter().flat_map(|at| &at.refs).all(|(name, answer)| {
             let to = format!(":{}\t", name.as_str()).into_bytes();
+            // Both changes are to `b`.
+            let source = format!("{}^0", "b".repeat(40)).into_bytes();
+            let starts = [&b" \t"[..], b"*\t", b"+\t", b"=\t"].map(|flag| [flag, &source].concat());
             lines.iter().any(|line| {
-                let is_flag =
-                    |flag: &[u8]| line.starts_with(flag) && line.get(flag.len()) == Some(&b'\t');
-                let flags: [&[u8]; 5] = [b" ", b"*", b"+", b"-", b"="];
-                let is_yes = flags.into_iter().any(is_flag);
+                let is_yes = starts.iter().any(|start| line.starts_with(start));
                 line.windows(to.len()).any(|part| part == to)
-                    && is_yes == matches!(answer, Answer::Taken(_))
+                    && (is_yes || !matches!(answer, Answer::Taken(_)))
             })
         });
         is_found && is_listed && heads && read.len() == urls.count() && is_reported
@@ -213,7 +226,9 @@ fn a_longer_name_never_matches() {
         let pushed = [b"To x\n*\t", id.as_bytes(), b":", name, b"\tx\n"].concat();
         let ledger = RemoteRef::ledger();
         Seen::read(&listed, &everything()).at(&ledger).is_none()
-            && read_push(&pushed).iter().all(|at| at.refs.is_empty())
+            && read_push(&pushed, &asked())
+                .iter()
+                .all(|at| at.refs.is_empty())
     });
 }
 
@@ -298,8 +313,8 @@ fn any_arguments_are_a_command_only_when_it_would_make_them() {
 fn any_report_is_judged_by_its_flags_and_the_look() {
     let judged = [Cell::new(0u64), Cell::new(0u64)];
     check_answers(|output| {
-        let report = read_push(output);
-        let change = super::ledger(Some('a'), 'b');
+        let report = read_push(output, &asked());
+        let [change, _] = asked();
         // What stands in the blocks, read once more in another way: from each line `To` to the next.
         let text = String::from_utf8_lossy(output);
         let whole = text.rfind('\n').map_or("", |end| &text[..=end]);
@@ -310,11 +325,14 @@ fn any_report_is_judged_by_its_flags_and_the_look() {
                 let refs = line.split('\t').nth(1).unwrap_or_default();
                 line.contains(&about) && refs.matches(':').count() == 1
             });
-            let flags: Vec<&str> = lines.filter_map(|line| line.split('\t').next()).collect();
-            !flags.is_empty()
-                && flags
-                    .iter()
-                    .all(|flag| ["*", " ", "+", "-", "="].contains(flag))
+            let own = format!("{}^0:{LEDGER}", "b".repeat(40));
+            let fits = |line: &&str| {
+                let mut parts = line.split('\t');
+                let flag = parts.next().unwrap_or_default();
+                [" ", "+", "="].contains(&flag) && parts.next() == Some(&own)
+            };
+            let lines: Vec<&str> = lines.collect();
+            !lines.is_empty() && lines.iter().all(fits)
         };
         let expected = !blocks.is_empty() && blocks.iter().all(says_yes);
         let taken = is_taken(&change, &report, report.len());

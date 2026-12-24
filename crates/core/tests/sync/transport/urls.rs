@@ -2,7 +2,7 @@
 
 use register_core::sync::transport::{Answer, read_push, shown_url, shown_words};
 
-use super::LEDGER;
+use super::{LEDGER, ledger};
 use crate::support::{Rng, check};
 
 // REQ-PRIV-001, REQ-NFR-006
@@ -124,9 +124,9 @@ fn nothing_private_is_ever_shown() {
 fn a_report_has_no_password_in_any_text() {
     let id = "a".repeat(40);
     let output = format!(
-        "To helper::https://USER:SECRET@host/x?SECRET\n!\t{id}:{LEDGER}\t[remote rejected] (see https://USER:SECRET@host/y)\nDone\n"
+        "To helper::https://USER:SECRET@host/x?SECRET\n!\t{id}^0:{LEDGER}\t[remote rejected] (see https://USER:SECRET@host/y)\nDone\n"
     );
-    let report = read_push(output.as_bytes());
+    let report = read_push(output.as_bytes(), &[ledger(None, 'a')]);
     assert_eq!(report[0].url, "helper::https://host/x");
     let answer = report[0].refs.values().next().unwrap();
     let words = "[remote rejected] (see https://host/y)".to_string();

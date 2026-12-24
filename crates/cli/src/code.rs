@@ -4,6 +4,9 @@
 use std::collections::BTreeSet;
 
 use register_core::ids::CommitId;
+#[cfg(test)]
+pub use register_host::transport::PARTIAL;
+use register_host::transport::is_partial_clone;
 use register_host::{GitVersion, Host, HostError, Layout, ObjectFormat, Repo};
 
 use crate::advice;
@@ -15,25 +18,13 @@ const NEVER_FETCHES: GitVersion = GitVersion {
     minor: 45,
 };
 
-/// The keys of the configuration that only a partial clone has.
-pub const PARTIAL: &str = r"^(extensions\.partialclone|remote\..*\.(promisor|partialclonefilter))$";
-
 /// Whether Git would ask a remote for objects that are not here: only a partial clone lacks some that it could fetch, and
 /// only an older Git would do it.
 pub fn can_fetch(host: &mut impl Host, layout: &Layout) -> Result<bool, HostError> {
     if layout.git_version >= NEVER_FETCHES {
         return Ok(false);
     }
-    let output = host.git(Repo::Code, &["config", "--get-regexp", PARTIAL], b"")?;
-    match output.status {
-        0 => Ok(true),
-        // There is no such key.
-        1 => Ok(false),
-        status => Err(HostError::GitFailed {
-            operation: "config",
-            status,
-        }),
-    }
+    is_partial_clone(host)
 }
 
 /// A commit as a query speaks of it.

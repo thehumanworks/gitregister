@@ -20,6 +20,11 @@ fn an_error_says_what_to_do() {
         commit: a.clone(),
         missing: missing.map(str::to_string),
     };
+    let not_whole = |missing: Option<&str>| TransportError::NotWhole {
+        name: session('7'),
+        commit: a.clone(),
+        missing: missing.map(str::to_string),
+    };
     for (error, parts) in [
         (
             HostError::NoStore.into(),
@@ -71,6 +76,29 @@ fn an_error_says_what_to_do() {
             },
             vec![id.to_string()],
         ),
+        (
+            TransportError::NotCommit {
+                name: session('7'),
+                id: a.clone(),
+            },
+            vec![
+                format!("{id} for {}", session('7').as_str()),
+                "not a commit".to_string(),
+            ],
+        ),
+        (
+            not_whole(Some("x\x1b")),
+            vec![
+                format!("all of {id}, "),
+                session('7').as_str().to_string(),
+                r"the object x\u{1b} is missing".to_string(),
+                "git register repair".to_string(),
+            ],
+        ),
+        (
+            not_whole(None),
+            vec![format!("{}. ", session('7').as_str())],
+        ),
     ] {
         let text = error.to_string();
         for part in parts {
@@ -111,10 +139,25 @@ fn the_words_of_a_remote_are_in_no_debug_text() {
         ),
         (
             TransportError::Incomplete {
-                commit,
+                commit: commit.clone(),
                 missing: None,
             },
             format!("Incomplete {{ commit: {id}, missing: None }}"),
+        ),
+        (
+            TransportError::NotCommit {
+                name: name.clone(),
+                id: commit.clone(),
+            },
+            format!("NotCommit {{ name: {name:?}, id: {id} }}"),
+        ),
+        (
+            TransportError::NotWhole {
+                name: name.clone(),
+                commit,
+                missing: None,
+            },
+            format!("NotWhole {{ name: {name:?}, commit: {id}, missing: None }}"),
         ),
         (
             TransportError::NotAfter {

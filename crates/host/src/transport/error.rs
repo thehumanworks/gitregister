@@ -52,9 +52,19 @@ pub enum TransportError {
         commit: CommitId,
         missing: Option<String>,
     },
-    /// The new ledger commit does not have the expected one as a parent, or is not in the store. To push it would drop
-    /// records from the remote, so nothing was pushed.
+    /// The new ledger commit does not have the expected one as a parent. To push it would drop records from the remote, so
+    /// nothing was pushed.
     NotAfter { expected: CommitId },
+    /// What the remote has at a ref, or what a ref was to get, is an object of another kind. It is not used, and nothing was
+    /// pushed.
+    NotCommit { name: RemoteRef, id: CommitId },
+    /// The store does not have all of a commit that was to be pushed by itself. What the remote has already, by the expected
+    /// value, does not count. The object is one that is missing, when Git can name it. Nothing was pushed.
+    NotWhole {
+        name: RemoteRef,
+        commit: CommitId,
+        missing: Option<String>,
+    },
     /// The store does not have the commit that this ref is to be moved from. The caller fetches it first. Nothing was pushed.
     NotInStore { name: RemoteRef, expected: CommitId },
 }
@@ -67,7 +77,10 @@ impl From<HostError> for TransportError {
 
 impl From<StoreError> for TransportError {
     fn from(error: StoreError) -> TransportError {
-        TransportError::Store(error)
+        match error {
+            StoreError::Host(error) => TransportError::Host(error),
+            error => TransportError::Store(error),
+        }
     }
 }
 
@@ -102,6 +115,21 @@ impl fmt::Debug for TransportError {
             TransportError::NotAfter { expected } => f
                 .debug_struct("NotAfter")
                 .field("expected", expected)
+                .finish(),
+            TransportError::NotCommit { name, id } => f
+                .debug_struct("NotCommit")
+                .field("name", name)
+                .field("id", id)
+                .finish(),
+            TransportError::NotWhole {
+                name,
+                commit,
+                missing,
+            } => f
+                .debug_struct("NotWhole")
+                .field("name", name)
+                .field("commit", commit)
+                .field("missing", missing)
                 .finish(),
             TransportError::NotInStore { name, expected } => f
                 .debug_struct("NotInStore")
@@ -150,6 +178,28 @@ impl fmt::Display for TransportError {
                 "The new ledger does not continue {}, which is on the remote, so it was not pushed. This is a bug of gitregister; please report it.",
                 expected.as_str()
             ),
+            TransportError::NotCommit { name, id } => write!(
+                f,
+                "The object {} for {} is not a commit, so nothing was done with it.",
+                id.as_str(),
+                name.as_str()
+            ),
+            TransportError::NotWhole {
+                name,
+                commit,
+                missing,
+            } => {
+                write!(
+                    f,
+                    "The store does not have all of {}, which was to be pushed to {}",
+                    commit.as_str(),
+                    name.as_str()
+                )?;
+                if let Some(missing) = missing {
+                    write!(f, ": the object {} is missing", missing.escape_debug())?;
+                }
+                write!(f, ". Nothing was pushed. Run `git register repair`.")
+            }
             TransportError::NotInStore { name, expected } => write!(
                 f,
                 "{} is at {} on the remote, which is not here yet, so nothing was pushed. Run `git register fetch` first.",

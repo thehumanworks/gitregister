@@ -26,6 +26,14 @@ fn b() -> String {
     "b".repeat(40)
 }
 
+/// What a push expects for one ref: nothing at the five other names for which Git takes this one, and then its own value.
+/// Git uses the first that fits.
+fn leases(name: &str, expected: &str) -> String {
+    format!(
+        "--force-with-lease=refs/{name}: --force-with-lease=refs/tags/{name}: --force-with-lease=refs/heads/{name}: --force-with-lease=refs/remotes/{name}: --force-with-lease=refs/remotes/{name}/HEAD: --force-with-lease={name}:{expected}"
+    )
+}
+
 /// Each command with its arguments. None of them has a space inside.
 fn all() -> Vec<(Command, Operation, String)> {
     let one = session('7');
@@ -87,7 +95,10 @@ fn all() -> Vec<(Command, Operation, String)> {
             ),
             Operation::Push,
             format!(
-                "{COMMON} {push} --force-with-lease={LEDGER}:{a} --force-with-lease={s}: --force-with-lease={d}:{b} -- origin {b}:{LEDGER} {a}:{s} :{d}",
+                "{COMMON} {push} {} {} {} -- origin {b}^0:{LEDGER} {a}^0:{s} :{d}",
+                leases(LEDGER, &a),
+                leases(s, ""),
+                leases(session('8').as_str(), &b),
                 d = session('8').as_str(),
             ),
         ),
@@ -160,25 +171,46 @@ fn forms_that_are_nearly_right_are_no_command() {
         "{COMMON} -c push.pushOption= -c push.negotiate=false push --porcelain --no-recurse-submodules --no-follow-tags"
     );
     let s = session('7').as_str().to_string();
-    let lease = format!("--force-with-lease={LEDGER}:{a}");
+    let own = format!("--force-with-lease={LEDGER}:{a}");
+    let lease = leases(LEDGER, &a);
+    let good = format!("{push} {lease} -- origin {b}^0:{LEDGER}");
+    assert!(Command::parse(&good.split(' ').collect::<Vec<_>>()).is_some());
+    let swapped = lease.replacen("refs/tags/", "refs/remotes/", 1);
+    let guards = lease.strip_suffix(&own).unwrap();
+    let branch = "refs/heads/main";
     for rest in [
-        // No lease; one for another ref; one that is too many.
-        format!("-- origin {b}:{LEDGER}"),
-        format!("{lease} -- origin {b}:{s}"),
-        format!("{lease} --force-with-lease={s}: -- origin {b}:{LEDGER}"),
-        format!("{lease} -- origin {b}:{LEDGER} {b}:{s}"),
-        // A forced update, a name for a commit, a short ID, and the ledger deleted.
-        format!("{lease} -- origin +{b}:{LEDGER}"),
-        format!("{lease} -- origin main:{LEDGER}"),
-        format!("{lease} -- origin {}:{LEDGER}", &b[..12]),
+        // No lease; one for another ref; those of another ref too.
+        format!("-- origin {b}^0:{LEDGER}"),
+        format!("{lease} -- origin {b}^0:{s}"),
+        format!("{lease} {} -- origin {b}^0:{LEDGER}", leases(&s, "")),
+        format!("{lease} -- origin {b}^0:{LEDGER} {b}^0:{s}"),
+        // Without the other names, with them after the ref or in another order, or with one twice.
+        format!("{own} -- origin {b}^0:{LEDGER}"),
+        format!("{own} {guards}-- origin {b}^0:{LEDGER}"),
+        format!("{swapped} -- origin {b}^0:{LEDGER}"),
+        format!("{own} {lease} -- origin {b}^0:{LEDGER}"),
+        // Another name that has a value.
+        format!(
+            "{} -- origin {b}^0:{LEDGER}",
+            lease.replacen(": ", &format!(":{a} "), 1)
+        ),
+        // A forced update, a name for a commit, a short ID, an ID that a branch could have for its name, one of its
+        // parents, and the ledger deleted.
+        format!("{lease} -- origin +{b}^0:{LEDGER}"),
+        format!("{lease} -- origin main^0:{LEDGER}"),
+        format!("{lease} -- origin {}^0:{LEDGER}", &b[..12]),
+        format!("{lease} -- origin {b}:{LEDGER}"),
+        format!("{lease} -- origin {b}^1:{LEDGER}"),
+        format!("{lease} -- origin {b}^0^0:{LEDGER}"),
+        format!("{lease} -- origin ^0:{LEDGER}"),
         format!("{lease} -- origin :{LEDGER}"),
-        format!("--force-with-lease={s}: -- origin :{s}"),
-        format!("--force-with-lease={LEDGER} -- origin {b}:{LEDGER}"),
-        format!("--force-with-lease=refs/heads/main:{a} -- origin {b}:refs/heads/main"),
+        format!("{} -- origin :{s}", leases(&s, "")),
+        format!("{} -- origin {b}^0:{branch}", leases(branch, &a)),
+        format!("{guards}--force-with-lease={LEDGER} -- origin {b}^0:{LEDGER}"),
         // No remote, and a place in the stead of one.
         format!("{lease} --"),
-        format!("{lease} -- ../x {b}:{LEDGER}"),
-        format!("{lease} -- --all {b}:{LEDGER}"),
+        format!("{lease} -- ../x {b}^0:{LEDGER}"),
+        format!("{lease} -- --all {b}^0:{LEDGER}"),
     ] {
         let args = format!("{push} {rest}");
         let args: Vec<&str> = args.split(' ').collect();

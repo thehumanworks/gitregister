@@ -7,8 +7,9 @@ The second model read the transport (`docs/plan/reviews/M4-2a-transport.md`, ver
 ## Requirements
 - REQ-SYNC-009: transport runs as the user's own Git and leaves nothing in the code repository.
 - REQ-STORE-004: gitregister never writes a ref of the code repository (a push that Git takes for a branch writes its tracking ref).
-- REQ-LEDGER-005: a remote ledger is replaced only where the expected value stands.
-- REQ-NFR-006: no state after a kill that the next run cannot continue from.
+- REQ-LEDGER-005: a remote's ledger that does not descend from the last one accepted is not merged; for the transport this means that a push replaces a remote ledger only where the expected value stands, so nobody's history is replaced unseen.
+- REQ-STORE-007: local writes are crash-safe: no state after a kill that the next run cannot continue from. (This packet first named REQ-NFR-006 here, which is about secrets in logs; corrected at acceptance, the tests name REQ-STORE-007.)
+- REQ-NFR-006: no command writes a secret to an error message: what Git says about a remote is shown without a password.
 
 ## Design
 Read the review first, then D51 and ARCHITECTURE §5.5 "Transport" and "What a push did" (both changed with D51). The review is another model's reading: check each claim against Git 2.34.8 and the dev shell's Git before you build on it, and say in the report where it was wrong.

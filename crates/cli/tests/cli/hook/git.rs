@@ -5,7 +5,7 @@ use std::fs;
 use register_core::event::{Body, Event, RemoteName};
 use register_core::ids::CommitId;
 use register_core::sync::transport::{Change, RemoteRef};
-use register_host::transport::{End, Transport};
+use register_host::transport::{End, Transport, TransportError};
 
 use super::{AGENT, SESSION, Twins, Wired, call, counting_git, git_in, id, input, timeless};
 use crate::{TempDir, git, real};
@@ -364,12 +364,24 @@ fn a_push_of_gitregister_leaves_no_event() {
     git("/", &["init", "-q", "--bare", &bare]);
     git(code, &["remote", "add", "origin", &bare]);
     let layout = wired.fixture.layout();
-    let head = git(code, &["rev-parse", "HEAD"]);
-    let head = CommitId::new(head.trim_end()).unwrap();
-    let change = Change::write(RemoteRef::ledger(), head, None);
     let mut host = real(code);
     let origin = RemoteName::new("origin").unwrap();
-    let made = Transport::new(&mut host, &layout).push(&origin, vec![change]);
+    let write = |id: &str| {
+        let id = CommitId::new(id.trim_end()).unwrap();
+        vec![Change::write(RemoteRef::ledger(), id, None)]
+    };
+    // Git would find the user's commit in the code repository. It is not of the register.
+    let head = git(code, &["rev-parse", "HEAD"]);
+    let refused = Transport::new(&mut host, &layout).push(&origin, write(&head), None);
+    let refused = refused.unwrap_err();
+    assert!(matches!(refused, TransportError::NotWhole { .. }));
+    assert!(refused.to_string().contains(head.trim_end()));
+    assert_eq!(git(&bare, &["for-each-ref"]), "");
+    // An empty tree is a file of Git's own, so this commit is whole.
+    let store = layout.store();
+    let tree = git(&store, &["write-tree"]);
+    let own = git(&store, &["commit-tree", "-m", "register", tree.trim_end()]);
+    let made = Transport::new(&mut host, &layout).push(&origin, write(&own), None);
     assert_eq!(made.unwrap().ends[0].1, End::Taken);
     let branch = |name: &str| format!("HEAD:refs/heads/{name}");
     let own = [("GITREGISTER_OWN_GIT", "1")];

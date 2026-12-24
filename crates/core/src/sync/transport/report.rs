@@ -73,9 +73,14 @@ pub enum Ending {
     Refused,
 }
 
-/// Reads the output of `push --porcelain`, one block for each URL: `To <url>`, then for each ref
-/// `<flag><tab><from>:<to><tab><summary>`. A line that is not whole, or that is about another ref, is passed over.
-pub fn read_push(output: &[u8]) -> Vec<At> {
+/// Reads the output of `push --porcelain` for these changes, one block for each URL: `To <url>`, then for each ref
+/// `<flag><tab><from>:<to><tab><summary>`. A line that is not whole, or that is about a ref that nobody asked for, is
+/// passed over. One that says yes to something else than was asked counts as a no.
+pub fn read_push(output: &[u8], changes: &[Change]) -> Vec<At> {
+    let changes: BTreeMap<&str, &Change> = changes
+        .iter()
+        .map(|change| (change.name().as_str(), change))
+        .collect();
     let mut all: Vec<At> = Vec::new();
     for line in whole_lines(output) {
         if let Some(url) = line.strip_prefix(b"To ") {
@@ -83,7 +88,7 @@ pub fn read_push(output: &[u8]) -> Vec<At> {
                 url: shown_url(&String::from_utf8_lossy(url)),
                 refs: BTreeMap::new(),
             });
-        } else if let Some((name, answer)) = read_line(line)
+        } else if let Some((name, answer)) = read_line(line, &changes)
             && let Some(at) = all.last_mut()
         {
             // Of two lines about one ref the one that says no counts.
@@ -95,20 +100,35 @@ pub fn read_push(output: &[u8]) -> Vec<At> {
     all
 }
 
-fn read_line(line: &[u8]) -> Option<(RemoteRef, Answer)> {
+fn read_line(line: &[u8], changes: &BTreeMap<&str, &Change>) -> Option<(RemoteRef, Answer)> {
     let (flag, rest) = at_tab(line)?;
     let (refs, summary) = at_tab(rest)?;
-    let (_, to) = std::str::from_utf8(refs).ok()?.split_once(':')?;
-    let answer = match flag {
-        b"*" => Answer::Taken(Taken::Created),
-        b" " => Answer::Taken(Taken::Forwarded),
-        b"+" => Answer::Taken(Taken::Replaced),
-        b"-" => Answer::Taken(Taken::Deleted),
-        b"=" => Answer::Taken(Taken::AlreadyThere),
+    let (from, to) = std::str::from_utf8(refs).ok()?.split_once(':')?;
+    let change = changes.get(to)?;
+    let taken = match flag {
+        b"*" => Some(Taken::Created),
+        b" " => Some(Taken::Forwarded),
+        b"+" => Some(Taken::Replaced),
+        b"-" => Some(Taken::Deleted),
+        b"=" => Some(Taken::AlreadyThere),
         // `!`, and whatever a later Git may have.
-        _ => Answer::NotTaken(shown_words(&String::from_utf8_lossy(summary), &[])),
+        _ => None,
     };
-    Some((RemoteRef::parse(to)?, answer))
+    let taken = taken.filter(|taken| can_be(change, *taken) && from == change.source());
+    let words = || shown_words(&String::from_utf8_lossy(summary), &[]);
+    let answer = taken.map_or_else(|| Answer::NotTaken(words()), Answer::Taken);
+    Some((change.name().clone(), answer))
+}
+
+/// Whether a change can be taken in this way, given what it asks for and what it expects.
+fn can_be(change: &Change, taken: Taken) -> bool {
+    let (is_update, is_new) = (change.new_value().is_some(), change.expected().is_none());
+    match taken {
+        Taken::Created => is_update && is_new,
+        Taken::Forwarded | Taken::Replaced => is_update && !is_new,
+        Taken::AlreadyThere => is_update,
+        Taken::Deleted => !is_update,
+    }
 }
 
 /// Whether every one of the `urls` that a push goes to took the change. One that Git reports nothing about did not.

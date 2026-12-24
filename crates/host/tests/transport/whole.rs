@@ -108,7 +108,11 @@ fn nothing_is_copied_from_a_commit_that_is_too_large() {
     each_git(|program| {
         let field = Field::new(program, "sha1");
         let mut a = field.clone("a");
-        let files = [("one", "1234\n"), ("two", "12345678\n"), ("three", "3\n")];
+        let files = [
+            ("one", "1234\n"),
+            ("transcript", "12345678\n"),
+            ("three", "3\n"),
+        ];
         let one = a.commit(&files, &[]);
         a.publish(&one, None);
         let name = session('7');

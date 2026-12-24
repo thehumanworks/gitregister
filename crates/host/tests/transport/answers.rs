@@ -1,18 +1,18 @@
-//! Answers that no real Git gives, or that say what Git is asked, from a machine in memory.
+//! Answers that no real Git gives, or that say what Git is asked, from a machine in memory: those to a fetch.
 
 use register_core::ids::CommitId;
-use register_core::sync::transport::{Ask, Change, Command, Offer, READ_SETTINGS, RemoteRef, What};
+use register_core::sync::transport::{Ask, Command, Offer, READ_SETTINGS, RemoteRef, What};
 use register_host::fake::{Call, FakeHost};
-use register_host::transport::{End, Fetched, NoAnswer, Transport, TransportError, Wanted};
+use register_host::transport::{Fetched, Transport, TransportError, Wanted};
 use register_host::{
     GitVersion, HostError, Layout, Limits, Locked, ObjectFormat, Output, Repo, StoreError,
 };
 
-use crate::{LEDGER, origin, session};
+use crate::{LEDGER, origin};
 
 const SETTINGS: &str = "remote.origin.url\n/x\0";
 
-fn layout() -> Layout {
+pub fn layout() -> Layout {
     Layout {
         common_dir: "/code/.git".to_string(),
         git_dir: "/code/.git".to_string(),
@@ -26,7 +26,7 @@ fn layout() -> Layout {
     }
 }
 
-fn answer(status: i32, stdout: &str) -> Result<Output, HostError> {
+pub fn answer(status: i32, stdout: &str) -> Result<Output, HostError> {
     Ok(Output {
         status,
         stdout: stdout.as_bytes().to_vec(),
@@ -39,7 +39,7 @@ pub fn commit(digit: char) -> CommitId {
 }
 
 /// A machine that answers one read of the configuration.
-fn machine() -> FakeHost {
+pub fn machine() -> FakeHost {
     let mut host = FakeHost::new();
     host.expect(
         Call::git(Repo::Code, &READ_SETTINGS, b""),
@@ -49,7 +49,7 @@ fn machine() -> FakeHost {
 }
 
 /// Says what a transport command prints.
-fn expect(host: &mut FakeHost, what: What, answered: Result<Output, HostError>) {
+pub fn expect(host: &mut FakeHost, what: What, answered: Result<Output, HostError>) {
     let command = Command {
         hooks: Vec::new(),
         remote: origin(),
@@ -60,10 +60,24 @@ fn expect(host: &mut FakeHost, what: What, answered: Result<Output, HostError>) 
     host.expect(Call::git(Repo::Code, &args, b""), answered);
 }
 
-fn expect_store(host: &mut FakeHost, args: &[&str], stdin: &str, status: i32, stdout: &str) {
+pub fn expect_store(host: &mut FakeHost, args: &[&str], stdin: &str, status: i32, stdout: &str) {
     host.expect(
         Call::git(Repo::Store, args, stdin.as_bytes()),
         answer(status, stdout),
+    );
+}
+
+/// Says that the store has a commit, or lacks it.
+fn expect_kind(host: &mut FakeHost, one: &CommitId, is_here: bool) {
+    let found = if is_here { "commit 5" } else { "missing" };
+    let check = ["cat-file", "--batch-check", "--buffer"];
+    let id = one.as_str();
+    expect_store(
+        host,
+        &check,
+        &format!("{id}\n"),
+        0,
+        &format!("{id} {found}\n"),
     );
 }
 
@@ -108,6 +122,7 @@ fn fetched_in_part(one: &CommitId) -> FakeHost {
         "--quiet",
         one.as_str(),
     ];
+    expect_kind(&mut host, one, true);
     expect_store(&mut host, &whole, "", 128, "");
     host
 }
@@ -175,27 +190,6 @@ fn nothing_starts_without_the_configuration() {
     assert_eq!((host.unexpected(), host.missing()), (&[][..], 0));
 }
 
-// REQ-SYNC-005: a push that says nothing about the ref did nothing, whatever its status.
-#[test]
-fn a_status_of_zero_is_no_success() {
-    let mut host = machine();
-    let change = Change::write(RemoteRef::ledger(), commit('b'), None);
-    expect(
-        &mut host,
-        What::Push(vec![change.clone()]),
-        answer(0, "To /x\nDone\n"),
-    );
-    let look = What::Look(vec![Ask::Ref(RemoteRef::ledger())]);
-    let line = format!("{}\t{LEDGER}\n", commit('c').as_str());
-    expect(&mut host, look, answer(0, &line));
-    let layout = layout();
-    let pushed = Transport::new(&mut host, &layout).push(&origin(), vec![change]);
-    let pushed = pushed.unwrap();
-    assert_eq!(pushed.ends, [(RemoteRef::ledger(), End::Moved)]);
-    assert_eq!(pushed.no_answer, None);
-    assert_eq!((host.unexpected(), host.missing()), (&[][..], 0));
-}
-
 // REQ-NFR-004, REQ-NFR-009: Git goes through what is new since the tip and through nothing else. The ledger can be large,
 // and most fetches bring a few records.
 #[test]
@@ -219,6 +213,7 @@ fn after_a_tip_only_what_is_new_is_gone_through() {
             What::Fetch(RemoteRef::ledger(), offer),
             answer(0, ""),
         );
+        expect_kind(&mut host, &one, true);
         expect_store(&mut host, &[&walk[..], &after].concat(), "", 0, "");
         assert_eq!(fetch_after(&mut host, &one, before), Ok(Fetched::Whole));
     }
@@ -255,6 +250,7 @@ fn the_last_fetch_is_judged_by_all_of_the_store() {
             answer(0, ""),
         );
         let after_tip = [&walk[..], &["--not", tip.as_str()]].concat();
+        expect_kind(&mut host, &one, true);
         expect_store(&mut host, &after_tip, "", 128, "");
         let gap = format!("?{}\n", "c".repeat(40));
         expect_store(&mut host, &LIST, &format!("{}\n", one.as_str()), 0, &gap);
@@ -264,7 +260,11 @@ fn the_last_fetch_is_judged_by_all_of_the_store() {
             What::Fetch(ledger(), Offer::Alone),
             answer(1, ""),
         );
-        expect_store(&mut host, &walk, "", status, "");
+        // Without the commit nothing is gone through.
+        expect_kind(&mut host, &one, status == 0);
+        if status == 0 {
+            expect_store(&mut host, &walk, "", 0, "");
+        }
         if status != 0 {
             expect_look(&mut host, Some(&one));
         }
@@ -295,102 +295,60 @@ fn a_fetch_that_failed_is_not_made_twice() {
     }
 }
 
-// REQ-STORE-004, DECISIONS D45: Git has a reason to fetch during a push when it does not find what a ref is moved from. One
-// question is asked for all changes, and about those alone that replace something.
+// REQ-NFR-008: which files are transcripts has an answer for each tree, or nothing is copied.
 #[test]
-fn a_ref_is_replaced_only_when_its_old_value_is_here() {
-    let ids = ['a', 'b', 'c', 'd'].map(commit);
-    let [a, b, c, new] = &ids;
-    let changes = vec![
-        Change::write(session('6'), new.clone(), None),
-        Change::write(session('7'), new.clone(), Some(a.clone())),
-        Change::write(session('8'), new.clone(), Some(b.clone())),
-        Change::delete(session('9'), c.clone()).unwrap(),
-    ];
-    let asked = format!("{}\n{}\n", a.as_str(), b.as_str());
-    let (has_a, has_b) = (
-        format!("{} commit 5\n", a.as_str()),
-        format!("{} commit 5\n", b.as_str()),
-    );
-    let check = ["cat-file", "--batch-check", "--buffer"];
-    let layout = layout();
-    for (found, lacks) in [
-        (format!("{has_a}{} missing\n", b.as_str()), ('8', b)),
-        (format!("{} missing\n{has_b}", a.as_str()), ('7', a)),
-    ] {
+fn every_tree_has_to_be_answered() {
+    let [one, tree, file] = ['a', 'b', 'c'].map(|digit| digit.to_string().repeat(40));
+    let of_tree = format!("{tree}:transcript\n");
+    for printed in ["", "blob 100000\nblob 1\n"] {
+        let one = CommitId::new(&one).unwrap();
+        let name = crate::session('7');
         let mut host = machine();
-        expect_store(&mut host, &check, &asked, 0, &found);
-        let pushed = Transport::new(&mut host, &layout).push(&origin(), changes.clone());
-        let (digit, expected) = (lacks.0, lacks.1.clone());
-        let name = session(digit);
-        assert_eq!(pushed, Err(TransportError::NotInStore { name, expected }));
+        let what = What::Fetch(name.clone(), Offer::Nothing);
+        expect(&mut host, what, answer(0, ""));
+        expect_kind(&mut host, &one, false);
+        let ids = format!("{}\n{tree}\n{file}\n", one.as_str());
+        expect_store(&mut host, &LIST, &format!("{}\n", one.as_str()), 0, &ids);
+        let sizes = "commit 200\ntree 40\nblob 100000\n";
+        expect_store(&mut host, &MEASURE, &ids, 0, sizes);
+        expect_store(&mut host, &MEASURE, &of_tree, 0, printed);
+        let wanted = Wanted {
+            name: &name,
+            commit: &one,
+            tip: None,
+        };
+        let layout = layout();
+        let mut transport = Transport::new(&mut host, &layout);
+        let failed = transport.fetch(&origin(), wanted, Locked::Held, Limits::default());
+        let operation = "cat-file";
+        let expected = StoreError::Unexpected { operation };
+        assert_eq!(failed, Err(TransportError::Store(expected)));
         assert_eq!((host.unexpected(), host.missing()), (&[][..], 0));
     }
-    let mut host = machine();
-    expect_store(&mut host, &check, &asked, 0, &format!("{has_a}{has_b}"));
-    let line = |change: &Change| format!("+\tx:{}\tx\n", change.name().as_str());
-    let report: String = changes.iter().map(line).collect();
-    expect(
-        &mut host,
-        What::Push(changes.clone()),
-        answer(0, &format!("To /x\n{report}Done\n")),
-    );
-    let pushed = Transport::new(&mut host, &layout).push(&origin(), changes);
-    assert!(
-        pushed
-            .unwrap()
-            .ends
-            .iter()
-            .all(|(_, end)| *end == End::Taken)
-    );
-    assert_eq!((host.unexpected(), host.missing()), (&[][..], 0));
 }
 
-// REQ-SYNC-005: what the push reported is told although the look after it has no answer, whatever the reason.
+// REQ-NFR-004, REQ-NFR-009: nothing is downloaded again when the store turns out to have all of it. Here a writer who was
+// at work before has ended meanwhile.
 #[test]
-fn a_look_that_fails_takes_no_result_away() {
+fn a_gap_that_is_filled_needs_no_other_fetch() {
     let one = commit('a');
-    let changes = vec![
-        Change::write(session('7'), one.clone(), None),
-        Change::write(session('8'), one.clone(), None),
+    let file = "b".repeat(40);
+    let ids = format!("{}\n{file}\n", one.as_str());
+    let mut host = fetched_in_part(&one);
+    expect_store(&mut host, &LIST, &format!("{}\n", one.as_str()), 0, &ids);
+    expect_store(&mut host, &MEASURE, &ids, 0, "commit 200\nblob 1\n");
+    let check = ["cat-file", "--batch-check", "--buffer"];
+    let here = format!("{} commit 200\n{file} blob 1\n", one.as_str());
+    expect_store(&mut host, &check, &ids, 0, &here);
+    expect_kind(&mut host, &one, true);
+    let walk = [
+        "-c",
+        "core.commitGraph=false",
+        "rev-list",
+        "--objects",
+        "--quiet",
+        one.as_str(),
     ];
-    let layout = layout();
-    let killed = || HostError::Killed {
-        program: "git".to_string(),
-        signal: 9,
-    };
-    for (looked, why) in [
-        (answer(128, ""), NoAnswer::Other),
-        (Err(killed()), NoAnswer::Other),
-        (
-            Ok(Output {
-                status: 128,
-                stdout: Vec::new(),
-                stderr: b"fatal: could not read Username: terminal prompts disabled".to_vec(),
-            }),
-            NoAnswer::PasswordWanted,
-        ),
-    ] {
-        let mut host = machine();
-        let report = format!(
-            "To /x\n*\tx:{}\tx\n!\tx:{}\tx\nDone\n",
-            session('7').as_str(),
-            session('8').as_str()
-        );
-        expect(&mut host, What::Push(changes.clone()), answer(1, &report));
-        expect(&mut host, What::Look(vec![Ask::Ref(session('8'))]), looked);
-        let pushed = Transport::new(&mut host, &layout).push(&origin(), changes.clone());
-        let pushed = pushed.unwrap();
-        let ends = [(session('7'), End::Taken), (session('8'), End::NotKnown)];
-        assert_eq!(pushed.ends, ends);
-        assert_eq!(pushed.no_answer, Some(why));
-        assert_eq!(pushed.at.len(), 1);
-    }
-    // Where the push reported nothing either, there is nothing to tell.
-    let mut host = machine();
-    expect(&mut host, What::Push(changes.clone()), answer(128, ""));
-    let asked = [session('7'), session('8')].map(Ask::Ref);
-    expect(&mut host, What::Look(asked.to_vec()), Err(killed()));
-    let pushed = Transport::new(&mut host, &layout).push(&origin(), changes);
-    assert_eq!(pushed, Err(TransportError::Host(killed())));
+    expect_store(&mut host, &walk, "", 0, "");
+    assert_eq!(fetch(&mut host, &one), Ok(Fetched::Whole));
 }

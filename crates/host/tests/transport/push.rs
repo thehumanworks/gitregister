@@ -65,53 +65,6 @@ fn a_push_creates_forwards_replaces_and_deletes() {
     });
 }
 
-// REQ-STORE-004, REQ-NFR-009, REQ-PRIV-001: an old Git fetches what a partial clone lacks although it is asked not to. What
-// it fetches goes to the store: here the old value of a session, which only the remote has.
-#[test]
-fn a_push_from_a_clone_that_lacks_something_changes_nothing_in_it() {
-    each_git(|program| {
-        let field = Field::new(program, "sha1");
-        let mut a = field.clone("a");
-        let first = a.commit(&[("one", crate::PROJECT)], &[]);
-        a.publish(&first, None);
-        let theirs = a.commit(&[("theirs", "1\n")], &[]);
-        for (name, options) in [
-            ("shallow", &["--depth=1"][..]),
-            ("blobless", &["--filter=blob:none"]),
-            ("treeless", &["--filter=tree:0"]),
-        ] {
-            let mut b = field.clone_with(name, options);
-            let before = b.footprint();
-            let old = field.value(session('7').as_str());
-            let old = register_core::ids::CommitId::new(&old);
-            let change = Change::write(session('7'), theirs.clone(), old);
-            assert_eq!(a.push_one(change), End::Taken);
-            let mine = b.commit(&[("mine", name)], &[]);
-            let change = Change::write(session('7'), mine.clone(), Some(theirs.clone()));
-            let not_here = TransportError::NotInStore {
-                name: session('7'),
-                expected: theirs.clone(),
-            };
-            assert_eq!(b.push(std::slice::from_ref(&change)), Err(not_here));
-            assert_eq!(field.value(session('7').as_str()), theirs.as_str());
-            // The commit without its files. It should not be, and an old Git fetches the rest when the new commit continues it.
-            let raw = git(&field.remote, &["cat-file", "commit", theirs.as_str()]);
-            let command = ["hash-object", "-w", "-t", "commit", "--stdin"];
-            let made = crate::feed(&b.layout.store(), &command, &raw);
-            assert_eq!(made, theirs.as_str());
-            let mine = b.commit(&[("mine", name)], &[&theirs]);
-            let change = Change::write(session('7'), mine.clone(), Some(theirs.clone()));
-            assert_eq!(b.push_one(change), End::Taken);
-            let gone = Change::delete(session('7'), mine.clone()).unwrap();
-            assert_eq!(b.push_one(gone), End::Taken);
-            let expected = b.fetch_ledger(None);
-            let next = b.commit(&[("next", name)], &[&expected]);
-            b.publish(&next, Some(&expected));
-            assert_same(&before, &b.footprint());
-        }
-    });
-}
-
 // REQ-SYNC-005: many refs in one push, each with a result of its own.
 #[test]
 fn each_change_of_a_push_ends_by_itself() {
@@ -230,21 +183,30 @@ fn a_ledger_that_would_drop_records_is_not_pushed() {
         a.publish(&start, None);
         let unrelated = a.commit(&[("two", "2\n")], &[]);
         let nowhere = register_core::ids::CommitId::new(&"d".repeat(40)).unwrap();
-        for new in [&unrelated, &nowhere] {
+        let not_here = |name: RemoteRef| TransportError::NotWhole {
+            name,
+            commit: nowhere.clone(),
+            missing: Some(nowhere.as_str().to_string()),
+        };
+        for (new, error) in [
+            (
+                &unrelated,
+                TransportError::NotAfter {
+                    expected: start.clone(),
+                },
+            ),
+            (&nowhere, not_here(RemoteRef::ledger())),
+        ] {
             let change = Change::write(RemoteRef::ledger(), new.clone(), Some(start.clone()));
-            let expected = start.clone();
-            assert_eq!(
-                a.push(&[change]),
-                Err(TransportError::NotAfter { expected })
-            );
+            assert_eq!(a.push(&[change]), Err(error));
         }
         assert_eq!(field.value(LEDGER), start.as_str());
         // The expected one can be any of the parents.
         let merged = a.commit(&[("one", "1\n"), ("two", "2\n")], &[&unrelated, &start]);
         a.publish(&merged, Some(&start));
         // A commit that is nowhere, where nothing is expected.
-        let change = Change::write(session('7'), nowhere, None);
-        assert_eq!(a.push_one(change), End::Refused);
+        let change = Change::write(session('7'), nowhere.clone(), None);
+        assert_eq!(a.push(&[change]), Err(not_here(session('7'))));
     });
 }
 

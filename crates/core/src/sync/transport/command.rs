@@ -68,6 +68,23 @@ const END_OF_OPTIONS: &str = "--";
 const TIP: &str = "--negotiation-tip=";
 const LEASE: &str = "--force-with-lease=";
 
+/// What stands before and after the name of a ref in the five other names for which Git takes it when the remote has them
+/// and not the ref itself.
+const OTHER_NAMES: [(&str, &str); 5] = [
+    ("refs/", ""),
+    ("refs/tags/", ""),
+    ("refs/heads/", ""),
+    ("refs/remotes/", ""),
+    ("refs/remotes/", "/HEAD"),
+];
+
+/// The leases of one change.
+const LEASES: usize = OTHER_NAMES.len() + 1;
+
+/// After an ID: the commit itself. Git takes a bare ID for a branch or a tag of the user when one has the ID for its name,
+/// and pushes what that one has.
+const ITSELF: &str = "^0";
+
 const HOOK: &str = "hook.";
 const IS_OFF: &str = ".enabled=false";
 
@@ -149,20 +166,33 @@ impl Change {
         self.expected.as_ref()
     }
 
-    fn lease(&self) -> String {
-        [LEASE, self.name.as_str(), ":", text(self.expected.as_ref())].concat()
+    /// What each name must have until then. Git uses the first lease whose name fits the ref that it is about to write, and
+    /// each of these names fits itself. So a push that Git took for one of the other names is refused by the lease that
+    /// expects nothing there, and never let through by that of the ref (DECISIONS D51).
+    fn leases(&self) -> impl Iterator<Item = String> {
+        let name = self.name.as_str();
+        let others = OTHER_NAMES
+            .iter()
+            .map(move |(before, after)| [LEASE, before, name, after, ":"].concat());
+        others.chain([[LEASE, name, ":", text(self.expected.as_ref())].concat()])
+    }
+
+    /// What stands before the `:` of the refspec, and in the report of Git about this change.
+    pub(super) fn source(&self) -> String {
+        let new = self.new.as_ref();
+        new.map_or(String::new(), |new| [new.as_str(), ITSELF].concat())
     }
 
     fn refspec(&self) -> String {
-        [text(self.new.as_ref()), ":", self.name.as_str()].concat()
+        [&self.source(), ":", self.name.as_str()].concat()
     }
 
-    /// The change that has this lease and this refspec.
+    /// The change that has this lease for its own name, and this refspec.
     fn parse(lease: &str, refspec: &str) -> Option<Change> {
         let (name, expected) = lease.strip_prefix(LEASE)?.split_once(':')?;
         let (new, _) = refspec.split_once(':')?;
         let (name, expected) = (RemoteRef::parse(name)?, id(expected)?);
-        match (id(new)?, expected) {
+        match (id(new.strip_suffix(ITSELF).unwrap_or(new))?, expected) {
             (Some(new), expected) => Some(Change::write(name, new, expected)),
             (None, Some(expected)) => Change::delete(name, expected),
             (None, None) => None,
@@ -256,7 +286,7 @@ impl Command {
             }
             What::Push(changes) => {
                 args.extend(strings(&PUSH));
-                args.extend(changes.iter().map(Change::lease));
+                args.extend(changes.iter().flat_map(Change::leases));
                 changes.iter().map(Change::refspec).collect()
             }
         };
@@ -287,7 +317,8 @@ impl Command {
         let what = if options == [LOOK] {
             What::Look(Ask::parse(operands)?)
         } else if let Some(leases) = options.strip_prefix(&PUSH) {
-            let pairs = leases.iter().zip(operands);
+            let own = leases.chunks(LEASES).filter_map(<[_]>::last);
+            let pairs = own.zip(operands);
             let changes = pairs.map(|(lease, refspec)| Change::parse(lease, refspec));
             What::Push(changes.collect::<Option<_>>()?)
         } else {

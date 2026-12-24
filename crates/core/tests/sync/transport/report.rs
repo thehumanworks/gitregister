@@ -13,41 +13,70 @@ fn id(digit: char) -> String {
     digit.to_string().repeat(40)
 }
 
-/// What is read about the ledger in the only block.
-fn of_ledger(line: &str) -> Option<Answer> {
+/// What is read about the ref of a change in the only block.
+fn read_of(change: &Change, line: &str) -> Option<Answer> {
     let output = format!("To file:///x\n{line}\nDone\n");
-    let [at] = &read_push(output.as_bytes())[..] else {
+    let read = read_push(output.as_bytes(), std::slice::from_ref(change));
+    let [at] = &read[..] else {
         panic!("one block");
     };
     assert_eq!(at.url, "file:///x");
-    at.refs.get(&super::RemoteRef::ledger()).cloned()
+    assert!(at.refs.keys().all(|name| name == change.name()));
+    at.refs.get(change.name()).cloned()
 }
 
-// REQ-SYNC-005
+/// The three kinds of changes: a ref that is new, one that is moved, and one that goes.
+fn changes() -> [Change; 3] {
+    [
+        ledger(None, 'b'),
+        ledger(Some('a'), 'b'),
+        Change::delete(session('7'), commit('a')).unwrap(),
+    ]
+}
+
+// REQ-SYNC-005: each flag means one thing, for the changes that it can be about.
 #[test]
 fn each_flag_has_its_meaning() {
-    let new = id('b');
-    for (line, taken) in [
+    let [create, update, delete] = changes();
+    let new = format!("{}^0", id('b'));
+    let gone = session('7').as_str().to_string();
+    let taken = Answer::Taken;
+    let summary = "[new reference]".to_string();
+    let no = |words: &str| Answer::NotTaken(words.to_string());
+    for (line, of_create, of_update) in [
         (
             format!("*\t{new}:{LEDGER}\t[new reference]"),
-            Taken::Created,
+            taken(Taken::Created),
+            Answer::NotTaken(summary),
         ),
         (
             format!(" \t{new}:{LEDGER}\taaaaaaa..bbbbbbb"),
-            Taken::Forwarded,
+            no("aaaaaaa..bbbbbbb"),
+            taken(Taken::Forwarded),
         ),
         (
-            format!("+\t{new}:{LEDGER}\ta...b (forced update)"),
-            Taken::Replaced,
+            format!("+\t{new}:{LEDGER}\taaaaaaa...bbbbbbb (forced update)"),
+            no("aaaaaaa...bbbbbbb (forced update)"),
+            taken(Taken::Replaced),
         ),
-        (format!("-\t:{LEDGER}\t[deleted]"), Taken::Deleted),
         (
             format!("=\t{new}:{LEDGER}\t[up to date]"),
-            Taken::AlreadyThere,
+            taken(Taken::AlreadyThere),
+            taken(Taken::AlreadyThere),
+        ),
+        // The lines of a ref that goes.
+        (
+            format!("-\t:{LEDGER}\t[deleted]"),
+            no("[deleted]"),
+            no("[deleted]"),
         ),
     ] {
-        assert_eq!(of_ledger(&line), Some(Answer::Taken(taken)), "{line}");
+        assert_eq!(read_of(&create, &line), Some(of_create), "{line}");
+        assert_eq!(read_of(&update, &line), Some(of_update), "{line}");
+        assert_eq!(read_of(&delete, &line), None);
     }
+    let line = format!("-\t:{gone}\t[deleted]");
+    assert_eq!(read_of(&delete, &line), Some(taken(Taken::Deleted)));
     // The words of both Gits, and some that none has.
     for words in [
         "[rejected] (fetch first)",
@@ -64,19 +93,67 @@ fn each_flag_has_its_meaning() {
         "",
     ] {
         for flag in ["!", "?", "", "**", "x", "  "] {
-            let line = format!("{flag}\t{new}:{LEDGER}\t{words}");
-            let expected = Answer::NotTaken(words.to_string());
-            assert_eq!(of_ledger(&line), Some(expected), "{line}");
+            for source in ["", "(delete)", &new] {
+                let expected = Some(no(words));
+                let line = format!("{flag}\t{source}:{LEDGER}\t{words}");
+                assert_eq!(read_of(&update, &line), expected, "{line}");
+                let line = format!("{flag}\t{source}:{gone}\t{words}");
+                assert_eq!(read_of(&delete, &line), expected, "{line}");
+            }
         }
     }
-    let gone = format!("!\t(delete):{LEDGER}\t[rejected] (stale info)");
-    assert!(matches!(of_ledger(&gone), Some(Answer::NotTaken(_))));
+}
+
+// REQ-SYNC-005, DECISIONS D51: a flag that says yes counts only on a line about what was asked.
+#[test]
+fn a_line_about_something_else_is_no_success() {
+    let [create, update, delete] = changes();
+    let (b, c) = (id('b'), id('c'));
+    for (change, name) in [
+        (&create, LEDGER),
+        (&update, LEDGER),
+        (&delete, session('7').as_str()),
+    ] {
+        let mut yes = 0;
+        for flag in ["*", " ", "+", "-", "="] {
+            for source in [
+                "",
+                "(delete)",
+                &format!("{b}^0"),
+                &b,
+                &format!("{c}^0"),
+                &format!("refs/heads/{b}"),
+                "HEAD",
+                "^0",
+            ] {
+                let line = format!("{flag}\t{source}:{name}\tx");
+                let answer = read_of(change, &line).unwrap();
+                let is_deletion = std::ptr::eq(change, &delete);
+                let fits = match flag {
+                    "*" => std::ptr::eq(change, &create),
+                    "-" => is_deletion,
+                    "=" => !is_deletion,
+                    _ => std::ptr::eq(change, &update),
+                };
+                let own = if is_deletion { "" } else { &format!("{b}^0") };
+                let is_yes = matches!(answer, Answer::Taken(_));
+                assert_eq!(is_yes, fits && source == own, "{change:?} {line}");
+                yes += usize::from(is_yes);
+            }
+        }
+        // `*` and `=`; ` `, `+` and `=`; `-`.
+        let expected = [(&create, 2), (&update, 3), (&delete, 1)];
+        let expected = expected.iter().find(|(one, _)| std::ptr::eq(*one, change));
+        assert_eq!(yes, expected.unwrap().1);
+    }
 }
 
 // REQ-NFR-008
 #[test]
 fn a_line_that_is_not_whole_is_no_result() {
-    let new = id('b');
+    let new = format!("{}^0", id('b'));
+    let change = ledger(None, 'b');
+    let all = [change.clone()];
     for line in [
         format!("*\t{new}:{LEDGER}"),
         format!("*\t{new} {LEDGER}\t[new reference]"),
@@ -84,20 +161,22 @@ fn a_line_that_is_not_whole_is_no_result() {
         format!("*\t{new}:refs/heads/{LEDGER}\t[new reference]"),
         format!("*\t{new}:{LEDGER}/x\t[new reference]"),
         format!("*\t{new}:x:{LEDGER}\t[new reference]"),
+        // Another ref of the register, which nobody asked for.
+        format!("*\t{new}:{}\t[new reference]", session('7').as_str()),
         "Everything up-to-date".to_string(),
         String::new(),
     ] {
-        assert_eq!(of_ledger(&line), None, "{line}");
+        assert_eq!(read_of(&change, &line), None, "{line}");
     }
     let whole = format!("To x\n*\t{new}:{LEDGER}\t[new reference]\n");
     for end in 0..whole.len() {
-        let read = read_push(&whole.as_bytes()[..end]);
+        let read = read_push(&whole.as_bytes()[..end], &all);
         assert!(read.iter().all(|at| at.refs.is_empty()), "{end}");
     }
-    assert_eq!(read_push(whole.as_bytes())[0].refs.len(), 1);
+    assert_eq!(read_push(whole.as_bytes(), &all)[0].refs.len(), 1);
     // Without a URL a line belongs to nothing.
-    assert_eq!(read_push(&whole.as_bytes()[5..]), []);
-    assert_eq!(read_push(b"Done\n"), []);
+    assert_eq!(read_push(&whole.as_bytes()[5..], &all), []);
+    assert_eq!(read_push(b"Done\n", &all), []);
 }
 
 // REQ-SYNC-005: words that are not UTF-8 stay readable.
@@ -105,7 +184,7 @@ fn a_line_that_is_not_whole_is_no_result() {
 fn the_words_of_a_remote_can_be_anything() {
     let mut output = format!("To \x1b\n!\t{}:{LEDGER}\t", id('b')).into_bytes();
     output.extend_from_slice(b"\xff\x1b\n");
-    let at = &read_push(&output)[0];
+    let at = &read_push(&output, &[ledger(None, 'b')])[0];
     assert_eq!(at.url, "\x1b");
     let words = at.refs.values().next();
     assert_eq!(words, Some(&Answer::NotTaken("\u{fffd}\x1b".to_string())));
@@ -131,13 +210,13 @@ fn each_url_has_its_own_block() {
     let (a, b) = (id('a'), id('b'));
     let s = session('7').as_str().to_string();
     let output = format!(
-        "To one\n \t{b}:{LEDGER}\ta..b\n*\t{a}:{s}\t[new reference]\nDone\nTo two\n!\t{b}:{LEDGER}\t[remote rejected] (x)\n*\t{a}:{s}\t[new reference]\nDone\n"
+        "To one\n \t{b}^0:{LEDGER}\ta..b\n*\t{a}^0:{s}\t[new reference]\nDone\nTo two\n!\t{b}^0:{LEDGER}\t[remote rejected] (x)\n*\t{a}^0:{s}\t[new reference]\nDone\n"
     );
     let (one, two) = (
         ledger(Some('a'), 'b'),
         Change::write(session('7'), commit('a'), None),
     );
-    let read = read_push(output.as_bytes());
+    let read = read_push(output.as_bytes(), &[two.clone(), one.clone()]);
     let created = Answer::Taken(Taken::Created);
     assert_eq!(
         read,
@@ -194,10 +273,16 @@ fn a_change_is_taken_when_every_url_says_so() {
     }
     // Two lines about one ref are one too many; the one that says no counts.
     let (b, name) = (id('b'), LEDGER);
-    for flags in [["*", "!"], ["!", "*"]] {
-        let [one, two] = flags.map(|flag| format!("{flag}\t{b}:{name}\tx\n"));
-        let read = read_push(format!("To x\n{one}{two}").as_bytes());
-        assert!(!is_taken(&change, &read, 1), "{flags:?}");
+    for (flags, expected) in [
+        ([" ", "!"], false),
+        (["!", " "], false),
+        ([" ", "-"], false),
+        ([" ", " "], true),
+    ] {
+        let [one, two] = flags.map(|flag| format!("{flag}\t{b}^0:{name}\tx\n"));
+        let output = format!("To x\n{one}{two}");
+        let read = read_push(output.as_bytes(), std::slice::from_ref(&change));
+        assert_eq!(is_taken(&change, &read, 1), expected, "{flags:?}");
     }
 }
 

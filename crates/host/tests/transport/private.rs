@@ -97,7 +97,8 @@ esac; done"#,
         assert_clean_error(&error);
 
         std::fs::write(field.at("down"), "").unwrap();
-        let change = Change::write(session('9'), one.clone(), None);
+        let own = a.commit(&[("own", "1\n")], &[]);
+        let change = Change::write(session('9'), own, None);
         for error in [
             a.look(&[Ask::Heads]).unwrap_err(),
             a.fetch(&ledger, &one, None).unwrap_err(),

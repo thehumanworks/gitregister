@@ -1,5 +1,6 @@
 //! What a fetch leaves as it was, what it transfers, and its other results.
 
+use register_core::ids::CommitId;
 use register_core::sync::transport::{Ask, Change, RemoteRef, Seen};
 use register_host::transport::{End, Fetched, NoAnswer, TransportError, Wanted};
 use register_host::{Host, HostError, Limits, Locked, StoreError};
@@ -292,4 +293,58 @@ fn without_a_store_nothing_is_fetched_or_pushed() {
     // A look needs none.
     assert_eq!(a.ledger(), Some(one));
     assert_same(&before, &a.footprint());
+}
+
+// REQ-SYNC-007, REQ-NFR-008, DECISIONS D51: Git goes through a file, a tree and a tag as it does through a commit, and ends
+// well. None of them is what a ref of the register names.
+#[test]
+fn what_is_no_commit_is_never_whole() {
+    each_git(|program| {
+        let field = Field::new(program, "sha1");
+        let mut a = field.clone("a");
+        let one = a.commit(&[("one", "1\n")], &[]);
+        let change = Change::write(session('7'), one.clone(), None);
+        assert_eq!(a.push_one(change), End::Taken);
+        let part = |part: &str| {
+            git(
+                &field.remote,
+                &["rev-parse", &format!("{}{part}", one.as_str())],
+            )
+        };
+        let tag = format!(
+            "object {}\ntype commit\ntag v\ntagger a <a@x> 1 +0000\n\nm\n",
+            one.as_str()
+        );
+        let tag = crate::feed(&field.remote, &["mktag"], &tag);
+        for (kind, id) in [
+            ("tag", tag),
+            ("tree", part("^{tree}")),
+            ("blob", part(":records/one")),
+        ] {
+            let id = CommitId::new(id.trim_end()).unwrap();
+            let not_commit = |name| TransportError::NotCommit {
+                name,
+                id: id.clone(),
+            };
+            // The remote has it at a ref, where a look shows it like any other; the ref of the session has a commit that
+            // leads to it; and the code repository has it already, so that Git sends nothing.
+            let ledger = RemoteRef::ledger();
+            git(&field.remote, &["update-ref", ledger.as_str(), id.as_str()]);
+            let direct = field.clone(&format!("direct-{kind}"));
+            let copying = field.clone(&format!("copying-{kind}"));
+            let by_hand = format!("{}:refs/kept/one", ledger.as_str());
+            git(&copying.code, &["fetch", "-q", "origin", &by_hand]);
+            for mut b in [direct, copying] {
+                assert_eq!(b.ledger(), Some(id.clone()));
+                let before = b.footprint();
+                let fetched = b.fetch(&ledger, &id, None);
+                assert_eq!(fetched, Err(not_commit(ledger.clone())), "{kind}");
+                assert_same(&before, &b.footprint());
+                if kind != "tag" {
+                    let fetched = b.fetch(&session('7'), &id, None);
+                    assert_eq!(fetched, Err(not_commit(session('7'))), "{kind}");
+                }
+            }
+        }
+    });
 }

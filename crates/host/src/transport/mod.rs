@@ -5,22 +5,23 @@
 //! count. That repository stays as it is. The core says which arguments Git gets and what its output means; the host
 //! starts no other form of these commands, and sets the variables that keep the objects in the store.
 
+mod check;
 mod error;
 mod fetch;
 
+pub use check::{PARTIAL, is_partial_clone};
 pub use error::{NoAnswer, TransportError};
 pub use fetch::{Fetched, Wanted};
 
 use std::fmt;
 
 use register_core::event::RemoteName;
-use register_core::ids::CommitId;
 use register_core::sync::transport::{
     Ask, At, Change, Command, Ending, HookName, READ_SETTINGS, Remote, RemoteRef, Seen, Settings,
     What, ending, is_taken, read_push, shown_words,
 };
 
-use crate::{Host, HostError, Layout, Limits, Output, Repo, Store};
+use crate::{Host, HostError, Layout, Locked, Output, Repo, StoreError};
 
 /// The remotes of a repository.
 pub struct Transport<'h, H: Host> {
@@ -108,20 +109,31 @@ impl<'h, H: Host> Transport<'h, H> {
     }
 
     /// Makes the changes at every URL that a push to the remote goes to. Each is made only while the ref has the value that
-    /// is expected. The commits are in the store, and that of a ledger has the expected one as a parent, because Git does
-    /// not check that when it is told what to expect.
+    /// is expected, and nothing is written to another name.
     ///
-    /// No two changes are about one ref. There may be some thousands, as many as fit into one command line.
+    /// No two changes are about one ref. There may be about a thousand: each takes nearly one KiB of a command line, and
+    /// macOS takes 1 MiB.
     ///
-    /// A ref that is moved from one commit to another has the old one in the store, or nothing is pushed: Git would
-    /// fetch it during the push, and a push does not have the lock. One case is left. Git 2.34 does that, in a clone that
-    /// leaves files out, also when the store has the old commit but not its history, trees and files, and the new one
-    /// continues it. Whatever it fetches then goes to the store, without the lock.
+    /// Nothing is pushed unless the store has what this rests on. A ref that is moved from one commit to another has the
+    /// old one in the store, because Git could have a reason to fetch it. Each new value is a commit, and the store has all
+    /// of it by itself, but for what the expected one leads to: Git also finds what only the code repository has, and that
+    /// is not ours to publish. The commit for a ledger has the expected one as a parent, because Git does not check that
+    /// when it is told what to expect.
+    ///
+    /// `lock` is what [`Host::try_lock`] answered for the lock of the store, or none when the caller has not asked for it.
+    /// A caller who has the lock keeps it. For one who has not, a push from a partial clone takes the lock itself until
+    /// Git has ended, because Git 2.34 can fetch there during a push, into the store (DECISIONS D51); from any other clone
+    /// it needs no lock. It never waits: the answer is [`StoreError::Busy`] when somebody has the lock, also when that is
+    /// the caller, who did not say so.
     pub fn push(
         &mut self,
         remote: &RemoteName,
         changes: Vec<Change>,
+        lock: Option<Locked>,
     ) -> Result<Pushed, TransportError> {
+        if lock == Some(Locked::Busy) {
+            return Err(StoreError::Busy.into());
+        }
         let place = self.prepare(remote)?;
         place.remote.check_push()?;
         if changes.is_empty() {
@@ -132,12 +144,8 @@ impl<'h, H: Host> Transport<'h, H> {
                 words: String::new(),
             });
         }
-        self.check_expected(&changes)?;
-        for change in changes.iter().filter(|change| change.name().is_ledger()) {
-            self.check_parent(change)?;
-        }
-        let output = self.run(&place, What::Push(changes.clone()))?;
-        let at = read_push(&output.stdout);
+        let output = self.check_and_push(&place, &changes, lock)?;
+        let at = read_push(&output.stdout, &changes);
         let mut words = place.words(&output);
         let urls = place.remote.push_urls().len();
         let mut no_answer = (at.len() < urls).then(|| NoAnswer::of(&words));
@@ -183,6 +191,26 @@ impl<'h, H: Host> Transport<'h, H> {
         })
     }
 
+    /// Runs `git push` when the store has what it needs, with the lock where that is necessary.
+    fn check_and_push(
+        &mut self,
+        place: &Place<'_>,
+        changes: &[Change],
+        lock: Option<Locked>,
+    ) -> Result<Output, TransportError> {
+        let is_taken_here = lock.is_none() && is_partial_clone(self.host)?;
+        if is_taken_here && self.host.try_lock(&self.layout.lock())? == Locked::Busy {
+            return Err(StoreError::Busy.into());
+        }
+        let checked = self.check(changes);
+        let output = checked.and_then(|()| Ok(self.run(place, What::Push(changes.to_vec()))?));
+        if is_taken_here {
+            // What the push did must not get lost for this. The lock ends with the process in any case.
+            let _ = self.host.unlock(&self.layout.lock());
+        }
+        output
+    }
+
     /// Reads the configuration once: the hooks to turn off, and the remote. It is read for each call, because what was
     /// right for the last one can have been changed since.
     fn prepare<'r>(&mut self, name: &'r RemoteName) -> Result<Place<'r>, TransportError> {
@@ -209,43 +237,6 @@ impl<'h, H: Host> Transport<'h, H> {
             return Err(TransportError::Unreachable { why, words });
         }
         Ok(Seen::read(&output.stdout, asked))
-    }
-
-    /// Checks that the store has every commit that a ref is moved from. A ref that is new, and one that goes, need nothing
-    /// of the remote.
-    fn check_expected(&mut self, changes: &[Change]) -> Result<(), TransportError> {
-        let replaced: Vec<(&RemoteRef, &CommitId)> = changes
-            .iter()
-            .filter(|change| change.new_value().is_some())
-            .filter_map(|change| Some((change.name(), change.expected()?)))
-            .collect();
-        let ids: Vec<String> = replaced.iter().map(|(_, id)| id.as_str().into()).collect();
-        let here = Store::new(self.host, self.layout, Limits::default()).measure(&ids)?;
-        let mut all = replaced.into_iter().zip(here);
-        match all.find(|(_, here)| here.is_none()) {
-            None => Ok(()),
-            Some(((name, expected), _)) => Err(TransportError::NotInStore {
-                name: name.clone(),
-                expected: expected.clone(),
-            }),
-        }
-    }
-
-    /// Checks that the commit for the ledger has the expected one as a parent.
-    fn check_parent(&mut self, change: &Change) -> Result<(), TransportError> {
-        let (Some(new), Some(expected)) = (change.new_value(), change.expected()) else {
-            return Ok(());
-        };
-        let args = ["rev-list", "--max-count=1", "--parents", new.as_str()];
-        let output = self.host.git(Repo::Store, &args, b"")?;
-        let line = output.stdout.trim_ascii_end();
-        // The first is the commit itself. To push what the remote has already changes nothing.
-        let mut ids = line.split(|byte| *byte == b' ');
-        if output.status == 0 && ids.any(|id| id == expected.as_str().as_bytes()) {
-            return Ok(());
-        }
-        let expected = expected.clone();
-        Err(TransportError::NotAfter { expected })
     }
 
     fn run(&mut self, place: &Place<'_>, what: What) -> Result<Output, HostError> {

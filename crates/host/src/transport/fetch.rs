@@ -5,9 +5,12 @@
 //! from the code repository. When that does not have it either (a ledger that was fetched by hand without its history, or
 //! into a clone that leaves files out), everything is fetched once more with that repository out of sight.
 
+use std::collections::BTreeSet;
+
 use register_core::event::RemoteName;
 use register_core::ids::CommitId;
 use register_core::sync::transport::{Ask, Offer, RemoteRef, What};
+use register_kernel::limits::MAX_CANONICAL_BYTES;
 
 use super::{Place, Transport, TransportError, failed};
 use crate::code_commands::{LIST_FROM_BOTH, MEASURE_FROM_BOTH, PACK_FROM_BOTH};
@@ -16,6 +19,9 @@ use crate::{Host, Limits, Locked, Repo, Store, StoreError};
 /// How many bytes of objects go into one pack, unless one object alone is larger. It is well below what the host takes
 /// from a program.
 const BYTES_AT_ONCE: u64 = 64 * 1024 * 1024;
+
+/// The name of a transcript in the tree of its snapshot (FORMATS section 4).
+const TRANSCRIPT: &str = "transcript";
 
 /// What to fetch.
 #[derive(Debug, Clone, Copy)]
@@ -40,6 +46,25 @@ pub enum Fetched {
     Moved,
     /// The remote does not have the ref any more.
     Missing,
+}
+
+/// The size of an object, and whether it is a file or a tree.
+struct Size {
+    is_file: bool,
+    is_tree: bool,
+    size: u64,
+}
+
+impl Size {
+    /// Reads `<kind> <bytes>`.
+    fn read(line: &str) -> Option<Size> {
+        let (kind, size) = line.split_once(' ')?;
+        Some(Size {
+            is_file: kind == "blob",
+            is_tree: kind == "tree",
+            size: size.parse().ok()?,
+        })
+    }
 }
 
 /// Whether the objects of both repositories together were enough.
@@ -75,11 +100,13 @@ impl<H: Host> Transport<'_, H> {
             let ended = self.look_for(&place, wanted)?;
             return ended.ok_or(TransportError::NotFetched { commit, words });
         }
-        if self.is_whole(wanted.commit, wanted.tip)? {
+        if self.is_whole(wanted.name, wanted.commit, wanted.tip)? {
             return Ok(Fetched::Whole);
         }
         let missing = match self.fill(wanted, limits)? {
-            Filled::Yes if self.is_whole(wanted.commit, wanted.tip)? => return Ok(Fetched::Whole),
+            Filled::Yes if self.is_whole(wanted.name, wanted.commit, wanted.tip)? => {
+                return Ok(Fetched::Whole);
+            }
             Filled::Yes => None,
             Filled::No(missing) => missing,
         };
@@ -90,7 +117,7 @@ impl<H: Host> Transport<'_, H> {
         // status says nothing here; what the store has does.
         let everything = What::Fetch(wanted.name.clone(), Offer::Alone);
         self.run(&place, everything)?;
-        if self.is_whole(wanted.commit, None)? {
+        if self.is_whole(wanted.name, wanted.commit, None)? {
             return Ok(Fetched::Whole);
         }
         let ended = self.look_for(&place, wanted)?;
@@ -111,28 +138,6 @@ impl<H: Host> Transport<'_, H> {
         })
     }
 
-    /// Whether the store alone has a commit with its history, trees and files. Git goes through all of them, or through
-    /// those that came after `tip`, which the store has. A commit-graph would answer for commits that are gone, so it is
-    /// not asked.
-    fn is_whole(
-        &mut self,
-        commit: &CommitId,
-        tip: Option<&CommitId>,
-    ) -> Result<bool, TransportError> {
-        let mut args = vec![
-            "-c",
-            "core.commitGraph=false",
-            "rev-list",
-            "--objects",
-            "--quiet",
-            commit.as_str(),
-        ];
-        if let Some(tip) = tip {
-            args.extend(["--not", tip.as_str()]);
-        }
-        Ok(self.host.git(Repo::Store, &args, b"")?.status == 0)
-    }
-
     /// Copies what the store lacks of a commit from the code repository. Nothing is copied unless both together have all of
     /// it, and unless all of it is within the limits.
     fn fill(&mut self, wanted: Wanted<'_>, limits: Limits) -> Result<Filled, TransportError> {
@@ -149,13 +154,15 @@ impl<H: Host> Transport<'_, H> {
         }
         let ids: Vec<&str> = text.lines().collect();
         let sizes = self.measure(&ids)?;
-        check_limits(wanted, &sizes, limits)?;
+        self.check_limits(wanted, &ids, &sizes, limits)?;
 
         let names: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
         let here = Store::new(self.host, self.layout, limits).measure(&names)?;
         let all = ids.iter().zip(&sizes).zip(here);
         let missing = all.filter(|(_, here)| here.is_none());
-        let missing: Vec<(&str, u64)> = missing.map(|((id, (_, size)), _)| (*id, *size)).collect();
+        let missing: Vec<(&str, u64)> = missing
+            .map(|((id, object), _)| (*id, object.size))
+            .collect();
         let mut rest = missing.as_slice();
         while !rest.is_empty() {
             let (now, later) = rest.split_at(how_many(rest));
@@ -167,18 +174,90 @@ impl<H: Host> Transport<'_, H> {
         Ok(Filled::Yes)
     }
 
-    /// Whether each object is a file, and its size. One of the two repositories has it.
-    fn measure(&mut self, ids: &[&str]) -> Result<Vec<(bool, u64)>, TransportError> {
+    /// The kind and the size of each object. One of the two repositories has it.
+    fn measure(&mut self, ids: &[&str]) -> Result<Vec<Size>, TransportError> {
         let printed = self.ask("cat-file", &MEASURE_FROM_BOTH, &lines(ids))?;
         let text = String::from_utf8_lossy(&printed);
-        let sizes = text.lines().map(|line| {
-            let (kind, size) = line.split_once(' ')?;
-            Some((kind == "blob", size.parse().ok()?))
-        });
+        let sizes = text.lines().map(Size::read);
         let sizes: Option<Vec<_>> = sizes.collect();
         let sizes = sizes.filter(|sizes| sizes.len() == ids.len());
         let operation = "cat-file";
         Ok(sizes.ok_or(StoreError::Unexpected { operation })?)
+    }
+
+    /// Refuses more files than the store reads of such a commit, or larger ones (ARCHITECTURE section 7.2). Files in the
+    /// history count too.
+    fn check_limits(
+        &mut self,
+        wanted: Wanted<'_>,
+        ids: &[&str],
+        sizes: &[Size],
+        limits: Limits,
+    ) -> Result<(), TransportError> {
+        let too_large = |limit| {
+            let commit = wanted.commit.clone();
+            Err(StoreError::TooLarge { commit, limit }.into())
+        };
+        let files = || ids.iter().zip(sizes).filter(|(_, object)| object.is_file);
+        let count = files().count();
+        if wanted.name.is_ledger() {
+            let bytes = files().map(|(_, file)| file.size);
+            let bytes = bytes.fold(0, u64::saturating_add);
+            return if count > limits.ledger_files {
+                too_large(limits.ledger_files as u64)
+            } else if bytes > limits.ledger_bytes {
+                too_large(limits.ledger_bytes)
+            } else {
+                Ok(())
+            };
+        }
+        if count > limits.session_files {
+            return too_large(limits.session_files as u64);
+        }
+        let most = MAX_CANONICAL_BYTES as u64;
+        let is_large = |size: u64| size > most.min(limits.transcript_bytes);
+        if !files().any(|(_, file)| is_large(file.size)) {
+            // Right for a transcript and for any other file.
+            return Ok(());
+        }
+        let trees = ids.iter().zip(sizes).filter(|(_, object)| object.is_tree);
+        let transcripts = self.transcripts(&trees.map(|(id, _)| *id).collect::<Vec<_>>())?;
+        for (id, file) in files() {
+            let limit = match transcripts.contains(*id) {
+                true => limits.transcript_bytes,
+                false => most,
+            };
+            if file.size > limit {
+                return too_large(limit);
+            }
+        }
+        Ok(())
+    }
+
+    /// The IDs of the files that these trees have under the name of a transcript. One that has another name too is among
+    /// them.
+    fn transcripts(&mut self, trees: &[&str]) -> Result<BTreeSet<String>, TransportError> {
+        let names: Vec<String> = trees
+            .iter()
+            .map(|tree| format!("{tree}:{TRANSCRIPT}"))
+            .collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let printed = self.ask("cat-file", &MEASURE_FROM_BOTH, &lines(&names))?;
+        let text = String::from_utf8_lossy(&printed);
+        if text.lines().count() != names.len() {
+            let operation = "cat-file";
+            return Err(StoreError::Unexpected { operation }.into());
+        }
+        // For a tree without one the line says that it is missing.
+        let there = names.into_iter().zip(text.lines());
+        let there = there.filter(|(_, line)| Size::read(line).is_some_and(|object| object.is_file));
+        let there: Vec<&str> = there.map(|(name, _)| name).collect();
+        if there.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        let listed = self.ask("rev-list", &LIST_FROM_BOTH, &lines(&there))?;
+        let listed = String::from_utf8_lossy(&listed);
+        Ok(listed.lines().map(str::to_string).collect())
     }
 
     /// What a command on the store printed that has to succeed.
@@ -194,36 +273,6 @@ impl<H: Host> Transport<'_, H> {
             status => Err(failed(operation, status).into()),
         }
     }
-}
-
-/// Refuses more files or more bytes than the store reads of such a commit (ARCHITECTURE section 7.2). Files in the history
-/// count too.
-fn check_limits(
-    wanted: Wanted<'_>,
-    sizes: &[(bool, u64)],
-    limits: Limits,
-) -> Result<(), StoreError> {
-    let files = sizes.iter().filter(|(is_file, _)| *is_file);
-    let files: Vec<u64> = files.map(|(_, size)| *size).collect();
-    let (count, bytes, most_bytes) = if wanted.name.is_ledger() {
-        let bytes = files.iter().copied().fold(0, u64::saturating_add);
-        (limits.ledger_files, bytes, limits.ledger_bytes)
-    } else {
-        // In a session the limit is for each transcript.
-        let largest = files.iter().copied().max().unwrap_or_default();
-        (limits.session_files, largest, limits.transcript_bytes)
-    };
-    let limit = if files.len() > count {
-        count as u64
-    } else if bytes > most_bytes {
-        most_bytes
-    } else {
-        return Ok(());
-    };
-    Err(StoreError::TooLarge {
-        commit: wanted.commit.clone(),
-        limit,
-    })
 }
 
 /// How many objects from the first one on go into one pack: at least one.

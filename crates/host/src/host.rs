@@ -88,7 +88,7 @@ pub struct Metadata {
 pub trait Host {
     /// Runs `git` on one of the two repositories, with the rules of ARCHITECTURE section 7.1. While this host holds the
     /// lock of the store, a command of [`crate::STORE_WRITERS`] on the store keeps that lock until it has ended, and
-    /// what it prints as errors is lost.
+    /// what it prints as errors is lost. A `fetch` and a `push` of [`crate::transport`] keep the lock too.
     fn git(&mut self, repo: Repo, args: &[&str], stdin: &[u8]) -> Result<Output, HostError>;
     /// Runs another program: `gh`, `glab`, `curl`, `ps`.
     fn run(&mut self, program: &str, args: &[&str], stdin: &[u8]) -> Result<Output, HostError>;
