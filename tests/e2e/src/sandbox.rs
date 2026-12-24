@@ -103,6 +103,29 @@ pub struct Sandbox {
 impl Sandbox {
     #[allow(clippy::new_without_default)] // allow: a new sandbox writes to the disk, which `default()` would hide
     pub fn new() -> Sandbox {
+        let sandbox = Sandbox::empty();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(crate::binary(), sandbox.env.bin().join("git-register"))
+            .expect("a link");
+        sandbox
+    }
+
+    /// A sandbox for tests about plain Git: `gitregister` is not in it and need not be built. With `git`, that program is
+    /// the `git` of everything that runs in it, hooks and the other end of a transport included.
+    pub fn plain(git: Option<&Path>) -> Sandbox {
+        let sandbox = Sandbox::empty();
+        if let Some(git) = git {
+            // A script and not a link: a Git that finds its other programs from its own path would look beside the link.
+            let git = crate::text(git).replace('\'', r"'\''");
+            crate::transport::script(
+                &sandbox.env.bin().join("git"),
+                &format!("exec '{git}' \"$@\"\n"),
+            );
+        }
+        sandbox
+    }
+
+    fn empty() -> Sandbox {
         let name = format!(
             "gitregister-e2e-{}-{}",
             std::process::id(),
@@ -120,8 +143,6 @@ impl Sandbox {
         for dir in ["home", "tmp", "bin"] {
             std::fs::create_dir_all(root.join(dir)).expect("the sandbox can be made");
         }
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(crate::binary(), root.join("bin/git-register")).expect("a link");
         Sandbox { env: Env { root } }
     }
 

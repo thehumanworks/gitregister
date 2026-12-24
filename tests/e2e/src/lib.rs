@@ -30,6 +30,7 @@ pub mod sha256;
 mod sound;
 mod store;
 mod transcript;
+pub mod transport;
 
 pub use json::Json;
 pub use picture::Picture;
