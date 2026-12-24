@@ -24,6 +24,8 @@ Fixed: ARCHITECTURE §5.6 (Scrub, "The commands"), §6; FORMATS §3.3 (`replaces
 
 D57 (after this packet was written): content "cannot be obtained" only when every remote that may hold something of the session answered and none has it; when the content of a current snapshot was not obtained and one did not answer, `scrub` writes nothing and ends with 2; when every current snapshot's content was obtained (from this clone or from a remote that answered), a remote that is away holds nothing back and is finished later (ARCHITECTURE 5.6 as of 2026-12-24). The new snapshot is kept here whenever this run sent it to no remote. `not signed` as for purge. The new entries follow the SessionEntry row of §5.5; the tombstones always go. A second `scrub` finishes unfinished remotes also when no snapshot changes.
 
+Added on 2026-12-24 (tester, M4-6b round 3; ARCHITECTURE §5.6): a clone that fetched the content only to scrub it keeps the new snapshot while a remote of the session is in `purging/`, sends it when that remote is finished, and drops it then. Test: two remotes, one away during the scrub; after it is finished there, it holds the new snapshot's transcript and this clone no longer does.
+
 ## Files
 
 May create or change: `crates/core/src/sync/scrub.rs` and tests (what to do with each snapshot as a function of values; the selection for a remote), `crates/cli/src/scrub.rs`, `scrub/**` (new), `crates/cli/src/{lib,parse,help}.rs`, `crates/cli/src/purge/**` and `sync/**` only to share M4-4a's functions, `crates/cli/tests/cli/scrub/**`, `crates/host/src/fake.rs`.
