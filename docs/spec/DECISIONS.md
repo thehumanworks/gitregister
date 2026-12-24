@@ -432,3 +432,22 @@ A session found this way is in scope for this repository because it committed he
 **Alternatives.** *Record in the register which repository wrote the shared lines*: the record dies with `--delete-data` or a deleted clone, and the lines would then belong to nobody. *One Git process for both keys*: Git has no command that sets two keys at once, and writing the configuration file ourselves gives up Git's own locking and includes.
 
 **Cost.** A person who installed with `--shared-hooks` and runs a plain `uninstall` keeps the shared lines, which do nothing in a repository without a register, and is told the option.
+
+## D45. What plain Git does to the transport of D18, and what gitregister does about it (2026-12-24) — refines D18
+
+**Context.** Packet M4-0 tried the commands of ARCHITECTURE §5.5 against Git 2.56.1 before anything was built on them (`docs/plan/reports/M4-0-transport-spike.md`, `tests/e2e/tests/transport_spike.rs`). The design holds: objects reach the store and leave it through the object-directory variables, a session ref is a compare-and-swap, two clones that race have one winner, with SHA-1 and SHA-256. Ten things do not go as §5.5 said, three of them without an error.
+
+**Decision.**
+
+1. *A fetch refspec over `refs/register/` makes a push write a ref into the code repository.* Such a remote is refused by `share` and by `sync`. Deleting the ref after each push would be a write to the code repository, and a process that dies in between leaves `git gc` broken there.
+2. *`ext::` and `fd::` remotes get the object-directory variables.* Refused. The tests stand in for ssh with a replacement of the `ssh` program, not with `ext::`.
+3. *A partial clone's filter applies to the fetch.* `--no-filter`.
+4. *Git leaves out of the store what the code repository has.* `fetch.unpackLimit=1`, and a check with a copy after each fetch: the store alone must hold what was fetched. `--refetch` would download the whole ledger at every sync and needs Git 2.36.
+5. *`pre-push` is not told about the deletions of `--mirror`.* The hook warns for a remote configured as a mirror; the next look reports the missing ledger. REQ-SYNC-006 says so now. Reading the command line of the pushing Git from the process table was not taken: it costs a process in a hook that has 20 ms, and its format differs between systems.
+6. *An empty hooks path does not turn off hooks of the configuration.* Each is turned off by name, and gitregister's own hook commands end under a Git that gitregister started.
+7. *Git has many words for "the remote moved", and a hook's refusal looks the same.* No words are read: after a push that was not taken, look again and compare.
+8. *Settings of the user can make a push do nothing, or stop it.* The line of the ref decides, not the status. Submodule recursion is off and push options are cleared; signing stays the user's setting, because a server that demands signed pushes must get them.
+9. *`ls-remote` matches the ends of names and its `--exit-code` counts branches.* Whole names are compared.
+10. *`fetch.writeCommitGraph` writes a graph of the code repository's commits into the store.* Off.
+
+**Not known.** Nothing of this was run on Git 2.34, the oldest that §7.1 allows, on ssh or on http(s). Packet M4-2 runs the spike's tests with an old Git from the dev shell before it builds on them.
