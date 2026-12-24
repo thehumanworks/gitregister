@@ -32,3 +32,4 @@ pub mod session_tree;
 pub mod sync;
 pub mod tally;
 pub mod trailer;
+pub mod verify;

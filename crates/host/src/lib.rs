@@ -29,6 +29,6 @@ pub use host::{DirEntry, EntryKind, Host, Listing, Locked, Metadata, Output, Rep
 pub use process::MAX_OUTPUT_BYTES;
 pub use real::RealHost;
 pub use store_io::{
-    Applied, Damage, LedgerPart, Leftover, Leftovers, Limits, Object, ObjectKind, SessionContent,
-    SessionManifests, Store, StoreError, Tidied,
+    Applied, Damage, Earlier, Heads, InTheWay, LedgerPart, Leftover, Leftovers, Limits, Object,
+    ObjectKind, Packed, ReadSession, SessionContent, SessionManifests, Store, StoreError, Tidied,
 };

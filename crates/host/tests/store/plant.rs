@@ -3,8 +3,9 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-use register_core::ids::CommitId;
-use register_kernel::names::{LEDGER_FORMAT, SESSION_FORMAT};
+use register_core::ids::{CommitId, SessionKey};
+use register_core::record::Manifest;
+use register_kernel::names::{LEDGER_FORMAT, SESSION_FORMAT, session_ref};
 use register_kernel::sha256::hex_digest;
 
 /// A file for a tree.
@@ -105,6 +106,32 @@ pub fn commit(store: &str, files: &[File]) -> CommitId {
     commit_at(store, 1, "records\n", None, files)
 }
 
+/// The files of a session tree with one snapshot.
+pub fn session_files(manifest: &Manifest, transcript: &[u8]) -> Vec<File> {
+    let directory = format!("snapshots/{}", manifest.snapshot_id().as_str());
+    vec![
+        session_format(),
+        file(format!("{directory}/manifest"), manifest.encode()),
+        file(format!("{directory}/transcript"), transcript),
+    ]
+}
+
+/// The commit that the format fixes for a session tree whose newest snapshot ended at `ended`, and the ref on it.
+pub fn session_at(store: &str, session: &SessionKey, ended: u64, files: &[File]) -> CommitId {
+    let message = format!("session {}\n", session.id().as_str());
+    let commit = commit_at(store, ended, &message, None, files);
+    let name = session_ref(session.id().as_str()).unwrap();
+    point(store, &name, commit.as_str());
+    commit
+}
+
+/// The session of one snapshot, which holds this transcript, whether that is the right one or not.
+pub fn session_commit(store: &str, manifest: &Manifest, transcript: &[u8]) -> CommitId {
+    let body = manifest.body();
+    let files = session_files(manifest, transcript);
+    session_at(store, body.session(), body.ended().seconds(), &files)
+}
+
 /// The path of a record of any class with this content.
 pub fn record_path(class: &str, key: &str, content: &[u8]) -> String {
     format!("{class}/{}/{key}/{}", &key[..2], hex_digest(content))
@@ -118,6 +145,30 @@ pub fn point(store: &str, name: &str, id: &str) {
 pub fn object(store: &str, kind: &str, bytes: &[u8]) -> String {
     let args = ["hash-object", "-t", kind, "-w", "--stdin", "--literally"];
     git_with(store, &args, bytes)
+}
+
+/// The tree with these entries, in this order, whether it makes sense or not. `mktree` would look for each object.
+pub fn tree<'a>(
+    store: &str,
+    entries: impl IntoIterator<Item = (&'a str, String, &'a str)>,
+) -> String {
+    let mut bytes = Vec::new();
+    for (mode, name, id) in entries {
+        bytes.extend(format!("{mode} {name}\0").bytes());
+        let digits = (0..id.len()).step_by(2);
+        bytes.extend(digits.map(|at| u8::from_str_radix(&id[at..at + 2], 16).unwrap()));
+    }
+    object(store, "tree", &bytes)
+}
+
+/// Moves an object into a pack, where Git finds it many times faster than in a file of its own.
+pub fn pack(store: &str, id: &str) {
+    git_with(
+        store,
+        &["pack-objects", "-q", "objects/pack/pack"],
+        format!("{id}\n").as_bytes(),
+    );
+    git_with(store, &["prune-packed"], b"");
 }
 
 /// Adds a ref whose name can have any bytes that Git allows. Not every filesystem takes such a name for a file, so it is

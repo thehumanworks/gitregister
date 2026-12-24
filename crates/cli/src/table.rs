@@ -8,6 +8,8 @@ pub enum Action {
     Init,
     Status,
     Doctor,
+    Verify,
+    Repair,
     Import,
     Link,
     Unlink,
@@ -270,6 +272,22 @@ pub const DELETE_DATA: Opt = Opt {
     summary: "Delete the recorded sessions and links too",
 };
 
+/// How much of the history `verify` looks at.
+pub const FULL: Opt = Opt {
+    name: "--full",
+    value: None,
+    repeats: false,
+    summary: "Check everything, not only what is new",
+};
+
+/// What the person says before `repair` removes what a running program could still need.
+pub const NOTHING_RUNNING: Opt = Opt {
+    name: "--nothing-running",
+    value: None,
+    repeats: false,
+    summary: "Also remove what a running program could need",
+};
+
 /// The one file that a command reads.
 const FILE: Positional = Positional {
     place: Place {
@@ -429,6 +447,33 @@ pub const COMMANDS: &[Command] = &[
             "Prints one line for each check: ok, warn, fail, or skip when it could not be made. Anything that is wrong has its fix on the line below.",
             "The exit status is 1 when a check fails. Warnings alone give 0.",
             "It changes nothing.",
+        ],
+    },
+    Command {
+        name: "verify",
+        action: Action::Verify,
+        summary: "Check that what is recorded can be believed",
+        positionals: &[],
+        options: &[FULL],
+        json: true,
+        help: &[
+            "Prints four results, each pass, fail or not checked. Structure: every record is valid and at its place. History: no commit of the ledger removed or changed a record. Signatures: not checked, because nothing asks for them. Content: every transcript here is the one that was recorded.",
+            "Below them stands a line for each problem, at most 50 for a result; --json has up to 10,000. A session whose transcript is not here is counted and not checked.",
+            "The exit status is 0 when nothing failed, 1 when something did, and 2 when the check could not be made.",
+            "It looks at what came since the last check that found nothing wrong, and each line says so. The first check and --full look at everything, so --full also finds damage to what is older. Nothing changes but the note about the last good check.",
+        ],
+    },
+    Command {
+        name: "repair",
+        action: Action::Repair,
+        summary: "Put the register in order after an interruption",
+        positionals: &[],
+        options: &[NOTHING_RUNNING],
+        json: true,
+        help: &[
+            "Removes what interrupted writes left, records captures of which only the transcript arrived, removes files of local state that cannot be used, names sessions that are damaged, tries again the events that failed, and packs the store. It never deletes a record or a transcript.",
+            "With --nothing-running you say that no other gitregister or Git command is at work in this repository. It then also removes what only a person can tell from the work of a running program: on a file system without locks the locks of Git and young leftovers, and anywhere refs that this version did not make and that lie among its temporary ones or in the way of its own.",
+            "The exit status is 2 when something remains that it cannot put right. Each such thing has a line that says what to do.",
         ],
     },
     Command {

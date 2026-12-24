@@ -5,19 +5,26 @@
 //! before its content is asked for, and the core checks the content. Reading changes nothing and takes no lock.
 
 mod apply;
+mod check;
 mod error;
 mod ledger;
 mod leftovers;
 mod objects;
+mod pack;
 mod refs;
 mod session;
+mod sessions;
+mod walk;
 
 pub use apply::Applied;
+pub use check::{Earlier, Heads};
 pub use error::{Damage, ObjectKind, StoreError};
 pub use ledger::LedgerPart;
-pub use leftovers::{Leftover, Leftovers, Tidied};
+pub use leftovers::{InTheWay, Leftover, Leftovers, Tidied};
 pub use objects::Object;
+pub use pack::Packed;
 pub use session::{SessionContent, SessionManifests};
+pub use sessions::ReadSession;
 
 use register_core::session_tree::MAX_SNAPSHOTS;
 

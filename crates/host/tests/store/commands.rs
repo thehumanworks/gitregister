@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use register_core::plan::StorePlan;
+use register_core::verify::Contents;
 use register_host::{Limits, Locked, Store};
 
 use crate::make::{self, adding, at, link, redacted, session, snapshot};
@@ -14,6 +15,8 @@ fn shape(args: &[String]) -> String {
     let word = |arg: &String| {
         if arg.len() == 40 && arg.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             "<id>".to_string()
+        } else if arg.len() == 41 && arg.starts_with('^') {
+            "^<id>".to_string()
         } else if arg.starts_with("refs/register/sessions/") {
             "<session ref>".to_string()
         } else {
@@ -57,13 +60,34 @@ fn the_store_runs_these_commands_and_no_other() {
     plan.delete_session(&of, make::commit(1)).unwrap();
     store.apply(&plan, Locked::Unsupported).unwrap();
 
+    // `verify` and `repair`.
+    let heads = store.heads().unwrap();
+    let head = heads.ledger.clone().unwrap().unwrap();
+    let structure = store.check_ledger(&head, None).unwrap();
+    store
+        .check_sessions(&heads, &mut Contents::new(&structure))
+        .unwrap();
+    store.earlier(&head, &head).unwrap();
+    store.check_history(&head, None).unwrap();
+    store.check_history(&head, Some(&head)).unwrap();
+    store.in_the_way().unwrap();
+    store.clear_the_way().unwrap();
+    store.pack(Locked::Unsupported).unwrap();
+
     let seen: BTreeSet<String> = watched.git.iter().map(|(args, _)| shape(args)).collect();
     let expected = [
         "-c core.filesRefLockTimeout=1000 -c core.packedRefsTimeout=1000 update-ref --stdin",
+        "-c core.commitGraph=false rev-list --max-count=1 <id> ^<id>",
+        "-c core.commitGraph=false rev-list --parents <id>",
+        "-c core.commitGraph=false rev-list --parents <id> ^<id>",
         "-c core.fsync=loose-object fast-import --quiet",
-        "cat-file --batch",
-        "cat-file --batch-check",
+        "-c gc.cruftPacks=true -c rerere.enabled=false -c gc.writeCommitGraph=false gc --quiet --prune=2.weeks.ago",
+        "cat-file --batch --buffer",
+        "cat-file --batch-check --buffer",
+        "count-objects -v",
+        "diff-tree --stdin --always -r -z --no-renames --name-status --diff-filter=a",
         "diff-tree -r -z --raw --no-renames <id> <id>",
+        "for-each-ref --format=%(refname) %(objectname) refs/register",
         "for-each-ref --format=%(objectname) %(objecttype) <session ref>",
         "for-each-ref --format=%(objectname) %(objecttype) refs/register/ledge[r]",
         "for-each-ref --format=%(refname) %(objectname) refs/register/sessions",

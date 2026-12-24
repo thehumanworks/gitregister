@@ -55,6 +55,16 @@ pub fn redacted(text: &str) -> Redacted {
 }
 
 pub fn manifest(of: &SessionKey, seconds: u64, transcript: &[u8]) -> Manifest {
+    manifest_of(
+        of,
+        seconds,
+        transcript.len() as u64,
+        &hex_digest(transcript),
+    )
+}
+
+/// The manifest of a transcript with this size and this hash.
+pub fn manifest_of(of: &SessionKey, seconds: u64, bytes: u64, sha256: &str) -> Manifest {
     let counts = StatsParts {
         prompts: 1,
         responses: 1,
@@ -62,7 +72,6 @@ pub fn manifest(of: &SessionKey, seconds: u64, transcript: &[u8]) -> Manifest {
         redactions: 0,
         tokens: None,
     };
-    let sha256 = hex_digest(transcript);
     let body = SessionBody::new(SessionParts {
         session: of.clone(),
         parent: None,
@@ -70,7 +79,7 @@ pub fn manifest(of: &SessionKey, seconds: u64, transcript: &[u8]) -> Manifest {
         started: None,
         ended: at(seconds),
         stats: Stats::new(counts).unwrap(),
-        transcript: TranscriptInfo::new(transcript.len() as u64, "x", &sha256).unwrap(),
+        transcript: TranscriptInfo::new(bytes, "x", sha256).unwrap(),
         replaces: vec![],
         scope: Scope::Repo,
     });

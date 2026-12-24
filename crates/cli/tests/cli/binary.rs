@@ -34,7 +34,7 @@ fn text(bytes: &[u8]) -> &str {
     std::str::from_utf8(bytes).unwrap()
 }
 
-const EVERY: [&str; 14] = [
+const EVERY: [&str; 18] = [
     "",
     "--help",
     "--version",
@@ -49,6 +49,10 @@ const EVERY: [&str; 14] = [
     "sessions",
     "redact --check file",
     "redact --check --json file",
+    "verify",
+    "verify --full --json",
+    "repair",
+    "repair --nothing-running --json",
 ];
 
 // REQ-INST-005: a reader that has gone, and a standard output that was never open.

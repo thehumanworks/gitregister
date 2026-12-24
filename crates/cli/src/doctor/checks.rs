@@ -4,8 +4,8 @@ use std::fmt::Display;
 
 use register_core::ledger::TreeProblem;
 use register_host::{
-    Damage, GitVersion, HostError, Layout, Leftover, Leftovers, Locked, OLDEST_GIT, ObjectFormat,
-    ObjectKind, StoreError,
+    Damage, GitVersion, HostError, InTheWay, Layout, Leftover, Leftovers, Locked, OLDEST_GIT,
+    ObjectFormat, ObjectKind, StoreError,
 };
 
 /// What a check found out.
@@ -250,19 +250,47 @@ pub fn lock(fact: &Result<Option<Locked>, HostError>) -> Outcome {
 }
 
 /// What interrupted writes left in the store. The next write removes it, except for locks of Git on a filesystem
-/// without locks (DECISIONS D35).
+/// without locks (DECISIONS D35). The names of the fact are those of refs that no write can get past.
 pub fn leftovers(
-    fact: &Result<Leftovers, StoreError>,
+    fact: &Result<(Leftovers, InTheWay), StoreError>,
     lock: &Result<Option<Locked>, HostError>,
+    layout: &Layout,
     program: &str,
 ) -> Outcome {
-    let left = match fact {
+    let (left, in_the_way) = match fact {
         Err(error) => return unreadable(error),
-        Ok(left) => left,
+        Ok(fact) => fact,
     };
+    let alone = format!(
+        "when no other gitregister or Git is at work here: {program} repair --nothing-running"
+    );
+    let first = in_the_way.refs.first().map(|name| (name, alone.clone()));
+    let first = first.or_else(|| {
+        let name = in_the_way.broken.first()?;
+        let file = format!("{}/{name}", layout.store());
+        let fix =
+            format!("it names no commit, so when no Git is at work here, remove the file {file:?}");
+        Some((name, fix))
+    });
+    if let Some((first, fix)) = first {
+        let others = match in_the_way.refs.len() + in_the_way.broken.len() {
+            1 => String::new(),
+            count => format!(" (and {} more)", count.saturating_sub(1)),
+        };
+        return fail(
+            format!(
+                "the ref {first}{others} is in the way of one of the register, which Git cannot write until it is gone"
+            ),
+            fix,
+        );
+    }
     let of = |kinds: &[Leftover]| kinds.iter().map(|kind| left.of(*kind)).sum::<usize>();
     let refs = of(&[Leftover::TemporaryRef]);
-    let locks = of(&[Leftover::RefLock, Leftover::PackedRefsLock]);
+    let locks = of(&[
+        Leftover::RefLock,
+        Leftover::PackedRefsLock,
+        Leftover::GcLock,
+    ]);
     let crash_reports = of(&[Leftover::CrashReport]);
     let files = of(&[
         Leftover::UnfinishedPack,
@@ -284,9 +312,7 @@ pub fn leftovers(
     if locks > 0 && *lock == Ok(Some(Locked::Unsupported)) {
         warn(
             format!("{found}; without locks no write removes the locks{strange}"),
-            format!(
-                "when no other gitregister or Git is at work here: {program} repair --nothing-running"
-            ),
+            alone,
         )
     } else {
         warn(format!("{found}{strange}"), format!("{program} repair"))

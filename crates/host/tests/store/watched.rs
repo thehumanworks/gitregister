@@ -32,6 +32,9 @@ pub fn denied(path: &str) -> HostError {
 /// What another process does.
 type Happens = Box<dyn FnOnce()>;
 
+/// A question about the input of a Git command.
+pub type OfInput = fn(&str) -> bool;
+
 pub struct Watched {
     pub inner: RealHost,
     /// The fault, and at which call from 1 on.
@@ -51,6 +54,10 @@ pub struct Watched {
     pub vanishes: Option<String>,
     /// A path that may not be looked at.
     pub denied: Option<String>,
+    /// Whether the answer to a Git command with this word and this input is larger than a host takes.
+    pub too_large: Option<(&'static str, OfInput)>,
+    /// An object, and the size that Git says it has, whatever it has.
+    pub size: Option<(String, u64)>,
     /// The arguments and the input of each Git command.
     pub git: Vec<(Vec<String>, Vec<u8>)>,
 }
@@ -68,6 +75,8 @@ impl Watched {
             not_utf8: None,
             vanishes: None,
             denied: None,
+            too_large: None,
+            size: None,
             git: Vec::new(),
         }
     }
@@ -150,15 +159,41 @@ impl Host for Watched {
         if let Some((_, output)) = self.answer.take_if(|(word, _)| args.contains(word)) {
             return Ok(output);
         }
+        if let Some((word, is_large)) = self.too_large
+            && args.contains(&word)
+            && is_large(std::str::from_utf8(stdin).unwrap())
+        {
+            return Err(HostError::OutputTooLarge {
+                program: "git".to_string(),
+                limit: 1,
+            });
+        }
         if let Some((_, happens)) = self.before.take_if(|(word, _)| args.contains(word)) {
             happens();
         }
-        self.pass(format!("git {}", args.join(" ")), |host, whole| {
+        let size = self
+            .size
+            .clone()
+            .filter(|_| args.contains(&"--batch-check"));
+        let answer = self.pass(format!("git {}", args.join(" ")), |host, whole| {
             let end = if whole { stdin.len() } else { stdin.len() / 2 };
             if !whole && stdin.is_empty() {
                 return Err(HostError::NoStore);
             }
             host.git(repo, args, &stdin[..end])
+        });
+        answer.map(|mut output| {
+            if let Some((id, size)) = size {
+                let lines = String::from_utf8(output.stdout).unwrap();
+                let lines = lines.lines().map(|line| match line.strip_prefix(&id) {
+                    Some(kind) => {
+                        format!("{id} {} {size}\n", kind.split(' ').nth(1).unwrap())
+                    }
+                    None => format!("{line}\n"),
+                });
+                output.stdout = lines.collect::<String>().into_bytes();
+            }
+            output
         })
     }
 
@@ -226,6 +261,9 @@ impl Host for Watched {
     }
 
     fn list_dir(&mut self, path: &str) -> Result<Listing, HostError> {
+        if self.denied.as_deref() == Some(path) {
+            return Err(denied(path));
+        }
         let not_utf8 = usize::from(self.not_utf8.as_deref() == Some(path));
         let mut listing = self.pass(format!("list {path}"), |host, _| host.list_dir(path))?;
         listing.not_utf8 += not_utf8;

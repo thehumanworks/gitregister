@@ -36,6 +36,7 @@ mod place;
 mod private;
 mod real_paths;
 mod redact;
+mod repair;
 pub mod sessions;
 mod show;
 mod source;
@@ -43,6 +44,7 @@ pub mod status;
 pub mod table;
 mod transcript;
 mod uninstall;
+mod verify;
 mod view;
 mod words;
 mod worktrees;
@@ -160,6 +162,12 @@ fn answer<M: Machine>(
         Action::Doctor => with(machine(), program, |machine| {
             let colour = has_colour(start.is_terminal, machine);
             doctor::run(machine, program, colour)
+        }),
+        Action::Verify => with(machine(), program, |machine| {
+            verify::run(machine, request.has(&table::FULL), program)
+        }),
+        Action::Repair => with(machine(), program, |machine| {
+            repair::run(machine, request.has(&table::NOTHING_RUNNING), program)
         }),
         Action::Import => with(machine(), program, |machine| {
             let asked = import::Asked {

@@ -7,6 +7,9 @@ use super::{Damage, ObjectKind, Store, StoreError};
 use crate::Host;
 
 pub(super) const CAT_FILE: &str = "cat-file";
+
+/// Lets Git print many answers at once, and not each with a system call of its own. Nobody waits for one of them.
+const BUFFER: &str = "--buffer";
 pub(super) const LS_TREE: &str = "ls-tree";
 
 /// The mode that Git has for a directory.
@@ -55,7 +58,11 @@ impl<H: Host> Store<'_, H> {
         if names.is_empty() {
             return Ok(Vec::new());
         }
-        let printed = self.ask(CAT_FILE, &[CAT_FILE, "--batch-check"], &lines(names))?;
+        let printed = self.ask(
+            CAT_FILE,
+            &[CAT_FILE, "--batch-check", BUFFER],
+            &lines(names),
+        )?;
         let text = std::str::from_utf8(&printed).map_err(|_| unexpected(CAT_FILE))?;
         // An entry for a submodule names a commit of another repository, so it is not here either.
         let is_absent = |line: &str| line.ends_with(" missing") || line.ends_with(" submodule");
@@ -77,14 +84,46 @@ impl<H: Host> Store<'_, H> {
         while !rest.is_empty() {
             let (now, later) = rest.split_at(how_many(rest));
             let ids: Vec<&str> = now.iter().map(|object| object.id.as_str()).collect();
-            let printed = self.ask(CAT_FILE, &[CAT_FILE, "--batch"], &lines(&ids))?;
+            let printed = self.ask(CAT_FILE, &[CAT_FILE, "--batch", BUFFER], &lines(&ids))?;
             let mut printed = printed.as_slice();
             for object in now {
-                contents.push(read_content(&mut printed, object)?);
+                contents.push(read_content(&mut printed, object)?.to_vec());
             }
             rest = later;
         }
         Ok(contents)
+    }
+
+    /// Shows `see` the content of each of the objects, by its number among them, or none for one that Git cannot read. The
+    /// store may be damaged at any place, and this goes on after each.
+    pub(super) fn each(
+        &mut self,
+        objects: &[Object],
+        see: &mut dyn FnMut(usize, Option<&[u8]>),
+    ) -> Result<(), StoreError> {
+        let mut done = 0;
+        while let Some(rest) = objects.get(done..).filter(|rest| !rest.is_empty()) {
+            let now = rest.get(..how_many(rest)).unwrap_or(rest);
+            let ids: Vec<&str> = now.iter().map(|object| object.id.as_str()).collect();
+            let output = self.git(&[CAT_FILE, "--batch", BUFFER], &lines(&ids))?;
+            let has_ended_early = output.status != 0;
+            let mut printed = output.stdout.as_slice();
+            for object in now {
+                match read_content(&mut printed, object) {
+                    Ok(content) => see(done, Some(content)),
+                    Err(StoreError::Damaged { .. }) => see(done, None),
+                    // Git stops at an object whose content is damaged. The ones before it were printed whole.
+                    Err(_) if has_ended_early => {
+                        see(done, None);
+                        done += 1;
+                        break;
+                    }
+                    Err(error) => return Err(error),
+                }
+                done += 1;
+            }
+        }
+        Ok(())
     }
 
     /// Checks that `commit` is a commit whose tree is there, and gives the commit and the tree.
@@ -187,7 +226,7 @@ fn read_object(line: &str) -> Option<Object> {
 }
 
 /// The content of `object` at the start of what `cat-file --batch` printed.
-fn read_content(printed: &mut &[u8], object: &Object) -> Result<Vec<u8>, StoreError> {
+fn read_content<'p>(printed: &mut &'p [u8], object: &Object) -> Result<&'p [u8], StoreError> {
     let end = printed.iter().position(|byte| *byte == b'\n');
     let (line, rest) = end
         .and_then(|end| printed.split_at_checked(end))
@@ -207,7 +246,7 @@ fn read_content(printed: &mut &[u8], object: &Object) -> Result<Vec<u8>, StoreEr
         .and_then(|size| rest.strip_prefix(b"\n")?.split_at_checked(size));
     let (content, rest) = content.ok_or(unexpected(CAT_FILE))?;
     *printed = rest.strip_prefix(b"\n").ok_or(unexpected(CAT_FILE))?;
-    Ok(content.to_vec())
+    Ok(content)
 }
 
 /// `<mode> <kind> <id> <size><tab><path>`, where the size is padded, and a word when there is none.

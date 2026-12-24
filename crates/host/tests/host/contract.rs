@@ -6,7 +6,9 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::time::{Duration, UNIX_EPOCH};
 
 use register_host::fake::{Call, FakeHost};
-use register_host::{DirEntry, EntryKind, Host, HostError, Locked, Metadata, Output, Repo};
+use register_host::{
+    DirEntry, EntryKind, Host, HostError, Locked, MAX_DIR_ENTRIES, Metadata, Output, Repo,
+};
 
 use crate::support::TempDir;
 use crate::{host, take};
@@ -572,4 +574,24 @@ fn the_fake_fails_a_lock_and_lets_another_process_act_at_a_chosen_call() {
     assert_eq!(fake.metadata("/file").unwrap().modified, 9);
     assert_eq!(fake.file("/file"), Some(&b"new"[..]));
     assert_eq!((fake.calls, &fake.meanwhile), (5, &None));
+}
+
+// REQ-NFR-008: a directory with as many entries as are listed is listed whole, and one more is refused. The real one is
+// tested with a limit that is given to it.
+#[test]
+fn the_fake_lists_as_many_entries_as_the_real_one() {
+    let mut fake = FakeHost::new();
+    for number in 0..MAX_DIR_ENTRIES {
+        fake.append(&format!("/many/{number}"), b"").unwrap();
+    }
+    assert_eq!(
+        fake.list_dir("/many").unwrap().entries.len(),
+        MAX_DIR_ENTRIES
+    );
+    fake.append("/many/x", b"").unwrap();
+    let refused = HostError::TooManyEntries {
+        path: "/many".to_string(),
+        limit: MAX_DIR_ENTRIES,
+    };
+    assert_eq!(fake.list_dir("/many"), Err(refused));
 }

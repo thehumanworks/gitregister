@@ -18,6 +18,7 @@ mod machines;
 #[allow(dead_code)] // allow: shared with the tests of the host, which use more of it
 mod make;
 mod measure;
+mod measure_verify;
 mod naming;
 mod outcome;
 mod parsing;
@@ -30,6 +31,7 @@ mod private;
 mod ranges;
 mod recorded;
 mod redact;
+mod repair;
 mod scope;
 mod secrets;
 mod sessions;
@@ -40,6 +42,7 @@ mod status;
 mod support;
 mod table;
 mod transcript;
+mod verify;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;

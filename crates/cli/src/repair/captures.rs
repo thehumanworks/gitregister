@@ -1,0 +1,322 @@
+//! Captures of which only the content arrived (DECISIONS D29), and sessions that are not valid.
+//!
+//! `core::capture::decide` completes a capture too, but it starts from a transcript file that was read and redacted again.
+//! Here there is only what the store has, and one question is left: does the ledger name the snapshot? What an entry is has
+//! one rule, and this uses it: the manifest gives its own entry.
+
+use std::collections::BTreeSet;
+
+use register_core::ids::{CommitId, SessionId, SnapshotId, Time};
+use register_core::ledger::{Ledger, SessionState};
+use register_core::plan::{StorePlan, Word};
+use register_core::record::{Body, Record};
+use register_core::session_tree::SessionTreeProblem;
+use register_core::verify::Fault;
+use register_host::{Applied, Heads, Host, SessionManifests, Store, StoreError};
+use register_kernel::names::{self, LEDGER_REF, LedgerPath};
+
+use super::{Place, Remaining, Step};
+use crate::machine::Machine;
+use crate::words::things;
+
+/// How often the ledger is read again when other writers without a lock move it.
+const TRIES: usize = 3;
+
+/// What the later steps want to know.
+pub struct Seen {
+    /// The refs, or none when they cannot be read.
+    pub heads: Option<Heads>,
+    /// Whether every object that a ref needs was found, as far as this looked.
+    pub is_whole: bool,
+}
+
+/// What was found out about the sessions.
+#[derive(Default)]
+struct Found {
+    completed: u64,
+    /// Snapshots that a tombstone covers.
+    covered: u64,
+    /// Sessions of a newer version.
+    newer: u64,
+    /// What keeps a capture from being completed.
+    captures: Vec<Remaining>,
+    /// The sessions that are not valid.
+    sessions: Vec<Remaining>,
+    is_broken: bool,
+}
+
+/// The steps "captures" and "sessions". Both come from one reading.
+pub fn steps(machine: &mut impl Machine, place: &Place<'_>, at: Time) -> (Step, Step, Seen) {
+    let mut store = place.open(machine);
+    let mut found = Found::default();
+    let heads = match store.heads() {
+        Ok(heads) => Some(heads),
+        Err(error) => {
+            let what = "the refs of the store cannot be read";
+            let failed = Remaining::failed(what, &error, place.program);
+            found.captures.push(failed);
+            found.is_broken = true;
+            None
+        }
+    };
+    if let Some(heads) = &heads {
+        look(&mut store, place, at, heads, &mut found);
+    }
+
+    let mut done = match found.completed {
+        0 => "none was half done".to_string(),
+        completed => format!(
+            "completed {}, which had no entry in the ledger",
+            things(completed, "capture")
+        ),
+    };
+    if found.covered > 0 {
+        let covered = things(found.covered, "transcript");
+        done.push_str(&format!(
+            "; {covered} of a purged or scrubbed capture still here"
+        ));
+        found.captures.push(Remaining::new(
+            format!("{covered} that a tombstone covers still here"),
+            "'purge' and 'scrub', which a later version of gitregister has, remove them",
+        ));
+    }
+    let captures = Step {
+        name: "captures",
+        done,
+        remaining: found.captures,
+    };
+    let mut done = match found.sessions.len() {
+        0 => "all valid".to_string(),
+        invalid => format!(
+            "{} not valid",
+            things(u64::try_from(invalid).unwrap_or(u64::MAX), "session")
+        ),
+    };
+    if found.newer > 0 {
+        let newer = things(found.newer, "session");
+        done.push_str(&format!("; {newer} of a newer gitregister not looked at"));
+    }
+    let sessions = Step {
+        name: "sessions",
+        done,
+        remaining: found.sessions,
+    };
+    let is_whole = !found.is_broken;
+    (captures, sessions, Seen { heads, is_whole })
+}
+
+fn look<H: Host>(
+    store: &mut Store<'_, H>,
+    place: &Place<'_>,
+    at: Time,
+    heads: &Heads,
+    found: &mut Found,
+) {
+    if let Err(lost) = &heads.ledger {
+        found.is_broken = true;
+        found.captures.push(Remaining::new(
+            format!("{LEDGER_REF}: {lost}"),
+            format!(
+                "get it back from a copy of the register, then run '{} verify'",
+                place.program
+            ),
+        ));
+    }
+    for session in &heads.broken {
+        found.is_broken = true;
+        let name = names::session_ref(session.as_str()).unwrap_or_default();
+        let file = format!("{}/{name}", place.layout.store());
+        found.sessions.push(Remaining::new(
+            format!("{name}: not a readable ref"),
+            format!("remove the file {file:?}, and import the session again if you have its transcript file"),
+        ));
+    }
+    let sessions: Vec<(SessionId, CommitId)> = heads
+        .sessions
+        .iter()
+        .map(|(session, commit)| (session.clone(), commit.clone()))
+        .collect();
+    let mut rest = sessions.as_slice();
+    while !rest.is_empty() {
+        let read = match store.read_sessions(rest) {
+            Ok(read) => read,
+            Err(error) => {
+                let what = "the sessions cannot be read";
+                let failed = Remaining::failed(what, &error, place.program);
+                found.sessions.push(failed);
+                found.is_broken = true;
+                return;
+            }
+        };
+        let (now, later) = rest.split_at(read.len().min(rest.len()));
+        rest = later;
+        let mut good = Vec::new();
+        for ((session, commit), read) in now.iter().zip(read) {
+            match read.and_then(whole) {
+                Ok(manifests) => good.push((session, manifests)),
+                Err(error) => invalid(place, session, commit, &error, found),
+            }
+        }
+        if heads.ledger.is_ok()
+            && let Err(remaining) = complete(store, place, at, &good, found)
+        {
+            // It would be the same for the sessions that are left. Those are still looked at.
+            if !found.captures.contains(&remaining) {
+                found.captures.push(remaining);
+            }
+        }
+    }
+}
+
+/// Refuses a session of which a transcript is missing, or has another size than its manifest states.
+fn whole(manifests: SessionManifests) -> Result<SessionManifests, StoreError> {
+    for snapshot in manifests.snapshots() {
+        let stated = manifests.manifest(snapshot);
+        let stated = stated.map(|manifest| manifest.body().transcript().bytes());
+        manifests.check_size(snapshot, stated.unwrap_or_default())?;
+    }
+    Ok(manifests)
+}
+
+/// Notes a session that is not valid. It stays: a capture replaces it (FORMATS section 4).
+fn invalid(
+    place: &Place<'_>,
+    session: &SessionId,
+    commit: &CommitId,
+    error: &StoreError,
+    found: &mut Found,
+) {
+    let name = names::session_ref(session.as_str()).unwrap_or_default();
+    let Some((file, fault)) = error.in_session(commit) else {
+        let failed = Remaining::failed(&name, error, place.program);
+        found.sessions.push(failed);
+        found.is_broken = true;
+        return;
+    };
+    if fault == Fault::Session(SessionTreeProblem::Newer) {
+        found.newer += 1;
+        return;
+    }
+    let advice = match fault {
+        Fault::Lost(_) => {
+            found.is_broken = true;
+            format!(
+                "if you have its transcript file, run '{} update-ref --no-deref -d {name}' and import the file again",
+                place.git()
+            )
+        }
+        _ => "its next capture replaces it; import its transcript file again if you have it"
+            .to_string(),
+    };
+    let file = file.map_or(String::new(), |file| format!(" {file}"));
+    let what = format!("{name} (commit {}){file}: {fault}", commit.as_str());
+    found.sessions.push(Remaining::new(what, advice));
+}
+
+/// Gives each snapshot of these sessions its entry when the ledger has none.
+fn complete<H: Host>(
+    store: &mut Store<'_, H>,
+    place: &Place<'_>,
+    at: Time,
+    sessions: &[(&SessionId, SessionManifests)],
+    found: &mut Found,
+) -> Result<(), Remaining> {
+    let failed = |error: &StoreError| {
+        let what = "captures cannot be compared with the ledger, or completed in it";
+        match error {
+            StoreError::LockedByGit { .. } => {
+                Remaining::new(error.to_string(), "then run this again")
+            }
+            error => Remaining::failed(what, error, place.program),
+        }
+    };
+    let ids: Vec<SessionId> = sessions.iter().map(|(id, _)| (*id).clone()).collect();
+    for _ in 0..TRIES {
+        let head = store.ledger_head().map_err(|error| failed(&error))?;
+        let ledger = match &head {
+            Some(head) => {
+                let part = store.read_ledger_part(head, &[], &ids);
+                part.map_err(|error| failed(&error))?.ledger
+            }
+            None => Ledger::new(),
+        };
+        let mut covered = 0;
+        let mut records = Vec::new();
+        let mut damaged = Vec::new();
+        let states = ledger.sessions();
+        for (session, manifests) in sessions {
+            let state = states.iter().find(|state| state.session().id() == *session);
+            let (without, tombstoned) = sort(&ledger, session, state, manifests);
+            covered += tombstoned;
+            for snapshot in without {
+                match store.read_transcript(manifests, snapshot) {
+                    Ok(_) => records.extend(entry(manifests, snapshot)),
+                    Err(error) => damaged.push((*session, manifests.commit(), error)),
+                }
+            }
+        }
+        let count = u64::try_from(records.len()).unwrap_or(u64::MAX);
+        if !records.is_empty() {
+            let plan = StorePlan::records(head, at, Word::Records, records);
+            match store.apply(&plan, place.lock) {
+                Ok(Applied::Done(_)) => {}
+                Ok(Applied::Moved) => continue,
+                Err(error) => return Err(failed(&error)),
+            }
+        }
+        found.completed += count;
+        found.covered += covered;
+        for (session, commit, error) in &damaged {
+            invalid(place, session, commit, error, found);
+        }
+        return Ok(());
+    }
+    Err(Remaining::new(
+        format!("the register was changed {TRIES} times by others while captures were completed"),
+        "run this again",
+    ))
+}
+
+/// The snapshots that have no entry and could have one, and how many a tombstone covers.
+fn sort<'m>(
+    ledger: &Ledger,
+    session: &SessionId,
+    state: Option<&SessionState>,
+    manifests: &'m SessionManifests,
+) -> (Vec<&'m SnapshotId>, u64) {
+    let snapshots = manifests.snapshots();
+    let scrubbed: BTreeSet<&SnapshotId> = state.iter().flat_map(|state| state.scrubbed()).collect();
+    let is_purged = state.is_some_and(SessionState::purged);
+    let (covered, rest): (Vec<&SnapshotId>, Vec<&SnapshotId>) = snapshots
+        .into_iter()
+        .partition(|snapshot| is_purged || scrubbed.contains(snapshot));
+    let covered = u64::try_from(covered.len()).unwrap_or(u64::MAX);
+    if has_newer(ledger, session) {
+        // One of them can be the entry that seems to be missing.
+        return (Vec::new(), covered);
+    }
+    let has_entry =
+        |snapshot: &SnapshotId| state.is_some_and(|state| !state.entries(snapshot).is_empty());
+    let without = rest.into_iter().filter(|snapshot| !has_entry(snapshot));
+    (without.collect(), covered)
+}
+
+/// Whether the ledger has a record about the session that this version does not understand.
+fn has_newer(ledger: &Ledger, session: &SessionId) -> bool {
+    let session = session.as_str();
+    ledger.records_under("").any(|(path, stored)| {
+        let of = match names::parse_ledger_path(path) {
+            Some(LedgerPath::Session { session, .. } | LedgerPath::Tombstone { session, .. }) => {
+                session
+            }
+            _ => return false,
+        };
+        of == session && stored.known().is_none()
+    })
+}
+
+fn entry(manifests: &SessionManifests, snapshot: &SnapshotId) -> Option<Record> {
+    let entry = manifests.manifest(snapshot)?.entry().clone();
+    // The manifest was parsed, so it has an entry of a size that a record can have.
+    Record::new(Body::Session(entry)).ok()
+}

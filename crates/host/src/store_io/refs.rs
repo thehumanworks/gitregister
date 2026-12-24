@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use register_core::ids::{CommitId, SessionId};
 use register_core::plan::TempRef;
-use register_kernel::names::parse_session_ref;
+use register_kernel::names::{LEDGER_REF, parse_session_ref};
 
 use super::{Damage, ObjectKind, Store, StoreError, failed};
 use crate::{Host, Output};
@@ -21,6 +21,9 @@ pub(super) const TEMP_REFS: &str = "refs/register/tmp";
 /// Where the refs of the sessions are.
 const SESSION_REFS: &str = "refs/register/sessions";
 
+/// Where all refs of the register are.
+pub(super) const REFS: &str = "refs/register";
+
 /// What Git listed.
 #[derive(Default)]
 pub(super) struct Found {
@@ -34,9 +37,7 @@ impl Found {
     /// Takes in a line, and gives none if it is not a name and an ID. Each name is judged by itself, because anybody who
     /// has access to the store can make a ref with any bytes that Git allows.
     fn add(&mut self, line: &[u8]) -> Option<()> {
-        let space = line.iter().position(|byte| *byte == b' ')?;
-        let (name, id) = (line.get(..space)?, line.get(space + 1..)?);
-        let id = CommitId::new(std::str::from_utf8(id).ok()?)?;
+        let (name, id) = read_ref(line)?;
         let below = name.strip_prefix(TEMP_REFS.as_bytes());
         let is_temporary = below.is_some_and(|below| below.starts_with(b"/"));
         match std::str::from_utf8(name) {
@@ -47,6 +48,61 @@ impl Found {
             _ => {}
         }
         Some(())
+    }
+
+    fn add_all(&mut self, output: &Output) -> Result<(), StoreError> {
+        lines(output).try_for_each(|line| {
+            self.add(line).ok_or(StoreError::Unexpected {
+                operation: OPERATION,
+            })
+        })
+    }
+}
+
+/// The refs that are in the way, with their names in bytes, and the names of those without an object ID.
+type InTheWay = (Vec<(Vec<u8>, CommitId)>, Vec<String>);
+
+/// The lines that Git printed.
+fn lines(output: &Output) -> impl Iterator<Item = &[u8]> {
+    let lines = output.stdout.split_inclusive(|byte| *byte == b'\n');
+    lines.map(|line| line.strip_suffix(b"\n").unwrap_or(line))
+}
+
+/// The name and the object ID in a line. No name has a space.
+fn read_ref(line: &[u8]) -> Option<(&[u8], CommitId)> {
+    let space = line.iter().position(|byte| *byte == b' ')?;
+    let (name, id) = (line.get(..space)?, line.get(space + 1..)?);
+    Some((name, CommitId::new(std::str::from_utf8(id).ok()?)?))
+}
+
+/// The names of the refs that Git left out because they hold no object ID. It warns about each, and the name stands at the
+/// end of the warning.
+fn warned(output: &Output) -> impl Iterator<Item = String> {
+    let warnings = output.stderr.split(|byte| *byte == b'\n');
+    let names = warnings.filter_map(|line| line.rsplit(|byte| *byte == b' ').next());
+    names.map(|name| String::from_utf8_lossy(name).into_owned())
+}
+
+/// Whether Git cannot have a ref with this name beside every ref that this version writes.
+fn is_in_the_way(name: &[u8]) -> bool {
+    let name = String::from_utf8_lossy(name);
+    if [REFS, SESSION_REFS, TEMP_REFS].contains(&&*name) {
+        return true;
+    }
+    let below = |start: &str| name.strip_prefix(start)?.strip_prefix('/');
+    let Some(session) = below(SESSION_REFS) else {
+        return below(LEDGER_REF).is_some();
+    };
+    // `<ss>/<session id>`
+    match session.match_indices('/').nth(1) {
+        Some((end, _)) => {
+            let own = session.get(..end).unwrap_or_default();
+            parse_session_ref(&format!("{SESSION_REFS}/{own}")).is_some()
+        }
+        None => {
+            let is_hex = |byte: u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
+            session.len() == 2 && session.bytes().all(is_hex)
+        }
     }
 }
 
@@ -87,12 +143,44 @@ impl<H: Host> Store<'_, H> {
     /// Where the refs of all sessions point, read at once. A ref that holds no object ID is not there, and what the ID
     /// names was not looked at.
     pub fn session_refs(&mut self) -> Result<BTreeMap<SessionId, CommitId>, StoreError> {
-        let found = self.find(&[SESSION_REFS])?;
+        Ok(self.sessions_and_broken()?.0)
+    }
+
+    /// The same, and the sessions that have a ref without an object ID.
+    pub(super) fn sessions_and_broken(
+        &mut self,
+    ) -> Result<(BTreeMap<SessionId, CommitId>, Vec<SessionId>), StoreError> {
         let of = |name: &str| SessionId::new(parse_session_ref(name)?);
-        let sessions = found.refs.into_iter();
-        Ok(sessions
+        let output = self.find_some(&[SESSION_REFS])?;
+        let mut found = Found::default();
+        found.add_all(&output)?;
+        let sessions: BTreeMap<SessionId, CommitId> = found
+            .refs
+            .into_iter()
             .filter_map(|(name, id)| Some((of(&name)?, id)))
-            .collect())
+            .collect();
+        let named = warned(&output).filter_map(|name| of(&name));
+        let broken = named.filter(|session| !sessions.contains_key(session));
+        let broken = broken.collect();
+        Ok((sessions, broken))
+    }
+
+    /// The refs whose names keep Git from making a ref that this version writes: it is a directory where that one has to be
+    /// a file, or the other way round. No writer makes such a ref, and none removes it. The second list has the names of
+    /// those without an object ID.
+    pub(super) fn find_in_the_way(&mut self) -> Result<InTheWay, StoreError> {
+        let output = self.find_some(&[REFS])?;
+        let mut found = Vec::new();
+        for line in lines(&output) {
+            let (name, id) = read_ref(line).ok_or(StoreError::Unexpected {
+                operation: OPERATION,
+            })?;
+            if is_in_the_way(name) {
+                found.push((name.to_vec(), id));
+            }
+        }
+        let broken = warned(&output).filter(|name| is_in_the_way(name.as_bytes()));
+        Ok((found, broken.collect()))
     }
 
     /// The refs that have one of these names or are below one of them. A strange name among them is no error.
@@ -100,12 +188,7 @@ impl<H: Host> Store<'_, H> {
         let mut found = Found::default();
         for names in names.chunks(NAMES) {
             let output = self.find_some(names)?;
-            for line in output.stdout.split_inclusive(|byte| *byte == b'\n') {
-                let line = line.strip_suffix(b"\n").unwrap_or(line);
-                found.add(line).ok_or(StoreError::Unexpected {
-                    operation: OPERATION,
-                })?;
-            }
+            found.add_all(&output)?;
             if output.stderr.is_empty() {
                 continue;
             }

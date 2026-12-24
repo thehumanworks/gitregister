@@ -50,6 +50,29 @@ impl SessionManifests {
         self.tree.judge(ledger)
     }
 
+    /// The blob of the transcript of a snapshot, or none when the store does not have it.
+    pub fn transcript(&self, snapshot: &SnapshotId) -> Option<&Object> {
+        self.transcripts.get(snapshot)
+    }
+
+    /// The same, unless its size is not the one that its manifest states, which is `bytes`.
+    pub fn check_size(&self, snapshot: &SnapshotId, bytes: u64) -> Result<&Object, StoreError> {
+        let Some(blob) = self.transcript(snapshot) else {
+            return Err(damaged(&transcript_path(snapshot), None, Damage::Missing));
+        };
+        match blob.size == bytes {
+            true => Ok(blob),
+            false => Err(self.refuse(snapshot, SessionTreeProblem::Size)),
+        }
+    }
+
+    fn refuse(&self, snapshot: &SnapshotId, what: SessionTreeProblem) -> StoreError {
+        StoreError::Session {
+            commit: self.commit.clone(),
+            error: problem(&transcript_path(snapshot), what),
+        }
+    }
+
     /// The snapshot as a plan takes it to keep it in the session.
     pub fn kept(&self, snapshot: &SnapshotId) -> Option<Snapshot<'static>> {
         let blob = BlobId::new(&self.transcripts.get(snapshot)?.id)?;
@@ -146,8 +169,6 @@ impl<H: Host> Store<'_, H> {
             paths.push((path, file, blob.is_some()));
             wanted.extend(blob);
         }
-        // A commit that is too large to be right is not read, and refused below, after the tree: that a newer version
-        // wrote the session is said before anything else.
         let is_read = object.size <= MAX_COMMIT_BYTES;
         wanted.extend(is_read.then(|| object.clone()));
         let mut contents = self.load(&wanted)?;
@@ -159,32 +180,39 @@ impl<H: Host> Store<'_, H> {
             .filter_map(|(path, ..)| Some((*path, contents.next()?)))
             .collect();
 
-        let stated = stated_hashes(&contents);
-        let leaves = paths.iter().map(|(path, file, _)| Leaf {
-            path,
-            mode: file.mode,
-            content: match (contents.get(path), transcript_of(path)) {
-                (Some(bytes), _) => Content::Bytes(bytes),
-                (None, Some(snapshot)) => Content::Measured {
-                    bytes: file.size.unwrap_or(u64::MAX),
-                    sha256: stated.get(snapshot).map_or("", String::as_str),
-                },
-                (None, None) => NOT_READ,
-            },
-        });
-        let tree = SessionTree::read(session, leaves).map_err(refuse)?;
-        if text.is_none() || tree.commit(&top.id) != text {
-            return Err(StoreError::SessionCommit { commit });
+        build(
+            session,
+            &commit,
+            &top,
+            &files,
+            &contents,
+            text,
+            Sizes::Found,
+        )
+        .map(Some)
+    }
+
+    /// The transcript of a snapshot, checked against its manifest, or none when the tree does not hold that snapshot. No
+    /// other transcript is read.
+    pub fn read_transcript(
+        &mut self,
+        manifests: &SessionManifests,
+        snapshot: &SnapshotId,
+    ) -> Result<Option<Vec<u8>>, StoreError> {
+        let Some(manifest) = manifests.manifest(snapshot) else {
+            return Ok(None);
+        };
+        let stated = manifest.body().transcript();
+        let blob = manifests.check_size(snapshot, stated.bytes())?;
+        if blob.size > self.limits.transcript_bytes {
+            return Err(manifests.refuse(snapshot, SessionTreeProblem::TooLarge));
         }
-        let transcripts = paths.iter().filter_map(|(path, file, _)| {
-            Some((SnapshotId::new(transcript_of(path)?)?, blob_of(file)?))
-        });
-        let transcripts = transcripts.collect();
-        Ok(Some(SessionManifests {
-            commit,
-            tree,
-            transcripts,
-        }))
+        let content = self.load(std::slice::from_ref(blob))?.pop();
+        let content = content.ok_or(damaged(&blob.id, None, Damage::Missing))?;
+        if stated.sha256() != hex_digest(&content) {
+            return Err(manifests.refuse(snapshot, SessionTreeProblem::Hash));
+        }
+        Ok(Some(content))
     }
 
     /// The whole session, with the transcript of the snapshot `chosen`, or none when the session has no ref. Every
@@ -197,30 +225,18 @@ impl<H: Host> Store<'_, H> {
         let Some(manifests) = self.read_session(session)? else {
             return Ok(None);
         };
-        let refuse = |snapshot: &SnapshotId, what| {
-            let snapshot = snapshot.as_str();
-            let path = names::session_path(SessionPath::Transcript { snapshot });
-            StoreError::Session {
-                commit: manifests.commit.clone(),
-                error: problem(&path.unwrap_or_default(), what),
-            }
-        };
+        // One that is too large is refused before any is read.
         let limit = self.limits.transcript_bytes;
         let mut large = manifests.transcripts.iter();
         if let Some((id, _)) = large.find(|(_, blob)| blob.size > limit) {
-            return Err(refuse(id, SessionTreeProblem::TooLarge));
+            return Err(manifests.refuse(id, SessionTreeProblem::TooLarge));
         }
         let mut transcript = None;
         // One at a time, because each can be large.
-        for (id, blob) in &manifests.transcripts {
-            let content = self.load(std::slice::from_ref(blob))?.pop();
-            let content = content.ok_or(damaged(&blob.id, None, Damage::Missing))?;
-            let stated = manifests.manifest(id).map(|one| one.body().transcript());
-            if stated.is_none_or(|stated| stated.sha256() != hex_digest(&content)) {
-                return Err(refuse(id, SessionTreeProblem::Hash));
-            }
+        for id in manifests.snapshots() {
+            let content = self.read_transcript(&manifests, id)?;
             if chosen == Some(id) {
-                transcript = Some(content);
+                transcript = content;
             }
         }
         Ok(Some(SessionContent {
@@ -228,6 +244,81 @@ impl<H: Host> Store<'_, H> {
             transcript,
         }))
     }
+}
+
+/// Which size of a transcript the reader of the tree is told.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Sizes {
+    /// That of the blob.
+    Found,
+    /// That which the manifest states, for a caller who compares the two itself.
+    Stated,
+}
+
+/// The session in the tree `top`. `contents` are those of `format` and the manifests, and `text` is that of the commit,
+/// unless it is too large to be right.
+pub(super) fn build(
+    session: &SessionKey,
+    commit: &CommitId,
+    top: &Object,
+    files: &[TreeFile],
+    contents: &BTreeMap<&str, Vec<u8>>,
+    text: Option<Vec<u8>>,
+    sizes: Sizes,
+) -> Result<SessionManifests, StoreError> {
+    let refuse = |error| {
+        let commit = commit.clone();
+        StoreError::Session { commit, error }
+    };
+    let mut paths = Vec::with_capacity(files.len());
+    for file in files {
+        let path = std::str::from_utf8(&file.path).map_err(|_| {
+            let path = String::from_utf8_lossy(&file.path);
+            refuse(problem(&path, SessionTreeProblem::Shape))
+        })?;
+        paths.push((path, file));
+    }
+    let stated = stated(contents);
+    let leaves = paths.iter().map(|(path, file)| Leaf {
+        path,
+        mode: file.mode,
+        content: match (contents.get(path), transcript_of(path)) {
+            (Some(bytes), _) => Content::Bytes(bytes),
+            (None, Some(snapshot)) => {
+                let (bytes, sha256) = stated
+                    .get(snapshot)
+                    .map_or((u64::MAX, ""), |(bytes, sha256)| (*bytes, sha256.as_str()));
+                Content::Measured {
+                    bytes: match sizes {
+                        Sizes::Found => file.size.unwrap_or(u64::MAX),
+                        Sizes::Stated => bytes,
+                    },
+                    sha256,
+                }
+            }
+            (None, None) => NOT_READ,
+        },
+    });
+    let tree = SessionTree::read(session, leaves).map_err(refuse)?;
+    // A commit that is too large to be right is refused only now: that a newer version wrote the session is said before
+    // anything else.
+    if text.is_none() || tree.commit(&top.id) != text {
+        let commit = commit.clone();
+        return Err(StoreError::SessionCommit { commit });
+    }
+    let transcripts = paths
+        .iter()
+        .filter_map(|(path, file)| Some((SnapshotId::new(transcript_of(path)?)?, blob_of(file)?)));
+    Ok(SessionManifests {
+        commit: commit.clone(),
+        transcripts: transcripts.collect(),
+        tree,
+    })
+}
+
+fn transcript_path(snapshot: &SnapshotId) -> String {
+    let snapshot = snapshot.as_str();
+    names::session_path(SessionPath::Transcript { snapshot }).unwrap_or_default()
 }
 
 /// The snapshot ID in the path of a transcript.
@@ -238,15 +329,15 @@ fn transcript_of(path: &str) -> Option<&str> {
     }
 }
 
-/// The SHA-256 that each valid manifest states for its transcript, by the snapshot ID in the path.
-fn stated_hashes<'a>(contents: &BTreeMap<&'a str, Vec<u8>>) -> BTreeMap<&'a str, String> {
+/// The size and the SHA-256 that each valid manifest states for its transcript, by the snapshot ID in the path.
+fn stated<'a>(contents: &BTreeMap<&'a str, Vec<u8>>) -> BTreeMap<&'a str, (u64, String)> {
     let stated = contents.iter().filter_map(|(path, bytes)| {
         let Some(SessionPath::Manifest { snapshot }) = names::parse_session_path(path) else {
             return None;
         };
         let manifest = Manifest::parse(bytes).ok()?;
-        let sha256 = manifest.body().transcript().sha256().to_string();
-        Some((snapshot, sha256))
+        let stated = manifest.body().transcript();
+        Some((snapshot, (stated.bytes(), stated.sha256().to_string())))
     });
     stated.collect()
 }
@@ -260,7 +351,7 @@ fn blob_of(file: &TreeFile) -> Option<Object> {
     })
 }
 
-fn problem(path: &str, problem: SessionTreeProblem) -> SessionTreeError {
+pub(super) fn problem(path: &str, problem: SessionTreeProblem) -> SessionTreeError {
     let path = path.to_string();
     SessionTreeError { path, problem }
 }

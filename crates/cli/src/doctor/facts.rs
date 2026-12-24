@@ -1,8 +1,8 @@
 //! Finding out the facts for the checks. Nothing is created or written.
 
 use register_host::{
-    EntryKind, GitVersion, Host, HostError, Layout, Leftovers, Limits, Locked, ObjectFormat, Repo,
-    Store, StoreError,
+    EntryKind, GitVersion, Host, HostError, InTheWay, Layout, Leftovers, Limits, Locked,
+    ObjectFormat, Repo, Store, StoreError,
 };
 
 use super::checks::{self, BinaryFact, Check, NAMES, Outcome, StoreFact};
@@ -34,7 +34,8 @@ struct Inside {
 
 /// What is looked at in a store.
 struct Content {
-    leftovers: Result<Leftovers, StoreError>,
+    /// Also the names of refs that keep Git from writing one of the register.
+    leftovers: Result<(Leftovers, InTheWay), StoreError>,
     loose: Result<usize, HostError>,
     ledger: Result<bool, StoreError>,
 }
@@ -74,7 +75,7 @@ impl Facts {
                 outcomes.push(checks::lock(&inside.lock));
                 match &inside.content {
                     Some(content) => outcomes.extend([
-                        checks::leftovers(&content.leftovers, &inside.lock, program),
+                        checks::leftovers(&content.leftovers, &inside.lock, layout, program),
                         checks::objects(&content.loose, program),
                         checks::ledger(&content.ledger, program),
                     ]),
@@ -158,14 +159,17 @@ fn store(host: &mut impl Host, layout: &Layout) -> Result<StoreFact, HostError> 
     })
 }
 
-/// What interrupted writes left. Without an answer about the lock it is taken for one that can be had.
+/// What interrupted writes left, and which refs are in the way. Without an answer about the lock it is taken for one that
+/// can be had.
 fn leftovers<H: Host>(
     host: &mut H,
     layout: &Layout,
     lock: &Result<Option<Locked>, HostError>,
-) -> Result<Leftovers, StoreError> {
+) -> Result<(Leftovers, InTheWay), StoreError> {
     let lock = lock.as_ref().ok().copied().flatten();
-    Store::new(host, layout, Limits::default()).leftovers(lock.unwrap_or(Locked::Held))
+    let mut store = Store::new(host, layout, Limits::default());
+    let leftovers = store.leftovers(lock.unwrap_or(Locked::Held))?;
+    Ok((leftovers, store.in_the_way()?))
 }
 
 fn loose(host: &mut impl Host, layout: &Layout) -> Result<usize, HostError> {

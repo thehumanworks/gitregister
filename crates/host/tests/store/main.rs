@@ -1,6 +1,7 @@
 //! The store against real Git: reading it, what it refuses, writing to it, interruptions and races.
 
 mod apply;
+mod check;
 mod commands;
 mod crash;
 mod killed;

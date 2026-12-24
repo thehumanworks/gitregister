@@ -1,6 +1,8 @@
 //! The lock of the store is one of the operating system (DECISIONS D26).
 
-use register_host::{Host, Locked, Repo, STORE_WRITERS};
+use std::os::unix::fs::PermissionsExt;
+
+use register_host::{Host, HostError, Locked, Repo, STORE_WRITERS};
 
 use crate::support::TempDir;
 use crate::{child, fake_git, host, host_with, real_git, take, wait_until, with_repository};
@@ -133,4 +135,31 @@ fn a_file_that_cannot_be_locked_is_unsupported() {
     let (reader, _writer) = std::io::pipe().unwrap();
     let path = format!("/dev/fd/{}", reader.as_raw_fd());
     assert_eq!(host("/").try_lock(&path), Ok(Locked::Unsupported));
+}
+
+// REQ-INST-003, REQ-STORE-007: a lock file that may not be looked at is not one that is not there.
+#[test]
+fn a_lock_in_a_directory_that_may_not_be_read_is_an_error() {
+    let dir = TempDir::new();
+    let path = dir.at("closed/lock");
+    let closed = std::path::Path::new(&path).parent().unwrap();
+    std::fs::create_dir(closed).unwrap();
+    std::fs::write(&path, "").unwrap();
+    let allow = |mode| std::fs::set_permissions(closed, std::fs::Permissions::from_mode(mode));
+    allow(0o000).unwrap();
+    // Nothing keeps an administrator out, and then there is nothing to test.
+    let is_closed = std::fs::symlink_metadata(&path).is_err();
+    let probed = host("/").probe_lock(&path);
+    allow(0o700).unwrap();
+    if !is_closed {
+        return;
+    }
+    let Err(HostError::Io {
+        operation, kind, ..
+    }) = probed
+    else {
+        panic!("{probed:?}")
+    };
+    let expected = ("look at the lock", std::io::ErrorKind::PermissionDenied);
+    assert_eq!((operation, kind), expected);
 }

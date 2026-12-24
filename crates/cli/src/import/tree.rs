@@ -90,11 +90,13 @@ impl Tree {
         wanted: Vec<SnapshotId>,
     ) -> Result<Compared, StoreError> {
         for snapshot in wanted {
-            match store.read_session_content(prepared.session(), Some(&snapshot)) {
-                Ok(Some(content)) => {
-                    let transcript = content.transcript().unwrap_or_default();
+            let Some(manifests) = &self.manifests else {
+                break;
+            };
+            match store.read_transcript(manifests, &snapshot) {
+                Ok(Some(transcript)) => {
                     if transcript.starts_with(prepared.transcript().as_bytes()) {
-                        return Ok(Compared::Longer(snapshot, transcript.to_vec()));
+                        return Ok(Compared::Longer(snapshot, transcript));
                     }
                 }
                 Ok(None) => return Ok(Compared::Gone),

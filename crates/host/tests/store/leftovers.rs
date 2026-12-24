@@ -22,7 +22,7 @@ const HOUR: u64 = 3_600_000_000_000;
 const LEFT: u64 = 1_766_430_000_000_000_000;
 
 /// Everything that an interrupted Git leaves, by kind.
-const LEFT_FILES: [(Leftover, &str); 14] = [
+const LEFT_FILES: [(Leftover, &str); 17] = [
     (RefLock, "refs/register/ledger.lock"),
     (RefLock, "refs/register/sessions/ab/codex_1.lock"),
     (RefLock, "refs/register/tmp/5-6-7/ledger.lock"),
@@ -30,6 +30,9 @@ const LEFT_FILES: [(Leftover, &str); 14] = [
     (RefLock, "refs/register/a/b/c/d.lock"),
     (PackedRefsLock, "packed-refs.lock"),
     (PackedRefsLock, "packed-refs.new"),
+    (GcLock, "gc.pid"),
+    (GcLock, "gc.pid.lock"),
+    (UnfinishedPack, "objects/pack/.tmp-12-pack-ab.pack"),
     (UnfinishedPack, "objects/pack/tmp_pack_Ab12"),
     (UnfinishedPack, "objects/pack/tmp_idx_Ab12"),
     (UnfinishedObject, "objects/ab/tmp_obj_Ab12"),
@@ -85,6 +88,7 @@ fn counts(found: &Leftovers) -> Vec<(Leftover, usize)> {
         TemporaryRef,
         RefLock,
         PackedRefsLock,
+        GcLock,
         UnfinishedPack,
         UnfinishedObject,
         Keep,
@@ -162,7 +166,7 @@ fn each_kind_is_found_and_removed() {
             // Only without locks the time matters.
             let time = LEFT + u64::from(who == Who::WithoutLocks) * (HOUR + 1);
             let mut who = who;
-            if who == Who::WithoutLocks && matches!(kind, RefLock | PackedRefsLock) {
+            if who == Who::WithoutLocks && matches!(kind, RefLock | PackedRefsLock | GcLock) {
                 // A name that others take again stays, however old the file is, until a person says so (D35).
                 for time in [time, LEFT + 1000 * HOUR] {
                     let mut late = at(&fixture, time);
@@ -199,6 +203,8 @@ fn what_no_killed_writer_left_stays() {
     for path in [
         "refs/register/x.lock",
         "objects/pack/tmp_x",
+        "objects/pack/.tmp-x",
+        "gc.pid.lock",
         "packed-refs.new",
     ] {
         let path = format!("{store}/{path}");
@@ -238,12 +244,17 @@ fn everything_goes_at_once_and_is_counted() {
     let odd = format!("{store}/refs/register/tmp/odd");
     let make = || [&old, &new, &odd].map(|run| fs::create_dir_all(run).unwrap());
     let own_files = [
-        (UnfinishedPack, 2),
+        (UnfinishedPack, 3),
         (UnfinishedObject, 2),
         (Keep, 1),
         (CrashReport, 1),
     ];
-    let rest = [(TemporaryRef, 1), (RefLock, 5), (PackedRefsLock, 2)];
+    let rest = [
+        (TemporaryRef, 1),
+        (RefLock, 5),
+        (PackedRefsLock, 2),
+        (GcLock, 2),
+    ];
     let mut late = at(&fixture, LEFT + HOUR + 1);
     // Without locks the locks of Git stay (D35), and with them the ref that Git cannot delete meanwhile. They are found.
     let mut reader = Store::new(&mut late, &fixture.layout, Limits::default());
@@ -266,7 +277,7 @@ fn everything_goes_at_once_and_is_counted() {
     );
 
     // Where no lock of Git is in the way, everything with a name of its own goes without locks too.
-    let is_own = |kind| !matches!(kind, RefLock | PackedRefsLock);
+    let is_own = |kind| !matches!(kind, RefLock | PackedRefsLock | GcLock);
     for (kind, path) in LEFT_FILES.into_iter().filter(|(kind, _)| is_own(*kind)) {
         match kind {
             TemporaryRef => plant::point(&store, path, first.ledger.as_ref().unwrap().as_str()),

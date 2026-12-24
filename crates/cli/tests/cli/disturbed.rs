@@ -34,10 +34,16 @@ pub struct Disturbed {
     pub calls: usize,
     /// Which of the calls can have changed something on the disk.
     pub changes: Vec<usize>,
+    /// Whether the call that failed was one of Git.
+    pub failed_git: bool,
+    /// Which of the calls were of Git.
+    pub of_git: Vec<usize>,
     /// Which of the calls gave Git an input.
     pub with_input: Vec<usize>,
     /// Each command of Git.
     pub git: Vec<String>,
+    /// How long each of them took.
+    pub took: Vec<Duration>,
     /// How long the commands of Git took together.
     pub in_git: Duration,
     /// How long the writing of files took together.
@@ -75,8 +81,11 @@ impl Disturbed {
             fault: None,
             calls: 0,
             changes: Vec::new(),
+            failed_git: false,
+            of_git: Vec::new(),
             with_input: Vec::new(),
             git: Vec::new(),
+            took: Vec::new(),
             in_git: Duration::ZERO,
             in_writes: Duration::ZERO,
             locked: 0,
@@ -213,6 +222,10 @@ impl Host for &mut Disturbed {
         if !stdin.is_empty() {
             self.with_input.push(self.calls + 1);
         }
+        self.of_git.push(self.calls + 1);
+        if self.fault == Some((self.calls + 1, Fault::Fails)) {
+            self.failed_git = true;
+        }
         let start = Instant::now();
         let output = self.pass(|host, is_whole| {
             let end = if is_whole {
@@ -225,6 +238,7 @@ impl Host for &mut Disturbed {
             }
             host.git(repo, args, &stdin[..end])
         });
+        self.took.push(start.elapsed());
         self.in_git += start.elapsed();
         output
     }

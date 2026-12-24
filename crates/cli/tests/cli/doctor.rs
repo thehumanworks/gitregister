@@ -13,7 +13,7 @@ use register_host::{
 use register_kernel::names::LEDGER_REF;
 
 use crate::machines::{fake, layout, printed, watched};
-use crate::make::link;
+use crate::make::{link, session};
 use crate::plant::{self, file, ledger_format};
 use crate::{Fixture, Ran, TempDir, git, make_repository, plain_env, real, run_on, write};
 
@@ -465,13 +465,16 @@ fn the_lock_is_free_or_held_or_not_supported() {
 }
 
 /// What is found in the store when there is only this, and its count: temporary refs, locks, crash reports, files.
-const LEFTOVERS: [(&str, [usize; 4]); 9] = [
+pub const LEFTOVERS: [(&str, [usize; 4]); 12] = [
     ("refs/register/ledger.lock", [0, 1, 0, 0]),
     ("refs/register/sessions/ab/codex_1.lock", [0, 1, 0, 0]),
     ("packed-refs.lock", [0, 1, 0, 0]),
     ("packed-refs.new", [0, 1, 0, 0]),
+    ("gc.pid", [0, 1, 0, 0]),
+    ("gc.pid.lock", [0, 1, 0, 0]),
     ("fast_import_crash_12", [0, 0, 1, 0]),
     ("objects/pack/tmp_pack_x", [0, 0, 0, 1]),
+    ("objects/pack/.tmp-7-pack-1.pack", [0, 0, 0, 1]),
     ("objects/pack/pack-1.keep", [0, 0, 0, 1]),
     ("objects/ab/tmp_obj_x", [0, 0, 0, 1]),
     ("refs/register/tmp/1-2-3/ledger", [1, 0, 0, 0]),
@@ -483,7 +486,7 @@ fn leftovers_say([refs, locks, reports, files]: [usize; 4]) -> String {
     )
 }
 
-fn leave(store: &str, path: &str) {
+pub fn leave(store: &str, path: &str) {
     if path.contains("/tmp/") {
         plant::point(store, path, &plant::object(store, "blob", b"x"));
     } else {
@@ -514,7 +517,7 @@ fn leftovers_are_counted_by_kind() {
     for (path, _) in LEFTOVERS {
         leave(&store, path);
     }
-    warns(&leftovers_say([1, 4, 1, 3]));
+    warns(&leftovers_say([1, 6, 1, 4]));
 }
 
 // REQ-INST-003, DECISIONS D31: what the next write would leave alone gives no warning.
@@ -622,6 +625,85 @@ fn a_ref_with_a_strange_name_is_mentioned() {
         &found,
         Some("gitregister repair"),
     );
+}
+
+// REQ-INST-003, REQ-INST-006: a ref below the name of the ledger or of a session, or one with the name of a directory of
+// them, stops every write of that ref. It is a failure with its name, and its fix works.
+#[test]
+fn a_ref_in_the_way_of_the_register_is_named_and_the_fix_removes_it() {
+    let own = register_kernel::names::session_ref(session(1).id().as_str()).unwrap();
+    let below = format!("{own}/x");
+    let directory = own.rsplit_once('/').unwrap().0;
+    for (names, says) in [
+        (
+            vec!["refs/register/ledger/x"],
+            "the ref refs/register/ledger/x is",
+        ),
+        (vec![&*below], &*format!("the ref {below} is")),
+        (vec![directory], &format!("the ref {directory} is")),
+        (
+            vec!["refs/register/ledger/x", "refs/register/ledger/y/z", &below],
+            "the ref refs/register/ledger/x (and 2 more) is",
+        ),
+    ] {
+        let fixture = Fixture::with_store("sha1");
+        let store = fixture.store();
+        // A leftover beside it does not hide it.
+        leave(&store, "refs/register/ledger.lock");
+        for name in &names {
+            plant::point(&store, name, &plant::object(&store, "blob", b"x"));
+        }
+        let ran = fixture.run(&["doctor"]);
+        let fix = "when no other gitregister or Git is at work here: gitregister repair --nothing-running";
+        let found = format!("{says} in the way of one of the register");
+        expect(&ran, "leftovers", "fail", &found, Some(fix));
+        assert_eq!(ran.status, 1);
+        // Without the word of the person it stays, and `repair` names the same way out.
+        let ran = fixture.run(&["repair"]);
+        assert_eq!(ran.status, 2, "{}", ran.out);
+        assert_eq!(
+            ran.out.matches("repair --nothing-running").count(),
+            names.len()
+        );
+        let ran = fixture.run(&["repair", "--nothing-running"]);
+        assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{}", ran.out);
+        expect(&fixture.run(&["doctor"]), "leftovers", "ok", "none", None);
+    }
+}
+
+// REQ-INST-003, REQ-INST-006: a file in the place of such a directory that holds no object ID. Git does not read it and does
+// not remove it, so both commands say which file it is.
+#[test]
+fn a_file_without_an_object_id_in_the_way_is_named() {
+    let fixture = Fixture::with_store("sha1");
+    let store = fixture.store();
+    let name = "refs/register/sessions/cd";
+    let file = format!("{store}/{name}");
+    write(&file, b"garbage\n");
+    let ran = fixture.run(&["doctor"]);
+    let found = format!("the ref {name} is in the way of one of the register");
+    let fix =
+        format!("it names no commit, so when no Git is at work here, remove the file {file:?}");
+    expect(&ran, "leftovers", "fail", &found, Some(&fix));
+    for arguments in [&["repair"][..], &["repair", "--nothing-running"]] {
+        let ran = fixture.run(arguments);
+        let line = format!(
+            "  remains: {name} is in the way of a ref of the register, which Git cannot write, and holds no object ID; when no Git is at work in the store, remove the file {file:?}; it names no commit, so nothing is lost with it\n"
+        );
+        assert!(ran.out.contains(&line), "{}", ran.out);
+        assert_eq!(ran.status, 2);
+    }
+    // One that Git can read comes first, and both are counted.
+    let other = "refs/register/ledger/x";
+    plant::point(&store, other, &plant::object(&store, "blob", b"x"));
+    let found = format!("the ref {other} (and 1 more) is in the way");
+    let fix =
+        "when no other gitregister or Git is at work here: gitregister repair --nothing-running";
+    let ran = fixture.run(&["doctor"]);
+    expect(&ran, "leftovers", "fail", &found, Some(fix));
+    fs::remove_file(&file).unwrap();
+    fixture.run(&["repair", "--nothing-running"]);
+    expect(&fixture.run(&["doctor"]), "leftovers", "ok", "none", None);
 }
 
 // REQ-INST-003, DECISIONS D35: a lock that cannot be taken is neither free nor taken nor missing. Nothing is written

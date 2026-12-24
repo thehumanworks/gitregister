@@ -242,7 +242,10 @@ fn a_large_ledger_is_not_opened() {
     assert_eq!(git[..3], [ledger, sessions, ledger]);
     assert!(git[3].starts_with("ls-tree -r -z "));
     // The commit with its tree, and the one file `format`, which says how to read the rest.
-    let (look, get) = ("cat-file --batch-check", "cat-file --batch");
+    let (look, get) = (
+        "cat-file --batch-check --buffer",
+        "cat-file --batch --buffer",
+    );
     assert_eq!(git[4..], [look, get, look, get]);
 }
 

@@ -626,7 +626,7 @@ fn an_answer_that_git_would_not_give_is_an_error() {
         let mut fake = FakeHost::new();
         let check = Call::git(
             Repo::Store,
-            &["cat-file", "--batch-check"],
+            &["cat-file", "--batch-check", "--buffer"],
             names.as_bytes(),
         );
         fake.expect(check, output(answer));

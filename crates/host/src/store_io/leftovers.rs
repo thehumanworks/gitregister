@@ -10,12 +10,9 @@ use std::collections::BTreeMap;
 use register_core::ids::CommitId;
 use register_core::plan::{TempRef, delete_temporary};
 
-use super::refs::{Found, TEMP_REFS};
+use super::refs::{Found, REFS, TEMP_REFS};
 use super::{Store, StoreError, failed};
 use crate::{DirEntry, EntryKind, Host, HostError, Locked};
-
-/// The directory of the refs of the register.
-const REFS: &str = "refs/register";
 
 /// The start of the names of the files that `git fast-import` writes when it fails. They hold parts of its input, so
 /// they are removed unread.
@@ -28,8 +25,12 @@ pub(super) const PACKED_REFS: [&str; 2] = [PACKED_REFS_LOCK, "packed-refs.new"];
 /// that is in `packed-refs`.
 pub(super) const PACKED_REFS_LOCK: &str = "packed-refs.lock";
 
-/// The start of the names of unfinished packs, and of what belongs to one.
-const UNFINISHED_PACK: &str = "tmp_";
+/// What `git gc` keeps the time and the number of its process in, and the file that it makes this one from. Each of them
+/// makes every later `gc` refuse.
+const GC_LOCKS: [&str; 2] = ["gc.pid", "gc.pid.lock"];
+
+/// The start of the names of unfinished packs, and of what belongs to one: those of `fast-import`, and those of `gc`.
+const UNFINISHED_PACKS: [&str; 2] = ["tmp_", ".tmp-"];
 const UNFINISHED_OBJECT: &str = "tmp_obj_";
 
 /// A file with this ending keeps Git from replacing a pack.
@@ -53,6 +54,8 @@ pub enum Leftover {
     RefLock,
     /// `packed-refs.lock` or `packed-refs.new`.
     PackedRefsLock,
+    /// `gc.pid` or `gc.pid.lock`.
+    GcLock,
     /// A pack, or a file that belongs to one, that was not finished.
     UnfinishedPack,
     /// A single object that was not finished.
@@ -70,7 +73,10 @@ impl Leftover {
     /// Whether later writers use the same name again. Without locks, a file with such a name can have become that of a
     /// writer at work since it was looked at, so only the person who says that there is none may have it removed.
     pub fn has_fixed_name(self) -> bool {
-        matches!(self, Leftover::RefLock | Leftover::PackedRefsLock)
+        matches!(
+            self,
+            Leftover::RefLock | Leftover::PackedRefsLock | Leftover::GcLock
+        )
     }
 }
 
@@ -92,6 +98,14 @@ impl Leftovers {
     fn add(&mut self, kind: Leftover) {
         *self.0.entry(kind).or_default() += 1;
     }
+}
+
+/// The names of refs that keep Git from making a ref of the register.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct InTheWay {
+    pub refs: Vec<String>,
+    /// Those of files that hold no object ID, which Git neither reads nor removes.
+    pub broken: Vec<String>,
 }
 
 /// What a call of [`Store::tidy`] did.
@@ -176,6 +190,29 @@ impl<H: Host> Store<'_, H> {
             tidied.problem.get_or_insert(problem);
         }
         Ok(tidied)
+    }
+
+    /// The names of the refs that keep Git from making a ref of the register, because one of the two would be a directory
+    /// and a file at once. Every write that needs that ref fails, and no writer removes them.
+    pub fn in_the_way(&mut self) -> Result<InTheWay, StoreError> {
+        let (refs, broken) = self.find_in_the_way()?;
+        let refs = refs.iter().map(|(name, _)| String::from_utf8_lossy(name));
+        Ok(InTheWay {
+            refs: refs.map(String::from).collect(),
+            broken,
+        })
+    }
+
+    /// Removes the refs of [`Store::in_the_way`], for a person who says that nothing else is at work. Gives how many went.
+    /// Each goes by itself, and one that Git does not remove is found by the next look. Git removes none without an ID.
+    pub fn clear_the_way(&mut self) -> Result<usize, StoreError> {
+        let mut removed = 0;
+        for (name, id) in self.find_in_the_way()?.0 {
+            if self.update_refs(&delete_strange(&name, &id))? == 0 {
+                removed += 1;
+            }
+        }
+        Ok(removed)
     }
 
     /// What killed writers left, as far as that can be known: without locks, only what is older than an hour.
@@ -269,6 +306,8 @@ impl<H: Host> Store<'_, H> {
                 seen.files.push((Leftover::CrashReport, name));
             } else if PACKED_REFS.contains(&name.as_str()) {
                 seen.files.push((Leftover::PackedRefsLock, name));
+            } else if GC_LOCKS.contains(&name.as_str()) {
+                seen.files.push((Leftover::GcLock, name));
             }
         }
 
@@ -294,7 +333,7 @@ impl<H: Host> Store<'_, H> {
 
         for name in self.files("objects/pack", &mut seen) {
             let path = format!("objects/pack/{name}");
-            if name.starts_with(UNFINISHED_PACK) {
+            if UNFINISHED_PACKS.iter().any(|start| name.starts_with(start)) {
                 seen.files.push((Leftover::UnfinishedPack, path));
             } else if name.ends_with(KEEP) && self.is_kept_by_import(&path, &mut seen) {
                 seen.files.push((Leftover::Keep, path));
