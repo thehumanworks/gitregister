@@ -79,10 +79,39 @@ pub fn take_lock(machine: &mut impl Machine, path: &str, program: &str) -> Resul
 
 /// The answer of the lock of the store, or none when somebody else still has it after a while.
 pub fn wait_for_lock(machine: &mut impl Machine, path: &str) -> Result<Option<Locked>, HostError> {
+    wait_while(machine, path, |_| Ok(()))
+}
+
+/// The same for a drain, which nobody told that somebody deletes the register. Asking for a lock creates its file and the
+/// directory of it, so it asks only while there is a store. The error is [`HostError::NoStore`] when there is none.
+pub fn wait_for_lock_of_store(
+    machine: &mut impl Machine,
+    layout: &Layout,
+) -> Result<Option<Locked>, HostError> {
+    let is_there = |machine: &mut _| match store_state(machine, layout)? {
+        StoreState::Absent => Err(HostError::NoStore),
+        StoreState::Broken | StoreState::Present => Ok(()),
+    };
+    let locked = wait_while(machine, &layout.lock(), is_there)?;
+    // The deletion takes the store first and the lock file later, so a lock on a new file is seen here.
+    if let Err(error) = is_there(machine) {
+        let _ = machine.unlock(&layout.lock());
+        return Err(error);
+    }
+    Ok(locked)
+}
+
+/// Asks for a lock as often as `may_ask` lets it.
+fn wait_while<M: Machine>(
+    machine: &mut M,
+    path: &str,
+    mut may_ask: impl FnMut(&mut M) -> Result<(), HostError>,
+) -> Result<Option<Locked>, HostError> {
     for attempt in 0..LOCK_TRIES {
         if attempt > 0 {
             machine.pause(LOCK_PAUSE);
         }
+        may_ask(machine)?;
         match machine.try_lock(path)? {
             Locked::Busy => {}
             lock => return Ok(Some(lock)),

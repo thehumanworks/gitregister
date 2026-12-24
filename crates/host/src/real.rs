@@ -91,6 +91,19 @@ impl RealHost {
         store::ensure(&git, &layout, &self.environment)
     }
 
+    /// Removes everything that gitregister has in the repository. The caller has the lock of the store. What is not there
+    /// counts as removed.
+    pub fn remove_register(&mut self) -> Result<(), HostError> {
+        let (_, layout) = self.find()?;
+        self.refuse_link(&layout)?;
+        store::remove(&layout)
+    }
+
+    /// Where the program is that this process runs, unless the path is not UTF-8.
+    pub fn own_path(&self) -> Option<String> {
+        self.self_exe.to_str().map(str::to_string)
+    }
+
     fn find(&mut self) -> Result<(PathBuf, Layout), HostError> {
         if let Some(found) = &self.found {
             return Ok(found.clone());
@@ -255,6 +268,17 @@ impl Host for RealHost {
     fn replace_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {
         self.before_change(path)?;
         files::replace_unsynced(&self.at(path), path, bytes)
+    }
+
+    fn exchange(
+        &mut self,
+        path: &str,
+        old: Option<&[u8]>,
+        new: &[u8],
+        mode: u32,
+    ) -> Result<bool, HostError> {
+        self.before_change(path)?;
+        files::exchange(&self.at(path), old, new, mode).map_err(HostError::io("write", path))
     }
 
     fn append(&mut self, path: &str, line: &[u8]) -> Result<(), HostError> {

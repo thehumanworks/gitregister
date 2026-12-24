@@ -7,7 +7,8 @@ use crate::{HostError, Layout};
 /// The repository that a Git command works on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Repo {
-    /// The user's repository. Nothing writes to it: only the commands of [`crate::CODE_COMMANDS`] run on it.
+    /// The user's repository. Only the commands of [`crate::CODE_COMMANDS`] run on it, which write nothing, and those that
+    /// set or remove the hooks of gitregister in its configuration.
     Code,
     /// The private repository `register/store.git` inside it.
     Store,
@@ -111,6 +112,16 @@ pub trait Host {
     fn create_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError>;
     /// Replaces a regular file that is there, and keeps its mode. It is for a hook as well and does not wait either.
     fn replace_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError>;
+    /// Puts `new` in the place of a regular file whose content is still `old`, or, without `old`, where nothing is. The file
+    /// has the permission bits `mode` then. False, and nothing is changed, when something else is there by now, also a
+    /// symbolic link. It is for a file that others change too. It waits for the disk.
+    fn exchange(
+        &mut self,
+        path: &str,
+        old: Option<&[u8]>,
+        new: &[u8],
+        mode: u32,
+    ) -> Result<bool, HostError>;
     /// Adds a line with one write at the end of a file, which it creates.
     fn append(&mut self, path: &str, line: &[u8]) -> Result<(), HostError>;
     /// Gives a file another name in the same filesystem. It replaces a file that has that name, and creates the directory

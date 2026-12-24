@@ -8,36 +8,61 @@ use register_host::fake::FakeHost;
 use crate::machines::{fake, layout};
 use crate::{Fixture, Footprint, TempDir, everything, git, make_repository, real, run_as, run_on};
 
-// REQ-STORE-001, REQ-STORE-003: the store and nothing else, in both object formats; the second time nothing.
+// REQ-STORE-001, REQ-STORE-003: the store and the hooks of Git and nothing else, in both object formats; the second time
+// nothing. The user has no directory of an agent here. What the hooks do is in `install`.
 #[test]
 fn init_creates_the_store_and_says_what_is_next() {
     for format in ["sha1", "sha256"] {
         let fixture = Fixture::new(format);
+        let without_hooks = |fixture: &Fixture| {
+            let mut footprint = Footprint::of(&fixture.code);
+            let ours = register_core::install::git::Hook::ALL
+                .map(|hook| format!("{}/.git/hooks/{}", fixture.code, hook.name()));
+            footprint
+                .files
+                .retain(|path, _| !ours.iter().any(|hook| path.as_path() == hook));
+            footprint
+        };
         let before = Footprint::of(&fixture.code);
         let ran = fixture.run(&["init"]);
         assert_eq!((ran.status, ran.err.as_str()), (0, ""));
         let store = fixture.store();
+        let agents = "Agent hooks, in your own files, which serve every repository of yours:\n  left         /dev/null/.claude/settings.json: /dev/null/.claude is not there; 'gitregister init --agent claude-code' creates it\n  left         /dev/null/.codex/hooks.json: /dev/null/.codex is not there; 'gitregister init --agent codex' creates it\n";
+        let hooks = |done: &str| {
+            let hooks = [
+                "prepare-commit-msg",
+                "post-commit",
+                "post-rewrite",
+                "pre-push",
+            ];
+            let line = |name| format!("  {done:<12} {}/.git/hooks/{name}\n", fixture.code);
+            format!(
+                "The hooks run /bin/sh, or if it is gone the gitregister on PATH.\nGit hooks, in files of their own:\n{}{agents}",
+                hooks.map(line).concat()
+            )
+        };
         let rest = format!(
-            "  path           {store}\n  object format  {format}\nNext:\n  gitregister import <file>             record a session from its transcript\n  gitregister link <commit> <session>   say which commit it worked on\n  gitregister show <commit>             see the sessions of a commit\n"
+            "  path           {store}\n  object format  {format}\n{{hooks}}Next:\n  gitregister import <file>             record a session from its transcript\n  gitregister link <commit> <session>   say which commit it worked on\n  gitregister show <commit>             see the sessions of a commit\n"
         );
         assert_eq!(
             ran.out,
             format!("Created the register of this repository.\n{rest}")
+                .replace("{hooks}", &hooks("created"))
         );
-        assert!(ran.out.lines().count() <= 7);
         let answer = git(
             &store,
             &["rev-parse", "--is-bare-repository", "--show-object-format"],
         );
         assert_eq!(answer, format!("true\n{format}\n"));
-        assert_eq!(Footprint::of(&fixture.code), before);
+        assert_eq!(without_hooks(&fixture), before);
 
         let after = fixture.everything();
         let again = fixture.run(&["init"]);
         assert_eq!((again.status, again.err.as_str()), (0, ""));
         assert_eq!(
             again.out,
-            format!("This repository has a register already. Nothing was changed.\n{rest}")
+            format!("This repository has a register already.\n{rest}")
+                .replace("{hooks}", &hooks("in place"))
         );
         assert_eq!(fixture.everything(), after);
     }

@@ -197,20 +197,27 @@ fn git_answers_its_own_help_option_without_us() {
     assert!(text(&output.stderr).ends_with("Run 'git register help'.\n"));
 }
 
-// REQ-STORE-001, REQ-STORE-004: the three commands in a row, as a user types them.
+// REQ-STORE-001, REQ-STORE-004: the three commands in a row, as a user types them. Of the repository `init` adds the four
+// files of the hooks, and nothing else is ever changed.
 #[test]
 fn the_commands_leave_the_repository_alone() {
     for format in ["sha1", "sha256"] {
         let fixture = Fixture::new(format);
-        let before = Footprint::of(&fixture.code);
-        for arguments in [
-            "init",
-            "init",
-            "status",
-            "doctor",
-            "status --json",
-            "doctor --json",
-        ] {
+        let mut before = Footprint::of(&fixture.code);
+        let output = shell("\"$1\" init", &fixture.code, &path());
+        assert_eq!(output.status.code(), Some(0));
+        let after = Footprint::of(&fixture.code);
+        let mut added = after.files.clone();
+        added.retain(|path, _| !before.files.contains_key(path));
+        assert_eq!(added.len(), 4, "{:?}", added.keys());
+        assert!(
+            added
+                .keys()
+                .all(|path| path.parent().unwrap().ends_with(".git/hooks"))
+        );
+        before.files.extend(added);
+        assert_eq!(after, before);
+        for arguments in ["init", "status", "doctor", "status --json", "doctor --json"] {
             let output = shell(&format!("\"$1\" {arguments}"), &fixture.code, &path());
             assert_eq!(output.status.code(), Some(0), "{arguments}");
             assert_eq!(Footprint::of(&fixture.code), before, "{arguments}");

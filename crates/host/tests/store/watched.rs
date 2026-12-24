@@ -206,6 +206,10 @@ impl Host for Watched {
         panic!("the store writes no file itself")
     }
 
+    fn exchange(&mut self, _: &str, _: Option<&[u8]>, _: &[u8], _: u32) -> Result<bool, HostError> {
+        panic!("the store writes no file itself")
+    }
+
     fn append(&mut self, _: &str, _: &[u8]) -> Result<(), HostError> {
         panic!("the store writes no log")
     }

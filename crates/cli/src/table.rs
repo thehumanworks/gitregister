@@ -15,6 +15,11 @@ pub enum Action {
     Sessions,
     Transcript,
     Redact,
+    Pause,
+    Resume,
+    Private,
+    Allow,
+    Uninstall,
     Hook,
     Drain,
 }
@@ -206,6 +211,65 @@ pub const SNAPSHOT: Opt = Opt {
     summary: "This capture of a session that has diverged",
 };
 
+/// How `init` installs the Git hooks.
+pub const HOOKS: Opt = Opt {
+    name: "--hooks",
+    value: Some(Place {
+        name: "way",
+        kind: Kind::Text,
+    }),
+    repeats: false,
+    summary: "How to install the Git hooks: files or config",
+};
+
+/// Whether `init` may change a directory that other repositories may use.
+pub const SHARED_HOOKS: Opt = Opt {
+    name: "--shared-hooks",
+    value: None,
+    repeats: false,
+    summary: "Also change hooks where core.hooksPath leads",
+};
+
+/// The agents that `init` installs hooks for.
+pub const AGENT: Opt = Opt {
+    name: "--agent",
+    value: Some(Place {
+        name: "name",
+        kind: Kind::Text,
+    }),
+    repeats: true,
+    summary: "Only this agent, found or not: claude-code or codex",
+};
+
+pub const NO_AGENTS: Opt = Opt {
+    name: "--no-agents",
+    value: None,
+    repeats: false,
+    summary: "Install no hooks for agents",
+};
+
+pub const DRY_RUN: Opt = Opt {
+    name: "--dry-run",
+    value: None,
+    repeats: false,
+    summary: "Say what would be changed, and change nothing",
+};
+
+/// Whether `uninstall` changes the files of the agents.
+pub const AGENTS: Opt = Opt {
+    name: "--agents",
+    value: None,
+    repeats: false,
+    summary: "Remove the agents' hooks too, for every repository",
+};
+
+pub const DELETE_DATA: Opt = Opt {
+    name: "--delete-data",
+    value: None,
+    repeats: false,
+    summary: "Delete the recorded sessions and links too",
+};
+
 /// The one file that a command reads.
 const FILE: Positional = Positional {
     place: Place {
@@ -238,13 +302,15 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "init",
         action: Action::Init,
-        summary: "Create the register of this repository",
+        summary: "Create the register and install the hooks",
         positionals: &[],
-        options: &[],
-        json: false,
+        options: &[HOOKS, SHARED_HOOKS, AGENT, NO_AGENTS, DRY_RUN],
+        json: true,
         help: &[
-            "Creates the register: a private Git repository inside the Git directory of this repository, where sessions and their links to commits are kept. All worktrees share it.",
-            "Nothing else changes. No commit, ref, file or setting of your repository is touched, and nothing is sent anywhere. Running it again does nothing.",
+            "Creates the register, a private repository inside the Git directory, where sessions and their links to commits are kept, and installs the hooks that fill it. Nothing is sent anywhere. Running it again puts right what is missing.",
+            "Git hooks: files of their own where the repository has no hooks; else settings in its configuration, which Git 2.54 and later runs beside your hooks; else lines in your hook scripts. A directory that core.hooksPath names is changed only with --shared-hooks.",
+            "Agent hooks: Claude Code's settings.json and Codex's hooks.json in your home, which serve every repository, if the agent's directory is there. Codex runs them after you have reviewed them with /hooks.",
+            "The exit status is 1 when something was not possible; the rest is done.",
         ],
     },
     Command {
@@ -376,6 +442,64 @@ pub const COMMANDS: &[Command] = &[
             "Prints one line for each secret that would be replaced if the file were imported: the line where it starts, its kind and its length, and never the secret.",
             "Inside a repository the secrets of register.redact.literal and register.redact.env are looked for too.",
             "The exit status is 1 when something was found, and 0 when nothing was. It changes nothing.",
+        ],
+    },
+    Command {
+        name: "pause",
+        action: Action::Pause,
+        summary: "Stop recording in this repository",
+        positionals: &[],
+        options: &[],
+        json: false,
+        help: &[
+            "The hooks record nothing until '{program} resume'. What is recorded stays, and what waits to be processed keeps waiting. 'import' and 'link' still work, because they are asked for.",
+        ],
+    },
+    Command {
+        name: "resume",
+        action: Action::Resume,
+        summary: "Record again after 'pause'",
+        positionals: &[],
+        options: &[],
+        json: false,
+        help: &["The hooks record again from now on. What happened meanwhile was not noted."],
+    },
+    Command {
+        name: "private",
+        action: Action::Private,
+        summary: "Never share a session",
+        positionals: &[SESSION],
+        options: &[],
+        json: false,
+        help: &[
+            "Keeps everything about the session, its transcript and its links, out of what is shared from this clone. Nothing that is recorded changes, and what was shared before is not taken back.",
+            "A session is named by its key, which is the agent, a colon and the agent's own ID (my-agent:run_42), or by at least 8 digits of its session ID.",
+            "'{program} allow' takes it back.",
+        ],
+    },
+    Command {
+        name: "allow",
+        action: Action::Allow,
+        summary: "Share a session that is held back",
+        positionals: &[SESSION],
+        options: &[],
+        json: false,
+        help: &[
+            "Lets the session be shared when sharing is on, although it was made private or is held back by itself, because it also worked outside this repository. Nothing is sent by this command.",
+            "A session is named by its key, which is the agent, a colon and the agent's own ID (my-agent:run_42), or by at least 8 digits of its session ID.",
+        ],
+    },
+    Command {
+        name: "uninstall",
+        action: Action::Uninstall,
+        summary: "Remove the hooks from this repository",
+        positionals: &[],
+        options: &[AGENTS, DELETE_DATA],
+        json: false,
+        help: &[
+            "Removes what 'init' put into the hook files and the configuration of this repository, and nothing else. A file that only 'init' wrote is deleted.",
+            "The agents' hooks serve every repository and stay unless --agents is given. The recorded sessions and links stay unless --delete-data is given; then they are gone for good.",
+            "The exit status is 1 when something was not possible; the rest is done.",
         ],
     },
     Command {

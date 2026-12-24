@@ -37,6 +37,29 @@ fn the_configuration_has_a_function_for_the_arguments_that_git_appends() {
     }
 }
 
+// REQ-INST-003: `doctor` has to know what is installed and which program it calls.
+#[test]
+fn a_command_of_the_configuration_tells_its_program() {
+    for program in [program(), Program::on_path(), Program::at("/'").unwrap()] {
+        for hook in Hook::ALL {
+            let [(_, command), _] = hook.configuration(&program);
+            assert_eq!(hook.configured(&command), Some(program.clone()));
+            for other in [
+                format!("{command} "),
+                command.replace("hook p", "hook  p"),
+                command.replacen("gitregister_hook() { ", "", 1),
+                String::new(),
+            ] {
+                assert_eq!(hook.configured(&other), None, "{other}");
+            }
+        }
+        let [(_, command), _] = Hook::PrePush.configuration(&program);
+        assert_eq!(Hook::PostCommit.configured(&command), None);
+    }
+    assert_eq!(program().path(), Some(PATH));
+    assert_eq!(Program::on_path().path(), None);
+}
+
 // REQ-INST-001
 #[test]
 fn the_line_to_add_by_hand_is_one_line_of_the_same_text() {

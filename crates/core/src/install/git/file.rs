@@ -137,6 +137,15 @@ pub fn remove(file: &[u8]) -> Result<Removal, Reason> {
     })
 }
 
+/// The program that the lines of `init` in a hook file look for, if they are there and are those that this version writes.
+pub fn program(file: &[u8], hook: Hook) -> Option<Program> {
+    let marked = Marked::find(file).ok()??;
+    let between = std::str::from_utf8(marked.between).ok()?;
+    let (_, statements) = between.split_once('\n')?;
+    let program = Program::read(statements)?;
+    (add(Some(file), hook, &program) == Ok(Change::Unchanged)).then_some(program)
+}
+
 /// A file in five parts: the marker lines, and what is before, between and after them.
 #[derive(Default)]
 struct Marked<'f> {

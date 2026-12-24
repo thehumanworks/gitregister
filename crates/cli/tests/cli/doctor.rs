@@ -7,7 +7,9 @@ use std::path::Path;
 
 use register_core::json::Json;
 use register_host::fake::{Call, FakeHost};
-use register_host::{Host, HostError, Locked, Mode, RealHost};
+use register_host::{
+    HOOK_PROBE, Host, HostError, Locked, Mode, Output as GitOutput, RealHost, Repo,
+};
 use register_kernel::names::LEDGER_REF;
 
 use crate::machines::{fake, layout, printed, watched};
@@ -15,7 +17,7 @@ use crate::make::link;
 use crate::plant::{self, file, ledger_format};
 use crate::{Fixture, Ran, TempDir, git, make_repository, plain_env, real, run_on, write};
 
-const NAMES: [&str; 9] = [
+const NAMES: [&str; 13] = [
     "git",
     "repository",
     "store",
@@ -25,14 +27,18 @@ const NAMES: [&str; 9] = [
     "objects",
     "ledger",
     "binary",
+    "git hooks",
+    "hook program",
+    "claude-code",
+    "codex",
 ];
 
 /// The lines of a check: its result, what was found, and the fix.
-fn check(ran: &Ran, name: &str) -> (String, String, Option<String>) {
+pub fn check(ran: &Ran, name: &str) -> (String, String, Option<String>) {
     let mut lines = ran.out.lines().peekable();
     while let Some(line) = lines.next() {
         let (result, rest) = (line[..6].trim(), &line[6..]);
-        if rest.split_whitespace().next() == Some(name) && !result.is_empty() {
+        if rest.starts_with(&format!("{name:<12} ")) && !result.is_empty() {
             let fix = lines.next_if(|line| line.starts_with("      fix: "));
             let fix = fix.map(|line| line["      fix: ".len()..].to_string());
             return (result.to_string(), rest[13..].to_string(), fix);
@@ -43,7 +49,7 @@ fn check(ran: &Ran, name: &str) -> (String, String, Option<String>) {
 
 /// Asserts the result, a part of what was found, and the fix.
 #[track_caller]
-fn expect(ran: &Ran, name: &str, result: &str, found: &str, fix: Option<&str>) {
+pub fn expect(ran: &Ran, name: &str, result: &str, found: &str, fix: Option<&str>) {
     let (is, says, how) = check(ran, name);
     assert_eq!(is, result, "{}", ran.out);
     assert!(says.contains(found), "{says}");
@@ -71,7 +77,8 @@ fn a_healthy_register_has_a_line_for_each_check() {
         let names: Vec<&str> = ran
             .out
             .lines()
-            .map(|line| line.split_whitespace().nth(1).unwrap())
+            .filter(|line| !line.starts_with("      fix: "))
+            .map(|line| line[6..18].trim_end())
             .collect();
         assert_eq!(names, NAMES);
         for (name, found) in [
@@ -437,6 +444,20 @@ fn the_lock_is_free_or_held_or_not_supported() {
     let mut host = with_git("git version 2.50.0\n");
     host.append("/code/.git/register/lock", b"").unwrap();
     host.without_locks = true;
+    // The three questions about hooks.
+    let hooks_path = "config --get --type=path --show-scope -z core.hooksPath";
+    let settings = "config --get-regexp --local -z ^hook\\.gitregister-";
+    for args in [hooks_path, settings] {
+        let args: Vec<&str> = args.split(' ').collect();
+        let none = GitOutput {
+            status: 1,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+        };
+        host.expect(Call::git(Repo::Code, &args, b""), Ok(none));
+    }
+    let listed = printed("gitregister-probe\n");
+    host.expect(Call::git(Repo::Code, &HOOK_PROBE, b""), listed);
     let ran = run_on(&["doctor"], &mut fake(host, Ok(layout())));
     let fix = Some("keep the repository on a local disk");
     expect(&ran, "lock", "warn", "this filesystem has no locks", fix);

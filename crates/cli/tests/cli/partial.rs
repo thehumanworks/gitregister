@@ -124,7 +124,7 @@ fn a_newer_record_of_a_session_marks_the_document() {
 impl Fixture {
     /// Makes the ledger larger than what is read at once, with links of one commit that are as large as a record can be. They
     /// are never read.
-    fn overfill(&self) {
+    pub fn overfill(&self) {
         let store = self.store();
         let blob = object(&store, "blob", &[b' '; 65_536]);
         let commit = "cd".repeat(20);

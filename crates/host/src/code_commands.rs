@@ -1,6 +1,11 @@
 //! Which Git commands may run on the user's repository (ARCHITECTURE section 7.1): a closed list of commands that
 //! read, so that REQ-STORE-004 does not rest on each caller. And which commands write to the store, because those are
 //! given its lock (DECISIONS D31).
+//!
+//! There is one exception to reading: `init` and `uninstall` set and remove the four hooks of gitregister in the
+//! configuration of the repository (ARCHITECTURE section 5.9), and nothing else in it.
+
+use register_core::install::git::Hook;
 
 use crate::{HostError, Repo};
 
@@ -26,6 +31,32 @@ pub const CONFIG_READS: [&str; 5] = [
     "--list",
 ];
 
+/// Asks Git whether it runs hooks that the configuration defines: it lists the hook that these options define, or does not
+/// know the command. Nothing is run.
+pub const HOOK_PROBE: [&str; 7] = [
+    "-c",
+    "hook.gitregister-probe.event=post-commit",
+    "-c",
+    "hook.gitregister-probe.command=true",
+    "hook",
+    "list",
+    "post-commit",
+];
+
+/// Whether a command sets a key of one of the four hooks of gitregister, or removes the section of one.
+fn changes_own_hook(args: &[&str]) -> bool {
+    let is_own = |section: &str| Hook::ALL.iter().any(|hook| hook.section() == section);
+    match args {
+        ["config", "--local", "--remove-section", section] => is_own(section),
+        ["config", "--local", key, value] => {
+            let key = key.rsplit_once('.');
+            let is_key = |(section, name)| is_own(section) && ["command", "event"].contains(&name);
+            key.is_some_and(is_key) && !value.starts_with('-')
+        }
+        _ => false,
+    }
+}
+
 /// Options with which some of those commands run programs that the configuration of the repository names.
 const RUN_PROGRAMS: [&str; 3] = ["--textconv", "--ext-diff", "--filters"];
 
@@ -38,7 +69,8 @@ pub(crate) fn writes(args: &[&str]) -> bool {
     args.iter().any(|arg| STORE_WRITERS.contains(arg))
 }
 
-/// Refuses a command on the user's repository that is not known to read only. The subcommand comes first: no option
+/// Refuses a command on the user's repository that is not known to read only, but for the hooks of gitregister in its
+/// configuration. The subcommand comes first: no option
 /// of Git itself, such as `-c`, can stand before it.
 pub(crate) fn check(repo: Repo, args: &[&str]) -> Result<(), HostError> {
     let command = args.first().copied().unwrap_or_default();
@@ -58,7 +90,11 @@ pub(crate) fn check(repo: Repo, args: &[&str]) -> Result<(), HostError> {
         RUN_PROGRAMS.into_iter().any(is_named)
     };
     let is_refused = |arg: &&str| writes_a_file(arg) || runs_a_program(arg);
-    if repo == Repo::Store || (reads && !args.iter().any(is_refused)) {
+    if repo == Repo::Store
+        || args == HOOK_PROBE
+        || changes_own_hook(args)
+        || (reads && !args.iter().any(is_refused))
+    {
         return Ok(());
     }
     Err(HostError::NotReading {

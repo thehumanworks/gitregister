@@ -5,9 +5,11 @@ mod last_failure;
 pub mod recorded;
 mod show;
 
+use register_core::install::agent::Agent;
 use register_host::{EntryKind, Host, HostError, Layout, MAX_DIR_ENTRIES, StoreError};
 
 use crate::advice;
+use crate::install::agents;
 use crate::machine::Machine;
 use crate::output::Answer;
 use crate::place::{StoreState, enter, store_state, there};
@@ -42,6 +44,8 @@ struct Facts {
     layout: Layout,
     store: StoreState,
     paused: bool,
+    /// The agents that have hooks of gitregister.
+    hooked: Vec<&'static str>,
     recorded: Counted,
     waiting: Waiting,
     last_failure: Option<Failure>,
@@ -66,6 +70,7 @@ fn gather(machine: &mut impl Machine, layout: Layout, program: &str) -> Result<F
     Ok(Facts {
         store,
         paused: there(machine.metadata(&format!("{register}/state/paused")))?.is_some(),
+        hooked: hooked(machine),
         recorded: match store {
             StoreState::Absent => Counted::Recorded(Recorded::default()),
             StoreState::Broken => Counted::Unknown {
@@ -79,6 +84,13 @@ fn gather(machine: &mut impl Machine, layout: Layout, program: &str) -> Result<F
         disk: disk(machine, &register, MAX_WALK)?,
         layout,
     })
+}
+
+/// The names of the agents whose file has a hook of gitregister for any event.
+fn hooked(host: &mut impl Host) -> Vec<&'static str> {
+    let places = Agent::ALL.map(|agent| agents::place(host, agent));
+    let hooked = places.iter().flatten().filter(|place| place.has_ours());
+    hooked.map(|place| place.agent.name()).collect()
 }
 
 fn count(host: &mut impl Host, layout: &Layout, program: &str) -> Counted {

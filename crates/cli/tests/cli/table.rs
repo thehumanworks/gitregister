@@ -46,7 +46,7 @@ fn mistyped(name: &str) -> String {
 /// The exit status of each command when it is given what it requires, outside a repository and with a file that is not
 /// there. `doctor` answers no; `help` needs nothing; `redact` never does what it was asked without `--check`; a hook and
 /// the drain never fail.
-const STATUS_NOWHERE: [(&str, u8); 13] = [
+const STATUS_NOWHERE: [(&str, u8); 18] = [
     ("init", 2),
     ("import", 2),
     ("link", 2),
@@ -57,6 +57,11 @@ const STATUS_NOWHERE: [(&str, u8); 13] = [
     ("status", 2),
     ("doctor", 1),
     ("redact", 2),
+    ("pause", 2),
+    ("resume", 2),
+    ("private", 2),
+    ("allow", 2),
+    ("uninstall", 2),
     ("hook", 0),
     ("drain", 0),
     ("help", 0),
@@ -80,6 +85,11 @@ fn a_command_is_known_everywhere_or_nowhere() {
             "status",
             "doctor",
             "redact",
+            "pause",
+            "resume",
+            "private",
+            "allow",
+            "uninstall",
             "hook",
             "drain",
             "help"
@@ -148,7 +158,19 @@ fn json_is_an_option_of_the_commands_that_say_so() {
         .filter(|command| !command.json)
         .map(|command| command.name)
         .collect();
-    assert_eq!(without, ["init", "hook", "drain", "help"]);
+    assert_eq!(
+        without,
+        [
+            "pause",
+            "resume",
+            "private",
+            "allow",
+            "uninstall",
+            "hook",
+            "drain",
+            "help"
+        ]
+    );
     assert_eq!(names.len() + without.len(), COMMANDS.len());
 }
 
@@ -231,7 +253,7 @@ fn the_usage_line_shows_the_arguments() {
     assert_eq!(
         lines,
         [
-            "Usage: x init",
+            "Usage: x init [<options>]",
             "Usage: x import <file> [<options>]",
             "Usage: x link <commit> <session> [<options>]",
             "Usage: x show <commit>... [<options>]",
@@ -241,6 +263,11 @@ fn the_usage_line_shows_the_arguments() {
             "Usage: x status [<options>]",
             "Usage: x doctor [<options>]",
             "Usage: x redact <file> [<options>]",
+            "Usage: x pause",
+            "Usage: x resume",
+            "Usage: x private <session>",
+            "Usage: x allow <session>",
+            "Usage: x uninstall [<options>]",
             "Usage: x hook <name> [<arg>...]",
             "Usage: x drain",
             "Usage: x help [<command>]",

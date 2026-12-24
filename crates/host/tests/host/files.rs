@@ -249,6 +249,66 @@ fn an_error_names_the_path_and_never_the_content() {
     }
 }
 
+// REQ-INST-002: a file that somebody keeps elsewhere and links to is not cut off from there.
+#[test]
+fn an_exchange_does_not_go_through_a_link_and_leaves_no_temporary_file() {
+    let dir = TempDir::new();
+    let mut host = host(dir.path());
+    fs::write(dir.at("real"), "old").unwrap();
+    std::os::unix::fs::symlink("real", dir.at("link")).unwrap();
+    assert_eq!(
+        host.exchange("link", Some(b"old"), b"new", 0o644),
+        Ok(false)
+    );
+    assert_eq!(host.exchange("link", None, b"new", 0o644), Ok(false));
+    // A link is as long as the name in it, here as long as the content.
+    fs::write(dir.at("abc"), "old").unwrap();
+    symlink("abc", dir.at("same")).unwrap();
+    let through = host.exchange("same", Some(b"old"), b"new", 0o644);
+    assert_eq!(through, Ok(false));
+    fs::remove_file(dir.at("same")).unwrap();
+    fs::remove_file(dir.at("abc")).unwrap();
+    assert_eq!(
+        host.exchange("real", Some(b"other"), b"new", 0o644),
+        Ok(false)
+    );
+    assert_eq!(names(&dir), ["link", "real"]);
+    assert_eq!(fs::read(dir.at("real")).unwrap(), b"old");
+    assert_eq!(host.exchange("real", Some(b"old"), b"new", 0o777), Ok(true));
+    // The mode is the one that was asked for, whatever the umask of the process is.
+    let mode = fs::metadata(dir.at("real")).unwrap().permissions().mode();
+    assert_eq!(mode & 0o7777, 0o777);
+    assert_eq!(names(&dir), ["link", "real"]);
+}
+
+// REQ-INST-001: the hooks get the path of the program that runs.
+#[test]
+fn the_host_knows_the_path_of_its_program() {
+    assert_eq!(host("/").own_path().as_deref(), Some("/bin/sh"));
+}
+
+// REQ-INST-001: of many programs that read the same file, one replaces it.
+#[test]
+fn of_many_that_create_a_file_by_exchange_one_does() {
+    let dir = TempDir::new();
+    for round in 0..10 {
+        let path = dir.at(&format!("hook{round}"));
+        let done: usize = std::thread::scope(|scope| {
+            let threads: Vec<_> = (0..8u8)
+                .map(|n| {
+                    let path = &path;
+                    scope.spawn(move || host("/").exchange(path, None, &[n; 100], 0o755))
+                })
+                .collect();
+            let results = threads.into_iter().map(|thread| thread.join().unwrap());
+            results.filter(|result| *result == Ok(true)).count()
+        });
+        assert_eq!(done, 1);
+        let bytes = fs::read(&path).unwrap();
+        assert!(bytes.len() == 100 && bytes.iter().all(|byte| *byte == bytes[0]));
+    }
+}
+
 // REQ-LINK-005, REQ-STORE-004: the message of a commit in a repository that a group shares stays the group's.
 #[test]
 fn a_replaced_file_keeps_its_mode() {

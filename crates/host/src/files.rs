@@ -10,7 +10,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, UNIX_EPOCH};
@@ -99,6 +99,45 @@ pub(crate) fn replace_unsynced(at: &Path, path: &str, bytes: &[u8]) -> Result<()
     let temporary = Temporary::write(at, bytes, keep_mode).map_err(&failed)?;
     let renamed = fs::rename(&temporary.path, at).inspect_err(|_| temporary.remove());
     renamed.map_err(failed)
+}
+
+/// Replaces the regular file at `at` by one with this content and these permission bits if it holds `old`, or without
+/// `old` creates it if nothing is there. Otherwise it changes nothing and gives false.
+pub(crate) fn exchange(at: &Path, old: Option<&[u8]>, new: &[u8], mode: u32) -> io::Result<bool> {
+    let finish = |file: &File| {
+        file.set_permissions(fs::Permissions::from_mode(mode))?;
+        flush(file)
+    };
+    let temporary = Temporary::write(at, new, finish)?;
+    let Some(old) = old else {
+        return create(temporary, at);
+    };
+    // As late as possible: what somebody else writes between this look and the rename is lost.
+    match holds(at, old) {
+        Ok(true) => {
+            fs::rename(&temporary.path, at).inspect_err(|_| temporary.remove())?;
+            Ok(true)
+        }
+        other => {
+            temporary.remove();
+            other
+        }
+    }
+}
+
+/// Whether there is a regular file at `at` with exactly this content.
+fn holds(at: &Path, content: &[u8]) -> io::Result<bool> {
+    let size = content.len() as u64;
+    match fs::symlink_metadata(at) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+        found => {
+            let found = found?;
+            if !found.is_file() || found.len() != size {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(read_limited(File::open(at)?, size)?.as_deref() == Some(content))
 }
 
 /// Creates the file at `at` in one step, or gives false when the name is taken.

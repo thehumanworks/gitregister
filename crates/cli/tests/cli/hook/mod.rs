@@ -282,7 +282,7 @@ fn counting_git(dir: &TempDir) -> (String, String) {
 }
 
 /// The fixture of an agent's input, for a session that works in `cwd`.
-fn input(name: &str, cwd: &str) -> Vec<u8> {
+pub fn input(name: &str, cwd: &str) -> Vec<u8> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hooks");
     let input = fs::read_to_string(dir.join(name)).unwrap();
     input.replace("@CWD@", cwd).into_bytes()

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use register_host::{Host, HostError, Locked, Repo};
 
@@ -186,6 +186,120 @@ fn eight_at_once_make_one_store() {
         assert_eq!(names(&register), ["store.git"]);
         assert_whole(&register, "sha1");
     }
+}
+
+// REQ-INST-004
+#[test]
+fn the_register_is_removed_with_everything_in_it() {
+    let (_dir, code) = with_repository();
+    let before = Footprint::of(&code);
+    let register = format!("{code}/.git/register");
+    let mut host = host(&code);
+    // Nothing to remove, twice.
+    assert_eq!(host.remove_register(), Ok(()));
+    assert!(!Path::new(&register).exists());
+
+    // Something, and no store in it.
+    fs::create_dir(&register).unwrap();
+    fs::write(format!("{register}/lock"), "").unwrap();
+    assert_eq!(host.remove_register(), Ok(()));
+    assert!(!Path::new(&register).exists());
+
+    assert_eq!(host.ensure_store(), Ok(true));
+    host.write_file_atomic(&format!("{register}/state/paused"), b"x")
+        .unwrap();
+    host.create_unsynced(&format!("{register}/queue/events/1"), b"x")
+        .unwrap();
+    fs::create_dir(format!("{register}/store.git.new.1.0")).unwrap();
+    assert_eq!(host.try_lock(&format!("{register}/lock")), Ok(Locked::Held));
+    assert_eq!(host.remove_register(), Ok(()));
+    assert!(!Path::new(&register).exists());
+    assert_eq!(Footprint::of(&code), before);
+    host.unlock(&format!("{register}/lock")).unwrap();
+    assert_eq!(host.ensure_store(), Ok(true));
+    assert_whole(&register, "sha1");
+}
+
+// REQ-INST-004: when the register cannot be removed, nothing of it is.
+#[test]
+fn a_register_that_cannot_be_removed_stays_whole() {
+    let (_dir, code) = with_repository();
+    let register = format!("{code}/.git/register");
+    let mut host = host(&code);
+    assert_eq!(host.ensure_store(), Ok(true));
+    let set = |mode| fs::set_permissions(&register, fs::Permissions::from_mode(mode)).unwrap();
+    for mode in [0o500, 0o100] {
+        set(mode);
+        if fs::write(format!("{register}/probe"), "").is_ok() {
+            // The superuser can remove it.
+            return;
+        }
+        let removed = host.remove_register();
+        set(0o700);
+        assert!(removed.is_err(), "{mode:o}");
+        assert_whole(&register, "sha1");
+    }
+}
+
+// REQ-INST-004: hooks that run at this moment still write their events, and do not keep the register from going.
+#[test]
+fn events_that_come_meanwhile_go_with_the_register() {
+    let (_dir, code) = with_repository();
+    let register = format!("{code}/.git/register");
+    let mut host = host(&code);
+    for round in 0..5 {
+        assert_eq!(host.ensure_store(), Ok(true));
+        fs::create_dir(format!("{register}/events")).unwrap();
+        let begin = Instant::now();
+        let writes = |writer: u8| {
+            let mut n = 0u32;
+            while begin.elapsed() < Duration::from_millis(300)
+                && fs::write(format!("{register}/events/{writer}-{n}"), "x").is_ok()
+            {
+                n += 1;
+            }
+        };
+        std::thread::scope(|scope| {
+            for writer in 0..4 {
+                scope.spawn(move || writes(writer));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+            assert_eq!(host.remove_register(), Ok(()), "{round}");
+        });
+        assert!(!Path::new(&register).exists());
+    }
+
+    // What will not go away by waiting is said at once.
+    assert_eq!(host.ensure_store(), Ok(true));
+    let closed = format!("{register}/closed");
+    fs::create_dir(&closed).unwrap();
+    fs::write(format!("{closed}/file"), "x").unwrap();
+    let set = |mode| fs::set_permissions(&closed, fs::Permissions::from_mode(mode)).unwrap();
+    set(0o500);
+    if fs::write(format!("{closed}/probe"), "").is_ok() {
+        // The superuser can remove it.
+        return set(0o700);
+    }
+    let begin = Instant::now();
+    let removed = host.remove_register();
+    set(0o700);
+    assert!(removed.is_err());
+    assert!(
+        begin.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        begin.elapsed()
+    );
+}
+
+// REQ-INST-004: a register that is a link to somewhere else is not followed.
+#[test]
+fn a_register_that_is_a_link_is_not_removed() {
+    let (dir, code) = with_repository();
+    fs::create_dir(dir.at("elsewhere")).unwrap();
+    fs::write(dir.at("elsewhere/file"), "x").unwrap();
+    std::os::unix::fs::symlink(dir.at("elsewhere"), format!("{code}/.git/register")).unwrap();
+    assert!(host(&code).remove_register().is_err());
+    assert_eq!(fs::read(dir.at("elsewhere/file")).unwrap(), b"x");
 }
 
 // REQ-STORE-007

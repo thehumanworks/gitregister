@@ -22,7 +22,7 @@ use register_host::{Host, HostError, Layout, Locked, Mode, RealHost, Repo};
 
 use crate::config::{self, ConfigError};
 use crate::machine::Machine;
-use crate::place::{StoreState, store_state, there, wait_for_lock};
+use crate::place::{StoreState, store_state, there, wait_for_lock_of_store};
 use crate::real_paths::RealPaths;
 use crate::worktrees;
 use queue::Queue;
@@ -131,8 +131,11 @@ pub fn drain(
     let mut around = around(machine, layout)?;
     let path = layout.lock();
     let of_lock = |error| Stopped::Host(WRITE, error);
-    let lock = wait_for_lock(machine, &path).map_err(of_lock)?;
-    let lock = lock.ok_or(Stopped::Busy)?;
+    let lock = match wait_for_lock_of_store(machine, layout) {
+        // Somebody deleted the register, and nothing is to be there again, a line in the log neither.
+        Err(HostError::NoStore) => return Ok(Done::default()),
+        lock => lock.map_err(of_lock)?.ok_or(Stopped::Busy)?,
+    };
     let done = rounds(machine, &mut around, &mut queue, lock, packing);
     // The system releases it when this program ends, if this fails.
     let _ = machine.unlock(&path);

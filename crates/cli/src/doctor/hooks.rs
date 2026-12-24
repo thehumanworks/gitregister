@@ -1,0 +1,278 @@
+//! The checks of the hooks (ARCHITECTURE section 5.9): whether Git and the agents call the program, and whether there is a
+//! program at the place where the hooks look for it.
+
+use register_core::install::Program;
+use register_core::install::agent::{Agent, Event};
+use register_core::install::git::Hook;
+use register_host::{Host, HostError, Layout};
+
+use super::checks::{Outcome, fail, ok, unreadable, warn};
+use crate::install::File;
+use crate::install::agents::{self, Place};
+use crate::install::git_hooks::State;
+use crate::install::is_program;
+
+/// Everything that is looked at.
+pub struct Hooks {
+    git: Result<State, HostError>,
+    agents: [Result<Place, String>; 2],
+    /// The paths in the hooks where no program is.
+    missing: Vec<String>,
+    /// Whether `gitregister` on `PATH` runs. Asked only when a hook depends on it.
+    is_on_path: Option<bool>,
+    /// Whether nobody works here, so that hooks are not missed.
+    is_bare: bool,
+}
+
+/// What there is to say where nobody works and no hook is.
+const BARE: &str = "a bare repository records no work";
+
+/// How one Git hook is in effect.
+struct InEffect {
+    by_file: Option<Program>,
+    by_setting: Option<Program>,
+    /// Whether a person put a call into the hook, of which nothing more is known.
+    by_hand: bool,
+}
+
+impl InEffect {
+    fn is(&self) -> bool {
+        self.by_file.is_some() || self.by_setting.is_some() || self.by_hand
+    }
+}
+
+impl Hooks {
+    pub fn look(host: &mut impl Host, layout: &Layout) -> Hooks {
+        let mut hooks = Hooks {
+            git: State::look(host, layout),
+            agents: Agent::ALL.map(|agent| agents::place(host, agent)),
+            missing: Vec::new(),
+            is_on_path: None,
+            is_bare: layout.is_bare,
+        };
+        let programs = hooks.programs();
+        for path in programs.iter().filter_map(Program::path) {
+            if !is_program(host, path) {
+                hooks.missing.push(path.to_string());
+            }
+        }
+        let needs_path = programs.iter().any(|program| program.path().is_none());
+        if needs_path || !hooks.missing.is_empty() {
+            let ran = host.run("gitregister", &["--version"], b"");
+            hooks.is_on_path = Some(ran.is_ok_and(|output| output.status == 0));
+        }
+        hooks
+    }
+
+    /// The programs that the hooks call, each once.
+    fn programs(&self) -> Vec<Program> {
+        let mut all = Vec::new();
+        if let Ok(state) = &self.git {
+            for (at, hook) in Hook::ALL.into_iter().enumerate() {
+                let (in_effect, _) = in_effect(state, at, hook);
+                all.extend(in_effect.by_file);
+                all.extend(in_effect.by_setting);
+            }
+        }
+        for place in self.agents.iter().flatten().filter(|place| place.is_found) {
+            all.extend(place.programs().into_iter().flatten().flatten());
+        }
+        let mut each: Vec<Program> = Vec::new();
+        for program in all {
+            if !each.contains(&program) {
+                each.push(program);
+            }
+        }
+        each
+    }
+
+    /// The outcomes, in the order of the names of the checks.
+    pub fn checks(&self, program: &str) -> Vec<Outcome> {
+        let mut outcomes = vec![self.git(program), self.program(program)];
+        let agents = self.agents.iter().zip(Agent::ALL);
+        outcomes.extend(agents.map(|(place, agent)| match place {
+            Ok(place) if self.is_bare && !place.has_ours() => Outcome::Skip(BARE.to_string()),
+            _ => of_agent(place, agent, program),
+        }));
+        outcomes
+    }
+
+    fn git(&self, program: &str) -> Outcome {
+        let state = match &self.git {
+            Ok(state) => state,
+            Err(error) => return unreadable(error),
+        };
+        let init = format!("{program} init");
+        let hooks = Hook::ALL.into_iter().enumerate();
+        let hooks: Vec<_> = hooks
+            .map(|(at, hook)| (hook.name(), in_effect(state, at, hook)))
+            .collect();
+        let wrong: Vec<String> = hooks
+            .iter()
+            .filter(|(_, (is, _))| !is.is())
+            .map(|(name, (_, why))| {
+                format!("{name} {}", why.as_deref().unwrap_or("is not installed"))
+            })
+            .collect();
+        let is_none_there = hooks.iter().all(|(_, (is, why))| !is.is() && why.is_none());
+        if is_none_there && self.is_bare {
+            return Outcome::Skip(BARE.to_string());
+        }
+        if is_none_there {
+            // Lines in a directory that the setting named before cannot be found from here. That they are not where Git
+            // looks now can be said.
+            let place = match (&state.hooks_path, state.in_use()) {
+                (Some(_), Some(directory)) => format!(
+                    " in {}, where core.hooksPath makes Git look",
+                    directory.path
+                ),
+                _ => String::new(),
+            };
+            return warn(
+                format!(
+                    "none is installed{place}, so commits are not linked to sessions by themselves"
+                ),
+                init,
+            );
+        }
+        if !wrong.is_empty() {
+            return fail(format!("not in effect: {}", wrong.join("; ")), init);
+        }
+        let twice = hooks
+            .iter()
+            .filter(|(_, (is, _))| (is.by_file.is_some() || is.by_hand) && is.by_setting.is_some());
+        let twice: Vec<&str> = twice.map(|(name, _)| *name).collect();
+        if !twice.is_empty() {
+            return warn(
+                format!(
+                    "installed twice, as files and in the configuration: {}",
+                    twice.join(", ")
+                ),
+                init,
+            );
+        }
+        // Here each is there in one way.
+        let by_file = hooks.iter().filter(|(_, (is, _))| is.by_setting.is_none());
+        let directory = state.in_use().map_or("", |directory| &directory.path);
+        match by_file.count() {
+            0 => ok(format!(
+                "all 4 in {}; a Git client older than 2.54 does not run them",
+                state.config
+            )),
+            4 => ok(format!("all 4 in {directory}")),
+            some => ok(format!(
+                "{some} in {directory}, {} in {}; a Git client older than 2.54 does not run those",
+                Hook::ALL.len().saturating_sub(some),
+                state.config
+            )),
+        }
+    }
+
+    fn program(&self, program: &str) -> Outcome {
+        let programs = self.programs();
+        if programs.is_empty() {
+            return Outcome::Skip("no hook is installed".to_string());
+        }
+        let missing = self.missing.join(", ");
+        let fix = format!("run '{program} init' with the gitregister that is to be used");
+        match (self.is_on_path, missing.is_empty()) {
+            (Some(false), true) => fail(
+                "the hooks run the gitregister on PATH, and there is none that works, so nothing is recorded",
+                fix,
+            ),
+            (Some(false), false) => fail(
+                format!(
+                    "the hooks run {missing}, which is not there, and there is no gitregister on PATH, so nothing is recorded"
+                ),
+                fix,
+            ),
+            (_, false) => warn(
+                format!(
+                    "the hooks run {missing}, which is not there; the gitregister on PATH takes its place"
+                ),
+                fix,
+            ),
+            (_, true) => {
+                let names = programs.iter();
+                let names =
+                    names.map(|program| program.path().unwrap_or("the gitregister on PATH"));
+                ok(names.collect::<Vec<&str>>().join(", "))
+            }
+        }
+    }
+}
+
+/// How a hook is in effect, and what is there of it that is not.
+fn in_effect(state: &State, at: usize, hook: Hook) -> (InEffect, Option<String>) {
+    let mut why = Vec::new();
+    let mut by_file = None;
+    let by_hand = state
+        .in_use()
+        .is_some_and(|directory| directory.is_by_hand(at, hook));
+    match state
+        .in_use()
+        .and_then(|directory| directory.program(at, hook))
+    {
+        Some(Ok(program)) => by_file = Some(program),
+        Some(Err(problem)) => why.push(problem.to_string()),
+        None => {}
+    }
+    if let Some(hooks_path) = &state.hooks_path
+        && state.own.program(at, hook).is_some()
+    {
+        why.push(format!(
+            "is a file in {}, which Git does not use because core.hooksPath is {:?}",
+            state.own.path, hooks_path.value
+        ));
+    }
+    let mut by_setting = None;
+    if let Some(setting) = state.settings.get(at).filter(|setting| setting.is_there()) {
+        match setting.program(hook) {
+            Some(_) if !state.git_runs_configured_hooks => why.push(
+                "is in the configuration, and this Git does not run hooks from there".to_string(),
+            ),
+            Some(program) => by_setting = Some(program),
+            None => {
+                why.push("is in the configuration, and not as this version writes it".to_string())
+            }
+        }
+    }
+    let why = (!why.is_empty()).then(|| why.join(", and "));
+    let in_effect = InEffect {
+        by_file,
+        by_setting,
+        by_hand,
+    };
+    (in_effect, why)
+}
+
+fn of_agent(place: &Result<Place, String>, agent: Agent, program: &str) -> Outcome {
+    let place = match place {
+        Ok(place) if place.is_found => place,
+        Ok(place) => return Outcome::Skip(format!("{} is not there", place.directory)),
+        Err(why) => return Outcome::Skip(why.clone()),
+    };
+    let path = &place.path;
+    let init = format!("{program} init");
+    let programs = match place.programs() {
+        Ok(programs) => programs,
+        Err(reason) => return warn(format!("{path} cannot be used: {reason}"), init),
+    };
+    let events = Event::ALL.into_iter().zip(&programs);
+    let missing = events.filter(|(_, program)| program.is_none());
+    let missing: Vec<&str> = missing.map(|(event, _)| event.name()).collect();
+    if missing.is_empty() {
+        return ok(match agent {
+            Agent::ClaudeCode => format!("hooks in {path}"),
+            Agent::Codex => format!(
+                "hooks in {path}; whether you have reviewed them in codex (/hooks), without which it does not run them, cannot be seen from here"
+            ),
+        });
+    }
+    let found = match (&place.file, missing.len() == Event::ALL.len()) {
+        (File::Other { why, .. }, _) => format!("{path} has not all of the hooks, and {why}"),
+        (_, true) => format!("no hooks in {path}, so its sessions are found only by their commits"),
+        (_, false) => format!("{path} has no hook for {}", missing.join(", ")),
+    };
+    warn(found, init)
+}

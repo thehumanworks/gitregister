@@ -9,6 +9,7 @@ mod excluded;
 mod hook;
 mod import;
 mod init;
+mod install;
 mod interrupted;
 mod link;
 mod links;
@@ -21,9 +22,11 @@ mod naming;
 mod outcome;
 mod parsing;
 mod partial;
+mod pause;
 #[path = "../../../host/tests/store/plant.rs"]
 #[allow(dead_code)] // allow: shared with the tests of the host, which use more of it
 mod plant;
+mod private;
 mod ranges;
 mod recorded;
 mod redact;
@@ -143,9 +146,10 @@ impl Fixture {
         Fixture { dir, code }
     }
 
+    /// With a register, and without the hooks that `init` installs too.
     fn with_store(object_format: &str) -> Fixture {
         let fixture = Fixture::new(object_format);
-        assert_eq!(fixture.run(&["init"]).status, 0);
+        assert_eq!(real(&fixture.code).ensure_store(), Ok(true));
         fixture
     }
 

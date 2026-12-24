@@ -5,7 +5,7 @@ mod way;
 
 use super::Program;
 
-pub use file::{Holds, Reason, Removal, add, holds, remove};
+pub use file::{Holds, Reason, Removal, add, holds, program, remove};
 pub use way::{Asked, Found, Mechanism, Refusal, Way, choose};
 
 /// A hook of Git that `init` installs.
@@ -16,6 +16,10 @@ pub enum Hook {
     PostRewrite,
     PrePush,
 }
+
+/// What the command in the configuration begins with. Git appends the arguments of the hook to the command, so this is a
+/// function that is called at its end.
+const OPENS: &str = "gitregister_hook() { ";
 
 impl Hook {
     /// Every hook that `init` installs.
@@ -53,12 +57,19 @@ impl Hook {
             _ => "</dev/null ",
         };
         let statements = program.run(&self.arguments(), input).join("; ");
-        let command = format!("gitregister_hook() {{ {statements}; }}; gitregister_hook");
+        let command = format!("{OPENS}{statements}; }}; gitregister_hook");
         let section = self.section();
         [
             (format!("{section}.command"), command),
             (format!("{section}.event"), self.name().to_string()),
         ]
+    }
+
+    /// The program that `command`, a value of the configuration, looks for, if it is what this version writes.
+    pub fn configured(self, command: &str) -> Option<Program> {
+        let program = Program::read(command.strip_prefix(OPENS)?)?;
+        let [(_, ours), _] = self.configuration(&program);
+        (ours == command).then_some(program)
     }
 
     /// One line of shell that does the same as the lines of a hook file, for a hook that `init` cannot change. It goes

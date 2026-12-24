@@ -1,6 +1,6 @@
 //! The edits of an agent's file.
 
-use register_core::install::agent::{Agent, Event, Reason, add, remove};
+use register_core::install::agent::{Agent, Event, Reason, add, programs, remove};
 use register_core::install::{Change, Program};
 use register_core::json::{Json, JsonError, Limits, parse};
 
@@ -96,6 +96,28 @@ fn a_new_file_has_only_the_hooks() {
     }
     assert_eq!(added("{}\n"), fill(NEW));
     assert_eq!(removed(&fill(NEW)), "{}\n");
+}
+
+// REQ-INST-003
+#[test]
+fn a_file_tells_the_program_of_each_event() {
+    let ours = Some(program());
+    for agent in Agent::ALL {
+        let new = change(add(None, agent, &program()));
+        let all = [(); 4].map(|()| ours.clone());
+        assert_eq!(programs(new.as_bytes(), agent), Ok(all.clone()));
+        let without_stop = new.replacen("\"Stop\"", "\"Other\"", 1);
+        let [first, _, third, fourth] = all;
+        let expected = [first, None, third, fourth];
+        assert_eq!(programs(without_stop.as_bytes(), agent), Ok(expected));
+        for empty in ["{}", "{\"hooks\":{}}", "{\"hooks\":{\"Stop\":7}}"] {
+            let none = [(); 4].map(|()| None);
+            assert_eq!(programs(empty.as_bytes(), agent), Ok(none), "{empty}");
+        }
+        assert_eq!(programs(b"[]", agent), Err(Reason::NotAnObject));
+        let hooks = programs(b"{\"hooks\":[]}", agent);
+        assert_eq!(hooks, Err(Reason::HooksNotAnObject));
+    }
 }
 
 // REQ-INST-002

@@ -50,12 +50,7 @@ impl Name {
             Name::Key(key) => return Ok(key.clone()),
             Name::Digits(start) => start,
         };
-        // The list has no session that is only withdrawn from commits.
-        let rows = session_list(ledger, &Filter::default()).into_iter();
-        let linked = ledger.pairs().into_iter();
-        let linked = linked.map(|pair| pair.session().clone());
-        let known = rows.map(|row| row.facts.key).chain(linked);
-        only(start, known)?.ok_or_else(|| {
+        with_start(ledger, start)?.ok_or_else(|| {
             format!(
                 "no session is recorded whose ID starts with '{start}'. '{program} sessions' lists the sessions, and '{program} sessions --json' also their IDs."
             )
@@ -82,6 +77,53 @@ impl Name {
                 "no captured or purged session has an ID that starts with '{start}', and the register is too large to look for it among the links. Give the key of the session, such as my-agent:run_42."
             )
         })
+    }
+}
+
+/// The one session that the ledger knows, by whatever record, and whose ID has this start, if there is any.
+fn with_start(ledger: &Ledger, start: &str) -> Result<Option<SessionKey>, String> {
+    // The list has no session that is only withdrawn from commits.
+    let rows = session_list(ledger, &Filter::default()).into_iter();
+    let linked = ledger.pairs().into_iter();
+    let linked = linked.map(|pair| pair.session().clone());
+    only(start, rows.map(|row| row.facts.key).chain(linked))
+}
+
+/// The session for a command about one that is recorded: a key too names one only when a record of the ledger at `head` is
+/// about it. None when there is no such session.
+pub fn known(
+    machine: &mut impl Host,
+    layout: &Layout,
+    head: Option<&CommitId>,
+    name: &Name,
+    program: &str,
+) -> Result<Option<SessionKey>, String> {
+    let Some(head) = head else {
+        return Ok(None);
+    };
+    let of_store = |error| advice::of_store(&error, program);
+    let mut store = open(machine, layout);
+    if let Name::Key(key) = name {
+        let part = store.read_ledger_part(head, &[], std::slice::from_ref(key.id()));
+        if part.map_err(of_store)?.ledger.session(key).is_some() {
+            return Ok(Some(key.clone()));
+        }
+    }
+    // A session that was never captured is known by its links alone, and a link is filed under its commit.
+    let ledger = whole_ledger(&mut store, head).map_err(of_store)?;
+    match (name, ledger) {
+        (Name::Digits(start), Some(ledger)) => with_start(&ledger, start),
+        (Name::Digits(_), None) => name
+            .among_captured(machine, layout, head, program)
+            .map(Some),
+        (Name::Key(key), Some(ledger)) => {
+            let is_linked = ledger.pairs().iter().any(|pair| pair.session() == key);
+            Ok(is_linked.then(|| key.clone()))
+        }
+        (Name::Key(key), None) => Err(format!(
+            "no captured or purged session has the key '{}', and the register is too large to look for it among the links. Capture the session, for example with '{program} import', then run the command again.",
+            repeated(key.as_str())
+        )),
     }
 }
 

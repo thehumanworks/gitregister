@@ -1,6 +1,8 @@
 //! The edits of a hook file.
 
-use register_core::install::git::{Holds, Hook, Reason, Removal, add, holds, remove};
+use register_core::install::git::{
+    Holds, Hook, Reason, Removal, add, holds, program as program_in, remove,
+};
 use register_core::install::{Change, Program};
 
 use crate::program;
@@ -67,6 +69,31 @@ fn the_lines_go_after_the_first_line_and_out_again() {
         }
     }
     assert_eq!(holds(None), Holds::Nothing);
+}
+
+// REQ-INST-003: the program of a file whose lines are as this version writes them, whatever is around them.
+#[test]
+fn a_file_tells_the_program_of_its_lines() {
+    for hook in Hook::ALL {
+        for program in [program(), Program::on_path()] {
+            let theirs: &[u8] = b"#!/bin/sh\necho done\n";
+            for file in [None, Some(theirs)] {
+                let new = written(file, hook, &program);
+                assert_eq!(program_in(&new, hook), Some(program.clone()));
+                let with_bytes = [new.as_slice(), b"\xff\n"].concat();
+                assert_eq!(program_in(&with_bytes, hook), Some(program.clone()));
+                // Changed by hand, and with one marker.
+                let text = String::from_utf8(new).unwrap();
+                let changed = text.replace("hook p", "hook  p");
+                assert_eq!(program_in(changed.as_bytes(), hook), None);
+                assert_eq!(program_in(text.replace(END, "").as_bytes(), hook), None);
+            }
+            assert_eq!(program_in(theirs, hook), None);
+            assert_eq!(program_in(b"", hook), None);
+        }
+    }
+    let other = written(None, Hook::PrePush, &program());
+    assert_eq!(program_in(&other, Hook::PostCommit), None);
 }
 
 // REQ-INST-004

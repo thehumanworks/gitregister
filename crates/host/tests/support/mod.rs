@@ -9,6 +9,7 @@ use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 /// A fresh directory, removed at the end of the test.
 pub struct TempDir(PathBuf);
@@ -36,7 +37,15 @@ impl TempDir {
 
 impl Drop for TempDir {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        // A drain that a hook started may still wait for the lock. With the directory gone in one step it finds no store
+        // and ends. Deleted bit by bit, the lock file could go before the store, and the drain would make it again.
+        let gone = self.0.with_extension("gone");
+        let path = fs::rename(&self.0, &gone).map_or(&self.0, |()| &gone);
+        let start = Instant::now();
+        while let Err(error) = fs::remove_dir_all(path)
+            && error.kind() == ErrorKind::DirectoryNotEmpty
+            && start.elapsed() < Duration::from_secs(5)
+        {}
     }
 }
 
@@ -99,7 +108,7 @@ pub fn make_repository(path: &str, object_format: &str) {
 pub struct Footprint {
     /// Every file below the repository, also the index, `HEAD`, the refs, the objects and `config`, with
     /// its content. Only `register/` in the Git directory is left out.
-    files: BTreeMap<PathBuf, Vec<u8>>,
+    pub files: BTreeMap<PathBuf, Vec<u8>>,
     /// What Git says about it.
     answers: Vec<String>,
 }

@@ -116,7 +116,7 @@ fn doctor_reports_a_link_in_the_register() {
             assert_eq!(json.status, 1);
             let checks = json.json();
             let checks = checks.get("checks").and_then(Json::as_array).unwrap();
-            assert_eq!(checks.len(), 9);
+            assert_eq!(checks.len(), 13);
             assert_eq!(all(&fixture), before, "{link}, {leads:?}");
         }
     }

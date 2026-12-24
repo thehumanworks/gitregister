@@ -1,0 +1,154 @@
+//! `uninstall`: takes away what `init` put into this repository, and the recorded data and the hooks of the agents only
+//! when asked (REQ-INST-004).
+
+use register_core::install::agent::Agent;
+use register_host::{Layout, Locked};
+use register_render::terminal::Safe;
+
+use crate::advice;
+use crate::install::Manner;
+use crate::install::agents;
+use crate::install::git_hooks::State;
+use crate::install::step::{Done, Step};
+use crate::machine::Machine;
+use crate::output::{Answer, Status};
+use crate::place::{StoreState, enter, store_state, take_lock, there};
+use crate::status::recorded::{self, MAX_OPENED, Recorded};
+use crate::words::things;
+
+/// What a person asked for.
+pub struct Asked {
+    /// `--agents`.
+    pub agents: bool,
+    /// `--delete-data`.
+    pub delete_data: bool,
+}
+
+/// The answer of `gitregister uninstall`.
+pub fn run(machine: &mut impl Machine, asked: &Asked, program: &str) -> Answer {
+    uninstall(machine, asked, program).unwrap_or_else(Answer::failed)
+}
+
+/// The error is for what stops the command before it changes anything.
+fn uninstall(machine: &mut impl Machine, asked: &Asked, program: &str) -> Result<Answer, String> {
+    let of_host = |error| advice::of_host(&error, program);
+    let layout = enter(machine, program)?;
+    let register = layout.register();
+    let has_register = there(machine.metadata(&register)).map_err(of_host)?;
+    let has_register = has_register.is_some();
+    let state = State::look(machine, &layout).map_err(of_host)?;
+    // Before anything is changed: whoever has the lock is at work with what would go.
+    let lock = match asked.delete_data && has_register {
+        true => Some(take_lock(machine, &layout.lock(), program)?),
+        false => None,
+    };
+
+    let command = match asked {
+        Asked { agents: true, .. } => format!("{program} uninstall --agents"),
+        _ => format!("{program} uninstall"),
+    };
+    let manner = Manner {
+        is_plan: false,
+        command: &command,
+    };
+    let steps = state.uninstall(machine, has_register, &manner);
+    let mut has_failed = steps.iter().any(Step::has_failed);
+    let mut lines = section("Git hooks:", "No Git hook of gitregister is here.", &steps);
+
+    let steps = of_agents(machine, asked.agents, &manner);
+    has_failed |= steps.iter().any(Step::has_failed);
+    let nothing = "No agent has hooks of gitregister.";
+    lines.extend(section("Agent hooks:", nothing, &steps));
+
+    let mut problem = None;
+    match lock {
+        Some(lock) => match delete(machine, &layout, lock, program) {
+            Ok(line) => {
+                lines.push(line);
+                if there(machine.metadata(&register)).is_ok_and(|found| found.is_some()) {
+                    lines.push(format!("  Something was written there again meanwhile, by a hook or another command that was running; '{command} --delete-data' deletes that too."));
+                }
+            }
+            Err(error) => problem = Some(error),
+        },
+        None if has_register => {
+            lines.push(format!("The recorded data stays in {register}: the sessions and links, the state and the queue."));
+            lines.push(format!("  '{program} uninstall --delete-data' deletes it."));
+            if !asked.agents && !steps.is_empty() {
+                lines.push(format!("  Sessions of these agents are still noted there; '{program} pause' stops that."));
+            }
+        }
+        None => lines.push("There is no recorded data here.".to_string()),
+    }
+    let status = match (&problem, has_failed) {
+        (Some(_), _) => Status::Failed,
+        (None, true) => Status::No,
+        (None, false) => Status::Done,
+    };
+    Ok(Answer {
+        problem,
+        status,
+        ..Answer::done(lines.iter().map(|line| Safe::escape(line)).collect())
+    })
+}
+
+/// Deletes the register and says what went with it. The lock is held.
+fn delete(
+    machine: &mut impl Machine,
+    layout: &Layout,
+    _: Locked,
+    program: &str,
+) -> Result<String, String> {
+    // What cannot be counted is deleted all the same: that is what the person asked for.
+    let what = match store_state(machine, layout) {
+        Ok(StoreState::Absent) => "nothing was recorded in it".to_string(),
+        _ => match recorded::read(machine, layout, MAX_OPENED) {
+            Ok(Recorded::Opened { tally, .. }) => {
+                let sessions = things(tally.sessions.len() as u64, "session");
+                let links = things(tally.links as u64, "link");
+                format!("{sessions} and {links} went with it")
+            }
+            Ok(Recorded::Named { tally, .. }) => {
+                let sessions = things(tally.sessions.len() as u64, "session");
+                let links = things(tally.links as u64, "link record");
+                format!("{sessions} and {links} went with it")
+            }
+            Err(_) => "it could not be read, so what went with it was not counted".to_string(),
+        },
+    };
+    let register = layout.register();
+    let removed = machine.remove_register();
+    // The file of the lock is gone too, or the system releases it when this program ends.
+    let _ = machine.unlock(&layout.lock());
+    match removed {
+        Ok(()) => Ok(format!("Deleted {register}: {what}.")),
+        Err(error) => Err(advice::of_host(&error, program)),
+    }
+}
+
+fn section(heading: &str, nothing: &str, steps: &[Step]) -> Vec<String> {
+    if steps.is_empty() {
+        return vec![nothing.to_string()];
+    }
+    let steps = steps.iter().flat_map(|step| step.lines(false));
+    [heading.to_string()].into_iter().chain(steps).collect()
+}
+
+/// Takes the handlers out of the files of the agents, or without `are_asked` says which files have them.
+fn of_agents(machine: &mut impl Machine, are_asked: bool, manner: &Manner<'_>) -> Vec<Step> {
+    let mut steps = Vec::new();
+    for agent in Agent::ALL {
+        // Without a home there is no file that could have something.
+        let Ok(place) = agents::place(machine, agent) else {
+            continue;
+        };
+        if are_asked {
+            steps.extend(place.uninstall(machine, manner));
+        } else if place.has_ours() {
+            let why =
+                "it has hooks that serve every repository of yours, and --agents removes them";
+            steps.push(place.step(Done::Left(why.to_string())));
+        }
+    }
+    steps
+}

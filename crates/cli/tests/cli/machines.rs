@@ -145,6 +145,14 @@ impl<H: Host> Machine for &mut With<H> {
         std::mem::replace(&mut self.input, Box::new(empty()))
     }
 
+    fn remove_register(&mut self) -> Result<(), HostError> {
+        panic!("removed the register")
+    }
+
+    fn own_path(&self) -> Option<String> {
+        None
+    }
+
     fn ensure_store(&mut self) -> Result<bool, HostError> {
         self.calls.push("ensure_store".to_string());
         Err(HostError::GitFailed {
@@ -216,6 +224,16 @@ impl<H: Host> Host for &mut With<H> {
                 code: Some(28),
             }),
         }
+    }
+
+    fn exchange(
+        &mut self,
+        path: &str,
+        _: Option<&[u8]>,
+        _: &[u8],
+        _: u32,
+    ) -> Result<bool, HostError> {
+        panic!("exchanged {path}")
     }
 
     fn append(&mut self, path: &str, line: &[u8]) -> Result<(), HostError> {

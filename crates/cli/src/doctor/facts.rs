@@ -6,6 +6,7 @@ use register_host::{
 };
 
 use super::checks::{self, BinaryFact, Check, NAMES, Outcome, StoreFact};
+use super::hooks::Hooks;
 use crate::VERSION;
 use crate::machine::Machine;
 use crate::place::{StoreState, list, store_state, there};
@@ -26,6 +27,7 @@ struct Inside {
     permissions: Result<Option<u32>, HostError>,
     lock: Result<Option<Locked>, HostError>,
     binary: BinaryFact,
+    hooks: Hooks,
     /// None without a store that can be read.
     content: Option<Content>,
 }
@@ -80,6 +82,7 @@ impl Facts {
                 }
             }
             outcomes.push(checks::binary(&inside.binary));
+            outcomes.extend(inside.hooks.checks(program));
         }
         outcomes.resize(NAMES.len(), skip("needs a repository"));
         let check = |(name, outcome)| Check { name, outcome };
@@ -101,6 +104,7 @@ fn inside(host: &mut impl Host, layout: &Layout) -> Inside {
             permissions: Ok(None),
             lock: Ok(None),
             binary: binary(host),
+            hooks: Hooks::look(host, layout),
             content: None,
         };
     }
@@ -129,6 +133,7 @@ fn inside(host: &mut impl Host, layout: &Layout) -> Inside {
         permissions,
         lock,
         binary: binary(host),
+        hooks: Hooks::look(host, layout),
         content,
     }
 }

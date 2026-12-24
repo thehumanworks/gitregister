@@ -63,12 +63,23 @@ impl Repo {
         self.env.git_register(&self.dir, args)
     }
 
-    /// Runs `gitregister` here and checks that the code repository is the same afterwards (REQ-STORE-004).
+    /// Runs `gitregister` here and checks that the code repository is the same afterwards (REQ-STORE-004). `init` may add
+    /// the four hook files that it is asked for (REQ-INST-001), and change none.
     #[track_caller]
     pub fn register_watched(&self, args: &[&str]) -> Run {
         let before = self.picture();
         let run = self.register(args);
-        let lines = before.differences(&self.picture());
+        let mut lines = before.differences(&self.picture());
+        if args == ["init"] {
+            let hooks = [
+                "prepare-commit-msg",
+                "post-commit",
+                "post-rewrite",
+                "pre-push",
+            ];
+            let hooks = hooks.map(|hook| format!("new:     git hooks/{hook} ("));
+            lines.retain(|line| !hooks.iter().any(|hook| line.starts_with(hook)));
+        }
         assert!(
             lines.is_empty(),
             "the code repository changed:\n{}\n{}",

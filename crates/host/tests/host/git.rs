@@ -6,7 +6,7 @@ use std::path::Path;
 
 use register_host::fake::FakeHost;
 use register_host::{
-    CODE_COMMANDS, CONFIG_READS, Host, HostError, LOCAL_ENV_VARS, Mode, RealHost, Repo,
+    CODE_COMMANDS, CONFIG_READS, HOOK_PROBE, Host, HostError, LOCAL_ENV_VARS, Mode, RealHost, Repo,
 };
 
 use crate::support::{Footprint, TempDir, git, make_repository, plain_env};
@@ -405,6 +405,83 @@ fn a_status_other_than_zero_is_an_answer() {
             0
         );
     }
+}
+
+// REQ-INST-001, REQ-STORE-004: the one thing that is written to the repository of the user is these four sections.
+#[test]
+fn the_configuration_takes_the_hooks_of_gitregister_and_nothing_else() {
+    let (_dir, code) = with_repository();
+    let config = format!("{code}/.git/config");
+    let before = fs::read(&config).unwrap();
+    let mut host = host(&code);
+    let mut fake = FakeHost::new();
+    let section = "hook.gitregister-post-commit";
+    let refused: [&[&str]; 14] = [
+        &["config", "--local", "core.hooksPath", "x"],
+        &[
+            "config",
+            "--local",
+            "hook.gitregister-post-commit.enabled",
+            "false",
+        ],
+        &["config", "--local", "hook.gitregister-probe.command", "x"],
+        &["config", "--local", "hook.other.command", "x"],
+        &[
+            "config",
+            "--local",
+            "hook.gitregister-post-commit.x.command",
+            "x",
+        ],
+        &["config", "--local", "hook.gitregister-post-commit.command"],
+        &[
+            "config",
+            "--local",
+            "hook.gitregister-post-commit.command",
+            "--unset",
+        ],
+        &[
+            "config",
+            "--global",
+            "hook.gitregister-post-commit.command",
+            "x",
+        ],
+        &["config", "hook.gitregister-post-commit.command", "x"],
+        &["config", "--local", "--remove-section", "core"],
+        &["config", "--local", "--remove-section", "hook.other"],
+        &["config", "--global", "--remove-section", section],
+        &[
+            "-c",
+            "hook.gitregister-probe.event=post-commit",
+            "-c",
+            "hook.gitregister-probe.command=true",
+            "hook",
+            "run",
+            "post-commit",
+        ],
+        &["hook", "list", "post-commit"],
+    ];
+    for args in refused {
+        let command = args[0].to_string();
+        let refusal = Err(HostError::NotReading { command });
+        assert_eq!(host.git(Repo::Code, args, b""), refusal, "{args:?}");
+        assert_eq!(fake.git(Repo::Code, args, b""), refusal, "{args:?}");
+    }
+    assert_eq!(fs::read(&config).unwrap(), before);
+
+    for (name, value) in [("command", "a \"b\" \\ ; # c"), ("event", "post-commit")] {
+        let key = format!("{section}.{name}");
+        let args = ["config", "--local", &key, value];
+        assert_eq!(status(&mut host, Repo::Code, &args), 0);
+        let read = ask(&mut host, Repo::Code, &["config", "--get", &key], b"");
+        assert_eq!(read, format!("{value}\n"));
+    }
+    let remove = ["config", "--local", "--remove-section", section];
+    assert_eq!(status(&mut host, Repo::Code, &remove), 0);
+    assert_eq!(fs::read(&config).unwrap(), before);
+    // This Git runs configured hooks, and says so without running one.
+    let listed = ask(&mut host, Repo::Code, &HOOK_PROBE, b"");
+    assert_eq!(listed, "gitregister-probe\n");
+    assert_eq!(fs::read(&config).unwrap(), before);
 }
 
 // REQ-STORE-004: the list is closed. A new command needs a look at what it can write, and a change here.

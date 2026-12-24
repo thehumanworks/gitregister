@@ -41,7 +41,11 @@ fn lines(facts: &Facts, program: &str) -> Vec<Safe> {
         },
     ));
     let capture = if facts.paused { "paused" } else { "on" };
-    rows.push(("capture", format!("{capture}; no agent hooks installed")));
+    let hooked = match facts.hooked.as_slice() {
+        [] => "no agent hooks installed".to_string(),
+        names => format!("agent hooks: {}", names.join(", ")),
+    };
+    rows.push(("capture", format!("{capture}; {hooked}")));
     match &facts.recorded {
         Counted::Recorded(recorded) => rows.extend(recorded_lines(recorded)),
         Counted::Unknown { .. } => rows.push(("recorded", "unknown".to_string())),
@@ -199,7 +203,7 @@ fn json(facts: &Facts) -> Vec<(String, Json)> {
     );
     let capture = object([
         ("isPaused", Json::Bool(facts.paused)),
-        ("hasAgentHooks", Json::Bool(false)),
+        ("hasAgentHooks", Json::Bool(!facts.hooked.is_empty())),
     ]);
     let disk = object([
         ("bytes", integer(facts.disk.number)),

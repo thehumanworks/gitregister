@@ -32,7 +32,7 @@ pub struct Check {
 }
 
 /// The names of the checks, in the order in which they are printed.
-pub const NAMES: [&str; 9] = [
+pub const NAMES: [&str; 13] = [
     "git",
     "repository",
     "store",
@@ -42,24 +42,28 @@ pub const NAMES: [&str; 9] = [
     "objects",
     "ledger",
     "binary",
+    "git hooks",
+    "hook program",
+    "claude-code",
+    "codex",
 ];
 
-fn ok(found: impl Into<String>) -> Outcome {
+pub fn ok(found: impl Into<String>) -> Outcome {
     Outcome::Ok(found.into())
 }
 
-fn warn(found: impl Into<String>, fix: impl Into<String>) -> Outcome {
+pub fn warn(found: impl Into<String>, fix: impl Into<String>) -> Outcome {
     let (found, fix) = (found.into(), fix.into());
     Outcome::Warn { found, fix }
 }
 
-fn fail(found: impl Into<String>, fix: impl Into<String>) -> Outcome {
+pub fn fail(found: impl Into<String>, fix: impl Into<String>) -> Outcome {
     let (found, fix) = (found.into(), fix.into());
     Outcome::Fail { found, fix }
 }
 
 /// The outcome of a check whose fact could not be read.
-fn unreadable(error: &impl Display) -> Outcome {
+pub fn unreadable(error: &impl Display) -> Outcome {
     fail(
         error.to_string(),
         "check the permissions of that path, and that its disk works",

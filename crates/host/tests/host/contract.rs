@@ -147,6 +147,41 @@ fn a_write_of_a_hook_is_whole_and_replaces_only_what_is_there() {
     });
 }
 
+// REQ-INST-001, REQ-INST-002: a file of somebody else is replaced only while it is what was read before.
+#[test]
+fn a_file_is_exchanged_only_for_the_content_that_was_read() {
+    on_both_with_links(|host, root| {
+        let path = format!("{root}/deep/file");
+        assert_eq!(host.exchange(&path, Some(b""), b"x", 0o755), Ok(false));
+        assert!(host.metadata(&path).unwrap_err().is_not_found());
+        assert_eq!(host.exchange(&path, None, b"one", 0o755), Ok(true));
+        assert_eq!(host.read_file(&path, 9).unwrap(), b"one");
+        assert_eq!(host.metadata(&path).unwrap().mode, 0o755);
+
+        // Somebody was faster, or changed it: as long as before, shorter and longer.
+        assert_eq!(host.exchange(&path, None, b"x", 0o600), Ok(false));
+        for old in [&b"two"[..], b"on", b"one!", b""] {
+            assert_eq!(host.exchange(&path, Some(old), b"x", 0o600), Ok(false));
+        }
+        assert_eq!(host.read_file(&path, 9).unwrap(), b"one");
+        assert_eq!(host.metadata(&path).unwrap().mode, 0o755);
+        assert_eq!(host.exchange(&path, Some(b"one"), b"", 0o640), Ok(true));
+        assert_eq!(host.read_file(&path, 9).unwrap(), b"");
+        assert_eq!(host.metadata(&path).unwrap().mode, 0o640);
+
+        // Nothing goes through a link, or into the place of a directory.
+        let deep = format!("{root}/deep");
+        assert_eq!(host.exchange(&deep, None, b"x", 0o600), Ok(false));
+        assert_eq!(host.list_dir(&deep).unwrap().entries.len(), 1);
+        for link in ["link", "broken"].map(|name| format!("{root}/{name}")) {
+            for old in [None, Some(&b""[..])] {
+                assert_eq!(host.exchange(&link, old, b"x", 0o600), Ok(false), "{link}");
+            }
+            assert_eq!(host.metadata(&link).unwrap().kind, EntryKind::Link);
+        }
+    });
+}
+
 // REQ-STORE-007
 #[test]
 fn files_are_appended_to_renamed_and_removed() {

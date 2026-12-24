@@ -295,6 +295,26 @@ impl Host for FakeHost {
         }
     }
 
+    fn exchange(
+        &mut self,
+        path: &str,
+        old: Option<&[u8]>,
+        new: &[u8],
+        mode: u32,
+    ) -> Result<bool, HostError> {
+        self.begin();
+        let is_there = self.links.contains_key(path) || self.dirs.contains(path);
+        if is_there || self.files.get(path).map(Vec::as_slice) != old {
+            return Ok(false);
+        }
+        self.put("write", path, new.to_vec())?;
+        self.metadata.remove(path);
+        let metadata = self.describe(path, path)?;
+        let metadata = Metadata { mode, ..metadata };
+        self.metadata.insert(path.to_string(), metadata);
+        Ok(true)
+    }
+
     fn append(&mut self, path: &str, line: &[u8]) -> Result<(), HostError> {
         self.begin();
         let mut bytes = self.files.get(path).cloned().unwrap_or_default();

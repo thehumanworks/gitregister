@@ -4,7 +4,7 @@ use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::environment::{Environment, store_options};
 use crate::files::{create_dir, lock_within, unique_name};
@@ -80,6 +80,39 @@ pub(crate) fn ensure(
         let _ = fs::remove_dir_all(&unfinished);
     }
     created
+}
+
+/// Removes the register with the store and everything else in it. The caller has the lock of the store, so nobody writes to
+/// it. A hook takes no lock, and can put an event there until the store is gone.
+pub(crate) fn remove(layout: &Layout) -> Result<(), HostError> {
+    let register = layout.register();
+    let failed = |operation| HostError::io(operation, &register);
+    let directory = match File::open(&register) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        opened => opened.map_err(failed("open"))?,
+    };
+    // As in `ensure`: nobody creates a store in what is taken away here.
+    match lock_within(PATIENCE, &directory) {
+        Ok(Locked::Held | Locked::Unsupported) => {}
+        Ok(Locked::Busy) => return Err(failed("lock")(io::ErrorKind::WouldBlock.into())),
+        Err(error) => return Err(failed("lock")(error)),
+    }
+    // In one step there is no store for anybody. If this process is killed now, the next `ensure` takes the rest away.
+    let unfinished = format!("{register}/{}", unique_name(UNFINISHED));
+    match fs::rename(layout.store(), unfinished) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        renamed => renamed.map_err(failed("remove the store in"))?,
+    }
+    let start = Instant::now();
+    loop {
+        match fs::remove_dir_all(&register) {
+            // A hook that began before the store was gone has written its event.
+            Err(error)
+                if error.kind() == io::ErrorKind::DirectoryNotEmpty
+                    && start.elapsed() < PATIENCE => {}
+            removed => return removed.map_err(failed("remove")),
+        }
+    }
 }
 
 /// Makes a complete repository at `path`, down to the disk.

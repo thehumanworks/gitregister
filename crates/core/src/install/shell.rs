@@ -53,6 +53,11 @@ impl Program {
         Program(None)
     }
 
+    /// The path that is looked at first, if there is one.
+    pub fn path(&self) -> Option<&str> {
+        self.0.as_deref()
+    }
+
     /// The statement that puts what to run into `gitregister_bin`.
     fn find(&self) -> String {
         let Some(path) = &self.0 else {

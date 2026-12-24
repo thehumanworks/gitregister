@@ -24,13 +24,16 @@ pub mod help;
 mod hook;
 mod import;
 mod init;
+mod install;
 mod link;
 mod machine;
 mod named;
 mod nearest;
 pub mod output;
 pub mod parse;
+mod pause;
 mod place;
+mod private;
 mod real_paths;
 mod redact;
 pub mod sessions;
@@ -39,6 +42,7 @@ mod source;
 pub mod status;
 pub mod table;
 mod transcript;
+mod uninstall;
 mod view;
 mod words;
 mod worktrees;
@@ -49,6 +53,7 @@ use std::path::Path;
 
 use register_adapters::Kind;
 use register_core::json::Json;
+use register_core::sync::State;
 use register_host::{Host, HostError, Limits};
 use register_render::Kinds;
 use register_render::terminal::Safe;
@@ -141,7 +146,16 @@ fn answer<M: Machine>(
     let machine = || open(&directories(request));
     match command.action {
         Action::Help => explain(request.positionals.first(), program),
-        Action::Init => with(machine(), program, |machine| init::run(machine, program)),
+        Action::Init => with(machine(), program, |machine| {
+            let asked = init::Asked {
+                mechanism: text(request.values(&table::HOOKS).next()),
+                shared_hooks: request.has(&table::SHARED_HOOKS),
+                agents: texts(request.values(&table::AGENT)),
+                no_agents: request.has(&table::NO_AGENTS),
+                dry_run: request.has(&table::DRY_RUN),
+            };
+            init::run(machine, &asked, program)
+        }),
         Action::Status => with(machine(), program, |machine| status::run(machine, program)),
         Action::Doctor => with(machine(), program, |machine| {
             let colour = has_colour(start.is_terminal, machine);
@@ -203,6 +217,23 @@ fn answer<M: Machine>(
         }
         Action::Redact => with(machine(), program, |machine| {
             redact::run(machine, file(request), program)
+        }),
+        Action::Pause => with(machine(), program, |machine| pause::pause(machine, program)),
+        Action::Resume => with(machine(), program, |machine| {
+            pause::resume(machine, program)
+        }),
+        Action::Private => with(machine(), program, |machine| {
+            private::run(machine, State::Never, file(request), program)
+        }),
+        Action::Allow => with(machine(), program, |machine| {
+            private::run(machine, State::Allow, file(request), program)
+        }),
+        Action::Uninstall => with(machine(), program, |machine| {
+            let asked = uninstall::Asked {
+                agents: request.has(&table::AGENTS),
+                delete_data: request.has(&table::DELETE_DATA),
+            };
+            uninstall::run(machine, &asked, program)
         }),
         // `run` has taken every call of a hook out before.
         Action::Hook => Answer::done(Vec::new()),
@@ -268,7 +299,7 @@ fn transcript_asked<'r>(
     })
 }
 
-/// The file that a command reads.
+/// The file that a command reads, or the session that it is about.
 fn file<'r>(request: &'r Request<'_>) -> &'r str {
     text(request.positionals.first()).unwrap_or_default()
 }

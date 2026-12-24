@@ -19,6 +19,10 @@ pub trait Machine: Host + Sized {
     ) -> Result<HookPlace, HostError>;
     /// Creates the store unless it is there. True when this call created it.
     fn ensure_store(&mut self) -> Result<bool, HostError>;
+    /// Removes the register with everything in it. The caller has the lock of the store.
+    fn remove_register(&mut self) -> Result<(), HostError>;
+    /// Where the program is that this process runs, unless the path is not UTF-8.
+    fn own_path(&self) -> Option<String>;
     /// Does nothing for a while.
     fn pause(&mut self, time: Duration) {
         std::thread::sleep(time);
@@ -44,5 +48,13 @@ impl Machine for RealHost {
 
     fn ensure_store(&mut self) -> Result<bool, HostError> {
         RealHost::ensure_store(self)
+    }
+
+    fn remove_register(&mut self) -> Result<(), HostError> {
+        RealHost::remove_register(self)
+    }
+
+    fn own_path(&self) -> Option<String> {
+        RealHost::own_path(self)
     }
 }

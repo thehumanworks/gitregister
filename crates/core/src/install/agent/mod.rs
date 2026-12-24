@@ -69,6 +69,17 @@ pub fn is_ours(command: &str) -> bool {
     })
 }
 
+/// The program that the handler of `init` calls for each event of `Event::ALL`, or none where there is no such handler.
+pub fn programs(file: &[u8], agent: Agent) -> Result<[Option<Program>; 4], Reason> {
+    let top = read(file)?;
+    let hooks = events(&top, agent.key())?;
+    Ok(Event::ALL.map(|event| {
+        let mut commands = remove::commands(hooks?.get(event.name())?);
+        let (_, ours) = commands.find(|(_, text)| is_ours(text))?;
+        Program::read(ours)
+    }))
+}
+
 /// An event of an agent that `init` adds a handler to. Both agents have them under the same names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {

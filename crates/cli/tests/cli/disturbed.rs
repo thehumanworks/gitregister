@@ -51,6 +51,10 @@ pub struct Disturbed {
     pub pauses: usize,
     /// What another program does before each `fast-import`.
     pub meanwhile: Option<Box<dyn FnMut()>>,
+    /// What another program does just before the lock is taken.
+    pub before_lock: Option<Box<dyn FnMut()>>,
+    /// What another program does just after the register was removed. Without it nothing may remove the register.
+    pub after_removal: Option<Box<dyn FnMut()>>,
     /// What another program does after a file was read, given its path.
     pub after_read: Option<AfterRead>,
     /// Whether the command may write to the log and move files, as only the drain does.
@@ -80,6 +84,8 @@ impl Disturbed {
             without_locks: false,
             pauses: 0,
             meanwhile: None,
+            before_lock: None,
+            after_removal: None,
             after_read: None,
             drains: false,
             refuses: None,
@@ -158,6 +164,17 @@ impl Machine for &mut Disturbed {
 
     fn ensure_store(&mut self) -> Result<bool, HostError> {
         self.whole(RealHost::ensure_store)
+    }
+
+    fn remove_register(&mut self) -> Result<(), HostError> {
+        let removed = self.whole(RealHost::remove_register);
+        let after_removal = self.after_removal.as_mut();
+        after_removal.expect("nothing removes the register")();
+        removed
+    }
+
+    fn own_path(&self) -> Option<String> {
+        self.host.own_path()
     }
 
     fn pause(&mut self, time: Duration) {
@@ -260,6 +277,16 @@ impl Host for &mut Disturbed {
         written
     }
 
+    fn exchange(
+        &mut self,
+        path: &str,
+        _: Option<&[u8]>,
+        _: &[u8],
+        _: u32,
+    ) -> Result<bool, HostError> {
+        panic!("exchanged {path}")
+    }
+
     fn append(&mut self, path: &str, line: &[u8]) -> Result<(), HostError> {
         assert!(self.drains, "wrote to {path}");
         self.changes.push(self.calls + 1);
@@ -331,6 +358,9 @@ impl Host for &mut Disturbed {
         }
         if self.without_locks {
             return Ok(Locked::Unsupported);
+        }
+        if let Some(before_lock) = &mut self.before_lock {
+            before_lock();
         }
         self.whole(|host| host.try_lock(path))
     }
