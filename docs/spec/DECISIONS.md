@@ -605,3 +605,16 @@ The second model read D52, the specification of M5 and its six packets before an
 
 **Alternatives.** For 1: a rule that a remote's ledger is a line, with `history` failing on a merge (more to specify, nothing more caught). For 4: status 1 for an empty range (breaks every pipeline on an empty merge request). For 9: a streaming host call (right in the long run; a packet of its own when something needs it).
 
+## D55. Rewrites as they are in practice: two amends in a row, a squash, and a hook that comes too early (2026-12-24)
+
+The implementer of M3-7a met three things that the packet and §5.4 had not foreseen, built an answer to each, and asked. All three are kept.
+
+**Decision.**
+
+1. *A rewrite whose new commit is gone waits 60 seconds when it had links to pass on.* The packet said such a pair is done. With A amended to B and B to C in quick succession, the first drain can run when B is already unreachable and the event B to C is not in the queue yet; the session would be lost for C for good. An aborted rebase leaves the same picture, so the event cannot wait for ever: 60 seconds is far more than two hook calls need, and an event that waits costs one file.
+2. *A squash gets its links from the commits Git names, not from the temporary ones.* Git reports the amends of its temporary commits too, and the chain rule made a fourth link whose origin nobody ever saw. The link through a vanished commit is kept only when it is the only way a session reaches the new commit (the chain of point 1).
+3. *The drain that `post-rewrite` starts waits for the rebase to end,* at most 10 seconds, without the lock. Otherwise "after a rebase the new commits show the sessions, with no command in between" would be false in the most common case: the only hook Git calls comes while the worktree still counts as busy. Only the detached drain waits, and only for a `rebase` event of the last 10 seconds; nothing a person runs is slowed.
+4. *A defect found beside it gets a packet of its own* (M3-12): a commit that waits for a session the register did not know stays without its link for a day when another commit's drain captured that session first. It is on `dev` since M3-5d.
+
+**Alternatives.** For 1: follow the reflog to find what became of B (the reflog can be off, and is per worktree). For 3: a second hook (Git has none after a rebase); leaving it to the next command (the links would appear late, and a push right after the rebase would publish without them).
+

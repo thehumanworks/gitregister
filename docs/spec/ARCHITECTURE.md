@@ -195,6 +195,8 @@ The drain never uses the network. The commands that answer from the store (`show
 
 Events of a worktree that is in the middle of a rebase, cherry-pick sequence or `git am` wait until it ends. When a `commit` event is processed and its commit is no longer reachable from `HEAD` or any ref, the event is dropped: this is what an aborted rebase leaves (REQ-LINEAGE-001).
 
+A `rewrite` event (§5.4) is handled after the `commit` events of its batch, and waits with its old commit: while that commit's own event failed, had no room in the round or belongs to a busy worktree, the pair is not copied yet. When the old commit only waits for a transcript, what the ledger has is copied at once and the event stays for what comes later. A pair whose new commit is gone adds nothing; its event is done at once when the old commit has nothing to pass on or when the queue holds the rewrite that replaced the new commit, and otherwise it stays for 60 seconds after its time: two amends in a row are two hook calls, and the first drain can see the middle commit gone before Git has told what became of it (DECISIONS D55). Git calls `post-rewrite` while the rebase's directory is still there and calls nothing when it is gone, so the drain that this hook starts would find a busy worktree and leave everything to a later command. That drain therefore waits for the rebase to end: without the lock, looking every 50 ms, for 10 seconds at most, and only when the queue has a `rebase` event of the last 10 seconds. A command that a person runs never waits so. After `rebase --abort` Git calls no hook at all: the events of the picked commits stay until the next drain, which drops them.
+
 A failed event (unreadable transcript, a Git error) is logged, tried again by the next two drains (`state/tried` counts), then moved to `events/failed/` where `status` shows it and `repair` retries it.
 
 ### 5.2 Link decision
@@ -269,9 +271,9 @@ Sessions matching `register.exclude`, and all sessions while `paused` exists, ar
 
 | Workflow | What Git gives us | Behaviour |
 |---|---|---|
-| `commit --amend` | `post-rewrite amend`: old → new | Each link of the old commit is copied to the new one as `rewritten`, origin = old |
+| `commit --amend` | `post-rewrite amend`: old → new | Each link of the old commit is copied to the new one as `rewritten`, origin = old. A chain inside one batch (A became B, B became C) is followed to its end: C gets the links of A with origin B, as if the events had come one by one, also when B is gone by then |
 | `rebase`, including reorder, reword, autosquash | `post-rewrite rebase`: each old → new | Same |
-| Squash or fixup inside a rebase | Several old commits map to one new commit | The new commit gets the links of all of them |
+| Squash or fixup inside a rebase | Several old commits map to one new commit. Git makes the squash by amending temporary commits and reports those amends as well | The new commit gets the links of all of them, each with its old commit as origin. A link that would come only through a temporary commit (one that is gone and has no link of its own) is made only when nothing else in the batch links that session to the new commit: a commit that nobody ever saw is no origin when a real one is known |
 | Split inside a rebase | The old commit maps to the last new commit; the other new commits arrive as `commit` events | Events wait until the rebase ends; then the link decision runs for each new commit, and the old commit's links go where Git says. `resolve` lists the rest as candidates |
 | Aborted rebase or cherry-pick | No `post-rewrite`; the temporary commits become unreachable | Their events are dropped (§5.1). Nothing is published for them in any case (§5.5) |
 | `cherry-pick`, `revert` | A `commit` event for the new commit | The link decision applies (an agent that ran the cherry-pick gets `agent`). Otherwise the fallbacks: trailer, then patch-equivalence candidates |
