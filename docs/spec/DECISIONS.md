@@ -460,3 +460,16 @@ What the implementation of the transport found beyond the spike (M4-2a, the same
 16. *A branch called like the ledger blocks its push.* Git has no refspec that names a destination by its whole name only. The expected value keeps anything from being written; `sync` names the branch (M4-2b).
 
 **Not known.** Nothing of this was run on ssh or on http(s). The spike's tests pass on Git 2.34.8 (the dev shell has one, `nix/git-old.nix`) and on 2.56.1; on 2.34.8 a remote that moved during the push answers `[remote rejected] (failed to update ref)`, and a few warnings are spelled differently, which point 7 makes harmless.
+
+## D46. The three commands of sharing (2026-12-24)
+
+**Decision.** `share <remote> [none|ledger|all]`, `fetch [<remote>]`, `sync [<remote>] [--dry-run] [--accept | --restore]` (ARCHITECTURE §5.5, "The commands").
+
+1. *The level is a word after the remote, the same word as in the configuration.* Options (`--all`, `--transcripts`) would be a second vocabulary, and `--all` means "every remote" elsewhere in Git. `share <remote>` without a level changes nothing unless the configuration already has a level; then it is the renewal that REQ-SYNC-001 asks for after a change of URLs.
+2. *`share` asks no question.* The command is the consent: it shows what it records, and `share <remote> none` takes it back. A prompt would not work in a script and adds nothing that the printed view does not say.
+3. *The consent is written last, the configuration first.* Whatever interrupts the command, nothing is enabled that was not shown.
+4. *A dry run writes nothing but objects.* It must fetch to know what the remote lacks. The fetched objects stay without a ref; no ref, no state file and no merge is written, so that `--dry-run` twice gives the same answer and a user who only looked has changed nothing.
+5. *No state file for the remote's session refs.* The store's refs under `refs/register/remotes/<remote>/sessions/` say the same and keep the objects; a file beside them could only disagree. (ARCHITECTURE §4.5 had listed one.)
+6. *`--restore` pushes what was trusted, `--accept` starts from what is there.* Restore is for a remote that lost the refs (a mirror push): the history that others have fetched comes back as it was. Accept is for a history that was replaced on purpose.
+7. *One remote that fails does not stop the others,* and the status is 2 when any was not done.
+
