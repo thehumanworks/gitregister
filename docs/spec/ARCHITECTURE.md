@@ -513,6 +513,42 @@ The forge commands are the only ones that talk to something other than a Git rem
 
 **Pipelines** (REQ-FORGE-004). `docs/ci/github-actions.yml` and `docs/ci/gitlab-ci.yml` are ready to copy: fetch the ledger, `verify`, `check` with the three policies, `forge comment`. A test runs every `gitregister` line of both files through the argument parser, so that a renamed option cannot leave them stale.
 
+### 5.12 Viewer
+
+`git register serve [--port <n>]` (REQ-SERVE-001 to 003, DECISIONS D59) answers HTTP on `127.0.0.1` and on no other address, until it is stopped. The default port is 7788, the address GitLab's viewer prototype looked for its GitRegister at; `--port 0` takes a free one. It prints one line with the URL and that it is read-only, and ends with status 2 and the name of the option when the port is taken.
+
+**Read-only, in every sense.** The server writes nothing: it does not drain, takes no lock, fetches nothing and starts no Git that writes. It answers from the store as `show`, `sessions` and `transcript` do when they could not drain, and says on the page how many events wait. Every request reads again, so a commit made while it runs is there at the next reload.
+
+**One request at a time.** A loop accepts a connection, reads one request, answers and closes it (`Connection: close`, no keep-alive, no upgrade). One user on one machine needs no more, and nothing is shared between requests. The limits: request line and headers 16 KiB, a body 64 KiB (500 commit IDs fit), 5 s to send the request, 30 s to take the answer, 100 header lines. Past a limit the answer is 400, 408, 413 or 431 and the connection is closed.
+
+**What is refused** (REQ-SERVE-003), before a path is looked at, with 403 and a body that says why:
+
+- a `Host` that is not `127.0.0.1:<port>` or `localhost:<port>` (a page on another site that points a name at 127.0.0.1 still sends its own name);
+- an `Origin` that is there and is not `http://127.0.0.1:<port>` or `http://localhost:<port>`;
+- a `Sec-Fetch-Site` that is there and is neither `same-origin` nor `none` (another site's page that embeds a URL of the viewer cannot read the answer, and now does not get one).
+
+Methods are `GET` and `HEAD`, and `POST` for the one lookup; anything else is 405. A path that is not in the table below is 404. No answer has a CORS header.
+
+**No script.** The pages hold no script and load nothing but one style sheet from the server itself. Every answer has `Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy: same-origin` and `Cache-Control: no-store`. A transcript is text that somebody else may have written; with no script allowed, text that gets past the escaping still cannot run. The filter and the search are therefore done by the server, from the query, and are tested as ordinary functions.
+
+| Path | Answer |
+|---|---|
+| `GET /` | The commits of `HEAD` (or `?rev=<name>`, resolved as every revision from input, §7.2) that have sessions, newest first, 50 a page (`?after=<commit>`), each with its sessions as `show` has them. `?all=1` lists the commits without sessions too |
+| `GET /view/commit/<commit ID>` | The commit: subject, author, date, and each session with link kind, evidence in the words of §7.5, and whether its transcript is here |
+| `GET /view/session/<session ID or key>` | The session: the metadata block (key, provider, model, first and last time, entries, the token counts the transcript states, snapshots, the commits it is linked to), then the log |
+| `GET /-/assets/viewer.css` | The style sheet, a constant of the binary |
+| `POST /commits/sessions/lookup` | Body `{"shas": [...]}`, at most 500 full commit IDs. `{"commits": [{"sha": "...", "sessions": [{"client_ref": "<session key>"}]}]}`, one element for each ID asked that has a link that counts, in the order asked |
+| `GET /commits/<commit ID>` | `{"sessionIds": [...]}`: the session IDs with a link that counts |
+| `GET /agent_sessions/<session ID or key>` | The AgentSession v1 document, as `transcript --json` writes it; 404 with `{"error": ...}` when the register does not know the session |
+| `GET /-/liveness` | 200 `ok` |
+| `GET /-/readiness` | 200 `ok` when the store can be opened and its ledger read, else 503 |
+
+The last five are the read endpoints that are publicly known of GitRegister, in the shapes of `docs/research/gitlab-gitregister.md` §5 (REQ-SERVE-002). They take no token: the address is local and the refusals above stand in for it. There is no write endpoint, no `/metrics` and no `/blobs`.
+
+**The log of a session.** Entries are shown 200 a page (`?page=<n>`). `?kind=prompt`, `tool`, `response` (several allowed) keeps those kinds, as `transcript --kind` does. `?find=<text>` (at most 200 bytes, compared without case for ASCII, as text and never as a pattern) marks every match in the entries that the kinds leave; `?at=<n>` chooses the active match, which is marked more strongly, and the page shown is the one that holds it. Above the log: the search field, `<n> of <m>`, and links to the match before and after. The count stops at 10,000 matches and says so. A transcript that is not here gives the metadata block and the sentence that `transcript --fetch` gets it; the server never fetches.
+
+Pages are made by `render` from the values that the query commands already use, and every text goes through its HTML escaping. A session whose entries are huge is not a problem of the viewer alone: an entry is cut for display as `transcript --format html` cuts it.
+
 ## 6. Redaction
 
 ```rust
@@ -588,7 +624,7 @@ Rules for running Git:
 | Remote names, ref names, commit IDs from input | Kernel validators (K6); never an option; always after `--` where Git allows |
 | Ref names that Git lists in the store | Read as bytes, name by name. A name that is not one of the register's (Git allows bytes that are not UTF-8, and anybody with access to `.git` can make such a ref) is skipped and counted; it never makes the listing fail, so it cannot stop writes or `status`. A ref that a command asks for by name is still checked strictly |
 | Text shown to people | Escaped for the medium: terminal control characters removed, Markdown and HTML escaped, JSON encoded. A transcript marked redacted is still untrusted text |
-| HTTP requests to `serve` | Local `Host` and `Origin` only, method and path allow-list, size and time limits, no write endpoints |
+| HTTP requests to `serve` | Local `Host` and `Origin` only, method and path allow-list, size and time limits, no write endpoints, no script in any page (§5.12) |
 | Forge responses | Parsed with the tolerant reader under the same limits; only IDs and numbers are used |
 
 ### 7.3 Incomplete repositories

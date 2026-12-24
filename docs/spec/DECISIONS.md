@@ -669,3 +669,18 @@ Packet M5-1 (the pure rules of `resolve` and `check`) was audited against §5.7 
 6. **Smaller.** The order of reasons in `leftOut` is fixed in FORMATS §8. A `Co-authored-by` line without a name is read: it can only add a mark, which is the careful side. `linked` over an unread queue is not checked also for a named session whose pair was withdrawn, as the table says: softer than needed, and never a false pass.
 
 **Alternatives.** For 1: follow the table (a pass that a waiting event could make wrong, in the one command whose status a pipeline trusts). For 3: write every trailer (complete evidence, at the price of a ledger that doubles when somebody resolves a whole branch).
+
+## D59. The viewer: one request at a time, no script (2026-12-24)
+
+REQ-SERVE-001 to 003 ask for a local read-only viewer with the features of GitLab's viewer design (metadata block, kind filter, find in log) and the publicly known read endpoints.
+
+**Decisions.**
+
+1. **No script in any page.** The filter and the search are done by the server from the query: `?kind=`, `?find=`, `?at=`, `?page=`. The content security policy then allows no script at all, so transcript text that got past the escaping cannot run, and the features are ordinary functions of `render` that the gate tests and mutates. A script would need a JavaScript test tool in the flake or go untested.
+2. **One request at a time, connection closed after each.** No thread pool, no shared state, no keep-alive. One person on one machine is served; a slow client is bounded by the time limits.
+3. **Refusals by `Host`, `Origin` and `Sec-Fetch-Site`.** This is what stands between a web page somewhere else and the transcripts of this machine: rebinding a name to 127.0.0.1, a form posted from elsewhere, and an embedded URL are each refused before a path is looked at.
+4. **The server writes nothing**: no drain, no lock, no fetch. It answers as a query that could not drain, and says what waits.
+5. **Port 7788 by default**, the address GitLab's viewer prototype used for its local GitRegister; `--port` is the only option.
+6. **`client_ref` is the session key** (same shape, ARCHITECTURE §3), and `/agent_sessions/<id>` takes our session ID or key. No token: there is no reader but the local user.
+
+**Alternatives.** A first-party script for search in place (nicer stepping through matches; untested code that touches untrusted text). Threads for each connection (no benefit for one user, and shared readers of the store). Binding to other addresses with a token (a viewer for a team is the forge's job, and a non-goal here).
