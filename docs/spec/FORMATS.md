@@ -420,6 +420,8 @@ What `--json` prints (REQ-QUERY-006). One document on one line. A key marked `?`
 | `steps?` | `{prompts, tools, responses}` |
 | `transcript` | `{state, snapshot?, bytes?, format?, otherSnapshots, scrubbedSnapshots, removedAt?}`. `state` is one of `here`, `not here`, `never captured`, `purged`, `scrubbed`, `newer format`, `damaged`. `otherSnapshots` are the current snapshots besides the one shown, when the session diverged |
 | `diverged` | whether more than one snapshot is current |
+| `parent?` | `{key, id}`: the session that started this one, when its entries name one (§3.3; where they disagree, the one of the current snapshot's entry). The text forms say it on the session's own line (`started by <the parent's digits>`), so that a sub-agent's session is never shown as if it stood alone (REQ-CAPTURE-010) |
+| `started?` | how many sessions name this one as their parent, among the entries that were read; absent when the ledger is over the limits within which it is read whole (`linksNotRead`), and 0 is written. The text forms say it when it is not 0 (`started 3 sessions`), and the text of `transcript` says both in its head |
 | `mayBeIncomplete` | whether a record of a newer format touches the session (§3.0) |
 
 **`show`**: `{commits, rangeIsCut, mayBeIncomplete, queueNotRead}`. `queueNotRead` is true when events waited and the drain before the answer could not come to its end (ARCHITECTURE §5.1): what they tell of is not in the answer. Each commit is `{id, subject?, isHere?, sessions, mayBeIncomplete}`, in the order asked for. Each of its sessions is a Session with, in addition:
