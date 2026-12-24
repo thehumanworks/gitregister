@@ -369,6 +369,27 @@ A thread can have several files: the first is named `rollout-<time>-<thread ID>.
 
 The title of a session is its first own prompt that a person typed, also for a thread that another thread started.
 
+### 5.5 Antigravity transcript files
+
+What the reader of Antigravity's transcripts takes from them (provider `antigravity`, format `antigravity-jsonl`; one conversation of December 2026 was seen, by the names of its fields, `docs/research/more-agents.md`, DECISIONS D60). A file is JSON Lines. It is recognised when the first object among the first 1,000 lines has an integer `step_index` and strings `type`, `source` and `created_at`. A field that is not in this table is not read, and a line of another shape is an other line.
+
+No line names the conversation. The native session ID is given with the file: by the hook, or, for a file that lies in a folder `<id>/.system_generated/logs/`, by that `<id>`, when it is a UUID. A file from which no ID can be had is refused with that reason. Beside `transcript.jsonl` the program writes `transcript_full.jsonl`, which has the fields that the first one cuts short (`truncated_fields`); where both lie in one folder the full one is read, whichever was named.
+
+| Field | Where it goes |
+|---|---|
+| `step_index` | The order of the lines; a line whose number is not higher than the one before it is an other line. The ID of an entry is `step-<n>`, of a call `step-<n>-<k>` with `k` from 0 |
+| `created_at` | The time of the entry. Of a call: its start |
+| `type` `USER_INPUT`: `content` | A prompt |
+| `type` `PLANNER_RESPONSE`: `content` | A response, when it is a string that is not empty |
+| `tool_calls[]`: `name`, `args` | One call each, in their order, after the response of their line |
+| `args.CommandLine` of a call named `run_command` | A shell call with that command |
+| `args.Path` of a call named `edit_file` | The file that it wrote, when the path is absolute and the result has no `error` |
+| `input_tokens`, `output_tokens` | Their sum, on the response of the line, or on its first call when it has no response. Whether tokens read from a cache are part of `input_tokens` is not known; `cache_read_tokens` is not read |
+| `type` `GENERIC`: `content`, `error`, `status` | The result of the oldest call that has none yet: its text, `failure` when there is an `error` or the `status` is `ERROR`, else `success`, and its `created_at` as the end of the call. A `GENERIC` line when no call waits is an other line. A call that never gets a result has the status `unknown` and no end |
+| `type` `ERROR_MESSAGE`, `thinking`, every other `type` | Not read: an other line |
+
+The provider's agent is `antigravity`; its client is `cli`, `ide` or `app` when a folder `antigravity-cli`, `antigravity-ide` or `antigravity` stands in the file's path, and is absent otherwise. No model and no version are known. The working directory is the one the hook gave (the first of `workspacePaths`), and none for a file without a hook. Sub-sessions: none are known.
+
 ## 6. Local files
 
 Not shared, but versioned the same way (canonical objects with `t` and `v`), so an upgrade can read what an older version queued.
