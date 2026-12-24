@@ -1,0 +1,47 @@
+# M4-5b-auto-status: the automatic sync after a push, and what `status` and `doctor` say about remotes
+
+Milestone: M4    Agent: implementer    Depends on: M4-2c-sync, M4-3-signing, M4-4a-purge
+
+## Goal
+
+With `register.<remote>.auto` true, a `git push` to that remote is followed by a background sync that publishes what became shareable, without ever delaying, failing or interrupting the push or the user. `status` shows for each remote what is shared, what waits and what went wrong, and `doctor` names what the user has to fix.
+
+## Requirements
+
+- REQ-SYNC-008 (SHOULD): with `register.<remote>.auto` true, a push to that remote is followed by a background `sync` for it. A rejected or dry-run push publishes nothing, the user's push is never delayed or failed, and no other command ever publishes.
+- REQ-SYNC-005: a refused push is reported once, remembered, and not retried until the user runs `sync` again.
+- REQ-QUERY-009: `status` answers in one screen, among the rest: what is unpublished for each remote, what failed last and whether it will be retried.
+- REQ-LEDGER-004 (hooks never sign: the background sync may, it is no hook, but never asks), REQ-NFR-003 (a hook's time), REQ-CAPTURE-008 (a hook never fails a Git command), REQ-PRIV-001 must hold.
+
+## Design
+
+Fixed: ARCHITECTURE §5.5 "Auto" (with the four differences), §5.1 (how the drain is started detached: the same way), §4.5; FORMATS §6 `remote-error`, `purging`, §8 `status`; DECISIONS D49 point 4.
+
+- **The hook** (`pre-push`) does what it does today and, when `register.<remote>.auto` is true for the remote it was called with, starts `gitregister sync --after-push <remote> --pid <process ID of the pushing Git>` detached, in the way the drain is started; reading one configuration value must keep the hook inside its time (measure it; the hook reads the configuration once already if it does: say what you found). A push to a URL without a remote name starts nothing.
+- **The waiting.** The process waits until the Git that pushes is gone: by the process ID when the platform lets it observe one without `unsafe` (say how: a poll of `kill -0` through a child is not acceptable in a loop faster than 100 ms; a `ps -p` every 200 ms up to ten minutes is), otherwise a fixed 5 s. Then `sync` for that remote with the four differences of §5.5. `--after-push` and `--pid` are not in the help: they are the hook's way in, and by hand they work and say nothing.
+- **The log line**: time, `auto-sync`, the remote's name, the value of `published`, and the numbers sent; nothing from outside.
+- **`status`** gets a block for each remote that has `share`, `fetch` or a file under `remotes/<remote>/`: the level and whether the consent stands (`share again` with what changed), when its ledger was last fetched, how many records the local ledger has that the store's copy of the remote's ledger lacks ("as of the last sync"; no network, no walk of the code repository), a push that no sync followed (`pushed`), the remembered error with its kind and age and the command that tries again, and the number of unfinished deletions (`purging/`). In `--json`: `remotes`, an array of `{remote, level, consent, fetchedAt?, notThere, hasPushWaiting, error?, purging}` (add it to the report as a proposal for FORMATS §8; the architect writes the specification).
+- **`doctor`** gets checks, each with what to do: a remote with `share` set and no consent; a consent whose URLs changed; an unfit remote that is shared; a `trusted`, `error` or `purging` file that cannot be read; `auto` true while `core.hooksPath` or the installation has no `pre-push` hook of ours; signing required and no key that Git can find (`user.signingkey` empty with a format that needs one).
+- Nothing here contacts a remote except the background sync itself.
+
+## Files
+
+May create or change: `crates/cli/src/hook/git.rs` (the start, small), `crates/cli/src/sync/**` (`--after-push`), `crates/cli/src/{parse,help}.rs`, `crates/cli/src/status*`, `status/**`, `crates/cli/src/doctor/**`, `crates/core/src/sync/**` only for a pure function that `status` needs (what the remote's copy lacks), `crates/host/**` for the detached start and the waiting if the drain's cannot be reused as it is (say why), tests beside each, `tests/e2e/tests/hooks.rs` only by a new test.
+Must not change: the other hooks, the drain, transport, formats, `docs/**` other than your report.
+
+## Acceptance
+
+1. `auto` true, level `ledger`: `git push origin main` returns at the speed of a push without it (measured, both in the report), and within the test's patience the remote has the ledger with the link of the pushed commit. `git push --dry-run` and a push that the remote rejects publish nothing new.
+2. `auto` false or unset: no process is started (recording host and an e2e test that looks for the process).
+3. The remembered error: the remote refuses → one `error` file, one log line; three more pushes start the process and it ends without a look (count the Git processes); `sync` by hand clears it.
+4. Signing required and the signing program fails → `unsigned` remembered, the signing program is called once in four pushes.
+5. Nothing asks: a fake `ssh` on the `PATH` records its arguments (`-o BatchMode=yes` present when the user set no ssh command; the user's `core.sshCommand` used unchanged when set); a credential helper that would prompt is never reached with a terminal (standard input is the null device).
+6. The hook never fails the push: with a register that cannot be written, a missing binary on the detached start, and a lock held for a minute, `git push` ends 0 in its usual time.
+7. Two pushes in a row: the second background sync ends when the first holds the lock, and the remote ends with everything.
+8. `status` for: never shared; shared and all there; records waiting; URLs changed; an error remembered; a purge unfinished; a push waiting. Each a test of the text and of `--json`. `status` starts no process with a URL and stays inside its time on the measuring fixture.
+9. Each `doctor` check has a test with the sentence that says what to do.
+10. `scripts/gate fast`; mutation check; hand trial in the report.
+
+## Out of scope
+
+A daemon, a schedule, retries with a delay, publishing from any other hook.

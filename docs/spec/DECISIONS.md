@@ -501,3 +501,13 @@ What the implementation of the transport found beyond the spike (M4-2a, the same
 
 **Not covered, and said by the commands and the documentation:** a copy at a URL that the remote's name no longer points to; objects on a forge until the forge prunes them; clones that never sync again.
 
+## D49. A transcript is fetched only when asked, kept under the remote's name, and never passed on (2026-12-24)
+
+**Decision.** ARCHITECTURE §5.5 "A transcript that is not here" and the additions to "Auto".
+
+1. *`--fetch`, not by itself.* A query that sometimes uses the network is slow or hangs when offline, can ask for a password, and breaks the rule that the user can list every network use (REQ-PRIV-001). The message of a command that lacks a transcript names the option.
+2. *Only `transcript` has it* (and `scrub`, which needs the content). `show` and `sessions` print what the ledger knows; the first prompt is in the manifest, which travels with the transcript, so a session that is not here is shown without it.
+3. *A fetched transcript is the remote's, not this clone's.* It is kept as the store's ref of that remote. If it became a session ref of this clone, the next `sync` to another remote at level `all` would publish a colleague's conversation to a place they never chose. Reading needs no such ref.
+4. *The automatic sync never asks and never repeats a failure.* It runs when nobody looks. A password prompt, a passphrase window or the same refusal at every push would make users turn the feature off, or worse, type a password into a window they did not expect.
+5. *No command to fetch all transcripts.* One session at a time is what the requirement asks; a mirror of every conversation of a team on every laptop is what the design avoids (D8).
+

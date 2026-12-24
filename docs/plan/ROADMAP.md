@@ -95,5 +95,6 @@ M4 starts with a spike packet in `tests/e2e` against plain Git remotes, before a
 | `M4-3-signing` | core, host, cli: the published commit signed by the user's Git under gitregister's name (D47), a commit that cannot be signed is not published, and the `signatures` result of `verify` | M4-2c |
 | `M4-4a-purge` | core, cli, host: `purge` (D48): tombstone, the session out of the store with its objects, on each remote the tombstone and the deletion of the ref, what is not finished kept in `purging/` and finished by `sync` | M4-2c |
 | `M4-4b-scrub` | core, cli: `scrub`: each current snapshot redacted again, replaced here and on the remotes, sent only where sending is allowed | M4-4a |
-| `M4-5-on-demand` | cli: a transcript that a command needs and that is not local; shallow and partial clones (REQ-NFR-009); `sync --after-push` | M4-2 |
+| `M4-5a-on-demand` | core, cli, host: `transcript --fetch` (D49): one session from a remote, checked, kept under the remote's name, read from there and never sent on; shallow and partial clones (REQ-NFR-009) | M4-2c |
+| `M4-5b-auto-status` | cli: `sync --after-push` started by `pre-push` (never asks, never repeats a remembered failure), and what `status` and `doctor` say about remotes | M4-2c, M4-3, M4-4a |
 | `M4-6-e2e` | acceptance tester: two clones and a bare remote; the sharing, transport and deletion rows of the scenario matrix, an offline clone that syncs later | M4-2 onwards |

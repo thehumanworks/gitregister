@@ -423,7 +423,7 @@ What `--json` prints (REQ-QUERY-006). One document on one line. A key marked `?`
 | `provider` | `{kind, agent?, client?, model?, version?}` |
 | `startedAt?`, `endedAt?`, `tokens?`, `title?` | from the current snapshot's entry and manifest |
 | `steps?` | `{prompts, tools, responses}` |
-| `transcript` | `{state, snapshot?, bytes?, format?, otherSnapshots, scrubbedSnapshots, removedAt?}`. `state` is one of `here`, `not here`, `never captured`, `purged`, `scrubbed`, `newer format`, `damaged`. `otherSnapshots` are the current snapshots besides the one shown, when the session diverged |
+| `transcript` | `{state, snapshot?, bytes?, format?, otherSnapshots, scrubbedSnapshots, removedAt?}`. `state` is one of `here` (in this clone's session ref, or in a store's ref of a remote: ARCHITECTURE §5.5), `not here`, `never captured`, `purged`, `scrubbed`, `newer format`, `damaged`. `otherSnapshots` are the current snapshots besides the one shown, when the session diverged |
 | `diverged` | whether more than one snapshot is current |
 | `parent?` | `{key, id}`: the session that started this one, when its entries name one (§3.3; where they disagree, the one of the current snapshot's entry). The text forms say it on the session's own line (`started by <the parent's digits>`), so that a sub-agent's session is never shown as if it stood alone (REQ-CAPTURE-010) |
 | `started?` | how many sessions name this one as their parent, among the entries that were read; absent when the ledger is over the limits within which it is read whole (`linksNotRead`), and 0 is written. The text forms say it when it is not 0 (`started 3 sessions`), and the text of `transcript` says both in its head |

@@ -1,0 +1,46 @@
+# M4-5a-on-demand: a transcript that is not here is fetched when asked
+
+Milestone: M4    Agent: implementer    Depends on: M4-2c-sync
+
+## Goal
+
+A colleague's session that this clone knows only from the ledger can be read: `git register transcript <session> --fetch` gets that one session from a remote, checks it, keeps it under the remote's name and prints it. Nothing else ever fetches a transcript, and a fetched one is never sent on.
+
+## Requirements
+
+- REQ-SYNC-007: transcripts are fetched on demand, one session at a time, when a command needs one.
+- REQ-NFR-009: when a transcript is missing, each command either works on what is present and says what was missing, or stops with exit 2; no result is reported as complete when it is not.
+- REQ-SYNC-006 (fetched data is validated and kept apart), REQ-PRIV-001, REQ-PRIV-002 (a purged session is never fetched or shown), REQ-NFR-008 must hold.
+
+## Design
+
+Fixed: ARCHITECTURE §5.5 "A transcript that is not here", §7.2, §7.3 (the row "Transcript not local"); FORMATS §4, §8 `transcript`; DECISIONS D49.
+
+- **Pure** (`crates/core/src/sync/demand.rs`, new): the order of remotes to ask (inputs: the remotes with `fetch` true, which ledger copies have an entry of the session); the judgment of a fetched tree against the local ledger (which snapshots are current and whole, which are refused and why) from values that the session-tree reader of M1-7 already gives; where content is read from (own ref first, then the remotes' in name order).
+- **The fetch** is `Transport::look` for one ref and `Transport::fetch` for one commit, with the store's lock; then the check; then the ref through a store plan. A failed check leaves no ref. Limits before content (a session tree's file count, the transcript size of `register.maxTranscriptBytes`).
+- **Reading.** `transcript`, and every reader of content behind `Store` (M2-5c moved them into `host`), finds a snapshot in this clone's session ref or in a store's ref of a remote; the availability `here` covers both. `show` and `sessions` take the first prompt from whichever manifest is here.
+- **Messages.** Without `--fetch`: the session is not here, which remotes' ledgers know it, and the exact command with `--fetch`. With `--fetch` and no remote that has it: says for each remote asked what it answered (no such ref, unreachable, refused by the check), status 2.
+- A purged session, a scrubbed snapshot and a session of a newer format are answered from the ledger before any network use.
+- `sync` must not publish from a remote's ref: one test with two remotes at level `all`.
+
+## Files
+
+May create or change: `crates/core/src/sync/demand.rs` and tests, `crates/cli/src/transcript.rs`, `transcript/**`, `crates/cli/src/{parse,help}.rs`, `crates/host/src/store_io/**` (reading content from a remote's ref; the plan step for that ref), `crates/cli/src/content.rs` or what M2-5c left of it, `crates/cli/tests/cli/transcript/**`, `crates/host/src/fake.rs`.
+Must not change: `crates/host/src/transport/**`, the selection of `sync`, formats, `docs/**` other than your report.
+
+## Acceptance
+
+Two clones and a bare remote; A shares a session at level `all`; B has run `fetch` only.
+
+1. B: `transcript <session>` → status 2, the message names `--fetch` and `origin`; no Git process with a URL ran. B: `transcript <session> --fetch` → prints the transcript; a second run without `--fetch` prints it too and starts no network process. `show` on B then has the first prompt.
+2. The code repository of B is unchanged byte for byte; the store has the ref `refs/register/remotes/origin/sessions/…` and no `refs/register/sessions/…` for that session.
+3. B shares a second remote at level `all` and syncs: the fetched session is not pushed there.
+4. A tampered tree on the remote, each its own test: a transcript whose bytes differ from its manifest; a manifest that does not hash to its ID; a snapshot without an entry in B's ledger; a tree over the file limit; a newer format. No ref is written, status 2, the reason is one of a closed list of words.
+5. A purged session: `--fetch` uses no network and says `purged`. After A purges and B syncs, B's fetched copy is gone (objects included at the next packing; the ref at once).
+6. Two remotes, the first unreachable: the second serves it, and the output says that the first could not be reached.
+7. A shallow clone and a partial clone of the code repository as B: the same results (both Gits).
+8. `scripts/gate fast`; mutation check; hand trial in the report.
+
+## Out of scope
+
+Fetching all transcripts, `show --fetch`, `sync --after-push` (M4-5b), ssh and http(s).
