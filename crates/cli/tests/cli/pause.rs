@@ -1,9 +1,13 @@
 //! `pause` and `resume`.
 
 use std::fs;
+use std::time::{Duration, Instant};
 
-use crate::Fixture;
+use register_host::{Host, Locked};
+
+use crate::disturbed::Disturbed;
 use crate::install::World;
+use crate::{Fixture, real, run_on};
 
 // REQ-PRIV-004: no hook leaves anything while it is paused, and each command says what is now the case.
 #[test]
@@ -66,4 +70,61 @@ fn a_state_directory_that_is_a_link_is_refused() {
         assert!(fixture.refused(arguments).contains("is a symbolic link"));
     }
     assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
+}
+
+const MAY_RUN: &str = "A drain may still be finishing one capture";
+
+// REQ-PRIV-004: `pause` returns when no drain is within a capture any more. Somebody else has the lock here for that drain.
+#[test]
+fn a_pause_waits_for_the_drain_that_runs() {
+    let fixture = Fixture::with_store("sha1");
+    let lock = format!("{}/lock", fixture.register());
+    let paused = format!("{}/state/paused", fixture.register());
+    for begins in ["Capture is paused: ", "Capture is paused already."] {
+        let mut drain = real(&fixture.code);
+        assert_eq!(drain.try_lock(&lock), Ok(Locked::Held));
+        let code = fixture.code.clone();
+        let pause = std::thread::spawn(move || run_on(&["pause"], real(&code)));
+        let start = Instant::now();
+        while !fs::exists(&paused).unwrap() {
+            assert!(start.elapsed() < Duration::from_secs(60));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!pause.is_finished());
+        drain.unlock(&lock).unwrap();
+        let ran = pause.join().unwrap();
+        assert_eq!((ran.status, ran.err.as_str()), (0, ""));
+        assert!(
+            ran.out.starts_with(begins) && !ran.out.contains(MAY_RUN),
+            "{}",
+            ran.out
+        );
+    }
+    // It did not keep the lock.
+    assert_eq!(real(&fixture.code).try_lock(&lock), Ok(Locked::Held));
+}
+
+// REQ-PRIV-004: it does not wait for ever, and says then what it does not know. Without locks a drain is known by its file.
+#[test]
+fn a_pause_says_that_a_drain_may_still_run() {
+    let fixture = Fixture::with_store("sha1");
+    let paused = format!("{}/state/paused", fixture.register());
+    let drains = format!("{}/state/drains", fixture.register());
+    let pause = |busy: usize, without_locks: bool| {
+        let mut machine = Disturbed::new(&fixture.code);
+        (machine.busy, machine.without_locks) = (busy, without_locks);
+        let _ = fs::remove_file(&paused);
+        let ran = run_on(&["pause"], &mut machine);
+        assert_eq!((ran.status, ran.err.as_str()), (0, ""));
+        assert!(ran.out.starts_with("Capture is paused: "), "{}", ran.out);
+        assert!(fs::exists(&paused).unwrap());
+        (ran.out.contains(MAY_RUN), machine.pauses)
+    };
+    assert_eq!(pause(usize::MAX, false), (true, 199));
+    assert_eq!(pause(3, false), (false, 3));
+    assert_eq!(pause(0, true), (false, 0));
+    let now = Disturbed::new(&fixture.code).now;
+    crate::write(&format!("{drains}/{now:020}-0011223344556677"), b"");
+    assert_eq!(pause(0, true), (true, 199));
 }

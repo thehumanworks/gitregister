@@ -55,6 +55,8 @@ struct Facts {
     hooked: Vec<&'static str>,
     recorded: Counted,
     waiting: Waiting,
+    /// For how many nanoseconds a drain seems to run, where the filesystem has no locks. Elsewhere nothing says it.
+    draining: Option<u64>,
     last_failure: Option<Failure>,
     disk: Count,
 }
@@ -88,6 +90,8 @@ fn gather(machine: &mut impl Machine, layout: Layout, program: &str) -> Result<F
             StoreState::Present => count(machine, &layout, program),
         },
         waiting: events::count(machine, &register, QUEUE, tried.as_ref())?,
+        // Not to know it takes nothing from the rest of the answer.
+        draining: drain::running(machine, &layout).unwrap_or(None),
         last_failure: last_failure::read(machine, &register)?,
         disk: disk(machine, &register, MAX_WALK)?,
         layout,

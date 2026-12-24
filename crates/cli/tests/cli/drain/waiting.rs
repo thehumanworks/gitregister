@@ -12,10 +12,10 @@ use super::{CLAUDE, CLAUDE_ID, CODEX, CODEX_ID, claude, codex, name, said, spoke
 use crate::disturbed::Disturbed;
 use crate::{Fixture, git, plant, run_on};
 
-const DAY: u64 = 86_400;
+pub const DAY: u64 = 86_400;
 
 /// The machine at a time.
-fn at(fixture: &Fixture, seconds: u64) -> Disturbed {
+pub fn at(fixture: &Fixture, seconds: u64) -> Disturbed {
     let mut machine = Disturbed::new(&fixture.code);
     machine.now = (BEGIN + seconds) * 1_000_000_000;
     machine
@@ -28,7 +28,7 @@ fn until_the_commit(text: &str) -> &str {
 }
 
 /// A repository in which a session of Codex made a commit at second 11, and its transcript, which stops before that.
-fn behind() -> (Fixture, CommitId, String, String) {
+pub fn behind() -> (Fixture, CommitId, String, String) {
     let fixture = Fixture::with_store("sha1");
     let commit = fixture.commit(11, &["x"]);
     let text = fixture.told(CODEX, &commit);
@@ -49,7 +49,7 @@ fn behind() -> (Fixture, CommitId, String, String) {
 }
 
 impl Fixture {
-    fn tried(&self) -> String {
+    pub fn tried(&self) -> String {
         let path = format!("{}/state/tried", self.register());
         fs::read_to_string(path).unwrap_or_default()
     }
@@ -315,10 +315,10 @@ fn a_ledger_of_a_newer_format_stops_the_drain() {
     }
 }
 
-// REQ-PRIV-004, REQ-LINK-008: while capture is paused no transcript is read for a commit either. What is stored decides, and
-// what is not stored is not known.
+// REQ-PRIV-004, REQ-LINK-008: while capture is paused no transcript is read for a commit either. The commit needs what the
+// pause holds back, so it waits with it, and is decided when the person goes on.
 #[test]
-fn a_commit_opens_no_transcript_while_capture_is_paused() {
+fn a_commit_waits_while_capture_is_paused() {
     for is_stored in [true, false] {
         let fixture = Fixture::with_store("sha1");
         let session = claude(CLAUDE_ID);
@@ -332,18 +332,27 @@ fn a_commit_opens_no_transcript_while_capture_is_paused() {
         let state = format!("{}/state/paused", fixture.register());
         crate::write(&state, b"");
         // It has grown since.
-        fixture.place("p/s.jsonl", format!("{text}{{}}\n"));
+        let grown = format!("{text}{{}}\n");
+        fixture.place("p/s.jsonl", &grown);
         fixture.stop(2, &session, &transcript);
         fixture.queue_commit(3, 60, &commit);
-        let mut machine = Disturbed::new(&fixture.code);
-        fixture.drain_with(&mut machine);
-        assert_eq!(machine.reads_of(&transcript), 0, "{is_stored}");
+        // More often than an event that fails is tried.
+        for _ in 0..4 {
+            let mut machine = Disturbed::new(&fixture.code);
+            fixture.drain_with(&mut machine);
+            assert_eq!(machine.reads_of(&transcript), 0, "{is_stored}");
+        }
         assert_eq!(fixture.log(), "", "{is_stored}");
-        assert!(fixture.queued().contains(&name(2)), "{is_stored}");
+        assert_eq!(fixture.queued(), [name(2), name(3)], "{is_stored}");
         let stored: &[_] = if is_stored { &[text] } else { &[] };
         assert_eq!(fixture.stored(&session), stored);
+        assert_eq!(fixture.links(&commit), []);
+
+        std::fs::remove_file(&state).unwrap();
+        fixture.drain_with(&mut Disturbed::new(&fixture.code));
+        assert_eq!(fixture.queued(), [""; 0]);
+        assert_eq!(fixture.stored(&session), [grown]);
         let expected = link(session, "assisted", &["files:1"]);
-        let expected = is_stored.then_some(expected);
-        assert_eq!(fixture.links(&commit), Vec::from_iter(expected));
+        assert_eq!(fixture.links(&commit), [expected]);
     }
 }

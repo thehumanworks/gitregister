@@ -197,3 +197,23 @@ fn neither_the_order_nor_a_repeat_matters() {
         split == whole && again == whole && repeated == whole
     });
 }
+
+// ARCHITECTURE section 5.2, "Decided again": a session of which only markers told is silent, however many they are.
+#[test]
+fn a_session_is_silent_while_it_only_began() {
+    for (events, is_silent) in [
+        (&[(5, Phase::Start)][..], true),
+        (&[(5, Phase::Start), (6, Phase::Start)], true),
+        (&[(5, Phase::Stop), (6, Phase::Start)], true),
+        (&[(5, Phase::Stop)], false),
+        (&[(5, Phase::End)], false),
+        (&[(5, Phase::Start), (6, Phase::Stop)], false),
+        (&[(5, Phase::Start), (5, Phase::Stop)], false),
+    ] {
+        let events = events.iter();
+        let events: Vec<_> = events
+            .map(|(at, phase)| session(*at, ONE, *phase))
+            .collect();
+        assert_eq!(fold(&events).is_silent(), is_silent, "{events:?}");
+    }
+}

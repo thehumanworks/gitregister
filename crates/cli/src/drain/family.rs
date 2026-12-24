@@ -3,12 +3,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use register_core::drain::round::{LookAt, SearchFor, Searched};
-use register_core::drain::{Family, Fault, Looked, SubSessions};
+use register_core::drain::{Family, Fault, Looked, Refused, SubSessions};
 use register_core::event::AbsolutePath;
 use register_core::ids::SessionKey;
 
 use super::look::Looker;
-use super::places::{Child, Started, find, format_of, started};
+use super::places::{Child, Started, format_of, started};
+use super::search::{MAX_LOOKED, find};
 use crate::machine::Machine;
 
 /// A session with those that it started, before any of them is looked at.
@@ -24,10 +25,21 @@ struct Relatives {
 /// One of them.
 struct Relative {
     session: SessionKey,
-    path: String,
-    /// Why it is not looked at: its file could not be read, or the files of those that it started could not be listed. That
-    /// must not look like a session that started nobody.
-    fault: Option<Fault>,
+    /// Its files. Only a Codex thread can have more than one, and then the one that began it is the first.
+    files: Vec<String>,
+    /// What is said of it without a look at it: its file lies outside the folders or could not be read, or the files of those
+    /// that it started could not be listed. That must not look like a session that started nobody.
+    known: Option<Looked>,
+}
+
+impl Relative {
+    fn known(session: SessionKey, path: &str, looked: Looked) -> Relative {
+        Relative {
+            session,
+            files: vec![path.to_string()],
+            known: Some(looked),
+        }
+    }
 }
 
 impl Relatives {
@@ -41,11 +53,21 @@ impl Relatives {
 impl<M: Machine> Looker<'_, '_, '_, '_, M> {
     /// Looks at sessions, each with those that it started.
     pub fn families(&mut self, asks: &[LookAt<'_>]) -> BTreeMap<SessionKey, Family> {
-        if asks.is_empty() {
+        self.families_and(asks, &[])
+    }
+
+    /// The same, and asks what the store has of `others`.
+    fn families_and(
+        &mut self,
+        asks: &[LookAt<'_>],
+        others: &[&SessionKey],
+    ) -> BTreeMap<SessionKey, Family> {
+        if asks.is_empty() && others.is_empty() {
             return BTreeMap::new();
         }
         let relatives: Vec<Relatives> = asks.iter().map(|ask| self.relatives(ask)).collect();
-        self.prepare(relatives.iter().flat_map(Relatives::sessions));
+        let sessions = relatives.iter().flat_map(Relatives::sessions);
+        self.prepare(sessions.chain(others.iter().copied()));
         let asks = asks.iter().zip(&relatives);
         asks.map(|(ask, relatives)| (ask.session.clone(), self.family(ask, relatives)))
             .collect()
@@ -59,14 +81,15 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
     ) -> (BTreeMap<SessionKey, Family>, BTreeMap<SessionKey, Searched>) {
         let mut searched = BTreeMap::new();
         let mut found = Vec::new();
+        let mut absent = Vec::new();
         for search in searches {
             let session = search.session;
-            match find(self.machine, session, search.worktree.as_str()) {
+            let places = &mut self.places;
+            let worktree = search.worktree.as_str();
+            match find(places, self.machine, session, worktree, MAX_LOOKED) {
                 Ok(path) => match path.as_deref().and_then(AbsolutePath::new) {
                     Some(transcript) => found.push((search, transcript)),
-                    None => {
-                        searched.insert(session.clone(), Searched::NotFound);
-                    }
+                    None => absent.push(session),
                 },
                 Err(_) => {
                     let failed = Searched::Failed(Fault::Unreadable);
@@ -81,7 +104,18 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
             is_required: search.is_required,
         });
         let all: Vec<LookAt<'_>> = asks.iter().cloned().chain(of_found).collect();
-        let mut families = self.families(&all);
+        let mut families = self.families_and(&all, &absent);
+        for session in absent {
+            // Somebody imported it, or another file of it was captured, and the store says enough.
+            let stored = match self.stored_facts(session) {
+                Some(facts) => Searched::Stored {
+                    transcript: self.captured_from(session),
+                    family: Box::new(Family::alone(Looked::AsCaptured(facts))),
+                },
+                None => Searched::NotFound,
+            };
+            searched.insert(session.clone(), stored);
+        }
         for (search, transcript) in &found {
             if let Some(family) = families.remove(search.session) {
                 let found = Searched::Found {
@@ -94,7 +128,8 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
         for (session, family) in &mut families {
             if matches!(
                 family.main,
-                Looked::Failed(Fault::Missing | Fault::Unreadable) | Looked::Refused(_)
+                Looked::Failed(Fault::Missing | Fault::Unreadable | Fault::Parts)
+                    | Looked::Refused(_)
             ) && let Some(facts) = self.stored_facts(session)
             {
                 family.main = Looked::AsCaptured(facts);
@@ -124,6 +159,17 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
                     let parent = one.parent.as_ref();
                     !members.contains(&one.session) && parent.is_some_and(|of| members.contains(of))
                 };
+                if !self.places.folders.have(self.machine, format, &child.path) {
+                    // Whose it is says its place alone, because it is not read.
+                    let guess = child.guess.clone();
+                    if let Some(session) = guess.filter(|one| !members.contains(one)) {
+                        members.insert(session.clone());
+                        room.add(level, session.clone(), Looked::Purged);
+                        let outside = Looked::Refused(Refused::Outside);
+                        subs.push((level, Relative::known(session, &child.path, outside)));
+                    }
+                    continue;
+                }
                 let relative = match started(self.machine, format, &child.path, limit) {
                     Ok(started) => match started.filter(is_new) {
                         Some(started) => {
@@ -137,16 +183,15 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
                     Err(error) if error.is_not_found() => continue,
                     // It is a file of the session that has this place, and another try can go better.
                     Err(_) => match child.guess.clone().filter(|one| !members.contains(one)) {
-                        Some(session) => Relative {
-                            session,
-                            path: child.path.clone(),
-                            fault: Some(Fault::Unreadable),
-                        },
+                        Some(session) => {
+                            let unreadable = Looked::Failed(Fault::Unreadable);
+                            Relative::known(session, &child.path, unreadable)
+                        }
                         None => continue,
                     },
                 };
                 members.insert(relative.session.clone());
-                room.add(level, relative.session.clone(), Looked::Skipped);
+                room.add(level, relative.session.clone(), Looked::Purged);
                 subs.push((level, relative));
             }
             children = next;
@@ -162,17 +207,32 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
     /// One session, and the files that can be of those that it started.
     fn relative(&mut self, session: &SessionKey, path: &str) -> (Relative, Vec<Child>) {
         let format = format_of(session);
-        let children = self.places.children(self.machine, format, session, path);
-        let (children, fault) = match children {
-            Ok(children) => (children, None),
-            Err(fault) => (Vec::new(), Some(fault)),
+        let known = |looked| (Relative::known(session.clone(), path, looked), Vec::new());
+        if !self.places.folders.have(self.machine, format, path) {
+            return known(Looked::Refused(Refused::Outside));
+        }
+        let files = match self.places.parts(self.machine, session, path) {
+            Ok(files) => files,
+            Err(fault) => return known(Looked::Failed(fault)),
         };
-        let relative = Relative {
-            session: session.clone(),
-            path: path.to_string(),
-            fault,
-        };
-        (relative, children)
+        for file in &files {
+            if !self.places.folders.have(self.machine, format, file) {
+                return known(Looked::Refused(Refused::Outside));
+            }
+        }
+        // The sessions that it started began after its first file.
+        let first = files.first().map_or(path, String::as_str);
+        match self.places.children(self.machine, format, session, first) {
+            Ok(children) => {
+                let relative = Relative {
+                    session: session.clone(),
+                    files,
+                    known: None,
+                };
+                (relative, children)
+            }
+            Err(fault) => known(Looked::Failed(fault)),
+        }
     }
 
     /// Looks at everything that `ask` is about.
@@ -192,13 +252,18 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
     }
 
     fn member(&mut self, ask: &LookAt<'_>, relative: &Relative) -> Looked {
-        if let Some(fault) = relative.fault {
-            return Looked::Failed(fault);
+        if let Some(known) = &relative.known {
+            return known.clone();
         }
         if let Some(looked) = self.seen.get(&relative.session) {
             return looked.clone();
         }
-        let looked = self.look(&relative.session, &relative.path, ask.last, ask.is_required);
+        let looked = self.look(
+            &relative.session,
+            &relative.files,
+            ask.last,
+            ask.is_required,
+        );
         self.seen.insert(relative.session.clone(), looked.clone());
         looked
     }

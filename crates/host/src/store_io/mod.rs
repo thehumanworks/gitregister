@@ -23,7 +23,7 @@ pub use ledger::LedgerPart;
 pub use leftovers::{InTheWay, Leftover, Leftovers, Tidied};
 pub use objects::Object;
 pub use pack::Packed;
-pub use session::{SessionContent, SessionManifests};
+pub use session::{SessionContent, SessionManifests, SnapshotFiles};
 pub use sessions::ReadSession;
 
 use register_core::session_tree::MAX_SNAPSHOTS;

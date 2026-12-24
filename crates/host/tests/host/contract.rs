@@ -464,6 +464,42 @@ fn the_entries_of_a_directory_are_shown_until_it_is_enough() {
     });
 }
 
+// REQ-CAPTURE-008: a directory without a name that is not UTF-8 stays as it is, and nothing is made for them.
+#[test]
+fn only_names_that_are_not_utf8_are_moved() {
+    on_both(|host, root| {
+        host.append(&format!("{root}/events/a"), b"x").unwrap();
+        let (events, aside) = (format!("{root}/events"), format!("{root}/aside"));
+        assert_eq!(host.move_unnamed(&events, &aside), Ok(0));
+        assert_eq!(host.read_file(&format!("{events}/a"), 9), Ok(b"x".to_vec()));
+        assert!(host.metadata(&aside).unwrap_err().is_not_found());
+    });
+    let mut fake = FakeHost::new();
+    fake.append("/events/a", b"x").unwrap();
+    fake.unnamed.insert("/events".to_string(), 3);
+    let mut seen = Vec::new();
+    fake.visit_dir("/events", &mut |name, _| {
+        seen.push(name.map(str::to_string));
+        seen.len() < 4
+    })
+    .unwrap();
+    assert_eq!(seen, [None, None, None, Some("a".to_string())]);
+    assert_eq!(fake.list_dir("/events").unwrap().not_utf8, 3);
+    assert_eq!(fake.move_unnamed("/events", "/events/failed"), Ok(3));
+    assert_eq!(fake.unnamed["/events/failed"], 3);
+    assert_eq!(fake.move_unnamed("/events", "/events/failed"), Ok(0));
+    assert_eq!(fake.unnamed.len(), 1);
+    // A call moves as many as are listed at most.
+    fake.unnamed
+        .insert("/many".to_string(), MAX_DIR_ENTRIES + 2);
+    for moved in [MAX_DIR_ENTRIES, 2, 0] {
+        assert_eq!(fake.move_unnamed("/many", "/aside"), Ok(moved));
+    }
+    assert_eq!(fake.unnamed["/aside"], MAX_DIR_ENTRIES + 2);
+    assert_eq!(fake.move_unnamed("/none", "/other"), Ok(0));
+    assert!(!fake.unnamed.contains_key("/other"));
+}
+
 // REQ-INST-003: a question about the lock changes nothing.
 #[test]
 fn a_probe_of_a_lock_does_not_create_or_keep_it() {

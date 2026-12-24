@@ -7,12 +7,17 @@ mod families;
 mod killed;
 mod leftovers;
 mod measure;
+mod named;
+mod outside;
+mod parts;
 mod quiet;
 mod readers;
 mod refused;
 mod stale;
 mod together;
+mod unlocked;
 mod waiting;
+mod withheld;
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -85,9 +90,22 @@ pub fn name(number: u64) -> String {
 }
 
 impl Fixture {
-    /// Writes a file below the directory of the fixture that was changed long ago, and gives its path.
+    /// The path of a file of an agent: `p` is the directory of a project of Claude Code, and `c` the folder of Codex. Every
+    /// other name is below the directory of the fixture, where no agent keeps transcripts.
+    pub fn of_agent(&self, name: &str) -> String {
+        for folder in ["home/.claude/projects", "home/.codex/sessions"] {
+            fs::create_dir_all(self.dir.at(folder)).unwrap();
+        }
+        self.dir.at(&match name.split_once('/') {
+            Some(("p", _)) => format!("home/.claude/projects/{name}"),
+            Some(("c", rest)) => format!("home/.codex/sessions/{rest}"),
+            _ => name.to_string(),
+        })
+    }
+
+    /// Writes a file of [`Fixture::of_agent`] that was changed long ago, and gives its path.
     pub fn place(&self, name: &str, content: impl AsRef<[u8]>) -> String {
-        let path = self.dir.at(name);
+        let path = self.of_agent(name);
         crate::write(&path, content.as_ref());
         let time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_790_000_000);
         let file = File::options().write(true).open(&path).unwrap();
@@ -286,7 +304,7 @@ fn a_session_that_grows_has_one_current_snapshot() {
 fn a_start_is_remembered_and_nothing_is_captured() {
     let fixture = Fixture::with_store("sha1");
     let session = claude(CLAUDE_ID);
-    let transcript = fixture.dir.at("not/yet.jsonl");
+    let transcript = fixture.of_agent("p/yet.jsonl");
     fixture.queue(1, said(Phase::Start, &session, &transcript));
     fixture.drain();
     assert_eq!(fixture.states(), all_states(&session)[2..]);

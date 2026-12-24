@@ -81,6 +81,12 @@ pub enum Kind {
     Panic,
     /// A session started more sessions than are taken.
     LeftOut,
+    /// A transcript lies outside the folders where its agent keeps them.
+    Outside,
+    /// The files of one session do not fit together.
+    Parts,
+    /// The file that says which format the ledger has could not be read.
+    Format,
 }
 
 impl Kind {
@@ -106,6 +112,9 @@ impl Kind {
             Kind::Newer => "newer",
             Kind::Panic => "panic",
             Kind::LeftOut => "left-out",
+            Kind::Outside => "outside",
+            Kind::Parts => "parts",
+            Kind::Format => "format",
         }
     }
 }
@@ -123,6 +132,8 @@ impl From<drain::Kind> for Kind {
             drain::Kind::Limit => Kind::Limit,
             drain::Kind::LeftOut => Kind::LeftOut,
             drain::Kind::Newer => Kind::Newer,
+            drain::Kind::Outside => Kind::Outside,
+            drain::Kind::Parts => Kind::Parts,
         }
     }
 }

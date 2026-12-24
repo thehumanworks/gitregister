@@ -112,6 +112,15 @@ impl Fixture {
         assert_eq!((ran.status, ran.err.as_str()), (0, ""));
         links_in(&ran.json())
     }
+
+    /// The same at a time, when a commit can still wait.
+    pub fn links_at(&self, commit: &CommitId, seconds: u64) -> Vec<Link> {
+        let mut machine = Disturbed::new(&self.code);
+        machine.now = (BEGIN + seconds) * 1_000_000_000;
+        machine.drains = true;
+        let ran = run_on(&["show", commit.as_str(), "--json"], &mut machine);
+        links_in(&ran.json())
+    }
 }
 
 /// The links in a document of `show` about one commit.
@@ -288,11 +297,13 @@ fn a_commit_is_decided_from_what_is_stored() {
         (true, "no file"),
         (true, "of another session"),
         (true, "too large"),
+        (true, "beside another file"),
     ] {
         let fixture = Fixture::with_store("sha1");
         let commit = fixture.commit(11, &["x"]);
         let session = codex(CODEX_ID);
-        let transcript = fixture.place("c/s.jsonl", fixture.told(CODEX, &commit));
+        let own = |id: &str| format!("c/2026/11/03/rollout-2026-11-03T08-00-00-{id}.jsonl");
+        let transcript = fixture.place(&own(CODEX_ID), fixture.told(CODEX, &commit));
         fixture.stop(1, &session, &transcript);
         fixture.drain();
         fs::remove_file(&transcript).unwrap();
@@ -302,6 +313,10 @@ fn a_commit_is_decided_from_what_is_stored() {
             "too large" => {
                 fs::write(&transcript, [b'x'; 2000]).unwrap();
                 fixture.configure("register.maxTranscriptBytes", "1000");
+            }
+            "beside another file" => {
+                fixture.place(&own(CODEX_ID), CODEX);
+                fixture.place(&own(&format!("{CODEX_ID}_x")), CLAUDE);
             }
             _ => {}
         }

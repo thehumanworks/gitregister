@@ -26,5 +26,6 @@ pub use log::{About, Kind, LogLine, Operation};
 pub use look::{Family, Fault, Looked, Refused, SubSessions};
 pub use queue::{Batch, Carried, Content, FAILED, File, MAX_EVENTS, Queued, batch};
 pub use sessions::SessionState;
+pub(crate) use state::envelope;
 pub use state::{Parsed, StateError};
 pub use tried::Tried;

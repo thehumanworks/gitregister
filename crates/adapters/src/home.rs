@@ -16,7 +16,31 @@ pub fn own_directory(format: Format, variable: impl Fn(&str) -> Option<String>) 
     let variable = |name| variable(name).filter(|value| !value.is_empty());
     let directory = match variable(moved) {
         Some(directory) => directory,
-        None => [variable("HOME")?.trim_end_matches('/'), "/", usual].concat(),
+        None => below_home(variable("HOME")?, usual),
     };
     directory.starts_with('/').then_some(directory)
+}
+
+fn below_home(home: String, name: &str) -> String {
+    [home.trim_end_matches('/'), "/", name].concat()
+}
+
+/// Every own directory that the agent can have had here: the one of its variable and the usual one, because a session can
+/// have been started with the variable and another one without it. None for a format that no single agent writes.
+pub fn own_directories(format: Format, variable: impl Fn(&str) -> Option<String>) -> Vec<String> {
+    let moved = own_directory(format, &variable);
+    let usual = own_directory(format, |name| variable(name).filter(|_| name == "HOME"));
+    let mut directories: Vec<String> = moved.into_iter().chain(usual).collect();
+    directories.dedup();
+    directories
+}
+
+/// The directories in the own directory of the agent that hold transcripts and nothing else (ARCHITECTURE section 7.2).
+/// Codex moves the file of a thread that a person archives from the first one to the second.
+pub fn transcript_folders(format: Format) -> &'static [&'static str] {
+    match format {
+        Format::ClaudeCodeJsonl => &["projects"],
+        Format::CodexJsonl => &["sessions", "archived_sessions"],
+        Format::GenericJsonl => &[],
+    }
 }

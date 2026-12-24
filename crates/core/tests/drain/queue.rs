@@ -114,7 +114,8 @@ fn damaged_files_are_told_from_those_that_are_left() {
     }
 }
 
-// REQ-CAPTURE-009: at most 10,000 events, the oldest first. Files that the drain does not handle take no room.
+// REQ-CAPTURE-009: at most 10,000 events, the oldest first, and those of sessions before the others. Files that the drain
+// does not handle take no room.
 #[test]
 fn a_batch_has_a_limit_and_says_whether_more_wait() {
     let most = MAX_EVENTS as u64;
@@ -130,11 +131,18 @@ fn a_batch_has_a_limit_and_says_whether_more_wait() {
     assert_eq!(whole.sessions.len() + whole.commits.len(), MAX_EVENTS);
     assert!(!whole.more);
     let batch = of(files(most + 1));
-    assert_eq!(names(&batch.sessions), names(&whole.sessions));
-    assert_eq!(names(&batch.commits), names(&whole.commits));
+    // The one more is a session, so the last commit has no place.
+    assert_eq!(batch.sessions.last().unwrap().name, name(100 + most));
+    assert_eq!(batch.sessions.len(), whole.sessions.len() + 1);
+    let taken = whole.commits.len() - 1;
+    assert_eq!(names(&batch.commits), names(&whole.commits)[..taken]);
     assert!(batch.more);
     assert_eq!(batch.left.len(), 50);
-    assert_eq!(batch.sessions.last().unwrap().name, name(100 + most - 2));
+
+    let sessions = (0..=most).map(|n| file(name(100 + n), a_session()));
+    let batch = of(sessions.chain([file(name(1), a_commit())]).collect());
+    assert_eq!((batch.sessions.len(), batch.commits.len()), (MAX_EVENTS, 0));
+    assert!(batch.more);
 }
 
 // REQ-CAPTURE-009

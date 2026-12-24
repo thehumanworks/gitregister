@@ -1,6 +1,6 @@
 //! The own directory of each agent.
 
-use register_adapters::{Format, own_directory};
+use register_adapters::{Format, own_directories, own_directory, transcript_folders};
 
 /// The names and the values.
 type Variables<'a> = &'a [(&'a str, &'a str)];
@@ -53,4 +53,45 @@ fn an_agent_has_a_directory_of_its_own() {
         });
         assert_eq!(found.as_deref(), *expected, "{format:?} {variables:?}");
     }
+}
+
+// REQ-NFR-008 (ARCHITECTURE section 7.2): a session that was started without the variable has its file in the usual place,
+// so both count.
+#[test]
+fn an_agent_can_have_two_directories() {
+    let (claude, codex) = (Format::ClaudeCodeJsonl, Format::CodexJsonl);
+    let cases: &[(Format, Variables, &[&str])] = &[
+        (claude, &[("HOME", "/me")], &["/me/.claude"]),
+        (
+            claude,
+            &[("HOME", "/me"), ("CLAUDE_CONFIG_DIR", "/c")],
+            &["/c", "/me/.claude"],
+        ),
+        (
+            codex,
+            &[("HOME", "/me"), ("CODEX_HOME", "/me/.codex")],
+            &["/me/.codex"],
+        ),
+        (codex, &[("CODEX_HOME", "/c")], &["/c"]),
+        // It leads nowhere that is known, and the usual place is still one.
+        (
+            claude,
+            &[("HOME", "/me"), ("CLAUDE_CONFIG_DIR", "c")],
+            &["/me/.claude"],
+        ),
+        (claude, &[("CLAUDE_CONFIG_DIR", "")], &[]),
+        (Format::GenericJsonl, &[("HOME", "/me")], &[]),
+    ];
+    for (format, variables, expected) in cases {
+        let found = own_directories(*format, |name| {
+            let mut variables = variables.iter();
+            let found = variables.find(|(other, _)| *other == name);
+            found.map(|(_, value)| value.to_string())
+        });
+        assert_eq!(found, *expected, "{format:?} {variables:?}");
+    }
+    assert_eq!(transcript_folders(claude), ["projects"]);
+    let codex = transcript_folders(codex);
+    assert_eq!(codex, ["sessions", "archived_sessions"]);
+    assert_eq!(transcript_folders(Format::GenericJsonl), [""; 0]);
 }

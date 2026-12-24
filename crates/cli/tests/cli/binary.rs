@@ -15,7 +15,7 @@ pub fn shell(script: &str, cwd: &str, path: &str) -> Output {
         .current_dir(cwd)
         .env_clear()
         .env("PATH", path)
-        .env("HOME", "/dev/null")
+        .env("HOME", crate::home_of(cwd))
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("MANPATH", "/dev/null")
         .stdin(Stdio::null())

@@ -140,6 +140,12 @@ pub trait Host {
         path: &str,
         see: &mut dyn FnMut(Option<&str>, EntryKind) -> bool,
     ) -> Result<(), HostError>;
+    /// Moves the entries of a directory whose names are not UTF-8, and which no other call can name, into the directory
+    /// `aside`, where they keep their names. It takes no more than [`crate::MAX_DIR_ENTRIES`] and says how many it moved. One
+    /// that cannot be moved stays. A host that has no such names moves none.
+    fn move_unnamed(&mut self, _path: &str, _aside: &str) -> Result<usize, HostError> {
+        Ok(0)
+    }
     /// What the filesystem says about a file or a directory. A symbolic link is not followed.
     fn metadata(&mut self, path: &str) -> Result<Metadata, HostError>;
     /// The same about what a symbolic link leads to in the end. For anything else it is what [`Host::metadata`] says.

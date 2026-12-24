@@ -82,6 +82,11 @@ impl Env {
         Started::new(command, input).wait()
     }
 
+    /// The scratch home directory.
+    pub fn home(&self) -> PathBuf {
+        self.root.join("home")
+    }
+
     /// The directory that holds the link named `git-register`.
     pub fn bin(&self) -> PathBuf {
         self.root.join("bin")

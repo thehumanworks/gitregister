@@ -80,7 +80,7 @@ fn a_session_of_codex_is_captured_with_its_sub_agents() {
     let fixture = Fixture::with_store("sha1");
     let main = codex(CODEX_ID);
     let place = |day: &str, id: &str, text: &str| {
-        let name = format!("codex/sessions/{day}/rollout-2026-11-03T09-00-00-{id}.jsonl");
+        let name = format!("c/{day}/rollout-2026-11-03T09-00-00-{id}.jsonl");
         fixture.place(&name, text)
     };
     let transcript = place("2026/11/03", CODEX_ID, CODEX);
@@ -96,8 +96,8 @@ fn a_session_of_codex_is_captured_with_its_sub_agents() {
     let early = CODEX_SUB_ID.replace("1b2c", "3b2c");
     let early_text = CODEX_SUB.replace(CODEX_SUB_ID, &early);
     place("2026/11/02", &early, &early_text);
-    fixture.place("codex/sessions/2026/11/04/rollout-x.jsonl.zst", "x");
-    fixture.place("codex/sessions/2026/11/04/rollout-empty.jsonl", "");
+    fixture.place("c/2026/11/04/rollout-x.jsonl.zst", "x");
+    fixture.place("c/2026/11/04/rollout-empty.jsonl", "");
 
     fixture.stop(1, &main, &transcript);
     // Its clock says a day after all of these.
@@ -123,7 +123,7 @@ fn more_than_1000_sub_agents_are_counted() {
     let mut machine = Disturbed::new(&fixture.code);
     fixture.drain_with(&mut machine);
     assert_eq!(fixture.ledger().sessions().len(), 1001);
-    let last = fixture.dir.at("p/s/subagents/agent-1000.jsonl");
+    let last = fixture.of_agent("p/s/subagents/agent-1000.jsonl");
     assert_eq!(machine.reads_of(&last), 0);
     let expected = format!(
         "drain-capture left-out left-out=1 session={}",

@@ -66,12 +66,16 @@ fn a_line_of_the_drain_has_the_form_of_the_log() {
         ..line(Operation::Queue, Of::LeftOut, None)
     };
     let commit = line(Operation::Link, Of::Git, Some(commit));
+    let outside = line(Operation::Capture, Of::Outside, None);
+    let parts = line(Operation::Capture, Of::Parts, None);
     for (line, expected) in [
         (
             failed,
             format!("drain-capture other-session events=2 tries=3 session={id}"),
         ),
         (left_out, "drain-queue left-out left-out=7".to_string()),
+        (outside, "drain-capture outside".to_string()),
+        (parts, "drain-capture parts".to_string()),
         (commit, format!("drain-link git commit={}", &id[..40])),
     ] {
         let mut host = FakeHost::new();

@@ -16,14 +16,14 @@ use crate::binary::{path, shell};
 use crate::disturbed::Disturbed;
 use crate::run_on;
 use crate::scope::{claude_session, with};
-use crate::{Fixture, Footprint, git};
+use crate::{Fixture, Footprint, git, plant};
 
 // REQ-CAPTURE-008: a transcript that is not there is looked for three times.
 #[test]
 fn an_event_without_a_transcript_is_tried_three_times() {
     let fixture = Fixture::with_store("sha1");
     let session = claude(CLAUDE_ID);
-    let transcript = fixture.dir.at("p/late.jsonl");
+    let transcript = fixture.of_agent("p/late.jsonl");
     let tried = || {
         let path = format!("{}/state/tried", fixture.register());
         fs::read_to_string(path).unwrap_or_default()
@@ -247,4 +247,35 @@ fn events_of_rewrites_are_left_alone() {
     };
     assert_eq!(events(fixture.everything()), events(before));
     assert_eq!(Footprint::of(&fixture.code), code);
+}
+
+// REQ-NFR-007, FORMATS section 4: also when the transcript did not change since its capture, so that nobody reads it, the
+// tree of a newer version is seen, and the answer is the one that a changed transcript gets.
+#[test]
+fn an_unchanged_session_of_a_newer_version_is_left_alone() {
+    let fixture = Fixture::with_store("sha1");
+    let session = claude(CLAUDE_ID);
+    let transcript = fixture.place("p/s.jsonl", CLAUDE);
+    fixture.stop(1, &session, &transcript);
+    fixture.drain();
+    let (store, name) = (fixture.store(), session_ref(session.id().as_str()).unwrap());
+    let paths = git(&store, &["ls-tree", "-r", "--name-only", &name]);
+    let files = paths.lines().map(|path| {
+        let content = match path {
+            "format" => "gitregister-session 2\n".to_string(),
+            _ => git(&store, &["cat-file", "blob", &format!("{name}:{path}")]),
+        };
+        plant::file(path, content.as_bytes())
+    });
+    let planted = plant::commit(&store, &files.collect::<Vec<_>>());
+    plant::point(&store, &name, planted.as_str());
+    let before = (fixture.refs(), fixture.states());
+    fixture.stop(2, &session, &transcript);
+    let mut machine = Disturbed::new(&fixture.code);
+    fixture.drain_with(&mut machine);
+    assert_eq!(machine.reads_of(&transcript), 0);
+    let line = format!("drain-capture newer session={}", session.id().as_str());
+    assert_eq!(fixture.logged(), [line]);
+    assert_eq!((fixture.refs(), fixture.states()), before);
+    assert_eq!(fixture.queued(), [""; 0]);
 }

@@ -22,6 +22,9 @@ pub enum Fault {
     Unreadable,
     /// Git failed.
     Git,
+    /// The files of a Codex thread cannot be read as one transcript (FORMATS section 5.4). One that is only begun can be
+    /// whole the next time.
+    Parts,
 }
 
 /// Why a transcript is not stored, now or at any other try.
@@ -35,6 +38,8 @@ pub enum Refused {
     Limit,
     /// What the store has of the session is of a newer format (FORMATS section 4), which this version does not write over.
     Newer,
+    /// Its file does not lie in a folder where the agent keeps transcripts (ARCHITECTURE section 7.2). It was not read.
+    Outside,
 }
 
 impl From<&Refusal> for Refused {
@@ -66,11 +71,14 @@ pub enum Looked {
     },
     /// The session was purged. The transcript was not read.
     Purged,
-    /// The user does not want the transcript: `register.exclude` names it, or capture is paused.
-    Skipped,
+    /// `register.exclude` names a file of it. No link names the session either.
+    Excluded,
+    /// Capture is paused, and the transcript is not as it was at the last capture. It was not read, and what the store has
+    /// says too little.
+    Paused,
     Refused(Refused),
-    /// The shell holds as much in this round as it wants to, and the next round asks again. Of a question that is
-    /// required it must not say so, for the sub-sessions either: a drain that takes too little in a round never ends.
+    /// The shell holds as much in this round as it wants to, and the next round asks again. A shell that holds nothing yet
+    /// must not say so, nor may it of a question that is required: a drain that takes too little in a round never ends.
     NoRoom,
     Failed(Fault),
 }
@@ -86,10 +94,20 @@ impl Looked {
             } => None,
             Looked::Read { facts, .. } => Some(facts),
             Looked::Purged
-            | Looked::Skipped
+            | Looked::Excluded
+            | Looked::Paused
             | Looked::Refused(_)
             | Looked::NoRoom
             | Looked::Failed(_) => None,
+        }
+    }
+
+    /// Why the event of the session is tried again, if it is. Whatever says so here also keeps a commit from being
+    /// decided without the session.
+    pub(super) fn failed(&self) -> Option<Fault> {
+        match self {
+            Looked::Failed(fault) => Some(*fault),
+            _ => None,
         }
     }
 
@@ -127,7 +145,8 @@ impl fmt::Debug for Looked {
                 Decision::Write(_) => "Read(Write)",
             },
             Looked::Purged => "Purged",
-            Looked::Skipped => "Skipped",
+            Looked::Excluded => "Excluded",
+            Looked::Paused => "Paused",
             Looked::Refused(refused) => return write!(f, "Refused({refused:?})"),
             Looked::NoRoom => "NoRoom",
             Looked::Failed(fault) => return write!(f, "Failed({fault:?})"),
@@ -228,7 +247,16 @@ impl Family {
 
     /// Whether the next round has to look at it again.
     pub(super) fn has_no_room(&self) -> bool {
+        self.has(&Looked::NoRoom)
+    }
+
+    /// Whether the pause keeps something of it from being read.
+    pub(super) fn is_paused(&self) -> bool {
+        self.has(&Looked::Paused)
+    }
+
+    fn has(&self, wanted: &Looked) -> bool {
         let mut all = [&self.main].into_iter().chain(self.subs.looked.values());
-        all.any(|looked| *looked == Looked::NoRoom)
+        all.any(|looked| looked == wanted)
     }
 }

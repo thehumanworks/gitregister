@@ -3,8 +3,9 @@
 use std::fs;
 use std::io::Write;
 use std::process::Stdio;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
+use register_adapters::Moment;
 use register_core::event::EventName;
 use register_kernel::names::session_ref;
 
@@ -12,7 +13,7 @@ use super::World;
 use super::agents::{commands, files};
 use super::machine::before_git;
 use crate::disturbed::Disturbed;
-use crate::drain::{CLAUDE, CLAUDE_ID, claude};
+use crate::drain::{CLAUDE, CLAUDE_ID, another_prompt, claude};
 use crate::{Fixture, git, run_on};
 
 /// Waits for what a program in the background does.
@@ -29,7 +30,13 @@ impl World {
     fn stop(&self) {
         let transcript = format!("home/.claude/projects/x/{CLAUDE_ID}.jsonl");
         let transcript = self.dir.at(&transcript);
-        let text = CLAUDE.replace("/work/garden", &self.code());
+        // The last thing that was said comes after every commit so far.
+        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+        let now = Moment::from_seconds(now.unwrap().as_secs() + 1).unwrap();
+        let last =
+            another_prompt("Thank you.").replace("2026-11-03T10:00:00.000Z", &now.to_rfc3339());
+        let text = [CLAUDE, &last].concat();
+        let text = text.replace("/work/garden", &self.code());
         self.put(&transcript, text.as_bytes(), 0o600);
         let input = format!(
             "{{\"session_id\":\"{CLAUDE_ID}\",\"transcript_path\":\"{transcript}\",\"cwd\":\"{}\",\"hook_event_name\":\"Stop\",\"stop_hook_active\":false}}",
@@ -81,9 +88,8 @@ fn what_the_hooks_queue_is_done_in_the_background() {
         world.env.clear();
         world.stop();
         wait_until("the session", || world.has_captured());
-        // Whoever has the lock has ended when this returns, and the drains have decided both commits. Whether the agent's
-        // commit got its link is open here: the transcript is written after the commit, so a drain that was quick decided
-        // without the session that the marker names (packet M3-5d makes such a commit wait).
+        // Whoever has the lock has ended when this returns. The marker of the agent's commit names a session whose transcript
+        // is written after the commit, so a drain that was quick made the commit wait for it (DECISIONS D42).
         let queue = world.hold_queue();
         assert_eq!(world.take().kinds, [""; 0], "{way}");
         drop(queue);
@@ -92,6 +98,8 @@ fn what_the_hooks_queue_is_done_in_the_background() {
         let status = world.ok(&["status"]);
         assert!(status.contains("on; agent hooks: claude-code, codex\n"));
         assert!(status.contains("recorded      1 session, "), "{status}");
+        let link = "1 link of a commit and a session, 0 withdrawn";
+        assert!(status.contains(link), "{status}");
         assert!(status.contains("0 events, 0 failed"), "{status}");
     }
 }

@@ -8,10 +8,10 @@ use register_core::plan::{BlobId, Snapshot, Transcript};
 use register_core::record::Manifest;
 use register_core::session_tree::{Judged, SessionTree, SessionTreeError, SessionTreeProblem};
 use register_kernel::limits::MAX_CANONICAL_BYTES;
-use register_kernel::names::{self, SessionPath};
+use register_kernel::names::{self, FORMAT_PATH, SESSION_FORMAT, SessionPath};
 use register_kernel::sha256::hex_digest;
 
-use super::ledger::{NOT_READ, readable};
+use super::ledger::{NOT_READ, is_newer, readable};
 use super::objects::{Object, TreeFile};
 use super::refs::damaged;
 use super::{Damage, ObjectKind, Store, StoreError};
@@ -19,6 +19,9 @@ use crate::Host;
 
 /// The most bytes that are read of a session commit. The format fixes its text, and that is shorter.
 const MAX_COMMIT_BYTES: u64 = 1024;
+
+/// The most bytes that are read of the file `format` of a tree, to find out whether a newer version wrote it.
+const MAX_FORMAT_BYTES: u64 = 1024;
 
 /// What a session holds by its manifests. The transcripts were not read: each is a file of the size that its manifest
 /// states, and whether it has the stated SHA-256 is not known.
@@ -112,16 +115,33 @@ impl SessionContent {
     }
 }
 
+/// What a session commit has of a snapshot, as far as it is seen without reading the snapshot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnapshotFiles {
+    /// Both of its files, in a tree that this version reads.
+    Here,
+    /// Less than that, or the tree does not say of which format it is.
+    Absent,
+    /// A newer version of the program wrote the tree.
+    Newer,
+}
+
 impl<H: Host> Store<'_, H> {
-    /// Whether each snapshot is in the tree of its session commit, by the names and the kinds of its two files. It is one
-    /// question to Git for all of them, and nothing of what they hold is read.
+    /// Whether each snapshot is in the tree of its session commit, by the names and the kinds of its two files and by what
+    /// the tree says of its format. These are two questions to Git for all of them, or one when none has a format, and
+    /// nothing of what the snapshots hold is read.
     pub fn have_snapshots(
         &mut self,
         snapshots: &[(CommitId, SnapshotId)],
-    ) -> Result<Vec<bool>, StoreError> {
+    ) -> Result<Vec<SnapshotFiles>, StoreError> {
         let of = |(commit, snapshot): &(CommitId, SnapshotId)| {
             let (commit, snapshot) = (commit.as_str(), snapshot.as_str());
-            ["manifest", "transcript"].map(|file| format!("{commit}:snapshots/{snapshot}/{file}"))
+            let file = |file| format!("{commit}:snapshots/{snapshot}/{file}");
+            [
+                format!("{commit}:{FORMAT_PATH}"),
+                file("manifest"),
+                file("transcript"),
+            ]
         };
         let names: Vec<String> = snapshots.iter().flat_map(of).collect();
         let is_file = |found: &Option<Object>| {
@@ -129,8 +149,29 @@ impl<H: Host> Store<'_, H> {
             object.is_some_and(|object| object.kind == ObjectKind::Blob)
         };
         let found = self.measure(&names)?;
-        let pairs = found.chunks(2);
-        Ok(pairs.map(|files| files.iter().all(is_file)).collect())
+        // Nearly always all trees have the same one, which is asked for once.
+        let formats = found.iter().step_by(3).flatten();
+        let formats = formats
+            .filter(|object| object.kind == ObjectKind::Blob && object.size <= MAX_FORMAT_BYTES);
+        let formats: BTreeMap<&str, Object> = formats
+            .map(|object| (object.id.as_str(), object.clone()))
+            .collect();
+        let wanted: Vec<Object> = formats.values().cloned().collect();
+        let contents: BTreeMap<&str, Vec<u8>> = match wanted.is_empty() {
+            true => BTreeMap::new(),
+            false => formats.into_keys().zip(self.load(&wanted)?).collect(),
+        };
+        let of_tree = |files: &[Option<Object>]| {
+            let format = files.first().and_then(Option::as_ref);
+            match format.and_then(|format| contents.get(format.id.as_str())) {
+                Some(format) if is_newer(format, SESSION_FORMAT) => SnapshotFiles::Newer,
+                Some(format) if format == SESSION_FORMAT && files.iter().all(is_file) => {
+                    SnapshotFiles::Here
+                }
+                _ => SnapshotFiles::Absent,
+            }
+        };
+        Ok(found.chunks(3).map(of_tree).collect())
     }
 
     /// The manifests of a session, or none when the session has no ref. No transcript is read.

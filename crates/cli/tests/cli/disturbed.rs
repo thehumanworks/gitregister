@@ -69,8 +69,16 @@ pub struct Disturbed {
     pub refuses: Option<&'static str>,
     /// A part of the path of files that cannot be removed or renamed.
     pub keeps: Option<&'static str>,
+    /// The end of the path of a directory that cannot be listed: for a failure, or because it has too many entries.
+    pub unlisted: Option<(&'static str, bool)>,
+    /// A part of the path of files that cannot be written.
+    pub unwritten: Option<&'static str>,
+    /// What another drain does when this one has announced itself, on a filesystem without locks.
+    pub announced: Option<Box<dyn FnMut()>>,
     /// Each file that was read, with its size.
     pub read: Vec<(String, usize)>,
+    /// Each file of which anything was read.
+    pub opened: Vec<String>,
 }
 
 impl Disturbed {
@@ -99,7 +107,11 @@ impl Disturbed {
             drains: false,
             refuses: None,
             keeps: None,
+            unlisted: None,
+            unwritten: None,
+            announced: None,
             read: Vec::new(),
+            opened: Vec::new(),
         }
     }
 
@@ -140,14 +152,7 @@ impl Disturbed {
     /// The failure of a call that this machine never makes.
     fn refusal<T>(&self, path: &str) -> Option<Result<T, HostError>> {
         let is_kept = self.keeps.is_some_and(|part| path.contains(part));
-        is_kept.then(|| {
-            Err(HostError::Io {
-                operation: "remove",
-                path: path.to_string(),
-                kind: std::io::ErrorKind::PermissionDenied,
-                code: Some(13),
-            })
-        })
+        is_kept.then(|| failed("remove", path))
     }
 
     /// The same for a call that is made whole or not at all.
@@ -160,6 +165,15 @@ impl Disturbed {
             false => Err(HostError::NoStore),
         })
     }
+}
+
+fn failed<T>(operation: &'static str, path: &str) -> Result<T, HostError> {
+    Err(HostError::Io {
+        operation,
+        path: path.to_string(),
+        kind: std::io::ErrorKind::PermissionDenied,
+        code: Some(13),
+    })
 }
 
 impl Machine for &mut Disturbed {
@@ -252,6 +266,7 @@ impl Host for &mut Disturbed {
     }
 
     fn read_file(&mut self, path: &str, limit: u64) -> Result<Vec<u8>, HostError> {
+        self.opened.push(path.to_string());
         let read = self.whole(|host| host.read_file(path, limit));
         let bytes = read.as_ref().map_or(0, Vec::len);
         self.read.push((path.to_string(), bytes));
@@ -262,6 +277,7 @@ impl Host for &mut Disturbed {
     }
 
     fn read_start(&mut self, path: &str, limit: u64) -> Result<Vec<u8>, HostError> {
+        self.opened.push(path.to_string());
         self.whole(|host| host.read_start(path, limit))
     }
 
@@ -274,8 +290,15 @@ impl Host for &mut Disturbed {
         panic!("created {path}")
     }
 
-    fn create_unsynced(&mut self, path: &str, _: &[u8]) -> Result<bool, HostError> {
-        panic!("created {path} as a hook does")
+    fn create_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError> {
+        let is_announced = self.without_locks && path.contains("/state/drains/");
+        assert!(is_announced && self.drains, "created {path} as a hook does");
+        self.changes.push(self.calls + 1);
+        let created = self.whole(|host| host.create_unsynced(path, bytes));
+        if let Some(announced) = &mut self.announced {
+            announced();
+        }
+        created
     }
 
     fn replace_unsynced(&mut self, path: &str, _: &[u8]) -> Result<(), HostError> {
@@ -284,6 +307,9 @@ impl Host for &mut Disturbed {
 
     fn write_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {
         assert!(self.drains, "wrote {path} without a sync");
+        if self.unwritten.is_some_and(|part| path.contains(part)) {
+            return failed("write", path);
+        }
         self.changes.push(self.calls + 1);
         let start = Instant::now();
         let written = self.whole(|host| host.write_unsynced(path, bytes));
@@ -324,11 +350,26 @@ impl Host for &mut Disturbed {
         self.whole(|host| host.remove_file(path))
     }
 
+    fn move_unnamed(&mut self, path: &str, aside: &str) -> Result<usize, HostError> {
+        assert!(self.drains, "moved files of {path}");
+        self.whole(|host| host.move_unnamed(path, aside))
+    }
+
     fn remove_dir(&mut self, path: &str) -> Result<(), HostError> {
         self.whole(|host| host.remove_dir(path))
     }
 
     fn list_dir(&mut self, path: &str) -> Result<Listing, HostError> {
+        match self.unlisted.filter(|(end, _)| path.ends_with(end)) {
+            Some((_, true)) => {
+                return Err(HostError::TooManyEntries {
+                    path: path.to_string(),
+                    limit: 10,
+                });
+            }
+            Some((_, false)) => return failed("list", path),
+            None => {}
+        }
         self.whole(|host| host.list_dir(path))
     }
 

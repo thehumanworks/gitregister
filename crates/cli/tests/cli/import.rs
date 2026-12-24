@@ -1384,3 +1384,25 @@ fn a_file_that_changes_while_it_is_read() {
         }
     }
 }
+
+// REQ-CAPTURE-005, FORMATS section 6: the file of `captured/` only saves work. One of a newer version is neither used nor
+// replaced, one that is damaged is replaced, and one that is missing is written.
+#[test]
+fn a_captured_file_of_a_newer_version_is_left() {
+    let newer = "{\"t\":\"captured\",\"v\":2}";
+    for (before, stays) in [(Some(newer), true), (Some("x"), false), (None, false)] {
+        let fixture = Fixture::with_store("sha1");
+        let id = key().id().as_str().to_string();
+        let path = format!("{}/state/captured/{id}", fixture.register());
+        if let Some(before) = before {
+            crate::write(&path, before.as_bytes());
+        }
+        for expected in ["captured", "unchanged"] {
+            assert_eq!(word(&fixture.imported(EXAMPLE)), expected, "{before:?}");
+            let after = fs::read_to_string(&path).unwrap();
+            assert_eq!(Some(after.as_str()) == before, stays, "{before:?} {after}");
+            assert!(stays || after.contains("\"snapshot\""), "{after}");
+        }
+        assert_eq!(fixture.transcripts(), [EXAMPLE]);
+    }
+}

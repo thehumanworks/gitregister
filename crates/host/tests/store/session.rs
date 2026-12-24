@@ -6,7 +6,7 @@ use register_core::ledger::Ledger;
 use register_core::plan::{PlanError, Snapshot, Transcript};
 use register_core::record::Manifest;
 use register_core::session_tree::MAX_SNAPSHOTS;
-use register_host::{Limits, Store, StoreError};
+use register_host::{Limits, SnapshotFiles, Store, StoreError};
 use register_kernel::names::session_ref;
 
 use crate::make::{AT, adding, entry, redacted, session, snapshot};
@@ -217,10 +217,11 @@ fn the_writer_makes_no_session_that_the_reader_refuses() {
     }
 }
 
-// REQ-CAPTURE-005, REQ-NFR-004: whether snapshots are here is one question for all of them. Both files have to be there, as
-// files, in the tree of the very commit.
+// REQ-CAPTURE-005, REQ-NFR-004: whether snapshots are here is one question for all of them, and one more for what their trees
+// say of their format. Both files have to be there, as files, in the tree of the very commit.
 #[test]
-fn the_snapshots_that_are_here_are_found_with_one_command() {
+fn the_snapshots_that_are_here_are_found_with_two_commands() {
+    use SnapshotFiles::{Absent, Here};
     for format in FORMATS {
         let mut fixture = Fixture::new(format);
         let ids =
@@ -249,9 +250,58 @@ fn the_snapshots_that_are_here_are_found_with_one_command() {
         let found = reader.have_snapshots(&asked).unwrap();
         assert_eq!(
             found,
-            [true, false, false, false, false, false, false, true]
+            [Here, Absent, Absent, Absent, Absent, Absent, Absent, Here]
         );
-        assert_eq!(watched.asked("--batch-check").len(), 2 * asked.len());
+        assert_eq!(watched.asked("--batch-check").len(), 3 * asked.len());
+        assert_eq!(watched.asked("--batch").len(), 1);
+        assert_eq!(watched.git.len(), 2);
         assert_eq!(fixture.store().have_snapshots(&[]), Ok(vec![]));
+    }
+}
+
+// REQ-NFR-007, REQ-CAPTURE-005: a tree of a newer format is known as one, whatever else is in it. One that does not say what
+// it is counts as if the snapshot was not there, so that somebody looks at it.
+#[test]
+fn a_snapshot_in_a_tree_of_another_format_is_not_here() {
+    use SnapshotFiles::{Absent, Here, Newer};
+    let id = SnapshotId::new(&"a".repeat(64)).unwrap();
+    let long = format!("gitregister-session 1{}\n", "0".repeat(5000));
+    let cases = [
+        (Some("gitregister-session 1\n"), Here),
+        (Some("gitregister-session 2\n"), Newer),
+        (Some("gitregister-session 1"), Absent),
+        (Some("gitregister-ledger 2\n"), Absent),
+        (Some(long.as_str()), Absent),
+        (Some(""), Absent),
+        (None, Absent),
+    ];
+    for object_format in FORMATS {
+        let fixture = Fixture::new(object_format);
+        let store = fixture.layout.store();
+        let mut asked = Vec::new();
+        for (format, _) in cases {
+            let mut files: Vec<_> = format.iter().map(|text| file("format", *text)).collect();
+            for name in ["manifest", "transcript"] {
+                files.push(file(format!("snapshots/{}/{name}", id.as_str()), "x"));
+            }
+            asked.push((commit_at(&store, AT, "x", None, &files), id.clone()));
+        }
+        let bare = commit_at(
+            &store,
+            AT,
+            "x",
+            None,
+            &[file("format", "gitregister-session 2\n")],
+        );
+        asked.push((bare, id.clone()));
+        let mut watched = Watched::new(host(&fixture.code));
+        let found = Store::new(&mut watched, &fixture.layout, Limits::default())
+            .have_snapshots(&asked)
+            .unwrap();
+        let mut expected = cases.map(|(_, expected)| expected).to_vec();
+        expected.push(Newer);
+        assert_eq!(found, expected);
+        // The formats of all trees together, without the one that is too long.
+        assert_eq!((watched.git.len(), watched.asked("--batch").len()), (2, 5));
     }
 }

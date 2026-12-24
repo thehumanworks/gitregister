@@ -8,7 +8,8 @@ mod show;
 mod store;
 pub mod tree;
 
-use register_core::capture::{Captured, Prepared, Settings, Source, prepare, settled};
+use register_core::capture::{Captured, Now, Prepared, Settings, Source, prepare, settled};
+use register_core::drain::Parsed;
 use register_core::ids::SnapshotId;
 use register_core::record::Scope;
 use register_host::{HostError, Layout};
@@ -122,11 +123,17 @@ fn import(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Resul
         layout.register(),
         session.id().as_str()
     );
-    let captured = captured(machine, &state);
-    let bytes = u64::try_from(file.bytes.len()).unwrap_or(u64::MAX);
-    let is_same = |captured: &&Captured| {
-        !file.is_link && captured.is_of(&path, bytes, file.nanoseconds, &config.rules)
+    let captured = match captured(machine, &state) {
+        Some(Parsed::Known(captured)) => Some(captured),
+        Some(Parsed::Newer) | None => None,
     };
+    let bytes = u64::try_from(file.bytes.len()).unwrap_or(u64::MAX);
+    let now = Now {
+        path: &path,
+        bytes,
+        modified: (!file.is_link).then_some(file.nanoseconds),
+    };
+    let is_same = |captured: &&Captured| captured.is_of(&[now], &config.rules);
     if !is_excluded
         && let Some(captured) = captured.as_ref().filter(is_same)
         && let Some(report) = store::still_there(machine, &layout, session.id(), captured, asked)
@@ -137,6 +144,8 @@ fn import(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Resul
     let source = Source {
         path: &path,
         bytes: &file.bytes,
+        size: bytes,
+        parts: &[],
         modified: file.modified,
         settled: match file.is_link {
             true => None,
@@ -186,8 +195,9 @@ fn import(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Resul
     Ok(report)
 }
 
-/// What this clone captured last of the session. It only saves work, so whatever is wrong with it, it counts as none.
-pub fn captured(machine: &mut impl Machine, path: &str) -> Option<Captured> {
+/// What this clone captured last of the session. It only saves work, so a file that is damaged or cannot be read counts as
+/// none and is written again. One of a newer version is told apart, because it stays as it is.
+pub fn captured(machine: &mut impl Machine, path: &str) -> Option<Parsed<Captured>> {
     let bytes = machine.read_file(path, MAX_CANONICAL_BYTES as u64).ok()?;
     Captured::parse(&bytes)
 }
@@ -226,6 +236,10 @@ fn write_state(
     path: &str,
     captured: &Captured,
 ) -> Result<(), HostError> {
+    // The lock is held now, so nobody can put a newer one there after this look.
+    if self::captured(machine, path) == Some(Parsed::Newer) {
+        return Ok(());
+    }
     match captured.encode() {
         Some(bytes) => machine.write_file_atomic(path, &bytes),
         // No path of a file has a NUL, which is all that a canonical text refuses.

@@ -96,9 +96,23 @@ fn run_on(arguments: &[&str], machine: impl Machine) -> Ran {
     run_as("gitregister", arguments, Ok(machine))
 }
 
+/// The home directory of the user in the tests: `home` beside the repository, in the directory of the test. A drain takes
+/// the transcripts of the agents only from there.
+fn home_of(cwd: impl AsRef<Path>) -> PathBuf {
+    let is_test = |path: &&Path| {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        name.starts_with("gitregister-test-")
+    };
+    let cwd = fs::canonicalize(&cwd).unwrap_or(cwd.as_ref().to_path_buf());
+    let home = cwd.ancestors().find(is_test).map(|path| path.join("home"));
+    // Most tests make none.
+    home.filter(|home| home.is_dir())
+        .unwrap_or(PathBuf::from("/dev/null"))
+}
+
 /// The machine of a user without configuration in `cwd`.
 fn real(cwd: impl AsRef<Path>) -> RealHost {
-    let env = plain_env(Path::new("/dev/null"));
+    let env = plain_env(&home_of(&cwd));
     let cwd = cwd.as_ref().to_path_buf();
     RealHost::new(cwd, env, "/bin/sh".into(), Mode::Foreground)
 }

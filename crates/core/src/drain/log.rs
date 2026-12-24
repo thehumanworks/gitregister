@@ -48,6 +48,10 @@ pub enum Kind {
     LeftOut,
     /// A newer version of the program wrote what is in the way.
     Newer,
+    /// A transcript lies outside the folders where its agent keeps them.
+    Outside,
+    /// The files of a thread cannot be read as one transcript.
+    Parts,
 }
 
 impl Kind {
@@ -64,6 +68,8 @@ impl Kind {
             Kind::Limit => "limit",
             Kind::LeftOut => "left-out",
             Kind::Newer => "newer",
+            Kind::Outside => "outside",
+            Kind::Parts => "parts",
         }
     }
 }
@@ -74,6 +80,7 @@ impl From<Fault> for Kind {
             Fault::Missing => Kind::Missing,
             Fault::Unreadable => Kind::Unreadable,
             Fault::Git => Kind::Git,
+            Fault::Parts => Kind::Parts,
         }
     }
 }
@@ -85,6 +92,7 @@ impl From<Refused> for Kind {
             Refused::OtherSession => Kind::OtherSession,
             Refused::Limit => Kind::Limit,
             Refused::Newer => Kind::Newer,
+            Refused::Outside => Kind::Outside,
         }
     }
 }

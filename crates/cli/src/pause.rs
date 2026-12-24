@@ -1,31 +1,75 @@
 //! `pause` and `resume`: whether the hooks record anything (REQ-PRIV-004). The file `state/paused` says so by being there.
 
-use register_host::HostError;
+use std::time::Duration;
+
+use register_host::{HostError, Layout, Locked};
 use register_render::terminal::Safe;
 
 use crate::advice;
+use crate::drain;
 use crate::machine::Machine;
 use crate::output::Answer;
-use crate::place::{enter_store, there};
+use crate::place::{enter_store, there, wait_for_lock};
+
+/// How often it is asked whether a drain runs where there are no locks: for about as long as a lock is waited for.
+const TRIES: usize = 200;
+const PAUSE: Duration = Duration::from_millis(50);
 
 /// The answer of `gitregister pause`.
 pub fn pause(machine: &mut impl Machine, program: &str) -> Answer {
-    answer(machine, program, |machine, path| {
-        if there(machine.metadata(path))?.is_some() {
-            return Ok(format!(
-                "Capture is paused already. '{program} resume' starts it again."
-            ));
+    answer(machine, program, |machine, layout, path| {
+        let is_paused = there(machine.metadata(path))?.is_some();
+        if !is_paused {
+            machine.write_file_atomic(path, b"")?;
         }
-        machine.write_file_atomic(path, b"")?;
-        Ok(format!(
-            "Capture is paused: the hooks record nothing in this repository, and what waits to be processed keeps waiting. '{program} resume' starts it again."
-        ))
+        // A drain that begins from here on finds the file. One that ran before can be within a capture.
+        let rest = match has_quiet(machine, layout) {
+            true => "",
+            false => {
+                " A drain may still be finishing one capture that it began before; it takes no other."
+            }
+        };
+        Ok(match is_paused {
+            true => {
+                format!("Capture is paused already. '{program} resume' starts it again.{rest}")
+            }
+            false => format!(
+                "Capture is paused: the hooks record nothing in this repository, and what waits to be processed keeps waiting. '{program} resume' starts it again.{rest}"
+            ),
+        })
     })
+}
+
+/// Waits until no drain runs that began before now. False when that cannot be said after a while.
+fn has_quiet(machine: &mut impl Machine, layout: &Layout) -> bool {
+    let path = layout.lock();
+    match wait_for_lock(machine, &path) {
+        // The system releases it when this program ends, if this fails.
+        Ok(Some(Locked::Held)) => {
+            let _ = machine.unlock(&path);
+            true
+        }
+        // Then the drains say it by a file each.
+        Ok(Some(Locked::Unsupported)) => {
+            for attempt in 0..TRIES {
+                if attempt > 0 {
+                    machine.pause(PAUSE);
+                }
+                match drain::running(machine, layout) {
+                    Ok(None) => return true,
+                    Ok(Some(_)) => {}
+                    Err(_) => return false,
+                }
+            }
+            false
+        }
+        Ok(Some(Locked::Busy) | None) | Err(_) => false,
+    }
 }
 
 /// The answer of `gitregister resume`.
 pub fn resume(machine: &mut impl Machine, program: &str) -> Answer {
-    answer(machine, program, |machine, path| {
+    answer(machine, program, |machine, _, path| {
         if there(machine.metadata(path))?.is_none() {
             return Ok("Capture is on. It was not paused.".to_string());
         }
@@ -41,17 +85,18 @@ pub fn resume(machine: &mut impl Machine, program: &str) -> Answer {
     })
 }
 
-/// Runs `change` with the path of the file, in a repository with a store.
+/// Runs `change` with the layout and the path of the file, in a repository with a store.
 fn answer<M: Machine>(
     machine: &mut M,
     program: &str,
-    change: impl FnOnce(&mut M, &str) -> Result<String, HostError>,
+    change: impl FnOnce(&mut M, &Layout, &str) -> Result<String, HostError>,
 ) -> Answer {
     let layout = match enter_store(machine, program) {
         Ok(layout) => layout,
         Err(problem) => return Answer::failed(problem),
     };
-    match change(machine, &format!("{}/state/paused", layout.register())) {
+    let path = format!("{}/state/paused", layout.register());
+    match change(machine, &layout, &path) {
         Ok(line) => Answer::done(vec![Safe::escape(&line)]),
         Err(error) => Answer::failed(advice::of_host(&error, program)),
     }

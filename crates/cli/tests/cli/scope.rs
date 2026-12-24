@@ -1,7 +1,6 @@
 //! The scope that `import` gives a session: which places are work elsewhere.
 
 use std::fs;
-use std::path::Path;
 
 use register_core::json::Json;
 use register_host::{Mode, RealHost};
@@ -15,7 +14,7 @@ pub type Variables<'a> = &'a [(&'a str, &'a str)];
 
 /// The machine of a user with these variables in `cwd`.
 pub fn with(cwd: &str, variables: Variables) -> RealHost {
-    let mut env = plain_env(Path::new("/dev/null"));
+    let mut env = plain_env(&crate::home_of(cwd));
     env.retain(|(name, _)| !variables.iter().any(|(other, _)| name == other));
     let variables = variables.iter();
     env.extend(variables.map(|(name, value)| (name.into(), value.into())));

@@ -94,6 +94,7 @@ fn damaged_files_are_made_again_and_newer_ones_are_left() {
         ("tried", "x".to_string(), true, false),
         ("tried", newer("tried"), true, true),
         (&facts, newer("facts"), true, true),
+        (&captured, newer("captured"), true, true),
         // What a newer version knows of a session is not lost, so its events wait for that version.
         (&state, newer("session-state"), false, true),
     ] {
@@ -103,7 +104,7 @@ fn damaged_files_are_made_again_and_newer_ones_are_left() {
         let transcript = fixture.place("p/s.jsonl", CLAUDE);
         fixture.stop(1, &session, &transcript);
         // Its transcript is missing, so `tried` is looked at.
-        fixture.stop(2, &claude("gone"), &fixture.dir.at("gone"));
+        fixture.stop(2, &claude("gone"), &fixture.of_agent("p/gone"));
         fixture.drain();
         assert_eq!(
             fixture.stored(&session).len(),
@@ -190,10 +191,10 @@ fn nothing_private_is_left_beside_the_store() {
     fixture.configure("register.redact.literal", "Xliteral7");
     let text = [CLAUDE, &another_prompt("Xprompt7 Xvariable7 Xliteral7")].concat();
     let session = claude(CLAUDE_ID);
-    let transcript = fixture.place("Xpath7/s.jsonl", &text);
-    let gone = fixture.dir.at("Xpath7/gone.jsonl");
-    let other = fixture.place("Xpath7/other.jsonl", &text);
-    let damaged = fixture.place("Xpath7/damaged.jsonl", "Xprompt7\n");
+    let transcript = fixture.place("p/Xpath7/s.jsonl", &text);
+    let gone = fixture.of_agent("p/Xpath7/gone.jsonl");
+    let other = fixture.place("p/Xpath7/other.jsonl", &text);
+    let damaged = fixture.place("p/Xpath7/damaged.jsonl", "Xprompt7\n");
 
     fixture.stop(1, &claude("gone"), &gone);
     fixture.stop(2, &claude("other"), &other);

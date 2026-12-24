@@ -2,7 +2,7 @@
 
 use std::slice::from_ref;
 
-use register_core::capture::{Captured, Decision, MAX_REPLACED, Writing};
+use register_core::capture::{Captured, Decision, MAX_REPLACED, Part, Source, Writing};
 use register_core::ids::SnapshotId;
 use register_core::record::{Body, Manifest, Provider, Record, SessionBody, SessionParts};
 
@@ -117,9 +117,38 @@ fn the_state_says_which_file_gave_which_snapshot() {
                 rules: rules.digest().map(str::to_string),
                 snapshot: snapshot.manifest.snapshot_id().clone(),
                 plain,
+                parts: Vec::new(),
             };
             assert_eq!(world.captured, Some(expected));
         }
+    }
+}
+
+// REQ-CAPTURE-005, REQ-NFR-004: of a thread of several files the state names each one, the first one by itself.
+#[test]
+fn the_state_names_every_file_of_a_thread() {
+    let rules = rules(&[]);
+    let one = text(&["a", "b"]);
+    let part = |bytes| Part {
+        path: "/later".to_string(),
+        bytes,
+        modified: Some(9),
+    };
+    let mut world = World::default();
+    for (size, is_new) in [(20, true), (30, false)] {
+        let parts = [part(one.len() as u64 - size)];
+        let source = Source {
+            size,
+            parts: &parts,
+            ..source(one.as_bytes(), 500)
+        };
+        let decision = world.capture(source, &rules);
+        assert_eq!(matches!(decision, Decision::Write(_)), is_new);
+        let captured = world.captured.clone().unwrap();
+        assert_eq!((captured.bytes, &captured.parts[..]), (size, &parts[..]));
+        assert_eq!(captured.path, PATH);
+        // The stored transcript is what the files are together.
+        assert!(captured.plain);
     }
 }
 

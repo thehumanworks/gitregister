@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::{Env, Picture, Run, Started, Store};
+use crate::{Env, Picture, Run, Started, Store, eventually};
 
 /// The date of the first commit in every repository: 2025-12-22. Each later commit is a minute later.
 pub const FIRST_COMMIT: u64 = 1_766_430_000;
@@ -227,6 +227,14 @@ impl Repo {
 
     /// A picture of everything in the repository but the register's own directory.
     pub fn picture(&self) -> Picture {
+        // A commit of the test starts Git's own maintenance in the background, which holds this file while it looks
+        // whether there is work. The picture is taken when it is done.
+        let maintenance = self.common_dir().join("objects/maintenance.lock");
+        eventually(
+            "Git's maintenance ended",
+            || (!maintenance.exists()).then_some(()),
+            || maintenance.display().to_string(),
+        );
         let is_bare = self.git(&["rev-parse", "--is-bare-repository"]) == "true";
         let mut roots: Vec<(&str, PathBuf)> = vec![("git", self.common_dir())];
         if !is_bare {

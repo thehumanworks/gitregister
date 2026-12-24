@@ -2,16 +2,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use register_core::drain::round::{Directory, Found, Opening, Written, begin};
+use register_core::drain::round::{Directory, Found, Opening, Unlisted, Written, begin};
 use register_core::drain::{
-    Carried, Fault, Kind, Looked, Operation, Parsed, Refused, SessionState, Standing, StateError,
-    Tried,
+    About, Carried, Fault, Kind, LogLine, Looked, Operation, Parsed, Refused, SessionState,
+    Standing, StateError, Tried,
 };
 use register_core::event::{Body, Phase};
 use register_core::ledger::Ledger;
 
 use crate::events::{
-    HERE, ONE, TWO, bytes, commit, file, key, name, path, session, time, transcript_of,
+    DAY, HERE, ONE, TWO, bytes, commit, file, key, name, path, session, time, transcript_of,
 };
 use crate::format::{call, edit, header, moment};
 use crate::round::{a_session, id, kinds, stopped, with_commit};
@@ -25,7 +25,9 @@ fn a_search_that_fails_is_a_failure() {
     world.drain();
     assert!(world.has_event(5) && world.links().is_empty());
     assert_eq!(kinds(&world), [(Operation::Link, Kind::Unreadable, 1, 1)]);
+    // Nothing is found now, and at the end of the day the commit is decided without it.
     world.search_fails = false;
+    world.now += 2 * DAY;
     world.drain();
     assert_eq!(world.links(), ["claude-code:one assisted files:1"]);
     assert!(world.queue.is_empty());
@@ -104,42 +106,42 @@ fn what_failed_is_done_by_the_next_drain() {
 }
 
 // REQ-CAPTURE-008, REQ-LINK-008: a session that ended is not waited for, but while its own event is tried again the commit is
-// not decided without it. Also when only a session that it started cannot be read, or the file that says where it works.
+// not decided without it. Also when only a session that it started cannot be read, or the file that says where it works, and
+// also when the file is not there: the event is tried again for that too.
 #[test]
 fn a_commit_is_not_decided_without_a_session_that_is_tried_again() {
-    let sub = |world: &mut World| {
+    fn sub(world: &mut World) {
         let text = header(TWO, Some(ONE)) + &edit(90, "src/a.rs") + &moment(150);
         world.write(TWO, &text);
+    }
+    let main: fn(&mut World) = |world| {
+        world.unreadable.insert(transcript_of(ONE));
     };
-    let main: fn(&mut World) = |_| {};
+    let gone = |world: &mut World| {
+        world.missing.insert(transcript_of(ONE));
+    };
+    let sub_gone = |world: &mut World| {
+        sub(world);
+        world.missing.insert(transcript_of(TWO));
+    };
+    let sub_unread = |world: &mut World| {
+        sub(world);
+        world.unreadable.insert(transcript_of(TWO));
+    };
     let one = "claude-code:one assisted files:1".to_string();
     let two = format!("{TWO} assisted files:1");
     let state = |world: &mut World| {
         let place = (Directory::Sessions, key(ONE).id().clone());
+        world.unreadable.insert(place.1.as_str().to_string());
         world.states.insert(place, Vec::new());
     };
-    for (plant, unread, session, kind, expected) in [
-        (
-            main,
-            transcript_of(ONE),
-            Kind::Unreadable,
-            Kind::Unreadable,
-            vec![one.clone()],
-        ),
-        (
-            sub,
-            transcript_of(TWO),
-            Kind::Unreadable,
-            Kind::Unreadable,
-            vec![one.clone(), two],
-        ),
-        (
-            state,
-            key(ONE).id().as_str().to_string(),
-            Kind::State,
-            Kind::State,
-            vec![one],
-        ),
+    let both = vec![one.clone(), two];
+    for (plant, kind, expected) in [
+        (main, Kind::Unreadable, vec![one.clone()]),
+        (gone, Kind::Missing, vec![one.clone()]),
+        (sub_unread, Kind::Unreadable, both.clone()),
+        (sub_gone, Kind::Missing, both),
+        (state, Kind::State, vec![one]),
     ] {
         // The commit's event is the first or the last.
         for number in [0, 5] {
@@ -147,16 +149,17 @@ fn a_commit_is_not_decided_without_a_session_that_is_tried_again() {
             plant(&mut world);
             world.made(&id(), 101, &["src/a.rs"]);
             world.add(number, Body::Commit(commit(101, &id(), &[])));
-            world.unreadable.insert(unread.clone());
-            world.drain();
+            let rounds = world.drain();
+            assert!(rounds[0].is_unread);
             assert!(world.has_event(1) && world.has_event(number));
             let lines = [
-                (Operation::Capture, session, 1, 1),
+                (Operation::Capture, kind, 1, 1),
                 (Operation::Link, kind, 1, 1),
             ];
             assert_eq!(kinds(&world), lines);
             world.unreadable.clear();
-            world.drain();
+            world.missing.clear();
+            assert!(!world.drain()[0].is_unread);
             assert!(world.queue.is_empty());
             assert_eq!(world.links(), expected);
         }
@@ -164,7 +167,7 @@ fn a_commit_is_not_decided_without_a_session_that_is_tried_again() {
 }
 
 // REQ-CAPTURE-008, REQ-LINK-008: a session without an event of its own holds up no commit, because it may never be readable
-// again. While capture is paused no event of a session is tried, so none of these does.
+// again.
 #[test]
 fn an_old_session_that_cannot_be_read_holds_up_no_commit() {
     let mut world = a_session();
@@ -176,14 +179,131 @@ fn an_old_session_that_cannot_be_read_holds_up_no_commit() {
     world.add(5, Body::Commit(commit(101, &id(), &[])));
     world.drain();
     assert!(world.queue.is_empty() && world.links().is_empty());
+}
 
-    let mut world = with_commit(&[]);
-    world.is_paused = true;
-    let place = (Directory::Sessions, key(ONE).id().clone());
-    world.states.insert(place, Vec::new());
-    world.unreadable.insert(key(ONE).id().as_str().to_string());
+// REQ-PRIV-004, REQ-LINK-008: while capture is paused no event is tried, so nothing fails, and a commit waits with the session
+// that the pause keeps from being read.
+#[test]
+fn a_commit_waits_for_what_the_pause_holds_back() {
+    let one = "claude-code:one assisted files:1";
+    let unread = |world: &mut World| {
+        let place = (Directory::Sessions, key(ONE).id().clone());
+        world.states.insert(place, Vec::new());
+        world.unreadable.insert(key(ONE).id().as_str().to_string());
+    };
+    let nothing: fn(&mut World) = |_| {};
+    for plant in [nothing, unread] {
+        let mut world = with_commit(&[]);
+        plant(&mut world);
+        world.is_paused = true;
+        for _ in 0..4 {
+            let rounds = world.drain();
+            assert!(world.has_event(1) && world.has_event(5) && world.log.is_empty());
+            // It waits on purpose.
+            assert!(rounds.iter().all(|round| !round.is_unread));
+            assert!(world.links().is_empty() && world.reads.is_empty());
+        }
+        // Also when that takes longer than a commit waits.
+        world.now += 2 * DAY;
+        world.drain();
+        assert!(world.has_event(5));
+        world.is_paused = false;
+        world.unreadable.clear();
+        world.drain();
+        assert!(world.queue.is_empty());
+        assert_eq!(world.links(), [one]);
+    }
+    // What the pause does not hold back is decided.
+    let mut world = a_session();
     world.drain();
-    assert!(world.has_event(1) && !world.has_event(5) && world.log.is_empty());
+    world.made(&id(), 101, &["src/a.rs"]);
+    world.add(5, Body::Commit(commit(101, &id(), &[])));
+    world.is_paused = true;
+    world.drain();
+    assert!(world.queue.is_empty());
+    assert_eq!(world.links(), [one]);
+}
+
+// REQ-CAPTURE-008, REQ-LINK-008: a session failed in the first round, and another one had no room there. The commit is
+// decided in the second round, in which nobody looks at the first event any more.
+#[test]
+fn a_failure_of_an_earlier_round_holds_up_a_commit() {
+    let mut world = with_commit(&[]);
+    for (n, session) in [(2, TWO), (3, "claude-code:three")] {
+        world.write(session, &(header(session, None) + &moment(150)));
+        world.add(n, stopped(160, session));
+    }
+    world.missing.insert(transcript_of(ONE));
+    world.room = Some(1);
+    assert_eq!(world.drain().len(), 2);
+    assert!(world.has_event(1) && world.has_event(5) && world.links().is_empty());
+    assert!(!world.has_event(2) && !world.has_event(3));
+    world.missing.clear();
+    world.drain();
+    assert!(world.queue.is_empty());
+    assert_eq!(world.links(), ["claude-code:one assisted files:1"]);
+}
+
+// REQ-NFR-008, REQ-LINK-008: when not all sessions are known, no commit is settled, however often it is tried, and the
+// sessions with an event are captured all the same.
+#[test]
+fn no_commit_is_decided_without_all_the_states() {
+    for (why, kind) in [
+        (Unlisted::Failed, Kind::State),
+        (Unlisted::TooMany, Kind::Limit),
+    ] {
+        let mut world = with_commit(&[]);
+        world.unlisted = Some(why);
+        for _ in 0..4 {
+            assert!(world.drain()[0].is_unread);
+        }
+        assert!(world.has_event(5) && !world.has_event(1));
+        assert!(world.links().is_empty() && world.set_aside.is_empty());
+        assert_eq!(kinds(&world), [(Operation::Link, kind, 0, 0); 4]);
+        world.unlisted = None;
+        assert!(!world.drain()[0].is_unread);
+        assert!(world.queue.is_empty());
+        assert_eq!(world.links().len(), 1);
+    }
+}
+
+// REQ-NFR-008 (ARCHITECTURE section 7.2): a file outside the folders of its agent is not read, and its event is set aside
+// at once. One of a session that another one started is left out of the capture.
+#[test]
+fn a_transcript_outside_its_folders_is_set_aside() {
+    let line = |session: &str| (Operation::Capture, Kind::Outside, key(session).id().clone());
+    let lines = |world: &World| -> Vec<_> {
+        let lines = world.log.iter();
+        let of = |line: &LogLine| match &line.about {
+            Some(About::Session(id)) => (line.operation, line.kind, id.clone()),
+            other => panic!("{other:?}"),
+        };
+        lines.map(of).collect()
+    };
+    let mut world = a_session();
+    world.outside.insert(transcript_of(ONE));
+    let rounds = world.drain();
+    assert_eq!(world.set_aside, [name(1).to_string()]);
+    assert!(world.queue.is_empty() && world.reads.is_empty() && !rounds[0].is_unread);
+    assert!(world.tried.is_empty());
+    assert_eq!(lines(&world), [line(ONE)]);
+
+    let mut world = a_session();
+    world.write(TWO, &(header(TWO, Some(ONE)) + &moment(150)));
+    world.outside.insert(transcript_of(TWO));
+    world.drain();
+    assert!(world.queue.is_empty() && world.set_aside.is_empty());
+    assert_eq!(world.reads, [key(ONE)]);
+    assert_eq!(lines(&world), [line(TWO)]);
+
+    // The marker of a commit names a session that has such a file: the commit waits for another one.
+    let mut world = with_commit(&[TWO]);
+    world.write(TWO, &header(TWO, None));
+    world.outside.insert(transcript_of(TWO));
+    world.drain();
+    assert!(world.has_event(5) && world.links().is_empty());
+    assert_eq!(world.state(&key(TWO)), None);
+    assert_eq!(lines(&world), [line(TWO)]);
 }
 
 // REQ-CAPTURE-009: a session tree holds 511 snapshots. One more is refused, and so another try is of no use.
@@ -358,6 +478,8 @@ fn a_missing_answer_is_a_failure() {
             file(name(2), bytes(Body::Commit(commit(100, &id(), &[])))),
         ],
         carried: Carried::default(),
+        others: BTreeSet::new(),
+        news: BTreeSet::new(),
         tried: Ok(Parsed::Known(Tried::new())),
         now: time(101),
         is_paused: false,
@@ -416,6 +538,8 @@ fn the_words_of_the_log_are_a_closed_set() {
         (Kind::Limit, "limit"),
         (Kind::LeftOut, "left-out"),
         (Kind::Newer, "newer"),
+        (Kind::Outside, "outside"),
+        (Kind::Parts, "parts"),
     ];
     for (kind, word) in kinds {
         assert_eq!(kind.as_str(), word);
@@ -434,7 +558,8 @@ fn a_found_file_that_cannot_be_read_is_a_failure() {
     assert_eq!(kinds(&world), [(Operation::Link, Kind::Unreadable, 1, 1)]);
 }
 
-// REQ-CAPTURE-008: a transcript that is gone fails no commit, and a line of the log says so.
+// REQ-CAPTURE-008: a transcript that is not there fails no commit, and a line of the log says so. An open session can still
+// write it, so the commit waits as for one that is behind.
 #[test]
 fn a_candidate_without_a_transcript_gives_a_line() {
     let mut world = with_commit(&[]);
@@ -442,8 +567,16 @@ fn a_candidate_without_a_transcript_gives_a_line() {
     world.add(1, Body::Session(session(80, ONE, Phase::Start)));
     world.transcripts.clear();
     world.drain();
-    assert!(world.queue.is_empty() && world.links().is_empty());
+    assert!(world.has_event(5) && world.links().is_empty());
     assert_eq!(kinds(&world), [(Operation::Capture, Kind::Missing, 0, 0)]);
+    let mut late = world.clone();
+    late.write(ONE, &(header(ONE, None) + &edit(90, "src/a.rs")));
+    late.add(7, stopped(170, ONE));
+    late.drain();
+    assert_eq!(late.links(), ["claude-code:one assisted files:1"]);
+    world.now += 2 * DAY;
+    world.drain();
+    assert!(world.queue.is_empty() && world.links().is_empty());
 }
 
 // REQ-CAPTURE-009: the files that save work say nothing about a capture that the store does not have.
@@ -534,7 +667,8 @@ fn no_text_of_a_transcript_is_shown() {
 fn an_answer_is_shown_as_its_case() {
     let cases = [
         (Looked::Purged, "Purged"),
-        (Looked::Skipped, "Skipped"),
+        (Looked::Excluded, "Excluded"),
+        (Looked::Paused, "Paused"),
         (Looked::NoRoom, "NoRoom"),
         (Looked::Refused(Refused::TooLarge), "Refused(TooLarge)"),
         (Looked::Failed(Fault::Git), "Failed(Git)"),

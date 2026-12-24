@@ -100,6 +100,12 @@ impl SessionState {
         self.phase != Phase::End
     }
 
+    /// Whether the last that was said of it is that it began. Then it is one that only markers named, which counts as one
+    /// that began at each of their commits, or one whose agent has told nothing since. The state does not say which.
+    pub fn is_silent(&self) -> bool {
+        self.phase == Phase::Start
+    }
+
     /// The transcript that the last event named.
     pub fn transcript(&self) -> &AbsolutePath {
         &self.transcript

@@ -39,7 +39,7 @@ pub use entry::{Entry, Kind, Status, Tool};
 pub use error::AdapterError;
 pub use facts::{Bounded, Call, Edit, Facts, Times, facts};
 pub use format::{Entries, Format, Header, Limits, detect, entries};
-pub use home::own_directory;
+pub use home::{own_directories, own_directory, transcript_folders};
 pub use moment::Moment;
 pub use sub_sessions::{sub_session, sub_sessions};
 pub use view::{Links, active_millis, write_filtered_view, write_view};

@@ -4,6 +4,7 @@
 use register_kernel::canonical::{self, Value};
 
 use crate::capture::Captured;
+use crate::drain::Parsed;
 use crate::event::is_local_type;
 use crate::ids::CommitId;
 
@@ -49,9 +50,13 @@ impl Verified {
     }
 }
 
-/// What the bytes of a file `captured/<session id>` say.
+/// What the bytes of a file `captured/<session id>` say, as the drain reads them.
 pub fn captured(bytes: &[u8]) -> StateFile<Captured> {
-    open(bytes, "captured", |_| Captured::parse(bytes))
+    match Captured::parse(bytes) {
+        Some(Parsed::Known(captured)) => StateFile::Known(captured),
+        Some(Parsed::Newer) => StateFile::Newer,
+        None => StateFile::Damaged,
+    }
 }
 
 /// Reads the envelope of a file of type `t` and version 1, and the rest with `read`.

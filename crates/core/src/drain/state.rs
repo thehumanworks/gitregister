@@ -91,13 +91,8 @@ pub(super) fn encode<S: State>(state: &S) -> Option<Vec<u8>> {
 /// What the bytes of a file say.
 pub(super) fn parse<S: State>(bytes: &[u8]) -> Result<Parsed<S>, StateError> {
     let value = canonical::decode_with(bytes, limits::<S>()).map_err(StateError::NotCanonical)?;
-    let t = field(&value, "t", |t| t.as_str().filter(|t| is_local_type(t)))?;
-    let v = field(&value, "v", |v| v.as_u64().filter(|v| *v > 0))?;
-    if v > 1 || !TYPES.contains(&t) {
+    if envelope(&value, S::TYPE)? == Parsed::Newer {
         return Ok(Parsed::Newer);
-    }
-    if t != S::TYPE {
-        return Err(StateError::BadField("t"));
     }
     let state = S::read(&value)?;
     // A value has one encoding, so a key that the state does not hold shows here, at any level.
@@ -105,6 +100,19 @@ pub(super) fn parse<S: State>(bytes: &[u8]) -> Result<Parsed<S>, StateError> {
         true => Ok(Parsed::Known(state)),
         false => Err(StateError::NotExact),
     }
+}
+
+/// Whether a value is of this type and of version 1, or one that this version does not know.
+pub(crate) fn envelope(value: &Value, is: &str) -> Result<Parsed<()>, StateError> {
+    let t = field(value, "t", |t| t.as_str().filter(|t| is_local_type(t)))?;
+    let v = field(value, "v", |v| v.as_u64().filter(|v| *v > 0))?;
+    if v > 1 || !TYPES.contains(&t) {
+        return Ok(Parsed::Newer);
+    }
+    if t != is {
+        return Err(StateError::BadField("t"));
+    }
+    Ok(Parsed::Known(()))
 }
 
 /// What `read` makes of the value at `key`.

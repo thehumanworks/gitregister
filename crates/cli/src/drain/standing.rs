@@ -5,8 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use register_core::drain::{Fault, Standing};
 use register_core::event::{self, EventName};
 use register_core::ids::CommitId;
-use register_host::{EntryKind, GitVersion, Host, HostError, Layout, Repo};
+use register_host::{EntryKind, Host, HostError, Layout, Repo};
 
+use crate::code::can_fetch;
 use crate::place::there;
 
 /// The most bytes in the file `.git` of a linked worktree.
@@ -14,15 +15,6 @@ const MAX_GIT_FILE: u64 = 64 * 1024;
 
 /// What a rebase, `git am`, and a cherry-pick or revert of several commits have in the Git directory while they last.
 const SEQUENCES: [&str; 3] = ["rebase-merge", "rebase-apply", "sequencer"];
-
-/// The oldest Git that knows `GIT_NO_LAZY_FETCH`, which the host sets, as in `code`.
-const NEVER_FETCHES: GitVersion = GitVersion {
-    major: 2,
-    minor: 45,
-};
-
-/// The keys of the configuration that only a partial clone has.
-const PARTIAL: &str = r"^(extensions\.partialclone|remote\..*\.(promisor|partialclonefilter))$";
 
 /// Says it for each event. However many there are, Git is started twice.
 pub fn standings<'c>(
@@ -53,9 +45,9 @@ pub fn standings<'c>(
     let ids: BTreeSet<&CommitId> = asked.iter().map(|(_, id)| *id).collect();
     let reached = match can_fetch(host, layout) {
         // Git would fetch what it lacks. The events wait for a newer Git (ARCHITECTURE section 7.3).
-        Some(true) => Err(Standing::Busy),
-        Some(false) => reached(host, &ids).ok_or(Standing::Failed(Fault::Git)),
-        None => Err(Standing::Failed(Fault::Git)),
+        Ok(true) => Err(Standing::Busy),
+        Ok(false) => reached(host, &ids).ok_or(Standing::Failed(Fault::Git)),
+        Err(_) => Err(Standing::Failed(Fault::Git)),
     };
     for (name, id) in asked {
         let standing = match &reached {
@@ -66,20 +58,6 @@ pub fn standings<'c>(
         found.insert(name, standing);
     }
     found
-}
-
-/// Whether Git would ask a remote for objects that are not here. None when it does not say.
-fn can_fetch(host: &mut impl Host, layout: &Layout) -> Option<bool> {
-    if layout.git_version >= NEVER_FETCHES {
-        return Some(false);
-    }
-    let output = host.git(Repo::Code, &["config", "--get-regexp", PARTIAL], b"");
-    match output.ok()?.status {
-        0 => Some(true),
-        // There is no such key.
-        1 => Some(false),
-        _ => None,
-    }
 }
 
 /// Those of the commits that are here and that a ref or the `HEAD` of a worktree reaches. None when Git fails.
@@ -177,6 +155,8 @@ mod tests {
     use register_host::{ObjectFormat, Output};
 
     use super::*;
+    use crate::code::PARTIAL;
+    use register_host::GitVersion;
 
     const HEADERS: [&str; 2] = ["cat-file", "--batch-check"];
     const LOST: [&str; 4] = ["rev-list", "--stdin", "--not", "--all"];

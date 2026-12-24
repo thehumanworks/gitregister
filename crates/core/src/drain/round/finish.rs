@@ -6,7 +6,7 @@ use super::decision::Asked;
 use super::{Drafted, Failure, Fate, Round};
 use crate::capture::{Captured, Decision, Prepared, Writing};
 use crate::drain::queue::Carried;
-use crate::drain::{About, Fault, Kind, LogLine, Looked, Operation, SessionFacts, Tried};
+use crate::drain::{About, Fault, Kind, LogLine, Looked, Operation, Refused, SessionFacts, Tried};
 use crate::event::{EventName, Phase};
 use crate::ids::{CommitId, SessionId, SessionKey};
 use crate::plan::{PlanError, Snapshot, StorePlan, Transcript, Word};
@@ -198,18 +198,21 @@ pub struct Ended {
     pub left: Vec<String>,
     /// The files to move to `events/failed/`: those that are damaged, and events that failed for the third time.
     pub set_aside: Vec<String>,
-    /// What `state/tried` says from now on, if that changes. It is written last.
+    /// What `state/tried` says from now on, if that changes. It is written before an event goes: the news that came with
+    /// the event can have ended the decision of a commit that still waits.
     pub tried: Option<Tried>,
     /// What goes to the log.
     pub log: Vec<LogLine>,
     /// Whether the drain begins another round, with `carried` and a new listing.
     pub more: bool,
+    /// Whether an event waits that this round should have handled and could not, so that the store lacks what it says.
+    pub is_unread: bool,
     pub carried: Carried,
 }
 
 impl Applied {
     /// The state files to write. Those of `captured/` and `facts/` only save work: a failure to write one changes
-    /// nothing.
+    /// nothing. They are written after `tried`: with them a transcript is known, and no news for a commit.
     pub fn files(&self) -> Vec<StateFile> {
         let mut files: BTreeMap<(Directory, &SessionId), Vec<u8>> = BTreeMap::new();
         for session in &self.round.changed {
@@ -271,7 +274,8 @@ impl Applied {
             let id = event.session.id();
             if unwritten.contains(id) {
                 let about = Some(About::Session(id.clone()));
-                round.fail(queued.name, (Operation::Write, Kind::State, about));
+                let failure = (Operation::Write, Kind::State, about);
+                round.fail_session(queued.name, &event.session, failure);
                 continue;
             }
             let outcome = match event.phase == Phase::Start {
@@ -282,7 +286,7 @@ impl Applied {
                 Ok(fate) => {
                     round.fates.insert(queued.name, fate);
                 }
-                Err(failure) => round.fail(queued.name, failure),
+                Err(failure) => round.fail_session(queued.name, &event.session, failure),
             }
         }
         for (event, asked) in &self.asked {
@@ -301,15 +305,23 @@ impl Applied {
         let Some(family) = self.round.families.get(main) else {
             return Err((Operation::Capture, Kind::Unreadable, None));
         };
-        let mut fate = Fate::Settled;
         for (session, looked) in family.members(main) {
-            match looked {
-                Looked::Failed(fault) => return Err(failed_capture(session, Kind::from(*fault))),
-                Looked::NoRoom => fate = Fate::Postponed,
-                _ => {}
+            if let Some(fault) = looked.failed() {
+                return Err(failed_capture(session, Kind::from(fault)));
             }
         }
-        self.unsaved(main).map_or(Ok(fate), Err)
+        if let Some(failure) = self.unsaved(main) {
+            return Err(failure);
+        }
+        Ok(if family.is_paused() {
+            Fate::Kept
+        } else if family.has_no_room() {
+            Fate::Postponed
+        } else if family.main == Looked::Refused(Refused::Outside) {
+            Fate::SetAside
+        } else {
+            Fate::Settled
+        })
     }
 
     /// Why a capture of the session, or of one that it started, is not in the store as it should be.
@@ -358,7 +370,7 @@ impl Round {
     fn end(mut self) -> Ended {
         let failed: BTreeSet<EventName> = self.failures.keys().copied().collect();
         let gone = self.fates.iter();
-        let gone = gone.filter(|(_, fate)| **fate == Fate::Settled);
+        let gone = gone.filter(|(_, fate)| matches!(fate, Fate::Settled | Fate::SetAside));
         let mut present = self.batch.names;
         for (event, _) in gone {
             present.remove(event);
@@ -372,7 +384,14 @@ impl Round {
                 };
                 // The news about a commit that had no room, or was in a rebase, is gone in the next round. So nothing says
                 // that it is decided.
-                let undecided = of(Fate::Postponed).chain(of(Fate::Kept)).collect();
+                let mut undecided: BTreeSet<EventName> =
+                    of(Fate::Postponed).chain(of(Fate::Kept)).collect();
+                // Neither did the round look what it means for a commit that it did not take.
+                if self.batch.has_more_commits {
+                    let is_taken = |event: &EventName| self.fates.contains_key(event);
+                    let present = present.iter().filter(|event| !is_taken(event));
+                    undecided.extend(present.copied());
+                }
                 let after = after.with_decided(of(Fate::Waiting), &undecided);
                 ((after != *tried).then_some(after), third)
             }
@@ -392,8 +411,13 @@ impl Round {
             tried,
             log: self.lines.finish(),
             more: self.batch.more,
+            is_unread: self.unlisted.is_some(),
             carried: self.carried,
         };
+        if self.batch.has_more_commits {
+            let is_taken = |event: &EventName| self.fates.contains_key(event);
+            ended.carried.waiting.retain(is_taken);
+        }
         for (event, fate) in self.fates {
             let carried = &mut ended.carried;
             carried.waiting.remove(&event);
@@ -406,7 +430,15 @@ impl Round {
                     ended.set_aside.push(event.to_string());
                     continue;
                 }
-                Fate::Kept | Fate::Failed => {
+                Fate::SetAside => {
+                    ended.set_aside.push(event.to_string());
+                    continue;
+                }
+                Fate::Failed => {
+                    ended.is_unread = true;
+                    carried.done.insert(event);
+                }
+                Fate::Kept => {
                     carried.done.insert(event);
                 }
                 Fate::Waiting => {

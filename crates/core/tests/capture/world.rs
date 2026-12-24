@@ -113,6 +113,8 @@ pub fn source(bytes: &[u8], modified: u64) -> Source<'_> {
     Source {
         path: PATH,
         bytes,
+        size: bytes.len() as u64,
+        parts: &[],
         modified: time(modified),
         settled: Some(modified * SECOND),
         format: FORMAT,

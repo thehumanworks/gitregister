@@ -2,12 +2,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use register_core::drain::round::{Directory, Ended, Found, Opening, States, Written, begin};
-use register_core::drain::{
-    Carried, Fault, File, Parsed, SessionState, Standing, StateError, Tried,
+use register_core::capture::Decision;
+use register_core::drain::round::{
+    Directory, Ended, Found, Opening, States, Unlisted, Written, begin,
 };
-use register_core::event::AbsolutePath;
-use register_core::ids::{CommitId, SessionId, Time};
+use register_core::drain::{
+    Carried, Fault, File, Looked, Parsed, SessionState, Standing, StateError, Tried,
+};
+use register_core::event::{AbsolutePath, EventName};
+use register_core::ids::{CommitId, SessionId, SessionKey, Time};
 use register_core::ledger::Ledger;
 use register_host::{Applied, Host, HostError, Layout, Locked};
 use register_kernel::limits::MAX_CANONICAL_BYTES;
@@ -15,7 +18,7 @@ use register_kernel::limits::MAX_CANONICAL_BYTES;
 use super::Stopped;
 use super::arena::Arena;
 use super::history::histories;
-use super::look::Looker;
+use super::look::{Known, Looker};
 use super::standing::standings;
 use crate::config::Config;
 use crate::machine::Machine;
@@ -23,7 +26,7 @@ use crate::place::{list, open};
 use crate::real_paths::RealPaths;
 
 /// The most bytes of `state/sessions/<session id>` (FORMATS section 6).
-const MAX_SESSION_STATE: u64 = MAX_CANONICAL_BYTES as u64 * 66;
+pub const MAX_SESSION_STATE: u64 = MAX_CANONICAL_BYTES as u64 * 66;
 
 /// What stays the same through a drain.
 pub struct Around<'l> {
@@ -31,11 +34,16 @@ pub struct Around<'l> {
     pub config: Config,
     pub worktrees: Vec<String>,
     pub paths: RealPaths,
+    /// What the rounds found out about transcripts.
+    pub known: BTreeMap<SessionKey, Known>,
 }
 
 /// What a round begins with.
 pub struct Given {
     pub files: Vec<File>,
+    /// As in [`Opening`].
+    pub others: BTreeSet<EventName>,
+    pub news: BTreeSet<SessionKey>,
     pub carried: Carried,
     pub tried: Result<Parsed<Tried>, StateError>,
     pub is_paused: bool,
@@ -49,6 +57,9 @@ pub struct Did {
     /// The most bytes of transcripts that it held.
     pub held: usize,
     pub has_written: bool,
+    /// The files of `captured/` and `facts/` that are still to be written, by their paths. With them the next drain takes a
+    /// transcript for known, and nothing it says is news for a commit any more. So `tried` is written first.
+    pub cache: Vec<(String, Vec<u8>)>,
 }
 
 /// Runs a round as far as the state files. The events are left to the caller.
@@ -68,21 +79,27 @@ pub fn run(
         worktrees: worktrees
             .filter_map(|path| AbsolutePath::new(path))
             .collect(),
+        others: given.others,
+        news: given.news,
     });
-    let states = states(machine, layout, begun.states());
+    let (begun, ids) = match begun.states() {
+        States::Of(ids) => (begun, ids),
+        States::All => match all_states(machine, layout) {
+            Ok(ids) => (begun, ids),
+            // The sessions of the events can be captured all the same.
+            Err(why) => {
+                let ids = begun.sessions();
+                (begun.unlisted(why), ids)
+            }
+        },
+    };
+    let states = states(machine, layout, ids);
     let folded = begun.answer(states);
 
     // What is read of the transcripts lives as long as the plan that borrows it.
     let (taken, prepared) = (Arena::new(), Arena::new());
     let base = given.head.clone().ok().flatten();
-    let mut looker = Looker::new(
-        machine,
-        around,
-        given.head,
-        given.is_paused,
-        &taken,
-        &prepared,
-    );
+    let mut looker = Looker::new(machine, around, given.head, &taken, &prepared);
     let families = looker.families(&folded.sessions());
     let captured = folded.answer(families);
 
@@ -116,10 +133,14 @@ pub fn run(
     let histories = histories(looker.machine, &weighed.commits());
     let drafted = weighed.answer(&histories);
 
+    let written_captures = drafted.captures().into_keys().cloned();
+    let written_captures: BTreeSet<SessionKey> = written_captures.collect();
     let Looker {
         stock,
-        newer_facts,
+        newer,
         held,
+        read,
+        mut seen,
         ..
     } = looker;
     let (planned, plan) = drafted.plan(base, &stock);
@@ -132,39 +153,75 @@ pub fn run(
         },
     };
     let has_written = !plan.is_empty() && written == Written::Whole;
+    if written == Written::Whole {
+        for (session, files) in read {
+            let is_written = written_captures.contains(&session);
+            let looked = seen.remove(&session);
+            if let Some(looked) = looked.and_then(|looked| to_know(looked, is_written)) {
+                around.known.insert(session, Known { files, looked });
+            }
+        }
+    }
     let applied = planned.answer(written);
 
     let mut unwritten = BTreeSet::new();
+    let mut cache = Vec::new();
     for file in applied.files() {
-        if file.directory == Directory::Facts && newer_facts.contains(&file.session) {
+        if newer.contains(&(file.directory, file.session.clone())) {
             continue;
         }
         let (directory, id) = (file.directory.as_str(), file.session.as_str());
         let path = format!("{}/state/{directory}/{id}", layout.register());
-        let result = machine.write_unsynced(&path, &file.bytes);
-        if result.is_err() && file.directory == Directory::Sessions {
+        if file.directory != Directory::Sessions {
+            cache.push((path, file.bytes));
+        } else if machine.write_unsynced(&path, &file.bytes).is_err() {
             unwritten.insert(file.session);
         }
     }
     let ended = applied.answer(&unwritten);
-    let did = Did { held, has_written };
+    let did = Did {
+        held,
+        has_written,
+        cache,
+    };
     Ok((ended, did))
 }
 
-/// The state files that a round asks for. Those that are not there are not named.
-fn states(host: &mut impl Host, layout: &Layout, asked: States) -> BTreeMap<SessionId, Found> {
+/// What the next round is told of a transcript that was read, while its files are as they were. None when it has to read
+/// them again: something can go better then, or a capture was not written that a later commit can need.
+fn to_know(looked: Looked, is_written: bool) -> Option<Looked> {
+    match looked {
+        Looked::Read {
+            decision: Decision::Write(_),
+            ..
+        } if !is_written => None,
+        Looked::Read { facts, .. } => Some(Looked::AsCaptured(facts)),
+        Looked::Refused(_) | Looked::Excluded | Looked::Purged => Some(looked),
+        Looked::AsCaptured(_) | Looked::Paused | Looked::NoRoom | Looked::Failed(_) => None,
+    }
+}
+
+/// The names of all state files of sessions. A listing that fails must not look like a directory with nothing in it.
+fn all_states(host: &mut impl Host, layout: &Layout) -> Result<BTreeSet<SessionId>, Unlisted> {
+    let listing = list(host, &format!("{}/state/sessions", layout.register()));
+    let listing = listing.map_err(|error| match error {
+        HostError::TooManyEntries { .. } => Unlisted::TooMany,
+        _ => Unlisted::Failed,
+    })?;
+    let entries = listing.map_or(Vec::new(), |listing| listing.entries);
+    let ids = entries.iter();
+    Ok(ids
+        .filter_map(|entry| SessionId::new(&entry.name))
+        .collect())
+}
+
+/// These state files. Those that are not there are not named.
+fn states(
+    host: &mut impl Host,
+    layout: &Layout,
+    ids: BTreeSet<SessionId>,
+) -> BTreeMap<SessionId, Found> {
     let directory = format!("{}/state/sessions", layout.register());
-    let ids: Vec<SessionId> = match asked {
-        States::Of(ids) => ids.into_iter().collect(),
-        States::All => {
-            let listing = list(host, &directory).ok().flatten();
-            let entries = listing.map_or(Vec::new(), |listing| listing.entries);
-            let ids = entries
-                .iter()
-                .filter_map(|entry| SessionId::new(&entry.name));
-            ids.collect()
-        }
-    };
     let mut states = BTreeMap::new();
     for id in ids {
         let read = host.read_file(&format!("{directory}/{}", id.as_str()), MAX_SESSION_STATE);

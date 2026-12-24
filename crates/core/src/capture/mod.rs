@@ -33,4 +33,4 @@ pub use exclude::{Exclude, ExcludeError};
 pub use paths::{Neutral, scope};
 pub use prepare::{Facts, Limits, Prepared, Reader, Refusal, Settings, Source, prepare};
 pub use rules::Rules;
-pub use state::{Captured, settled};
+pub use state::{Captured, Now, Part, settled};

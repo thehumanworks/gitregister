@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::commits::Case;
 use super::decision::Weighed;
-use super::{Fate, LookAt, Round};
-use crate::drain::{Family, Fault, Kind, Looked, Refused, SessionState, is_over};
+use super::{About, Fate, LookAt, Round};
+use crate::drain::{Family, Fault, Kind, Looked, Operation, Refused, SessionState, is_over};
 use crate::event::{self, AbsolutePath, Phase};
 use crate::ids::{SessionKey, Time};
 use crate::ledger::Ledger;
@@ -36,6 +36,12 @@ pub enum Searched {
     /// There is a file, and this is what a look at it gave.
     Found {
         transcript: AbsolutePath,
+        family: Box<Family>,
+    },
+    /// There is none, but the store has the session, and this is what its facts gave. `transcript` is the file of the last
+    /// capture, if this clone made it.
+    Stored {
+        transcript: Option<AbsolutePath>,
         family: Box<Family>,
     },
     NotFound,
@@ -98,21 +104,35 @@ impl<'l> Matched<'l> {
             round.admit(&session, family);
         }
         let mut found = BTreeMap::new();
+        let mut absent = BTreeSet::new();
         let mut failed: BTreeMap<SessionKey, Fault> = BTreeMap::new();
         for session in wanted {
             match searched.remove(&session) {
                 Some(Searched::Found { transcript, family }) => match family.main {
                     // The adapter decides from the content whether a file is that of the session.
-                    Looked::Refused(Refused::OtherSession) | Looked::Failed(Fault::Missing) => {}
+                    Looked::Refused(Refused::OtherSession) | Looked::Failed(Fault::Missing) => {
+                        absent.insert(session);
+                    }
+                    Looked::Refused(Refused::Outside) => {
+                        let about = Some(About::Session(session.id().clone()));
+                        round.lines.note(Operation::Capture, Kind::Outside, about);
+                        absent.insert(session);
+                    }
                     Looked::Failed(fault) => {
                         failed.insert(session, fault);
                     }
                     _ => {
                         round.admit(&session, Some(*family));
-                        found.insert(session, transcript);
+                        found.insert(session, (Phase::Start, Some(transcript)));
                     }
                 },
-                Some(Searched::NotFound) => {}
+                Some(Searched::Stored { transcript, family }) => {
+                    round.admit(&session, Some(*family));
+                    found.insert(session, (Phase::End, transcript));
+                }
+                Some(Searched::NotFound) => {
+                    absent.insert(session);
+                }
                 Some(Searched::Failed(fault)) => {
                     failed.insert(session, fault);
                 }
@@ -127,9 +147,13 @@ impl<'l> Matched<'l> {
                 round.fail(case.name, case.failure(Kind::from(*fault)));
                 return false;
             }
+            // The marker says that there is such a session, so it is waited for until the commit's day is over.
+            let is_awaited = search.iter().any(|session| absent.contains(session));
             for session in search {
-                if let Some(transcript) = found.get(&session) {
-                    round.add_found(&session, transcript, &case.event);
+                if let Some((phase, transcript)) = found.get(&session) {
+                    if let Some(transcript) = transcript {
+                        round.add_found(&session, *phase, transcript, &case.event);
+                    }
                     case.candidates.sessions.push(session);
                 }
             }
@@ -138,12 +162,20 @@ impl<'l> Matched<'l> {
                 return false;
             }
             let families = case.candidates.sessions.iter();
-            let mut families = families.filter_map(|session| round.families.get(session));
-            let is_postponed = families.any(Family::has_no_room);
-            if is_postponed {
-                round.fates.insert(case.name, Fate::Postponed);
-            }
-            !is_postponed
+            let families = families.filter_map(|session| round.families.get(session));
+            let families: Vec<&Family> = families.collect();
+            let fate = if is_awaited && !is_over(case.event.at, round.now) {
+                Fate::Waiting
+            } else if families.iter().any(|family| family.is_paused()) {
+                // What the pause holds back is captured after it, and the commit is decided then.
+                Fate::Kept
+            } else if families.iter().any(|family| family.has_no_room()) {
+                Fate::Postponed
+            } else {
+                return true;
+            };
+            round.fates.insert(case.name, fate);
+            false
         });
         Weighed {
             round,
@@ -155,12 +187,18 @@ impl<'l> Matched<'l> {
 
 impl Round {
     /// A file that was found counts as if an event had named it. The commit shows the session at work, and nothing shows
-    /// a turn or an end, so the event is a start.
-    fn add_found(&mut self, session: &SessionKey, transcript: &AbsolutePath, by: &event::Commit) {
+    /// a turn or an end, so the event is a start. For one that only the store has, nothing will say more, so it is an end.
+    fn add_found(
+        &mut self,
+        session: &SessionKey,
+        phase: Phase,
+        transcript: &AbsolutePath,
+        by: &event::Commit,
+    ) {
         let event = event::Session {
             at: by.at,
             session: session.clone(),
-            phase: Phase::Start,
+            phase,
             transcript: transcript.clone(),
             cwd: by.worktree.clone(),
         };
@@ -173,24 +211,29 @@ impl Round {
 }
 
 impl Round {
-    /// Why a commit cannot be decided now: a session that can have made it was not read, and is looked at once more for its
-    /// own event. Without this the link would be lost, because nobody decides again about a commit whose event is gone. An
+    /// Why a commit cannot be decided now: a session that can have made it was not read, in this round or an earlier one
+    /// of the drain, and is looked at once more for its own event. Without this the link would be lost, because nobody decides again about a commit whose event is gone. An
     /// open session is waited for in any case, and one without an event may never be readable again.
     fn missing(&self, case: &Case) -> Option<Kind> {
-        if self.has_unread_state {
+        if self.carried.has_unread_state {
             return Some(Kind::State);
         }
         let is_last = is_over(case.event.at, self.now);
-        let candidates = case.candidates.sessions.iter();
-        let tried_again = candidates.filter(|session| self.to_store.contains(*session));
-        let families = tried_again.filter_map(|main| Some((main, self.families.get(main)?)));
-        let mut members = families.flat_map(|(main, family)| family.members(main));
-        members.find_map(|(session, looked)| match looked {
-            Looked::Failed(fault @ (Fault::Unreadable | Fault::Git)) => {
-                let is_open = self.states.get(session).is_some_and(SessionState::is_open);
-                (is_last || !is_open).then(|| Kind::from(*fault))
+        let is_waited_for = |session: &SessionKey| {
+            let state = self.states.get(session);
+            !is_last && state.is_some_and(SessionState::is_open)
+        };
+        case.candidates.sessions.iter().find_map(|main| {
+            let before = self.carried.failed.get(main).copied();
+            if let Some(kind) = before.filter(|_| !is_waited_for(main)) {
+                return Some(kind);
             }
-            _ => None,
+            let family = self.families.get(main);
+            let family = family.filter(|_| self.to_store.contains(main))?;
+            family.members(main).find_map(|(session, looked)| {
+                let fault = looked.failed().filter(|_| !is_waited_for(session))?;
+                Some(Kind::from(fault))
+            })
         })
     }
 }

@@ -89,7 +89,7 @@ fn a_count_of_tries_after_a_power_cut_begins_again() {
     let fixture = Fixture::with_store("sha1");
     let tried = format!("{}/state/tried", fixture.register());
     let drain = || fixture.drain_with(&mut Disturbed::new(&fixture.code));
-    fixture.stop(1, &claude("gone"), &fixture.dir.at("gone"));
+    fixture.stop(1, &claude("gone"), &fixture.of_agent("p/gone"));
     drain();
     let old = fs::read(&tried).unwrap();
     drain();

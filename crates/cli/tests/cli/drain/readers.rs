@@ -44,6 +44,29 @@ fn read_with(arguments: &[&str], machine: &mut Disturbed) -> Ran {
     run_on(arguments, machine)
 }
 
+// REQ-INST-005, REQ-CAPTURE-009: the help of a command says that it takes no lock only when that is so. Those that drain
+// first say that they can wait.
+#[test]
+fn the_help_says_whether_a_command_takes_the_lock() {
+    for (arguments, drains) in [
+        (&["show", "HEAD"][..], true),
+        (&["sessions"], true),
+        (&["transcript", CODEX_ID], true),
+        (&["status"], false),
+    ] {
+        let (fixture, _) = queued();
+        let mut machine = Disturbed::new(&fixture.code);
+        read_with(arguments, &mut machine);
+        let help = fixture.run(&["help", arguments[0]]).out;
+        // The help is broken into lines.
+        let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
+        let says = |words: &str| help.contains(words);
+        assert_eq!(machine.locked > 0, drains, "{arguments:?}");
+        assert_eq!(says("records what the hooks have queued"), drains, "{help}");
+        assert_eq!(says("takes no lock"), !drains, "{help}");
+    }
+}
+
 // REQ-CAPTURE-001, REQ-CAPTURE-009, REQ-LINK-005: right after the commit, whichever command is the first.
 #[test]
 fn a_reader_shows_what_was_queued_a_moment_ago() {
@@ -117,7 +140,7 @@ fn a_reader_with_nothing_to_drain_asks_git_nothing_for_it() {
     assert_eq!(DOCUMENTS.map(commands), expected);
 
     crate::write(&format!("{}/state/paused", fixture.register()), b"");
-    let transcript = fixture.dir.at("c/s.jsonl");
+    let transcript = fixture.of_agent("c/s.jsonl");
     fixture.stop(4, &codex(CODEX_ID), &transcript);
     assert_eq!(DOCUMENTS.map(commands), expected);
     assert_eq!(fixture.queued(), [name(3), name(4)]);
@@ -228,4 +251,26 @@ fn a_reader_without_a_queue_says_nothing_of_it() {
         assert!(!ran.err.contains("events") && !ran.out.contains("queueNotRead"));
     }
     assert_eq!(fixture.everything(), before);
+}
+
+// REQ-QUERY-006, REQ-CAPTURE-008: the drain comes to its end, but Git failed in the write of an event, which is tried again.
+#[test]
+fn a_reader_says_when_an_event_failed() {
+    for document in DOCUMENTS {
+        let (fixture, commit) = queued();
+        let mut machine = Disturbed::new(&fixture.code);
+        machine.refuses = Some("fast-import");
+        let ran = read_with(document, &mut machine);
+        assert_eq!(
+            (ran.status, ran.err.as_str()),
+            (0, NOT_READ),
+            "{document:?}"
+        );
+        assert!(is_not_read(&ran));
+        assert_eq!(fixture.queued(), [name(1), name(2)]);
+        let ran = fixture.run(document);
+        assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{document:?}");
+        assert!(!is_not_read(&ran));
+        assert_eq!(fixture.links(&commit).len(), 1);
+    }
 }

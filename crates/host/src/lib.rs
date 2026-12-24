@@ -30,5 +30,6 @@ pub use process::MAX_OUTPUT_BYTES;
 pub use real::RealHost;
 pub use store_io::{
     Applied, Damage, Earlier, Heads, InTheWay, LedgerPart, Leftover, Leftovers, Limits, Object,
-    ObjectKind, Packed, ReadSession, SessionContent, SessionManifests, Store, StoreError, Tidied,
+    ObjectKind, Packed, ReadSession, SessionContent, SessionManifests, SnapshotFiles, Store,
+    StoreError, Tidied,
 };

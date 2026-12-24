@@ -983,9 +983,9 @@ fn events_that_failed_are_tried_again() {
     let fixture = Fixture::with_store("sha1");
     let aside = format!("{}/events/failed", fixture.register());
     let (back, gone) = (claude(CLAUDE_ID), claude("gone"));
-    let transcript = fixture.dir.at("p/s.jsonl");
+    let transcript = fixture.of_agent("p/s.jsonl");
     fixture.stop(1, &back, &transcript);
-    fixture.stop(2, &gone, &fixture.dir.at("gone"));
+    fixture.stop(2, &gone, &fixture.of_agent("p/gone"));
     set_aside(&fixture);
     fixture.queue_bytes(&name(3), b"no event");
     fixture.drain_with(&mut Disturbed::new(&fixture.code));
@@ -1016,7 +1016,7 @@ fn events_that_failed_are_tried_again() {
     assert!(fixture.queued().is_empty());
 
     // With the transcript of the other one, and without the file that is no event, nothing is left to say.
-    fixture.place("gone", CLAUDE);
+    fixture.place("p/gone", CLAUDE);
     fs::remove_file(format!("{aside}/{}", name(3))).unwrap();
     let ran = fixture.run(&["repair"]);
     assert!(
@@ -1045,7 +1045,7 @@ fn an_event_that_is_put_back_begins_at_no_tries() {
     let drain = || fixture.drain_with(&mut Disturbed::new(&fixture.code));
     let session = claude("gone");
     for number in [1, 2] {
-        fixture.stop(number, &session, &fixture.dir.at("gone"));
+        fixture.stop(number, &session, &fixture.of_agent("p/gone"));
     }
     drain();
     drain();
@@ -1092,8 +1092,8 @@ fn an_event_that_is_put_back_begins_at_no_tries() {
 fn no_event_is_lost_when_a_repair_ends_anywhere() {
     let fixture = Fixture::with_store("sha1");
     let session = claude(CLAUDE_ID);
-    fixture.stop(1, &session, &fixture.dir.at("p/s.jsonl"));
-    fixture.stop(2, &session, &fixture.dir.at("p/s.jsonl"));
+    fixture.stop(1, &session, &fixture.of_agent("p/s.jsonl"));
+    fixture.stop(2, &session, &fixture.of_agent("p/s.jsonl"));
     set_aside(&fixture);
     fixture.place("p/s.jsonl", CLAUDE);
     let start = fixture.dir.at("start");
@@ -1131,7 +1131,7 @@ fn no_event_is_lost_when_a_repair_ends_anywhere() {
 #[test]
 fn events_that_cannot_be_tried_wait_and_the_reason_is_named() {
     let fixture = Fixture::with_store("sha1");
-    fixture.stop(1, &claude("gone"), &fixture.dir.at("gone"));
+    fixture.stop(1, &claude("gone"), &fixture.of_agent("p/gone"));
     set_aside(&fixture);
 
     let mut machine = Disturbed::new(&fixture.code);
@@ -1181,7 +1181,7 @@ fn move_aside(fixture: &Fixture, number: u64) {
 #[test]
 fn a_ledger_of_a_newer_format_lets_the_events_wait() {
     let fixture = Fixture::with_store("sha1");
-    fixture.stop(1, &claude("gone"), &fixture.dir.at("gone"));
+    fixture.stop(1, &claude("gone"), &fixture.of_agent("p/gone"));
     move_aside(&fixture, 1);
     let newer = plant::commit(
         &fixture.store(),
@@ -1198,6 +1198,29 @@ fn a_ledger_of_a_newer_format_lets_the_events_wait() {
     assert_eq!(fixture.names("events/failed"), [""; 0]);
     let tried = fs::read_to_string(format!("{}/state/tried", fixture.register()));
     assert!(!tried.unwrap_or_default().contains(&name(1)));
+}
+
+// REQ-INST-006, REQ-NFR-007: the same when Git cannot say which format the ledger has.
+#[test]
+fn a_ledger_whose_format_is_not_known_lets_the_events_wait() {
+    let fixture = Fixture::with_store("sha1");
+    let transcript = fixture.place("p/s.jsonl", CLAUDE);
+    fixture.stop(1, &claude(CLAUDE_ID), &transcript);
+    fixture.drain();
+    fixture.stop(2, &claude(CLAUDE_ID), &transcript);
+    move_aside(&fixture, 2);
+    let mut machine = Disturbed::new(&fixture.code);
+    machine.drains = true;
+    machine.refuses = Some(":format");
+    let ran = run_on(&["repair"], &mut machine);
+    drop(machine);
+    let line = "put back 1 event: 0 settled, 1 waits, 0 failed again";
+    assert_eq!((ran.status, says(&ran, "events")), (2, line), "{}", ran.out);
+    let what = "the events that failed cannot be tried again: Git could not say which format the ledger has, so nothing was added to it; then run this again";
+    assert!(remains(&ran).contains(&what), "{}", ran.out);
+    assert_eq!(fixture.queued(), [name(2)]);
+    fixture.drain();
+    assert_eq!(fixture.queued(), [""; 0]);
 }
 
 // REQ-INST-006, ARCHITECTURE section 5.1: a commit that waits for a transcript, or for the end of a rebase, did not fail. What
@@ -1276,8 +1299,8 @@ fn a_commit_that_waits_did_not_fail() {
     assert_eq!(fixture.links(&commit).len(), 1);
 }
 
-// REQ-INST-006, DECISIONS D41: what drains leave in `state/drains` where there are no locks goes on the word of a person, and
-// else it is counted, with the age of the oldest.
+// REQ-INST-006, DECISIONS D41: what drains leave in `state/drains` where there are no locks goes by age, as a drain would
+// remove it, and else on the word of a person. What is left is counted, with the age of the oldest.
 #[test]
 fn the_notes_of_drains_go_when_nothing_is_running() {
     let fixture = Fixture::with_store("sha1");
@@ -1290,6 +1313,8 @@ fn the_notes_of_drains_go_when_nothing_is_running() {
         let file = file.write(true).open(format!("{directory}/{name}"));
         file.unwrap().set_modified(time).unwrap();
     };
+    // As a drain names its file. The time of the file is another one, as after a copy of the repository.
+    let of_a_drain = |age: u64| format!("{:020}-{:016x}", (now - age) * 1_000_000_000, age);
     let run = |arguments: &[&str]| {
         let mut machine = Disturbed::new(&fixture.code);
         machine.now = now * 1_000_000_000;
@@ -1300,29 +1325,43 @@ fn the_notes_of_drains_go_when_nothing_is_running() {
     fs::create_dir_all(&directory).unwrap();
     assert_eq!(run(&["repair"]).out, NOTHING);
 
-    leave("1-a", 300);
+    leave(&of_a_drain(300), 2);
     let ran = run(&["repair"]);
     assert_eq!((ran.status, says(&ran, "leftovers")), (2, "none to remove"));
     let alone = "when no other gitregister or Git command is at work in this repository, run 'gitregister repair --nothing-running'";
     let rest = "one that was killed keeps others from working for an hour";
     let one = format!("1 drain that state/drains says is running, for 5 min; {rest}; {alone}");
     assert_eq!(remains(&ran), [one]);
-    leave("2-b", 2 * 3_600 + 60);
+    // `status` means the same drains.
+    let running = |machine: Ran| {
+        let drain = machine.json().get("drain").cloned().unwrap();
+        drain.get("runningSeconds").and_then(Json::as_u64)
+    };
+    assert_eq!(running(run(&["status", "--json"])), Some(300));
+    let oldest = of_a_drain(3_540);
+    leave(&oldest, 7_000);
     leave("of nobody", 0);
     // Not a file of a drain, and not a file.
     fs::create_dir(format!("{directory}/directory")).unwrap();
     let before = fixture.everything();
     let ran = run(&["repair"]);
     let three = format!(
-        "3 drains that state/drains says are running, the oldest for 2 h 1 min; {rest}; {alone}"
+        "3 drains that state/drains says are running, the oldest for 59 min; {rest}; {alone}"
     );
+    assert_eq!((ran.status, remains(&ran)), (2, vec![&*three]));
+    assert!(fixture.everything() == before);
+    // These keep no drain from working any more.
+    leave(&of_a_drain(3_601), 0);
+    leave("of somebody", 3_601);
+    let ran = run(&["repair"]);
+    assert_eq!(says(&ran, "leftovers"), "removed 2 notes of drains");
     assert_eq!((ran.status, remains(&ran)), (2, vec![&*three]));
     assert!(fixture.everything() == before);
 
     // One that cannot be removed is named, and the others go.
     let mut machine = Disturbed::new(&fixture.code);
     machine.now = now * 1_000_000_000;
-    machine.keeps = Some("/2-b");
+    machine.keeps = Some(oldest.clone().leak());
     let ran = run_on(&["repair", "--nothing-running"], &mut machine);
     drop(machine);
     assert_eq!(
@@ -1332,7 +1371,10 @@ fn the_notes_of_drains_go_when_nothing_is_running() {
     let [remains] = remains(&ran)[..] else {
         panic!("{}", ran.out)
     };
-    let what = format!("{:?} could not be removed: ", format!("{directory}/2-b"));
+    let what = format!(
+        "{:?} could not be removed: ",
+        format!("{directory}/{oldest}")
+    );
     assert!(remains.starts_with(&what), "{remains}");
 
     // With locks too.

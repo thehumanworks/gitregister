@@ -213,6 +213,9 @@ fn of_drain(host: &mut impl Host, stopped: &Stopped, place: &Place<'_>) -> Strin
         Stopped::Newer => {
             "a newer gitregister wrote the ledger, and this one cannot add to it. Update gitregister".to_string()
         }
+        Stopped::Format => {
+            "Git could not say which format the ledger has, so nothing was added to it".to_string()
+        }
         Stopped::Clock => "the clock of this machine is wrong. Set it right".to_string(),
         Stopped::Host(_, error) => advice::of_host(error, place.program),
     }

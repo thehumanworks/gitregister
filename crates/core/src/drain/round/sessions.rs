@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{About, Captured, Fate, Found, LookAt, Round, States};
+use super::{About, Captured, Fate, Found, LookAt, Round, States, Unlisted};
 use crate::drain::{Family, Kind, Operation, Parsed, SessionState};
 use crate::event::Phase;
 use crate::ids::{SessionId, SessionKey};
@@ -20,12 +20,20 @@ impl Begun {
         if !batch.commits.is_empty() {
             return States::All;
         }
-        let sessions = batch.sessions.iter();
-        States::Of(
-            sessions
-                .map(|queued| queued.event.session.id().clone())
-                .collect(),
-        )
+        States::Of(self.sessions())
+    }
+
+    /// The sessions that have an event in this round. Their state files are read also when the others cannot be listed.
+    pub fn sessions(&self) -> BTreeSet<SessionId> {
+        let sessions = self.round.batch.sessions.iter();
+        let ids = sessions.map(|queued| queued.event.session.id().clone());
+        ids.collect()
+    }
+
+    /// Says that the files are not all that there are, so that a session is not known that can have made a commit.
+    pub fn unlisted(mut self, why: Unlisted) -> Begun {
+        self.round.unlisted = Some(why);
+        self
     }
 
     /// Takes the state files, by the names that they have.
@@ -54,9 +62,11 @@ impl Begun {
             if round.barred.contains(session.id()) {
                 if unreadable.contains(session.id()) && !round.is_paused {
                     let about = Some(About::Session(session.id().clone()));
-                    round.fail(queued.name, (Operation::Capture, Kind::State, about));
-                    round.has_unread_state = true;
+                    let failure = (Operation::Capture, Kind::State, about);
+                    round.fail_session(queued.name, session, failure);
+                    round.carried.has_unread_state = true;
                 } else {
+                    round.holds_commits |= unreadable.contains(session.id());
                     round.fates.insert(queued.name, Fate::Kept);
                 }
                 continue;
@@ -87,9 +97,9 @@ pub struct Folded {
 impl Folded {
     /// The transcripts of the sessions to capture: those that stopped or ended.
     pub fn sessions(&self) -> Vec<LookAt<'_>> {
-        let sessions = self.round.to_store.iter().enumerate();
+        let sessions = self.round.to_store.iter();
         sessions
-            .filter_map(|(index, session)| self.round.look_at(session, index == 0))
+            .filter_map(|session| self.round.look_at(session, false))
             .collect()
     }
 

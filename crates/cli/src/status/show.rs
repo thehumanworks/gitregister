@@ -61,6 +61,18 @@ fn lines(facts: &Facts, program: &str) -> Vec<Safe> {
     ));
     let details = waiting_lines(&facts.waiting, program).into_iter();
     rows.extend(details.map(|text| ("", text)));
+    if let Some(age) = facts.draining {
+        let minutes = age / 60_000_000_000;
+        let since = match minutes {
+            0 => "less than a minute".to_string(),
+            1 => "1 minute".to_string(),
+            _ => format!("{minutes} minutes"),
+        };
+        rows.push((
+            "",
+            format!("a drain seems to have been running for {since}"),
+        ));
+    }
     if facts.waiting.others.number > 0 {
         rows.push(("", others(facts.waiting.others)));
     }
@@ -238,6 +250,9 @@ fn json(facts: &Facts) -> Vec<(String, Json)> {
         ]),
         None => Json::Null,
     };
+    let drain = facts.draining.map_or(Json::Null, |age| {
+        object([("runningSeconds", integer(age / 1_000_000_000))])
+    });
     let is_damaged = matches!(
         facts.recorded,
         Counted::Unknown {
@@ -262,6 +277,7 @@ fn json(facts: &Facts) -> Vec<(String, Json)> {
         ("capture", capture),
         ("recorded", recorded),
         ("waiting", waiting),
+        ("drain", drain),
         ("lastFailure", last_failure),
         ("disk", disk),
     ];

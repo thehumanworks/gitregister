@@ -1,92 +1,263 @@
-//! The files of `events/`.
+//! The files of `events/`. There can be more of them than a drain holds, so the directory is gone through in pieces, and what
+//! is kept is what the next round can take (ARCHITECTURE section 5.1).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use register_core::drain::round::Ended;
-use register_core::drain::{Before, Carried, Content, FAILED, File, Queued, Tried, batch, is_due};
-use register_core::event::{self, Body, Commit, Parsed};
-use register_core::ids::Time;
+use register_core::drain::{
+    Before, Carried, Content, FAILED, File, MAX_EVENTS, Queued, Tried, batch, is_due,
+};
+use register_core::event::{self, Body, Commit, EventName, Parsed};
+use register_core::ids::{SessionKey, Time};
 use register_host::{Host, HostError, Layout, MAX_DIR_ENTRIES};
 use register_kernel::limits::MAX_CANONICAL_BYTES;
 
+/// How many names are held at a time while the directory is gone through.
+const PIECE: usize = MAX_DIR_ENTRIES;
+
+/// Of how many files it is remembered what they are, so that they are not opened at each look.
+const MAX_REMEMBERED: usize = MAX_DIR_ENTRIES;
+
+/// What a file is to a drain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Class {
+    Session,
+    Commit,
+    /// It is no event, or could not be read.
+    Bad,
+    /// This version does nothing with it. The events of rewrites are written before the drain can copy links, so they wait
+    /// here untouched: packet M3-7 takes that away.
+    Left,
+}
+
 pub struct Queue {
     directory: String,
-    /// What was listed last. An event never changes, so its content is read once; one that could not be read is read again.
+    /// How many names are held at a time.
+    piece: usize,
+    /// What the next round is given. An event never changes, so its content is read once while it is here; one that could
+    /// not be read is read again.
     files: BTreeMap<String, Content>,
+    /// The events that are not among them, as far as `tried` says something of them.
+    others: BTreeSet<EventName>,
+    /// What the files are that were opened.
+    classes: BTreeMap<String, Class>,
+    /// The files that a round was given and that are still there.
+    given: BTreeSet<String>,
     /// The files that stay whatever a round says, because they could not be removed.
     staying: BTreeSet<String>,
+    /// Whether there are files whose names are not text and that nobody has tried to move.
+    has_unnamed: bool,
+    /// Whether they could not be moved.
+    keeps_unnamed: bool,
+}
+
+/// What a look at the queue has kept so far.
+#[derive(Default)]
+struct Kept {
+    sessions: usize,
+    commits: usize,
+    bad: usize,
+    /// Whether there is one that no round was given.
+    is_new: bool,
 }
 
 impl Queue {
     pub fn new(layout: &Layout) -> Queue {
+        Queue::at(format!("{}/events", layout.register()), PIECE)
+    }
+
+    fn at(directory: String, piece: usize) -> Queue {
         Queue {
-            directory: format!("{}/events", layout.register()),
+            directory,
+            piece,
             files: BTreeMap::new(),
+            others: BTreeSet::new(),
+            classes: BTreeMap::new(),
+            given: BTreeSet::new(),
             staying: BTreeSet::new(),
+            has_unnamed: false,
+            keeps_unnamed: false,
         }
     }
 
-    /// Looks at the directory. True when it has a file that the last look did not find. Of more files than a listing may
-    /// have it takes that many, and the next look finds others.
-    pub fn list(&mut self, host: &mut impl Host) -> Result<bool, HostError> {
-        let mut names = Vec::new();
-        let visited = host.visit_dir(&self.directory, &mut |name, _| {
-            names.extend(name.map(str::to_string));
-            names.len() < MAX_DIR_ENTRIES
-        });
-        match visited {
-            Err(error) if error.is_not_found() => names.clear(),
-            visited => visited?,
-        }
-        names.retain(|name| name != FAILED && !self.staying.contains(name));
+    /// Looks at the whole directory, and keeps what the next round can take: the oldest events of sessions and the oldest
+    /// commits, one more of each than a round takes, the commits that wait, and files that are no events. True when that has
+    /// one that no round was given.
+    pub fn list(
+        &mut self,
+        host: &mut impl Host,
+        tried: &Tried,
+        carried: &Carried,
+    ) -> Result<bool, HostError> {
         let mut before = std::mem::take(&mut self.files);
-        let mut is_new = false;
-        for name in names {
-            let read = before.remove(&name);
-            let was_there = read.is_some();
-            let content = match read {
-                Some(Content::Bytes(bytes)) => Content::Bytes(bytes),
-                Some(Content::Unreadable) | None => {
-                    let path = format!("{}/{name}", self.directory);
-                    match host.read_file(&path, MAX_CANONICAL_BYTES as u64) {
-                        Ok(bytes) => Content::Bytes(bytes),
-                        // It is gone, or is a link that leads nowhere, which is listed again and again.
-                        Err(error) if error.is_not_found() => continue,
-                        Err(_) => Content::Unreadable,
+        self.others.clear();
+        let given = std::mem::take(&mut self.given);
+        let mut kept = Kept::default();
+        let mut after = None;
+        loop {
+            let names = self.names_after(host, after.as_deref())?;
+            let is_last = names.len() < self.piece;
+            after = names.last().cloned();
+            for name in names {
+                if name == FAILED || self.staying.contains(&name) {
+                    continue;
+                }
+                if given.contains(&name) {
+                    self.given.insert(name.clone());
+                }
+                let content = before.remove(&name);
+                self.keep(host, name, content, tried, carried, &mut kept);
+            }
+            if is_last {
+                return Ok(kept.is_new);
+            }
+        }
+    }
+
+    /// The first names after another one, in order, no more than a piece.
+    fn names_after(
+        &mut self,
+        host: &mut impl Host,
+        after: Option<&str>,
+    ) -> Result<Vec<String>, HostError> {
+        let (mut names, mut has_unnamed) = (BTreeSet::new(), false);
+        let visited = host.visit_dir(&self.directory, &mut |name, _| {
+            match name {
+                None => has_unnamed = true,
+                Some(name) if after.is_some_and(|after| name <= after) => {}
+                Some(name) => {
+                    let is_among = names.len() < self.piece
+                        || names
+                            .last()
+                            .is_some_and(|last: &String| name < last.as_str());
+                    if is_among {
+                        names.insert(name.to_string());
+                    }
+                    if names.len() > self.piece {
+                        names.pop_last();
                     }
                 }
-            };
-            is_new |= !was_there;
-            self.files.insert(name, content);
+            }
+            true
+        });
+        match visited {
+            Err(error) if error.is_not_found() => {}
+            visited => visited?,
         }
-        Ok(is_new)
+        self.has_unnamed = has_unnamed && !self.keeps_unnamed;
+        Ok(names.into_iter().collect())
     }
 
-    /// Whether nothing at all was found.
+    /// Keeps a file if the next round can take it.
+    fn keep(
+        &mut self,
+        host: &mut impl Host,
+        name: String,
+        content: Option<Content>,
+        tried: &Tried,
+        carried: &Carried,
+        kept: &mut Kept,
+    ) {
+        let content = match (content, self.classes.get(&name)) {
+            (Some(Content::Bytes(bytes)), _) => Some(Content::Bytes(bytes)),
+            // It is not opened before there is a place for it.
+            (_, Some(class)) if *class != Class::Bad => None,
+            _ => match self.read(host, &name) {
+                Some(content) => Some(content),
+                None => return,
+            },
+        };
+        let class = match &content {
+            Some(content) => class_of(content),
+            None => self.classes.get(&name).copied().unwrap_or(Class::Bad),
+        };
+        if self.classes.len() < MAX_REMEMBERED {
+            self.classes.insert(name.clone(), class);
+        }
+        let event = EventName::parse(&name);
+        let is_waiting = event.is_some_and(|event| carried.is_waiting(&event));
+        let is_done = event.is_some_and(|event| carried.is_done(&event));
+        let has_place = match class {
+            Class::Left => false,
+            _ if is_waiting => true,
+            // The round leaves it as it is.
+            _ if is_done => false,
+            Class::Session => has_place(&mut kept.sessions),
+            Class::Commit => has_place(&mut kept.commits),
+            Class::Bad => has_place(&mut kept.bad),
+        };
+        if !has_place {
+            let is_told =
+                |event: &EventName| is_done || tried.count(event) > 0 || tried.is_decided(event);
+            self.others.extend(event.filter(is_told));
+            return;
+        }
+        let Some(content) = content.or_else(|| self.read(host, &name)) else {
+            return;
+        };
+        kept.is_new |= !self.given.contains(&name);
+        self.files.insert(name, content);
+    }
+
+    /// What there is of a file, or none when it is gone, or is a link that leads nowhere, which is listed again and again.
+    fn read(&self, host: &mut impl Host, name: &str) -> Option<Content> {
+        let path = format!("{}/{name}", self.directory);
+        match host.read_file(&path, MAX_CANONICAL_BYTES as u64) {
+            Ok(bytes) => Some(Content::Bytes(bytes)),
+            Err(error) if error.is_not_found() => None,
+            Err(_) => Some(Content::Unreadable),
+        }
+    }
+
+    /// Whether nothing at all was found that a round can take.
     pub fn is_empty(&self) -> bool {
-        self.files.is_empty()
+        self.files.is_empty() && !self.has_unnamed
     }
 
-    /// Whether the files hold something for a drain at `now`. If not, it does not take the lock. `is_busy` says of a worktree
-    /// that Git is at work there, so that its commits wait.
+    /// Moves the files whose names are not text to those that are set aside, and says how many. No round can name them.
+    pub fn set_unnamed_aside(&mut self, host: &mut impl Host) -> usize {
+        if !self.has_unnamed {
+            return 0;
+        }
+        let aside = format!("{}/{FAILED}", self.directory);
+        let moved = host.move_unnamed(&self.directory, &aside).unwrap_or(0);
+        self.keeps_unnamed = moved == 0;
+        self.has_unnamed = false;
+        moved
+    }
+
+    /// The sessions that the markers of the commits name.
+    pub fn named_sessions(&self) -> BTreeSet<SessionKey> {
+        let batch = batch(self.files(), &Carried::default());
+        let commits = batch.commits.iter();
+        commits
+            .flat_map(|queued| queued.event.markers.sessions())
+            .collect()
+    }
+
+    /// Whether the files hold something for a drain at `now`. If not, it does not take the lock. `news` is as in
+    /// [`Opening`](register_core::drain::round::Opening), and `is_busy` says of a worktree that Git is at work there, so
+    /// that its commits wait.
     pub fn has_work(
         &self,
         tried: &Tried,
         is_paused: bool,
         now: Option<Time>,
+        news: &BTreeSet<SessionKey>,
         mut is_busy: impl FnMut(&str) -> bool,
     ) -> bool {
         let batch = batch(self.files(), &Carried::default());
         // While capture is paused the events of the sessions stay, and are of use only to a commit.
         let has_sessions = !batch.sessions.is_empty() && (!is_paused || !batch.commits.is_empty());
-        if has_sessions || !batch.damaged.is_empty() || batch.more {
+        if self.has_unnamed || has_sessions || !batch.damaged.is_empty() || batch.more {
             return true;
         }
-        // A commit that waits has no news without an event of a session, and nobody ends without one.
+        // Without an event of a session a commit that waits has no other news.
         let is_due = |queued: &&Queued<Commit>| {
+            let named = queued.event.markers.sessions();
             let before = Before {
                 is_decided: tried.is_decided(&queued.name),
-                has_news: false,
+                has_news: named.iter().any(|session| news.contains(session)),
                 is_awaited: true,
             };
             now.is_none_or(|now| is_due(queued.event.at, now, before))
@@ -98,12 +269,17 @@ impl Queue {
 
     /// The files for a round.
     pub fn files(&self) -> Vec<File> {
-        let files = self.files.iter().filter(|(_, content)| is_handled(content));
         let file = |(name, content): (&String, &Content)| File {
             name: name.clone(),
             content: content.clone(),
         };
-        files.map(file).collect()
+        self.files.iter().map(file).collect()
+    }
+
+    /// The same, for a round that is about to run, and the events that `tried` names and that are not among them.
+    pub fn give(&mut self) -> (Vec<File>, BTreeSet<EventName>) {
+        self.given.extend(self.files.keys().cloned());
+        (self.files(), self.others.clone())
     }
 
     /// Deletes and moves the files that a round is done with.
@@ -125,56 +301,114 @@ impl Queue {
     }
 }
 
-/// Whether this version's drain handles a file. The events of rewrites are written before the drain can copy links, so
-/// they wait here untouched. This is the only place that knows about it: packet M3-7 takes it away, and the round gets
-/// every file.
-fn is_handled(content: &Content) -> bool {
+fn class_of(content: &Content) -> Class {
     let Content::Bytes(bytes) = content else {
-        return true;
+        return Class::Bad;
     };
     match event::parse(bytes) {
-        Ok(Parsed::Known(event)) => !matches!(event.body(), Body::Rewrite(_)),
-        Ok(Parsed::Newer) | Err(_) => true,
+        Ok(Parsed::Known(event)) => match event.body() {
+            Body::Session(_) => Class::Session,
+            Body::Commit(_) => Class::Commit,
+            Body::Rewrite(_) | Body::Pushed(_) => Class::Left,
+        },
+        Ok(Parsed::Newer) => Class::Left,
+        Err(_) => Class::Bad,
     }
+}
+
+/// Counts one more, and whether there is a place for it. The one more than a round takes says that there are others.
+fn has_place(taken: &mut usize) -> bool {
+    *taken = taken.saturating_add(1);
+    *taken <= MAX_EVENTS + 1
 }
 
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
 
-    use register_core::drain::MAX_EVENTS;
-    use register_core::event::{AbsolutePath, Event};
+    use register_core::drain::Standing;
+    use register_core::drain::round::{Opening, Searched, Written, begin};
+    use register_core::event::{AbsolutePath, Event, Phase, Pushed, RemoteName, Session};
     use register_core::ids::CommitId;
     use register_core::marker::Markers;
+    use register_host::fake::FakeHost;
 
     use super::*;
+
+    fn name(number: usize) -> String {
+        format!("{number:020}-{:010}-{:06}", 1, 0)
+    }
+
+    fn event(number: usize) -> EventName {
+        EventName::parse(&name(number)).unwrap()
+    }
+
+    fn commit(worktree: &str) -> Vec<u8> {
+        let commit = Commit {
+            at: Time::new(1).unwrap(),
+            commit: CommitId::new(&"a".repeat(40)).unwrap(),
+            worktree: AbsolutePath::new(worktree).unwrap(),
+            markers: Markers::new(BTreeMap::new()).unwrap(),
+        };
+        Event::new(Body::Commit(commit)).unwrap().encode().to_vec()
+    }
+
+    fn session() -> Vec<u8> {
+        let session = Session {
+            at: Time::new(1).unwrap(),
+            session: SessionKey::new("claude-code:s").unwrap(),
+            phase: Phase::Stop,
+            transcript: AbsolutePath::new("/s.jsonl").unwrap(),
+            cwd: AbsolutePath::new("/w").unwrap(),
+        };
+        Event::new(Body::Session(session))
+            .unwrap()
+            .encode()
+            .to_vec()
+    }
+
+    fn pushed() -> Vec<u8> {
+        let pushed = Pushed {
+            at: Time::new(1).unwrap(),
+            remote: RemoteName::new("origin").unwrap(),
+        };
+        Event::new(Body::Pushed(pushed)).unwrap().encode().to_vec()
+    }
+
+    fn host(files: impl IntoIterator<Item = (usize, Vec<u8>)>) -> FakeHost {
+        let mut host = FakeHost::new();
+        for (number, bytes) in files {
+            let path = format!("/e/{}", name(number));
+            host.append(&path, &bytes).unwrap();
+        }
+        host
+    }
+
+    fn look(queue: &mut Queue, host: &mut FakeHost) -> bool {
+        let looked = queue.list(host, &Tried::new(), &Carried::default());
+        looked.unwrap()
+    }
+
+    fn names(queue: &Queue) -> Vec<String> {
+        queue.files.keys().cloned().collect()
+    }
 
     // REQ-LINEAGE-001, REQ-CAPTURE-009: the commits of a sequence start no round, unless there are more than a round takes,
     // because then a commit of another worktree can be behind them.
     #[test]
     fn a_round_has_work_when_a_commit_is_not_held_up() {
-        let mut queue = Queue {
-            directory: String::new(),
-            files: BTreeMap::new(),
-            staying: BTreeSet::new(),
-        };
+        let mut queue = Queue::at("/e".to_string(), PIECE);
         let asked = RefCell::new(0);
         let has_work = |queue: &Queue| {
-            queue.has_work(&Tried::new(), false, Time::new(9), |worktree| {
+            let none = BTreeSet::new();
+            queue.has_work(&Tried::new(), false, Time::new(9), &none, |worktree| {
                 *asked.borrow_mut() += 1;
                 worktree == "/busy"
             })
         };
         let add = |queue: &mut Queue, number: usize, worktree: &str| {
-            let commit = Commit {
-                at: Time::new(1).unwrap(),
-                commit: CommitId::new(&"a".repeat(40)).unwrap(),
-                worktree: AbsolutePath::new(worktree).unwrap(),
-                markers: Markers::new(BTreeMap::new()).unwrap(),
-            };
-            let content = Event::new(Body::Commit(commit)).unwrap().encode().to_vec();
-            let name = format!("{number:020}-{:010}-{:06}", 1, 0);
-            queue.files.insert(name, Content::Bytes(content));
+            let content = Content::Bytes(commit(worktree));
+            queue.files.insert(name(number), content);
         };
         assert!(!has_work(&queue));
         (0..MAX_EVENTS).for_each(|number| add(&mut queue, number, "/busy"));
@@ -187,5 +421,172 @@ mod tests {
         assert!(has_work(&queue));
         queue.files.pop_last();
         assert!(!has_work(&queue));
+    }
+
+    // REQ-CAPTURE-009: files that this version leaves alone hide none that it handles, however many there are and in whatever
+    // order the directory gives them. No more names are held than a piece has.
+    #[test]
+    fn an_event_behind_many_others_is_found() {
+        for count in [2, 3, 4, 5, 9, 10, 11] {
+            let left = (0..count).map(|number| (number, pushed()));
+            let mut host = host(left.chain([(count, session()), (count + 1, commit("/w"))]));
+            let mut queue = Queue::at("/e".to_string(), 3);
+            assert!(look(&mut queue, &mut host), "{count}");
+            assert_eq!(names(&queue), [name(count), name(count + 1)]);
+            assert_eq!(queue.give().0.len(), 2);
+            assert!(!look(&mut queue, &mut host));
+            assert_eq!(names(&queue).len(), 2);
+        }
+    }
+
+    // REQ-CAPTURE-009: with the bound of the listings that everything else has.
+    #[test]
+    fn an_event_behind_more_than_a_listing_is_found() {
+        let many = MAX_DIR_ENTRIES + 1;
+        let left = (0..many).map(|number| (number, pushed()));
+        let mut host = host(left.chain([(many, session())]));
+        let mut queue = Queue::at("/e".to_string(), PIECE);
+        assert!(look(&mut queue, &mut host));
+        assert_eq!(names(&queue), [name(many)]);
+        assert!(queue.classes.len() <= MAX_REMEMBERED);
+    }
+
+    // REQ-CAPTURE-009, REQ-NFR-004: one more of each kind than a round takes, the oldest first, and what waits beside them.
+    // Files are opened once.
+    #[test]
+    fn a_look_keeps_what_a_round_can_take() {
+        let sessions = (0..MAX_EVENTS + 5).map(|number| (number, session()));
+        let commits = (20_000..20_000 + MAX_EVENTS + 5).map(|number| (number, commit("/w")));
+        let mut host = host(sessions.chain(commits));
+        let mut queue = Queue::at("/e".to_string(), PIECE);
+        assert!(look(&mut queue, &mut host));
+        let kept = names(&queue);
+        assert_eq!(kept.len(), 2 * (MAX_EVENTS + 1));
+        assert_eq!(kept[MAX_EVENTS], name(MAX_EVENTS));
+        assert_eq!(kept.last(), Some(&name(20_000 + MAX_EVENTS)));
+        let opened = host.calls;
+        // When some have gone, others come up.
+        queue.give();
+        host.remove_file(&format!("/e/{}", name(0))).unwrap();
+        assert!(look(&mut queue, &mut host));
+        assert_eq!(names(&queue)[MAX_EVENTS], name(MAX_EVENTS + 1));
+        assert!(host.calls - opened < 10, "{}", host.calls - opened);
+        // The pieces do not matter: no file counts twice.
+        let after = names(&queue);
+        queue.piece = 3000;
+        look(&mut queue, &mut host);
+        assert_eq!(names(&queue), after);
+    }
+
+    /// What a round leaves behind: the event of a session failed, and the commit waits for the session that its marker names.
+    fn carried(failed: usize, waiting: usize) -> Carried {
+        let named = BTreeMap::from([("codex".to_string(), Some("t".to_string()))]);
+        let commit = Commit {
+            at: Time::new(1).unwrap(),
+            commit: CommitId::new(&"b".repeat(40)).unwrap(),
+            worktree: AbsolutePath::new("/v").unwrap(),
+            markers: Markers::new(named).unwrap(),
+        };
+        let commit = Event::new(Body::Commit(commit)).unwrap().encode().to_vec();
+        let files = [(failed, session()), (waiting, commit)];
+        let begun = begin(Opening {
+            files: files
+                .map(|(number, bytes)| File {
+                    name: name(number),
+                    content: Content::Bytes(bytes),
+                })
+                .into(),
+            carried: Carried::default(),
+            others: BTreeSet::new(),
+            news: BTreeSet::new(),
+            tried: Ok(register_core::drain::Parsed::Known(Tried::new())),
+            now: Time::new(2).unwrap(),
+            is_paused: false,
+            worktrees: vec![AbsolutePath::new("/v").unwrap()],
+        });
+        // Nobody answers for the session, which is a failure.
+        let captured = begun.answer(BTreeMap::new()).answer(BTreeMap::new());
+        let ledger = register_core::ledger::Ledger::new();
+        let standing = BTreeMap::from([(event(waiting), Standing::Here)]);
+        let matched = captured.answer(&ledger).answer(&standing);
+        let session = SessionKey::new("codex:t").unwrap();
+        let searched = BTreeMap::from([(session, Searched::NotFound)]);
+        let weighed = matched.answer(BTreeMap::new(), searched);
+        let (planned, _) = weighed
+            .answer(&BTreeMap::new())
+            .plan(None, &BTreeMap::new());
+        let carried = planned
+            .answer(Written::Whole)
+            .answer(&BTreeSet::new())
+            .carried;
+        assert!(carried.is_done(&event(failed)) && carried.is_waiting(&event(waiting)));
+        carried
+    }
+
+    // REQ-CAPTURE-009, REQ-LINK-008: a commit that waits is given to every round, however many are before it, and what failed
+    // in this drain takes no place from another.
+    #[test]
+    fn what_waits_has_a_place_and_what_failed_has_none() {
+        let last = 2 * MAX_EVENTS;
+        let carried = carried(0, last);
+        let sessions = (0..2).map(|number| (number, session()));
+        let commits = (2..MAX_EVENTS + 4).map(|number| (number, commit("/w")));
+        let mut host = host(sessions.chain(commits).chain([(last, commit("/v"))]));
+        let mut queue = Queue::at("/e".to_string(), PIECE);
+        queue.list(&mut host, &Tried::new(), &carried).unwrap();
+        let kept = names(&queue);
+        assert_eq!(kept.len(), 1 + MAX_EVENTS + 1 + 1);
+        assert_eq!((&kept[0], kept.last()), (&name(1), Some(&name(last))));
+        assert_eq!(queue.give().1, BTreeSet::from([event(0)]));
+    }
+
+    // REQ-CAPTURE-008: what `tried` says of an event is not lost because the event has no place in the round.
+    #[test]
+    fn an_event_without_a_place_is_named_when_it_was_tried() {
+        let many = MAX_EVENTS + 3;
+        let mut host = host((0..many).map(|number| (number, session())));
+        let failed = BTreeSet::from([event(1), event(many - 1)]);
+        let (tried, _) = Tried::new().after(&failed, &failed);
+        let mut queue = Queue::at("/e".to_string(), PIECE);
+        queue.list(&mut host, &tried, &Carried::default()).unwrap();
+        assert_eq!(queue.give().1, BTreeSet::from([event(many - 1)]));
+    }
+
+    // REQ-CAPTURE-008: a name that is not text cannot be named by a round. It is counted and set aside, once.
+    #[test]
+    fn a_name_that_is_not_text_is_set_aside() {
+        let mut host = host([(1, session())]);
+        host.unnamed.insert("/e".to_string(), 2);
+        let mut queue = Queue::at("/e".to_string(), PIECE);
+        look(&mut queue, &mut host);
+        assert!(!queue.is_empty());
+        assert_eq!(queue.set_unnamed_aside(&mut host), 2);
+        assert_eq!(host.unnamed["/e/failed"], 2);
+        assert_eq!(queue.set_unnamed_aside(&mut host), 0);
+        look(&mut queue, &mut host);
+        assert!(!queue.has_unnamed && names(&queue).len() == 1);
+
+        // Those that cannot be moved start no round again and again.
+        host.unnamed.insert("/e".to_string(), 1);
+        look(&mut queue, &mut host);
+        host.unnamed.clear();
+        assert_eq!(queue.set_unnamed_aside(&mut host), 0);
+        host.unnamed.insert("/e".to_string(), 1);
+        look(&mut queue, &mut host);
+        assert!(!queue.has_unnamed);
+
+        // Alone they are work too.
+        let mut host = self::host([(1, pushed())]);
+        host.unnamed.insert("/e".to_string(), 1);
+        let mut queue = Queue::at("/e".to_string(), PIECE);
+        look(&mut queue, &mut host);
+        let none = BTreeSet::new();
+        let has_work = |queue: &Queue| {
+            let now = Time::new(9);
+            queue.has_work(&Tried::new(), false, now, &none, |_| false)
+        };
+        assert!(!queue.is_empty() && has_work(&queue));
+        assert_eq!(queue.set_unnamed_aside(&mut host), 1);
+        assert!(queue.is_empty() && !has_work(&queue));
     }
 }

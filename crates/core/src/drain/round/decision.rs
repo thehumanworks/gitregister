@@ -24,7 +24,8 @@ impl Round {
                 // Only an event says that a session is open, and most sub-sessions have none.
                 let state = self.states.get(session);
                 let is_open = state.is_some_and(SessionState::is_open);
-                let is_unread = matches!(looked, Looked::Failed(Fault::Unreadable | Fault::Git));
+                let is_unread =
+                    looked.failed().is_some() || self.carried.failed.contains_key(session);
                 let member = Member {
                     facts: looked.facts(),
                     presence: match (is_open, is_unread) {
@@ -37,6 +38,15 @@ impl Round {
             }
         }
         members
+    }
+
+    /// Whether the user wants no record of the session. The decision knows it all the same: a marker that names it must not
+    /// count for another session.
+    fn is_excluded(&self, candidates: &Candidates, session: &SessionKey) -> bool {
+        let families = candidates.sessions.iter();
+        let families = families.filter_map(|main| Some((main, self.families.get(main)?)));
+        let mut members = families.flat_map(|(main, family)| family.members(main));
+        members.any(|(member, looked)| member == session && *looked == Looked::Excluded)
     }
 }
 
@@ -93,7 +103,9 @@ impl Weighed<'_> {
             };
             let members = round.members(&case.candidates);
             let decided = decide(&case.event, history, &round.worktrees, &members, round.now);
-            let decided = decided.and_then(|decided| {
+            let decided = decided.and_then(|mut decided| {
+                let links = &mut decided.links;
+                links.retain(|link| !round.is_excluded(&case.candidates, link.session()));
                 let lacking = to_add(&decided.links, self.ledger)?;
                 let new = to_add(&decided.links, &added)?;
                 Ok((decided, lacking, new))

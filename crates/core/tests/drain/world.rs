@@ -5,17 +5,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use register_core::capture::{
-    self, Captured, Decision, Known, Limits, Neutral, Prepared, Rules, Settings, Source, Stored,
-    prepare, to_compare,
+    self, Captured, Decision, Known, Limits, Neutral, Now, Prepared, Rules, Settings, Source,
+    Stored, prepare, to_compare,
 };
 use register_core::drain::round::{
-    Directory, Ended, Found, LookAt, Opening, Searched, States, Stock, Written, begin,
+    Directory, Ended, Found, LookAt, Opening, Searched, States, Stock, Unlisted, Written, begin,
 };
 use register_core::drain::{
     Carried, Content, Family, Fault, File, History, LogLine, Looked, Parsed, Refused, SessionFacts,
     SessionState, Standing, SubSessions, Tried,
 };
-use register_core::event::{Body, EventName};
+use register_core::event::{self, Body, EventName};
 use register_core::ids::{CommitId, SessionId, SessionKey, SnapshotId, Time};
 use register_core::json::{self};
 use register_core::ledger::Ledger;
@@ -52,17 +52,23 @@ pub struct World {
     pub commits: BTreeMap<CommitId, Made>,
     /// What goes wrong.
     pub unreadable: BTreeSet<String>,
+    /// Files that were there when their directory was listed, and are not when they are looked at.
+    pub missing: BTreeSet<String>,
     pub excluded: BTreeSet<SessionKey>,
     /// The sessions whose tree in the store is of a newer format.
     pub newer_trees: BTreeSet<SessionKey>,
     pub store_fails: bool,
     pub states_fail: bool,
     pub search_fails: bool,
+    /// Why the state files are not all known.
+    pub unlisted: Option<Unlisted>,
+    /// The files that lie outside the folders of their agent.
+    pub outside: BTreeSet<String>,
     /// The symbolic links, with what they lead to.
     pub symlinks: BTreeMap<String, String>,
     /// The directories that say nothing about the scope of a session.
     pub neutral: Neutral,
-    /// How many transcripts a round takes, if there is a limit.
+    /// How many transcripts a round takes, if there is a limit. It takes one in any case.
     pub room: Option<usize>,
     /// What was asked for, since the test last looked.
     pub reads: Vec<SessionKey>,
@@ -187,8 +193,21 @@ impl World {
             true => Ok(Parsed::Known(Tried::new())),
             false => Tried::parse(&self.tried),
         };
+        let named = self.queue.values().filter_map(|bytes| {
+            let Ok(event::Parsed::Known(event)) = event::parse(bytes) else {
+                return None;
+            };
+            match event.body() {
+                Body::Commit(commit) => Some(commit.markers.sessions()),
+                _ => None,
+            }
+        });
+        let has_news = |session: &SessionKey| self.has_news(session);
+        let news = named.flatten().filter(has_news).collect();
         let begun = begin(Opening {
             files: files.collect(),
+            others: BTreeSet::new(),
+            news,
             carried,
             tried,
             now: time(self.now),
@@ -211,6 +230,10 @@ impl World {
                 states.insert(id.clone(), found);
             }
         }
+        let begun = match (&asked, self.unlisted) {
+            (States::All, Some(why)) => begun.unlisted(why),
+            _ => begun,
+        };
         let folded = begun.answer(states);
 
         let mut held = Held::default();
@@ -243,6 +266,11 @@ impl World {
                 Searched::Found {
                     family: Box::new(self.family(search.session, &place, search.at, &mut held)),
                     transcript: path(&place),
+                }
+            } else if let Some((captured, facts)) = self.stored(search.session) {
+                Searched::Stored {
+                    transcript: Some(path(&captured.path)),
+                    family: Box::new(Family::alone(Looked::AsCaptured(facts))),
                 }
             } else {
                 Searched::NotFound
@@ -320,6 +348,38 @@ impl World {
         let ended = applied.answer(&unwritten);
         self.finish(&ended);
         ended
+    }
+
+    /// Whether there is something new of a session that no event tells of.
+    fn has_news(&self, session: &SessionKey) -> bool {
+        let captured = (Directory::Captured, session.id().clone());
+        let captured = self.states.get(&captured);
+        let captured = captured.map(|bytes| Captured::parse(bytes));
+        let Some(state) = self.state(session) else {
+            return captured.is_some();
+        };
+        let at = state.transcript().as_str();
+        let (Some(Some(Parsed::Known(captured))), Some(text)) =
+            (captured, self.transcripts.get(at))
+        else {
+            return false;
+        };
+        let now = Now {
+            path: at,
+            bytes: text.len() as u64,
+            modified: Some(changed_at(text)),
+        };
+        state.is_silent() && captured.has_changed(&[now])
+    }
+
+    /// What the store and the state files have of the last capture of a session.
+    fn stored(&self, session: &SessionKey) -> Option<(Captured, SessionFacts)> {
+        let file = |directory| self.states.get(&(directory, session.id().clone()));
+        let captured = Captured::parse(file(Directory::Captured)?)?;
+        match (captured, SessionFacts::parse(file(Directory::Facts)?)) {
+            (Parsed::Known(captured), Ok(Parsed::Known(facts))) => Some((captured, facts)),
+            _ => None,
+        }
     }
 
     fn show(&mut self, step: &impl std::fmt::Debug) {
@@ -430,23 +490,35 @@ impl World {
             return Looked::Purged;
         }
         if self.excluded.contains(session) {
-            return Looked::Skipped;
+            return Looked::Excluded;
+        }
+        if self.outside.contains(at) {
+            return Looked::Refused(Refused::Outside);
         }
         if self.unreadable.contains(at) {
             return Looked::Failed(Fault::Unreadable);
         }
-        let Some(text) = self.transcripts.get(at).cloned() else {
+        let text = self.transcripts.get(at).cloned();
+        let Some(text) = text.filter(|_| !self.missing.contains(at)) else {
             return Looked::Failed(Fault::Missing);
         };
         let rules = Rules::new(&[], &[], "1.0").unwrap();
         let file = |directory| self.states.get(&(directory, session.id().clone()));
-        let captured = file(Directory::Captured).and_then(|bytes| Captured::parse(bytes));
+        let captured = match file(Directory::Captured).and_then(|bytes| Captured::parse(bytes)) {
+            Some(Parsed::Known(captured)) => Some(captured),
+            _ => None,
+        };
         let facts = file(Directory::Facts).map(|bytes| SessionFacts::parse(bytes));
-        let modified = text.len() as u64 * 100 * SECOND;
+        let modified = changed_at(&text);
+        let now = Now {
+            path: at,
+            bytes: text.len() as u64,
+            modified: Some(modified),
+        };
         let current = state.as_ref().map_or(&[][..], |state| state.current());
         let tree = self.trees.get(session).cloned().unwrap_or_default();
         if let (Some(captured), Some(Ok(Parsed::Known(facts)))) = (&captured, facts)
-            && captured.is_of(at, text.len() as u64, modified, &rules)
+            && captured.is_of(&[now], &rules)
             && captured.snapshot == *facts.snapshot()
             && current.contains(&captured.snapshot)
             && tree.contains_key(&captured.snapshot)
@@ -454,9 +526,9 @@ impl World {
             return Looked::AsCaptured(facts);
         }
         if self.is_paused {
-            return Looked::Skipped;
+            return Looked::Paused;
         }
-        if self.room.is_some_and(|room| held.0.len() >= room) {
+        if self.room.is_some_and(|room| held.0.len() >= room.max(1)) {
             return Looked::NoRoom;
         }
         self.reads.push(session.clone());
@@ -467,6 +539,8 @@ impl World {
         let source = Source {
             path: leak(at.to_string()),
             bytes: leak(text).as_bytes(),
+            size: now.bytes,
+            parts: &[],
             modified: last,
             settled: Some(modified),
             format: FORMAT,
@@ -538,4 +612,9 @@ pub fn say(link: &Link) -> String {
     let tags: Vec<String> = link.evidence().iter().map(record::Evidence::tag).collect();
     let (session, kind) = (link.session().as_str(), link.kind().as_str());
     format!("{session} {kind} {}", tags.join(" "))
+}
+
+/// When a file with this text was changed last.
+fn changed_at(text: &str) -> u64 {
+    text.len() as u64 * 100 * SECOND
 }

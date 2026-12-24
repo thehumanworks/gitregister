@@ -29,6 +29,22 @@ pub struct LedgerPart {
     pub has_unknown_classes: bool,
 }
 
+/// Whether the file `format` of a tree says that it is of a newer version than `ours`, which is the content that this
+/// version writes: the same words, and a larger number, however long it is.
+pub(super) fn is_newer(found: &[u8], ours: &[u8]) -> bool {
+    let words = ours.iter().rposition(|byte| *byte == b' ').unwrap_or(0);
+    let version = |bytes: &[u8]| {
+        let (start, number) = bytes.strip_suffix(b"\n")?.split_at_checked(words + 1)?;
+        let is_number = !number.starts_with(b"0") && number.iter().all(u8::is_ascii_digit);
+        let is_one = ours.starts_with(start) && is_number && !number.is_empty();
+        is_one.then(|| (number.len(), number.to_vec()))
+    };
+    match (version(found), version(ours)) {
+        (Some(found), Some(ours)) => found > ours,
+        _ => false,
+    }
+}
+
 /// The directories by path that Git found, each with its entries.
 type Directories = BTreeMap<String, Vec<TreeEntry>>;
 
@@ -44,13 +60,7 @@ impl<H: Host> Store<'_, H> {
     pub fn is_ledger_newer(&mut self, commit: &CommitId) -> Result<bool, StoreError> {
         let name = at(commit, FORMAT_PATH);
         let bytes = self.ask(CAT_FILE, &[CAT_FILE, "blob", &name], b"")?;
-        let version = |bytes: &[u8]| {
-            let line = std::str::from_utf8(bytes).ok()?.strip_suffix('\n')?;
-            line.strip_prefix("gitregister-ledger ")?
-                .parse::<u64>()
-                .ok()
-        };
-        Ok(version(&bytes).is_some_and(|found| Some(found) > version(LEDGER_FORMAT)))
+        Ok(is_newer(&bytes, LEDGER_FORMAT))
     }
 
     /// The whole ledger of a commit.

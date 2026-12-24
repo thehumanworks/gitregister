@@ -7,7 +7,7 @@ use register_core::drain::Fault;
 use register_core::ids::{CommitId, SessionId, SessionKey, SnapshotId};
 use register_core::ledger::{Ledger, SessionState};
 use register_core::session_tree::SessionTreeProblem;
-use register_host::{Host, Layout, StoreError};
+use register_host::{Host, Layout, SnapshotFiles, StoreError};
 
 use crate::import::tree::Tree;
 use crate::place::open;
@@ -20,8 +20,8 @@ pub struct View {
     pub head: Option<CommitId>,
     /// The commit of each session that has a ref.
     refs: BTreeMap<SessionId, CommitId>,
-    /// The snapshots that were found in the trees of their sessions.
-    here: BTreeSet<SnapshotId>,
+    /// What was found of the snapshots in the trees of their sessions.
+    found: BTreeMap<SnapshotId, SnapshotFiles>,
     /// The answers of the ledger, one for each question.
     parts: Vec<Ledger>,
     /// The sessions that were asked about, with the number of the answer.
@@ -38,7 +38,7 @@ impl View {
         Ok(View {
             head,
             refs,
-            here: BTreeSet::new(),
+            found: BTreeMap::new(),
             parts: Vec::new(),
             known: BTreeMap::new(),
         })
@@ -95,7 +95,7 @@ impl View {
         self.known.get(session.id())?.1.as_ref()
     }
 
-    /// Looks for a snapshot of each of these sessions, with one question to Git. Of one that is not current it is not
+    /// Looks for a snapshot of each of these sessions, with two questions to Git. Of one that is not current it is not
     /// asked: a file that gave it is looked at anyway. When Git fails, none is known to be here.
     pub fn look_for<'s>(
         &mut self,
@@ -110,17 +110,15 @@ impl View {
         };
         let wanted: Vec<_> = snapshots.into_iter().filter_map(place).collect();
         if let Ok(found) = open(host, layout).have_snapshots(&wanted) {
-            let found = wanted
-                .into_iter()
-                .zip(found)
-                .filter(|(_, is_here)| *is_here);
-            self.here.extend(found.map(|((_, snapshot), _)| snapshot));
+            let snapshots = wanted.into_iter().map(|(_, snapshot)| snapshot);
+            self.found.extend(snapshots.zip(found));
         }
     }
 
-    /// Whether a snapshot is current and here, as far as it was looked for.
-    pub fn is_here(&self, snapshot: &SnapshotId) -> bool {
-        self.here.contains(snapshot)
+    /// What there is of a snapshot, as far as it is current and was looked for.
+    pub fn files(&self, snapshot: &SnapshotId) -> SnapshotFiles {
+        let found = self.found.get(snapshot).copied();
+        found.unwrap_or(SnapshotFiles::Absent)
     }
 
     /// What the store has of a session, or none when a newer version of the program wrote it.

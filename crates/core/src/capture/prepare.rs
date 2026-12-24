@@ -6,7 +6,7 @@ use std::fmt;
 use register_kernel::redact::Redacted;
 use register_kernel::sha256::hex_digest;
 
-use super::{Neutral, Rules, scope};
+use super::{Neutral, Part, Rules, scope};
 use crate::ids::{SessionKey, Time};
 use crate::json;
 use crate::record::{
@@ -24,6 +24,10 @@ pub struct Source<'a> {
     /// Its absolute path.
     pub path: &'a str,
     pub bytes: &'a [u8],
+    /// The size of the file at `path`: that of `bytes`, unless there are `parts`.
+    pub size: u64,
+    /// The other files when `bytes` are several files joined, in the order in which they are joined.
+    pub parts: &'a [Part],
     /// When it was changed last. This is the end of a session whose transcript has no time (FORMATS section 3.3).
     pub modified: Time,
     /// The same in nanoseconds, if the next capture may know the file by it: see [`super::settled`].

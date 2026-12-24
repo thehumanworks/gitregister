@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::candidates::Matched;
-use super::{About, Fate, Round};
+use super::{About, Fate, Round, Unlisted};
 use crate::drain::{
     Before, Candidates, Family, Fault, Kind, Operation, Queued, SessionState, Standing, candidates,
     is_due,
@@ -43,6 +43,9 @@ impl Captured {
     /// Takes the ledger, or as much of it as was asked for.
     pub fn answer(self, ledger: &Ledger) -> Sorted<'_> {
         let mut round = self.round;
+        round.hold_commits();
+        // The next round captures what had no room in this one, and a decision needs all of it.
+        let has_no_room = round.families.values().any(Family::has_no_room);
         let ended = round.batch.sessions.iter();
         let ended = ended.filter(|queued| queued.event.phase == Phase::End);
         let ended: BTreeSet<SessionKey> =
@@ -55,7 +58,9 @@ impl Captured {
             candidates.search.retain(|key| !barred.contains(key.id()));
             let has_news = |session: &SessionKey| {
                 let family = round.families.get(session);
-                ended.contains(session) || family.is_some_and(Family::is_new)
+                ended.contains(session)
+                    || family.is_some_and(Family::is_new)
+                    || round.news.contains(session)
             };
             let is_open = |session: &SessionKey| {
                 let state = round.states.get(session);
@@ -65,24 +70,48 @@ impl Captured {
             let tried = round.tried.as_ref();
             let before = Before {
                 is_decided: is_waiting || tried.is_some_and(|tried| tried.is_decided(&name)),
-                has_news: candidates.sessions.iter().any(has_news),
+                has_news: candidates.sessions.iter().any(has_news)
+                    || candidates.search.iter().any(has_news),
                 // Also when the states that say so could not be written: without news a drain decides once.
-                is_awaited: is_waiting || candidates.sessions.iter().any(is_open),
+                is_awaited: is_waiting
+                    || candidates.sessions.iter().any(is_open)
+                    || !candidates.search.is_empty(),
             };
-            if is_due(event.at, round.now, before) {
+            if !is_due(event.at, round.now, before) {
+                round.fates.insert(name, Fate::Waiting);
+            } else if has_no_room {
+                round.fates.insert(name, Fate::Postponed);
+            } else {
                 cases.push(Case {
                     name,
                     event,
                     candidates,
                 });
-            } else {
-                round.fates.insert(name, Fate::Waiting);
             }
         }
         Sorted {
             round,
             ledger,
             cases,
+        }
+    }
+}
+
+impl Round {
+    /// Keeps every commit when not all sessions are known that can have made it: decided without them it would lose its
+    /// links for good. Nothing is wrong with the events, so no try is counted.
+    fn hold_commits(&mut self) {
+        let kind = self.unlisted.map(|why| match why {
+            Unlisted::Failed => Kind::State,
+            Unlisted::TooMany => Kind::Limit,
+        });
+        if let Some(kind) = kind {
+            self.lines.note(Operation::Link, kind, None);
+        } else if !self.holds_commits {
+            return;
+        }
+        for commit in std::mem::take(&mut self.batch.commits) {
+            self.fates.insert(commit.name, Fate::Kept);
         }
     }
 }

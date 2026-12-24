@@ -314,6 +314,12 @@ impl Host for RealHost {
         files::visit(&self.at(path), see).map_err(HostError::io("list", path))
     }
 
+    fn move_unnamed(&mut self, path: &str, aside: &str) -> Result<usize, HostError> {
+        self.before_change(aside)?;
+        files::move_unnamed(&self.at(path), &self.at(aside), MAX_DIR_ENTRIES)
+            .map_err(HostError::io("rename", path))
+    }
+
     fn metadata(&mut self, path: &str) -> Result<Metadata, HostError> {
         files::metadata(&self.at(path)).map_err(HostError::io("look at", path))
     }

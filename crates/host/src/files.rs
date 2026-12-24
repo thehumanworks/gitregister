@@ -325,6 +325,23 @@ pub(crate) fn visit(
     Ok(())
 }
 
+/// Moves the entries of the directory at `at` whose names are not UTF-8 into `aside`, and says how many it moved.
+pub(crate) fn move_unnamed(at: &Path, aside: &Path, limit: usize) -> io::Result<usize> {
+    let mut names = Vec::new();
+    for entry in fs::read_dir(at)? {
+        let name = entry?.file_name();
+        if name.to_str().is_none() && !is_temporary(&name) {
+            names.push(name);
+        }
+        if names.len() >= limit {
+            break;
+        }
+    }
+    let moved = names.iter();
+    let moved = moved.filter(|name| rename(&at.join(name), &aside.join(name)).is_ok());
+    Ok(moved.count())
+}
+
 fn is_temporary(name: &OsStr) -> bool {
     name.as_bytes().starts_with(TEMPORARY.as_bytes())
 }

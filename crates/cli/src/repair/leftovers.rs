@@ -35,7 +35,6 @@ pub fn step(machine: &mut impl Machine, place: &Place<'_>) -> Step {
         done: String::new(),
         remaining: Vec::new(),
     };
-    let now = machine.now();
     let drains = drains::look(machine, place);
     let mut store = place.open(machine);
     let tidied = match place.is_alone {
@@ -97,7 +96,7 @@ pub fn step(machine: &mut impl Machine, place: &Place<'_>) -> Step {
         }
         Err(error) => drop(problem.get_or_insert(error)),
     }
-    step.remaining.extend(drains.remaining(now, &alone));
+    step.remaining.extend(drains.remaining(&alone));
     if let Some(error) = problem {
         let what = "not all of the store could be tidied";
         step.remaining

@@ -7,7 +7,7 @@ use register_core::drain::{
     About, Carried, Fault, History, Kind, MAX_EVENTS, Operation, Parsed, SessionState, Standing,
     Tried,
 };
-use register_core::event::{Body, Pairs, Phase, Rewrite};
+use register_core::event::{self, Body, Pairs, Phase, Rewrite};
 use register_core::ids::CommitId;
 use register_core::ledger::Ledger;
 use register_core::record::Rewrite as How;
@@ -54,15 +54,17 @@ pub fn kinds(world: &World) -> Vec<(Operation, Kind, u64, u64)> {
 }
 
 // REQ-CAPTURE-009: one round with a commit whose marker names a session of which nothing is known, answered by hand. No
-// file is found, so the marker is evidence for nobody else, and the event is settled without a link.
+// file is found, and the day of the commit is over, so the event is settled without a link.
 #[test]
 fn a_round_goes_from_question_to_answer() {
     let event = commit(100, &id(), &[ONE]);
     let begun = begin(Opening {
         files: vec![file(name(1), bytes(Body::Commit(event.clone())))],
         carried: Carried::default(),
+        others: BTreeSet::new(),
+        news: BTreeSet::new(),
         tried: Ok(Parsed::Known(Tried::new())),
-        now: time(101),
+        now: time(101 + DAY),
         is_paused: false,
         worktrees: vec![path(HERE)],
     });
@@ -118,6 +120,8 @@ fn the_states_to_read_are_those_of_the_batch() {
         let begun = begin(Opening {
             files,
             carried: Carried::default(),
+            others: BTreeSet::new(),
+            news: BTreeSet::new(),
             tried: Ok(Parsed::Known(Tried::new())),
             now: time(101),
             is_paused: false,
@@ -146,6 +150,8 @@ fn what_the_first_commit_needs_is_required() {
     let begun = begin(Opening {
         files: files.to_vec(),
         carried: Carried::default(),
+        others: BTreeSet::new(),
+        news: BTreeSet::new(),
         tried: Ok(Parsed::Known(Tried::new())),
         now: time(101),
         is_paused: false,
@@ -208,7 +214,7 @@ fn a_captured_session_is_not_read_again() {
 }
 
 // REQ-CAPTURE-009: a start is settled by its state alone. While capture is paused a stop is remembered and waits, however
-// many drains there are, and is captured by the first one after the pause.
+// many drains there are, and is captured by the first one after the pause. So does the commit that it is a candidate for.
 #[test]
 fn a_start_and_a_pause_capture_nothing() {
     let mut started = a_session();
@@ -218,8 +224,8 @@ fn a_start_and_a_pause_capture_nothing() {
     paused.is_paused = true;
     for (mut world, phase) in [(started, Phase::Start), (paused, Phase::End)] {
         let mut waiting = world.queue.clone();
-        waiting.retain(|_, bytes| world.is_paused && is_session(bytes));
-        assert_eq!(waiting.len(), usize::from(phase == Phase::End));
+        waiting.retain(|_, _| world.is_paused);
+        assert_eq!(waiting.len(), if phase == Phase::End { 2 } else { 0 });
         for _ in 0..4 {
             world.drain();
             assert_eq!(world.queue, waiting, "{phase:?}");
@@ -227,26 +233,17 @@ fn a_start_and_a_pause_capture_nothing() {
             assert!(world.trees.is_empty() && world.log.is_empty());
         }
         assert_eq!(world.state(&key(ONE)).unwrap().phase(), phase);
-        // The link does not need the transcript when a marker names the session.
-        let links = world.links();
-        let expected: &[&str] = match phase {
-            Phase::Start => &[],
-            _ => &["claude-code:one agent env:claude-code"],
-        };
-        assert_eq!(links, expected);
+        assert!(world.links().is_empty());
         world.is_paused = false;
         world.drain();
         assert!(world.queue.is_empty());
+        let expected: &[&str] = match phase {
+            Phase::Start => &[],
+            _ => &["claude-code:one agent env:claude-code files:1"],
+        };
+        assert_eq!(world.links(), expected);
         assert_eq!(world.trees.len(), usize::from(phase == Phase::End));
     }
-}
-
-fn is_session(bytes: &[u8]) -> bool {
-    let event = register_core::event::parse(bytes);
-    let Ok(register_core::event::Parsed::Known(event)) = event else {
-        return false;
-    };
-    matches!(event.body(), Body::Session(_))
 }
 
 // REQ-CAPTURE-008, REQ-CAPTURE-009: what cannot be read or written while capture is paused counts no try, so that nothing
@@ -341,7 +338,8 @@ fn a_session_that_only_a_marker_names_is_found() {
     assert!(world.queue.is_empty());
 }
 
-// REQ-LINK-008: when it is not found, the decision goes on without it. A file of another session is not it.
+// REQ-LINK-008: when it is not found and the commit's day is over, the decision goes on without it. A file of another
+// session is not it.
 #[test]
 fn a_named_session_that_is_not_found_is_left_out() {
     for text in [None, Some(header(TWO, None) + &moment(100))] {
@@ -349,6 +347,9 @@ fn a_named_session_that_is_not_found_is_left_out() {
         if let Some(text) = text {
             world.write("claude-code:three", &text);
         }
+        world.drain();
+        assert!(world.has_event(5) && world.links().is_empty());
+        world.now += DAY;
         world.drain();
         // The other session has edited the file, and nothing says that it made the commit.
         assert_eq!(world.links(), ["claude-code:one assisted files:1"]);
@@ -392,7 +393,8 @@ fn how_a_commit_stands_decides_what_becomes_of_it() {
     assert!(world.queue.is_empty());
 }
 
-// REQ-CAPTURE-009: more than one batch takes more rounds, and an event that stays does not come twice.
+// REQ-CAPTURE-009: more than one batch takes more rounds, and an event that stays does not come twice. The commits come
+// when every event of a session was read.
 #[test]
 fn a_long_queue_takes_several_rounds() {
     let mut world = a_session();
@@ -407,13 +409,66 @@ fn a_long_queue_takes_several_rounds() {
     }
     let rounds = world.drain();
     assert_eq!(rounds.len(), 2);
-    assert_eq!((rounds[0].kept.len(), rounds[1].kept.len()), (5, 0));
+    assert_eq!((rounds[0].kept.len(), rounds[1].kept.len()), (0, 5));
     assert_eq!(
         rounds[0].settled.len() + rounds[1].settled.len(),
         MAX_EVENTS + 1
     );
     assert_eq!(world.queue.len(), 5);
     assert_eq!(world.git, 5);
+}
+
+/// An event of a session that made no commit here.
+fn elsewhere() -> Body {
+    Body::Session(event::Session {
+        cwd: path("/work/other"),
+        ..session(5, TWO, Phase::Start)
+    })
+}
+
+// REQ-CAPTURE-009, REQ-LINK-008: the session that made the commit is the last one of more than a round takes. The commit is
+// decided when it was read.
+#[test]
+fn a_commit_is_decided_after_every_event_of_a_session() {
+    for number in [0, 1_000_000] {
+        let mut world = World::new(200);
+        let most = MAX_EVENTS as u64;
+        for n in 1..=most {
+            world.add(n, elsewhere());
+        }
+        world.write(
+            ONE,
+            &(header(ONE, None) + &edit(90, "src/a.rs") + &moment(150)),
+        );
+        world.add(most + 1, stopped(160, ONE));
+        world.made(&id(), 101, &["src/a.rs"]);
+        world.add(number, Body::Commit(commit(101, &id(), &[])));
+        assert_eq!(world.drain().len(), 2);
+        assert!(world.queue.is_empty());
+        assert_eq!(world.links(), ["claude-code:one assisted files:1"]);
+    }
+}
+
+// REQ-CAPTURE-009, REQ-LINK-008: a commit was decided and waits. The round that captures what it waits for has no place for
+// it, and in the next round the session has nothing new. The commit is decided all the same.
+#[test]
+fn news_of_a_full_round_counts_for_the_commits_after_it() {
+    let mut world = World::new(200);
+    let before = header(ONE, None) + &moment(90);
+    world.write(ONE, &before);
+    world.add(1, Body::Session(session(80, ONE, Phase::Start)));
+    world.made(&id(), 101, &["src/a.rs"]);
+    world.add(2, Body::Commit(commit(101, &id(), &[])));
+    world.drain();
+    assert!(world.tried().is_decided(&name(2)) && world.links().is_empty());
+    world.write(ONE, &(before + &edit(95, "src/a.rs") + &moment(150)));
+    world.add(3, stopped(160, ONE));
+    for n in 0..MAX_EVENTS as u64 {
+        world.add(10 + n, elsewhere());
+    }
+    assert_eq!(world.drain().len(), 2);
+    assert!(world.queue.is_empty());
+    assert_eq!(world.links(), ["claude-code:one assisted files:1"]);
 }
 
 // REQ-CAPTURE-009: commits that wait come along in every round and take no room from the events that nobody has seen.
@@ -466,6 +521,31 @@ fn little_room_takes_more_rounds() {
     assert!(world.queue.is_empty() && world.log.is_empty());
     assert_eq!(world.links(), whole.links());
     assert_eq!(world.trees, whole.trees);
+}
+
+// REQ-NFR-004, REQ-CAPTURE-010: a session with many others is captured over several rounds, one transcript in each when
+// there is no room for more. Its event stays until all of them are there, and so does a commit.
+#[test]
+fn a_family_is_captured_in_parts() {
+    let sub = |n: usize| format!("claude-code:one.{n}");
+    let mut world = with_commit(&[]);
+    for n in 0..4 {
+        world.write(&sub(n), &(header(&sub(n), Some(ONE)) + &moment(140)));
+    }
+    let mut whole = world.clone();
+    whole.drain();
+    world.room = Some(1);
+    let mut carried = Carried::default();
+    for taken in 1..=5 {
+        assert!(world.has_event(1) && world.has_event(5));
+        let ended = world.round(carried);
+        assert_eq!(world.reads.len(), 1);
+        world.reads.clear();
+        assert_eq!((world.trees.len(), ended.more), (taken, taken < 5));
+        carried = ended.carried;
+    }
+    assert!(world.queue.is_empty() && world.log.is_empty());
+    assert_eq!((world.links(), &world.trees), (whole.links(), &whole.trees));
 }
 
 // REQ-CAPTURE-009: the transcripts that a decision reads and that no commit is linked to are not captured, so the next

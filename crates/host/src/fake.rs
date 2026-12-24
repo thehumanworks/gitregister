@@ -75,6 +75,8 @@ pub struct FakeHost {
     /// What another process does just before the call with this number, from 1 on: it replaces the file at this path by
     /// a new one with this content.
     pub meanwhile: Option<(usize, String, Vec<u8>)>,
+    /// How many entries of a directory have names that are not UTF-8.
+    pub unnamed: BTreeMap<String, usize>,
     files: BTreeMap<String, Vec<u8>>,
     dirs: BTreeSet<String>,
     locks: BTreeSet<String>,
@@ -363,7 +365,7 @@ impl Host for FakeHost {
         }
         Ok(Listing {
             entries,
-            not_utf8: 0,
+            not_utf8: self.unnamed.get(path).copied().unwrap_or(0),
         })
     }
 
@@ -374,9 +376,24 @@ impl Host for FakeHost {
     ) -> Result<(), HostError> {
         self.begin();
         let mut entries = self.entries(path)?.into_iter();
+        let unnamed = self.unnamed.get(path).copied().unwrap_or(0);
         // `all` stops at the first false.
-        entries.all(|entry| see(Some(&entry.name), entry.kind));
+        let _ = (0..unnamed).all(|_| see(None, EntryKind::File))
+            && entries.all(|entry| see(Some(&entry.name), entry.kind));
         Ok(())
+    }
+
+    fn move_unnamed(&mut self, path: &str, aside: &str) -> Result<usize, HostError> {
+        self.begin();
+        let found = self.unnamed.remove(path).unwrap_or(0);
+        let moved = found.min(MAX_DIR_ENTRIES);
+        if moved > 0 {
+            *self.unnamed.entry(aside.to_string()).or_default() += moved;
+        }
+        if found > moved {
+            self.unnamed.insert(path.to_string(), found - moved);
+        }
+        Ok(moved)
     }
 
     fn metadata(&mut self, path: &str) -> Result<Metadata, HostError> {

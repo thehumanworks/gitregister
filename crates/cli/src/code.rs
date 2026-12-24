@@ -15,6 +15,27 @@ const NEVER_FETCHES: GitVersion = GitVersion {
     minor: 45,
 };
 
+/// The keys of the configuration that only a partial clone has.
+pub const PARTIAL: &str = r"^(extensions\.partialclone|remote\..*\.(promisor|partialclonefilter))$";
+
+/// Whether Git would ask a remote for objects that are not here: only a partial clone lacks some that it could fetch, and
+/// only an older Git would do it.
+pub fn can_fetch(host: &mut impl Host, layout: &Layout) -> Result<bool, HostError> {
+    if layout.git_version >= NEVER_FETCHES {
+        return Ok(false);
+    }
+    let output = host.git(Repo::Code, &["config", "--get-regexp", PARTIAL], b"")?;
+    match output.status {
+        0 => Ok(true),
+        // There is no such key.
+        1 => Ok(false),
+        status => Err(HostError::GitFailed {
+            operation: "config",
+            status,
+        }),
+    }
+}
+
 /// A commit as a query speaks of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Commit {
@@ -47,24 +68,14 @@ impl<'m, H: Host> Code<'m, H> {
         layout: &'m Layout,
         program: &'m str,
     ) -> Result<Code<'m, H>, String> {
-        let mut code = Code {
+        let can_fetch = can_fetch(machine, layout);
+        let can_fetch = can_fetch.map_err(|error| advice::of_host(&error, program))?;
+        Ok(Code {
             machine,
             layout,
             program,
-            can_fetch: false,
-        };
-        // Only a partial clone has commits that Git would fetch, and only an older Git would do it.
-        if layout.git_version < NEVER_FETCHES {
-            let keys = r"^(extensions\.partialclone|remote\..*\.(promisor|partialclonefilter))$";
-            let (status, _) = code.ask(&["config", "--get-regexp", keys], b"")?;
-            code.can_fetch = match status {
-                0 => true,
-                // There is no such key.
-                1 => false,
-                _ => return Err(code.failed("config", status)),
-            };
-        }
-        Ok(code)
+            can_fetch,
+        })
     }
 
     /// The one commit that `name` names.

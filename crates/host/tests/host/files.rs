@@ -227,6 +227,26 @@ fn names_that_are_not_utf8_are_counted() {
     assert_eq!((listing.entries.len(), listing.not_utf8), (1, 1));
 }
 
+// REQ-CAPTURE-008: such a file can be moved away all the same, and keeps its name.
+#[cfg(target_os = "linux")]
+#[test]
+fn names_that_are_not_utf8_can_be_moved() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = TempDir::new();
+    let name = std::ffi::OsStr::from_bytes(b"\xff");
+    fs::write(dir.path().join(name), "x").unwrap();
+    fs::write(dir.at("a"), "x").unwrap();
+    let mut host = host("/");
+    let aside = dir.at("failed");
+    assert_eq!(host.move_unnamed(&dir.at(""), &aside), Ok(1));
+    assert_eq!(host.move_unnamed(&dir.at(""), &aside), Ok(0));
+    assert_eq!(
+        fs::read(dir.path().join("failed").join(name)).unwrap(),
+        b"x"
+    );
+    assert!(dir.path().join("a").exists());
+}
+
 // REQ-NFR-006: an error is shown to people and must not carry what was in a file, nor raw control bytes.
 #[test]
 fn an_error_names_the_path_and_never_the_content() {

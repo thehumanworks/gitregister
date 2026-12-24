@@ -5,6 +5,7 @@ mod events;
 mod facts;
 mod failures;
 mod format;
+mod named;
 mod properties;
 mod queue;
 mod round;

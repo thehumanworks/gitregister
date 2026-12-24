@@ -374,7 +374,7 @@ pub const COMMANDS: &[Command] = &[
         json: true,
         help: &[
             "Prints for each commit the sessions that are linked to it: the agent, the time, the evidence for each link, whether the transcript is here, and how the session began. A name can also be a range, such as main..HEAD, of at most 1,000 commits.",
-            "It only reads, and takes no lock.",
+            "It first records what the hooks have queued, for which it waits a moment when another gitregister command is at work. Beside that it only reads.",
         ],
     },
     Command {
@@ -394,7 +394,7 @@ pub const COMMANDS: &[Command] = &[
         help: &[
             "Prints one line for each session, the newest first: its key, the agent and model, when it ended, its steps, how many commits it is linked to, whether its transcript is here, and its title.",
             "With a range or a path it lists only the sessions that are linked to one of those commits. A range is what 'git log' takes, such as main..HEAD, of at most 10,000 commits. With a path alone the commits are those of HEAD.",
-            "It only reads, and takes no lock.",
+            "It first records what the hooks have queued, for which it waits a moment when another gitregister command is at work. Beside that it only reads.",
         ],
     },
     Command {
@@ -408,6 +408,7 @@ pub const COMMANDS: &[Command] = &[
             "Prints the whole session: its facts, then every prompt, tool call and response. Secrets were replaced when it was recorded. --json is the same as --format json.",
             "A session is named by its key, which is the agent, a colon and the agent's own ID (my-agent:run_42), or by at least 8 digits of its session ID.",
             "It prints a whole session or nothing. When there is no transcript to print, because it is not in this clone, was never captured or was purged, the message says which and what to do, and the exit status is 2. '{program} show' and '{program} sessions' print what is known of such a session.",
+            "It first records what the hooks have queued, for which it waits a moment when another gitregister command is at work. Beside that it only reads.",
         ],
     },
     Command {

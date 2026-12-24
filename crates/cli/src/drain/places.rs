@@ -1,23 +1,23 @@
-//! The files of the sessions that a session started. The adapters say where they can lie (`sub_sessions`), and this module
-//! looks there.
+//! The files of the sessions that a session started, and the other files of a Codex thread. The adapters say where they can
+//! lie, and this module looks there. No file is read before it is known to lie in a folder where its agent keeps transcripts.
 
 use std::collections::BTreeMap;
 
 use register_adapters::{
-    Format, Limits, Moment, Name, claude_transcripts, codex_transcripts, entries, own_directory,
-    sub_session, sub_sessions,
+    Candidate, Format, Limits, Moment, Name, codex_transcripts, entries, sub_session, sub_sessions,
 };
 use register_core::drain::Fault;
 use register_core::ids::SessionKey;
 use register_host::{EntryKind, Host, HostError};
 
+use super::folders::{Folders, resolved};
 use crate::place::list;
 
 /// How much of a file is read to find out whose it is. Nearly always the first is enough.
-const STARTS: [u64; 2] = [64 * 1024, 1024 * 1024];
+pub const STARTS: [u64; 2] = [64 * 1024, 1024 * 1024];
 
 /// How the name of a file ends that Codex has compressed.
-const PACKED: &str = ".zst";
+pub const PACKED: &str = ".zst";
 
 /// The format of the transcripts of a provider. Any other program writes the format that anybody can write.
 pub fn format_of(session: &SessionKey) -> Format {
@@ -44,11 +44,17 @@ pub struct Child {
     pub guess: Option<SessionKey>,
 }
 
+/// The names in a directory, each with its kind.
+type Names = Vec<(String, EntryKind)>;
+
 /// The places that a round has looked at.
 #[derive(Default)]
 pub struct Places {
+    pub folders: Folders,
     /// The files in a directory that all sessions share, by the session that started theirs.
     shared: BTreeMap<String, BTreeMap<SessionKey, Vec<Child>>>,
+    /// The directories for days, which all threads of Codex share.
+    days: BTreeMap<String, Names>,
 }
 
 impl Places {
@@ -83,7 +89,7 @@ impl Places {
             for directory in directories(host, place.directory, steps)? {
                 if format == Format::CodexJsonl {
                     if !self.shared.contains_key(&directory) {
-                        let shared = by_parent(host, format, &directory, file)?;
+                        let shared = self.by_parent(host, format, &directory, file)?;
                         self.shared.insert(directory.clone(), shared);
                     }
                     let shared = self.shared.get(&directory);
@@ -100,54 +106,141 @@ impl Places {
         }
         Ok(found)
     }
-}
 
-/// The transcript of a session that only the marker of a commit in `worktree` names (ARCHITECTURE section 5.3): the first
-/// file at the places that the adapter knows that says it is of that session.
-pub fn find(
-    host: &mut impl Host,
-    session: &SessionKey,
-    worktree: &str,
-) -> Result<Option<String>, HostError> {
-    let format = format_of(session);
-    let Some(own) = own_directory(format, |name| host.env(name)) else {
-        return Ok(None);
-    };
-    let today = Moment::from_seconds(host.now() / 1_000_000_000);
-    let candidates = match (format, today) {
-        (Format::ClaudeCodeJsonl, _) => claude_transcripts(session.native(), worktree, &own),
-        (Format::CodexJsonl, Some(today)) => codex_transcripts(session.native(), &own, today),
-        _ => Vec::new(),
-    };
-    for candidate in candidates {
-        let Some((file, steps)) = candidate.names.split_last() else {
-            continue;
-        };
-        // One that goes on with a thread is not its beginning.
-        if matches!(file, Name::Around { .. }) {
-            continue;
+    /// The files in a directory that name a session that started theirs. One that cannot be read or that leads out of the
+    /// folders can be anybody's, and would keep every other session from being captured.
+    fn by_parent(
+        &mut self,
+        host: &mut impl Host,
+        format: Format,
+        directory: &str,
+        file: &Name,
+    ) -> Result<BTreeMap<SessionKey, Vec<Child>>, HostError> {
+        let mut found: BTreeMap<SessionKey, Vec<Child>> = BTreeMap::new();
+        for name in names(host, directory, is_file)? {
+            let path = format!("{directory}/{name}");
+            if !file.matches(&name) || !self.folders.have(host, format, &path) {
+                continue;
+            }
+            if let Ok(Some(Started {
+                session,
+                parent: Some(parent),
+            })) = started(host, format, &path, STARTS[1])
+            {
+                let guess = Some(session);
+                found.entry(parent).or_default().push(Child { path, guess });
+            }
         }
-        for directory in directories(host, candidate.directory, steps)? {
-            for name in names(host, &directory, is_file)? {
-                // Nothing here can unpack a file.
-                if !file.matches(&name) || name.ends_with(PACKED) {
-                    continue;
-                }
-                let path = format!("{directory}/{name}");
-                match started(host, format, &path, STARTS[1]) {
-                    Ok(Some(started)) if started.session == *session => return Ok(Some(path)),
-                    Ok(_) => {}
-                    Err(error) if error.is_not_found() => {}
-                    Err(error) => return Err(error),
+        Ok(found)
+    }
+
+    /// The files of the session whose file is said to be at `path`, the first part of the session first. A Codex thread can
+    /// have several, in the directories of different days (FORMATS section 5.4).
+    pub fn parts(
+        &mut self,
+        host: &mut impl Host,
+        session: &SessionKey,
+        path: &str,
+    ) -> Result<Vec<String>, Fault> {
+        let alone = vec![path.to_string()];
+        let Some((own, file)) = path.rsplit_once('/') else {
+            return Ok(alone);
+        };
+        let today = Moment::from_seconds(host.now() / 1_000_000_000);
+        let (Format::CodexJsonl, Some(today)) = (format_of(session), today) else {
+            return Ok(alone);
+        };
+        let folders = self.folders.of(host, Format::CodexJsonl).to_vec();
+        let homes = folders.iter().map(|folder| folder.home.as_str());
+        let candidates = homes.flat_map(|home| codex_transcripts(session.native(), home, today));
+        let mut candidates: Vec<Candidate> = candidates.collect();
+        // Every name that the files of the thread can have. By another name it is none that belongs to others.
+        let mut names: Vec<Name> = Vec::new();
+        for name in candidates.iter().filter_map(|one| one.names.last()) {
+            if !names.contains(name) {
+                names.push(name.clone());
+            }
+        }
+        if !names.iter().any(|name| name.matches(file)) {
+            return Ok(alone);
+        }
+        // Beside the file that is named, and where the program puts what somebody archives.
+        let flat = folders
+            .iter()
+            .map(|folder| folder.path.as_str())
+            .chain([own]);
+        let flat: Vec<&str> = flat.collect();
+        candidates.extend(flat.into_iter().flat_map(|directory| {
+            names.iter().map(|name| Candidate {
+                directory: directory.to_string(),
+                names: vec![name.clone()],
+            })
+        }));
+
+        let mut found: Vec<(String, String)> = Vec::new();
+        let real = resolved(host, path);
+        for candidate in candidates {
+            let files = self.files_of_days(host, candidate);
+            for file in files.map_err(|_| Fault::Unreadable)?.0 {
+                let at = resolved(host, &file);
+                if found.iter().all(|(_, other)| *other != at) {
+                    // The name that the event has is the one that is compared with the last capture.
+                    let file = if at == real { path.to_string() } else { file };
+                    found.push((file, at));
                 }
             }
         }
+        let mut files: Vec<String> = found.into_iter().map(|(file, _)| file).collect();
+        // A compressed file counts when there is no other form of it. Nothing here can unpack it, so the thread is then
+        // refused and not taken without a part.
+        let plain = files.clone();
+        files.retain(|file| {
+            let name = file.strip_suffix(PACKED);
+            let name = name.and_then(|name| name.rsplit_once('/'));
+            name.is_none_or(|(_, name)| {
+                let is_twin =
+                    |other: &String| other.rsplit_once('/').is_some_and(|(_, one)| one == name);
+                !plain.iter().any(is_twin)
+            })
+        });
+        if files.iter().all(|file| file.ends_with(PACKED)) {
+            return Ok(alone);
+        }
+        let end = format!("-{}.jsonl", session.native());
+        files.sort_by_key(|file| !file.ends_with(&end));
+        Ok(files)
     }
-    Ok(None)
+
+    /// The files at a candidate whose directories are listed once in a round, and how many entries were looked at for them.
+    pub fn files_of_days(
+        &mut self,
+        host: &mut impl Host,
+        candidate: Candidate,
+    ) -> Result<(Vec<String>, usize), HostError> {
+        let (mut found, mut looked) = (Vec::new(), 0);
+        let Some((file, steps)) = candidate.names.split_last() else {
+            return Ok((found, looked));
+        };
+        for directory in directories(host, candidate.directory, steps)? {
+            if !self.days.contains_key(&directory) {
+                let listing = list(host, &directory)?;
+                let entries = listing.map_or(Vec::new(), |listing| listing.entries);
+                let names = entries.into_iter().map(|entry| (entry.name, entry.kind));
+                self.days.insert(directory.clone(), names.collect());
+            }
+            let names = self.days.get(&directory).map_or(&[][..], Vec::as_slice);
+            looked += names.len().max(1);
+            let names = names
+                .iter()
+                .filter(|(name, kind)| is_file(*kind) && file.matches(name));
+            found.extend(names.map(|(name, _)| format!("{directory}/{name}")));
+        }
+        Ok((found, looked))
+    }
 }
 
 /// The directories below `top` that the names lead to.
-fn directories(
+pub fn directories(
     host: &mut impl Host,
     top: String,
     steps: &[Name],
@@ -166,32 +259,6 @@ fn directories(
             }
         }
         found = next;
-    }
-    Ok(found)
-}
-
-/// The files in a directory that name a session that started theirs. One that cannot be read can be anybody's, and would
-/// keep every other session from being captured.
-fn by_parent(
-    host: &mut impl Host,
-    format: Format,
-    directory: &str,
-    file: &Name,
-) -> Result<BTreeMap<SessionKey, Vec<Child>>, HostError> {
-    let mut found: BTreeMap<SessionKey, Vec<Child>> = BTreeMap::new();
-    for name in names(host, directory, is_file)? {
-        if !file.matches(&name) {
-            continue;
-        }
-        let path = format!("{directory}/{name}");
-        if let Ok(Some(Started {
-            session,
-            parent: Some(parent),
-        })) = started(host, format, &path, STARTS[1])
-        {
-            let guess = Some(session);
-            found.entry(parent).or_default().push(Child { path, guess });
-        }
     }
     Ok(found)
 }
@@ -231,7 +298,7 @@ pub fn started(
     Ok(None)
 }
 
-fn is_file(kind: EntryKind) -> bool {
+pub fn is_file(kind: EntryKind) -> bool {
     matches!(kind, EntryKind::File | EntryKind::Link)
 }
 

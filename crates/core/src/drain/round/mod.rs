@@ -55,6 +55,12 @@ pub struct Opening {
     pub is_paused: bool,
     /// The top directories of all worktrees of the repository.
     pub worktrees: Vec<AbsolutePath>,
+    /// Events of the queue that are not among `files`, at least those that `tried` names. They stay as they are.
+    pub others: BTreeSet<EventName>,
+    /// Of the sessions that markers of the queued commits name, those with news of which no event tells: this clone has
+    /// captured one that has no state, as after an `import`, or one is silent ([`SessionState::is_silent`]) and its files are
+    /// not as at its last capture any more ([`crate::capture::Captured::has_changed`]).
+    pub news: BTreeSet<SessionKey>,
 }
 
 /// The state file of a session, as the shell found it. One that is not there is not named in the answer.
@@ -64,6 +70,15 @@ pub enum Found {
     Bytes(Result<Parsed<SessionState>, StateError>),
     /// It could not be read.
     Unreadable,
+}
+
+/// Why the files of `state/sessions` are not all known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unlisted {
+    /// The directory could not be listed.
+    Failed,
+    /// It has more entries than are read.
+    TooMany,
 }
 
 /// Which state files a round needs.
@@ -90,7 +105,8 @@ pub struct LookAt<'r> {
     pub transcript: &'r AbsolutePath,
     /// The time of its last event: the end of a session whose transcript has no time (FORMATS section 3.3).
     pub last: Time,
-    /// Whether the shell has to take it in this round (`Looked::NoRoom`). Something always is, so every round gets on.
+    /// Whether the shell has to take all of it in this round (`Looked::NoRoom`). Of a session that is not required it takes
+    /// one transcript in any case when it holds none yet, so every round gets on.
     pub is_required: bool,
 }
 
@@ -102,7 +118,8 @@ pub fn begin(opening: Opening) -> Begun {
         // It is made again.
         Err(_) => Some(Tried::new()),
     };
-    let batch = batch(opening.files, &opening.carried);
+    let mut batch = batch(opening.files, &opening.carried);
+    batch.names.extend(opening.others);
     let mut round = Round {
         batch,
         carried: opening.carried,
@@ -113,7 +130,9 @@ pub fn begin(opening: Opening) -> Begun {
         states: BTreeMap::new(),
         changed: BTreeSet::new(),
         barred: BTreeSet::new(),
-        has_unread_state: false,
+        news: opening.news,
+        unlisted: None,
+        holds_commits: false,
         families: BTreeMap::new(),
         to_store: BTreeSet::new(),
         fates: BTreeMap::new(),
@@ -143,6 +162,8 @@ enum Fate {
     Postponed,
     /// It stays, and the failure is counted.
     Failed,
+    /// It is moved to `events/failed/` at once, because no other try can go better.
+    SetAside,
 }
 
 /// Why the handling of an event failed.
@@ -163,8 +184,12 @@ struct Round {
     changed: BTreeSet<SessionKey>,
     /// The sessions whose state file is there and cannot be used. It is not written over.
     barred: BTreeSet<SessionId>,
-    /// Whether the state file of a session that has an event could not be read, so that nobody knows where it works.
-    has_unread_state: bool,
+    /// As in [`Opening::news`].
+    news: BTreeSet<SessionKey>,
+    /// Why nobody knows all sessions that can have made a commit.
+    unlisted: Option<Unlisted>,
+    /// Whether the pause keeps the event of a session whose state could not be read. Its commits wait with it.
+    holds_commits: bool,
     families: BTreeMap<SessionKey, Family>,
     /// The families whose captures are written.
     to_store: BTreeSet<SessionKey>,
@@ -175,6 +200,12 @@ struct Round {
 }
 
 impl Round {
+    /// Counts a failure of an event of a session, which holds up the commits that the session can have made.
+    fn fail_session(&mut self, event: EventName, session: &SessionKey, failure: Failure) {
+        self.carried.failed.insert(session.clone(), failure.1);
+        self.fail(event, failure);
+    }
+
     fn fail(&mut self, event: EventName, failure: Failure) {
         self.fates.insert(event, Fate::Failed);
         self.failures.insert(event, failure);

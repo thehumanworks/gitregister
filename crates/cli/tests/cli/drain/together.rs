@@ -18,7 +18,7 @@ fn start(fixture: &Fixture) -> Child {
         .current_dir(&fixture.code)
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap())
-        .env("HOME", "/dev/null")
+        .env("HOME", crate::home_of(&fixture.code))
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

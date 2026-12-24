@@ -71,9 +71,21 @@ fn a_file_of_a_capture_is_judged_in_the_same_way() {
         panic!("a good file");
     };
     assert_eq!(known.snapshot.as_str(), snapshot);
-    let newer = good.replace("\"v\":1", "\"v\":2");
-    assert_eq!(captured(newer.as_bytes()), StateFile::Newer);
-    for damaged in [&good[1..], &good.replace("bytes", "b"), "{damaged"] {
+    // It is not damage, whatever else such a file says.
+    let version = |good: &str| good.replace("\"v\":1", "\"v\":2");
+    let without_path = good.replace("\"path\":\"/x\",", "");
+    let of_type = good.replace("\"captured\"", "\"later\"");
+    for newer in [version(&good), version(&without_path), of_type] {
+        assert_eq!(captured(newer.as_bytes()), StateFile::Newer, "{newer}");
+    }
+    let of_another = good.replace("\"captured\"", "\"facts\"");
+    for damaged in [
+        &good[1..],
+        &good.replace("bytes", "b"),
+        "{damaged",
+        &without_path,
+        &of_another,
+    ] {
         assert_eq!(captured(damaged.as_bytes()), StateFile::Damaged);
     }
 }

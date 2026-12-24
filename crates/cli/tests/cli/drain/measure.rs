@@ -95,7 +95,7 @@ fn measure() {
     let fixture = Fixture::with_store("sha1");
     let text = large();
     println!("a transcript of {} bytes", text.len());
-    let transcript = fixture.place("large.jsonl", text);
+    let transcript = fixture.place("p/large.jsonl", text);
     fixture.stop(1, &key(), &transcript);
     run("one large session", &fixture);
     fixture.stop(1, &key(), &transcript);

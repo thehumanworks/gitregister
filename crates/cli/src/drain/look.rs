@@ -4,17 +4,20 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use register_adapters::Format;
 use register_core::capture::{
-    Captured, Decision, Neutral, Prepared, Settings, Source, Stored, decide, prepare, settled,
+    Captured, Decision, Neutral, Part, Prepared, Settings, Source, Stored, decide, prepare,
     to_compare,
 };
-use register_core::drain::round::Stock;
+use register_core::drain::round::{Directory, Stock};
 use register_core::drain::{Fault, Looked, Parsed, Refused, SessionFacts};
+use register_core::event::AbsolutePath;
 use register_core::ids::{CommitId, SessionId, SessionKey, SnapshotId, Time};
 use register_core::ledger::{Ledger, SessionState};
 use register_core::redaction::{Options, redact_transcript};
-use register_host::{EntryKind, Host, HostError, Metadata};
+use register_host::SnapshotFiles;
 
 use super::arena::Arena;
+use super::files::{Seen, now, parts, read_parts, seen, there};
+use super::is_paused;
 use super::places::{Places, format_of};
 use super::round::Around;
 use super::stated::stated;
@@ -33,14 +36,14 @@ const MAX_HELD: usize = 64 * 1024 * 1024;
 /// The most bytes of `state/facts/<session id>` (FORMATS section 6).
 const MAX_FACTS: u64 = 32 * 1024 * 1024;
 
-/// How often a file is read that changes meanwhile.
-const TRIES: usize = 3;
-
 /// A file that was read, with what a capture borrows of it.
 pub struct Taken {
-    path: String,
     session: SessionKey,
     bytes: Vec<u8>,
+    /// The first file.
+    file: Part,
+    /// The others.
+    parts: Vec<Part>,
 }
 
 /// What a round finds out about transcripts, and what it holds on to until they are written.
@@ -49,8 +52,6 @@ pub struct Looker<'l, 'r, 'p, 's: 'p, M> {
     pub around: &'l mut Around<'r>,
     /// The commit of the ledger, or why it is not known.
     head: Result<Option<CommitId>, Fault>,
-    /// Whether capture is paused. Then no transcript is read.
-    is_paused: bool,
     /// What the store knows. None before somebody asks for it, and when it cannot be read.
     view: Option<View>,
     pub places: Places,
@@ -64,16 +65,20 @@ pub struct Looker<'l, 'r, 'p, 's: 'p, M> {
     pub seen: BTreeMap<SessionKey, Looked>,
     /// Of the captures that are to be written.
     pub stock: BTreeMap<SessionKey, Stock<'p>>,
-    /// The sessions of which a newer version wrote `facts/`. That is left as it is.
-    pub newer_facts: BTreeSet<SessionId>,
+    /// The files `captured/` and `facts/` that a newer version wrote. They are left as they are.
+    pub newer: BTreeSet<(Directory, SessionId)>,
+    /// The files that were read, as they were then.
+    pub read: BTreeMap<SessionKey, BTreeSet<Seen>>,
     /// How many bytes it holds.
     pub held: usize,
 }
 
-/// A file of an agent before it is read.
-struct There {
-    metadata: Metadata,
-    is_link: bool,
+/// What an earlier round of the drain found out about a session from these files. Whatever the store or the state files say
+/// of it by now, it is not read once more while they are as they were: a drain that has little room would read the same
+/// files in each round and never come to those after them.
+pub struct Known {
+    pub files: BTreeSet<Seen>,
+    pub looked: Looked,
 }
 
 impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
@@ -81,7 +86,6 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
         machine: &'l mut M,
         around: &'l mut Around<'r>,
         head: Result<Option<CommitId>, Fault>,
-        is_paused: bool,
         taken: &'s Arena<Taken>,
         prepared: &'p Arena<Prepared<'s>>,
     ) -> Self {
@@ -89,7 +93,6 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
             machine,
             around,
             head,
-            is_paused,
             view: None,
             places: Places::default(),
             neutral: BTreeMap::new(),
@@ -98,7 +101,8 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
             captured: BTreeMap::new(),
             seen: BTreeMap::new(),
             stock: BTreeMap::new(),
-            newer_facts: BTreeSet::new(),
+            newer: BTreeSet::new(),
+            read: BTreeMap::new(),
             held: 0,
         }
     }
@@ -137,8 +141,15 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
         for session in &sessions {
             let id = session.id().as_str();
             let path = format!("{}/state/captured/{id}", layout.register());
-            if let Some(captured) = captured(self.machine, &path) {
-                self.captured.insert(SessionKey::clone(session), captured);
+            match captured(self.machine, &path) {
+                Some(Parsed::Known(captured)) => {
+                    self.captured.insert(SessionKey::clone(session), captured);
+                }
+                Some(Parsed::Newer) => {
+                    let id = session.id().clone();
+                    self.newer.insert((Directory::Captured, id));
+                }
+                None => {}
             }
         }
         let snapshots = self.captured.iter();
@@ -146,6 +157,11 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
             .filter(|(session, _)| sessions.contains(session))
             .map(|(session, captured)| (session, &captured.snapshot));
         view.look_for(self.machine, layout, snapshots);
+    }
+
+    /// The file that this clone captured the session from.
+    pub fn captured_from(&self, session: &SessionKey) -> Option<AbsolutePath> {
+        AbsolutePath::new(&self.captured.get(session)?.path)
     }
 
     /// The facts of a current snapshot of a session whose file cannot be used. The link decision is made from what is stored
@@ -186,22 +202,22 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
         SessionFacts::read(snapshot, format, &redacted.transcript, stated)
     }
 
-    /// Looks at the transcript of a session at `path`. `last` is the time of its last event.
+    /// Looks at the transcript of a session, which these files are together. `last` is the time of its last event.
     pub fn look(
         &mut self,
         session: &SessionKey,
-        path: &str,
+        files: &[String],
         last: Time,
         is_required: bool,
     ) -> Looked {
-        let looked = self.try_look(session, path, last, is_required);
+        let looked = self.try_look(session, files, last, is_required);
         looked.unwrap_or_else(Looked::Failed)
     }
 
     fn try_look(
         &mut self,
         session: &SessionKey,
-        path: &str,
+        files: &[String],
         last: Time,
         is_required: bool,
     ) -> Result<Looked, Fault> {
@@ -212,17 +228,21 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
         if state.as_ref().is_some_and(SessionState::purged) {
             return Ok(Looked::Purged);
         }
-        let there = there(self.machine, path)?;
+        let mut found = Vec::new();
+        for path in files {
+            found.push((path.clone(), there(self.machine, path)?));
+        }
         let captured = self.captured.get(session).cloned();
-        let is_as_captured = captured.as_ref().is_some_and(|captured| {
-            let (size, modified) = (there.metadata.size, there.metadata.modified);
-            !there.is_link
-                && captured.is_of(path, size, modified, &self.around.config.rules)
-                && self
-                    .view
-                    .as_ref()
-                    .is_some_and(|view| view.is_here(&captured.snapshot))
-        });
+        let rules = &self.around.config.rules;
+        let is_same = captured.as_ref();
+        let is_same = is_same.filter(|captured| captured.is_of(&now(&found), rules));
+        let view = self.view.as_ref();
+        let stored = is_same.zip(view);
+        let stored = stored.map(|(one, view)| view.files(&one.snapshot));
+        if stored == Some(SnapshotFiles::Newer) {
+            return Ok(Looked::Refused(Refused::Newer));
+        }
+        let is_as_captured = stored == Some(SnapshotFiles::Here);
         let facts = self.facts(session).filter(|_| is_as_captured);
         let is_of_it = |facts: &SessionFacts| {
             let captured = captured.as_ref().map(|captured| &captured.snapshot);
@@ -231,26 +251,33 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
         if let Some(facts) = facts.filter(is_of_it) {
             return Ok(Looked::AsCaptured(facts));
         }
-        if self.is_paused {
-            let stored = self.stored_facts(session);
-            return Ok(stored.map_or(Looked::Skipped, Looked::AsCaptured));
+        let known = self.around.known.get(session);
+        if let Some(known) = known.filter(|known| known.files == seen(&found)) {
+            return Ok(known.looked.clone());
+        }
+        // Somebody can have paused the capture since the last one.
+        if is_paused(self.machine, layout).map_err(|_| Fault::Unreadable)? {
+            return Ok(Looked::Paused);
         }
 
         let limit = self.around.config.max_bytes;
-        let size = usize::try_from(there.metadata.size).unwrap_or(usize::MAX);
+        let sizes = found.iter().map(|(_, there)| there.metadata.size);
+        let size = sizes.fold(0, u64::saturating_add);
+        let size = usize::try_from(size).unwrap_or(usize::MAX);
         if size > limit {
             return Ok(Looked::Refused(Refused::TooLarge));
         }
         // After redaction it has about as many bytes again.
         let needed = size.saturating_mul(2).saturating_add(self.held);
-        if !is_required && needed > MAX_HELD {
+        if !is_required && self.held > 0 && needed > MAX_HELD {
             return Ok(Looked::NoRoom);
         }
         // The clock comes first, so that every change after the reading is later than that.
         let read_at = self.machine.now();
-        let Some((bytes, there)) = read_whole(self.machine, path, there, limit)? else {
+        let Some((bytes, found)) = read_parts(self.machine, session, found, limit)? else {
             return Ok(Looked::Refused(Refused::TooLarge));
         };
+        self.read.insert(session.clone(), seen(&found));
         let format = format_of(session);
         match read::header(&bytes, Some(format.as_str())) {
             Ok((_, stated)) if stated == *session => {}
@@ -265,24 +292,25 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
             &mut self.around.paths,
         );
         if is_excluded {
-            return Ok(Looked::Skipped);
+            return Ok(Looked::Excluded);
         }
 
         self.held = self.held.saturating_add(bytes.len());
+        let mut parts = parts(&found, read_at).into_iter();
         let taken = self.taken.add(Taken {
-            path: path.to_string(),
             session: session.clone(),
             bytes,
+            file: parts.next().ok_or(Fault::Missing)?,
+            parts: parts.collect(),
         });
         let taken = taken.ok_or(Fault::Unreadable)?;
         let source = Source {
-            path: &taken.path,
+            path: &taken.file.path,
             bytes: &taken.bytes,
+            size: taken.file.bytes,
+            parts: &taken.parts,
             modified: last,
-            settled: match there.is_link {
-                true => None,
-                false => settled(there.metadata.modified, read_at),
-            },
+            settled: taken.file.modified,
             format: format.as_str(),
             session: &taken.session,
         };
@@ -377,54 +405,9 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
         match SessionFacts::parse(&bytes).ok()? {
             Parsed::Known(facts) => Some(facts),
             Parsed::Newer => {
-                self.newer_facts.insert(id.clone());
+                self.newer.insert((Directory::Facts, id.clone()));
                 None
             }
         }
     }
-}
-
-/// What the filesystem says about a file, and about what a symbolic link leads to.
-fn there(host: &mut impl Host, path: &str) -> Result<There, Fault> {
-    let own = host.metadata(path).map_err(|error| fault(&error))?;
-    let is_link = own.kind == EntryKind::Link;
-    let metadata = match is_link {
-        true => host.target_metadata(path).map_err(|error| fault(&error))?,
-        false => own,
-    };
-    match metadata.kind {
-        EntryKind::File => Ok(There { metadata, is_link }),
-        _ => Err(Fault::Unreadable),
-    }
-}
-
-fn fault(error: &HostError) -> Fault {
-    match error.is_not_found() {
-        true => Fault::Missing,
-        false => Fault::Unreadable,
-    }
-}
-
-/// The content of a file with what the filesystem says about that very content. None when it is over the limit.
-fn read_whole(
-    host: &mut impl Host,
-    path: &str,
-    mut before: There,
-    limit: usize,
-) -> Result<Option<(Vec<u8>, There)>, Fault> {
-    for _ in 0..TRIES {
-        let bytes = match host.read_file(path, u64::try_from(limit).unwrap_or(u64::MAX)) {
-            Ok(bytes) => bytes,
-            Err(HostError::FileTooLarge { .. }) => return Ok(None),
-            Err(error) => return Err(fault(&error)),
-        };
-        let after = there(host, path)?;
-        let is_whole = u64::try_from(bytes.len()) == Ok(after.metadata.size);
-        if is_whole && before.metadata == after.metadata {
-            return Ok(Some((bytes, after)));
-        }
-        before = after;
-    }
-    // An agent is writing to it. When it stops there is another event.
-    Err(Fault::Unreadable)
 }

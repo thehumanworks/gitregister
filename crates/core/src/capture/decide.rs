@@ -261,8 +261,9 @@ fn kept(known: &Known<'_>, replaced: &[SnapshotId]) -> Vec<SnapshotId> {
 fn captured(prepared: &Prepared<'_>, snapshot: &SnapshotId) -> Captured {
     Captured {
         path: prepared.source.path.to_string(),
-        bytes: u64::try_from(prepared.source.bytes.len()).unwrap_or(u64::MAX),
+        bytes: prepared.source.size,
         modified: prepared.source.settled,
+        parts: prepared.source.parts.to_vec(),
         rules: prepared.rules.clone(),
         snapshot: snapshot.clone(),
         plain: prepared.transcript.as_bytes() == prepared.source.bytes,
