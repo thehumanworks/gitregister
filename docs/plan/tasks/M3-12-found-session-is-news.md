@@ -22,6 +22,8 @@ Fixed:
 - Killed between the capture and the decision of the waiting commits: the next drain decides them (the order of step 3 of §5.1 is what protects this; the test kills at each write).
 - Nothing new is asked of Git or the file system for a commit that waits and has no news.
 
+First, a point left from M3-7a round 2 (2026-12-24, ARCHITECTURE §5.4, the row on squashes): a commit that nothing reaches, that an `amend` pair of the batch names as old, and to whose new commit a `rebase` pair of the batch leads as well, is not decided. Test: an agent (marker in the environment) squashes three commits in a rebase; the new commit has the three origins and no fourth; the same squash by a person is unchanged; an amend by an agent of a commit that waits, with no rebase pair, is still decided.
+
 ## Files
 May create or change: `crates/core/src/drain/**`, `crates/core/tests/drain/**`, `crates/cli/src/drain.rs`, `crates/cli/src/drain/**`, `crates/cli/tests/cli/drain/**`, `crates/cli/tests/cli/install/**`, `tests/e2e/tests/attribution.rs` (one scenario), `docs/plan/reports/M3-12-found-session-is-news.md`.
 Must not change: what a link's evidence is (§5.2's table), the formats of the state files.
