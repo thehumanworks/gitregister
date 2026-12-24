@@ -9,7 +9,7 @@ How much each part rests on:
 | Claude Code hooks, settings, transcript paths | The documentation pages [hooks][cc-hooks], [settings][cc-settings], [sessions][cc-sessions], [environment variables][cc-env], read through a tool that summarises pages | Medium: field names should be checked against a real hook call before they are relied on (packet M3-4 does that with a recorded input) |
 | Claude Code environment in a shell command | Observed in this project's own sessions (names of variables only): `CLAUDECODE`, `CLAUDE_CODE_SESSION_ID` (36 characters, the shape of a UUID), `CLAUDE_CODE_CHILD_SESSION`, `CLAUDE_CODE_ENTRYPOINT` | High for version 2.1.35x |
 | Codex hooks and configuration | The documentation pages [hooks][cx-hooks], [configuration][cx-config], [environment variables][cx-env], read the same way | Medium |
-| Codex environment in a shell command | The names `CODEX_THREAD_ID` and `CODEX_TOOL_CALL_ID` occur in the Codex binary installed here. The documentation lists neither | Low: nobody has yet looked at the environment of a command that Codex ran. The end-to-end packet of M3 does |
+| Codex environment in a shell command | Observed in a real run on 2026-12-24 (names only, Codex 0.180.0-alpha.5.1): `CODEX_THREAD_ID`, `CODEX_SESSION_ID`, `CODEX_TOOL_CALL_ID`, `CODEX_VERSION`, `CODEX_CI`, `CODEX_SANDBOX_NETWORK_DISABLED`, `CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS`. The documentation lists none of them. The commit of that run was linked to its session by `CODEX_THREAD_ID` | High for this version; see "A real run" below |
 
 ## Claude Code
 
@@ -39,13 +39,13 @@ How much each part rests on:
 
 **The older `notify` setting** runs a program after each turn with one JSON argument (`type`, `thread-id`, `turn-id`, `cwd`, …). It has no transcript path and is not used here.
 
-**Environment of a shell command the model runs.** Not documented. The binary contains `CODEX_THREAD_ID`; if a command's environment has it, a commit names its thread as a Claude Code commit names its session.
+**Environment of a shell command the model runs.** Not documented. A command's environment has `CODEX_THREAD_ID` (seen in a real run, below), so a commit names its thread as a Claude Code commit names its session.
 
 **Transcripts.** `$CODEX_HOME/sessions/<year>/<month>/<day>/rollout-<time>-<thread id>.jsonl` (seen on this machine; not documented). The thread ID is in the file's name.
 
 ## What this means for the design
 
-1. **A marker can name its session, not only its program.** With `CLAUDE_CODE_SESSION_ID` (and `CODEX_THREAD_ID`, once confirmed) the commit hook knows which session committed. Two sessions of one program in one worktree no longer make the marker useless (DECISIONS D33).
+1. **A marker can name its session, not only its program.** With `CLAUDE_CODE_SESSION_ID` (and `CODEX_THREAD_ID`, confirmed on 2026-12-24) the commit hook knows which session committed. Two sessions of one program in one worktree no longer make the marker useless (DECISIONS D33).
 2. **A commit can find its transcript without any agent hook.** The session ID and the working directory give the path of a Claude Code transcript; the thread ID is in the name of a Codex rollout file. So a commit that an agent made is captured even where the agent's hooks are not installed or not trusted.
 3. **Codex capture cannot be made fully automatic by `init`.** `init` writes the hook configuration and says that the user must trust it once; `doctor` cannot see whether that happened, and says so. Until then Codex sessions arrive through point 2 and through `scan`.
 4. **Hooks of this project print nothing and exit 0**, whatever happens, in both programs.
@@ -57,3 +57,19 @@ How much each part rests on:
 [cx-hooks]: https://learn.chatgpt.com/docs/hooks
 [cx-config]: https://learn.chatgpt.com/docs/config-file/config-reference
 [cx-env]: https://learn.chatgpt.com/docs/config-file/environment-variables
+
+## A real run (2026-12-24)
+
+The owner approved one real Claude Code session and one real Codex session in a scratch repository on this machine. The binary was `dev` at `8eb18bc` with packet M4-2d (`nix build`), Git 2.56.1, macOS. The repository lay outside this project, `init` ran with a scratch home directory (so the agent hooks went into files there and not into the owner's), and the agents ran with a clean environment and the owner's login. Prompts were harmless (make a file, commit it).
+
+| Run | What happened | What it shows |
+| --- | --- | --- |
+| Claude Code 2.1.356, `claude -p`, the scratch `settings.json` given with `--settings`; the session writes a file and commits | One session recorded, with its transcript (434 KiB), model, client `sdk-cli`, version, four steps. The commit has an `agent` link with the evidence `env:claude-code`, `files:1` and `tool-commit`, from two observations | The hooks that `init` writes are accepted by the real program. The marker, the file evidence and the time evidence all hold for a real transcript |
+| Claude Code, a second session that writes a file and does not commit | Recorded with no link, three steps, nothing left in the queue | The agent hooks alone record a session: no commit was there to find it |
+| Codex 0.180.0-alpha.5.1, `codex exec`, sandbox `workspace-write` with `.git` added to `writable_roots`, no agent hooks (Codex runs them only after the owner reviews them in `/hooks`); the session commits a file | One session recorded with its transcript and model. The commit has an `agent` link with `env:codex` and `tool-commit` | A Codex commit finds its session without agent hooks (D33, D42): `CODEX_THREAD_ID` is in the environment of a command and names the session under which the transcript lies. With `.git` among the writable roots the commit and the register's writes work inside the sandbox |
+
+After the three sessions `doctor` had no failure and `verify` passed in structure, history and content.
+
+What this run did not look at: Codex's agent hooks (not reviewed, so never run); a sub-agent; a session that is resumed, compacted or runs for hours; an amend or a rebase by an agent; a commit by Codex in a sandbox where `.git` is read-only (Codex's default for `workspace-write`: the commit itself fails there, so there is nothing to record); the IDE and desktop clients; Linux. The Codex session made its file with a shell command, so nothing is known yet about `files:<n>` for a file that Codex writes with its patch tool.
+
+One thing to know when repeating it: on this machine `codex exec` needs `-c daybreak=false`, as `scripts/codex` already passes.
