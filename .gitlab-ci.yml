@@ -1,0 +1,50 @@
+# One job: after a push to main or to the default branch, the readme-keeper agent
+# (.claude/agents/readme-keeper.md) brings README.md up to date with the commits of
+# that push, and scripts/ci/readme-agent.sh checks and pushes the result.
+#
+# The job exists only when the project has a credential for Claude Code as a
+# CI/CD variable (ANTHROPIC_API_KEY, or CLAUDE_CODE_OAUTH_TOKEN): without one no
+# pipeline is made at all. To push, it needs "Allow Git push requests to the
+# repository" (Settings > CI/CD > Job token permissions). A push with the job's
+# token starts no pipeline, so the job cannot call itself.
+#
+# The project's own tools come from the Nix dev shell (AGENTS.md). This job builds
+# nothing and runs no test, so it uses a small image instead.
+
+stages:
+  - docs
+
+readme:
+  stage: docs
+  image: node:24-alpine3.21
+  rules:
+    - if: '$ANTHROPIC_API_KEY == null && $CLAUDE_CODE_OAUTH_TOKEN == null'
+      when: never
+    # A run started by hand (Build > Pipelines > New pipeline) checks the whole README.
+    - if: '$CI_PIPELINE_SOURCE == "web" && ($CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH)'
+    - if: '$CI_PIPELINE_SOURCE == "push" && ($CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH)'
+      changes:
+        - crates/**/*
+        - docs/spec/**/*
+        - docs/plan/STATUS.md
+        - docs/plan/ROADMAP.md
+        - AGENTS.md
+        - Cargo.toml
+        - flake.nix
+        - .claude/agents/readme-keeper.md
+        - scripts/ci/readme-agent.sh
+  # One run at a time; a later push waits for the earlier run's README.
+  resource_group: readme
+  interruptible: false
+  timeout: 30m
+  variables:
+    GIT_DEPTH: "0"
+    README_AGENT_PUSH: "1"
+    README_AGENT_BUDGET_USD: "5"
+  before_script:
+    - apk add --no-cache git curl bash jq
+    - curl -fsSL https://claude.ai/install.sh | bash
+    - export PATH="$HOME/.local/bin:$PATH"
+    - claude --version
+  script:
+    - scripts/ci/readme-agent.sh
