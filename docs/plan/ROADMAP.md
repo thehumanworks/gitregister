@@ -104,7 +104,7 @@ M4 starts with a spike packet in `tests/e2e` against plain Git remotes, before a
 
 ## M5 packets
 
-The MUST items first (DECISIONS D52). The SHOULD items (`why`, `export`, `stats`, `forge sync`, `forge comment`, the CI definitions, forge detection) get their design and packets when these are in work.
+The MUST items first (DECISIONS D52), then the SHOULD items (DECISIONS D53).
 
 | Packet | Content | Depends on |
 |---|---|---|
@@ -114,4 +114,7 @@ The MUST items first (DECISIONS D52). The SHOULD items (`why`, `export`, `stats`
 | `M5-4-resolve` | cli, host: `resolve` (named, candidates by patch ID, `--from`), `--write` as one transaction | M5-2 |
 | `M5-5-check` | cli: `check` with `linked`, `transcripts`, `signed` and the three statuses | M5-2, M4-3, M4-5a |
 | `M5-6-e2e-reading` | acceptance tester: these commands from the specification, and what it leaves open | M4-6b (the tester's time) |
-
+| `M5-7-why` | core, cli: the matcher of writing calls, the block rule, `why` with its three answers | M5-3 |
+| `M5-8-stats-export` | core, cli: `stats`; the patch reader and `export --format agent-trace` (FORMATS 9) | M5-7 |
+| `M5-9-forge-sync` | core, host, cli: which forge, `gh`/`glab`/`curl` with the token on standard input, `forge sync` against stand-in programs | M5-4 |
+| `M5-10-forge-comment-ci` | render, cli: `forge comment` (one comment, no transcript text), the two pipeline files and their test | M5-9, M5-5 |

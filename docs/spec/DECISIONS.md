@@ -564,3 +564,23 @@ The rest are shapes of the output (FORMATS §8: `changed` is an array, one item 
 13. *The built-in list of agents' addresses is short and says where each comes from.* Only Claude Code's is confirmed from the vendor's documentation (the pages of the other two could not be read on 2026-12-24). A wrong entry costs nothing unless a person commits under that address; a missing one is what `register.check.agent` is for. To confirm before the release (M7).
 
 **Alternatives.** Showing named sessions as links with a weaker kind (a reader of `--json` would count them as recorded); writing them at the first query (REQ-LINEAGE-005 forbids it, and a query would write); trailers only in the last paragraph (misses every squash); a question per candidate; `check` reading a remote by itself (a network use that nobody asked for, D49).
+
+## D53. `why`, `stats`, `export` and the forge commands (2026-12-24)
+
+**Decision.** ARCHITECTURE §5.7 (`why`, `stats`, `export`), §5.11 (forges), FORMATS §8 and §9. The SHOULD items of milestone M5.
+
+1. *`why` says `exact` only for text it found in a tool call that wrote that file.* The stored transcript keeps each tool call's arguments and the files it wrote (FORMATS §5.1), so "this call wrote these lines" can be read off without knowing any agent's tools by name: the path is among the call's files and the lines stand in one of its arguments. No list of tool names, no parsing of patch formats beyond one leading `+`.
+2. *A short line is never exact by itself.* A closing brace matches a call in every session. The line takes up to two neighbours on each side from the same commit, and 12 bytes that are not blanks are the least a block needs. The number is a judgment (an identifier and an operator); it is one constant.
+3. *No match is `candidate`, not "the person wrote it".* A formatter, a shell command or a redaction gives the same picture. The requirement's three words are kept and nothing stronger is said.
+4. *Sub-agents are looked at.* An edit is often made by a session that the linked session started, and the link is to the parent.
+5. *The export claims what `why` could show, and `unknown` for the rest.* A record that called every line of an agent's commit `ai` would be read as authorship by every tool that takes the format. The `human` type is never written: gitregister has no evidence of a person's hand.
+6. *A conversation is a URN of the session ID.* The format wants a URL to the conversation and nothing here serves one. A URN is a URI, names the session for whoever has the ledger, and promises no web page.
+7. *One record a commit, a stable `id`.* The format leaves both open. One record for each revision is what its lookup ("the trace for that revision and file") implies, and an ID that is the same at every export lets a receiver replace instead of pile up.
+8. *The forge is reached through `gh`, `glab` or `curl`.* The product has no third-party crate (rule 1) and writes no TLS. The forge's own program has the user's login and host; `curl` with a token is for pipelines. The token goes through standard input, never through an argument.
+9. *An unknown host is not guessed.* A wrong guess would send a comment's request, with a token, to the API path of the wrong product.
+10. *`forge sync` writes at once and has `--dry-run`* (as `purge` and `scrub` do, D48): the user states with the command that the forge's word is to be recorded, and what it writes is `derived` with the request's number, never a candidate.
+11. *A rebase merge is left to `resolve`.* The forge names one merge commit a request; giving the last rebased commit the sessions of all would be a guess for the others.
+12. *The comment has no title.* A title is cut from the first prompt (FORMATS §4), so it is transcript text, and a comment is readable by everyone who can read the request, which is more people than a remote's `refs/register/`.
+
+**Alternatives.** For 1: a table of each agent's editing tools and their argument names (wrong the day a tool is renamed, and blind to every new agent). For 5: whole files as `ai` for commits of kind `agent`. For 8: a minimal HTTP client over a `openssl s_client` child (a second TLS setup to get wrong). For 10: `--write` as in `resolve` (two words for one habit; `sync` already means "do it").
+
