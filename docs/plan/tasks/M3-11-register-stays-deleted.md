@@ -23,6 +23,8 @@ Fixed:
 
 Yours: where the layout of the register is known to the host today and how the rule learns which directory is the register (a path given by the caller, a type, a method of `Layout`); whether the in-memory host of the unit tests follows the rule or keeps creating (say which tests rely on it).
 
+Found on 2026-12-24 by the agent of M2-5c (round 2), and part of this packet: `init` can still bring a deleted register back. Between the look at the store in `wait_while` and `try_lock` (`crates/cli/src/place.rs`, `install.rs`) the register can be deleted; `try_lock` then makes the directory again, and `init` installs hooks and ends with status 0. The test `install::serial::a_register_that_is_deleted_meanwhile_stays_away` shows it in about 1 of 48 runs, and in 41 of 48 with 100 ms of waiting put between the two steps. Close the window (the lock must not make what was deleted, or the look is taken again under the lock), and make the test show it without a wait in the product: a seam that the test controls, not a sleep.
+
 ## Files
 
 May create or change: `crates/host/src/files.rs`, `crates/host/src/host.rs`, the in-memory host, the callers named above in `crates/cli/src/` where their handling of "no register" changes, tests beside them, `crates/cli/tests/cli/install/drained.rs`, `tests/e2e/tests/hooks.rs` (new tests only).
