@@ -377,15 +377,15 @@ No line names the conversation. The native session ID is given with the file: by
 
 | Field | Where it goes |
 |---|---|
-| `step_index` | The order of the lines; a line whose number is not higher than the one before it is an other line. The ID of an entry is `step-<n>`, of a call `step-<n>-<k>` with `k` from 0 |
+| `step_index` | The order of the lines; a line whose number is not higher than that of every earlier line that counted is an other line. The ID of an entry is `step-<n>`, of a call `step-<n>-<k>` with `k` from 0 |
 | `created_at` | The time of the entry. Of a call: its start |
-| `type` `USER_INPUT`: `content` | A prompt |
+| `type` `USER_INPUT`: `content` | A prompt. The entry keeps the whole text. Where the text begins with `<USER_REQUEST>`, the title of the session and its first prompt are what stands inside that element (every prompt of the conversation that was seen has it) |
 | `type` `PLANNER_RESPONSE`: `content` | A response, when it is a string that is not empty |
-| `tool_calls[]`: `name`, `args` | One call each, in their order, after the response of their line |
-| `args.CommandLine` of a call named `run_command` | A shell call with that command |
-| `args.Path` of a call named `edit_file` | The file that it wrote, when the path is absolute and the result has no `error` |
-| `input_tokens`, `output_tokens` | Their sum, on the response of the line, or on its first call when it has no response. Whether tokens read from a cache are part of `input_tokens` is not known; `cache_read_tokens` is not read |
-| `type` `GENERIC`: `content`, `error`, `status` | The result of the oldest call that has none yet: its text, `failure` when there is an `error` or the `status` is `ERROR`, else `success`, and its `created_at` as the end of the call. A `GENERIC` line when no call waits is an other line. A call that never gets a result has the status `unknown` and no end |
+| `tool_calls[]`: `name`, `args` | One call each, in their order, after the response of their line. `args` is an object, or a string that holds the JSON of one (the cut file has every argument so, the full file has them plain); a string that is no such JSON gives a call without arguments |
+| `args.CommandLine` of a call named `run_command` | A shell call with that command (the entry names it `command`, as the other readers do) |
+| `args.Path` of a call named `edit_file` | The file that it wrote, when the result has no `error`. A relative path is kept as it stands, as the other readers keep theirs, so that `register.exclude` sees it (a path that is dropped would let an excluded file's session be recorded) |
+| `input_tokens`, `output_tokens` | Their sum, on the response of the line, or on its first call when it has no response. `cache_read_tokens` is not read and not part of the sum: in the conversation that was seen it is higher than `input_tokens` on nearly every line, so it is not contained in it |
+| `type` `GENERIC`: `content`, `error`, `status` | The result of the oldest call that waits for one: its text (`content`, else the text of `error`; an `error` that is `null` or empty is none), `failure` when there is an `error` or the `status` is `ERROR`, else `success`, and its `created_at` as the end of the call. A call waits from its line until its result, and no longer than the next `PLANNER_RESPONSE` or `USER_INPUT` line: a call that such a line finds waiting has the status `unknown` and no end, and so has one at the end of the file. Without this, one missing result would give every later call its neighbour's result, and a command that failed could count as a commit that was made (in the conversation that was seen no response or prompt came while a call waited). A `GENERIC` line that ends a call is no other line; one that comes when no call waits is |
 | `type` `ERROR_MESSAGE`, `thinking`, every other `type` | Not read: an other line |
 
 The provider's agent is `antigravity`; its client is `cli`, `ide` or `app` when a folder `antigravity-cli`, `antigravity-ide` or `antigravity` stands in the file's path, and is absent otherwise. No model and no version are known. The working directory is the one the hook gave (the first of `workspacePaths`), and none for a file without a hook. Sub-sessions: none are known.

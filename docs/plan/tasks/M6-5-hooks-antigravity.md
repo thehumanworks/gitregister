@@ -25,6 +25,8 @@ Fixed: ARCHITECTURE §5.2 "Agent hooks", the two bullets on Antigravity and on a
 - **Foreign callers.** `gitregister hook agent claude-code` records nothing when its input has the key `cursor_version`, or its environment has `CURSOR_VERSION` or `GROK_HOOK_EVENT`. One place decides this, and one table says for each provider which keys and variables mark a foreign caller. `doctor` gets the line of ARCHITECTURE §5.2 when `~/.cursor` or `~/.grok` exists.
 - `doctor` and `status` name Antigravity's hooks as they name the others.
 
+Added on 2026-12-24 (report of M6-4): what the adapter packet left for this one. `drain::facts::Reader` becomes `fn(format: &str, given: capture::Given<'_>, transcript: &Redacted) -> Option<Stated>`, `SessionFacts::read` passes `given` and the drain's `stated` calls `facts_known`; `format_of` in `crates/cli/src/drain/places.rs` knows `antigravity`; `Source` carries the directory of the event so that `prepare` fills `Given.directory`; the drain calls `header_known` and `is_excluded_known` (the old `is_excluded` answers no for every Antigravity file). The ID and the directory from the hook do not pass through redaction as the file does: a `conversationId` is accepted only when it is a UUID, and the directory only as a path that the kernel's limits allow. Whether Antigravity has a directory of its own for the neutral scope of the drain is decided here: none is named until a source says where it is.
+
 ## Files
 
 May create or change: the installer's modules in `crates/core` and `crates/cli` that know the agents' files, the hook command for agents, the drain's choice of reader, `doctor`, their tests, `tests/e2e` only if a stand-in agent there needs a third kind, `docs/plan/reports/M6-5-hooks-antigravity.md`.
