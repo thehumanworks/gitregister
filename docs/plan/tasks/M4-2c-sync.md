@@ -32,6 +32,8 @@ Fixed: ARCHITECTURE §5.5 whole (the table of eligibility, steps 5 to 7 with the
 - **Remembered refusal**: a plain `sync` removes `error` before it tries. (The automatic sync that respects it is M4-5; give it one function to ask.)
 - Output: text and `--json` as FORMATS §8. Never a title, a prompt, a path of a file in a transcript, or a URL with credentials. Status as "The commands" says.
 
+From the transport review (M4-2d, after this packet was written): `Transport::push(&remote, changes, lock)` never waits. With `None` it takes the store lock itself, only in a partial clone; with a lock that the caller holds it lends that lock to Git, in any clone, so a slow push would hold up the drains: `sync` hands its lock over only when `is_partial_clone` says yes, and treats `StoreError::Busy` as the step that is tried again (step 6's retries), never as a failure of the remote. The six leases cost about 1 KiB of command line for each ref: one push carries at most 200 refs, and `sync` sends the session refs in as many pushes as that needs (each ref stands alone; the ledger went before). `TransportError::NotCommit` and `NotWhole` after a fetch are an `invalid` remote, as a tree that fails validation.
+
 ## Files
 
 May create or change: `crates/cli/src/sync/**`, `crates/cli/src/sync.rs`, `crates/cli/src/{lib,parse,help}.rs` (wiring), `crates/cli/tests/cli/sync/**`, `crates/core/src/sync/**` and `crates/core/tests/sync/**` (only for a case without a function, or a bug with a failing test first), `crates/host/src/store_io/**`, `crates/core/src/plan/**` and `crates/host/src/code_commands.rs` only where building the published commit, the session tree or the ancestry question needs something they lack (say what and why), `crates/host/src/fake.rs`.
