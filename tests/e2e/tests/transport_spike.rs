@@ -579,7 +579,17 @@ const LOST_BEFORE: [&str; 3] = [
     "[rejected] (stale info)",
 ];
 
-fn lost_during(reason: &str) -> bool {
+/// What Git 2.56 can say, rarely, to a push that lost against one that **deletes** the ref. After the deletion the remote's
+/// Git removes the directories that became empty, `refs/register/sessions/ab` and then `sessions`. The loser is creating
+/// them for its lock file at that moment, and gives up after three tries. Git 2.34 says `(failed to update ref)` then, as
+/// always. The words stand for any failure outside the one ref, a directory that cannot be written for example, so they
+/// do not show that the ref moved.
+const LOST_TO_A_DELETION: &str = "[remote rejected] (failed to update refs)";
+
+fn lost_during(reason: &str, one_deletes: bool) -> bool {
+    if one_deletes && reason == LOST_TO_A_DELETION {
+        return true;
+    }
     [
         "[remote rejected] (incorrect old value provided)",
         "[remote rejected] (reference already exists)",
@@ -589,9 +599,10 @@ fn lost_during(reason: &str) -> bool {
     .contains(&reason)
 }
 
-/// Which of two pushes won, and what the other one said. Exactly one must have won.
+/// Which of two pushes won, and what the other one said. Exactly one must have won, and the other one must have lost in
+/// one of the `known` ways.
 #[track_caller]
-fn one_winner(runs: [Run; 2]) -> (usize, String) {
+fn one_winner(runs: [Run; 2], known: impl Fn(&str) -> bool) -> (usize, String) {
     let winners: Vec<usize> = (0..2).filter(|&i| runs[i].status == Some(0)).collect();
     let [winner] = winners[..] else {
         panic!(
@@ -601,7 +612,14 @@ fn one_winner(runs: [Run; 2]) -> (usize, String) {
             runs[1].describe()
         );
     };
-    (winner, refusal(&runs[1 - winner]))
+    let lost = &runs[1 - winner];
+    let reason = refusal(lost);
+    assert!(
+        known(&reason),
+        "another refusal: {reason}\n{}",
+        lost.describe()
+    );
+    (winner, reason)
 }
 
 #[test]
@@ -627,13 +645,11 @@ fn fact_05_one_of_two_ledger_pushes_wins_and_the_other_merges() {
                     .map(|made| made.join().expect("a commit"))
             });
             let started = [0, 1].map(|i| start_ledger_push(clones[i], &commits[i]));
-            let (winner, reason) = one_winner(started.map(Started::wait));
+            let (winner, reason) = one_winner(started.map(Started::wait), |reason| {
+                LOST_BEFORE.contains(&reason) || lost_during(reason, false)
+            });
             let loser = 1 - winner;
             assert_eq!(value(&field.remote, LEDGER), Some(commits[winner].clone()));
-            assert!(
-                LOST_BEFORE.contains(&reason.as_str()) || lost_during(&reason),
-                "another refusal: {reason}"
-            );
             said.insert(reason);
 
             Call::fetch(clones[loser]).run(&["origin", LEDGER]).ok();
@@ -679,8 +695,9 @@ fn fact_05_a_remote_that_moves_during_the_push_refuses_in_other_words() {
                 Call::push(repo).start(&[&lease, "origin", &format!("{commit}:{name}")])
             };
             let started = [start(a, commits[0]), start(b, commits[1])];
-            let (winner, reason) = one_winner(started.map(Started::wait));
-            assert!(lost_during(&reason), "another refusal: {reason}");
+            let (winner, reason) = one_winner(started.map(Started::wait), |reason| {
+                lost_during(reason, commits.contains(&""))
+            });
             said.insert(reason);
             let now = value(remote, name).unwrap_or_default();
             assert_eq!(now, commits[winner]);
@@ -698,6 +715,70 @@ fn fact_05_a_remote_that_moves_during_the_push_refuses_in_other_words() {
             race(&name, &replaced, ["", &theirs]);
         }
         eprintln!("the losers read: {said:?}");
+    });
+}
+
+#[test]
+fn fact_05_a_creation_refused_because_its_directory_went_goes_through_at_the_second_try() {
+    // REQ-SYNC-005. A push can be refused although nobody touched its ref: when a neighbouring session's ref is deleted,
+    // the remote's Git removes the directories that became empty, and this push was making them for its lock file.
+    //
+    // Two pushes meet like that about once in a thousand times. Here the test itself removes the empty directories for as
+    // long as the first try runs, and only then. A round in which the push gets through all the same shows nothing and is
+    // counted; when too few pushes are refused, the test fails.
+    const WANTED: usize = 10;
+    const ROUNDS: usize = 300;
+    with_each_git(|git| {
+        let field = Field::new(git, Format::Sha1);
+        let (repo, remote) = (&field.a, &field.remote);
+        let directory = remote.dir.join("refs/register/sessions/ab");
+        let mut said = BTreeSet::new();
+        let (mut refused, mut rounds) = (0, 0);
+        while refused < WANTED && rounds < ROUNDS {
+            let name = format!("{SESSION}{rounds}");
+            let commit = register_commit(repo, &format!("round {rounds}"), &[]);
+            rounds += 1;
+            let first = std::thread::scope(|scope| {
+                let push = scope.spawn(|| push_leased(repo, &commit, &name, ""));
+                while !push.is_finished() {
+                    // Fails when there is no such directory, or when it holds something.
+                    drop(std::fs::remove_dir(&directory));
+                    drop(std::fs::remove_dir(directory.parent().expect("a parent")));
+                }
+                push.join().expect("a push")
+            });
+            if first.status != Some(0) {
+                refused += 1;
+                let reason = refusal(&first);
+                assert!(
+                    [
+                        LOST_TO_A_DELETION,
+                        "[remote rejected] (failed to update ref)"
+                    ]
+                    .contains(&reason.as_str()),
+                    "another refusal: {}",
+                    first.describe()
+                );
+                said.insert(reason);
+                // Nothing moved: the ref still has the value that the push expected, none.
+                assert_eq!(value(remote, &name), None);
+                let look = Call::look(repo).run(&["origin", &name]);
+                look.ok();
+                assert_eq!(look.out(), "", "the ref is absent");
+
+                push_leased(repo, &commit, &name, "").ok();
+            }
+            assert_eq!(value(remote, &name), Some(commit.clone()));
+            // The directories must be empty for the next round.
+            push_leased(repo, "", &name, &commit).ok();
+        }
+        assert_eq!(
+            refused, WANTED,
+            "only {refused} of {rounds} pushes could be made to fail, so the second try was not shown"
+        );
+        eprintln!(
+            "{refused} of {rounds} pushes were refused and went through at the second try: {said:?}"
+        );
     });
 }
 

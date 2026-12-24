@@ -73,7 +73,7 @@ A line of `--porcelain` is `<flag>⇥<from>:<to>⇥<summary> (<reason>)`, after 
 | 4. Ledger push, remote moved | Yes | `PUSH origin <id>:L` | 1, `[rejected] (fetch first)` when the pusher lacks the remote's commit, `[rejected] (non-fast-forward)` when it has it. With a lease: `[rejected] (stale info)` |
 | 4. Ledger push, a hook refuses | Yes | the same | 1, `[remote rejected] (pre-receive hook declined)`, or `(hook declined)` from `update`. Hidden refs: `(deny updating a hidden ref)` |
 | 4. The remote does not exist | Yes | the same, also FETCH and `ls-remote` | 128, nothing on standard output, `fatal: … does not appear to be a git repository` |
-| 5. Two clones race | Yes: 50 rounds, one winner each, and the loser's merge wins next. **More words** than expected (surprise 7) | two PUSH at once | Loser: 1, as in fact 4, or `[remote rejected]` with `(incorrect old value provided)`, `(reference already exists)` on create, `(reference does not exist)` after a deletion |
+| 5. Two clones race | Yes: 50 rounds, one winner each, and the loser's merge wins next. **More words** than expected (surprise 7) | two PUSH at once | Loser: 1, as in fact 4, or `[remote rejected]` with `(incorrect old value provided)`, `(reference already exists)` on create, `(reference does not exist)` after a deletion, and rarely `(failed to update refs)` against a push that deletes (Follow-up 1) |
 | 6. URL rewrites, conditional include | Yes | `PUSH origin <id>:L` | `To <url>` names the URL in use. `git remote get-url --all` and `--push --all` show the same URLs |
 | 6. Two push URLs | Yes, both receive. One refuses: the other still has the commit. One does not exist: those after it are not tried | the same | One `To` block for each URL. 1 when one refuses, 128 when one does not exist, even if an earlier one was updated |
 | 6. Per-worktree configuration | Yes. `pushurl` replaces. `url` **adds**: with a second `remote.origin.url` in the worktree, `get-url` lists both, the shared one first | the same, in the linked worktree | as above |
@@ -104,9 +104,67 @@ Run with `/nix/store/7qg5a4lb86f22gn0aan6fbdbxc6z3g5w-git-old-2.34.8/bin/git` on
 | 7. Hooks from the configuration | They do not exist: `git hook` is not a command, and `hook.*` settings do nothing. `-c hook.<name>.enabled=false`, `-c hook.<name>.event=` and the two `hook.<event>.enabled=false` do no harm: status 0, no message, the ref is pushed |
 
 These options behave the same on both: `--no-filter`, `-c fetch.unpackLimit=1`, `-c fetch.negotiationAlgorithm=noop`, `-c core.alternateRefsCommand=true`, `--negotiation-tip`, `--no-recurse-submodules` and `--no-signed` on the push, `-c push.pushOption=`.
+## Follow-up 1: `(failed to update refs)`
+
+`fact_05_a_remote_that_moves_during_the_push_refuses_in_other_words` failed once on a busy machine with `[remote rejected] (failed to update refs)`.
+
+- **Which Git:** 2.56.1. The program file of 2.34.8 does not hold these words; it says `(failed to update ref)` in the same situation.
+- **When:** the other push **deletes** the ref. Git then removes the directories that became empty, `refs/register/sessions/<ss>` and `refs/register/sessions`. The loser is creating them for its lock file at that moment and gives up after three tries. The remote prints `cannot lock ref '…': unable to create directory for ./refs/register/sessions/…`, or `Unable to create '….lock': No such file or directory`.
+- **How I know:** I caught it in races without any help, and could force it with a loop that removes the empty directories during a push (42 of 60 pushes on 2.56.1, 33 of 60 on 2.34.8). The source of 2.34.8 has the three tries and the removal (`refs/files-backend.c`). I had no source of 2.56.1, so for that Git the cause rests on its messages and on the forced runs.
+- **The remote's value was the winner's every time**, also in these cases.
+- **The ledger cannot meet it:** nothing deletes it, and Git never removes `refs/register` itself. The ledger test does not accept the words.
+
+**A push can be refused although nothing about its ref moved.** The same collision hits a push that creates *another* session's ref in the same directory while the first one is deleted. The remote then refuses it, and its ref still has the expected value (none). By D45 point 7 ("look again and compare") that looks like a refusal for lack of permission. A second try goes through (Follow-up 2).
+
+The words are no proof that the ref moved, either. 2.56.1 also says `(failed to update refs)` when it cannot write the directory, or when `packed-refs.lock` is held during a deletion. When the lock of the ref itself is held it says `(reference already exists)`, although the value did not change.
+
+Counts, all from scripts with paths on this machine, at a load of 45 to 140:
+
+| Races | 2.56.1 | 2.34.8 |
+|---|---|---|
+| Delete against replace, the only ref under `sessions/` | 1 collision in 1,200 | 2 in 400 |
+| Delete one session's ref, create another's in the same directory | 2 of 1,500 creations refused | 1 of 1,500 refused |
+
+Other checks:
+- In all 1,600 races of the first row there was exactly one winner, and the value was the winner's. The test asserts the same.
+- The race test, still with the old list of words, passed 80 of 80 runs on 2.56.1 under side load, so the one failure was a rare case.
+
+What changed in the test:
+- The words are accepted only where one of the two pushes deletes.
+- A refusal in unknown words now prints the whole output of the push.
+
+Final runs, side load of 8 `yes` jobs and 5 runs at once, load 52 to 113: both tests of fact 5 passed **20 of 20 on 2.56.1 and 20 of 20 on 2.34.8**. That is 600 session races and 1,000 ledger races on each Git. The new words did not come up in them.
+- Ledger race on 2.56.1: `(fetch first)` and `(incorrect old value provided)`, and in 5 of the 20 runs also `(reference already exists)`.
+- Ledger race on 2.34.8: `(fetch first)` and `(failed to update ref)`.
+
+`scripts/gate fast`: `RESULT: PASS` once my side load had ended. A first run, during the side load, failed in two unit tests of `crates/cli`, which this packet does not touch: `install::asked::outside_a_repository_nothing_happens` and `install::somebody::a_linked_directory_is_not_written_through`. In both the only difference was a new file, `code/.git/objects/maintenance.lock`, so probably Git's own background maintenance after a commit of the test. The other tests of the spike and the whole `e2e` package were not run again in this follow-up.
+
+**Decided** (`a3b4d01`, ARCHITECTURE 5.5 and D45 point 7): a push that was refused although its ref has the expected value is made once more.
+
+## Follow-up 2: the second try
+
+New test: `fact_05_a_creation_refused_because_its_directory_went_goes_through_at_the_second_try`. It removes the empty directories on the remote while a push creates a session ref, until ten pushes were refused. After each refusal the ref is absent on the remote and in `ls-remote`; the second try then puts the pushed commit there. If 300 pushes do not give ten refusals, the test fails and says how many it got.
+
+**The second try never failed.**
+
+| Second tries | 2.56.1 | 2.34.8 |
+|---|---|---|
+| The test, 20 runs. The removal has stopped before the second try | 200 of 200 went through | 200 of 200 went through |
+| A script in which three loops make and delete neighbouring refs without a pause, also during the second try | 15 of 6,000 pushes refused, 15 of 15 second tries went through | none of 1,500 pushes refused, so nothing shown |
+
+The second row is the stronger evidence, and it is small: 15 cases, on one Git.
+
+**A second refusal of the same kind.** Of those 15, 6 read `(failed to update refs)`, and 9 read `[remote rejected] (missing necessary objects)`. For 7 of the 9 I have what the remote printed: `fatal: bad object refs/register/sessions/ab/<a neighbour>`. By all appearance a neighbouring ref came or went while the remote listed its refs to check the push. Its ref was absent each time, so the rule of D45 covers it without a change.
+
+Runs:
+- the whole `transport_spike` on both Gits, once: 28 passed
+- `nix develop -c cargo test -p e2e`, once: every test passed
+- `scripts/gate fast`: `RESULT: PASS` at the first try; the two `install::` tests did not fail
+- mutation check: without the removal the test fails with "only 0 of 20 pushes could be made to fail" (bound lowered to 20 for this check); without the second push it fails because the ref is absent. Both changes are undone.
+
 ## What changed
 
-- `tests/e2e/tests/transport_spike.rs` (new): 27 tests, named after the facts. Three are from round 2: two for fact 1, one for fact 7.
+- `tests/e2e/tests/transport_spike.rs` (new): 28 tests, named after the facts. Three are from round 2: two for fact 1, one for fact 7. One is from follow-up 2, for fact 5.
 - `tests/e2e/src/transport.rs` (new): the commands of 5.5, two clones with stores, the reader of `--porcelain`, the old-Git switch.
 - `tests/e2e/src/sandbox.rs`: `Sandbox::plain`, a sandbox without `gitregister`, so the packet's command works before anything is built. `Sandbox::new` does the same as before.
 - `tests/e2e/src/lib.rs`: names the new module.
