@@ -40,6 +40,7 @@
         pkgs.python3 # scripts/dev: the reference vector generator; tests of render: an independent HTML parser
         pkgs.cmark-gfm # tests of render: the Markdown reader of the forges, as a reference
         pkgs.zstd # DECISIONS D36: `scan` and `import` unpack a compressed transcript with it; the tests make such files
+        pkgs.hostname # tests of repair: the machine's name as Git writes it into gc.pid
         pkgs.bashInteractive
         # The shells whose hook scripts `init` adds lines to (ARCHITECTURE 5.9): the tests run the text in each.
         pkgs.dash
@@ -111,6 +112,7 @@
               pkgs.cmark-gfm
               pkgs.python3
               pkgs.zstd
+              pkgs.hostname
             ];
             # `git register …` finds the tool under this name.
             postInstall = ''
