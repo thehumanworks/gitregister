@@ -19,6 +19,8 @@ Answer four questions, with evidence (file:line, command output):
 
 Output:
 
+When you run anything: inside the dev shell never run `/usr/bin/git` or a link to it, and never put one on `PATH` (Apple's stand-in and the shell's `xcrun` start each other without end; on 2026-12-24 a trial of this kind filled the machine's process table). The old Git is `$GITREGISTER_OLD_GIT`. Before you report, make sure nothing you started still runs.
+
 ```
 AUDIT: <packet id>
 VERDICT: ACCEPT | FIX | REJECT
