@@ -1,0 +1,38 @@
+# M7-5-hardening: what the milestones left as notes
+Milestone: M7    Agent: implementer    Depends on: M4 and M5 closed
+
+## Goal
+The defects and loose ends that reports and reviews named and no packet took are closed, each with a test that fails first, or are written down as accepted with the reason.
+
+## Requirements
+- REQ-STORE-007: local writes are crash-safe: after an interruption at any point the next run completes or repeats the work.
+- REQ-NFR-006: no command writes a secret, a token or transcript text to logs or error messages.
+- REQ-INST-005: errors say what to do next.
+- REQ-NFR-008: everything read from outside is validated against fixed limits before use.
+
+## Design
+Each item is its own commit-sized change inside this packet, with its own section in the report.
+
+1. **A killed writer and `git fast-import`.** `git fast-import` (2.34.8 and 2.56.1) does not end, and grows, when its input stops inside a `merge` line (found in M4-2b). A `gitregister` that is killed in the middle of its write could leave such a process holding the lock. First show it: a host test that gives the real Git a stream cut at every byte and waits for Git to end. Then close it in the host, in the way that costs least: the stream goes to Git from a file that is complete before Git starts (under the register, mode 0600, removed afterwards and by `repair`), unless the test shows a cheaper sure way. Measure one write before and after and give both numbers.
+2. **An argument that is repeated in an error.** The parser's message for an argument too many, or one it does not know, repeats what was typed, which can be a URL with a password. Every such message shows the argument through `shown_url` when it has the shape of a URL, and at most 80 bytes of it.
+3. **`Consent::shown()`** uses `shown_url`.
+4. **A remote name with `/`.** Git allows it and `RemoteName` does not: `share` and `fetch` say that the name cannot be used with gitregister and why, instead of "no such remote".
+5. **The `.keep` file of a killed fetch** is among what `doctor` counts as leftovers and what the next writer or `repair` removes.
+6. **`repair --nothing-running`** names a ref file without an object ID: say what the person should do with it.
+7. **`pause` on a register that goes between its two steps** says that there is nothing to pause.
+8. **Shell quoting** of `doctor/checks.rs` and `repair.rs` is one function.
+9. **`uninstall` after `core.hooksPath` changed** since `init`: it removes what `init` wrote where `init` wrote it, and says where the hooks now are.
+10. **The message pass.** Read every message the binary can print (they are fixed sentences in few places: list the places in the report) against three rules: it says what happened, what was not changed, and what to do next; it names a command as the user called the program (`git register` or `gitregister`); no message blames the user. Change words only; a test that compared the old words changes with them and the report lists each.
+
+## Files
+May create or change: `crates/host/src/**`, `crates/cli/src/**`, `crates/core/src/sync/**` (item 3), their tests
+Must not change: formats (`docs/spec/FORMATS.md` is the architect's: a format question goes into the report), the verification layer, `scripts/**`
+
+## Acceptance
+1. Item 1: the cut-at-every-byte test passes with both Gits and no Git process of the test is alive afterwards; killing `gitregister import` at its write (the existing kill tests' technique) leaves no Git running after 5 seconds.
+2. Items 2 to 9: one test each that failed before.
+3. Item 10: the list of places and of changed sentences is in the report; `tests/e2e` passes.
+4. `scripts/gate fast` passes; `cargo test -p e2e` passes with both Gits.
+
+## Out of scope
+New commands or flags. Performance work (M7-1). Linux (M7-4).
