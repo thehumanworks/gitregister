@@ -5,7 +5,7 @@ mod agents;
 mod asked;
 mod doctor;
 mod drained;
-mod machine;
+pub mod machine;
 mod rewritten;
 mod sections;
 mod serial;

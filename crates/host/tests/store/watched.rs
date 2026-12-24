@@ -225,10 +225,6 @@ impl Host for Watched {
         panic!("the store writes no file itself")
     }
 
-    fn create_exclusive(&mut self, _: &str, _: &[u8]) -> Result<bool, HostError> {
-        panic!("the store writes no file itself")
-    }
-
     fn write_unsynced(&mut self, _: &str, _: &[u8]) -> Result<(), HostError> {
         panic!("the store writes no file itself")
     }

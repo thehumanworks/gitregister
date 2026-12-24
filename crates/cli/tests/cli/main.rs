@@ -28,6 +28,7 @@ mod pause;
 #[allow(dead_code)] // allow: shared with the tests of the host, which use more of it
 mod plant;
 mod private;
+mod processes;
 mod ranges;
 mod recorded;
 mod redact;

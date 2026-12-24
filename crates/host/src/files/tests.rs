@@ -101,18 +101,26 @@ fn an_interrupted_request_for_a_lock_is_made_again_and_no_other_failure_is() {
     let interrupted = || Err(TryLockError::Error(ErrorKind::Interrupted.into()));
     let broken = || Err(TryLockError::Error(ErrorKind::OutOfMemory.into()));
     let busy = || Err(TryLockError::WouldBlock);
-    let long = Duration::from_secs(60);
+    let long = Duration::MAX;
     for waits in [false, true] {
         let (locked, made) = requests(long, waits, &[interrupted, interrupted, || Ok(())]);
         assert_eq!((locked.unwrap(), made), (Locked::Held, 3));
         let (locked, made) = requests(long, waits, &[broken]);
         assert_eq!(locked.unwrap_err().kind(), ErrorKind::OutOfMemory);
         assert_eq!(made, 1);
-        // It ends all the same.
-        let start = Instant::now();
-        let (locked, made) = requests(Duration::from_millis(20), waits, &[interrupted]);
-        assert_eq!(locked.unwrap_err().kind(), ErrorKind::Interrupted);
-        assert!(made > 1 && start.elapsed() > Duration::from_millis(20));
+        // It ends all the same, and not before its time. On a busy machine that can be over after the first request, so it
+        // gets more until there was a second one.
+        let mut patience = Duration::from_millis(20);
+        loop {
+            let start = Instant::now();
+            let (locked, made) = requests(patience, waits, &[interrupted]);
+            assert_eq!(locked.unwrap_err().kind(), ErrorKind::Interrupted);
+            assert!(start.elapsed() > patience);
+            if made > 1 {
+                break;
+            }
+            patience *= 2;
+        }
     }
     // Whoever has the lock is only waited for when that was asked for.
     let (locked, made) = requests(long, false, &[busy]);

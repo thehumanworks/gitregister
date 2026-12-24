@@ -140,12 +140,8 @@ fn holds(at: &Path, content: &[u8]) -> io::Result<bool> {
     Ok(read_limited(File::open(at)?, size)?.as_deref() == Some(content))
 }
 
-/// Creates the file at `at` in one step, or gives false when the name is taken.
-pub(crate) fn create_exclusive(at: &Path, bytes: &[u8]) -> io::Result<bool> {
-    create(Temporary::write(at, bytes, flush)?, at)
-}
-
-/// The same without a flush (DECISIONS D39).
+/// Creates the file at `at` in one step, or gives false when the name is taken. Nobody waits for the disk (DECISIONS
+/// D39).
 pub(crate) fn create_unsynced(at: &Path, bytes: &[u8]) -> io::Result<bool> {
     create(Temporary::write(at, bytes, |_| Ok(()))?, at)
 }
@@ -543,7 +539,7 @@ impl Temporary {
                 return Ok(Temporary { path, file });
             }
             // Left by a writer that was killed. It is not emptied but taken away, because it may be a
-            // second name of a file that `create_exclusive` finished.
+            // second name of a file that `create` finished.
             fs::remove_file(&path)?;
         }
         // A unique name needs no lock. It stays when this process is killed.

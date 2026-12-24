@@ -81,7 +81,7 @@ const CHANGES: [(&str, Change); 9] = [
         host.write_file_atomic(&format!("{register}/state/captured/x"), b"x")
     }),
     ("create", |host, register| {
-        let event = host.create_exclusive(&format!("{register}/events/x"), b"x");
+        let event = host.create_unsynced(&format!("{register}/events/x"), b"x");
         event.map(drop)
     }),
     ("append", |host, register| {
@@ -158,7 +158,7 @@ fn a_hook_writes_through_no_link_either() {
         let layout = host.discover_for_hook(None, false).unwrap().layout;
         let found = host.link_among_own_names(&layout).unwrap();
         let event = format!("{}/events/x", layout.register());
-        let created = host.create_exclusive(&event, b"x");
+        let created = host.create_unsynced(&event, b"x");
         if name.starts_with("state/") {
             assert_eq!((found, created), (None, Ok(true)), "{name}");
         } else {

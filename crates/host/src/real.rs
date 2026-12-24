@@ -13,6 +13,7 @@ use register_core::sync::transport::Operation;
 
 use crate::environment::{Environment, git_dir_option, store_options};
 use crate::process::{Lent, capture, capture_with};
+use crate::reader::{Question, Readers};
 use crate::{
     EntryKind, HookPlace, Host, HostError, Layout, Listing, Locked, MAX_DIR_ENTRIES, Metadata,
     Mode, Output, Repo, code_commands, discover, files, store,
@@ -31,6 +32,8 @@ pub struct RealHost {
     /// Open files with a lock. A lock is only given up by closing its file: every Git that was given it shares this one
     /// open file, so that asking for a release here would take the lock from that Git too.
     locks: BTreeMap<String, File>,
+    /// The Git that is kept open for questions about objects. It ends with this host.
+    readers: Readers,
 }
 
 impl RealHost {
@@ -48,6 +51,7 @@ impl RealHost {
             found: None,
             is_hook: false,
             locks: BTreeMap::new(),
+            readers: Readers::default(),
         }
     }
 
@@ -81,6 +85,8 @@ impl RealHost {
         }
         let git = self.find_git()?;
         let place = discover::discover_for_hook(&git, &self.cwd, &self.environment, with_head)?;
+        // One that is open asks the store of the repository from before.
+        self.end_readers();
         self.found = Some((git, place.layout.clone()));
         self.is_hook = true;
         Ok(place)
@@ -90,6 +96,7 @@ impl RealHost {
     pub fn ensure_store(&mut self) -> Result<bool, HostError> {
         let (git, layout) = self.find()?;
         self.refuse_link(&layout)?;
+        self.end_readers();
         store::ensure(&git, &layout, &self.environment)
     }
 
@@ -98,6 +105,8 @@ impl RealHost {
     pub fn remove_register(&mut self) -> Result<(), HostError> {
         let (_, layout) = self.find()?;
         self.refuse_link(&layout)?;
+        // Some filesystems keep a file of the store as long as somebody has it open.
+        self.end_readers();
         store::remove(&layout)
     }
 
@@ -152,6 +161,13 @@ impl RealHost {
         Ok(())
     }
 
+    /// Ends the Git that is kept open. Whoever starts a program that can change the store does this first: then nobody of
+    /// this process reads while the store changes, and whoever ends this process at the end of a command of Git finds the
+    /// work of every one before it done.
+    fn end_readers(&mut self) {
+        self.readers = Readers::default();
+    }
+
     fn at(&self, path: &str) -> PathBuf {
         self.cwd.join(path)
     }
@@ -200,6 +216,8 @@ impl Host for RealHost {
                 }
                 if transport.is_some_and(|operation| operation != Operation::Look) {
                     self.require_store(&layout)?;
+                    // The store is where it puts objects. A push can get some too, from an old Git in a partial clone.
+                    self.end_readers();
                     // It writes to the store, a push when it fetches in a partial clone. What it says about the remote is
                     // needed, and it reads no input.
                     if let Some(lock) = self.lock_of_store(&layout)? {
@@ -220,10 +238,15 @@ impl Host for RealHost {
                 command
                     .args(store_options(&layout.store()))
                     .current_dir(layout.store());
-                if code_commands::writes(args)
-                    && let Some(lock) = self.lock_of_store(&layout)?
-                {
-                    lent = Lent::Errors(lock);
+                if let Some(question) = Question::of(args) {
+                    let git = layout.git_version;
+                    return self.readers.ask(git, command, question, stdin);
+                }
+                if code_commands::writes(args) {
+                    self.end_readers();
+                    if let Some(lock) = self.lock_of_store(&layout)? {
+                        lent = Lent::Errors(lock);
+                    }
                 }
             }
         }
@@ -245,6 +268,8 @@ impl Host for RealHost {
     }
 
     fn spawn_detached(&mut self, args: &[&str]) -> Result<(), HostError> {
+        // What is started is this program, which may drain the queue into the store.
+        self.end_readers();
         let mut command = Command::new(&self.self_exe);
         self.environment.without_repository(&mut command);
         // The child has to find the same repository, also when only `GIT_DIR` named it here. Inside a
@@ -285,11 +310,6 @@ impl Host for RealHost {
     fn write_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {
         self.before_change(path)?;
         files::write_unsynced(&self.at(path), bytes).map_err(HostError::io("write", path))
-    }
-
-    fn create_exclusive(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError> {
-        self.before_change(path)?;
-        files::create_exclusive(&self.at(path), bytes).map_err(HostError::io("create", path))
     }
 
     fn create_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError> {
@@ -429,7 +449,7 @@ mod tests {
 
         host.write_file_atomic("state", b"x").unwrap();
         assert_eq!(flushed(before), 1);
-        assert_eq!(host.create_exclusive("new", b"x"), Ok(true));
+        assert_eq!(host.exchange("new", None, b"x", 0o600), Ok(true));
         assert_eq!(flushed(before), 2);
         fs::remove_dir_all(dir).unwrap();
     }

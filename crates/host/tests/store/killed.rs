@@ -10,12 +10,12 @@ use std::time::{Duration, Instant};
 
 use register_core::plan::Moves;
 use register_core::record::Record;
-use register_host::{Host, Limits, Locked, RealHost, Store};
+use register_host::{Host, Layout, Limits, Locked, RealHost, Store};
 use register_kernel::redact::Redacted;
 
 use crate::apply::{check_history, leftovers};
 use crate::make::{adding, entry, link, redacted, session, snapshot};
-use crate::{Fixture, hold, host, moves, session_head, wait_until};
+use crate::{Fixture, PATIENCE, hold, host, moves, session_head, wait_until};
 
 const PLACE: &str = "GITREGISTER_TEST_PLACE";
 const ROUND: &str = "GITREGISTER_TEST_ROUND";
@@ -34,9 +34,29 @@ fn records(round: u64) -> Vec<Record> {
 fn write(host: &mut RealHost, round: u64) -> Moves {
     let layout = host.discover().unwrap();
     let lock = hold(host, &layout);
+    write_with(host, &layout, lock, round)
+}
+
+/// The same after a writer that was killed. As long as a process of its group is alive, that one may have the lock, and
+/// it takes the time that it needs on this machine.
+fn write_after(killed: u32, host: &mut RealHost, round: u64) {
+    let layout = host.discover().unwrap();
+    let path = layout.lock();
+    let mut since = Instant::now();
+    while host.try_lock(&path).unwrap() != Locked::Held {
+        if signal_group("0", killed) {
+            since = Instant::now();
+        }
+        assert!(since.elapsed() < PATIENCE, "nobody can have the lock");
+        sleep(Duration::from_millis(5));
+    }
+    write_with(host, &layout, Locked::Held, round);
+}
+
+fn write_with(host: &mut RealHost, layout: &Layout, lock: Locked, round: u64) -> Moves {
     let (of, text) = (session(1), text(round));
-    let old = session_head(host, &layout, &of);
-    let mut store = Store::new(host, &layout, Limits::default());
+    let old = session_head(host, layout, &of);
+    let mut store = Store::new(host, layout, Limits::default());
     let mut plan = adding(store.ledger_head().unwrap(), records(round));
     let new = vec![snapshot(&of, round, &text)];
     plan.replace_session(&of, old, new).unwrap();
@@ -77,16 +97,27 @@ fn start(place: &str, round: u64, stand_in: Option<&StandIn>) -> Child {
     child
 }
 
-/// Ends the child at once, like `kill -9`, and with it the Git that it started, or not.
-fn kill(mut child: Child, with_git: bool) {
+/// Sends a signal to all processes of a group. False when there is none.
+fn signal_group(signal: &str, group: u32) -> bool {
+    let kill = format!("kill -s {signal} -- -{group} 2> /dev/null");
+    let done = Command::new("/bin/sh").args(["-c", &kill]).status();
+    done.unwrap().success()
+}
+
+/// Ends the child at once, like `kill -9`, and with it the Git that it started, or not. Gives the group of both.
+fn kill(mut child: Child, with_git: bool) -> u32 {
+    let group = child.id();
     if with_git {
-        let kill = format!("kill -s KILL -- -{}", child.id());
-        let done = Command::new("/bin/sh").args(["-c", &kill]).status();
-        assert!(done.unwrap().success());
+        assert!(signal_group("KILL", group));
     } else {
         child.kill().unwrap();
     }
     child.wait().unwrap();
+    if with_git {
+        // A signal can miss a process that is just being started. That one would keep the lock.
+        wait_until("the group ends", || !signal_group("KILL", group));
+    }
+    group
 }
 
 /// Where in a write the Git stops and waits.
@@ -98,7 +129,8 @@ enum When {
     After,
 }
 
-/// A `git` that stops at one command until it is told to go on, or its directory is gone. All others are the real one.
+/// A `git` that stops at one command until it is told to go on, or its directory is gone. All others are the real one. When
+/// the test is killed, nobody tells it and the directory stays, so after five minutes or more it fails.
 struct StandIn {
     at: String,
 }
@@ -124,7 +156,10 @@ impl StandIn {
         };
         let script = format!(
             "#!/bin/sh
-            hold() {{ echo > '{at}/waits'; while [ -d '{at}' ] && [ ! -e '{at}/go' ]; do sleep 0.01; done; }}
+            hold() {{
+                echo > '{at}/waits'; n=0
+                while [ -d '{at}' ] && [ ! -e '{at}/go' ]; do n=$((n + 1)); [ $n -gt 30000 ] && exit 99; sleep 0.01; done
+            }}
             for arg; do [ \"$arg\" = {word} ] && stop=yes; done
             [ -z \"$stop\" ] && exec '{git}' \"$@\"
             {stop}
@@ -199,7 +234,7 @@ fn a_git_that_lost_its_writer_keeps_the_lock_until_it_ends() {
                     }),
                     _ => {}
                 }
-                kill(writer, with_git);
+                let killed = kill(writer, with_git);
                 if with_git {
                     let is_done = (word, when) == ("update-ref", When::After);
                     assert_eq!(is_written(&mut fixture, round), is_done, "{name}");
@@ -213,7 +248,7 @@ fn a_git_that_lost_its_writer_keeps_the_lock_until_it_ends() {
                     stand_in.go_on();
                 }
                 // It waits for the lock, and nothing else has to be waited for.
-                write(&mut fixture.host, round);
+                write_after(killed, &mut fixture.host, round);
                 assert!(is_written(&mut fixture, round));
                 assert_eq!(leftovers(&fixture), [""; 0], "{name}");
                 assert_eq!(fs::read(fixture.layout.lock()).unwrap(), b"", "{name}");
@@ -249,7 +284,7 @@ fn a_writer_that_is_killed_loses_nothing_and_the_next_one_tidies_up() {
         // From the start of the write to well after it, in steps that alternate between early and late.
         let delay = moment * (round * 37 % 150) as u32 / 100;
         sleep(delay);
-        kill(child, with_git);
+        let killed = kill(child, with_git);
         if with_git {
             half_done += u32::from(!leftovers(&fixture).is_empty());
             let is_written = is_written(&mut fixture, round);
@@ -260,7 +295,7 @@ fn a_writer_that_is_killed_loses_nothing_and_the_next_one_tidies_up() {
                 moment.max(delay)
             };
         }
-        write(&mut fixture.host, round);
+        write_after(killed, &mut fixture.host, round);
         assert_eq!(leftovers(&fixture), [""; 0], "round {round}");
     }
     eprintln!(

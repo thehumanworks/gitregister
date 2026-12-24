@@ -11,6 +11,7 @@ use register_kernel::sha256::hex_digest;
 
 use crate::disturbed::Disturbed;
 use crate::make::{entry, link, manifest, session};
+use crate::measure::load;
 use crate::plant::{git_with, ledger_format, point, session_commit};
 use crate::{Fixture, git, run_on};
 
@@ -80,11 +81,12 @@ fn time(fixture: &Fixture, arguments: &[&str]) {
     let took = start.elapsed();
     assert_eq!(ran.status, 0, "{}{}", ran.out, ran.err);
     println!(
-        "{}: {:.0} ms, of which {} commands of Git {:.0} ms\n{}",
+        "{}: {:.0} ms, of which {} calls of Git {:.0} ms ({})\n{}",
         arguments.join(" "),
         took.as_secs_f64() * 1000.0,
         machine.git.len(),
         machine.in_git.as_secs_f64() * 1000.0,
+        load(),
         ran.out
     );
     // The commands that took longest.

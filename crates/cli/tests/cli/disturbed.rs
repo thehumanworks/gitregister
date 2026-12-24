@@ -85,8 +85,13 @@ pub struct Disturbed {
 
 impl Disturbed {
     pub fn new(cwd: impl AsRef<Path>) -> Disturbed {
+        Disturbed::on(real(cwd))
+    }
+
+    /// The same for a machine that a test made in another way.
+    pub fn on(host: RealHost) -> Disturbed {
         Disturbed {
-            host: real(cwd),
+            host,
             now: 1_800_000_000_000_000_000,
             fault: None,
             calls: 0,
@@ -290,10 +295,6 @@ impl Host for &mut Disturbed {
     fn write_file_atomic(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {
         assert!(!self.drains, "waited for the disk with {path}");
         self.whole(|host| host.write_file_atomic(path, bytes))
-    }
-
-    fn create_exclusive(&mut self, path: &str, _: &[u8]) -> Result<bool, HostError> {
-        panic!("created {path}")
     }
 
     fn create_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError> {

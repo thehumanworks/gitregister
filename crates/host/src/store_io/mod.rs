@@ -7,6 +7,7 @@
 mod apply;
 mod check;
 mod error;
+mod held;
 mod ledger;
 mod leftovers;
 mod objects;
@@ -19,6 +20,7 @@ mod walk;
 pub use apply::Applied;
 pub use check::{Earlier, Heads};
 pub use error::{Damage, ObjectKind, StoreError};
+pub use held::HeldSnapshot;
 pub use ledger::LedgerPart;
 pub use leftovers::{InTheWay, Leftover, Leftovers, Tidied};
 pub use objects::Object;

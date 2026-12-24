@@ -18,6 +18,14 @@ pub fn before_git(world: &mut World, script: &str) {
     world.env.push(("PATH".to_string(), path));
 }
 
+/// A script that waits until a test puts a file at `go`. A test that is killed never does, so after five minutes or more it
+/// gives up, and with it the Git that it stands for fails.
+pub fn wait_for(go: &str) -> String {
+    format!(
+        "n=0; while [ ! -e '{go}' ]; do n=$((n + 1)); [ $n -gt 6000 ] && exit 99; sleep 0.05; done"
+    )
+}
+
 /// What a Git before 2.54 does: it knows `git hook run` and no `git hook list`.
 const OLD: &str = "case \"$*\" in *'hook list'*) echo 'usage: git hook run' >&2; exit 129;; esac";
 

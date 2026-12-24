@@ -271,20 +271,16 @@ impl Host for FakeHost {
         self.put("write", path, bytes.to_vec())
     }
 
-    fn create_exclusive(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError> {
-        self.begin();
-        if self.files.contains_key(path) || self.dirs.contains(path) {
-            return Ok(false);
-        }
-        self.put("create", path, bytes.to_vec()).map(|()| true)
-    }
-
     fn write_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {
         self.write_file_atomic(path, bytes)
     }
 
     fn create_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError> {
-        self.create_exclusive(path, bytes)
+        self.begin();
+        if self.files.contains_key(path) || self.dirs.contains(path) {
+            return Ok(false);
+        }
+        self.put("create", path, bytes.to_vec()).map(|()| true)
     }
 
     fn replace_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {

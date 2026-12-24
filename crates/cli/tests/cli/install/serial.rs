@@ -5,7 +5,7 @@ use std::process::{Child, Stdio};
 use std::time::Duration;
 
 use super::drained::wait_until;
-use super::machine::before_git;
+use super::machine::{before_git, wait_for};
 use super::{HOOKS, World};
 use crate::disturbed::Disturbed;
 use crate::{Fixture, git, run_on};
@@ -51,7 +51,8 @@ fn uninstall_between_the_two_keys_of_a_hook_waits_for_init() {
     before_git(
         &mut world,
         &format!(
-            "case \"$*\" in *'hook.gitregister-post-commit.event post-commit'*) : >'{started}'; while [ ! -e '{go}' ]; do sleep 0.05; done;; esac"
+            "case \"$*\" in *'hook.gitregister-post-commit.event post-commit'*) : >'{started}'; {};; esac",
+            wait_for(&go)
         ),
     );
     let init = start(&world, &["init", "--hooks", "config", "--no-agents"]);
@@ -155,7 +156,8 @@ fn a_register_that_appears_meanwhile_is_waited_for() {
     before_git(
         &mut world,
         &format!(
-            "case \"$GATE $*\" in 'held '*get-regexp*) : >'{started}'; while [ ! -e '{go}' ]; do sleep 0.05; done;; esac"
+            "case \"$GATE $*\" in 'held '*get-regexp*) : >'{started}'; {};; esac",
+            wait_for(&go)
         ),
     );
     let mut command = world.command(&world.program(), &["uninstall"]);

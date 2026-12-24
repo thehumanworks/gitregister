@@ -12,7 +12,7 @@ use register_host::{Host, Layout, StoreError};
 
 use crate::advice;
 use crate::code::{Code, Commit};
-use crate::content::{Content, contents, has_moved, sessions_of};
+use crate::content::{Content, contents, has_moved};
 use crate::machine::Machine;
 use crate::output::Answer;
 use crate::place::{enter_store, open};
@@ -119,11 +119,16 @@ fn read(
     };
     let mut restarts = 0;
     loop {
-        let Some(head) = open(machine, layout).ledger_head()? else {
+        let mut store = open(machine, layout);
+        let Some(head) = store.ledger_head()? else {
             return Ok((answer(&Ledger::new()), BTreeMap::new(), false));
         };
-        let ids: Vec<SessionId> = sessions_of(machine, &head, commits)?.into_iter().collect();
-        let part = open(machine, layout).read_ledger_part(&head, commits, &ids)?;
+        // Asked for together, so that the way to both is read once.
+        let ids: Vec<SessionId> = store
+            .sessions_named_by(&head, commits)?
+            .into_iter()
+            .collect();
+        let part = store.read_ledger_part(&head, commits, &ids)?;
         let answers = answer(&part.ledger);
         let facts = answers.iter().flat_map(|said| &said.answer.sessions);
         let facts: BTreeMap<&SessionKey, &SessionFacts> =

@@ -11,7 +11,7 @@ use register_kernel::names::session_ref;
 
 use super::World;
 use super::agents::{commands, files};
-use super::machine::before_git;
+use super::machine::{before_git, wait_for};
 use crate::disturbed::Disturbed;
 use crate::drain::{CLAUDE, CLAUDE_ID, another_prompt, claude};
 use crate::{Fixture, git, run_on};
@@ -208,7 +208,8 @@ fn deleting_the_data_waits_for_a_drain_at_work() {
     before_git(
         &mut world,
         &format!(
-            "case \"$*\" in *fast-import*) : >'{started}'; while [ ! -e '{go}' ]; do sleep 0.05; done;; esac"
+            "case \"$*\" in *fast-import*) : >'{started}'; {};; esac",
+            wait_for(&go)
         ),
     );
     world.stop();

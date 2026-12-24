@@ -58,7 +58,7 @@ fn a_leftover_that_is_a_finished_file_is_not_damaged() {
     fs::write(dir.at("event"), "finished").unwrap();
     fs::hard_link(dir.at("event"), dir.at(TEMPORARY)).unwrap();
     assert_eq!(
-        host("/").create_exclusive(&dir.at("next"), b"next"),
+        host("/").create_unsynced(&dir.at("next"), b"next"),
         Ok(true)
     );
     assert_eq!(fs::read(dir.at("event")).unwrap(), b"finished");
@@ -98,7 +98,7 @@ fn one_of_many_exclusive_writers_wins_and_its_content_is_whole() {
             let write = |byte: u8| {
                 let path = &path;
                 scope.spawn(move || {
-                    let created = host("/").create_exclusive(path, &[byte; 5000]);
+                    let created = host("/").create_unsynced(path, &[byte; 5000]);
                     created.unwrap().then_some(byte)
                 })
             };
@@ -141,7 +141,7 @@ fn new_files_and_directories_are_for_their_owner_only() {
     let dir = TempDir::new();
     let mut host = host(dir.path());
     host.write_file_atomic("a/b/state", b"").unwrap();
-    host.create_exclusive("a/event", b"").unwrap();
+    host.create_unsynced("a/event", b"").unwrap();
     host.append("a/log", b"").unwrap();
     host.try_lock("a/lock").unwrap();
     for (path, expected) in [
@@ -203,7 +203,7 @@ fn a_link_with_the_name_of_the_temporary_file_is_not_written_through() {
             let path = dir.at(&format!("inside/{name}"));
             match name {
                 "written" => host("/").write_file_atomic(&path, b"ours").unwrap(),
-                _ => assert!(host("/").create_exclusive(&path, b"ours").unwrap()),
+                _ => assert!(host("/").create_unsynced(&path, b"ours").unwrap()),
             }
             assert_eq!(fs::read(&path).unwrap(), b"ours");
             fs::remove_file(&path).unwrap();
@@ -259,7 +259,7 @@ fn an_error_names_the_path_and_never_the_content() {
         host.append(&format!("{path}/x"), b"PRIVATE").unwrap_err(),
         host.write_file_atomic(&format!("{path}/x"), b"PRIVATE")
             .unwrap_err(),
-        host.create_exclusive(&format!("{path}/x"), b"PRIVATE")
+        host.create_unsynced(&format!("{path}/x"), b"PRIVATE")
             .unwrap_err(),
     ];
     for error in errors {

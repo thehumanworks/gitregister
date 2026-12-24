@@ -5,11 +5,9 @@ use register_core::ids::CommitId;
 use super::refs::damaged;
 use super::{Damage, ObjectKind, Store, StoreError};
 use crate::Host;
+use crate::reader::{CONTENT, FACTS};
 
 pub(super) const CAT_FILE: &str = "cat-file";
-
-/// Lets Git print many answers at once, and not each with a system call of its own. Nobody waits for one of them.
-const BUFFER: &str = "--buffer";
 pub(super) const LS_TREE: &str = "ls-tree";
 
 /// The mode that Git has for a directory.
@@ -58,11 +56,7 @@ impl<H: Host> Store<'_, H> {
         if names.is_empty() {
             return Ok(Vec::new());
         }
-        let printed = self.ask(
-            CAT_FILE,
-            &[CAT_FILE, "--batch-check", BUFFER],
-            &lines(names),
-        )?;
+        let printed = self.ask(CAT_FILE, &FACTS, &lines(names))?;
         let text = std::str::from_utf8(&printed).map_err(|_| unexpected(CAT_FILE))?;
         // An entry for a submodule names a commit of another repository, so it is not here either.
         let is_absent = |line: &str| line.ends_with(" missing") || line.ends_with(" submodule");
@@ -84,7 +78,7 @@ impl<H: Host> Store<'_, H> {
         while !rest.is_empty() {
             let (now, later) = rest.split_at(how_many(rest));
             let ids: Vec<&str> = now.iter().map(|object| object.id.as_str()).collect();
-            let printed = self.ask(CAT_FILE, &[CAT_FILE, "--batch", BUFFER], &lines(&ids))?;
+            let printed = self.ask(CAT_FILE, &CONTENT, &lines(&ids))?;
             let mut printed = printed.as_slice();
             for object in now {
                 contents.push(read_content(&mut printed, object)?.to_vec());
@@ -105,7 +99,7 @@ impl<H: Host> Store<'_, H> {
         while let Some(rest) = objects.get(done..).filter(|rest| !rest.is_empty()) {
             let now = rest.get(..how_many(rest)).unwrap_or(rest);
             let ids: Vec<&str> = now.iter().map(|object| object.id.as_str()).collect();
-            let output = self.git(&[CAT_FILE, "--batch", BUFFER], &lines(&ids))?;
+            let output = self.git(&CONTENT, &lines(&ids))?;
             let has_ended_early = output.status != 0;
             let mut printed = output.stdout.as_slice();
             for object in now {
@@ -250,7 +244,7 @@ fn read_content<'p>(printed: &mut &'p [u8], object: &Object) -> Result<&'p [u8],
 }
 
 /// `<mode> <kind> <id> <size><tab><path>`, where the size is padded, and a word when there is none.
-fn read_file(line: &[u8]) -> Option<TreeFile> {
+pub(super) fn read_file(line: &[u8]) -> Option<TreeFile> {
     let tab = line.iter().position(|byte| *byte == b'\t')?;
     let (facts, path) = line.split_at_checked(tab)?;
     let mut facts = std::str::from_utf8(facts).ok()?.split_ascii_whitespace();

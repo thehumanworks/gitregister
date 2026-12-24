@@ -2,6 +2,7 @@
 //!
 //! `GITREGISTER_MEASURE=1 cargo test --release -p gitregister --test cli measure -- --nocapture`
 
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use register_adapters::{Format, Limits as ReaderLimits, facts};
@@ -132,10 +133,29 @@ fn measure() {
     unchanged("import, unchanged, beside 999 other sessions");
 }
 
+/// What the machine has to do beside this, in the words of `uptime`. A time says little without it.
+pub fn load() -> String {
+    let output = Command::new("uptime").output();
+    let printed = output.map_or(Vec::new(), |output| output.stdout);
+    let printed = String::from_utf8_lossy(&printed).into_owned();
+    let load = printed.trim_end().rsplit_once("load average");
+    load.map_or(String::new(), |(_, load)| format!("load{load}"))
+}
+
 /// How long a command takes, and how much of it is Git.
 fn query(fixture: &Fixture, arguments: &[&str]) {
+    queries(fixture, &arguments.join(" "), |_| {
+        arguments.iter().map(|word| word.to_string()).collect()
+    });
+}
+
+/// The same for a command that is another each time, given which time it is.
+fn queries(fixture: &Fixture, name: &str, arguments: impl Fn(usize) -> Vec<String>) {
     let (mut times, mut in_git, mut commands) = (Vec::new(), Vec::new(), 0);
-    for _ in 0..TIMES {
+    for time in 0..TIMES {
+        let arguments = arguments(time);
+        let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+        let arguments = arguments.as_slice();
         let mut machine = Disturbed::new(&fixture.code);
         let start = Instant::now();
         let ran = run_on(arguments, &mut machine);
@@ -147,11 +167,11 @@ fn query(fixture: &Fixture, arguments: &[&str]) {
     // On a machine that does other work the fastest run says the most.
     let fastest = times.iter().min().map(Duration::as_secs_f64);
     println!(
-        "{}: fastest {:.1} ms and median {:.1} ms of {TIMES}, of which {commands} commands of Git {:.1} ms",
-        arguments.join(" "),
+        "{name}: fastest {:.1} ms and median {:.1} ms of {TIMES}, of which {commands} calls of Git {:.1} ms ({})",
         fastest.unwrap_or_default() * 1000.0,
         median(times),
-        median(in_git)
+        median(in_git),
+        load()
     );
 }
 
@@ -180,6 +200,12 @@ fn measure_queries() {
     ] {
         query(&fixture, arguments);
     }
+    fixture.commits("long", TIMES);
+    queries(&fixture, "link, a new one", |time| {
+        ["link", &format!("long~{time}"), key]
+            .map(str::to_string)
+            .to_vec()
+    });
 
     let fixture = Fixture::with_store("sha1");
     fixture.put(large());

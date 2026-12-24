@@ -3,7 +3,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use register_host::{Host, Locked};
 
@@ -70,7 +70,12 @@ fn child() {
         }
         "write" => {
             ready();
+            // Nobody ends it when the test itself is killed.
+            let start = Instant::now();
             for byte in b"ab".iter().cycle() {
+                if start.elapsed() > Duration::from_secs(300) {
+                    return;
+                }
                 host.write_file_atomic(&place, &vec![*byte; WRITTEN])
                     .unwrap();
             }

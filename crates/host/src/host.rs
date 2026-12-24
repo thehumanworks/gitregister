@@ -89,6 +89,12 @@ pub trait Host {
     /// Runs `git` on one of the two repositories, with the rules of ARCHITECTURE section 7.1. While this host holds the
     /// lock of the store, a command of [`crate::STORE_WRITERS`] on the store keeps that lock until it has ended, and
     /// what it prints as errors is lost. A `fetch` and a `push` of [`crate::transport`] keep the lock too.
+    ///
+    /// Two commands on the store only look at objects: `cat-file --batch-check --buffer` and `cat-file --batch --buffer`. A
+    /// host may let one process answer all of them until it starts a program that can change the store, or ends. What that
+    /// process prints as errors is lost. The answers are the same. Each is about the store at the time of its question, so
+    /// a caller that wrote, or that waited for somebody else who did, asks again and has nothing else to do: a new object is
+    /// found, also when an earlier answer said that it is missing, and a name that begins with a ref is looked up again.
     fn git(&mut self, repo: Repo, args: &[&str], stdin: &[u8]) -> Result<Output, HostError>;
     /// Runs another program: `gh`, `glab`, `curl`, `ps`.
     fn run(&mut self, program: &str, args: &[&str], stdin: &[u8]) -> Result<Output, HostError>;
@@ -105,10 +111,9 @@ pub trait Host {
     /// The same for a file that can be made again, so nobody waits until the content is on the disk (DECISIONS D39).
     /// After a power cut the file can be missing, empty, cut short, or have its old content.
     fn write_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError>;
-    /// Creates a file that is whole or not there. False when the name is taken.
-    fn create_exclusive(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError>;
-    /// The same for a hook, which does not wait until the content is on the disk (DECISIONS D39). After a power cut the
-    /// file can be missing, empty or cut short.
+    /// Creates a file, or gives false when the name is taken. It is for a hook, which does not wait until the content is on
+    /// the disk (DECISIONS D39). Other processes see a whole file or none. After a power cut it can be missing, empty or cut
+    /// short.
     fn create_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError>;
     /// Replaces a regular file that is there, and keeps its mode. It is for a hook as well and does not wait either.
     fn replace_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError>;

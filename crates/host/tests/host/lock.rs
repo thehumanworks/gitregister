@@ -44,8 +44,8 @@ fn a_child_does_not_inherit_the_lock() {
     let path = dir.at("lock");
     let mut one = host("/");
     assert_eq!(one.try_lock(&path), Ok(Locked::Held));
-    // It ends when the test takes the file away.
-    let script = "echo x > \"$0\"; while [ -e \"$0\" ]; do sleep 0.05; done; echo x > \"$0.end\"";
+    // It ends when the test takes the file away, and after five minutes or more when no test is there to do that.
+    let script = "echo x > \"$0\"; n=0; while [ -e \"$0\" ]; do n=$((n + 1)); [ $n -gt 6000 ] && exit 99; sleep 0.05; done; echo x > \"$0.end\"";
     let started = dir.at("started");
     one.spawn_detached(&["-c", script, &started]).unwrap();
     wait_until("the child", || std::fs::exists(&started).unwrap());

@@ -97,15 +97,15 @@ fn a_write_replaces_and_an_exclusive_one_does_not() {
         host.write_file_atomic(&path, b"first").unwrap();
         host.write_file_atomic(&path, b"").unwrap();
         assert_eq!(host.read_file(&path, 9).unwrap(), b"");
-        assert_eq!(host.create_exclusive(&path, b"other"), Ok(false));
+        assert_eq!(host.create_unsynced(&path, b"other"), Ok(false));
         assert_eq!(host.read_file(&path, 9).unwrap(), b"");
 
         let event = format!("{root}/events/1");
-        assert_eq!(host.create_exclusive(&event, b"event"), Ok(true));
-        assert_eq!(host.create_exclusive(&event, b"other"), Ok(false));
+        assert_eq!(host.create_unsynced(&event, b"event"), Ok(true));
+        assert_eq!(host.create_unsynced(&event, b"other"), Ok(false));
         assert_eq!(host.read_file(&event, 9).unwrap(), b"event");
         assert_eq!(
-            host.create_exclusive(&format!("{root}/deep"), b""),
+            host.create_unsynced(&format!("{root}/deep"), b""),
             Ok(false)
         );
 

@@ -4,6 +4,7 @@ mod apply;
 mod check;
 mod commands;
 mod crash;
+mod held;
 mod killed;
 mod leftovers;
 mod make;
@@ -13,11 +14,13 @@ mod passing;
 mod plant;
 mod race;
 mod read;
+mod reader;
 mod session;
 #[path = "../support/mod.rs"]
 mod support;
 mod untrusted;
 mod watched;
+mod writers;
 
 use std::path::Path;
 use std::time::{Duration, Instant};

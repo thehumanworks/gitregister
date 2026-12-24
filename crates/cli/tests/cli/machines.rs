@@ -207,10 +207,6 @@ impl<H: Host> Host for &mut With<H> {
         panic!("wrote {path}")
     }
 
-    fn create_exclusive(&mut self, path: &str, _: &[u8]) -> Result<bool, HostError> {
-        panic!("created {path} and waited for the disk")
-    }
-
     fn replace_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {
         assert_eq!(self.writes, Writes::Kept, "replaced {path}");
         self.note(format!("replace {path}"))

@@ -16,6 +16,7 @@ mod files;
 mod host;
 pub mod log;
 mod process;
+mod reader;
 mod real;
 mod store;
 mod store_io;
@@ -30,7 +31,7 @@ pub use host::{DirEntry, EntryKind, Host, Listing, Locked, Metadata, Output, Rep
 pub use process::MAX_OUTPUT_BYTES;
 pub use real::RealHost;
 pub use store_io::{
-    Applied, Damage, Earlier, Heads, InTheWay, LedgerPart, Leftover, Leftovers, Limits, Object,
-    ObjectKind, Packed, ReadSession, SessionContent, SessionManifests, SnapshotFiles, Store,
-    StoreError, Tidied,
+    Applied, Damage, Earlier, Heads, HeldSnapshot, InTheWay, LedgerPart, Leftover, Leftovers,
+    Limits, Object, ObjectKind, Packed, ReadSession, SessionContent, SessionManifests,
+    SnapshotFiles, Store, StoreError, Tidied,
 };
