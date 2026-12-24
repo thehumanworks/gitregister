@@ -407,3 +407,18 @@ A session found this way is in scope for this repository because it committed he
 **Alternatives.** *Leave it to `scan`*: a scan sees no committing process, so the marker is lost for good and only `tool-commit` or `files` can come back. *Let the hook resolve the transcript*: the hook has 20 ms and must not read the agent's folders. *Capture every session of the agent on this machine*: out of scope and a privacy problem.
 
 **Cost.** A commit whose marker names a session that never shows up (a stale `CLAUDE_CODE_SESSION_ID` in a shell that a session left behind, D33) waits one day before it is decided without it; `status` counts it among the commits waiting for a transcript.
+
+## D43. `scan` takes its commits from the `HEAD` reflogs, and its sessions from what the transcripts say (2026-12-24)
+
+**Context.** REQ-CAPTURE-007 asks `scan` to find the sessions that the hooks missed, and ARCHITECTURE §5.2 lets it link them with the evidence `scan`. Two questions were open: which commits a scan may decide, since no hook told in which worktree a commit was made, and how it knows that a session worked in this repository.
+
+**Decision.**
+1. *Commits.* Only commits that an entry of a worktree's `HEAD` reflog says were made there (`commit`, `cherry-pick`, `revert`), from the bound on, and still reachable. The worktree of the decision is the reflog's. An amend entry also gives a rewrite pair.
+2. *Sessions.* The adapter names the places where a session of these worktrees can lie; the transcript decides: a session is taken when an entry of it worked inside a worktree. For Codex, whose files are not sorted by project, that means reading every file of the days in the bound, in memory.
+3. *The bound.* `init` records when it first ran (`state/since`); `scan` goes back further only when asked with `--since`.
+
+**Why.** The decision function is scoped to a worktree (REQ-LINK-008), and `files` evidence holds for any commit that changed a path the session had edited: decided for a commit that a colleague made and the user pulled, it would link their commit to the user's session. The `HEAD` reflog is the one local record that says "this commit was made here", and it also gives the amend pairs that a lost `post-rewrite` event would have given. Reading a transcript of another project in memory to learn that it is another project's writes nothing and prints nothing; not reading it would miss every Codex session.
+
+**Alternatives.** *Every commit of the local branches by the user's e-mail address*: the user's own commits from another machine arrive by pull and would be linked to sessions here. *Commits by committer time inside a session's time*: misses the commit a person makes after the session ended, which is the main case of `assisted`. *Trust the folder name for Claude Code*: the name is the path with `/` and `.` replaced, so two projects can share a name, and a session can leave its directory.
+
+**Cost.** Commits older than the reflog (90 days by default, or a fresh clone) are not linked by `scan`; `link` and, in M5, `resolve` remain. `scan --since all` on a machine with thousands of Codex files takes minutes, most of it unpacking.

@@ -147,6 +147,7 @@ remotes/<remote>/sessions   session refs known to be on that remote, with the co
 purging/<session id>        remotes on which a purge or scrub is not finished
 verified                    the ledger commit up to which history has been verified
 paused                      present while capture is paused
+since                       when `init` first made the register here: the default bound of `scan` (§5.10)
 ```
 
 `<git common dir>/register/log` and `log.1` (at most 256 KiB each; a full `log` becomes `log.1`) hold one line for each failure: `<seconds since 1970> <operation> <kind> [<name>=<number>]… [<kind of ID>=<ID>]…`. The operation is a name in the source code, the kind is one of a closed set, and an ID is hex digits; the type of an entry has no place for text that was read from anywhere (REQ-NFR-006).
@@ -389,6 +390,20 @@ Whatever the way, the lines are the same shell text: they run the binary at the 
 `init --dry-run` prints every change of both kinds, with the paths, and makes none. `doctor` has a check for each: the way the Git hooks are installed and whether each of the four is still in effect (the keys or the lines are there, the file is executable, `core.hooksPath` did not change under the own files, the binary is where the lines look for it), and for each agent found whether its hooks are there.
 
 **Pause, private, allow** (REQ-PRIV-004). `pause` creates `state/paused` and `resume` removes it; while it is there the hooks write no event and the drain captures nothing, and events already queued wait. `private <session>` and `allow <session>` write `never` and `allow` to `state/sharing/<session id>`; they change nothing in the store, and `sync` reads them (§5.5).
+
+### 5.10 Scan
+
+`git register scan [--since <when>] [--dry-run]` finds what the hooks did not tell of (REQ-CAPTURE-007, DECISIONS D43): sessions whose agent had no hooks, sessions from before `init`, commits whose event was lost. It is a person's command: it drains first, holds `lock` for what it writes, and no hook ever starts it.
+
+**The bound.** A session is taken when its first entry is at or after the bound, and a commit when the entry of the reflog that names it is. Without `--since` the bound is the time at which `init` first made the register here, which `init` writes to `state/since` once and never changes; without that file `scan` asks for `--since`. `--since` takes a day (`2026-12-01`: from 00:00 UTC of it), a time as RFC 3339 writes it, or `all`. A transcript file that was last changed before the bound is not opened.
+
+**Where it looks.** An adapter says, as a pure function of the worktrees and of the agent's directories, where the sessions that worked in this repository can lie: for Claude Code the directories of `projects/` that are named after a worktree or after a directory inside one (the worktree's path as Claude Code writes it, alone or followed by `-`), every `*.jsonl` in them; for Codex every rollout file of the day directories from the day before the bound on. Sub-sessions are found as §5.3 says. A compressed file is unpacked as DECISIONS D36 says. The rules of §7.2 for a file of the agent's hold: nothing is followed out of those directories.
+
+**Which sessions are this repository's.** The name of a folder decides nothing; the transcript does. `scan` reads each file with the adapter, in memory, and takes a session when some entry of it worked inside a worktree of this repository (the places of §5.3, step 3): then it is captured as §5.3 says, as `mixed` when it also worked outside, with its sub-sessions, under `register.exclude`, the limits and the purge tombstones. A session that worked only elsewhere, or that names no directory, is not this repository's: nothing of it is written, logged or printed, and it is counted. While capture is paused `scan` captures nothing and says so.
+
+**Which commits.** The `HEAD` reflog of a worktree is the local record of the commits that were made in it. `scan` reads it for every worktree and takes the entries from the bound on whose message begins with `commit`, `cherry-pick` or `revert`: the new commit of such an entry was made in that worktree. Each one that is still reachable from `HEAD` or a ref is decided by the function of §5.2 with the sessions of the store, as observed by a scan: no markers, the commit's committer time, and the evidence `scan` on what it adds. A commit that was fetched, pulled or merged without a commit of its own was not made here and is not looked at, so a session is never linked to somebody else's commit because it edited the same file. An entry `commit (amend)` also names the commit it replaced: its pair is handled as a `rewrite` event with `amend` is (§5.4), which completes what a lost `post-rewrite` event left. A link that the ledger already has is not written again. Reflogs end (Git keeps them for 90 days unless told otherwise, and a clone starts without any): for older commits there is `link`, and `resolve` (M5).
+
+**What it prints.** One line for each session it captured, as `sessions` prints it, and the numbers: files looked at, sessions captured, grown and unchanged, sessions of elsewhere, files refused and why (too large, excluded, compressed with no `zstd`, unreadable, of a newer format), commits looked at, links added. With more than 1,000 files to open it says so in one line on standard error before it starts. `--dry-run` reads and decides the same and writes nothing. `--json` gives the document of FORMATS §8. The status is 0 when it ran; with `register.strict` it is 2 when any file was refused for a reason other than its size, `register.exclude` or another repository (REQ-CAPTURE-008).
 
 ## 6. Redaction
 
