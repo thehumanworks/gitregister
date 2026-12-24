@@ -40,3 +40,4 @@ Must not change: formats (`docs/spec/FORMATS.md` is the architect's: a format qu
 
 ## Out of scope
 New commands or flags. Performance work (M7-1). Linux (M7-4).
+13. `import` of a transcript that grew gives no news (audit of M3-12): `crates/cli/src/import.rs:221` writes `captured/` without touching `tried`, so a commit that waits for that session is decided only at the session's next event, or after a day when it says nothing more. ARCHITECTURE §5.1 step 3 says whoever caused the capture. Test first (a commit waits, the transcript is imported, the next drain decides it), then the fix.
