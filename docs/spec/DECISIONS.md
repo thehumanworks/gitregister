@@ -422,3 +422,13 @@ A session found this way is in scope for this repository because it committed he
 **Alternatives.** *Every commit of the local branches by the user's e-mail address*: the user's own commits from another machine arrive by pull and would be linked to sessions here. *Commits by committer time inside a session's time*: misses the commit a person makes after the session ended, which is the main case of `assisted`. *Trust the folder name for Claude Code*: the name is the path with `/` and `.` replaced, so two projects can share a name, and a session can leave its directory.
 
 **Cost.** Commits older than the reflog (90 days by default, or a fresh clone) are not linked by `scan`; `link` and, in M5, `resolve` remain. `scan --since all` on a machine with thousands of Codex files takes minutes, most of it unpacking.
+
+## D44. `uninstall` leaves hooks outside the repository unless told; hook changes are serialized (2026-12-24)
+
+**Context.** The second-model review of M3-6 part b and M3-5c (`docs/plan/reviews/M3-install-commit-links.md`, findings 1, 2 and 10). `uninstall` took the existence of a register as permission to remove lines from a hooks directory that `core.hooksPath` names: with two repositories on one such directory, uninstalling in one removed the capture of the other. And `init` writes the two keys of a configured hook in two Git processes while `uninstall` took no lock: an `uninstall` between them leaves an event without a command, which stops every commit (ARCHITECTURE §5.9).
+
+**Decision.** `uninstall` removes from a hooks directory that is not the repository's own only with `--shared-hooks`, the option that `init` needs to write there. `init` and `uninstall` change hooks under the register's `lock`. A configuration section is ours by its command, not by its name: foreign keys in it stay, and a foreign command under our name is left alone.
+
+**Alternatives.** *Record in the register which repository wrote the shared lines*: the record dies with `--delete-data` or a deleted clone, and the lines would then belong to nobody. *One Git process for both keys*: Git has no command that sets two keys at once, and writing the configuration file ourselves gives up Git's own locking and includes.
+
+**Cost.** A person who installed with `--shared-hooks` and runs a plain `uninstall` keeps the shared lines, which do nothing in a repository without a register, and is told the option.

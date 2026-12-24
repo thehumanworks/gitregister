@@ -45,3 +45,19 @@ Rewrites (M3-7), `scan`, sync. Findings 1 and 12 of the review are packet M2-5e.
 15. **One place for "this Git could fetch"**: `standing.rs` repeats the check of `code.rs` (your observation in the M3-5c report); `crates/cli/src/code.rs` is in your file list for this.
 
 Files added to the list for 13 to 15: `crates/core/src/drain/**`, `crates/core/tests/drain/**`, `crates/cli/src/code.rs`, `crates/cli/tests/cli/install/drained.rs` (that one test only).
+
+## Added on 2026-12-24, second part (review `docs/plan/reviews/M3-install-commit-links.md`, verdict BLOCK; the numbers in brackets are its findings)
+
+Read the review's findings 3 to 9 and 13 and its question 1 first. Findings 3 and 13 are your points 13, 14 and 7; finding 9's first half is point 9.
+
+16. **A missing transcript holds its commits** [4]. Whatever makes a session's event be tried again makes the commits it can have made wait: `Round::missing` and the decision use the one classification that capture uses, a missing file and a missing sub-session file included. Extend `a_commit_is_not_decided_without_a_session_that_is_tried_again` with them.
+17. **A listing that failed is not an empty directory** [5]. `state/sessions` (and every other directory the round lists) tells apart: not there, listed whole, failed, more entries than the limit. On the last two no commit event of the round is settled, the log gets a line, and readers say `queueNotRead`. Tests with an injected listing error and with the limit passed.
+18. **Pause** [6] (ARCHITECTURE 5.9, the two new sentences): the drain looks for `state/paused` before each capture, not once a round; `pause` waits for `lock` after creating the file (10 seconds as a person's command; when it cannot get it, it says that a drain may still be finishing one capture and still ends with status 0, because the file is there); a `commit` event whose decision needs a capture that the pause holds back waits and is decided after `resume`. Tests: a pause during a capture that the test holds up; queue a stop event and a commit for a session never captured, pause, drain, resume, drain: the link is there.
+19. **The ledger's format could not be read** [7]: that stops the drain like a newer format does (no event tried, none set aside, no try counted), with its own log kind, and readers say `queueNotRead`. A test with a failing format lookup.
+20. **`tried` before the events go** [8]: a decision marker that a round invalidates is on disk before any event that brought the news is deleted; when that write fails the events stay. A test that stops the drain at exactly that boundary (the points the crash tests already use) and drains again.
+21. **A round does not settle a commit while session events it has not read wait** [9, second half]: with more events than one round takes, session events are read first across the whole queue, or commits wait until none is left unread. A test with the relevant session event just past the bound.
+22. **`queueNotRead` after a failure** [question 1] (ARCHITECTURE 5.1, changed today): a reader whose drain ended with an event that failed and will be tried again sets it and prints the line. A test with a Git failure in the write.
+23. **An excluded session is no candidate** [question 2] (ARCHITECTURE 5.3, changed today): a session that `register.exclude` keeps from capture gets no link, also when a marker names it. A test.
+24. **Old Git** [question 3]: say in the report every Git command of `standing.rs` and `history.rs` with options whose behaviour changed between Git 2.34 and today (the review names `--stdin` with `--not` and `--all`, changed in 2.43), and how each can be written so that both behave alike. Change the ones you are sure of; the architect adds an old Git to the dev shell for the rest.
+
+Files added for 16 to 24: `crates/cli/src/pause.rs`, `crates/cli/tests/cli/pause.rs`, the reader wrapper in `crates/cli/src/lib.rs`.
