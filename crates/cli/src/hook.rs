@@ -17,7 +17,7 @@ use register_core::event::{Body, Event, EventName};
 use register_core::ids::Time;
 use register_core::marker::{self, Markers};
 use register_host::log::{self, Entry, Kind};
-use register_host::{HookPlace, HostError};
+use register_host::{HookPlace, HostError, OWN_GIT};
 
 use crate::directories;
 use crate::drain;
@@ -74,6 +74,10 @@ pub fn run<M: Machine>(call: &Call<'_>, open: impl FnOnce(&[&Path]) -> Result<M,
         return;
     };
     let machine = &mut machine;
+    // This Git was started by gitregister, so nobody else did anything (ARCHITECTURE section 5.5).
+    if machine.env(OWN_GIT).is_some() {
+        return;
+    }
     let (name, arguments) = match call.arguments {
         [name, arguments @ ..] => (name.to_str(), arguments),
         [] => (None, &[][..]),

@@ -1,0 +1,295 @@
+//! What a fetch leaves as it was, what it transfers, and its other results.
+
+use register_core::sync::transport::{Ask, Change, RemoteRef, Seen};
+use register_host::transport::{End, Fetched, NoAnswer, TransportError, Wanted};
+use register_host::{Host, HostError, Limits, Locked, StoreError};
+
+use crate::support::git;
+use crate::{Field, LEDGER, PROJECT, assert_same, each_git, origin, script, session, wait_until};
+
+// REQ-STORE-004, REQ-STORE-003, REQ-SYNC-006, REQ-SYNC-009: acceptance (a) and (i), over the protocol and by path.
+#[test]
+fn a_fetch_leaves_the_code_repository_as_it_was() {
+    each_git(|program| {
+        for format in ["sha1", "sha256"] {
+            let field = Field::new(program, format);
+            let mut a = field.clone("a");
+            let first = a.commit(&[("one", "1\n"), ("two", PROJECT)], &[]);
+            let second = a.commit(&[("one", "1\n"), ("three", "3\n")], &[&first]);
+            a.publish(&first, None);
+            a.publish(&second, Some(&first));
+            // Nobody has these yet, and nothing here asks for them.
+            git(&field.remote, &["tag", "new", "main"]);
+            git(&field.remote, &["branch", "new", "main"]);
+
+            let mut b = field.clone("b");
+            git(
+                &b.code,
+                &["worktree", "add", "-q", "--detach", &field.at("linked")],
+            );
+            for (code, url) in [
+                ("b", field.url()),
+                ("linked", field.url()),
+                ("b", field.remote.clone()),
+            ] {
+                git(&b.code, &["remote", "set-url", "origin", &url]);
+                let before = b.footprint();
+                let mut here = field.open(&field.at(code));
+                assert_eq!(here.fetch_ledger(None), second);
+                assert_same(&before, &b.footprint());
+                let has_fetch_head = before.files.keys().any(|path| path.ends_with("FETCH_HEAD"));
+                assert!(!has_fetch_head);
+                assert_eq!(here.layout.store(), b.layout.store());
+                std::fs::remove_dir_all(b.layout.register()).unwrap();
+            }
+            b = field.open(&b.code);
+            // The commits are nowhere but in the store.
+            let command = [
+                "cat-file",
+                "--batch-all-objects",
+                "--batch-check=%(objectname)",
+            ];
+            let all = git(&b.code, &command);
+            assert!(!all.contains(first.as_str()) && !all.contains(second.as_str()));
+        }
+    });
+}
+
+// REQ-NFR-004: acceptance (c). The remote is told what the store has, in a shallow clone too, and not what the clone has.
+#[test]
+fn a_second_fetch_transfers_only_what_is_new() {
+    each_git(|program| {
+        let field = Field::new(program, "sha1");
+        let mut a = field.clone("a");
+        let old: Vec<(String, String)> = (0..20)
+            .map(|n| (format!("r{n:02}"), format!("{n}\n")))
+            .collect();
+        let mut files: Vec<(&str, &str)> =
+            old.iter().map(|(name, text)| (&**name, &**text)).collect();
+        let first = a.commit(&files, &[]);
+        a.publish(&first, None);
+        for (name, options) in [
+            ("full", &[][..]),
+            ("shallow", &["--depth=1"][..]),
+            ("partial", &["--filter=blob:none"][..]),
+        ] {
+            let mut b = field.clone_with(name, options);
+            b.fetch_ledger(None);
+            // One commit, two trees and twenty files.
+            assert_eq!(
+                b.packs().iter().map(Vec::len).collect::<Vec<_>>(),
+                [23],
+                "{name}"
+            );
+        }
+        files.push(("new", PROJECT));
+        let second = a.commit(&files, &[&first]);
+        a.publish(&second, Some(&first));
+        for name in ["full", "shallow", "partial"] {
+            let mut b = field.open(&field.at(name));
+            let before = b.packs();
+            assert_eq!(b.fetch_ledger(Some(&first)), second);
+            let after = b.packs();
+            let new: Vec<_> = after.iter().filter(|pack| !before.contains(pack)).collect();
+            assert_eq!(new.len(), 1, "{name}");
+            let is_new = |id: &&String| !before.iter().any(|pack| pack.contains(id));
+            let count = new[0].iter().filter(is_new).count();
+            // The commit, its two trees and the file. Git adds the old tree that it sent the difference to.
+            assert_eq!(count, 4, "{name}");
+            assert!(new[0].len() <= 5, "{name}: {}", new[0].len());
+        }
+    });
+}
+
+// REQ-STORE-004: beside the tip, what the refs of the code repository have is not offered. The remote would leave it out,
+// and it would have to be copied from there in a second pack.
+#[test]
+fn only_the_tip_is_offered() {
+    each_git(|program| {
+        let field = Field::new(program, "sha1");
+        let mut a = field.clone("a");
+        let first = a.commit(&[("one", "1\n")], &[]);
+        a.publish(&first, None);
+        let mut b = field.clone("b");
+        b.fetch_ledger(None);
+        let second = a.commit(&[("one", "1\n"), ("two", "2\n")], &[&first]);
+        a.publish(&second, Some(&first));
+        let by_hand = format!("{LEDGER}:refs/kept/ledger");
+        git(&b.code, &["fetch", "-q", "origin", &by_hand]);
+        let files = [("one", "1\n"), ("two", "2\n"), ("three", "3\n")];
+        let third = a.commit(&files, &[&second]);
+        a.publish(&third, Some(&second));
+
+        let before = b.packs();
+        assert_eq!(b.fetch_ledger(Some(&first)), third);
+        let after = b.packs();
+        let new: Vec<_> = after.iter().filter(|pack| !before.contains(pack)).collect();
+        assert_eq!(new.len(), 1);
+        assert!(new[0].iter().any(|id| id == second.as_str()));
+    });
+}
+
+// REQ-SYNC-005: what the remote has can change between the look and the fetch.
+#[test]
+fn a_ref_that_changed_since_the_look_is_told_apart() {
+    each_git(|program| {
+        let field = Field::new(program, "sha1");
+        let (mut a, mut b) = (field.clone("a"), field.clone("b"));
+        let one = a.commit(&[("one", "1\n")], &[]);
+        let two = a.commit(&[("one", "2\n")], &[]);
+        let (ledger, name) = (RemoteRef::ledger(), session('7'));
+        assert_eq!(b.fetch(&name, &one, None), Ok(Fetched::Missing));
+        assert_eq!(b.fetch(&name, &one, Some(&two)), Ok(Fetched::Missing));
+
+        assert_eq!(
+            a.push_one(Change::write(name.clone(), one.clone(), None)),
+            End::Taken
+        );
+        assert_eq!(b.fetch(&name, &two, None), Ok(Fetched::Moved));
+        assert_eq!(b.fetch(&name, &one, None), Ok(Fetched::Whole));
+        b.assert_whole(&one);
+
+        // A ledger that went on contains what the look showed.
+        a.publish(&one, None);
+        let next = a.commit(&[("one", "1\n"), ("two", "2\n")], &[&one]);
+        a.publish(&next, Some(&one));
+        let mut c = field.clone("c");
+        assert_eq!(c.fetch(&ledger, &one, None), Ok(Fetched::Whole));
+        c.assert_whole(&one);
+        c.assert_whole(&next);
+    });
+}
+
+// REQ-SYNC-009, REQ-NFR-009: that a remote gives no answer is a result of its own.
+#[test]
+fn a_remote_that_gives_no_answer_says_why() {
+    each_git(|program| {
+        let field = Field::new(program, "sha1");
+        let a = field.clone("a");
+        let one = a.commit(&[("one", "1\n")], &[]);
+        let ask = [Ask::Ref(RemoteRef::ledger())];
+        let why = |error| match error {
+            TransportError::Unreachable { why, words } => {
+                assert!(!words.is_empty());
+                why
+            }
+            other => panic!("{other:?}"),
+        };
+        // A helper that asks for a password as the one for https does. Nobody is there to be asked.
+        let asks =
+            "read line; printf 'protocol=https\\nhost=x\\n\\n' | git credential fill >&2; exit 128";
+        script(&field.at("bin/git-remote-asks"), asks);
+        let path = format!("{}:{}", field.at("bin"), field.path());
+        let mut a = field.open_with(&a.code, &[("PATH", &path)]);
+        for (url, expected) in [
+            (field.at("nowhere"), NoAnswer::NoRepository),
+            (
+                format!("file://{}", field.at("nowhere")),
+                NoAnswer::NoRepository,
+            ),
+            ("asks::x".to_string(), NoAnswer::PasswordWanted),
+            ("no-such-helper::x".to_string(), NoAnswer::Other),
+        ] {
+            git(&a.code, &["config", "remote.origin.url", &url]);
+            assert_eq!(why(a.look(&ask).unwrap_err()), expected, "{url}");
+            let fetched = a.fetch(&RemoteRef::ledger(), &one, None);
+            assert_eq!(why(fetched.unwrap_err()), expected, "{url}");
+            let change = Change::write(RemoteRef::ledger(), one.clone(), None);
+            assert_eq!(why(a.push(&[change]).unwrap_err()), expected, "{url}");
+        }
+        // Nothing asked needs no remote.
+        assert_eq!(a.look(&[]), Ok(Seen::default()));
+    });
+}
+
+// REQ-NFR-009: the remote itself has lost a file.
+#[test]
+fn a_remote_that_cannot_send_all_is_an_error() {
+    each_git(|program| {
+        let field = Field::new(program, "sha1");
+        let mut a = field.clone("a");
+        let one = a.commit(&[("one", "lost\n")], &[]);
+        a.publish(&one, None);
+        let blob = git(
+            &field.remote,
+            &["rev-parse", &format!("{LEDGER}:records/one")],
+        );
+        let (start, rest) = blob.trim_end().split_at(2);
+        std::fs::remove_file(format!("{}/objects/{start}/{rest}", field.remote)).unwrap();
+        let mut b = field.clone("b");
+        let before = b.footprint();
+        for tip in [None, Some(&one)] {
+            let failed = b.fetch(&RemoteRef::ledger(), &one, tip).unwrap_err();
+            let TransportError::NotFetched { commit, words } = failed else {
+                panic!("{failed:?}");
+            };
+            assert_eq!(commit, one);
+            assert!(!words.is_empty());
+        }
+        assert_same(&before, &b.footprint());
+    });
+}
+
+// REQ-STORE-007, DECISIONS D31: a fetch writes to the store, so another writer keeps it out, and whatever Git started for
+// it has the lock until it ends.
+#[test]
+fn a_fetch_has_the_lock_of_the_store() {
+    each_git(|program| {
+        let field = Field::new(program, "sha1");
+        let mut a = field.clone("a");
+        let one = a.commit(&[("one", "1\n")], &[]);
+        a.publish(&one, None);
+        let name = RemoteRef::ledger();
+        let wanted = Wanted {
+            name: &name,
+            commit: &one,
+            tip: None,
+        };
+        let limits = Limits::default();
+        let busy = a.transport().fetch(&origin(), wanted, Locked::Busy, limits);
+        assert_eq!(busy, Err(TransportError::Store(StoreError::Busy)));
+
+        // A Git whose fetch leaves a program behind that has its standard input until there is a file `go`.
+        let (real, go) = (field.real_git(), field.at("go"));
+        let body = format!(
+            "for arg; do if [ \"$arg\" = fetch ]; then exec 3<&0
+            (n=0; while [ ! -e '{go}' ] && [ $n -lt 3000 ]; do sleep 0.02; n=$((n + 1)); done) > /dev/null 2>&1 &
+            fi; done; exec '{real}' \"$@\""
+        );
+        script(&field.at("bin/git"), &body);
+        let path = format!("{}:{}", field.at("bin"), field.path());
+        let mut a = field.open_with(&a.code, &[("PATH", &path)]);
+        assert_eq!(a.fetch(&name, &one, None), Ok(Fetched::Whole));
+        let mut other = field.host(&a.code, &[]);
+        let lock = a.layout.lock();
+        for _ in 0..3 {
+            assert_eq!(other.try_lock(&lock), Ok(Locked::Busy));
+        }
+        std::fs::write(&go, "").unwrap();
+        wait_until("the lock", || other.try_lock(&lock) == Ok(Locked::Held));
+        // On a filesystem without locks there is none to give.
+        let unlocked = a
+            .transport()
+            .fetch(&origin(), wanted, Locked::Unsupported, limits);
+        assert_eq!(unlocked, Ok(Fetched::Whole));
+    });
+}
+
+// REQ-STORE-001: without a store there is no place for the objects.
+#[test]
+fn without_a_store_nothing_is_fetched_or_pushed() {
+    let field = Field::new("", "sha1");
+    let mut a = field.clone("a");
+    let one = a.commit(&[("one", "1\n")], &[]);
+    a.publish(&one, None);
+    std::fs::remove_dir_all(a.layout.store()).unwrap();
+    let before = a.footprint();
+    let no_store = || TransportError::Host(HostError::NoStore);
+    let name = RemoteRef::ledger();
+    assert_eq!(a.fetch(&name, &one, None), Err(no_store()));
+    let change = Change::write(session('7'), one.clone(), None);
+    assert_eq!(a.push(&[change]).unwrap_err(), no_store());
+    // A look needs none.
+    assert_eq!(a.ledger(), Some(one));
+    assert_same(&before, &a.footprint());
+}

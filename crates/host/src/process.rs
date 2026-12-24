@@ -1,5 +1,6 @@
 //! Running a program to its end.
 
+use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::unix::process::ExitStatusExt;
 use std::process::{Child, Command, Stdio};
@@ -18,20 +19,34 @@ const MAX_STDERR_BYTES: u64 = 64 * 1024;
 /// Runs `command` with `stdin` as its input and gives what it wrote. When there is no answer the program
 /// is ended before this returns.
 pub(crate) fn capture(command: Command, program: &str, stdin: &[u8]) -> Result<Output, HostError> {
-    capture_with(command, program, stdin, Stdio::piped())
+    capture_with(command, program, stdin, Lent::Nothing)
 }
 
-/// The same with a standard error of the caller's choice. What goes to another place than a pipe is not kept.
+/// An open file that a program gets in the place of one of its streams, to hold it as long as it runs.
+pub(crate) enum Lent {
+    Nothing,
+    /// As its standard input. The file is empty, and the program gets no other input.
+    Input(File),
+    /// As its standard error. What the program writes there is lost.
+    Errors(File),
+}
+
+/// The same for a program that is lent a file.
 pub(crate) fn capture_with(
     mut command: Command,
     program: &str,
     stdin: &[u8],
-    stderr: Stdio,
+    lent: Lent,
 ) -> Result<Output, HostError> {
-    let input = if stdin.is_empty() {
+    let given = if stdin.is_empty() {
         Stdio::null()
     } else {
         Stdio::piped()
+    };
+    let (input, stderr) = match lent {
+        Lent::Nothing => (given, Stdio::piped()),
+        Lent::Input(file) => (Stdio::from(file), Stdio::piped()),
+        Lent::Errors(file) => (given, Stdio::from(file)),
     };
     let mut child = command
         .stdin(input)

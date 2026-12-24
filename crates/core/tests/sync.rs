@@ -19,6 +19,8 @@ mod scenarios;
 #[path = "sync/sharing.rs"]
 mod sharing;
 mod support;
+#[path = "sync/transport/mod.rs"]
+mod transport;
 #[path = "sync/walk.rs"]
 mod walk;
 #[path = "sync/world.rs"]

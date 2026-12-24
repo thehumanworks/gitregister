@@ -76,7 +76,8 @@ fn git_with_a_child(dir: &TempDir, command: &str) -> String {
 // not take it from there. Nothing that Git prints gets into the lock file.
 #[test]
 fn a_git_that_writes_has_the_lock_until_its_last_program_ends() {
-    assert_eq!(STORE_WRITERS, ["fast-import", "gc", "update-ref"]);
+    let expected = ["fast-import", "gc", "index-pack", "update-ref"];
+    assert_eq!(STORE_WRITERS, expected);
     for command in STORE_WRITERS {
         let (dir, code) = with_repository();
         let path = git_with_a_child(&dir, command);

@@ -1,0 +1,144 @@
+//! What the errors and results say, to a person and to a developer.
+
+use register_host::transport::{End, NoAnswer, Pushed, TransportError};
+use register_host::{HostError, StoreError};
+
+use crate::answers::commit;
+use crate::session;
+
+// REQ-NFR-006, REQ-NFR-008: an error says what to do, and leaves the words of the remote to the caller.
+#[test]
+fn an_error_says_what_to_do() {
+    let words = "PLANTED".to_string();
+    let unreachable = |why| {
+        let words = words.clone();
+        TransportError::Unreachable { why, words }
+    };
+    let a = commit('a');
+    let id = a.as_str();
+    let incomplete = |missing: Option<&str>| TransportError::Incomplete {
+        commit: a.clone(),
+        missing: missing.map(str::to_string),
+    };
+    for (error, parts) in [
+        (
+            HostError::NoStore.into(),
+            vec![HostError::NoStore.to_string()],
+        ),
+        (StoreError::Busy.into(), vec![StoreError::Busy.to_string()]),
+        (
+            unreachable(NoAnswer::NoRepository),
+            vec!["git remote -v".to_string()],
+        ),
+        (
+            unreachable(NoAnswer::PasswordWanted),
+            vec!["credential helper".to_string()],
+        ),
+        (
+            unreachable(NoAnswer::Other),
+            vec!["git ls-remote".to_string()],
+        ),
+        (
+            TransportError::NotFetched {
+                commit: a.clone(),
+                words: words.clone(),
+            },
+            vec![id.to_string(), "again".to_string()],
+        ),
+        (
+            incomplete(Some("x\x1b")),
+            vec![
+                id.to_string(),
+                r"the object x\u{1b} is missing".to_string(),
+                "--restore".to_string(),
+            ],
+        ),
+        (incomplete(None), vec![format!("all of {id}. ")]),
+        (
+            TransportError::NotInStore {
+                name: session('7'),
+                expected: a.clone(),
+            },
+            vec![
+                id.to_string(),
+                session('7').as_str().to_string(),
+                "git register fetch".to_string(),
+            ],
+        ),
+        (
+            TransportError::NotAfter {
+                expected: a.clone(),
+            },
+            vec![id.to_string()],
+        ),
+    ] {
+        let text = error.to_string();
+        for part in parts {
+            assert!(text.contains(&part), "{text}");
+        }
+        assert!(
+            !text.contains("PLANTED") && !text.contains('\x1b'),
+            "{text}"
+        );
+        assert!(text.ends_with('.'), "{text}");
+    }
+}
+
+// REQ-NFR-006: what a developer sees of an error has all but the words of the remote.
+#[test]
+fn the_words_of_a_remote_are_in_no_debug_text() {
+    let words = || "PLANTED".to_string();
+    let (a, name) = (commit('a'), session('7'));
+    let (commit, expected) = (a.clone(), a.clone());
+    let why = NoAnswer::Other;
+    let id = "CommitId(\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\")";
+    for (error, text) in [
+        (HostError::NoStore.into(), "Host(NoStore)".to_string()),
+        (StoreError::Busy.into(), "Store(Busy)".to_string()),
+        (
+            TransportError::Unreachable {
+                why,
+                words: words(),
+            },
+            "Unreachable { why: Other, .. }".to_string(),
+        ),
+        (
+            TransportError::NotFetched {
+                commit: commit.clone(),
+                words: words(),
+            },
+            format!("NotFetched {{ commit: {id}, .. }}"),
+        ),
+        (
+            TransportError::Incomplete {
+                commit,
+                missing: None,
+            },
+            format!("Incomplete {{ commit: {id}, missing: None }}"),
+        ),
+        (
+            TransportError::NotAfter {
+                expected: expected.clone(),
+            },
+            format!("NotAfter {{ expected: {id} }}"),
+        ),
+        (
+            TransportError::NotInStore {
+                name: name.clone(),
+                expected,
+            },
+            format!("NotInStore {{ name: {name:?}, expected: {id} }}"),
+        ),
+    ] {
+        assert_eq!(format!("{error:?}"), text);
+    }
+    let pushed = Pushed {
+        ends: vec![(name.clone(), End::Moved)],
+        at: Vec::new(),
+        no_answer: Some(why),
+        words: words(),
+    };
+    let text =
+        format!("Pushed {{ ends: [({name:?}, Moved)], at: [], no_answer: Some(Other), .. }}");
+    assert_eq!(format!("{pushed:?}"), text);
+}

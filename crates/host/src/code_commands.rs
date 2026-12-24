@@ -2,10 +2,14 @@
 //! read, so that REQ-STORE-004 does not rest on each caller. And which commands write to the store, because those are
 //! given its lock (DECISIONS D31).
 //!
+//! The transport commands of ARCHITECTURE section 5.5 are the ones that reach a remote. They run in exactly the forms that
+//! the core builds, which write nothing to that repository.
+//!
 //! There is one exception to reading: `init` and `uninstall` set and remove the four hooks of gitregister in the
 //! configuration of the repository (ARCHITECTURE section 5.9), and nothing else in it.
 
 use register_core::install::git::Hook;
+use register_core::sync::transport::{Command, Operation};
 
 use crate::{HostError, Repo};
 
@@ -68,7 +72,35 @@ fn changes_own_hook(args: &[&str]) -> bool {
 const RUN_PROGRAMS: [&str; 3] = ["--textconv", "--ext-diff", "--filters"];
 
 /// The subcommands that write to the store. A new one has to be added here before it is used.
-pub const STORE_WRITERS: [&str; 3] = ["fast-import", "gc", "update-ref"];
+pub const STORE_WRITERS: [&str; 4] = ["fast-import", "gc", "index-pack", "update-ref"];
+
+/// The commands on the store that also see the objects of the code repository, to copy what a fetch left out because it is
+/// there. They only read. Nothing but these exact arguments sees both.
+pub(crate) const LIST_FROM_BOTH: [&str; 7] = [
+    "-c",
+    "core.commitGraph=false",
+    "rev-list",
+    "--objects",
+    "--no-object-names",
+    "--missing=print",
+    "--stdin",
+];
+/// The kind and the size of each object.
+pub(crate) const MEASURE_FROM_BOTH: [&str; 2] =
+    ["cat-file", "--batch-check=%(objecttype) %(objectsize)"];
+/// A pack of the objects that standard input names.
+pub(crate) const PACK_FROM_BOTH: [&str; 3] = ["pack-objects", "--stdout", "-q"];
+
+/// Whether a command on the store is one that sees the objects of both repositories.
+pub(crate) fn sees_both(args: &[&str]) -> bool {
+    args == LIST_FROM_BOTH || args == MEASURE_FROM_BOTH || args == PACK_FROM_BOTH
+}
+
+/// Which transport command this is, if it is one.
+pub(crate) fn transport(repo: Repo, args: &[&str]) -> Option<Operation> {
+    let command = Command::parse(args).filter(|_| repo == Repo::Code);
+    command.map(|command| command.operation())
+}
 
 /// True for a command that writes to the store. Options of Git itself can stand before the subcommand, so the word
 /// counts wherever it is: a command that is given the lock for nothing only loses what it prints as errors.
@@ -77,8 +109,8 @@ pub(crate) fn writes(args: &[&str]) -> bool {
 }
 
 /// Refuses a command on the user's repository that is not known to read only, but for the hooks of gitregister in its
-/// configuration. The subcommand comes first: no option
-/// of Git itself, such as `-c`, can stand before it.
+/// configuration and for the transport commands. The subcommand comes first: no option of Git itself, such as `-c`, can
+/// stand before it, unless the whole command is one that is built here or in the core.
 pub(crate) fn check(repo: Repo, args: &[&str]) -> Result<(), HostError> {
     let command = args.first().copied().unwrap_or_default();
     let reads = match command {
@@ -100,6 +132,7 @@ pub(crate) fn check(repo: Repo, args: &[&str]) -> Result<(), HostError> {
     if repo == Repo::Store
         || args == HOOK_PROBE
         || changes_own_hook(args)
+        || transport(repo, args).is_some()
         || (reads && !args.iter().any(is_refused))
     {
         return Ok(());

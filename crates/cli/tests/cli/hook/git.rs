@@ -2,10 +2,13 @@
 
 use std::fs;
 
-use register_core::event::{Body, Event};
+use register_core::event::{Body, Event, RemoteName};
+use register_core::ids::CommitId;
+use register_core::sync::transport::{Change, RemoteRef};
+use register_host::transport::{End, Transport};
 
 use super::{AGENT, SESSION, Twins, Wired, call, counting_git, git_in, id, input, timeless};
-use crate::{TempDir, git};
+use crate::{TempDir, git, real};
 
 /// The `commit` event without its time.
 fn commit(code: &str, commit: &str, markers: &str) -> String {
@@ -348,6 +351,35 @@ fn sixteen_mebibytes_of_pairs_are_recorded() {
             .count(),
         1
     );
+    assert_eq!(wired.log(), [""; 0]);
+}
+
+// REQ-SYNC-006, REQ-CAPTURE-008: a push that gitregister makes is no push of the user. The hook is not called for it, and
+// would do nothing under a Git that gitregister started.
+#[test]
+fn a_push_of_gitregister_leaves_no_event() {
+    let wired = Wired::new("sha1");
+    let code = wired.code();
+    let bare = wired.fixture.dir.at("remote.git");
+    git("/", &["init", "-q", "--bare", &bare]);
+    git(code, &["remote", "add", "origin", &bare]);
+    let layout = wired.fixture.layout();
+    let head = git(code, &["rev-parse", "HEAD"]);
+    let head = CommitId::new(head.trim_end()).unwrap();
+    let change = Change::write(RemoteRef::ledger(), head, None);
+    let mut host = real(code);
+    let origin = RemoteName::new("origin").unwrap();
+    let made = Transport::new(&mut host, &layout).push(&origin, vec![change]);
+    assert_eq!(made.unwrap().ends[0].1, End::Taken);
+    let branch = |name: &str| format!("HEAD:refs/heads/{name}");
+    let own = [("GITREGISTER_OWN_GIT", "1")];
+    let by_hand = wired.git(&["push", "-q", "origin", &branch("one")], &own);
+    assert!(by_hand.status.success());
+    assert_eq!(wired.events(), []);
+    let expected = [pushed("origin")];
+    let of_user = wired.git(&["push", "-q", "origin", &branch("two")], &[]);
+    assert!(of_user.status.success());
+    assert_eq!(timeless(&wired.events()), expected);
     assert_eq!(wired.log(), [""; 0]);
 }
 

@@ -9,8 +9,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use register_core::sync::transport::Operation;
+
 use crate::environment::{Environment, git_dir_option, store_options};
-use crate::process::{capture, capture_with};
+use crate::process::{Lent, capture, capture_with};
 use crate::{
     EntryKind, HookPlace, Host, HostError, Layout, Listing, Locked, MAX_DIR_ENTRIES, Metadata,
     Mode, Output, Repo, code_commands, discover, files, store,
@@ -154,49 +156,80 @@ impl RealHost {
         self.cwd.join(path)
     }
 
-    /// What a Git that writes to the store gets as its standard error: the open lock of the store, while this host has
-    /// it. So the lock lasts until that Git has ended, also when this process is killed before (DECISIONS D31). The
-    /// file is open for reading only, so nothing that Git prints gets into it.
-    fn errors_of_a_writer(&self, layout: &Layout) -> Result<Stdio, HostError> {
+    /// The open lock of the store, while this host has it. A Git that writes to the store is lent it. So the lock lasts
+    /// until that Git has ended, also when this process is killed before (DECISIONS D31). The file is open for reading
+    /// only, so nothing that Git prints gets into it.
+    ///
+    /// A `git fetch` has it, and the `index-pack` that it starts does not, because Git gives that one the pack as its input.
+    /// When `git fetch` alone is killed, `index-pack` can write for a moment without the lock.
+    fn lock_of_store(&self, layout: &Layout) -> Result<Option<File>, HostError> {
         let of_store = layout.lock();
         let mut locks = self.locks.iter();
         let held = locks.find(|(path, _)| self.at(path) == Path::new(&of_store));
-        held.map_or(Ok(Stdio::piped()), |(path, file)| {
+        held.map_or(Ok(None), |(path, file)| {
             let shared = file.try_clone().map_err(HostError::io("share", path))?;
-            Ok(Stdio::from(shared))
+            Ok(Some(shared))
         })
+    }
+
+    /// Stops a call that needs the store when it is not there, or when a symbolic link leads to it.
+    fn require_store(&mut self, layout: &Layout) -> Result<(), HostError> {
+        self.refuse_link(layout)?;
+        match store::exists(layout) {
+            true => Ok(()),
+            false => Err(HostError::NoStore),
+        }
     }
 }
 
 impl Host for RealHost {
     fn git(&mut self, repo: Repo, args: &[&str], stdin: &[u8]) -> Result<Output, HostError> {
         code_commands::check(repo, args)?;
+        let transport = code_commands::transport(repo, args);
         let (git, layout) = self.find()?;
         let mut command = Command::new(git);
-        let mut errors = Stdio::piped();
+        let mut lent = Lent::Nothing;
         match repo {
             Repo::Code => {
-                self.environment.without_repository(&mut command);
+                match transport {
+                    Some(operation) => {
+                        self.environment
+                            .for_transport(&mut command, operation, &layout);
+                    }
+                    None => self.environment.for_code(&mut command),
+                }
+                if transport.is_some_and(|operation| operation != Operation::Look) {
+                    self.require_store(&layout)?;
+                }
+                if matches!(transport, Some(Operation::Fetch | Operation::FetchAlone))
+                    && let Some(lock) = self.lock_of_store(&layout)?
+                {
+                    // It writes to the store. What it says about the remote is needed, and it reads no input.
+                    lent = Lent::Input(lock);
+                }
                 command
                     .arg(git_dir_option(&layout.git_dir))
                     .current_dir(layout.worktree.as_ref().unwrap_or(&layout.git_dir));
             }
             Repo::Store => {
-                self.refuse_link(&layout)?;
-                if !store::exists(&layout) {
-                    return Err(HostError::NoStore);
+                self.require_store(&layout)?;
+                if code_commands::sees_both(args) {
+                    self.environment.for_store_and_code(&mut command, &layout);
+                } else {
+                    self.environment.for_store(&mut command);
                 }
-                self.environment.for_store(&mut command);
                 command
                     .args(store_options(&layout.store()))
                     .current_dir(layout.store());
-                if code_commands::writes(args) {
-                    errors = self.errors_of_a_writer(&layout)?;
+                if code_commands::writes(args)
+                    && let Some(lock) = self.lock_of_store(&layout)?
+                {
+                    lent = Lent::Errors(lock);
                 }
             }
         }
         command.args(args);
-        capture_with(command, "git", stdin, errors)
+        capture_with(command, "git", stdin, lent)
     }
 
     fn run(&mut self, program: &str, args: &[&str], stdin: &[u8]) -> Result<Output, HostError> {

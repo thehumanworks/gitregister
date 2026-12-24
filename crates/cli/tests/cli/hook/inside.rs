@@ -345,3 +345,35 @@ fn nothing_depends_on_the_version_of_git() {
         );
     }
 }
+
+// REQ-CAPTURE-008, REQ-SYNC-006: a hook under a Git that gitregister started ends at once: no file, no Git, no drain.
+#[test]
+fn a_hook_of_our_own_git_does_nothing() {
+    let pairs = format!("{} {}\n", "a".repeat(40), "b".repeat(40));
+    let file = "/code/.git/COMMIT_EDITMSG";
+    for (arguments, given) in [
+        (vec!["post-commit"], vec![]),
+        (vec!["post-rewrite", "amend"], pairs.into_bytes()),
+        (vec!["pre-push", "origin", "x"], vec![]),
+        (vec!["prepare-commit-msg", file, "message"], vec![]),
+        (
+            vec!["agent", "claude-code"],
+            input("claude-code-stop.json", "/code"),
+        ),
+        (vec!["nope"], vec![]),
+        (vec![], vec![]),
+    ] {
+        for value in ["1", ""] {
+            let mut machine = machine(Writes::Kept);
+            let own = ("GITREGISTER_OWN_GIT".into(), value.into());
+            machine.host.env.extend([own]);
+            machine.input = Box::new(io::Cursor::new(given.clone()));
+            machine.host.append(file, b"one\n").unwrap();
+            run(&mut machine, &arguments);
+            assert_eq!(machine.host.file(file), Some(&b"one\n"[..]));
+            assert_eq!(machine.host.file(&name(0)), None, "{arguments:?}");
+            assert_eq!(log(&machine), "", "{arguments:?}");
+            assert_eq!(machine.host.spawned.len(), 0, "{arguments:?}");
+        }
+    }
+}

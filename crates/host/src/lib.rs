@@ -19,10 +19,11 @@ mod process;
 mod real;
 mod store;
 mod store_io;
+pub mod transport;
 
 pub use code_commands::{CODE_COMMANDS, CONFIG_READS, HOOK_PROBE, STORE_WRITERS};
 pub use discover::{GitVersion, HookPlace, Layout, OLDEST_GIT, ObjectFormat};
-pub use environment::{LOCAL_ENV_VARS, Mode};
+pub use environment::{LOCAL_ENV_VARS, Mode, OWN_GIT};
 pub use error::HostError;
 pub use files::MAX_DIR_ENTRIES;
 pub use host::{DirEntry, EntryKind, Host, Listing, Locked, Metadata, Output, Repo};

@@ -14,6 +14,7 @@ mod file;
 mod push;
 mod select;
 mod sharing;
+pub mod transport;
 mod view;
 
 pub use cleanup::{Arrived, Cleanup, arrived, local_cleanup};

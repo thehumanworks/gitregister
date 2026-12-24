@@ -7,6 +7,10 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use register_core::sync::transport::Operation;
+
+use crate::Layout;
+
 /// What `git rev-parse --local-env-vars` prints: the variables that tie a Git command to one repository,
 /// which Git sets for its hooks. A test compares the list with the Git in use.
 pub const LOCAL_ENV_VARS: [&str; 15] = [
@@ -27,8 +31,15 @@ pub const LOCAL_ENV_VARS: [&str; 15] = [
     "GIT_COMMON_DIR",
 ];
 
+/// Set for every Git that this program starts. The hooks of gitregister do nothing when they find it: what such a Git does
+/// is gitregister's own doing.
+pub const OWN_GIT: &str = "GITREGISTER_OWN_GIT";
+
 /// A file that is always empty, and a directory that never has a hook in it.
 const NULL_DEVICE: &str = "/dev/null";
+
+/// Names directories that Git also looks for objects in.
+const ALTERNATES: &str = "GIT_ALTERNATE_OBJECT_DIRECTORIES";
 
 /// Whether somebody is there to answer a question.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,11 +72,55 @@ impl Environment {
     /// For finding the repository: as given, because inside a hook `GIT_DIR` is how Git names it. Only
     /// the language is fixed, because the reason for a refusal is in Git's message.
     pub(crate) fn as_given(&self, command: &mut Command) {
-        command.env_clear().envs(&self.given).env("LC_ALL", "C");
+        command
+            .env_clear()
+            .envs(&self.given)
+            .env("LC_ALL", "C")
+            .env(OWN_GIT, "1");
     }
 
-    /// For the code repository, for other programs and for this binary in the background: as given,
-    /// without what ties it to a repository.
+    /// For Git on the code repository: as given, without what ties it to another one.
+    pub(crate) fn for_code(&self, command: &mut Command) {
+        self.without_repository(command);
+        command.env(OWN_GIT, "1");
+    }
+
+    /// The same for a transport command (ARCHITECTURE section 5.5), which has the objects of the store within reach. The
+    /// variables for the object directories are set here and in [`Environment::for_store_and_code`], and nowhere else, to
+    /// the two directories of the repository that was found.
+    pub(crate) fn for_transport(
+        &self,
+        command: &mut Command,
+        operation: Operation,
+        layout: &Layout,
+    ) {
+        self.for_code(command);
+        // Why a remote gave no answer is in Git's message.
+        command.env("LC_ALL", "C");
+        if operation == Operation::Look {
+            return;
+        }
+        // Git reads the objects of both, and writes to the store alone. A push writes none, but for an old Git in a partial
+        // clone: it does not know `GIT_NO_LAZY_FETCH`, and fetches what it lacks of the old value of a ref.
+        command.env(
+            "GIT_OBJECT_DIRECTORY",
+            format!("{}/objects", layout.store()),
+        );
+        if operation != Operation::FetchAlone {
+            command.env(ALTERNATES, one_path(&code_objects(layout)));
+        }
+        // The shallow file of a clone can name a commit of the ledger, when somebody fetched it by hand. Git then takes its
+        // history for absent. An empty name stands for no such file.
+        command.env("GIT_SHALLOW_FILE", "");
+    }
+
+    /// For the store, with the objects of the code repository within reach.
+    pub(crate) fn for_store_and_code(&self, command: &mut Command, layout: &Layout) {
+        self.for_store(command);
+        command.env(ALTERNATES, one_path(&code_objects(layout)));
+    }
+
+    /// For other programs and for this binary in the background: as given, without what ties it to a repository.
     pub(crate) fn without_repository(&self, command: &mut Command) {
         let kept = |name: &OsStr| !LOCAL_ENV_VARS.iter().any(|local| name == *local);
         self.fill(command, kept);
@@ -79,7 +134,8 @@ impl Environment {
         self.fill(command, kept);
         command
             .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", NULL_DEVICE);
+            .env("GIT_CONFIG_GLOBAL", NULL_DEVICE)
+            .env(OWN_GIT, "1");
     }
 
     fn fill(&self, command: &mut Command, kept: impl Fn(&OsStr) -> bool) {
@@ -105,6 +161,17 @@ impl Environment {
             .map(|dir| dir.join(program))
             .find(|path| is_executable(path))
     }
+}
+
+/// Where the code repository has its objects.
+fn code_objects(layout: &Layout) -> String {
+    format!("{}/objects", layout.common_dir)
+}
+
+/// A path as the only one in a list of paths, which are otherwise apart by `:`. Git reads one in quotes as a string of C.
+fn one_path(path: &str) -> String {
+    let escaped = path.replace('\\', r"\\").replace('"', "\\\"");
+    format!("\"{escaped}\"")
 }
 
 /// The options that every command on the store starts with.
