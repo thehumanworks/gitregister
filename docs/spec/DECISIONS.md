@@ -450,4 +450,13 @@ A session found this way is in scope for this repository because it committed he
 9. *`ls-remote` matches the ends of names and its `--exit-code` counts branches.* Whole names are compared.
 10. *`fetch.writeCommitGraph` writes a graph of the code repository's commits into the store.* Off.
 
+What the implementation of the transport found beyond the spike (M4-2a, the same day), each decided for the reading that leaves the user's repository untouched:
+
+11. *A push can write objects.* Git 2.34 in a partial clone fetches the old value of a replaced ref by itself. A push therefore has the store as its object directory and the code repository as the alternate, like a fetch.
+12. *`fetch.bundleURI` writes refs into the code repository, and `push.negotiate` starts a fetch without our settings.* Both are turned off on the command line.
+13. *A ledger that somebody fetched by hand, shallow or without its files, leaves a gap that the code repository cannot fill.* The shallow file is out of sight, and a last fetch runs with the code repository's objects out of sight; its status is not read, only what the store holds alone. The alternative, to refuse such a clone, would punish a user for a harmless command.
+14. *What cannot be made safe is refused:* a hook name that `-c` cannot carry, a remote without a URL, an empty URL, a URL that is not UTF-8.
+15. *`LC_ALL=C` on the three commands.* Two phrases of Git about its own failure choose the advice ("no such repository", "a password was wanted"); nothing is decided by them. The cost: a user with another language reads Git's refusal in English, as the rest of gitregister.
+16. *A branch called like the ledger blocks its push.* Git has no refspec that names a destination by its whole name only. The expected value keeps anything from being written; `sync` names the branch (M4-2b).
+
 **Not known.** Nothing of this was run on ssh or on http(s). The spike's tests pass on Git 2.34.8 (the dev shell has one, `nix/git-old.nix`) and on 2.56.1; on 2.34.8 a remote that moved during the push answers `[remote rejected] (failed to update ref)`, and a few warnings are spelled differently, which point 7 makes harmless.
