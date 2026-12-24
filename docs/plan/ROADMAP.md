@@ -79,6 +79,7 @@ M4 starts with a spike packet in `tests/e2e` against plain Git remotes, before a
 | `M3-6-install` | core, cli: `init` installs and `uninstall` removes the Git hooks (own files, hooks in the configuration, or lines in existing scripts: D34) and the agents' hook settings, as text edits that keep every other byte; `pause`, `resume`, `private`, `allow`. Part a (the pure texts and edits) depends on nothing | M3-4, M2-5b |
 | `M3-6c-install-review` | core, cli, host: the review findings on the installer (D44): `uninstall --shared-hooks`, hook changes under the lock, a section is ours by its command, `init` leaves working shared lines unless `--shared-hooks` | M3-6 |
 | `M3-6d-hand-calls` | core, cli: a call by hand is a hook's way in every hooks directory (nothing is put beside it); a text that a shell hook prints is no call | M3-6c |
+| `M3-10-tool-commit-output` | core: a call whose output names the commits it made gives no `tool-commit` to another commit of the same second | M3-5d |
 | `M3-7-rewrites-scan` | core, cli: `post-rewrite` and the lineage of §5.4; `scan` with `--since` | M3-5 |
 | `M3-8-e2e` | acceptance tester: the attribution, rewrite and hook rows of the scenario matrix; a real Claude Code session and a real Codex session, when the owner allows the run | M3-5 onwards |
 
