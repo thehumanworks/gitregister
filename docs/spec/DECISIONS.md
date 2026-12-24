@@ -618,3 +618,19 @@ The implementer of M3-7a met three things that the packet and §5.4 had not fore
 
 **Alternatives.** For 1: follow the reflog to find what became of B (the reflog can be off, and is per worktree). For 3: a second hook (Git has none after a rebase); leaving it to the next command (the links would appear late, and a push right after the rebase would publish without them).
 
+## D56. What the audit of the rewrites found (2026-12-24)
+
+The spec audit of M3-7a (read only, nothing run) found nothing blocking, two major points and a conflict in the specification itself.
+
+**Decision.**
+
+1. *A commit that is gone is still decided when a queued rewrite names it as old* (the audit's M3). §5.1 dropped the event of every unreachable commit, and §5.1 also let a rewrite "stay for what comes later". After an amend or a rebase the old commit is always unreachable, so nothing came later: a link that was not recorded yet (the commit waited for a transcript, or no drain had run) was lost to the new commit whenever the rewrite was not made by the agent itself. The object of the old commit is still in the repository, so its decision can be made as for any commit. An aborted rebase is not touched by this: no rewrite names its commits.
+2. *A rewrite that waits costs nothing* (M1). As built, a rewrite kept on purpose counted as work, and every `show` took the lock and ran a round until the old commit was decided, a day at most. The rule for waiting commits (§5.2) holds for it.
+3. *A chain is set aside together* (m1). Otherwise the 60-second rule ends the first half of a chain while the second lies in `events/failed/`, and `repair` puts back an event with nothing to copy.
+4. *`drain` typed by hand waits like the hook's drain* (m2). It is the same command, documented as what the hooks start; telling the two apart would need an option that no requirement names. §5.1 and the help say it.
+5. *"Nothing else in the batch" means no other pair* (m3). A link of the new commit's own event does not suppress a `rewritten` one.
+6. *Accepted as it is:* a squash whose amend events and rebase event fall on two sides of the bound of 10,000 pairs a round can get one link with a temporary origin (m4). It needs a rebase of ten thousand commits with a squash at that place.
+7. *Tests* (M2, m5): the rule that a rewrite waits while its old commit's event failed, had no room or is busy gets a test for each of the three that fails when the rule is taken out; the test of "what comes later" shows a link that arrives later; the abort test uses a commit that would have got a link.
+
+**Alternatives.** For 1: keep dropping and say that such links are found by `scan` (they are not: `scan` reads the reflog of commits that are still named). For 4: a hidden option that the hook passes.
+
