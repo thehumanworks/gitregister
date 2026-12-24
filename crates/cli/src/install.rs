@@ -9,9 +9,11 @@ pub mod step;
 use std::io::ErrorKind;
 
 use register_core::install::Program;
-use register_host::{EntryKind, Host, HostError};
+use register_host::{EntryKind, Host, HostError, Layout, Locked};
 
+use crate::advice;
 use crate::machine::Machine;
+use crate::place::{take_lock, there, wait_for_lock_of_store};
 use step::Done;
 
 /// What is at the path of a file that hooks are read from.
@@ -147,9 +149,42 @@ pub fn is_program(host: &mut impl Host, path: &str) -> bool {
     found.is_ok_and(|found| found.kind == EntryKind::File && found.mode & 0o111 != 0)
 }
 
+/// Whether there is a `gitregister` on `PATH` that runs.
+pub fn is_on_path(host: &mut impl Host) -> bool {
+    let ran = host.run("gitregister", &["--version"], b"");
+    ran.is_ok_and(|output| output.status == 0)
+}
+
 /// What the hooks are to call: the program that runs now, or when its path is of no use to them, the one on `PATH`.
 pub fn own_program(machine: &mut impl Machine) -> Program {
     let path = machine.own_path().filter(|path| is_program(machine, path));
     let program = path.and_then(|path| Program::at(&path).ok());
     program.unwrap_or_else(Program::on_path)
+}
+
+/// Takes the lock that everybody has who changes the Git hooks (DECISIONS D44). None when there is no register, for which
+/// nothing is created.
+pub fn take_lock_of_hooks(
+    machine: &mut impl Machine,
+    layout: &Layout,
+    program: &str,
+) -> Result<Option<Locked>, String> {
+    let of_host = |error| advice::of_host(&error, program);
+    if !has_register(machine, layout).map_err(of_host)? {
+        return Ok(None);
+    }
+    match wait_for_lock_of_store(machine, layout) {
+        Ok(Some(lock)) => Ok(Some(lock)),
+        Ok(None) => Err("another gitregister command is running; try again.".to_string()),
+        // Somebody deleted the register while this waited, or there is a directory without a store in it.
+        Err(HostError::NoStore) if !has_register(machine, layout).map_err(of_host)? => Ok(None),
+        Err(HostError::NoStore) => take_lock(machine, &layout.lock(), program).map(Some),
+        Err(error) => Err(of_host(error)),
+    }
+}
+
+/// Whether the directory of the register is there.
+pub fn has_register(host: &mut impl Host, layout: &Layout) -> Result<bool, HostError> {
+    let found = there(host.metadata(&layout.register()))?;
+    Ok(found.is_some_and(|found| found.kind == EntryKind::Dir))
 }

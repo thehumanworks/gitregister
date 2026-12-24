@@ -405,3 +405,176 @@ fn a_large_file_is_changed_too() {
         assert!(read(&path) == text, "{size}");
     }
 }
+
+/// Lets the variable of an agent name a directory and gives the path of the file in it.
+fn lead(world: &mut World, agent: &str, directory: &str) -> String {
+    let (variable, file) = match agent {
+        "claude-code" => ("CLAUDE_CONFIG_DIR", "settings.json"),
+        _ => ("CODEX_HOME", "hooks.json"),
+    };
+    world.env.retain(|(name, _)| name != variable);
+    let value = directory.to_string();
+    world.env.push((variable.to_string(), value));
+    format!("{directory}/{file}")
+}
+
+// REQ-INST-002, REQ-STORE-004: a settings file in a worktree of the repository would be a change of the working tree.
+// `init` and `uninstall` say what to do by hand and leave it, whichever of the worktrees it is in and by whatever name.
+#[test]
+fn no_settings_file_inside_a_worktree_is_changed() {
+    for agent in ["claude-code", "codex"] {
+        let mut world = World::new();
+        let tree = world.dir.at("tree");
+        world.git(&["worktree", "add", "-q", &tree]);
+        symlink(world.code(), world.dir.at("alias")).unwrap();
+        fs::create_dir(world.dir.at("code/deep")).unwrap();
+        symlink(world.dir.at("code/deep"), world.dir.at("deep")).unwrap();
+        let places = [
+            world.dir.at("code/.agent"),
+            format!("{tree}/.agent"),
+            world.dir.at("alias/.agent"),
+            world.dir.at("deep"),
+            world.code(),
+        ];
+        for directory in &places {
+            // With no file there, and with one.
+            for text in [None, Some("{}\n")] {
+                fs::create_dir_all(directory).unwrap();
+                let path = lead(&mut world, agent, directory);
+                if let Some(text) = text {
+                    world.put(&path, text.as_bytes(), 0o600);
+                }
+                let before = everything_but_hooks(&world);
+                // It is found, and it is named.
+                for args in [&["init"][..], &["init", "--agent", agent]] {
+                    let ran = world.run(args);
+                    assert_eq!((ran.status, ran.err.as_str()), (1, ""), "{}", ran.out);
+                    let failed = lines(&ran.out, "not possible");
+                    let start = format!("{path}: it is inside a worktree of this repository");
+                    assert!(
+                        failed.len() == 1 && failed[0].starts_with(&start),
+                        "{}",
+                        ran.out
+                    );
+                    assert!(ran.out.contains("    {\"hooks\":[{"), "{}", ran.out);
+                    let mut after = everything_but_hooks(&world);
+                    let other = world.dir.at("home");
+                    after.retain(|name, _| !name.starts_with(&other));
+                    let mut before = before.clone();
+                    before.retain(|name, _| !name.starts_with(&other));
+                    assert_eq!(after, before);
+                }
+                world.ok(&["uninstall", "--agents"]);
+                let _ = fs::remove_file(&path);
+            }
+        }
+    }
+}
+
+// REQ-INST-002, REQ-INST-004, REQ-STORE-004: handlers that somebody put there by hand count as installed, and `uninstall`
+// says which file they are in and does not take them out.
+#[test]
+fn handlers_inside_a_worktree_are_removed_by_hand() {
+    for agent in ["claude-code", "codex"] {
+        let mut world = World::new();
+        let (inside, elsewhere) = (world.dir.at("code/.agent"), world.dir.at("outside"));
+        let outside = lead(&mut world, agent, &elsewhere);
+        world.ok(&["init", "--agent", agent]);
+        let path = lead(&mut world, agent, &inside);
+        world.put(&path, read(&outside).as_bytes(), 0o600);
+        let before = read(&path);
+        let out = world.ok(&["init", "--agent", agent]);
+        assert!(lines(&out, "in place").contains(&path.as_str()), "{out}");
+
+        let out = world.ok(&["uninstall"]);
+        let left = lines(&out, "left");
+        assert!(left.len() == 1 && left[0].starts_with(&path), "{out}");
+        assert!(!left[0].contains("--agents removes them"), "{out}");
+        let ran = world.run(&["uninstall", "--agents"]);
+        assert_eq!((ran.status, ran.err.as_str()), (1, ""), "{}", ran.out);
+        let failed = lines(&ran.out, "not possible");
+        let start = format!("{path}: it is inside a worktree of this repository");
+        assert!(
+            failed.len() == 1 && failed[0].starts_with(&start),
+            "{}",
+            ran.out
+        );
+        assert!(failed[0].contains("by hand"), "{}", ran.out);
+        assert_eq!(read(&path), before);
+    }
+}
+
+// REQ-INST-002: a directory beside a worktree whose name begins like it is outside.
+#[test]
+fn a_directory_beside_a_worktree_is_outside() {
+    let mut world = World::new();
+    let directory = world.dir.at("code-agent");
+    fs::create_dir(&directory).unwrap();
+    let path = lead(&mut world, "codex", &directory);
+    let out = world.ok(&["init"]);
+    assert!(lines(&out, "created").contains(&path.as_str()), "{out}");
+    let out = world.ok(&["uninstall", "--agents"]);
+    assert!(
+        lines(&out, "removed from").contains(&path.as_str()),
+        "{out}"
+    );
+}
+
+// REQ-INST-002, REQ-STORE-004: from a linked worktree the main one is a worktree too, wherever the configuration says that
+// it is, and so is a linked one of a bare repository, in which a named agent gets its hooks.
+#[test]
+fn every_worktree_counts_from_wherever_the_command_runs() {
+    let mut world = World::new();
+    let (tree, bare, far) = (
+        world.dir.at("tree"),
+        world.dir.at("bare"),
+        world.dir.at("far"),
+    );
+    world.git(&["worktree", "add", "-q", &tree]);
+    world.git(&["push", "-q", "origin", "main"]);
+    let of_bare = world.dir.at("tree-of-bare");
+    world.git(&["-C", &bare, "worktree", "add", "-q", &of_bare, "main"]);
+    fs::create_dir(&far).unwrap();
+    let main = world.code();
+    let cases = [
+        (&tree, &main, None, true),
+        (&bare, &of_bare, None, true),
+        (&bare, &bare, None, false),
+        (&main, &of_bare, None, false),
+        // The files of the main worktree are elsewhere now.
+        (&tree, &far, Some(&far), true),
+        (&tree, &main, Some(&far), false),
+    ];
+    for (from, inside, worktree, is_inside) in cases {
+        if let Some(worktree) = worktree {
+            world.git(&["config", "core.worktree", worktree]);
+        }
+        let directory = format!("{inside}/.agent");
+        fs::create_dir_all(&directory).unwrap();
+        let path = lead(&mut world, "codex", &directory);
+        let ran = world.run(&["-C", from, "init", "--agent", "codex"]);
+        let failed = lines(&ran.out, "not possible");
+        let is_refused = failed.iter().any(|line| line.contains("inside a worktree"));
+        assert_eq!(
+            is_refused, is_inside,
+            "{from} {inside}: {}{}",
+            ran.out, ran.err
+        );
+        assert_eq!(fs::exists(&path).unwrap(), !is_inside, "{from} {inside}");
+        fs::remove_dir_all(&directory).unwrap();
+    }
+}
+
+// REQ-INST-002: a directory that is not there and would be inside a worktree is not one that `--agent` could create.
+#[test]
+fn no_option_is_named_that_would_not_help() {
+    let mut world = World::new();
+    let (inside, outside) = (world.dir.at("code/agent"), world.dir.at("agent"));
+    for (directory, helps) in [(inside, false), (outside, true)] {
+        lead(&mut world, "codex", &directory);
+        let out = world.ok(&["init"]);
+        assert!(out.contains(&format!("{directory} is not there")), "{out}");
+        assert_eq!(out.contains("--agent codex' creates it"), helps, "{out}");
+        assert!(!fs::exists(&directory).unwrap());
+    }
+}

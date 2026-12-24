@@ -3,6 +3,7 @@
 
 mod agent;
 mod agent_properties;
+mod call;
 mod hook_file;
 #[path = "../support/mod.rs"]
 mod support;

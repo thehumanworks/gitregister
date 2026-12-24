@@ -416,7 +416,7 @@ fn the_configuration_takes_the_hooks_of_gitregister_and_nothing_else() {
     let mut host = host(&code);
     let mut fake = FakeHost::new();
     let section = "hook.gitregister-post-commit";
-    let refused: [&[&str]; 14] = [
+    let refused: [&[&str]; 20] = [
         &["config", "--local", "core.hooksPath", "x"],
         &[
             "config",
@@ -449,6 +449,27 @@ fn the_configuration_takes_the_hooks_of_gitregister_and_nothing_else() {
         &["config", "--local", "--remove-section", "core"],
         &["config", "--local", "--remove-section", "hook.other"],
         &["config", "--global", "--remove-section", section],
+        &["config", "--local", "--unset-all", "core.bare"],
+        &["config", "--local", "--unset-all", "hook.other.event"],
+        &["config", "--local", "--unset-all", section],
+        &[
+            "config",
+            "--local",
+            "--unset-all",
+            "hook.gitregister-post-commit.note",
+        ],
+        &[
+            "config",
+            "--global",
+            "--unset-all",
+            "hook.gitregister-post-commit.event",
+        ],
+        &[
+            "config",
+            "--local",
+            "--unset",
+            "hook.gitregister-post-commit.event",
+        ],
         &[
             "-c",
             "hook.gitregister-probe.event=post-commit",
@@ -477,6 +498,22 @@ fn the_configuration_takes_the_hooks_of_gitregister_and_nothing_else() {
     }
     let remove = ["config", "--local", "--remove-section", section];
     assert_eq!(status(&mut host, Repo::Code, &remove), 0);
+    assert_eq!(fs::read(&config).unwrap(), before);
+    // Key by key, as in a section where somebody has another key.
+    for name in ["command", "event"] {
+        let key = format!("{section}.{name}");
+        assert_eq!(
+            status(&mut host, Repo::Code, &["config", "--local", &key, "x"]),
+            0
+        );
+        let unset = ["config", "--local", "--unset-all", &key];
+        assert_eq!(status(&mut host, Repo::Code, &unset), 0);
+        // Git says with this status that the key is not there.
+        assert_eq!(status(&mut host, Repo::Code, &unset), 5);
+    }
+    let enabled = format!("{section}.enabled");
+    let unset = ["config", "--local", "--unset-all", &enabled];
+    assert_eq!(status(&mut host, Repo::Code, &unset), 5);
     assert_eq!(fs::read(&config).unwrap(), before);
     // This Git runs configured hooks, and says so without running one.
     let listed = ask(&mut host, Repo::Code, &HOOK_PROBE, b"");

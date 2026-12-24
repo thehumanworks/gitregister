@@ -222,7 +222,7 @@ pub const HOOKS: Opt = Opt {
     summary: "How to install the Git hooks: files or config",
 };
 
-/// Whether `init` may change a directory that other repositories may use.
+/// Whether `init` and `uninstall` may change a directory that other repositories may use.
 pub const SHARED_HOOKS: Opt = Opt {
     name: "--shared-hooks",
     value: None,
@@ -494,10 +494,10 @@ pub const COMMANDS: &[Command] = &[
         action: Action::Uninstall,
         summary: "Remove the hooks from this repository",
         positionals: &[],
-        options: &[AGENTS, DELETE_DATA],
+        options: &[AGENTS, SHARED_HOOKS, DELETE_DATA],
         json: false,
         help: &[
-            "Removes what 'init' put into the hook files and the configuration of this repository, and nothing else. A file that only 'init' wrote is deleted.",
+            "Removes what 'init' put into the hook files and the configuration of this repository, and nothing else. A file that only 'init' wrote is deleted. Lines in a directory that core.hooksPath names can serve other repositories: they are listed, and removed only with --shared-hooks.",
             "The agents' hooks serve every repository and stay unless --agents is given. The recorded sessions and links stay unless --delete-data is given; then they are gone for good.",
             "The exit status is 1 when something was not possible; the rest is done.",
         ],

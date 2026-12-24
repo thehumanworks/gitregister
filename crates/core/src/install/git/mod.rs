@@ -1,10 +1,12 @@
 //! The hooks of Git: what calls the program from each, in a hook file or in the configuration.
 
+mod call;
 mod file;
 mod way;
 
 use super::Program;
 
+pub use call::calls;
 pub use file::{Holds, Reason, Removal, add, holds, program, remove};
 pub use way::{Asked, Found, Mechanism, Refusal, Way, choose};
 

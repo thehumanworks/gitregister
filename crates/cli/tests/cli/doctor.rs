@@ -445,7 +445,7 @@ fn the_lock_is_free_or_held_or_not_supported() {
     host.append("/code/.git/register/lock", b"").unwrap();
     host.without_locks = true;
     // The three questions about hooks.
-    let hooks_path = "config --get --type=path --show-scope -z core.hooksPath";
+    let hooks_path = "config --get --type=path -z core.hooksPath";
     let settings = "config --get-regexp --local -z ^hook\\.gitregister-";
     for args in [hooks_path, settings] {
         let args: Vec<&str> = args.split(' ').collect();

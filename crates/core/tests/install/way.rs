@@ -41,6 +41,7 @@ fn the_first_way_that_applies_is_taken() {
                 hooks_path_is_set,
                 hooks,
                 git_runs_configured_hooks,
+                a_section_is_taken: false,
             };
             let ask = |mechanism, shared_hooks| {
                 let asked = Asked {
@@ -62,10 +63,43 @@ fn the_first_way_that_applies_is_taken() {
     }
 }
 
+// REQ-INST-001: beside a section of somebody the configuration is no way, and the choice is that of a Git that does not
+// run configured hooks. Only the reason for the refusal is another.
+#[test]
+fn a_section_of_somebody_rules_the_configuration_out() {
+    for hooks_path_is_set in [false, true] {
+        for hooks in [[Nothing; 4], [OnlyOurs; 4], [Other; 4]] {
+            for shared_hooks in [false, true] {
+                for mechanism in [None, Some(Mechanism::Files), Some(Mechanism::Configuration)] {
+                    let asked = Asked {
+                        mechanism,
+                        shared_hooks,
+                    };
+                    let found = |git_runs_configured_hooks, a_section_is_taken| Found {
+                        hooks_path_is_set,
+                        hooks,
+                        git_runs_configured_hooks,
+                        a_section_is_taken,
+                    };
+                    let expected = choose(&found(false, false), &asked);
+                    assert_eq!(choose(&found(false, true), &asked), expected);
+                    let expected = match expected {
+                        Err(Refusal::ConfigurationNotRun) => Err(Refusal::SectionTaken),
+                        other => other,
+                    };
+                    assert_eq!(choose(&found(true, true), &asked), expected);
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn a_refusal_names_the_option_that_helps() {
     let shared = Refusal::SharedDirectory.to_string();
     assert!(shared.contains("--shared-hooks"));
     let not_run = Refusal::ConfigurationNotRun.to_string();
     assert!(not_run.contains("--hooks files"));
+    let taken = Refusal::SectionTaken.to_string();
+    assert!(taken.contains("--hooks files"));
 }

@@ -1,15 +1,19 @@
 //! The four Git hooks: what is there now in each of the three ways, and moving from that to one of them, or to none.
 
+mod kept;
+pub mod setting;
+
 use register_core::install::git::{
-    self, Found, Holds, Hook, Removal, Way, add, holds, program as program_in, remove,
+    self, Found, Holds, Hook, Removal, Way, add, calls, holds, program as program_in, remove,
 };
 use register_core::install::{Change, Program};
 use register_host::{EntryKind, HOOK_PROBE, Host, HostError, Layout, Repo};
 
 use super::step::{ByHand, Done, Step};
 use super::{Edit, File, Manner, look};
+use setting::{Owner, Setting, answer};
 
-/// The most that is read of a hook file.
+/// The most that is read of a hook file. Nothing larger is written either: nobody could take the lines out again.
 const MOST_READ: u64 = 1024 * 1024;
 
 /// The mode of a hook file that is created.
@@ -27,20 +31,8 @@ pub struct Directory {
 /// Where `core.hooksPath` leads, when that is not the repository's own directory.
 pub struct HooksPath {
     pub value: String,
-    /// Whether the setting is one of this repository, and not one of the user or the system.
-    pub is_own_setting: bool,
     /// None when the value is empty, or relative and there is no worktree that it starts at.
     pub directory: Option<Directory>,
-}
-
-/// What the configuration of the repository has in the section of one hook.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Setting {
-    commands: Vec<String>,
-    events: Vec<String>,
-    is_disabled: bool,
-    /// Whether it has a key that `init` never writes.
-    has_others: bool,
 }
 
 /// Everything about the four hooks.
@@ -54,25 +46,6 @@ pub struct State {
     pub git_runs_configured_hooks: bool,
 }
 
-impl Setting {
-    pub fn is_there(&self) -> bool {
-        *self != Setting::default()
-    }
-
-    /// The program that Git runs because of it, when it is all that this version writes.
-    pub fn program(&self, hook: Hook) -> Option<Program> {
-        let [command] = self.commands.as_slice() else {
-            return None;
-        };
-        (self.is_whole(hook)).then(|| hook.configured(command))?
-    }
-
-    /// Whether there is one command, and Git runs it for the hook.
-    fn is_whole(&self, hook: Hook) -> bool {
-        self.commands.len() == 1 && self.events == [hook.name()] && !self.is_disabled
-    }
-}
-
 impl State {
     pub fn look(host: &mut impl Host, layout: &Layout) -> Result<State, HostError> {
         let own = directory(host, format!("{}/hooks", layout.common_dir), true);
@@ -80,7 +53,7 @@ impl State {
             config: format!("{}/config", layout.common_dir),
             hooks_path: hooks_path(host, layout, &own.path)?,
             own,
-            settings: settings(host)?,
+            settings: setting::look(host)?,
             git_runs_configured_hooks: probe(host)?,
         })
     }
@@ -95,7 +68,15 @@ impl State {
                 File::Other { .. } => Holds::Other,
             }),
             git_runs_configured_hooks: self.git_runs_configured_hooks,
+            a_section_is_taken: !self.taken().is_empty(),
         }
+    }
+
+    /// The sections that have the names of ours and a command of somebody else.
+    pub fn taken(&self) -> Vec<String> {
+        let hooks = Hook::ALL.into_iter().zip(&self.settings);
+        let taken = hooks.filter(|(hook, setting)| setting.owner(*hook) == Owner::Somebody);
+        taken.map(|(hook, _)| hook.section()).collect()
     }
 
     /// The directory whose files Git runs, if it is known.
@@ -108,7 +89,7 @@ impl State {
 
     /// Puts all four hooks in place in one way, and takes away what is there in another. Each hook is first there in the
     /// new way and then gone in the old one, so that no commit falls between them. `may_change_shared` is whether the
-    /// user allowed changes in a directory that `core.hooksPath` names.
+    /// user allowed changes in a directory that `core.hooksPath` names. The caller has the lock.
     pub fn install(
         &self,
         host: &mut impl Host,
@@ -122,8 +103,25 @@ impl State {
             Way::OwnFiles => Some(&self.own),
             Way::Lines => self.in_use(),
         };
+        // `None` when the lines there are taken away too.
+        let why_left = format!(
+            "it has lines of gitregister that do nothing as they are; '{} --hooks files --shared-hooks' writes them again, for every repository that uses the directory",
+            manner.command
+        );
+        let why_left = (!may_change_shared).then_some(why_left.as_str());
         let mut steps = Vec::new();
         for (at, hook) in Hook::ALL.into_iter().enumerate() {
+            let kept = match way {
+                Way::Configuration => self.keep(host, at, hook, may_change_shared, manner),
+                Way::OwnFiles | Way::Lines => None,
+            };
+            if let Some(kept) = kept {
+                steps.push(kept.step);
+                if kept.is_in_effect {
+                    steps.extend(self.unset(host, at, hook, manner));
+                }
+                continue;
+            }
             let step = match target {
                 Some(directory) => directory.add(host, at, hook, program, manner),
                 None => self.set(host, at, hook, program, manner),
@@ -141,50 +139,62 @@ impl State {
                 steps.extend(self.own.take(host, at, hook, manner));
             }
             if way != Way::Lines {
-                steps.extend(self.take_shared(host, at, hook, may_change_shared, manner));
+                steps.extend(self.take_shared(host, at, hook, why_left, manner));
             }
         }
         steps
     }
 
-    /// Takes everything away, whatever the way. `may_change_shared` is as in `install`.
+    /// Takes everything away, whatever the way, but for the lines in a directory that `core.hooksPath` names when
+    /// `why_left` says why they stay (DECISIONS D44). The caller has the lock, if there is a register.
     pub fn uninstall(
         &self,
         host: &mut impl Host,
-        may_change_shared: bool,
+        why_left: Option<&str>,
         manner: &Manner<'_>,
     ) -> Vec<Step> {
         let mut steps = Vec::new();
         for (at, hook) in Hook::ALL.into_iter().enumerate() {
             steps.extend(self.unset(host, at, hook, manner));
             steps.extend(self.own.take(host, at, hook, manner));
-            steps.extend(self.take_shared(host, at, hook, may_change_shared, manner));
+            steps.extend(self.take_shared(host, at, hook, why_left, manner));
         }
         steps
     }
 
-    /// Takes the lines out of a hook in the directory that `core.hooksPath` names. When that setting is not one of this
-    /// repository, others use the lines too, and they stay unless the user said otherwise.
+    /// The keys of the events that have no command, at which Git gives up.
+    pub fn events_alone(&self) -> Vec<String> {
+        let hooks = Hook::ALL.into_iter().zip(&self.settings);
+        let alone = hooks.filter(|(_, setting)| setting.is_event_alone());
+        alone
+            .map(|(hook, _)| format!("{}.event", hook.section()))
+            .collect()
+    }
+
+    /// Whether a hook in the directory that `core.hooksPath` names has lines of `init`.
+    pub fn has_shared_lines(&self) -> bool {
+        let directory = self.hooks_path.as_ref();
+        let directory = directory.and_then(|hooks_path| hooks_path.directory.as_ref());
+        directory.is_some_and(|directory| directory.files.iter().any(has_lines))
+    }
+
+    /// Takes the lines out of a hook in the directory that `core.hooksPath` names, or says why they are left there.
     fn take_shared(
         &self,
         host: &mut impl Host,
         at: usize,
         hook: Hook,
-        may_change_shared: bool,
+        why_left: Option<&str>,
         manner: &Manner<'_>,
     ) -> Option<Step> {
-        let hooks_path = self.hooks_path.as_ref()?;
-        let directory = hooks_path.directory.as_ref()?;
-        if hooks_path.is_own_setting || may_change_shared {
+        let directory = self.hooks_path.as_ref()?.directory.as_ref()?;
+        let Some(why) = why_left else {
             return directory.take(host, at, hook, manner);
-        }
-        let file = directory.files.get(at)?;
-        if !has_lines(file) {
-            return None;
-        }
-        let why = "it has lines of gitregister that other repositories use too; delete them by hand when no repository needs them";
-        let path = directory.path_of(hook);
-        Some(Step::new(hook.name(), &path, Done::Left(why.to_string())))
+        };
+        has_lines(directory.files.get(at)?).then(|| {
+            let path = directory.path_of(hook);
+            Step::new(hook.name(), &path, Done::Left(why.to_string()))
+        })
     }
 
     fn step(&self, hook: Hook, done: Done) -> Step {
@@ -205,36 +215,21 @@ impl State {
     ) -> Step {
         let default = Setting::default();
         let old = self.settings.get(at).unwrap_or(&default);
-        if old.program(hook).as_ref() == Some(program) {
-            return self.step(hook, Done::InPlace);
-        }
-        let done = match old.is_there() {
-            true => Done::Updated,
-            false => Done::Added,
+        let done = match old.owner(hook) {
+            // The choice of the way has seen to it that this is not so.
+            Owner::Somebody => return self.step(hook, Done::NotPossible(TAKEN.to_string())),
+            Owner::Ours if old.program(hook).as_ref() == Some(program) => Done::InPlace,
+            Owner::Ours => Done::Updated,
+            Owner::Nobody => Done::Added,
         };
-        if manner.is_plan {
+        if manner.is_plan || done == Done::InPlace {
             return self.step(hook, done);
         }
-        // The command comes first: an event without a command stops every commit.
-        let [command, event] = hook.configuration(program);
-        let section = hook.section();
-        let mut runs: Vec<Vec<&str>> = Vec::new();
-        if old.is_there() && !old.is_whole(hook) {
-            runs.push(vec!["config", "--local", "--remove-section", &section]);
-        }
-        runs.push(vec!["config", "--local", &command.0, &command.1]);
-        if !old.is_whole(hook) {
-            runs.push(vec!["config", "--local", &event.0, &event.1]);
-        }
-        for args in runs {
-            if let Err(why) = change(host, &args) {
-                return self.step(hook, Done::NotPossible(why));
-            }
-        }
-        self.step(hook, done)
+        let set = old.set(host, hook, program);
+        self.step(hook, set.map_or_else(Done::NotPossible, |()| done))
     }
 
-    /// Removes the section of a hook, in one step.
+    /// Takes the keys of a hook out of the configuration, or says that they are somebody else's.
     fn unset(
         &self,
         host: &mut impl Host,
@@ -242,31 +237,25 @@ impl State {
         hook: Hook,
         manner: &Manner<'_>,
     ) -> Option<Step> {
-        let is_there = self.settings.get(at).is_some_and(Setting::is_there);
-        if !is_there {
-            return None;
-        }
-        let args = ["config", "--local", "--remove-section", &hook.section()];
-        let done = match manner.is_plan {
-            true => Ok(()),
-            false => change(host, &args),
+        let setting = self.settings.get(at)?;
+        let done = match setting.owner(hook) {
+            Owner::Nobody => return None,
+            Owner::Somebody => Done::Left(TAKEN.to_string()),
+            Owner::Ours if manner.is_plan => Done::Removed,
+            Owner::Ours => {
+                let unset = setting.unset(host, hook);
+                unset.map_or_else(Done::NotPossible, |()| Done::Removed)
+            }
         };
-        let done = done.map_or_else(Done::NotPossible, |()| Done::Removed);
         Some(self.step(hook, done))
     }
 }
 
-/// Runs a command that changes the configuration.
-fn change(host: &mut impl Host, args: &[&str]) -> Result<(), String> {
-    match host.git(Repo::Code, args, b"") {
-        Ok(output) if output.status == 0 => Ok(()),
-        Ok(output) => Err(format!(
-            "'git config' ended with status {}; check that the file can be written and that no other program has it locked",
-            output.status
-        )),
-        Err(error) => Err(error.to_string()),
-    }
-}
+/// Why a section with the name of one of ours is not changed.
+const TAKEN: &str = "it has a command that is not of gitregister, so it is somebody else's";
+
+/// Why a hook with a call of a person is not changed.
+const BY_HAND: &str = "it calls gitregister already, in a line that was added by hand";
 
 /// Whether a file has lines of `init`, whole or damaged.
 fn has_lines(file: &File) -> bool {
@@ -274,14 +263,10 @@ fn has_lines(file: &File) -> bool {
     without.is_some_and(|without| without != Ok(Removal::Unchanged))
 }
 
-/// Whether a person put a call into the file of a hook by hand, as `init` asks for where it cannot do it itself. How it is
-/// written there is not known, so the two words of every such call have to do.
+/// Whether a person put a call into the file of a hook by hand, as `init` asks for where it cannot do it itself.
 fn has_call_by_hand(file: &File, hook: Hook) -> bool {
-    let Some(bytes) = file.bytes().filter(|_| !has_lines(file)) else {
-        return false;
-    };
-    let text = String::from_utf8_lossy(bytes);
-    text.contains("gitregister") && text.contains(&format!("hook {}", hook.name()))
+    let bytes = file.bytes().filter(|_| !has_lines(file));
+    bytes.is_some_and(|bytes| calls(bytes, hook))
 }
 
 impl Directory {
@@ -296,16 +281,21 @@ impl Directory {
         if !has_lines(file) {
             return None;
         }
-        if matches!(file, File::Regular { mode, .. } if mode & EXECUTABLE == 0) {
+        if !self.is_run(at) {
             return Some(Err("is not executable, so Git does not run it"));
         }
         let program = file.bytes().and_then(|bytes| program_in(bytes, hook));
         Some(program.ok_or("has lines of gitregister that are not as this version writes them"))
     }
 
-    /// Whether a person put a call of the program into the file of a hook.
+    /// Whether Git runs what is at the name of a hook, as far as its mode says. It passes over a file without the bits.
+    fn is_run(&self, at: usize) -> bool {
+        !matches!(self.files.get(at), Some(File::Regular { mode, .. }) if mode & EXECUTABLE == 0)
+    }
+
+    /// Whether a person put a call of the program into the file of a hook that Git runs.
     pub fn is_by_hand(&self, at: usize, hook: Hook) -> bool {
-        let file = self.files.get(at);
+        let file = self.files.get(at).filter(|_| self.is_run(at));
         file.is_some_and(|file| has_call_by_hand(file, hook))
     }
 
@@ -323,8 +313,7 @@ impl Directory {
         manner: &Manner<'_>,
     ) -> Step {
         if self.is_by_hand(at, hook) {
-            let why = "it calls gitregister already, in a line that was added by hand";
-            return self.step(hook, Done::Left(why.to_string()));
+            return self.step(hook, Done::Left(BY_HAND.to_string()));
         }
         let by_hand = |why: String| Step {
             by_hand: Some(ByHand {
@@ -350,6 +339,16 @@ impl Directory {
             Err(reason @ git::Reason::NotAShellScript) => return by_hand(reason.to_string()),
             Err(reason) => return self.step(hook, Done::NotPossible(reason.to_string())),
         };
+        if new.len() as u64 > MOST_READ {
+            let why = format!(
+                "with the lines of gitregister it would be larger than {MOST_READ} bytes, and a hook of that size is not read"
+            );
+            // Another line by hand would be a second call beside the lines that are there.
+            return match self.files.get(at).is_some_and(has_lines) {
+                true => self.step(hook, Done::NotPossible(why)),
+                false => by_hand(why),
+            };
+        }
         let done = match self.files.get(at) {
             None | Some(File::Nothing) => Done::Created,
             Some(file) if has_lines(file) => Done::Updated,
@@ -429,20 +428,11 @@ fn hooks_path(
     layout: &Layout,
     own: &str,
 ) -> Result<Option<HooksPath>, HostError> {
-    let args = [
-        "config",
-        "--get",
-        "--type=path",
-        "--show-scope",
-        "-z",
-        "core.hooksPath",
-    ];
+    let args = ["config", "--get", "--type=path", "-z", "core.hooksPath"];
     let Some(output) = answer(host, &args)? else {
         return Ok(None);
     };
-    let mut parts = output.split('\0');
-    let scope = parts.next().unwrap_or_default();
-    let value = parts.next().unwrap_or_default().to_string();
+    let value = output.split('\0').next().unwrap_or_default().to_string();
     let path = match &layout.worktree {
         _ if value.is_empty() => None,
         _ if value.starts_with('/') => Some(value.clone()),
@@ -460,60 +450,9 @@ fn hooks_path(
         }
     }
     Ok(Some(HooksPath {
-        is_own_setting: matches!(scope, "local" | "worktree"),
         directory: path.map(|path| directory(host, path, false)),
         value,
     }))
-}
-
-/// Reads the sections of the four hooks in the repository's own configuration.
-fn settings(host: &mut impl Host) -> Result<[Setting; 4], HostError> {
-    let mut settings = Hook::ALL.map(|_| Setting::default());
-    let args = [
-        "config",
-        "--get-regexp",
-        "--local",
-        "-z",
-        "^hook\\.gitregister-",
-    ];
-    let output = answer(host, &args)?.unwrap_or_default();
-    for entry in output.split_terminator('\0') {
-        // A key without a value stands for true.
-        let (key, value) = entry.split_once('\n').unwrap_or((entry, "true"));
-        let Some((section, name)) = key.rsplit_once('.') else {
-            continue;
-        };
-        let hooks = Hook::ALL.into_iter().zip(&mut settings);
-        let Some((_, setting)) = hooks
-            .into_iter()
-            .find(|(hook, _)| hook.section() == section)
-        else {
-            continue;
-        };
-        match name {
-            "command" => setting.commands.push(value.to_string()),
-            "event" => setting.events.push(value.to_string()),
-            "enabled" => {
-                let value = value.to_ascii_lowercase();
-                setting.is_disabled = ["false", "no", "off", "0", ""].contains(&value.as_str());
-            }
-            _ => setting.has_others = true,
-        }
-    }
-    Ok(settings)
-}
-
-/// What `git config` prints, or none when there is no such key.
-fn answer(host: &mut impl Host, args: &[&str]) -> Result<Option<String>, HostError> {
-    let output = host.git(Repo::Code, args, b"")?;
-    match output.status {
-        0 => Ok(Some(String::from_utf8_lossy(&output.stdout).into_owned())),
-        1 => Ok(None),
-        status => Err(HostError::GitFailed {
-            operation: "config",
-            status,
-        }),
-    }
 }
 
 /// The status with which Git gives up.

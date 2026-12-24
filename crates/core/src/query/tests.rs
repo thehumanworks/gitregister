@@ -1,6 +1,7 @@
 //! How much work an answer takes, which no public function tells.
 
 use std::cell::Cell;
+use std::time::{Duration, Instant};
 
 use super::*;
 use crate::ids::RecordId;
@@ -22,6 +23,16 @@ fn answer(session: &SessionKey, void: &RecordId, at: u64) -> Record {
     let kind = LinkKind::Manual;
     let link = Link::new(commit(), session.clone(), kind, vec![], None, after, at);
     Record::new(Body::Link(link.unwrap())).unwrap()
+}
+
+/// The least of ten times: whatever else the machine does can only add to one.
+fn quickest(mut work: impl FnMut()) -> Duration {
+    let times = (0..10).map(|_| {
+        let start = Instant::now();
+        work();
+        start.elapsed()
+    });
+    times.min().unwrap()
 }
 
 // REQ-LINK-009, REQ-NFR-005: the history of 2,000 pairs of one commit, each withdrawn twice and linked again once, takes one
@@ -54,6 +65,14 @@ fn the_withdrawals_of_a_commit_are_read_once() {
     let mut found = withdrawals(voids, &pairs);
     assert_eq!(looks.get(), 2 * PAIRS);
     assert_eq!(found.len(), keys.len());
+    // The whole query is not only that helper, and what it reads cannot be counted from outside. So it is held against
+    // what one scan for each pair costs, which takes ten times as long here.
+    let scans = quickest(|| {
+        let looks = pairs.iter().map(|_| voids_of(&ledger, &commit).count());
+        assert_eq!(looks.sum::<usize>(), 2 * keys.len() * keys.len());
+    });
+    let whole = quickest(|| drop(commit_sessions(&ledger, &commit, true)));
+    assert!(whole * 2 < scans, "{whole:?}, and the scans {scans:?}");
     let answer = commit_sessions(&ledger, &commit, true);
     assert_eq!(answer.sessions.len(), keys.len());
     for (number, key) in (0..).zip(&keys) {

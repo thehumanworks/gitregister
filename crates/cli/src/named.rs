@@ -117,20 +117,30 @@ pub fn known(
         }
     }
     // A session that was never captured is known by its links alone, and a link is filed under its commit.
-    let ledger = whole_ledger(&mut store, head).map_err(of_store)?;
-    match (name, ledger) {
-        (Name::Digits(start), Some(ledger)) => with_start(&ledger, start),
-        (Name::Digits(_), None) => name
-            .among_captured(machine, layout, head, program)
-            .map(Some),
-        (Name::Key(key), Some(ledger)) => {
-            let is_linked = ledger.pairs().iter().any(|pair| pair.session() == key);
-            Ok(is_linked.then(|| key.clone()))
-        }
-        (Name::Key(key), None) => Err(format!(
-            "no captured or purged session has the key '{}', and the register is too large to look for it among the links. Capture the session, for example with '{program} import', then run the command again.",
-            repeated(key.as_str())
+    let Some(ledger) = whole_ledger(&mut store, head).map_err(of_store)? else {
+        return match name {
+            Name::Digits(_) => name
+                .among_captured(machine, layout, head, program)
+                .map(Some),
+            Name::Key(key) => Err(format!(
+                "no captured or purged session has the key '{}', and the register is too large to look for it among the links. Capture the session, for example with '{program} import', then run the command again.",
+                repeated(key.as_str())
+            )),
+        };
+    };
+    let is_linked = |key: &SessionKey| ledger.pairs().iter().any(|pair| pair.session() == key);
+    let (given, found) = match name {
+        Name::Digits(start) => (start.as_str(), with_start(&ledger, start)?),
+        Name::Key(key) => (key.as_str(), Some(key.clone())),
+    };
+    // A list also has the sessions that only a record of a newer version is about. Nothing is known of those.
+    let found = found.filter(|key| ledger.session(key).is_some() || is_linked(key));
+    match found {
+        None if ledger.unknown_format() > 0 => Err(format!(
+            "whether a session '{}' is recorded here cannot be told: the register has records written by a newer gitregister that this one cannot read, and nothing was changed. Update gitregister, then run the command again.",
+            repeated(given)
         )),
+        found => Ok(found),
     }
 }
 

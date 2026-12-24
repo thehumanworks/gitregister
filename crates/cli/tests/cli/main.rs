@@ -143,6 +143,8 @@ impl Fixture {
         let dir = TempDir::new();
         let code = dir.at("code");
         make_repository(&code, object_format);
+        git(&code, &["config", "gc.auto", "0"]);
+        git(&code, &["config", "maintenance.auto", "false"]);
         Fixture { dir, code }
     }
 

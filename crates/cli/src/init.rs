@@ -11,7 +11,7 @@ use crate::advice;
 use crate::install::agents::{self, REVIEW};
 use crate::install::git_hooks::State;
 use crate::install::step::{Done, Step};
-use crate::install::{Manner, own_program};
+use crate::install::{Manner, own_program, take_lock_of_hooks};
 use crate::machine::Machine;
 use crate::output::{Answer, Status, object};
 use crate::place::{StoreState, enter, store_state};
@@ -71,10 +71,22 @@ pub fn run(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Answ
     }
     let done = match layout.is_bare {
         true => {
-            in_bare(machine, &wishes, is_plan, &mut report, program);
+            in_bare(machine, &layout, &wishes, is_plan, &mut report, program);
             Ok(())
         }
-        false => hooks(machine, &layout, &wishes, is_plan, &mut report, program),
+        // A plan changes nothing, so it waits for nobody.
+        false if is_plan => hooks(machine, &layout, &wishes, is_plan, &mut report, program),
+        false => match take_lock_of_hooks(machine, &layout, program) {
+            Ok(Some(_)) => {
+                let done = hooks(machine, &layout, &wishes, is_plan, &mut report, program);
+                let _ = machine.unlock(&layout.lock());
+                done
+            }
+            Ok(None) => Err(format!(
+                "somebody deleted the register at this moment, so no hook was installed. Run '{program} init' again."
+            )),
+            Err(problem) => Err(problem),
+        },
     };
     match (&done, is_plan) {
         (Err(_), _) => {}
@@ -212,6 +224,7 @@ fn store(
 /// records nothing. An agent that was named gets its own all the same, because they serve every repository of the user.
 fn in_bare(
     machine: &mut impl Machine,
+    layout: &Layout,
     wishes: &Wishes,
     is_plan: bool,
     report: &mut Report,
@@ -231,10 +244,18 @@ fn in_bare(
         is_plan,
         command: &command,
     };
-    agents(machine, &wishes.agents, &own, &manner, report, program);
+    agents(
+        machine,
+        layout,
+        &wishes.agents,
+        &own,
+        &manner,
+        report,
+        program,
+    );
 }
 
-/// Puts the hooks in place.
+/// Puts the hooks in place. From the first look at what is there to the last change the caller has the lock.
 fn hooks(
     machine: &mut impl Machine,
     layout: &Layout,
@@ -258,9 +279,16 @@ fn hooks(
         is_plan,
         command: &command,
     };
+    let steps = state.install(machine, way, &own, wishes.choice.shared_hooks, &manner);
+    // Where the lines in a directory of somebody else serve this repository too, they stay its way.
+    let is_set = |step: &Step| step.setting.is_some() && step.done != Done::Removed;
+    let (way, hooks) = match way {
+        Way::Configuration if !steps.iter().any(is_set) => (Way::Lines, "Hooks that init writes"),
+        way => (way, "The hooks"),
+    };
     report.line(match own.path() {
-        Some(path) => format!("The hooks run {path}, or if it is gone the gitregister on PATH."),
-        None => "The hooks run the gitregister on PATH.".to_string(),
+        Some(path) => format!("{hooks} run {path}, or if it is gone the gitregister on PATH."),
+        None => format!("{hooks} run the gitregister on PATH."),
     });
     report.program(&own);
 
@@ -276,18 +304,26 @@ fn hooks(
         ),
     };
     report.line(heading);
-    let steps = state.install(machine, way, &own, wishes.choice.shared_hooks, &manner);
     let steps = report.steps(&steps, "hook", is_plan);
     let git_hooks = object([("way", text(name)), ("hooks", steps)]);
     report.member("gitHooks", git_hooks);
 
-    agents(machine, &wishes.agents, &own, &manner, report, program);
+    agents(
+        machine,
+        layout,
+        &wishes.agents,
+        &own,
+        &manner,
+        report,
+        program,
+    );
     Ok(())
 }
 
 /// Puts the handlers into the files of the agents.
 fn agents(
     machine: &mut impl Machine,
+    layout: &Layout,
     wanted: &Agents,
     own: &Program,
     manner: &Manner<'_>,
@@ -305,10 +341,15 @@ fn agents(
     let mut steps = Vec::new();
     for agent in wanted {
         let name = agent.name();
-        steps.push(match agents::place(machine, agent) {
+        steps.push(match agents::place_to_change(machine, layout, agent) {
             Err(why) if are_named => Step::without_path(name, Done::NotPossible(why)),
             Err(why) => Step::without_path(name, Done::Left(why)),
             Ok(place) if place.is_found || are_named => place.install(machine, own, manner),
+            // Its name would not help either.
+            Ok(place) if place.why_not.is_some() => {
+                let why = format!("{} is not there", place.directory);
+                place.step(Done::Left(why))
+            }
             Ok(place) => {
                 let why = format!(
                     "{} is not there; '{program} init --agent {name}' creates it",
@@ -329,12 +370,20 @@ fn agents(
 
 /// The words for a refusal, after which no hook is installed.
 fn refused(refusal: Refusal, state: &State, program: &str) -> String {
-    let set = match (&refusal, &state.hooks_path) {
+    let mut more = match (&refusal, &state.hooks_path) {
         (Refusal::SharedDirectory, Some(path)) => format!(
             " It is {:?}; 'git config --show-origin core.hooksPath' says where it is set.",
             path.value
         ),
         _ => String::new(),
     };
-    format!("no hook was installed: {refusal} (with '{program} init').{set}")
+    let taken = state.taken();
+    if !taken.is_empty() && refusal != Refusal::ConfigurationNotRun {
+        more.push_str(&format!(
+            " In {} a command of somebody else is in {}.",
+            state.config,
+            taken.join(" and ")
+        ));
+    }
+    format!("no hook was installed: {refusal} (with '{program} init').{more}")
 }

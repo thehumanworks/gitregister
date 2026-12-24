@@ -43,11 +43,18 @@ pub const HOOK_PROBE: [&str; 7] = [
     "post-commit",
 ];
 
-/// Whether a command sets a key of one of the four hooks of gitregister, or removes the section of one.
+/// Whether a command sets a key of one of the four hooks of gitregister, or removes one, or the section of one.
 fn changes_own_hook(args: &[&str]) -> bool {
     let is_own = |section: &str| Hook::ALL.iter().any(|hook| hook.section() == section);
     match args {
         ["config", "--local", "--remove-section", section] => is_own(section),
+        ["config", "--local", "--unset-all", key] => {
+            let key = key.rsplit_once('.');
+            let is_key = |(section, name)| {
+                is_own(section) && ["command", "event", "enabled"].contains(&name)
+            };
+            key.is_some_and(is_key)
+        }
         ["config", "--local", key, value] => {
             let key = key.rsplit_once('.');
             let is_key = |(section, name)| is_own(section) && ["command", "event"].contains(&name);

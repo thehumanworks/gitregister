@@ -4,13 +4,17 @@ use register_adapters::{Format, own_directory};
 use register_core::install::agent::{Agent, Event, Reason, add, programs, remove};
 use register_core::install::{Change, Program};
 use register_core::json::Json;
-use register_host::Host;
+use register_host::{Host, HostError, Layout};
 use register_render::terminal::Safe;
 
+use super::git_hooks::setting::answer;
 use super::step::{ByHand, Done, Step};
 use super::{Edit, File, Manner, is_directory, look};
+use crate::config::without_repository;
 use crate::output::object;
+use crate::real_paths::RealPaths;
 use crate::view::text;
+use crate::worktrees;
 
 /// The most that is read of an agent's file. `core::install` accepts no more either.
 const MOST_READ: u64 = 8 * 1024 * 1024;
@@ -33,6 +37,8 @@ pub struct Place {
     pub is_found: bool,
     pub path: String,
     pub file: File,
+    /// Why the file is not changed whatever it holds, if [`place_to_change`] found a reason.
+    pub why_not: Option<String>,
 }
 
 /// Looks at the file of an agent. The error says why it is not known where that is.
@@ -53,8 +59,22 @@ pub fn place(host: &mut impl Host, agent: Agent) -> Result<Place, String> {
         agent,
         is_found: is_directory(host, &directory),
         file: look(host, &path, MOST_READ),
+        why_not: None,
         directory,
         path,
+    })
+}
+
+/// The same for a command that changes the file, from the repository with this layout.
+pub fn place_to_change(
+    host: &mut impl Host,
+    layout: &Layout,
+    agent: Agent,
+) -> Result<Place, String> {
+    let place = place(host, agent)?;
+    Ok(Place {
+        why_not: why_not(host, layout, &place.path),
+        ..place
     })
 }
 
@@ -95,6 +115,9 @@ impl Place {
             Ok(Change::Write(new)) => new,
             Err(reason) => return not_possible(reason.to_string()),
         };
+        if let Some(why) = &self.why_not {
+            return not_possible(why.clone());
+        }
         if is_read_only(mode) {
             return not_possible("it is read-only".to_string());
         }
@@ -115,6 +138,7 @@ impl Place {
         }
         let why = match &self.file {
             File::Nothing => return None,
+            _ if self.why_not.is_some() => self.why_not.clone().unwrap_or_default(),
             File::Other { why, .. } => why.clone(),
             File::Regular { mode, .. } if is_read_only(*mode) => "it is read-only".to_string(),
             File::Regular { bytes, mode } => match remove(bytes, self.agent) {
@@ -157,4 +181,42 @@ impl Place {
 /// Whether the owner took the permission to write away.
 fn is_read_only(mode: u32) -> bool {
     mode & 0o200 == 0
+}
+
+/// Why a file is not changed because of where it is: inside a worktree of the repository by its real name, where the change
+/// would be one of the working tree (REQ-STORE-004), or perhaps there.
+fn why_not(host: &mut impl Host, layout: &Layout, path: &str) -> Option<String> {
+    let mut paths = RealPaths::default();
+    let trees = match worktrees_of(host, layout, &mut paths) {
+        Ok(trees) => trees,
+        Err(error) => {
+            return Some(format!(
+                "whether it is inside a worktree of this repository cannot be told: {error}"
+            ));
+        }
+    };
+    let real = paths.of(host, path);
+    let is_inside = trees.iter().any(|tree| {
+        let below = real.strip_prefix(tree.trim_end_matches('/'));
+        below.is_some_and(|below| below.starts_with('/'))
+    });
+    is_inside
+        .then(|| "it is inside a worktree of this repository, where nothing is changed".to_string())
+}
+
+/// Where the worktrees of the repository are. Of the configuration only what says that is read: a mistake in the settings
+/// of a capture is no reason to leave the hooks out.
+fn worktrees_of(
+    host: &mut impl Host,
+    layout: &Layout,
+    paths: &mut RealPaths,
+) -> Result<Vec<String>, String> {
+    let of_host = |error: HostError| error.to_string();
+    let bare = ["config", "--get", "--type=bool", "core.bare"];
+    let bare = answer(host, &bare).map_err(of_host)?;
+    let worktree = answer(host, &["config", "--get", "-z", "core.worktree"]).map_err(of_host)?;
+    let mut config = without_repository().map_err(|error| format!("{error:?}"))?;
+    config.is_core_bare = bare.is_some_and(|bare| bare.trim_end() == "true");
+    config.core_worktree = worktree.map(|path| path.trim_end_matches('\0').to_string());
+    worktrees::all(host, layout, &config, paths).map_err(of_host)
 }

@@ -237,6 +237,7 @@ fn answer<M: Machine>(
         Action::Uninstall => with(machine(), program, |machine| {
             let asked = uninstall::Asked {
                 agents: request.has(&table::AGENTS),
+                shared_hooks: request.has(&table::SHARED_HOOKS),
                 delete_data: request.has(&table::DELETE_DATA),
             };
             uninstall::run(machine, &asked, program)

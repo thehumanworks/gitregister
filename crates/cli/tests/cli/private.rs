@@ -200,3 +200,52 @@ fn the_file_says_when_it_was_decided() {
     let at = json.get("at").unwrap().as_u64().unwrap();
     assert!((before..=now()).contains(&at), "{at}");
 }
+
+// REQ-PRIV-004, REQ-NFR-007: records of a newer version can be about any session. One that is not found among those that
+// can be read is not said to be unknown, and nothing is decided about it.
+#[test]
+fn a_session_that_only_newer_records_may_know_is_not_unknown() {
+    let (head, known) = ("ab".repeat(20), session(1));
+    let other = session(3).id().as_str().to_string();
+    let newer = [
+        (
+            format!("sessions/{other}"),
+            "{\"session\":\"codex:3\",\"t\":\"session\",\"v\":2}".to_string(),
+        ),
+        (
+            format!("links/{head}"),
+            format!("{{\"commit\":\"{head}\",\"t\":\"link\",\"v\":2}}"),
+        ),
+        (
+            format!("notes/{head}"),
+            "{\"t\":\"note\",\"v\":1}".to_string(),
+        ),
+    ];
+    for (directory, record) in newer {
+        let fixture = Fixture::with_store("sha1");
+        fixture.ok(&["link", "HEAD", known.as_str()]);
+        fixture.plant(&[(&directory, &record)]);
+        let refs = plant_head(&fixture);
+        for command in ["private", "allow"] {
+            for name in ["codex:3", &other, &other[..8]] {
+                let said = fixture.refused(&[command, name]);
+                for part in [
+                    name,
+                    "written by a newer gitregister",
+                    "nothing was changed",
+                    "Update gitregister",
+                ] {
+                    assert!(said.contains(part), "{said}");
+                }
+                assert!(!said.contains("no session"), "{said}");
+            }
+        }
+        assert!(!fs::exists(format!("{}/state/sharing", fixture.register())).unwrap());
+        // What can be read is found as before.
+        for name in [known.as_str(), &known.id().as_str()[..8]] {
+            let out = fixture.ok(&["private", name]);
+            assert!(out.starts_with("codex:1 is private"), "{out}");
+        }
+        assert_eq!(plant_head(&fixture), refs);
+    }
+}

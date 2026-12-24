@@ -135,9 +135,10 @@ fn init_moves_from_one_way_to_another() {
             world.ok(first);
             world.ok(second);
             assert_eq!(world.installed(), expected, "{first:?} {second:?}");
-            let _queue = world.hold_queue();
+            let queue = world.hold_queue();
             world.git(&["commit", "-q", "--allow-empty", "-m", "once"]);
             assert_eq!(world.take().kinds, ["commit"]);
+            drop(queue);
             world.ok(&["uninstall"]);
             assert_eq!(world.installed(), before);
         }

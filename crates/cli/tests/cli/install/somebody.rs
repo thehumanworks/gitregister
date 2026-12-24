@@ -294,6 +294,7 @@ fn a_shared_directory_is_refused_until_it_is_allowed() {
         let queue = world.hold_queue();
         world.git(&["commit", "-q", "--allow-empty", "-m", "x"]);
         assert_eq!(world.take().kinds, ["commit"]);
+        drop(queue);
 
         let out = world.ok(&["init", "--hooks", "files", "--shared-hooks"]);
         assert_eq!(
@@ -302,21 +303,20 @@ fn a_shared_directory_is_refused_until_it_is_allowed() {
         );
         assert_eq!(lines(&out, "removed from").len(), 4, "{out}");
         assert!(!fs::exists(world.hook("post-commit")).unwrap());
+        let queue = world.hold_queue();
         world.git(&["commit", "-q", "--allow-empty", "-m", "x"]);
         assert_eq!(world.take().kinds, ["commit"]);
 
         drop(queue);
 
-        // Back to the configuration. The lines stay when the setting is the user's and not this repository's.
+        // Back to the configuration. The lines stay, whoever made the setting, until somebody says so.
         let ran = world.run(&["init", "--hooks", "config"]);
         assert_eq!(ran.status, 0);
-        let left = lines(&ran.out, "left").len();
-        let is_global = scope == "--global";
-        assert_eq!(left, if is_global { 4 } else { 0 }, "{}", ran.out);
+        assert_eq!(lines(&ran.out, "left").len(), 4, "{}", ran.out);
         world.ok(&["init", "--hooks", "config", "--shared-hooks"]);
         assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
         world.ok(&["init", "--hooks", "files", "--shared-hooks"]);
-        world.ok(&["uninstall"]);
+        world.ok(&["uninstall", "--shared-hooks"]);
         world.ok(&["uninstall", "--agents", "--delete-data"]);
         let mut after = world.files();
         let mut before = before;
@@ -416,9 +416,10 @@ fn a_hook_that_mentions_the_program_or_is_long_gets_the_lines() {
         );
         let out = world.ok(&["init", "--hooks", "files", "--no-agents"]);
         assert_eq!(lines(&out, "added to"), [hook.as_str()]);
-        let _queue = world.hold_queue();
+        let queue = world.hold_queue();
         world.git(&["commit", "-q", "--allow-empty", "-m", "x"]);
         assert_eq!(world.take().kinds, ["commit"]);
+        drop(queue);
         world.ok(&["uninstall"]);
         assert_eq!(world.installed(), before);
     }
@@ -437,4 +438,91 @@ fn a_relative_directory_is_found_from_a_subdirectory() {
     let _queue = world.hold_queue();
     world.git(&["-C", "sub", "commit", "-q", "--allow-empty", "-m", "x"]);
     assert_eq!(world.take().kinds, ["commit"]);
+}
+
+/// The most that is read of a hook file.
+const MOST_READ: usize = 1024 * 1024;
+
+// REQ-INST-001, REQ-INST-004: a script that can take the lines and still be read is changed and given back. One byte more,
+// and it is left alone with the line to add by hand, because nobody could take the lines out again.
+#[test]
+fn a_hook_stays_as_small_as_what_is_read() {
+    let world = World::new();
+    let hook = world.hook("post-commit");
+    let script = |size: usize| {
+        let start = "#!/bin/sh\nexit 0\n";
+        format!("{start}{}", "#".repeat(size - start.len()))
+    };
+    let init = ["init", "--hooks", "files", "--no-agents"];
+    world.put(&hook, script(100).as_bytes(), 0o755);
+    world.ok(&init);
+    let lines_of_ours = fs::read(&hook).unwrap().len() - 100;
+    world.ok(&["uninstall"]);
+
+    let largest = script(MOST_READ - lines_of_ours);
+    world.put(&hook, largest.as_bytes(), 0o755);
+    let before = world.installed();
+    let out = world.ok(&init);
+    assert_eq!(lines(&out, "added to"), [hook.as_str()]);
+    assert_eq!(fs::read(&hook).unwrap().len(), MOST_READ);
+    assert_eq!(lines(&world.ok(&init), "in place").len(), 4);
+    expect(&world.run(&["doctor"]), "git hooks", "ok", "all 4 in", None);
+    // A program with a longer path does not fit. The lines that are there stay, and can be taken out.
+    let longer = world.dir.at("a longer name/gitregister");
+    world.put(&longer, &fs::read(world.program()).unwrap(), 0o755);
+    let ran = world.ran(world.command(&longer, &init));
+    assert_eq!(ran.status, 1, "{}", ran.out);
+    let failed = lines(&ran.out, "not possible");
+    assert!(
+        failed.len() == 1 && failed[0].starts_with(&hook),
+        "{}",
+        ran.out
+    );
+    assert!(!ran.out.contains("let it run this line"), "{}", ran.out);
+    world.ok(&["uninstall"]);
+    assert_eq!(world.installed(), before);
+
+    // The same at a size that is over the limit before anything is added.
+    for size in [largest.len() + 1, MOST_READ - 1, MOST_READ, MOST_READ + 1] {
+        world.put(&hook, script(size).as_bytes(), 0o755);
+        let before = world.installed();
+        let ran = world.run(&init);
+        assert_eq!((ran.status, ran.err.as_str()), (1, ""), "{size}");
+        let failed = lines(&ran.out, "not possible");
+        assert!(
+            failed.len() == 1 && failed[0].starts_with(&hook),
+            "{}",
+            ran.out
+        );
+        let mut said = ran.out.lines().map(str::trim_start);
+        let by_hand = said.find(|line| line.contains("gitregister_bin="));
+        assert!(by_hand.unwrap().contains("hook post-commit \"$@\""));
+        assert_eq!(lines(&ran.out, "created").len(), 3, "{}", ran.out);
+        world.ok(&["uninstall"]);
+        assert_eq!(world.installed(), before, "{size}");
+    }
+}
+
+// REQ-INST-001, REQ-INST-003: a comment with the words of a call is none, for `init` and for `doctor`.
+#[test]
+fn a_comment_is_no_call() {
+    for text in [
+        "#!/bin/sh\n# TODO: gitregister hook post-commit\nexit 0\n",
+        "#!/bin/sh\nexit 0 # gitregister hook post-commit \"$@\"\n",
+    ] {
+        let world = World::new();
+        let hook = world.hook("post-commit");
+        world.put(&hook, text.as_bytes(), 0o755);
+        let before = world.installed();
+        let (warned, init) = ("none is installed", Some("gitregister init"));
+        expect(&world.run(&["doctor"]), "git hooks", "warn", warned, init);
+        let out = world.ok(&["init", "--hooks", "files", "--no-agents"]);
+        assert_eq!(lines(&out, "added to"), [hook.as_str()]);
+        let queue = world.hold_queue();
+        world.git(&["commit", "-q", "--allow-empty", "-m", "x"]);
+        assert_eq!(world.take().kinds, ["commit"]);
+        drop(queue);
+        world.ok(&["uninstall"]);
+        assert_eq!(world.installed(), before);
+    }
 }

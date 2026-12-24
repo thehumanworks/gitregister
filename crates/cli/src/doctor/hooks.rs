@@ -10,7 +10,8 @@ use super::checks::{Outcome, fail, ok, unreadable, warn};
 use crate::install::File;
 use crate::install::agents::{self, Place};
 use crate::install::git_hooks::State;
-use crate::install::is_program;
+use crate::install::git_hooks::setting::Owner;
+use crate::install::{is_on_path, is_program};
 
 /// Everything that is looked at.
 pub struct Hooks {
@@ -58,8 +59,7 @@ impl Hooks {
         }
         let needs_path = programs.iter().any(|program| program.path().is_none());
         if needs_path || !hooks.missing.is_empty() {
-            let ran = host.run("gitregister", &["--version"], b"");
-            hooks.is_on_path = Some(ran.is_ok_and(|output| output.status == 0));
+            hooks.is_on_path = Some(is_on_path(host));
         }
         hooks
     }
@@ -102,6 +102,21 @@ impl Hooks {
             Ok(state) => state,
             Err(error) => return unreadable(error),
         };
+        // The worst comes first: nobody can commit until it is gone.
+        let alone = state.events_alone();
+        if !alone.is_empty() {
+            let is = if alone.len() == 1 { "is" } else { "are" };
+            let commands = alone.iter();
+            let commands = commands.map(|key| format!("git config --local --unset-all {key}"));
+            return fail(
+                format!(
+                    "{} {is} set in {} without the command that belongs to it, and Git 2.54 and later refuses every commit and push because of that",
+                    alone.join(" and "),
+                    state.config
+                ),
+                commands.collect::<Vec<String>>().join(" && "),
+            );
+        }
         let init = format!("{program} init");
         let hooks = Hook::ALL.into_iter().enumerate();
         let hooks: Vec<_> = hooks
@@ -136,19 +151,28 @@ impl Hooks {
             );
         }
         if !wrong.is_empty() {
-            return fail(format!("not in effect: {}", wrong.join("; ")), init);
+            let mut each = hooks.iter().enumerate();
+            let is_shared = each.any(|(at, (_, (is, _)))| !is.is() && state.is_shared(at));
+            let fix = if is_shared { again(program) } else { init };
+            return fail(format!("not in effect: {}", wrong.join("; ")), fix);
         }
         let twice = hooks
             .iter()
             .filter(|(_, (is, _))| (is.by_file.is_some() || is.by_hand) && is.by_setting.is_some());
         let twice: Vec<&str> = twice.map(|(name, _)| *name).collect();
         if !twice.is_empty() {
+            // Beside lines whose program is gone a plain `init` leaves the configuration.
+            let fix = if self.is_missing_in_shared() {
+                again(program)
+            } else {
+                init
+            };
             return warn(
                 format!(
                     "installed twice, as files and in the configuration: {}",
                     twice.join(", ")
                 ),
-                init,
+                fix,
             );
         }
         // Here each is there in one way.
@@ -168,13 +192,30 @@ impl Hooks {
         }
     }
 
+    /// Whether lines that a plain `init` leaves run a program that is not there.
+    fn is_missing_in_shared(&self) -> bool {
+        let Ok(state) = &self.git else { return false };
+        let is_missing = |program: Program| {
+            let path = program.path();
+            path.is_none_or(|path| self.missing.iter().any(|missing| missing == path))
+        };
+        Hook::ALL.into_iter().enumerate().any(|(at, hook)| {
+            let (is, _) = in_effect(state, at, hook);
+            state.is_shared(at) && is.by_file.is_some_and(is_missing)
+        })
+    }
+
     fn program(&self, program: &str) -> Outcome {
         let programs = self.programs();
         if programs.is_empty() {
             return Outcome::Skip("no hook is installed".to_string());
         }
         let missing = self.missing.join(", ");
-        let fix = format!("run '{program} init' with the gitregister that is to be used");
+        let init = match self.is_missing_in_shared() {
+            true => again(program),
+            false => format!("{program} init"),
+        };
+        let fix = format!("run '{init}' with the gitregister that is to be used");
         match (self.is_on_path, missing.is_empty()) {
             (Some(false), true) => fail(
                 "the hooks run the gitregister on PATH, and there is none that works, so nothing is recorded",
@@ -202,6 +243,11 @@ impl Hooks {
     }
 }
 
+/// The command that writes the lines in a directory that `core.hooksPath` names, which a plain `init` leaves.
+fn again(program: &str) -> String {
+    format!("{program} init --hooks files --shared-hooks")
+}
+
 /// How a hook is in effect, and what is there of it that is not.
 fn in_effect(state: &State, at: usize, hook: Hook) -> (InEffect, Option<String>) {
     let mut why = Vec::new();
@@ -226,7 +272,8 @@ fn in_effect(state: &State, at: usize, hook: Hook) -> (InEffect, Option<String>)
         ));
     }
     let mut by_setting = None;
-    if let Some(setting) = state.settings.get(at).filter(|setting| setting.is_there()) {
+    let settings = state.settings.get(at);
+    if let Some(setting) = settings.filter(|setting| setting.owner(hook) == Owner::Ours) {
         match setting.program(hook) {
             Some(_) if !state.git_runs_configured_hooks => why.push(
                 "is in the configuration, and this Git does not run hooks from there".to_string(),

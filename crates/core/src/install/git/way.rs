@@ -13,6 +13,8 @@ pub struct Found {
     pub hooks: [Holds; 4],
     /// Whether this Git runs hooks that the configuration defines.
     pub git_runs_configured_hooks: bool,
+    /// Whether the configuration has a hook of somebody else in a section with the name of one of ours.
+    pub a_section_is_taken: bool,
 }
 
 /// What the user asked for.
@@ -49,6 +51,8 @@ pub enum Refusal {
     SharedDirectory,
     /// `--hooks config` was given and this Git does not run such hooks.
     ConfigurationNotRun,
+    /// `--hooks config` was given and somebody else's hook has the name of one of ours.
+    SectionTaken,
 }
 
 impl fmt::Display for Refusal {
@@ -62,6 +66,10 @@ impl fmt::Display for Refusal {
                 "this Git does not run hooks from its configuration (2.54 and later do); \
                  use --hooks files"
             }
+            Refusal::SectionTaken => {
+                "the configuration has a section that init would write, with a command that is not of \
+                 gitregister; use --hooks files, or give that section another name"
+            }
         })
     }
 }
@@ -70,14 +78,16 @@ impl std::error::Error for Refusal {}
 
 /// The first way that applies to what was found and that the user did not rule out.
 pub fn choose(found: &Found, asked: &Asked) -> Result<Way, Refusal> {
+    let may_configure = found.git_runs_configured_hooks && !found.a_section_is_taken;
     let is_free = !found.hooks_path_is_set && !found.hooks.contains(&Holds::Other);
     match asked.mechanism {
         Some(Mechanism::Configuration) if !found.git_runs_configured_hooks => {
             Err(Refusal::ConfigurationNotRun)
         }
+        Some(Mechanism::Configuration) if found.a_section_is_taken => Err(Refusal::SectionTaken),
         Some(Mechanism::Configuration) => Ok(Way::Configuration),
         _ if is_free => Ok(Way::OwnFiles),
-        None if found.git_runs_configured_hooks => Ok(Way::Configuration),
+        None if may_configure => Ok(Way::Configuration),
         _ if found.hooks_path_is_set && !asked.shared_hooks => Err(Refusal::SharedDirectory),
         _ => Ok(Way::Lines),
     }

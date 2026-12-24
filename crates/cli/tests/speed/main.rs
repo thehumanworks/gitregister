@@ -3,14 +3,17 @@
 //!
 //! `GITREGISTER_SPEED_STRICT=1 cargo test --release -p gitregister --test speed -- --nocapture`
 //!
-//! It is a test program of its own, so that no other test of this crate runs beside it.
+//! It is a test program of its own, so that no other test of this crate runs beside it, and its two tests take turns.
 
 #[path = "../../../host/tests/support/mod.rs"]
 #[allow(dead_code)] // allow: shared with the other tests, which use more of it
 mod support;
 
+mod installed;
+
 use std::fs::{self, File};
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use support::{TempDir, git, make_repository};
@@ -34,6 +37,24 @@ const AGENT: [(&str, &str); 3] = [
     ),
 ];
 
+/// Whoever measures has this.
+static TURN: Mutex<()> = Mutex::new(());
+
+fn turn() -> MutexGuard<'static, ()> {
+    TURN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The time that so many of a hundred stay under.
+fn percentile(times: &[Duration], percent: usize) -> Duration {
+    let mut times = times.to_vec();
+    times.sort();
+    times[(times.len() - 1) * percent / 100]
+}
+
+fn milliseconds(time: Duration) -> f64 {
+    time.as_secs_f64() * 1000.0
+}
+
 fn command(code: &str, args: &[&str], env: &[(&str, &str)]) -> Command {
     let mut command = Command::new(PROGRAM);
     command
@@ -53,6 +74,7 @@ fn command(code: &str, args: &[&str], env: &[(&str, &str)]) -> Command {
 // REQ-NFR-004
 #[test]
 fn each_hook_returns_quickly() {
+    let _turn = turn();
     let dir = TempDir::new();
     let code = &dir.at("code");
     make_repository(code, "sha1");
@@ -92,11 +114,10 @@ fn each_hook_returns_quickly() {
             assert!(status.success());
             time
         };
-        let mut times: Vec<Duration> = (0..TIMES).map(one).collect();
+        let times: Vec<Duration> = (0..TIMES).map(one).collect();
         assert_eq!(events() - before, TIMES * leaves, "{name}");
-        times.sort();
-        let of = |percent: usize| times[(TIMES - 1) * percent / 100];
-        let ms = |percent| of(percent).as_secs_f64() * 1000.0;
+        let of = |percent| percentile(&times, percent);
+        let ms = |percent| milliseconds(of(percent));
         println!(
             "{name}: median {:.1} ms, 95th percentile {:.1} ms",
             ms(50),

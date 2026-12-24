@@ -6,6 +6,9 @@ mod asked;
 mod doctor;
 mod drained;
 mod machine;
+mod sections;
+mod serial;
+mod shared;
 mod somebody;
 mod ways;
 
@@ -82,6 +85,11 @@ impl World {
             "/",
             &[&init[..], &["--bare", &world.dir.at("bare")]].concat(),
         );
+        // Git's own work in the background would show up between two pictures of the files.
+        for repository in [world.code(), world.dir.at("bare")] {
+            git(&repository, &["config", "gc.auto", "0"]);
+            git(&repository, &["config", "maintenance.auto", "false"]);
+        }
         git(world.code(), &["remote", "add", "origin", "../bare"]);
         git(
             world.code(),

@@ -16,7 +16,7 @@ use crate::drain::{CLAUDE, CLAUDE_ID, claude};
 use crate::{Fixture, git, run_on};
 
 /// Waits for what a program in the background does.
-fn wait_until(what: &str, mut is_so: impl FnMut() -> bool) {
+pub fn wait_until(what: &str, mut is_so: impl FnMut() -> bool) {
     let start = Instant::now();
     while !is_so() {
         assert!(start.elapsed() < Duration::from_secs(120), "{what}");
