@@ -29,6 +29,7 @@ A packet (`docs/plan/tasks/<id>.md`) is the whole assignment: goal, requirement 
 | Never edit protected paths: `docs/spec`, `docs/plan` (except `docs/plan/reports`), `.claude`, `scripts`, `verification/perimeter.toml`, `verification/mutants-accepted.txt`, `flake.nix`, `AGENTS.md`, `CLAUDE.md`. A hook refuses; do not route around it. | They are the scope and quality contract. |
 | Never weaken a test, a proof harness or a lint to get a pass. No `#[ignore]`, no new `allow`, no lowered bound, no added assumption. | A pass must mean something. |
 | No `git commit`, `push`, `reset`, `stash` in this repository. Use `mktemp -d` repositories for experiments. | The architect owns history. |
+| Scratch files (scripts, logs, lists) go into a directory of your own, named after your packet, never into a shared directory under a plain name such as `mut.log` or `t.py`. Create it; do not write over a file you did not make. | Several agents work at once and share one scratch directory: on 2026-12-24 one agent's log replaced the start of another's mutation results. |
 | Verification stays separate: no verifier attribute, feature or dependency in a product crate. | DECISIONS D8. |
 | No behaviour the packet's requirements do not ask for. No "while I was here" refactors. | Scope alignment. Note ideas in the report. |
 | Errors tell the user what to do next. Hooks fail open (REQ-CAPTURE-008). | The tool runs inside other people's commits. |
