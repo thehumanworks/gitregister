@@ -92,7 +92,7 @@ M4 starts with a spike packet in `tests/e2e` against plain Git remotes, before a
 | `M4-2a-transport` | core, host: look, fetch into the store, push from it, exactly as 5.5 and D45 say; each surprise of the spike has a test | M4-0, M2-2c |
 | `M4-2b-share-fetch` | core, cli: `share` (the view, the consent, the configuration) and `fetch` (look, fetch into the store, validate against what was trusted, merge): the receiving half that `sync` calls | M4-1, M4-2a, M2-6 |
 | `M4-2c-sync` | cli: `sync` with `--dry-run`, `--accept` and `--restore`: selection, the published ledger commit, the session refs, the retry when the remote moved, the second try and the remembered refusal | M4-2b |
-| `M4-3-signing` | cli, host: signed ledger commits and the `signatures` result of `verify` | M4-2b |
+| `M4-3-signing` | core, host, cli: the published commit signed by the user's Git under gitregister's name (D47), a commit that cannot be signed is not published, and the `signatures` result of `verify` | M4-2c |
 | `M4-4-purge-scrub` | core, cli: `purge` and `scrub`, locally and on each remote, with what is not finished kept in `purging/` | M4-2 |
 | `M4-5-on-demand` | cli: a transcript that a command needs and that is not local; shallow and partial clones (REQ-NFR-009); `sync --after-push` | M4-2 |
 | `M4-6-e2e` | acceptance tester: two clones and a bare remote; the sharing, transport and deletion rows of the scenario matrix, an offline clone that syncs later | M4-2 onwards |

@@ -473,3 +473,16 @@ What the implementation of the transport found beyond the spike (M4-2a, the same
 6. *`--restore` pushes what was trusted, `--accept` starts from what is there.* Restore is for a remote that lost the refs (a mirror push): the history that others have fetched comes back as it was. Accept is for a history that was replaced on purpose.
 7. *One remote that fails does not stop the others,* and the status is 2 when any was not done.
 
+## D47. Only the published commit is signed, by the user's Git, under gitregister's name (2026-12-24)
+
+**Decision.** ARCHITECTURE §5.5 "Signing" and the `signatures` row of §5.8.
+
+1. *What is signed.* The commit of step 6 and nothing else. A local ledger commit is made by the drain inside other people's commits and must not ask for a passphrase (D15); a merge is local; a session commit has fixed bytes so that two machines make the same one (FORMATS §4), which a signature would end. The published commit is the one that others fetch, and its tree holds every record that was published before it, so one signature covers what a remote's ledger says at that point.
+2. *Who signs.* The user's Git with the user's configuration. gitregister starts `git commit-tree -S` in the code repository, as it does for transport, with the store as object directory. Reading the signing settings and starting `gpg` or `ssh-keygen` itself would be a second implementation of what Git does, and would be wrong for every setup that Git learns later.
+3. *The identity stays `gitregister`.* A ledger commit names no person (REQ-PRIV-005 is about records, but a name and an address in every published commit would be personal data that nobody asked to share). Git's verification does not compare the committer with the key (OpenPGP checks the signature and the trust in the key; SSH finds the principal by the key in the allowed-signers file). A forge's "verified" mark does compare them, but no forge shows `refs/register/`. The cost: the default key of OpenPGP is found by the committer's name, so gitregister passes the key that Git would have used for the user (`user.signingkey`, else the user's name and address).
+4. *A commit that cannot be signed is not published,* and the failure is remembered for the remote like a refusal: a background sync that fails at every push, or opens a passphrase window at every push, is worse than one line in `status`. A `sync` by hand tries again.
+5. *`verify` checks what was published, with the user's trust.* The commits with one parent in a remote's ledger history are exactly the published ones. Which signers count is Git's and the user's decision (keyring, allowed-signers file), not gitregister's: there is no list of keys in the register. A team that wants to enforce it runs `verify --require-signed` where it decides (CI, or before a release).
+6. *`fetch` does not refuse an unsigned ledger.* A clone that requires signing would otherwise stop receiving links the moment one colleague publishes without a key; `verify` reports it and names the commit.
+
+**Alternatives.** Signing every ledger commit (prompts inside commits). The user's identity on the published commit (personal data in every clone; nothing gained for Git's own check). A signature inside a record (a second trust model beside Git's).
+

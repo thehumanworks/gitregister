@@ -41,6 +41,7 @@
         pkgs.cmark-gfm # tests of render: the Markdown reader of the forges, as a reference
         pkgs.zstd # DECISIONS D36: `scan` and `import` unpack a compressed transcript with it; the tests make such files
         pkgs.hostname # tests of repair: the machine's name as Git writes it into gc.pid
+        pkgs.openssh # tests of signing: `ssh-keygen` makes a key and Git signs and verifies with it (DECISIONS D47)
         pkgs.bashInteractive
         # The shells whose hook scripts `init` adds lines to (ARCHITECTURE 5.9): the tests run the text in each.
         pkgs.dash
@@ -113,6 +114,7 @@
               pkgs.python3
               pkgs.zstd
               pkgs.hostname
+              pkgs.openssh
             ];
             # `git register …` finds the tool under this name.
             postInstall = ''
