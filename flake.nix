@@ -57,6 +57,10 @@
       # the product never builds with it, and the sandboxed fast gate does not need it.
       kaniFor = pkgs: pkgs.callPackage ./nix/kani.nix { };
 
+      # Git 2.34, the oldest that ARCHITECTURE 7.1 allows (nix/git-old.nix). Dev shell only and
+      # never on PATH: a test asks for it by GITREGISTER_TEST_OLD_GIT.
+      gitOldFor = pkgs: pkgs.callPackage ./nix/git-old.nix { };
+
       # Only what cargo needs, so a change to docs or scripts does not rebuild the product.
       rustSources = lib.fileset.toSource {
         root = ./.;
@@ -90,6 +94,7 @@
         { pkgs, ... }:
         {
           kani = kaniFor pkgs;
+          git-old = gitOldFor pkgs;
 
           default = pkgs.rustPlatform.buildRustPackage {
             pname = "gitregister";
@@ -126,6 +131,8 @@
             ];
             # scripts/lib/devshell.sh looks for this to know it is inside the shell.
             GITREGISTER_DEVSHELL = "1";
+            # The `git` of nix/git-old.nix; not on PATH.
+            GITREGISTER_OLD_GIT = "${gitOldFor pkgs}/bin/git";
             # cargo looks for `cargo-clippy`, `cargo-fmt` and other subcommands in
             # $CARGO_HOME/bin before PATH, so with the user's own ~/.cargo the gate ran
             # the host's clippy and rustfmt, not the pinned ones (REQ-TOOL-001). A cargo
