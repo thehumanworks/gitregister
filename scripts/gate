@@ -20,19 +20,23 @@ tail_lines="${GATE_TAIL:-60}"
 
 step() {
   local name="$1"; shift
-  local out rc
-  out="$("$@" 2>&1)"; rc=$?
+  # The output goes to a file, not a variable: in a Nix build `out` is an exported variable, a local of that name is
+  # exported too, and a long output then makes every later command fail with "Argument list too long".
+  local step_log rc
+  step_log="$(mktemp)" || exit 2
+  "$@" > "$step_log" 2>&1; rc=$?
   if [ "$rc" -eq 0 ]; then
     summary="${summary}  ok    ${name}"$'\n'
   elif [ "$rc" -eq 77 ]; then
     skipped=1
-    summary="${summary}  SKIP  ${name}: $(printf '%s\n' "$out" | tail -1)"$'\n'
+    summary="${summary}  SKIP  ${name}: $(tail -1 "$step_log")"$'\n'
   else
     fail=1
     summary="${summary}  FAIL  ${name}"$'\n'
     printf '\n== FAIL: %s ==\n' "$name"
-    printf '%s\n' "$out" | tail -n "$tail_lines"
+    tail -n "$tail_lines" "$step_log"
   fi
+  rm -f "$step_log"
 }
 
 step "no third-party crates (REQ-NFR-001)"        scripts/qa/deps.sh
