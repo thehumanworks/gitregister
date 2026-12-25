@@ -66,5 +66,12 @@ Must not change: formats (`docs/spec/FORMATS.md` is the architect's: a format qu
 3. Item 10: the list of places and of changed sentences is in the report; `tests/e2e` passes.
 4. `scripts/gate fast` passes; `cargo test -p e2e` passes with both Gits.
 
+## Items 30 to 33 (2026-12-25, audit of M3-15: PASS with five MINOR; its trials are `.work/_scratch/audit-m315/`)
+
+30. A stale note brings the old loss back (`crates/core/src/drain/round/commits.rs:117-125`): a commit is taken back, a drain notes it, more than a minute later and with no drain in between somebody goes back to it and amends it at once; the drain of `post-commit` finds the old note over and drops the event before the pair comes (0 of 8 kept after 62 s, 8 of 8 after 5 s, both Gits; the code before M3-15 lost all of them). Close it if a cheap way is found (the note's minute counts from the last drain that looked), or leave the limit that ARCHITECTURE §5.1 names.
+31. An old pair without a note (`crates/core/src/drain/round/rewrites.rs:71`): a pair that is handled for the first time more than 60 s after it was made, whose new commit has no event of its own any more and was just amended, is dropped before the next pair comes (16 of 60,000 simulated histories; it needs a `post-rewrite` drain that did not run or was killed; not tried with real Git).
+32. Two tests that are missing: an `unreached` entry goes when a rewrite names its commit (`finish.rs:398-399`; without `!is_replaced` every core drain test passes), and the order of `with_decided` and `with_unreached` (`finish.rs:463-464`; swapped, `tried` could pass 1 MiB and no test sees it).
+33. The tests and comments of the drain's cost cite REQ-NFR-003 (the platforms) where REQ-NFR-004 is meant (`crates/cli/tests/cli/drain/counted.rs:122,156`, `crates/cli/src/drain/queue.rs:599,632`, and the packet of M3-15).
+
 ## Out of scope
 New commands or flags. Performance work (M7-1). Linux (M7-4).

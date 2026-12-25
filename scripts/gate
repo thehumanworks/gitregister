@@ -56,6 +56,8 @@ if [ -f Cargo.toml ]; then
     step "cargo test (all, including end-to-end)" scripts/qa/test.sh full
   fi
 fi
+# Last, so that it sees what the tests of this run left.
+step "no register or hook of ours above the tree"  scripts/qa/own-repo.sh
 
 if [ "$mode" = full ]; then
   step "due requirements have tests"              scripts/qa/req-trace.sh --required docs/plan/required.txt
