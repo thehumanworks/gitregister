@@ -210,7 +210,7 @@ fn commits_wait_for_the_end_of_a_sequence() {
 }
 
 // REQ-LINEAGE-001: a commit that nothing reaches any more, one that Git does not have, and what is no commit. None is a
-// failure, and none keeps the one beside it from being answered.
+// failure, and none keeps the one beside it from being answered. The first is kept for a minute, in which a pair can come.
 #[test]
 fn a_commit_that_is_gone_is_dropped() {
     let fixture = Fixture::with_store("sha1");
@@ -225,11 +225,16 @@ fn a_commit_that_is_gone_is_dropped() {
     for (number, id) in (2..).zip([&lost].into_iter().chain(&unknown).chain([&commit])) {
         fixture.queue_commit(number, 60, id);
     }
-    fixture.drain();
+    fixture.drain_with(&mut at(&fixture, 70));
+    assert_eq!(fixture.queued(), [name(2)]);
+    let note = format!("\"unreached\":{{\"{}\":{}}}", name(2), BEGIN + 70);
+    assert!(fixture.tried().contains(&note), "{}", fixture.tried());
+    assert_eq!(fixture.links(&commit).len(), 1);
+    fixture.drain_with(&mut at(&fixture, 130));
     assert_eq!((fixture.queued(), fixture.log()), Default::default());
+    assert!(!fixture.tried().contains("unreached"));
     assert_eq!(fixture.names("events/failed"), [""; 0]);
     assert_eq!(fixture.links(&lost), []);
-    assert_eq!(fixture.links(&commit).len(), 1);
 }
 
 // REQ-CAPTURE-008: Git fails while a step asks it. The event stays for another try, twice, and then it is set aside.

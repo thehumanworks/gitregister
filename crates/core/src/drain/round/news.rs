@@ -53,7 +53,6 @@ impl Applied {
             };
             if new.iter().any(is_news) {
                 round.fates.insert(queued.name, Fate::Postponed);
-                round.carried.recalled.insert(queued.name);
             }
         }
     }

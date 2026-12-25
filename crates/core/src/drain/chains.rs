@@ -17,6 +17,12 @@ pub(super) fn is_recent(at: Time, now: Time) -> bool {
     now.seconds().abs_diff(at.seconds()) <= REPLACED_WITHIN
 }
 
+/// Whether Git had the time to name what took the place of a commit that nothing reached at the time `found`. One that is still to
+/// come was noted with a wrong clock, and counts as now.
+pub(super) fn is_over_for_pair(found: Time, now: Time) -> bool {
+    now.seconds().saturating_sub(found.seconds()) >= REPLACED_WITHIN
+}
+
 /// A commit that somebody or Git amended, and the worktree in which that happened.
 pub(super) type Amended<'r> = (&'r CommitId, &'r AbsolutePath);
 
@@ -214,11 +220,13 @@ pub struct Around<'a> {
     pub kept: BTreeSet<&'a CommitId>,
     /// The commits that are decided now.
     pub due: BTreeSet<&'a CommitId>,
+    /// The commits that nothing reaches and that nobody looks at now, because Git can still name what took their place.
+    pub noted: BTreeSet<&'a CommitId>,
 }
 
 /// Those of the handled rewrites for which there is no news, so that nothing is asked for them. Such a rewrite waits for the
-/// event of its old commit, or for a minute in which Git may still tell what became of its new one, or it leads to one that
-/// waits or to the same commit as one. When something new hangs together with it, it is needed again.
+/// event of its old commit, or for a minute in which Git may still tell what became of its new one, whether that minute began
+/// with the rewrite or with a note, or it leads to one that waits or to the same commit as one. When something new hangs together with it, it is needed again.
 pub fn resting(
     rewrites: &[Queued<Rewrite>],
     around: &Around<'_>,
@@ -235,6 +243,7 @@ pub fn resting(
         .iter()
         .filter(|queued| is_recent(queued.event.at, now));
     waiting.extend(recent.map(|queued| queued.name));
+    waiting.extend(ways.to(around.noted.iter().copied()));
     let waiting = ways.with_earlier(waiting);
 
     let is_new = |event: &EventName| match around.handled.contains(event) {

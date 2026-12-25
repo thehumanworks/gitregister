@@ -80,9 +80,18 @@ pub fn goes_on(world: &mut World, is_agent: bool) {
 
 /// The transcript has the rest, and all is recorded.
 pub fn tells_the_rest(world: &World) {
+    tells_all_but(world, 0);
+}
+
+/// The same when nothing reaches so many commits and Git named none in their place. They stay for a minute.
+pub fn tells_all_but(world: &World, lost: usize) {
     world.says("Stop");
     world.ok(&["drain"]);
-    assert_eq!(world.waiting(), 0);
+    assert_eq!(world.waiting(), lost);
+    if lost > 0 {
+        world.drains_later(60);
+        assert_eq!(world.waiting(), 0);
+    }
     let status = world.ok(&["status"]);
     assert!(status.contains("0 events, 0 failed"), "{status}");
 }
@@ -141,7 +150,8 @@ fn a_commit_that_was_amended_before_a_squash_is_decided() {
         world.env.clear();
         // Nothing reaches the commits of before any more.
         world.git(&["branch", "-q", "-f", "main", "HEAD"]);
-        tells_the_rest(&world);
+        // Of the second one of these no rewrite says what became of it.
+        tells_all_but(&world, 1);
         assert_eq!(world.origins("HEAD"), short(&made));
         let links = shown(&world, &before[0]);
         assert!(links[0].contains("(files:1)"), "{links:?}");

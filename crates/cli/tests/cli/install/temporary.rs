@@ -10,11 +10,11 @@ use register_core::record::Rewrite as How;
 
 use super::World;
 use super::rewritten::{EDITED, commit, shown};
-use super::squashed::{gits, goes_on, short, tells_the_rest, with_waiting};
+use super::squashed::{gits, goes_on, short, tells_all_but, tells_the_rest, with_waiting};
 
 impl World {
     /// Starts a rebase whose list `sed` changes. It can end or stop.
-    fn rebases(&mut self, edit: &str, args: &[&str]) {
+    pub fn rebases(&mut self, edit: &str, args: &[&str]) {
         let editors = [
             ("GIT_SEQUENCE_EDITOR", format!("sed -i.old -e '{edit}'")),
             ("GIT_EDITOR", "true".to_string()),
@@ -246,6 +246,8 @@ fn a_picked_commit_that_was_amended_before_a_branch_came_onto_it_keeps_its_sessi
         for is_agent in [true, false] {
             let what = format!("{} {is_agent}", git.display());
             let (mut world, [_, picked]) = with_rebase_of_an_agent(git);
+            // One drain looks at all of it, with the transcript.
+            let queue = world.hold_queue();
             world.git(&["checkout", "-q", "-b", "side", "HEAD~1"]);
             goes_on(&mut world, is_agent);
             world.adds("f2", "text");
@@ -253,8 +255,6 @@ fn a_picked_commit_that_was_amended_before_a_branch_came_onto_it_keeps_its_sessi
             let other = world.id("HEAD");
             world.git(&["checkout", "-q", "main"]);
             goes_on(&mut world, false);
-            // One drain looks at all of it, with the transcript.
-            let queue = world.hold_queue();
             world.adds("more", "more");
             world.git(&["commit", "-q", "--amend", "-m", "in other words"]);
             let amended = world.id("HEAD");
@@ -267,7 +267,7 @@ fn a_picked_commit_that_was_amended_before_a_branch_came_onto_it_keeps_its_sessi
             world.says("Stop");
             drop(queue);
             world.ok(&["drain"]);
-            tells_the_rest(&world);
+            tells_all_but(&world, if is_old { 0 } else { 1 });
             let links = shown(&world, &picked);
             assert!(links[0].contains("env:claude-code"), "{what} {links:?}");
             let mut expected = vec![picked];

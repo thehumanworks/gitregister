@@ -8,7 +8,7 @@ use register_core::record::Rewrite as How;
 use register_kernel::names::LEDGER_REF;
 
 use super::commits::{BEGIN, commit_in, made};
-use super::rewrites::replaced;
+use super::rewrites::{linked, replaced};
 use super::waiting::at;
 use super::{
     CLAUDE, CLAUDE_ID, CLAUDE_SUB, CODEX, CODEX_ID, before_the_calls, claude, codex, spoke,
@@ -117,6 +117,63 @@ fn a_thousand_commits_that_wait_cost_what_one_costs() {
     let many = while_waiting(1000);
     println!("one commit waits: {one:?}, a thousand: {many:?}");
     assert_eq!(many, one);
+}
+
+// REQ-NFR-003, REQ-NFR-004, REQ-LINEAGE-001 (ARCHITECTURE section 5.1): commits that nothing reaches, each with a note. Until their
+// minute is over a drain starts no Git and asks for no lock, also when the clock went back. Then their number does not matter.
+#[test]
+fn commits_that_wait_for_their_pairs_cost_nothing() {
+    let mut found = Vec::new();
+    for commits in [1, 1000] {
+        let fixture = Fixture::with_store("sha1");
+        fixture.commit_all((0..commits).map(|number| (600, format!("f{number}"))));
+        let count = format!("--max-count={commits}");
+        let made = git_in(&fixture.code, &["rev-list", &count, "main"]);
+        let before = format!("HEAD~{commits}");
+        git_in(&fixture.code, &["checkout", "-q", "--detach", &before]);
+        git_in(&fixture.code, &["branch", "-q", "-f", "main", "HEAD"]);
+        for (number, commit) in (2..).zip(made.lines()) {
+            fixture.queue_commit(number, 600, &CommitId::new(commit).unwrap());
+        }
+        let drain = |now| {
+            let mut machine = at(&fixture, now);
+            fixture.drain_with(&mut machine);
+            (machine.git.len(), machine.locked)
+        };
+        let first = drain(700);
+        for now in [700, 759, 400] {
+            assert_eq!(drain(now), (0, 0), "{commits} {now}");
+            assert_eq!(fixture.queued().len(), commits);
+        }
+        let last = drain(760);
+        assert_eq!((fixture.queued(), fixture.log()), Default::default());
+        assert_eq!((first.1, last.1), (1, 1));
+        found.push((first.0, last.0));
+    }
+    assert!(found[0].0 > 0 && found[0] == found[1], "{found:?}");
+}
+
+// REQ-NFR-003, REQ-NFR-004, REQ-LINEAGE-001 (ARCHITECTURE section 5.1): so it is with an old pair that stays for the note of its
+// new commit.
+#[test]
+fn an_old_pair_of_a_commit_that_waits_costs_nothing() {
+    let (fixture, old) = linked("sha1");
+    let new = fixture.commit(20, &["y"]);
+    git_in(&fixture.code, &["checkout", "-q", "--detach", old.as_str()]);
+    git_in(&fixture.code, &["branch", "-q", "-f", "main", "HEAD"]);
+    fixture.queue_commit(3, 20, &new);
+    fixture.queue(4, replaced(&fixture, 20, How::Amend, &[(old, new)]));
+    let drain = |now| {
+        let mut machine = at(&fixture, now);
+        fixture.drain_with(&mut machine);
+        (machine.git.len(), machine.locked, fixture.queued().len())
+    };
+    assert!(drain(700).0 > 0);
+    for now in [700, 759, 400] {
+        assert_eq!(drain(now), (0, 0, 2), "{now}");
+    }
+    let (_, locked, left) = drain(760);
+    assert_eq!((locked, left, fixture.log().as_str()), (1, 0, ""));
 }
 
 /// The commands of a drain in which one more commit makes it capture the session, which is news for all that wait, and how often

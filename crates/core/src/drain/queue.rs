@@ -48,9 +48,8 @@ pub struct Carried {
     /// The snapshots that were news for the commits that wait. Each is news once, also when nothing can be written down about
     /// the transcript and every round reads it again.
     pub(super) told: BTreeSet<(SessionKey, SnapshotId)>,
-    /// The commits that waited and are looked at again because of news, that of an event or such a snapshot. No round of this
-    /// drain drops one of them.
-    pub(super) recalled: BTreeSet<EventName>,
+    /// The commits that nothing reaches and whose time is not over. Every round looks whether something took their place.
+    pub(super) unreached: BTreeSet<EventName>,
     /// What the replaced commits have to do with each other.
     pub(super) chains: Chains,
 }
@@ -63,7 +62,7 @@ impl Carried {
 
     /// Whether the event is a commit or a rewrite that every round looks at again.
     pub fn is_waiting(&self, event: &EventName) -> bool {
-        self.waiting.contains(event)
+        self.waiting.contains(event) || self.unreached.contains(event)
     }
 }
 
@@ -148,7 +147,7 @@ pub fn batch(files: impl IntoIterator<Item = File>, carried: &Carried) -> Batch 
     let has_more_sessions = batch.more;
     for (name, event) in commits {
         // One that waits was counted in the round that took it.
-        let is_waiting = carried.waiting.contains(&name);
+        let is_waiting = carried.is_waiting(&name);
         if has_more_sessions || (taken >= MAX_EVENTS && !is_waiting) {
             batch.more = true;
             batch.has_more_commits = true;

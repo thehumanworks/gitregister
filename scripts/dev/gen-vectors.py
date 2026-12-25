@@ -1142,6 +1142,7 @@ facts_state = {"t": "facts", "v": 1, "snapshot": SNAP, "parent": "claude-code:0a
                "calls": [{"cwd": "/home/u/w", "start": T0 + 20, "end": T0 + 21, "commits": True, "words": ["1f1f1f1", "abcdef0123"]},
                          {"commits": False, "words": []}]}
 DECIDED = [ename(T0 * 10**9 + 5, 4242, 2), ename(T0 * 10**9 + 7, 4141, 3)]
+UNREACHED = ename(T0 * 10**9 + 9, 4343, 4)
 tried_state = {"t": "tried", "v": 1, "events": {ename(T0 * 10**9, 4242, 0): 1, ename(T0 * 10**9, 4242, 1): 2}, "decided": sorted(DECIDED)}
 states_ok = [
     ev("the facts of a transcript: an edit with and one without a time, a call that names a commit, a call of which nothing is known", facts_state),
@@ -1150,6 +1151,8 @@ states_ok = [
     ev("no event failed and no commit waits", {"t": "tried", "v": 1, "events": {}, "decided": []}),
     ev("a waiting commit that was decided, and no failure", {"t": "tried", "v": 1, "events": {}, "decided": DECIDED[:1]}),
     ev("an event that failed once and is a decided commit too", {"t": "tried", "v": 1, "events": {DECIDED[0]: 1}, "decided": DECIDED[:1]}),
+    ev("a commit that nothing reaches, with the time at which a drain first found it so", change(tried_state, unreached={UNREACHED: T0 + 3})),
+    ev("two such commits and nothing else", {"t": "tried", "v": 1, "events": {}, "decided": [], "unreached": {UNREACHED: T0 + 3, ename(T0 * 10**9 + 11, 4343, 5): T0 + 64}}),
 ]
 call = lambda **kw: change(facts_state, calls=[{"commits": False, "words": [], **kw}])
 states_bad = [
@@ -1171,6 +1174,10 @@ states_bad = [
     bad("a decided commit twice", change(tried_state, decided=[DECIDED[0], DECIDED[0]])),
     bad("a decided commit that is not the name of an event", change(tried_state, decided=["x"])),
     bad("decided commits that are no list", change(tried_state, decided={})),
+    bad("unreached commits that are there and empty", change(tried_state, unreached={})),
+    bad("an unreached commit whose key is not the name of an event", change(tried_state, unreached={"x": T0})),
+    bad("an unreached commit with a time that is a text", change(tried_state, unreached={UNREACHED: "5"})),
+    bad("unreached commits that are a list", change(tried_state, unreached=[UNREACHED])),
     bad("a session state with directories not sorted", change(fold([sev(T0, "start")]), dirs=["/b", "/a"])),
     bad("a session state with a directory twice", change(fold([sev(T0, "start")]), dirs=["/a", "/a"])),
     bad("a session state with 65 directories", change(fold([sev(T0, "start")]), dirs=["/d%02d" % i for i in range(65)])),

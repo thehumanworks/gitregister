@@ -1,17 +1,28 @@
-//! The state file `tried`: how often the handling of an event failed, and which waiting commits and rewrites were handled.
+//! The state file `tried`: how often the handling of an event failed, which waiting commits and rewrites were handled, and since
+//! when nothing reaches a commit.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use register_kernel::canonical::Value;
 
-use super::state::{self, Parsed, State, StateError, field, text};
+use super::chains::is_over_for_pair;
+use super::state::{self, Parsed, State, StateError, field, optional, text};
 use crate::event::EventName;
+use crate::ids::Time;
 
 /// The failure after which an event is set aside.
 const LAST_TRY: u64 = 3;
 
-/// The most events that are counted, and the most waiting ones that are named.
+/// The most events that are counted, the most waiting ones that are named, and the most commits with a note.
 const MAX_ENTRIES: usize = 10_000;
+
+/// The most bytes of one count, one name and one note, with their commas. The longest time has 11 digits.
+const COUNT_BYTES: usize = 43;
+const NAME_BYTES: usize = 41;
+const NOTE_BYTES: usize = 53;
+
+/// The most bytes of all the rest of the file.
+const REST_BYTES: usize = 100;
 
 /// What one drain says to the next about the events that stay in the queue.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -21,6 +32,9 @@ pub struct Tried {
     /// The waiting commits whose latest decision took in all the news there was, and the rewrites that a round has handled
     /// and that stay on purpose.
     decided: BTreeSet<EventName>,
+    /// The commits that nothing reaches and that no rewrite in the queue names, each with the time at which a drain first found
+    /// it so.
+    unreached: BTreeMap<EventName, Time>,
 }
 
 impl Tried {
@@ -37,6 +51,23 @@ impl Tried {
     /// Whether the event is a commit or a rewrite that waits, and that no round needs to look at until there is news.
     pub fn is_decided(&self, event: &EventName) -> bool {
         self.decided.contains(event)
+    }
+
+    /// The commits that nothing reaches, each with the time at which a drain first found it so.
+    pub fn unreached(&self) -> &BTreeMap<EventName, Time> {
+        &self.unreached
+    }
+
+    /// Whether the event is a commit that nothing reached, and Git can still name what took its place, so that no round needs to
+    /// look at it.
+    pub fn awaits_pair(&self, event: &EventName, now: Time) -> bool {
+        let found = self.unreached.get(event);
+        found.is_some_and(|found| !is_over_for_pair(*found, now))
+    }
+
+    /// Whether anything is said of the event.
+    pub fn names(&self, event: &EventName) -> bool {
+        self.count(event) > 0 || self.is_decided(event) || self.unreached.contains_key(event)
     }
 
     /// The counts after a round in which the events of `failed` failed, and the events that failed for the third time:
@@ -61,7 +92,27 @@ impl Tried {
         }
         let mut decided = self.decided.clone();
         decided.retain(|event| present.contains(event) && !failed.contains(event));
-        (Tried { counts, decided }, set_aside)
+        let mut unreached = self.unreached.clone();
+        unreached.retain(|event, _| present.contains(event) && !set_aside.contains(event));
+        let after = Tried {
+            counts,
+            decided,
+            ..Tried::new()
+        };
+        (after.with_unreached(unreached), set_aside)
+    }
+
+    /// The same with these notes about commits that nothing reaches. The file has room for all of them unless it says much else.
+    /// Then the oldest events have one first. The drain keeps an event without a note as well, and the next one looks at it.
+    pub fn with_unreached(self, unreached: BTreeMap<EventName, Time>) -> Tried {
+        let counts = self.counts.len().saturating_mul(COUNT_BYTES);
+        let names = self.decided.len().saturating_mul(NAME_BYTES);
+        let taken = REST_BYTES.saturating_add(counts).saturating_add(names);
+        let room = Tried::MAX_BYTES.saturating_sub(taken) / NOTE_BYTES;
+        Tried {
+            unreached: unreached.into_iter().take(room.min(MAX_ENTRIES)).collect(),
+            ..self
+        }
     }
 
     /// The same with these events named as those that wait. The oldest are named first, and one that finds no place is only
@@ -79,7 +130,7 @@ impl Tried {
         self
     }
 
-    /// The bytes of the file. There are always some, because the file has room for all entries.
+    /// The bytes of the file. There are always some, because the notes take no more than the others leave.
     pub fn encode(&self) -> Option<Vec<u8>> {
         state::encode(self)
     }
@@ -92,17 +143,22 @@ impl Tried {
 
 impl State for Tried {
     const TYPE: &'static str = "tried";
-    // A count takes 43 bytes with its comma, and a name 41.
     const MAX_BYTES: usize = 1 << 20;
 
     fn fields(&self) -> Vec<(&'static str, Value)> {
         let counts = self.counts.iter();
         let counts = counts.map(|(event, count)| (event.to_string(), Value::Int(*count)));
         let decided = self.decided.iter().map(|event| text(&event.to_string()));
-        vec![
+        let mut fields = vec![
             ("decided", Value::Array(decided.collect())),
             ("events", Value::Object(counts.collect())),
-        ]
+        ];
+        if !self.unreached.is_empty() {
+            let notes = self.unreached.iter();
+            let notes = notes.map(|(event, at)| (event.to_string(), Value::Int(at.seconds())));
+            fields.push(("unreached", Value::Object(notes.collect())));
+        }
+        fields
     }
 
     fn read(value: &Value) -> Result<Tried, StateError> {
@@ -125,6 +181,18 @@ impl State for Tried {
             let is_sorted = names.is_sorted_by(|one, next| one < next);
             is_sorted.then(|| names.into_iter().collect())
         })?;
-        Ok(Tried { counts, decided })
+        let unreached = optional(value, "unreached", |notes| {
+            let notes = notes.as_object()?;
+            let entry = |(event, at): (&String, &Value)| {
+                Some((EventName::parse(event)?, Time::new(at.as_u64()?)?))
+            };
+            let is_possible = !notes.is_empty() && notes.len() <= MAX_ENTRIES;
+            is_possible.then(|| notes.iter().map(entry).collect::<Option<_>>())?
+        })?;
+        Ok(Tried {
+            counts,
+            decided,
+            unreached: unreached.unwrap_or_default(),
+        })
     }
 }

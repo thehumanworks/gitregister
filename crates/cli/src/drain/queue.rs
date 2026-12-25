@@ -201,8 +201,7 @@ impl Queue {
             Class::Bad => has_place(&mut kept.bad),
         };
         if !has_place {
-            let is_told =
-                |event: &EventName| is_done || tried.count(event) > 0 || tried.is_decided(event);
+            let is_told = |event: &EventName| is_done || tried.names(event);
             self.others.extend(event.filter(is_told));
             // It is not opened again before there is a place for it.
             if let (Class::Rewrite(_), Some(content)) = (class, content) {
@@ -283,7 +282,8 @@ impl Queue {
         if self.has_unnamed || has_sessions || !batch.damaged.is_empty() || batch.more {
             return true;
         }
-        // Without an event of a session a commit that waits has no other news.
+        // Without an event of a session a commit that waits has no other news. One that nothing reached is looked at
+        // when its time is over, or beside a new event.
         let is_due = |queued: &&Queued<Commit>| {
             let named = queued.event.markers.sessions();
             let before = Before {
@@ -291,7 +291,9 @@ impl Queue {
                 has_news: named.iter().any(|session| news.contains(session)),
                 is_awaited: true,
             };
-            now.is_none_or(|now| is_due(queued.event.at, now, before))
+            let is_due =
+                |now| !tried.awaits_pair(&queued.name, now) && is_due(queued.event.at, now, before);
+            now.is_none_or(is_due)
         };
         let due = batch.commits.iter().filter(is_due);
         let due = due.map(|queued| &queued.event.worktree);
@@ -315,9 +317,16 @@ impl Queue {
             busy: new.iter().map(|queued| queued.name).collect(),
             kept: commits.map(|queued| &queued.event.commit).collect(),
             due: BTreeSet::new(),
+            noted: BTreeSet::new(),
         };
         let Some(now) = now.filter(|_| !handled.is_empty()) else {
             return !handled.is_empty();
+        };
+        let noted = batch.commits.iter();
+        let noted = noted.filter(|queued| tried.awaits_pair(&queued.name, now));
+        let around = Around {
+            noted: noted.map(|queued| &queued.event.commit).collect(),
+            ..around
         };
         let resting = resting(&batch.rewrites, &around, now);
         let needed = handled.into_iter();
@@ -588,6 +597,81 @@ mod tests {
         assert!(!has_work(&queue, 0, true));
     }
 
+    // REQ-LINEAGE-001, REQ-NFR-003 (ARCHITECTURE section 5.1): a commit that nothing reached is work when its minute is over and its
+    // worktree is free, or when a pair came. A time to come counts as now, and a clock that cannot be read holds nothing up.
+    #[test]
+    fn a_commit_that_nothing_reached_is_work_when_its_minute_is_over() {
+        let notes = BTreeMap::from([(event(1), Time::new(100).unwrap())]);
+        let tried = Tried::new().with_unreached(notes);
+        let mut queue = Queue::at("/e".to_string(), PIECE);
+        let content = Content::Bytes(commit("/w"));
+        queue.files.insert(name(1), content);
+        let has_work = |queue: &Queue, now: Option<u64>, is_free: bool| {
+            let (none, now) = (BTreeSet::new(), now.and_then(Time::new));
+            queue.has_work(&tried, false, now, &none, |_| !is_free)
+        };
+        for (now, expected) in [
+            (Some(1), false),
+            (Some(100), false),
+            (Some(159), false),
+            (Some(160), true),
+            (None, true),
+        ] {
+            assert_eq!(has_work(&queue, now, true), expected, "{now:?}");
+            assert!(!has_work(&queue, now, false));
+        }
+        let mut other = Queue::at("/e".to_string(), PIECE);
+        other.files = queue.files.clone();
+        let content = Content::Bytes(rewrite("/w", How::Amend, 100, 1));
+        other.files.insert(name(2), content);
+        assert!(has_work(&other, Some(100), true));
+        let content = Content::Bytes(commit("/w"));
+        queue.files.insert(name(3), content);
+        assert!(has_work(&queue, Some(100), true));
+    }
+
+    // REQ-LINEAGE-001, REQ-NFR-003 (ARCHITECTURE section 5.1): an old rewrite that was handled is no work as long as its new commit has
+    // a note whose minute is not over.
+    #[test]
+    fn an_old_rewrite_is_work_when_the_minute_of_its_new_commit_is_over() {
+        let id = |letter: &str| CommitId::new(&letter.repeat(40)).unwrap();
+        let text = |noted: usize| {
+            format!(
+                "{{\"decided\":[\"{}\"],\"events\":{{}},\"t\":\"tried\",\"unreached\":{{\"{}\":5000}},\"v\":1}}",
+                name(2),
+                name(noted)
+            )
+        };
+        let pair = Rewrite {
+            at: Time::new(1).unwrap(),
+            worktree: AbsolutePath::new("/w").unwrap(),
+            how: How::Amend,
+            pairs: Pairs::new(vec![(id("b"), id("a"))]).unwrap(),
+        };
+        let pair = Event::new(Body::Rewrite(pair)).unwrap().encode().to_vec();
+        let mut queue = Queue::at("/e".to_string(), PIECE);
+        // The event is of the commit `a`.
+        queue.files.insert(name(1), Content::Bytes(commit("/w")));
+        queue.files.insert(name(2), Content::Bytes(pair));
+        // With the event that has the note. Without one of its own the commit is looked at.
+        let cases = [
+            (1, 5000, false),
+            (1, 5059, false),
+            (1, 5060, true),
+            (3, 5000, true),
+        ];
+        for (noted, now, expected) in cases {
+            let Ok(register_core::drain::Parsed::Known(tried)) =
+                Tried::parse(text(noted).as_bytes())
+            else {
+                panic!("{noted}");
+            };
+            let has_work =
+                queue.has_work(&tried, false, Time::new(now), &BTreeSet::new(), |_| false);
+            assert_eq!(has_work, expected, "{noted} {now}");
+        }
+    }
+
     // REQ-LINEAGE-001, REQ-CAPTURE-009: the commits of a sequence start no round, unless there are more than a round takes,
     // because then a commit of another worktree can be behind them.
     #[test]
@@ -744,9 +828,13 @@ mod tests {
         let mut host = host((0..many).map(|number| (number, session())));
         let failed = BTreeSet::from([event(1), event(many - 1)]);
         let (tried, _) = Tried::new().after(&failed, &failed);
+        let note = Time::new(9).unwrap();
+        let notes = [event(2), event(many - 2)].map(|event| (event, note));
+        let tried = tried.with_unreached(BTreeMap::from(notes));
         let mut queue = Queue::at("/e".to_string(), PIECE);
         queue.list(&mut host, &tried, &Carried::default()).unwrap();
-        assert_eq!(queue.give().1, BTreeSet::from([event(many - 1)]));
+        let expected = BTreeSet::from([event(many - 2), event(many - 1)]);
+        assert_eq!(queue.give().1, expected);
     }
 
     // REQ-CAPTURE-008: a name that is not text cannot be named by a round. It is counted and set aside, once.

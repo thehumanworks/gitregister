@@ -1403,7 +1403,7 @@ fn a_reflog_is_read_only_for_a_commit_that_can_be_temporary() {
 
 // REQ-LINEAGE-001 (ARCHITECTURE section 5.1): a rebase that was aborted names no commit, and a pair of a commit with itself
 // says nothing of what became of it. One that Git does not have cannot be decided, whoever names it. The stop of the session is
-// news for a commit that Git has, so it stays for one more drain, because the pair of an amend can be a moment away.
+// news for a commit that Git has, so it is looked at and stays for a minute, because the pair of an amend can be a moment away.
 #[test]
 fn a_commit_that_nothing_replaced_is_dropped() {
     for (standing, pairs) in [
@@ -1419,8 +1419,12 @@ fn a_commit_that_nothing_replaced_is_dropped() {
         }
         tell_the_rest(&mut world);
         world.drain();
-        assert_eq!(world.has_event(11), standing == Standing::Unreached);
-        world.drain();
+        for (now, is_over) in [(200, false), (259, false), (260, true)] {
+            world.now = now;
+            world.drain();
+            let is_kept = standing == Standing::Unreached && !is_over;
+            assert_eq!(world.has_event(11), is_kept, "{now}");
+        }
         assert!(world.links().is_empty(), "{:?}", world.links());
         assert!(world.queue.is_empty() && world.log.is_empty());
     }

@@ -248,7 +248,8 @@ fn news_drops_no_commit_that_was_just_amended() {
 
 // REQ-LINEAGE-001 (ARCHITECTURE section 5.1): the pair of the amend can be a moment away until the drain has ended, whatever the
 // session tells in the middle of it: nothing, that it stopped, or a longer transcript of which no event says so. Then the next
-// drain drops the commit when nobody has named the pair, as after a rebase that was given up, or passes on what it is linked to.
+// drain passes on what the commit is linked to, or keeps it when nobody has named the pair. After a minute it is dropped, as after
+// a rebase that was given up.
 #[test]
 fn a_commit_that_was_just_amended_stays_for_the_next_drain() {
     for (is_told, grows) in [(true, false), (true, true), (false, false), (false, true)] {
@@ -277,9 +278,17 @@ fn a_commit_that_was_just_amended_stays_for_the_next_drain() {
                 world.add(15, amended(12, 13));
             }
             world.drain();
-            assert_eq!(world.has_event(12), has_pair && !grows, "{what}");
+            assert_eq!(world.has_event(12), !(has_pair && grows), "{what}");
             let expected = has_pair.then(|| made(12));
             assert_eq!(origins(&world, 13), Vec::from_iter(expected), "{what}");
+            // The second round found it lost.
+            let found = if grows { 151 } else { 104 };
+            for (later, is_kept) in [(59, true), (60, false)] {
+                world.now = found + later;
+                world.drain();
+                let is_kept = (is_kept && !has_pair) || (has_pair && !grows);
+                assert_eq!(world.has_event(12), is_kept, "{what} {later}");
+            }
         }
     }
 }
@@ -319,7 +328,13 @@ fn a_commit_that_was_just_amended_stays_when_an_event_is_the_news() {
                 }
                 world.write(ONE, &transcript(150));
                 stop(&mut world);
-                assert!(!world.has_event(12), "{what}");
+                // Without the pair it is dropped a minute after the drain at 104 that found it lost.
+                assert_eq!(world.has_event(12), !has_pair, "{what}");
+                for (now, is_kept) in [(163, !has_pair), (164, false)] {
+                    world.now = now;
+                    world.drain();
+                    assert_eq!(world.has_event(12), is_kept, "{what} {now}");
+                }
                 // Its first decision gave it the link when the session was known and it has the marker.
                 let is_linked_before = is_told && !markers.is_empty();
                 let is_linked = is_linked(&world, 12, ONE);
@@ -331,18 +346,22 @@ fn a_commit_that_was_just_amended_stays_when_an_event_is_the_news() {
     }
 }
 
-// REQ-LINEAGE-001 (ARCHITECTURE section 5.1): a commit whose day is over is decided without news as well, so the news keeps it
-// no longer.
+// REQ-LINEAGE-001 (ARCHITECTURE section 5.1): whether its day is over or not, a commit that waited and is looked at again stays for
+// its minute when nothing reaches it, and no longer.
 #[test]
-fn news_keeps_no_lost_commit_for_more_than_a_day() {
-    for (now, is_kept) in [(101 + 86_400, true), (103 + 86_400, false)] {
+fn a_lost_commit_stays_for_a_minute_also_after_its_day() {
+    for now in [101 + 86_400, 103 + 86_400] {
         let mut world = waiting(true, &[ONE]);
         world.commits.get_mut(&made(12)).unwrap().standing = Standing::Unreached;
         world.now = now;
         world.write(ONE, &(header(ONE, None) + &moment(100)));
         world.add(14, stopped(now, ONE));
         world.drain();
-        assert_eq!(world.has_event(12), is_kept, "{now}");
+        for (later, is_kept) in [(0, true), (59, true), (60, false)] {
+            world.now = now + later;
+            world.drain();
+            assert_eq!(world.has_event(12), is_kept, "{now} {later}");
+        }
     }
 }
 

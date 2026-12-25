@@ -147,8 +147,10 @@ pub fn begin(opening: Opening) -> Begun {
     let commits = batch.commits.iter();
     let commits = commits.map(|queued| (queued.name, queued.event.commit.clone()));
     let commits = commits.collect();
+    let unreached = tried.as_ref().map(|tried| tried.unreached().clone());
     let mut round = Round {
         batch,
+        unreached: unreached.unwrap_or_default(),
         commits,
         resting: Vec::new(),
         here: BTreeSet::new(),
@@ -189,6 +191,8 @@ enum Fate {
     /// It is a commit that waits for a transcript, or a rewrite that waits for the event of its old commit. Every round looks
     /// whether there is news.
     Waiting,
+    /// It is a commit that nothing reaches, and Git can still name what took its place. Every round looks at it.
+    Unreached,
     /// It stays for the next round.
     Postponed,
     /// It is a rewrite whose links went to a commit that is not there. When no rewrite is left it is known whether another
@@ -216,6 +220,8 @@ struct Round {
     /// The commits that Git made on the way to a squash.
     temporary: BTreeSet<CommitId>,
     carried: Carried,
+    /// The commits that nothing reaches, each with the time at which a drain first found it so.
+    unreached: BTreeMap<EventName, Time>,
     /// None when the file is of a newer version. Then nothing is counted.
     tried: Option<Tried>,
     now: Time,

@@ -145,9 +145,41 @@ fn a_rewrite_rests_until_there_is_news() {
             busy: names(busy),
             kept: kept.iter().collect(),
             due: due.iter().collect(),
+            noted: BTreeSet::new(),
         };
         let found = resting(&rewrites, &around, time(1000));
         assert_eq!(found, names(expected), "{case:?}");
+    }
+}
+
+// REQ-LINEAGE-001, REQ-NFR-004 (ARCHITECTURE section 5.1): the time is 1,000. An old rewrite rests while its new commit has a note,
+// with what leads to it. One of other commits does not, and one that leads on from there is news, whether it is new or done with.
+#[test]
+fn a_rewrite_rests_while_its_new_commit_is_noted() {
+    type Case = (&'static [&'static str], &'static [u64], &'static [u64]);
+    let cases: [Case; 6] = [
+        (&["ab"], &[1], &[1]),
+        (&["ab", "xy"], &[1, 2], &[1]),
+        (&["ab", "bc"], &[1, 2], &[]),
+        (&["za", "ab"], &[1, 2], &[1, 2]),
+        (&["ab"], &[], &[]),
+        (&["ab", "bc"], &[1], &[]),
+    ];
+    for (pairs, handled, expected) in cases {
+        let rewrites = (1..).zip(pairs).map(|(n, pairs)| Queued {
+            name: name(n),
+            event: rewrite(1, pairs),
+        });
+        let rewrites: Vec<Queued<Rewrite>> = rewrites.collect();
+        let names = |numbers: &[u64]| numbers.iter().map(|n| name(*n)).collect::<BTreeSet<_>>();
+        let noted = id('b');
+        let around = Around {
+            handled: names(handled),
+            noted: BTreeSet::from([&noted]),
+            ..Around::default()
+        };
+        let found = resting(&rewrites, &around, time(1000));
+        assert_eq!(found, names(expected), "{pairs:?} {handled:?}");
     }
 }
 
@@ -323,6 +355,9 @@ fn what_rests_would_have_changed_nothing() {
         }
         drain(&mut world);
         world.now += 2 * DAY;
+        drain(&mut world);
+        // A commit that waited until now and that nothing reaches stays for a minute more.
+        world.now += 60;
         drain(&mut world);
         world.queue.is_empty()
     });

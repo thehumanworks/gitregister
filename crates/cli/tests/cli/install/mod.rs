@@ -2,6 +2,7 @@
 //! directory of their own. No test here sees the home of the person who runs it.
 
 mod agents;
+mod amended;
 mod antigravity;
 mod asked;
 mod by_hand;

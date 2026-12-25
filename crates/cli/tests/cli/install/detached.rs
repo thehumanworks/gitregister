@@ -5,7 +5,7 @@ use std::path::Path;
 
 use super::World;
 use super::rewritten::{commit, shown};
-use super::squashed::{gits, goes_on, short, tells_the_rest, with_waiting};
+use super::squashed::{gits, goes_on, short, tells_all_but, tells_the_rest, with_waiting};
 
 /// A person made two commits, and an agent, of which nothing but a marker is known, rebased them on a `HEAD` without a branch.
 /// Git writes no end of such a rebase in the reflog. Gives the last commit.
@@ -113,7 +113,7 @@ fn a_commit_of_a_detached_rebase_that_was_amended_keeps_its_session() {
             world.env.clear();
             world.says("Stop");
             drop(queue);
-            tells_the_rest(&world);
+            tells_all_but(&world, if n > 0 { 0 } else { 1 });
             has_session_of(&world, &amended, &last, &what);
         }
     }

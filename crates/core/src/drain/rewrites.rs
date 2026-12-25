@@ -115,12 +115,9 @@ pub(super) fn needed<'a>(
     let mut open: Vec<(&CommitId, &SessionKey)> = lacking.collect();
     let mut seen: BTreeSet<(&CommitId, &SessionKey)> = open.iter().copied().collect();
     let mut needed = Sessions::new();
-    // Each commit is opened once for a session, so this ends.
+    // Each commit is opened once for a session, so this ends. A session that only `with` has came through no commit from which it
+    // was withdrawn, so there is nothing to ask about that here.
     while let Some((commit, session)) = open.pop() {
-        // Nothing is copied to it, and no record of its own counts either.
-        if flow.is_voided(commit, session) {
-            continue;
-        }
         let mut found = found.get(commit).into_iter().flatten();
         if found.any(|one| one == session) {
             let sessions = needed.entry(commit.clone()).or_default();

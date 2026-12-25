@@ -4,9 +4,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::candidates::Matched;
 use super::{About, Fate, Round, Unlisted};
+use crate::drain::chains::is_over_for_pair;
 use crate::drain::{
     Before, Candidates, Family, Fault, Kind, Operation, Queued, Reflog, SessionState, Standing,
-    candidates, is_due, is_over,
+    candidates, is_due,
 };
 use crate::event::{self, AbsolutePath, EventName, Phase};
 use crate::ids::{CommitId, SessionKey};
@@ -77,10 +78,6 @@ impl Captured {
                     || candidates.sessions.iter().any(is_open)
                     || !candidates.search.is_empty(),
             };
-            // It would wait on if there were no news, and is not over yet.
-            if before.is_decided && before.has_news && !is_over(event.at, round.now) {
-                round.carried.recalled.insert(*name);
-            }
             if !is_due(event.at, round.now, before) {
                 round.fates.insert(*name, Fate::Waiting);
             } else if has_no_room {
@@ -112,6 +109,19 @@ impl Round {
             .search
             .retain(|key| !self.barred.contains(key.id()));
         candidates
+    }
+
+    /// Notes that nothing reaches the commit of an event, and keeps the event until its time is over. An amend can be under way:
+    /// Git names the pair to a hook of its own, after that of the new commit. After `rebase --quit` no hook is called, so the
+    /// commit can be old when a drain first finds it.
+    fn wait_for_pair(&mut self, name: EventName) -> Option<Fate> {
+        let found = self.unreached.get(&name);
+        let found = found.map_or(self.now, |found| self.now.min(*found));
+        if is_over_for_pair(found, self.now) {
+            return self.fates.insert(name, Fate::Settled);
+        }
+        self.unreached.insert(name, found);
+        self.fates.insert(name, Fate::Unreached)
     }
 
     /// Keeps every commit when not all sessions are known that can have made it: decided without them it would lose its
@@ -210,19 +220,17 @@ impl<'l> Sorted<'l> {
         round.temporary = temporary.collect();
         let mut cases = self.cases;
         cases.retain(|case| {
-            let is_recalled = round.carried.recalled.contains(&case.name);
             let standing = standing.get(&case.name);
             match standing.unwrap_or(&Standing::Failed(Fault::Git)) {
-                Standing::Here => return true,
+                Standing::Here => {
+                    round.unreached.remove(&case.name);
+                    return true;
+                }
                 Standing::Busy => round.fates.insert(case.name, Fate::Kept),
                 // What it would be linked to belongs to the commit that took its place.
                 Standing::Unreached if replaced.has(&case.event.commit) => return true,
-                // The amend that replaced it can be the very one whose commit made this drain capture the session: Git
-                // names the pair to a hook of its own, after that of the commit. The drain that this hook starts knows more.
-                Standing::Unreached if is_recalled => round.fates.insert(case.name, Fate::Kept),
-                Standing::Gone | Standing::Unreached => {
-                    round.fates.insert(case.name, Fate::Settled)
-                }
+                Standing::Unreached => round.wait_for_pair(case.name),
+                Standing::Gone => round.fates.insert(case.name, Fate::Settled),
                 Standing::Failed(fault) => {
                     round.fail(case.name, case.failure(Kind::from(*fault)));
                     None

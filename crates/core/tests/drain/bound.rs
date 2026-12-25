@@ -2,7 +2,7 @@
 //! sessions a commit has.
 //!
 //! The generator makes a queue that is whole before the first drain: amends, rebases of at most 3 pairs, commits with and without
-//! markers, sessions, and links and voids in the ledger. Between the drains transcripts grow, sessions go on or end, time passes,
+//! markers, sessions, and links and voids in the ledger. The rewrites can be more than a minute apart. Between the drains transcripts grow, sessions go on or end, time passes,
 //! and Git fails or is busy for the new commits `M` and `N`. A round can have room for one transcript only.
 //!
 //! It does not make what the bound does not hold for: a rewrite that comes after the temporary commit was decided, and a temporary
@@ -43,10 +43,11 @@ fn letters(of: &[&str]) -> Vec<char> {
     of.iter().flat_map(|text| text.chars()).collect()
 }
 
-fn add_rewrite(world: &mut World, n: u64, how: How, pairs: &[(char, char)]) {
+/// Adds a rewrite that is as old as the queue, or older by so many seconds.
+fn add_rewrite(world: &mut World, n: u64, how: How, age: u64, pairs: &[(char, char)]) {
     let pairs = pairs.iter().map(|(old, new)| (id(*old), id(*new)));
     let rewrite = Rewrite {
-        at: time(world.now),
+        at: time(world.now - age),
         worktree: path(HERE),
         how,
         pairs: Pairs::new(pairs.collect()).unwrap(),
@@ -92,6 +93,7 @@ fn step(rng: &mut Rng, world: &mut World, n: u64) {
     let all = letters(&[OLDS, MIDDLES, NEWS]);
     let middle = letters(&[MIDDLES]);
     let new = letters(&[MIDDLES, NEWS, NEWS]);
+    let age = *rng.pick(&[0, 0, 0, 59, 61, 150]);
     match rng.below(9) {
         0..=2 => {
             let one = id(*rng.pick(&all));
@@ -101,17 +103,17 @@ fn step(rng: &mut Rng, world: &mut World, n: u64) {
         }
         3..=5 => {
             let old = *rng.pick(&middle);
-            add_rewrite(world, n, How::Amend, &[(old, *rng.pick(&new))]);
+            add_rewrite(world, n, How::Amend, age, &[(old, *rng.pick(&new))]);
         }
         6 => {
             let old = *rng.pick(&all);
-            add_rewrite(world, n, How::Amend, &[(old, *rng.pick(&new))]);
+            add_rewrite(world, n, How::Amend, age, &[(old, *rng.pick(&new))]);
         }
         7 => {
             let pairs: Vec<(char, char)> = (0..=rng.below(3))
                 .map(|_| (*rng.pick(&letters(&[OLDS])), *rng.pick(&new)))
                 .collect();
-            add_rewrite(world, n, How::Rebase, &pairs);
+            add_rewrite(world, n, How::Rebase, age, &pairs);
         }
         _ => {
             let (one, session) = (id(*rng.pick(&all)), key(rng.pick(&[ONE, TWO])));

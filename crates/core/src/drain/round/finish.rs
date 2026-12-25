@@ -406,7 +406,14 @@ impl Round {
             self.lines.event(operation, kind, about, tries);
         }
 
-        let left = self.left_rewrites();
+        let replaced = self.replacements();
+        let mut unreached = std::mem::take(&mut self.unreached);
+        unreached.retain(|event, _| {
+            let commit = self.commits.get(event);
+            let is_replaced = commit.is_some_and(|commit| replaced.has(commit));
+            present.contains(event) && !third.contains(event) && !is_replaced
+        });
+        let left = self.left_rewrites(&unreached);
         let mut ended = Ended {
             settled: Vec::new(),
             kept: Vec::new(),
@@ -419,6 +426,7 @@ impl Round {
             carried: self.carried,
         };
         ended.carried.waiting.clear();
+        ended.carried.unreached.clear();
         for (event, fate) in self.fates {
             let carried = &mut ended.carried;
             match fate {
@@ -444,6 +452,9 @@ impl Round {
                 Fate::Waiting => {
                     carried.waiting.insert(event);
                 }
+                Fate::Unreached => {
+                    carried.unreached.insert(event);
+                }
                 Fate::Postponed => ended.more = true,
                 Fate::Passed => continue,
             }
@@ -465,6 +476,7 @@ impl Round {
             // The news about an event that had no room, was in a rebase or was not taken is gone in the next round. So only
             // those are named that this round knows to wait.
             let after = after.without(&aside).with_decided(waiting);
+            let after = after.with_unreached(unreached);
             ended.tried = (after != *tried).then_some(after);
         }
         ended

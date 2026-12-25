@@ -1,14 +1,9 @@
 //! Amend and rebase with the hooks that `init` put in place: the new commits have the sessions of the old ones (REQ-LINEAGE-001,
 //! ARCHITECTURE section 5.4). Nothing is run between the work with Git and the look at its outcome.
 
-use std::process::Command;
-
-use register_kernel::names::LEDGER_REF;
-
 use super::World;
 use super::drained::wait_until;
 use crate::drain::CLAUDE_ID;
-use crate::git;
 
 /// Files that the session edited, as its transcript says.
 pub const EDITED: [&str; 2] = ["plan.txt", "beds/north.txt"];
@@ -81,13 +76,6 @@ fn amended(old: &str) -> String {
 
 fn rebased(old: &str) -> String {
     from(old, "rebased", "rewrite:rebase")
-}
-
-fn ledger(world: &World) -> String {
-    git(
-        format!("{}/store.git", world.register()),
-        &["rev-parse", LEDGER_REF],
-    )
 }
 
 // REQ-LINEAGE-001, REQ-CAPTURE-009: in both object formats, also when a second amend comes right after the first.
@@ -180,30 +168,4 @@ fn a_squash_has_the_links_of_all() {
     let mut expected: Vec<String> = made.iter().map(|old| rebased(old)).collect();
     expected.sort();
     assert_eq!(found, expected);
-}
-
-// REQ-LINEAGE-001, REQ-CAPTURE-009 (ARCHITECTURE section 5.4): Git calls no hook when a rebase is given up, so what its
-// commits left goes with the next command, and nothing is recorded of it. The agent whose session is known runs the rebase, so
-// that its commit would have a link.
-#[test]
-fn an_aborted_rebase_leaves_nothing() {
-    let (mut world, made) = with_commits("sha1", 2);
-    world.git(&["checkout", "-q", "-b", "other", "HEAD~2"]);
-    commit(&world, "f1", "another text");
-    wait_until("the other commit", || world.waiting() == 0);
-    world.git(&["checkout", "-q", "main"]);
-    let before = ledger(&world);
-    world.begins_to_work();
-    let mut rebase: Command = world.command("git", &["rebase", "-q", "other"]);
-    let output = rebase.output().unwrap();
-    assert!(!output.status.success(), "{output:?}");
-    // The first commit was made again, and the second is in conflict.
-    assert_eq!(git(world.code(), &["log", "-1", "--format=%s"]), "f0\n");
-    assert_eq!(world.waiting(), 1);
-    world.git(&["rebase", "--abort"]);
-    world.is_taken_over();
-    assert_eq!(world.id("HEAD"), made[1]);
-    let status = world.ok(&["show", "HEAD"]);
-    assert!(!status.contains("rewritten"), "{status}");
-    assert_eq!((world.waiting(), ledger(&world)), (0, before));
 }

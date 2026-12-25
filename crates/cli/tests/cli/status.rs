@@ -404,6 +404,42 @@ fn a_rewrite_that_waits_is_no_commit_that_waits() {
     assert_eq!(member(&json, "waiting.lowerBounds"), &Json::Array(vec![]));
 }
 
+// REQ-QUERY-009, REQ-LINEAGE-001 (ARCHITECTURE section 5.1): a commit that nothing reaches counts as an event that waits, for its
+// minute, and waits for no transcript.
+#[test]
+fn a_commit_that_nothing_reaches_is_an_event_that_waits() {
+    let fixture = Fixture::with_store("sha1");
+    let lost = fixture.commit(11, &["x"]);
+    git(&fixture.code, &["update-ref", "refs/heads/main", "HEAD~1"]);
+    fixture.queue_commit(1, 11, &lost);
+    let drains_at = |seconds: u64| {
+        let mut machine = Disturbed::new(&fixture.code);
+        machine.now = (BEGIN + seconds) * 1_000_000_000;
+        fixture.drain_with(&mut machine);
+    };
+    drains_at(20);
+    let tried = format!("{}/state/tried", fixture.register());
+    let tried = fs::read_to_string(tried).unwrap();
+    assert!(tried.contains("\"unreached\":{"), "{tried}");
+    let expected = [
+        "1 event, 0 failed",
+        "0 of sessions, 1 of commits, 0 of rewrites",
+    ];
+    assert_eq!(waiting_rows(&fixture.run(&["status"]).out), expected);
+    let json = fixture.run(&["status", "--json"]).json();
+    let names = [
+        "events",
+        "commitEvents",
+        "triedAgain",
+        "waitingForTranscript",
+    ];
+    let numbers = names.map(|name| number(&json, &format!("waiting.{name}")));
+    assert_eq!(numbers, [1, 1, 0, 0]);
+    drains_at(80);
+    let rows = fixture.run(&["status"]).out;
+    assert_eq!(waiting_rows(&rows), ["0 events, 0 failed"]);
+}
+
 // REQ-QUERY-009, REQ-CAPTURE-008: what the events are about, which were tried before, and what becomes of them.
 #[test]
 fn the_events_that_wait_are_told_apart() {

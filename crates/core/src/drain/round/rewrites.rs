@@ -55,13 +55,20 @@ impl Chains {
 
     /// Those of the rewrites that gave links to commits that are not there and that have to stay, now that the drain ends:
     /// Git can still tell what became of such a commit, or a rewrite that leads on from there stays. `waiting` are the
-    /// rewrites that stay and that every round looks at.
-    fn left(&self, waiting: &[&Queued<event::Rewrite>], now: Time) -> BTreeSet<EventName> {
+    /// rewrites that stay and that every round looks at, and `noted` the commits that stay because nothing reaches them.
+    fn left(
+        &self,
+        waiting: &[&Queued<event::Rewrite>],
+        noted: &BTreeSet<&CommitId>,
+        now: Time,
+    ) -> BTreeSet<EventName> {
         let ways = Ways::of(self.past.values().chain(waiting.iter().copied()));
         let is_missed = |(name, gone): &(&EventName, &BTreeSet<CommitId>)| {
             let past = self.past.get(*name);
-            past.is_some_and(|queued| is_recent(queued.event.at, now))
-                && gone.iter().any(|commit| !self.replaced.has(commit))
+            let is_recent = past.is_some_and(|queued| is_recent(queued.event.at, now));
+            let mut gone = gone.iter();
+            // No rewrite names a commit with a note, but the pair of the note's minute can be much older than that.
+            gone.any(|commit| noted.contains(commit) || (is_recent && !self.replaced.has(commit)))
         };
         let missed = self.passing.iter().filter(is_missed);
         let missed = missed.map(|(name, _)| *name);
@@ -102,6 +109,8 @@ impl Round {
         let around = Around {
             handled: names.filter(is_handled).collect(),
             busy: BTreeSet::new(),
+            // The round asks how each of these commits stands, and the answer can be news for what leads to it.
+            noted: BTreeSet::new(),
             kept: commits
                 .map(|(_, commit)| commit)
                 .chain(&self.carried.chains.open)
@@ -304,13 +313,16 @@ impl Round {
         aside
     }
 
-    /// The rewrites that give links to commits that are not there and stay when the drain ends after this round.
-    pub(super) fn left_rewrites(&self) -> BTreeSet<EventName> {
+    /// The rewrites that give links to commits that are not there and stay when the drain ends after this round. `noted` are
+    /// the events that stay with a note that nothing reaches their commit.
+    pub(super) fn left_rewrites(&self, noted: &BTreeMap<EventName, Time>) -> BTreeSet<EventName> {
         let rewrites = self.batch.rewrites.iter().chain(&self.resting);
         let is_waiting =
             |queued: &&Queued<event::Rewrite>| self.fates.get(&queued.name) == Some(&Fate::Waiting);
         let waiting: Vec<_> = rewrites.filter(is_waiting).collect();
-        self.carried.chains.left(&waiting, self.now)
+        let noted = noted.keys().filter_map(|event| self.commits.get(event));
+        let chains = &self.carried.chains;
+        chains.left(&waiting, &noted.collect(), self.now)
     }
 }
 
