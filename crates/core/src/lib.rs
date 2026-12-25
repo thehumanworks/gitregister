@@ -19,6 +19,7 @@ pub mod check;
 pub mod detect;
 pub mod drain;
 pub mod event;
+pub mod http;
 pub mod ids;
 pub mod install;
 pub mod json;

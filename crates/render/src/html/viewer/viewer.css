@@ -1,0 +1,103 @@
+:root {
+  color-scheme: light dark;
+  --page: #ffffff;
+  --text: #1f2328;
+  --muted: #57606a;
+  --accent: #0550ae;
+  --prompt: #eaf2fd;
+  --code: #f4f6f8;
+  --good: #1a6334;
+  --bad: #a40e26;
+  --rule: #d0d7de;
+  --mark: #fff0a8;
+  --active: #ffb454;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #0d1117;
+    --text: #e6edf3;
+    --muted: #9ea7b3;
+    --accent: #79b8ff;
+    --prompt: #14233a;
+    --code: #1a2029;
+    --good: #7ee2a0;
+    --bad: #ff9a92;
+    --rule: #3d444d;
+    --mark: #574a12;
+    --active: #8a4b00;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  max-width: 56rem;
+  margin: 0 auto;
+  padding: 1rem 1rem 4rem;
+  background: var(--page);
+  color: var(--text);
+  font: 1rem/1.55 system-ui, sans-serif;
+}
+h1 { margin: 1rem 0; font-size: 1.6rem; line-height: 1.25; overflow-wrap: anywhere; }
+h2 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
+h3 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+p { margin: 0.5rem 0 0; }
+header { margin: 0 0 2rem; }
+footer { margin: 2rem 0 0; color: var(--muted); }
+
+/* The facts: names on the left, what they say on the right. */
+dl { margin: 0.25rem 0 0; }
+dl div { display: grid; grid-template-columns: 9rem 1fr; gap: 0 1rem; padding: 0.15rem 0; }
+dt { color: var(--muted); }
+dd { margin: 0; overflow-wrap: anywhere; }
+dd pre, dd p { margin: 0; }
+ul { margin: 0; padding-left: 1.25rem; }
+dd ul { padding: 0; list-style: none; }
+
+/* A commit, and the sessions below it. */
+.commit { margin: 0 0 1.5rem; padding: 1rem 0 0; border-top: 1px solid var(--rule); }
+section { margin: 0.75rem 0 0; padding: 0.5rem 0 0.5rem 1rem; border-left: 4px solid var(--rule); }
+
+/* The filter and the search stay in view, so that a reader can go from match to match. */
+.bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0 -1rem 1.25rem;
+  padding: 0.6rem 1rem;
+  border-bottom: 1px solid var(--rule);
+  background: var(--page);
+}
+form { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
+label { white-space: nowrap; }
+input[type="search"], button { padding: 0.25rem 0.5rem; font: inherit; }
+input[type="checkbox"] { accent-color: var(--accent); }
+.pages { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; margin: 0 0 1.25rem; }
+
+/* Prompts stand out, because a reader looks for them first; tool calls stand back. */
+.prompt, .tool, .response { margin: 0 0 1.25rem; padding: 0.75rem 1rem; border-left: 4px solid var(--rule); }
+.prompt { border-left-color: var(--accent); background: var(--prompt); }
+.tool { padding-top: 0.25rem; padding-bottom: 0.25rem; }
+article:target { outline: 3px solid var(--accent); }
+/* What is jumped to stops below the bar, also when the bar has several lines. */
+article, article a, summary, mark { scroll-margin-top: 10rem; }
+.about { margin: 0; color: var(--muted); font-size: 0.875rem; }
+.success { color: var(--good); }
+.failure { color: var(--bad); font-weight: bold; }
+
+/* The active match has an outline too, so that it differs by more than its colour. */
+mark { background: var(--mark); color: var(--text); }
+mark.active { background: var(--active); outline: 2px solid var(--text); }
+
+/* Texts keep their spaces and line ends, and long lines wrap. */
+pre { margin: 0.5rem 0 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+code, details pre { font-family: ui-monospace, monospace; font-size: 0.875rem; }
+code { white-space: pre-wrap; overflow-wrap: anywhere; }
+details pre { padding: 0.75rem; background: var(--code); }
+summary { width: fit-content; cursor: pointer; }
+
+@media print {
+  body { max-width: none; padding: 0; }
+  nav, .bar { display: none; }
+  h2 { break-after: avoid; }
+}

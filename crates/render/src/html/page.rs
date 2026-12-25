@@ -1,7 +1,9 @@
 //! The only code that writes to an HTML page.
 //!
 //! `ours` takes markup of the program and `words` takes `Words`, which are made of nothing else. Any other text goes
-//! through `text`, `line` or `block`, and becomes text content there: no tag, no attribute, no comment.
+//! through `text`, `line` or `block`, and becomes text content there: no tag and no comment. The one way for such a text into
+//! an attribute is `attribute` of the viewer, which writes it with `text` between quotes of ours and each quote in it as
+//! `&quot;`, so that it is the value of that attribute and nothing else.
 
 use std::fmt::{self, Write};
 

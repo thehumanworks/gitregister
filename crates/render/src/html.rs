@@ -1,10 +1,11 @@
 //! A session as one self-contained HTML document (ARCHITECTURE section 7.6).
 
 mod page;
+pub mod viewer;
 
 use std::fmt::{self, Write};
 
-use register_adapters::{Entry, Kind, Tool};
+use register_adapters::{Entry, Kind};
 
 use crate::session::{NO_ENTRIES, NO_TEXT, Value, WHOLE_SESSION, label, numbered};
 use crate::visible;
@@ -96,7 +97,10 @@ fn write_entries(
     let mut is_empty = true;
     for (number, entry) in numbered(entries, kinds) {
         is_empty = false;
-        write_entry(&Words::number(number), &entry, page)?;
+        let args = entry.tool.as_ref().and_then(|tool| tool.args.as_ref());
+        let args = args.map(visible::json);
+        let number = Words::number(number);
+        write_entry(&number, &entry, args.as_deref(), &mut Plain, page)?;
     }
     if is_empty {
         page.ours("<p>")?;
@@ -106,7 +110,43 @@ fn write_entries(
     page.ours("</div>\n</main>\n")
 }
 
-fn write_entry(number: &Words, entry: &Entry, page: &mut Page<'_, impl Write>) -> fmt::Result {
+/// How the texts of an entry are written, in the order in which they stand on the page.
+trait Texts {
+    /// Writes a text inside a line.
+    fn line(&mut self, text: &str, page: &mut Page<'_, impl Write>) -> fmt::Result;
+
+    /// Writes a text with its spaces and line ends.
+    fn block(&mut self, text: &str, page: &mut Page<'_, impl Write>) -> fmt::Result;
+
+    /// Whether a part that can be folded shows this text at once.
+    fn is_open(&self, text: &str) -> bool;
+}
+
+/// Writes each text as it is.
+struct Plain;
+
+impl Texts for Plain {
+    fn line(&mut self, text: &str, page: &mut Page<'_, impl Write>) -> fmt::Result {
+        page.line(text)
+    }
+
+    fn block(&mut self, text: &str, page: &mut Page<'_, impl Write>) -> fmt::Result {
+        page.block(text)
+    }
+
+    fn is_open(&self, _: &str) -> bool {
+        false
+    }
+}
+
+/// Writes an entry, with `args` for the arguments of a tool call.
+fn write_entry(
+    number: &Words,
+    entry: &Entry,
+    args: Option<&str>,
+    texts: &mut impl Texts,
+    page: &mut Page<'_, impl Write>,
+) -> fmt::Result {
     page.ours("<article class=\"")?;
     page.ours(entry.kind.as_str())?;
     page.ours("\" id=\"e")?;
@@ -121,7 +161,7 @@ fn write_entry(number: &Words, entry: &Entry, page: &mut Page<'_, impl Write>) -
     let tool = entry.tool.as_ref();
     if let Some(name) = tool.and_then(|tool| tool.name.as_ref()) {
         page.ours(" ")?;
-        page.line(name)?;
+        texts.line(name, page)?;
     }
     page.ours("</h2>\n<p class=\"about\">")?;
     if let Some(tool) = tool {
@@ -141,7 +181,7 @@ fn write_entry(number: &Words, entry: &Entry, page: &mut Page<'_, impl Write>) -
     match &entry.id {
         Some(id) => {
             page.ours("ID ")?;
-            page.line(id)?;
+            texts.line(id, page)?;
         }
         None => {
             page.ours("line ")?;
@@ -150,7 +190,7 @@ fn write_entry(number: &Words, entry: &Entry, page: &mut Page<'_, impl Write>) -
     }
     page.ours("</p>\n")?;
     match &entry.text {
-        Some(text) => page.block(text)?,
+        Some(text) => texts.block(text, page)?,
         None if entry.kind == Kind::Tool => {}
         None => {
             page.ours("<p>")?;
@@ -160,34 +200,43 @@ fn write_entry(number: &Words, entry: &Entry, page: &mut Page<'_, impl Write>) -
     }
     if let Some(summary) = tool.and_then(|tool| tool.summary.as_ref()) {
         page.ours("<p>")?;
-        page.line(summary)?;
+        texts.line(summary, page)?;
         page.ours("</p>\n")?;
     }
     if !entry.files.is_empty() {
         page.ours("<p>Files written:</p>\n<ul>\n")?;
         for path in &entry.files {
             page.ours("<li>")?;
-            page.line(path)?;
+            texts.line(path, page)?;
             page.ours("</li>\n")?;
         }
         page.ours("</ul>\n")?;
     }
     if let Some(tool) = tool {
-        write_tool(tool, page)?;
+        write_tool(args, tool.result.as_deref(), texts, page)?;
     }
     page.ours("</article>\n")
 }
 
 /// Writes what went into a tool call and what came out, folded.
-fn write_tool(tool: &Tool, page: &mut Page<'_, impl Write>) -> fmt::Result {
-    if let Some(args) = &tool.args {
-        page.ours("<details><summary>Arguments</summary>\n")?;
-        page.block(&visible::json(args))?;
-        page.ours("</details>\n")?;
-    }
-    if let Some(result) = &tool.result {
-        page.ours("<details><summary>Result</summary>\n")?;
-        page.block(result)?;
+fn write_tool(
+    args: Option<&str>,
+    result: Option<&str>,
+    texts: &mut impl Texts,
+    page: &mut Page<'_, impl Write>,
+) -> fmt::Result {
+    for (name, text) in [("Arguments", args), ("Result", result)] {
+        let Some(text) = text else {
+            continue;
+        };
+        page.ours(if texts.is_open(text) {
+            "<details open><summary>"
+        } else {
+            "<details><summary>"
+        })?;
+        page.ours(name)?;
+        page.ours("</summary>\n")?;
+        texts.block(text, page)?;
         page.ours("</details>\n")?;
     }
     Ok(())
