@@ -5,10 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::candidates::Matched;
 use super::{About, Fate, Round, Unlisted};
 use crate::drain::{
-    Before, Candidates, Family, Fault, Kind, Operation, Queued, SessionState, Standing, candidates,
-    is_due,
+    Before, Candidates, Family, Fault, Kind, Operation, Queued, Reflog, SessionState, Standing,
+    candidates, is_due, is_over,
 };
-use crate::event::{self, EventName, Phase};
+use crate::event::{self, AbsolutePath, EventName, Phase};
 use crate::ids::{CommitId, SessionKey};
 use crate::ledger::Ledger;
 
@@ -53,11 +53,9 @@ impl Captured {
         let ended: BTreeSet<SessionKey> =
             ended.map(|queued| queued.event.session.clone()).collect();
         let mut cases = Vec::new();
-        for Queued { name, event } in std::mem::take(&mut round.batch.commits) {
-            let mut candidates = candidates(&event, &round.states, &round.worktrees);
-            // The state file of such a session says something that this version cannot read.
-            let barred = &round.barred;
-            candidates.search.retain(|key| !barred.contains(key.id()));
+        let commits = std::mem::take(&mut round.batch.commits);
+        for Queued { name, event } in &commits {
+            let candidates = round.candidates(event);
             let has_news = |session: &SessionKey| {
                 let family = round.families.get(session);
                 ended.contains(session)
@@ -68,10 +66,10 @@ impl Captured {
                 let state = round.states.get(session);
                 state.is_some_and(SessionState::is_open)
             };
-            let is_waiting = round.carried.waiting.contains(&name);
+            let is_waiting = round.carried.waiting.contains(name);
             let tried = round.tried.as_ref();
             let before = Before {
-                is_decided: is_waiting || tried.is_some_and(|tried| tried.is_decided(&name)),
+                is_decided: is_waiting || tried.is_some_and(|tried| tried.is_decided(name)),
                 has_news: candidates.sessions.iter().any(has_news)
                     || candidates.search.iter().any(has_news),
                 // Also when the states that say so could not be written: without news a drain decides once.
@@ -79,18 +77,23 @@ impl Captured {
                     || candidates.sessions.iter().any(is_open)
                     || !candidates.search.is_empty(),
             };
+            // It would wait on if there were no news, and is not over yet.
+            if before.is_decided && before.has_news && !is_over(event.at, round.now) {
+                round.carried.recalled.insert(*name);
+            }
             if !is_due(event.at, round.now, before) {
-                round.fates.insert(name, Fate::Waiting);
+                round.fates.insert(*name, Fate::Waiting);
             } else if has_no_room {
-                round.fates.insert(name, Fate::Postponed);
+                round.fates.insert(*name, Fate::Postponed);
             } else {
                 cases.push(Case {
-                    name,
-                    event,
+                    name: *name,
+                    event: event.clone(),
                     candidates,
                 });
             }
         }
+        round.batch.commits = commits;
         round.rest_rewrites(cases.iter().map(|case| &case.event.commit));
         Sorted {
             round,
@@ -101,6 +104,16 @@ impl Captured {
 }
 
 impl Round {
+    /// The sessions that can have to do with a commit, as far as the states say that are known by now.
+    pub(super) fn candidates(&self, commit: &event::Commit) -> Candidates {
+        let mut candidates = candidates(commit, &self.states, &self.worktrees);
+        // The state file of such a session says something that this version cannot read.
+        candidates
+            .search
+            .retain(|key| !self.barred.contains(key.id()));
+        candidates
+    }
+
     /// Keeps every commit when not all sessions are known that can have made it: decided without them it would lose its
     /// links for good. Nothing is wrong with the events, so no try is counted.
     fn hold_commits(&mut self) {
@@ -139,24 +152,74 @@ impl<'l> Sorted<'l> {
         rewrites.map(|queued| (queued.name, &queued.event))
     }
 
+    /// The commits that Git can have made on the way to a squash, when a commit to decide is one of them. The shell asks whether
+    /// a ref or a `HEAD` reaches them, in one question with the others.
+    pub fn on_the_way(&self) -> BTreeSet<CommitId> {
+        if self.cases.is_empty() {
+            return BTreeSet::new();
+        }
+        let replaced = self.round.replacements();
+        let found = replaced.on_the_way(|_| true);
+        let found: BTreeSet<&CommitId> = found.into_iter().map(|(commit, _)| commit).collect();
+        let mut cases = self.cases.iter();
+        match cases.any(|case| found.contains(&case.event.commit)) {
+            true => found.into_iter().cloned().collect(),
+            false => BTreeSet::new(),
+        }
+    }
+
+    /// The worktrees of which the shell reads the reflog of `HEAD`: those in which such commits were made that nothing reaches. The
+    /// answers are those that [`Sorted::answer`] takes.
+    pub fn worktrees(
+        &self,
+        standing: &BTreeMap<EventName, Standing>,
+        here: &BTreeSet<CommitId>,
+    ) -> BTreeSet<AbsolutePath> {
+        let lost = self.cases.iter();
+        let lost = lost.filter(|case| standing.get(&case.name) == Some(&Standing::Unreached));
+        let lost: BTreeSet<&CommitId> = lost.map(|case| &case.event.commit).collect();
+        if lost.is_empty() {
+            return BTreeSet::new();
+        }
+        let replaced = self.round.replacements();
+        let found = replaced.on_the_way(|(commit, _)| !here.contains(commit));
+        match found.iter().any(|(commit, _)| lost.contains(commit)) {
+            true => found.into_iter().map(|(_, path)| path.clone()).collect(),
+            false => BTreeSet::new(),
+        }
+    }
+
     /// Takes how each commit stands, by event. A rewrite is `Here` or `Gone` when Git could be asked, and `here` has
-    /// those of its new commits that a ref or a `HEAD` reaches.
+    /// those of its new commits, and of [`Sorted::on_the_way`], that a ref or a `HEAD` reaches. `reflogs` has those of
+    /// [`Sorted::worktrees`]. One that could not be read is not there, and then nothing is known to be Git's own.
     pub fn answer(
         self,
         standing: &BTreeMap<EventName, Standing>,
         here: BTreeSet<CommitId>,
+        reflogs: &BTreeMap<AbsolutePath, Reflog>,
     ) -> Matched<'l> {
         let mut round = self.round;
         round.here = here;
         round.sort_rewrites(standing);
+        let replaced = round.replacements();
+        let temporary = replaced.on_the_way(|(commit, worktree)| {
+            let reflog = reflogs.get(worktree);
+            !round.here.contains(commit) && reflog.is_some_and(|log| log.is_of_rebase(commit))
+        });
+        let temporary = temporary.into_iter().map(|(commit, _)| commit.clone());
+        round.temporary = temporary.collect();
         let mut cases = self.cases;
         cases.retain(|case| {
+            let is_recalled = round.carried.recalled.contains(&case.name);
             let standing = standing.get(&case.name);
             match standing.unwrap_or(&Standing::Failed(Fault::Git)) {
                 Standing::Here => return true,
                 Standing::Busy => round.fates.insert(case.name, Fate::Kept),
                 // What it would be linked to belongs to the commit that took its place.
-                Standing::Unreached if round.was_replaced(&case.event.commit) => return true,
+                Standing::Unreached if replaced.has(&case.event.commit) => return true,
+                // The amend that replaced it can be the very one whose commit made this drain capture the session: Git
+                // names the pair to a hook of its own, after that of the commit. The drain that this hook starts knows more.
+                Standing::Unreached if is_recalled => round.fates.insert(case.name, Fate::Kept),
                 Standing::Gone | Standing::Unreached => {
                     round.fates.insert(case.name, Fate::Settled)
                 }

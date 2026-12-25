@@ -6,25 +6,25 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::decision::Asked;
+use super::commits::Case;
+use super::decision::{Asked, Draft};
 use super::{Fate, Round};
-use crate::drain::chains::{Around, Ways, is_recent, news, olds, resting};
+use crate::drain::chains::{Around, Ways, is_recent, news, resting};
 use crate::drain::{
-    Fault, Kind, Operation, Queued, Replaced, Sessions, Standing, copy_links as copied_links,
-    to_add,
+    Fault, Kind, Operation, Queued, Replaced, Replacements, Sessions, Standing,
+    copy_links as copied_links, rewrites::needed, to_add,
 };
 use crate::event::{self, EventName};
 use crate::ids::{CommitId, Time};
-use crate::ledger::Ledger;
-use crate::record::{Body, Record};
+use crate::record::{Body, Link};
 
 /// What the rewrites of a drain say about commits, beyond the round that has them.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(in crate::drain) struct Chains {
     /// The commits whose links are not all known, because an event about them stays in the queue.
     open: BTreeSet<CommitId>,
-    /// The commits that a rewrite replaced.
-    replaced: BTreeSet<CommitId>,
+    /// What the rewrites replaced.
+    replaced: Replacements,
     /// The links of commits that are not there.
     passed: Sessions,
     /// The rewrites that gave links to such commits, with these commits. They are done when nobody needs them any more.
@@ -34,6 +34,8 @@ pub(in crate::drain) struct Chains {
     past: BTreeMap<EventName, Queued<event::Rewrite>>,
     /// Those of them that were set aside.
     aside: BTreeSet<EventName>,
+    /// What these replaced. `repair` can put them back.
+    replaced_aside: Replacements,
 }
 
 impl Chains {
@@ -59,7 +61,7 @@ impl Chains {
         let is_missed = |(name, gone): &(&EventName, &BTreeSet<CommitId>)| {
             let past = self.past.get(*name);
             past.is_some_and(|queued| is_recent(queued.event.at, now))
-                && gone.iter().any(|commit| !self.replaced.contains(commit))
+                && gone.iter().any(|commit| !self.replaced.has(commit))
         };
         let missed = self.passing.iter().filter(is_missed);
         let missed = missed.map(|(name, _)| *name);
@@ -81,9 +83,11 @@ impl Round {
         pairs.flat_map(|(old, new)| [old, new])
     }
 
-    /// Whether a rewrite of the queue names the commit as one that was replaced.
-    pub(super) fn was_replaced(&self, commit: &CommitId) -> bool {
-        self.batch.replaced.contains(commit) || self.carried.chains.replaced.contains(commit)
+    /// What the rewrites replaced that are or were in the queue during this drain.
+    pub(super) fn replacements(&self) -> Replacements {
+        let mut replaced = self.batch.replaced.clone();
+        replaced.extend(self.carried.chains.replaced.clone());
+        replaced
     }
 
     /// Leaves the rewrites alone that were handled and for which there is no news. `due` are the commits that are decided.
@@ -133,14 +137,35 @@ impl Round {
         }
     }
 
-    /// Copies the links, after the commits of the round were decided. `records` has what these decisions add.
-    pub(super) fn copy(
-        &mut self,
-        ledger: &Ledger,
-        records: &mut Vec<Record>,
-        asked: &mut BTreeMap<EventName, Asked>,
-    ) {
-        let early = self.hold_rewrites();
+    /// Those of the links of temporary commits that have to be recorded, because a commit that is none would lack the session
+    /// without them. `draft` has what the others add. A temporary one counts too where a rewrite leads on from it that is not
+    /// handled now: a later round or drain knows nothing of the links that are left out here.
+    pub(super) fn needed(&self, draft: &Draft<'_>, temporary: &[(Case, Vec<Link>)]) -> Sessions {
+        if temporary.is_empty() {
+            return Sessions::new();
+        }
+        let mut found = Sessions::new();
+        for (case, links) in temporary {
+            let sessions = found.entry(case.event.commit.clone()).or_default();
+            sessions.extend(links.iter().map(|link| link.session().clone()));
+        }
+        let rewrites = self.batch.rewrites.iter();
+        let (held, taken): (Vec<_>, Vec<_>) =
+            rewrites.partition(|queued| self.fates.contains_key(&queued.name));
+        let mut left = self.batch.elsewhere.clone();
+        left.extend(self.carried.chains.replaced_aside.clone());
+        for queued in held {
+            left.add(&queued.event);
+        }
+        let replaced = taken.iter().flat_map(|queued| pairs(&queued.event));
+        let passed = &self.carried.chains.passed;
+        needed(replaced, &draft.whole(), passed, &found, |commit| {
+            !self.temporary.contains(commit) || left.has(commit)
+        })
+    }
+
+    /// Copies the links, after the commits of the round were decided. `early` is what [`Round::hold_rewrites`] gave.
+    pub(super) fn copy(&mut self, early: &BTreeSet<EventName>, draft: &mut Draft<'_>) {
         let rewrites = self.batch.rewrites.iter();
         let rewrites = rewrites.filter(|queued| !self.fates.contains_key(&queued.name));
         let rewrites: Vec<_> = rewrites.cloned().collect();
@@ -148,12 +173,12 @@ impl Round {
             return;
         }
         let replaced = rewrites.iter().flat_map(|queued| pairs(&queued.event));
-        let mut all = ledger.clone();
-        for record in records.iter() {
-            all.insert(record.clone());
-        }
+        let all = draft.whole();
         let passed = &self.carried.chains.passed;
-        let copied = copied_links(replaced, &all, passed, &self.here);
+        let unseen = self.replacements();
+        let unseen = unseen.on_the_way(|(commit, _)| !self.here.contains(commit));
+        let unseen = unseen.into_iter().map(|(commit, _)| commit.clone());
+        let copied = copied_links(replaced, &all, passed, &self.here, &unseen.collect());
         let copied = copied.and_then(|copied| Ok((to_add(&copied.links, &all)?, copied.passed)));
         let Ok((new, passed)) = copied else {
             for queued in &rewrites {
@@ -188,18 +213,19 @@ impl Round {
                     .any(|(old, new)| new_pairs.contains(&(old, new))),
                 linked: Vec::new(),
             };
-            asked.insert(queued.name, one);
+            draft.asked.insert(queued.name, one);
         }
         for (commit, sessions) in passed {
             let before = self.carried.chains.passed.entry(commit).or_default();
             before.extend(sessions);
         }
-        records.extend(new);
+        draft.records.extend(new);
     }
 
     /// Keeps the rewrites of commits whose links are not all known, and those that lead on from them: they would be done, and
-    /// what comes later would be copied nowhere. The result are those of which something is known already.
-    fn hold_rewrites(&mut self) -> BTreeSet<EventName> {
+    /// what comes later would be copied nowhere. The result are those of which something is known already, with the others of
+    /// their squashes: these say which commits are temporary, and stay for that when they are handled.
+    pub(super) fn hold_rewrites(&mut self) -> BTreeSet<EventName> {
         let ways = Ways::of(&self.batch.rewrites);
         let has = |event: &EventName, wanted: Fate| self.fates.get(event) == Some(&wanted);
         // Those that lead on from the commits of events with this fate.
@@ -214,7 +240,7 @@ impl Round {
         };
         let mut failed = held_by(Fate::Failed);
         failed.extend(ways.with_later(ways.from(&self.carried.chains.open)));
-        let early = held_by(Fate::Waiting);
+        let waiting = held_by(Fate::Waiting);
         // One that has to wait for another drain cannot be handled in the next round. After a failure the next drain tries
         // again, and while Git is at work somewhere there is nothing to try.
         let held = [
@@ -222,6 +248,8 @@ impl Round {
             (held_by(Fate::Kept), Fate::Waiting),
             (held_by(Fate::Postponed), Fate::Postponed),
         ];
+        let all = held.iter().flat_map(|(events, _)| events);
+        let early = ways.with_squashes(all.chain(&waiting).copied().collect());
         for (events, fate) in held {
             for event in events {
                 self.fates.entry(event).or_insert(fate);
@@ -248,7 +276,7 @@ impl Round {
             if stays(&queued.name) || chains.has(&queued.name) {
                 chains.past.insert(queued.name, queued.clone());
             }
-            chains.replaced.extend(olds(&queued.event).cloned());
+            chains.replaced.add(&queued.event);
         }
     }
 
@@ -262,6 +290,12 @@ impl Round {
         let ways = Ways::of(chains.past.values().chain(rewrites));
         let mut aside = ways.with_chains(failed.iter().chain(&chains.aside).copied().collect());
         aside.retain(|event| !chains.aside.contains(event));
+        let rewrites = self.batch.rewrites.iter().chain(&self.resting);
+        for queued in chains.past.values().chain(rewrites) {
+            if aside.contains(&queued.name) {
+                chains.replaced_aside.add(&queued.event);
+            }
+        }
         for event in &aside {
             chains.passing.remove(event);
             self.fates.insert(*event, Fate::SetAside);

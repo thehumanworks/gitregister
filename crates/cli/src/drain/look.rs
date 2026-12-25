@@ -377,7 +377,12 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
             };
             self.stock.insert(session.clone(), stock);
         }
-        Ok(Looked::Read { decision, facts })
+        let before = captured.map(|captured| captured.snapshot);
+        Ok(Looked::Read {
+            decision,
+            facts,
+            before,
+        })
     }
 
     /// The scope of the session, by the names of its places as they are and as they lead, as `import` decides it.

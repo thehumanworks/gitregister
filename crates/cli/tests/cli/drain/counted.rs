@@ -1,9 +1,18 @@
 //! How often a drain starts Git (REQ-NFR-004, ARCHITECTURE section 5.1).
 
-use register_core::ids::SessionKey;
+use std::time::Instant;
+
+use register_core::event::Phase;
+use register_core::ids::{CommitId, SessionKey};
+use register_core::record::Rewrite as How;
 use register_kernel::names::LEDGER_REF;
 
-use super::{CLAUDE, CLAUDE_ID, CLAUDE_SUB, claude};
+use super::commits::{BEGIN, commit_in, made};
+use super::rewrites::replaced;
+use super::waiting::at;
+use super::{
+    CLAUDE, CLAUDE_ID, CLAUDE_SUB, CODEX, CODEX_ID, before_the_calls, claude, codex, spoke,
+};
 use crate::Fixture;
 use crate::disturbed::Disturbed;
 use crate::git as git_in;
@@ -53,4 +62,161 @@ fn unchanged_transcripts_cost_a_fixed_number_of_commands() {
     for sessions in [10, 200] {
         assert_eq!(commands(sessions), one, "{sessions}");
     }
+}
+
+/// A repository in which so many commits wait for the transcript of an open session, whose file this is.
+fn with_waiting(commits: usize) -> (Fixture, String) {
+    let fixture = Fixture::with_store("sha1");
+    let transcript = fixture.place("p/s.jsonl", before_the_calls(CLAUDE));
+    let session = claude(CLAUDE_ID);
+    let start = spoke(
+        &fixture.code,
+        BEGIN + 8,
+        Phase::Start,
+        &session,
+        &transcript,
+    );
+    fixture.queue(1, start);
+    fixture.commit_all((0..commits).map(|number| (600, format!("f{number}"))));
+    let count = format!("--max-count={commits}");
+    let made = git_in(&fixture.code, &["rev-list", &count, "main"]);
+    for (number, commit) in (2..).zip(made.lines()) {
+        fixture.queue_commit(number, 600, &CommitId::new(commit).unwrap());
+    }
+    fixture.drain_with(&mut at(&fixture, 610));
+    assert_eq!(fixture.queued().len(), commits);
+    (fixture, transcript)
+}
+
+/// What a drain asks for while so many commits wait for a transcript: the commands of Git, and how many files it reads beside
+/// the events. First when nothing is new, and then when a session that works elsewhere has stopped, which is news for none of
+/// them.
+fn while_waiting(commits: usize) -> [(usize, usize); 2] {
+    let (fixture, transcript) = with_waiting(commits);
+    let asked = || {
+        let mut machine = at(&fixture, 700);
+        fixture.drain_with(&mut machine);
+        assert_eq!(machine.reads_of(&transcript), 0);
+        assert_eq!(fixture.queued().len(), commits);
+        let reads = machine.read.iter().map(|(path, _)| path);
+        let reads = reads.filter(|path| !path.contains("/events/")).count();
+        (machine.git.len(), reads)
+    };
+    let idle = asked();
+    let elsewhere = fixture.place("c/s.jsonl", CODEX);
+    let stop = spoke("/", BEGIN + 650, Phase::Stop, &codex(CODEX_ID), &elsewhere);
+    fixture.queue(5000, stop);
+    [idle, asked()]
+}
+
+// REQ-NFR-004, REQ-LINK-008: between two decisions the number of the commits that wait does not matter.
+#[test]
+fn a_thousand_commits_that_wait_cost_what_one_costs() {
+    let one = while_waiting(1);
+    assert_eq!(one[0].0, 0);
+    let many = while_waiting(1000);
+    println!("one commit waits: {one:?}, a thousand: {many:?}");
+    assert_eq!(many, one);
+}
+
+/// The commands of a drain in which one more commit makes it capture the session, which is news for all that wait, and how often
+/// it read the transcript.
+fn with_news(commits: usize) -> (Vec<String>, usize) {
+    let (fixture, transcript) = with_waiting(commits);
+    let new = fixture.commit(620, &["new"]);
+    fixture.place("p/s.jsonl", CLAUDE);
+    // Its marker names the session, so it is linked and the session goes to the store.
+    let marker = [("claude-code", Some(CLAUDE_ID))];
+    fixture.queue(5000, made(&fixture.code, 620, &new, &marker));
+    let mut machine = at(&fixture, 700);
+    let start = Instant::now();
+    fixture.drain_with(&mut machine);
+    println!("news for {commits}: {:?}", start.elapsed());
+    assert_eq!(fixture.current(&claude(CLAUDE_ID)).len(), 1);
+    // The transcript does not reach past them, so each was looked at and waits on.
+    assert_eq!(fixture.queued().len(), commits + 1);
+    // The names of the ledger and of its objects are others in each repository.
+    let words = |command: &String| command.split(' ').take(3).collect::<Vec<_>>().join(" ");
+    let git = machine.git.iter().map(words).collect();
+    (git, machine.reads_of(&transcript))
+}
+
+// REQ-NFR-004, REQ-LINK-008: a snapshot that is news for a thousand commits costs no more commands than one for a single commit,
+// and the transcript is read once.
+#[test]
+fn news_for_a_thousand_commits_costs_what_news_for_one_costs() {
+    let one = with_news(1);
+    assert_eq!(one.1, 1);
+    // One for the commit that brought the news, and one for all the others.
+    let is_look = |command: &&String| *command == "Code: git rev-list";
+    assert_eq!(one.0.iter().filter(is_look).count(), 2);
+    let many = with_news(1000);
+    println!("{:?}", one.0);
+    assert_eq!(many, one);
+}
+
+// REQ-NFR-004, REQ-LINK-008: the user has named a secret, so each stop has the transcript read. That is no news for the commits that
+// wait when it says what it said before, and Git is asked nothing about them.
+#[test]
+fn a_transcript_that_is_read_again_asks_nothing_of_git_for_commits() {
+    let (fixture, transcript) = with_waiting(2);
+    let secret = ["config", "register.redact.literal", "a secret of the user"];
+    git_in(&fixture.code, &secret);
+    let new = fixture.commit(620, &["new"]);
+    fixture.place("p/s.jsonl", CLAUDE);
+    let marker = [("claude-code", Some(CLAUDE_ID))];
+    fixture.queue(5000, made(&fixture.code, 620, &new, &marker));
+    fixture.drain_with(&mut at(&fixture, 700));
+    let session = claude(CLAUDE_ID);
+    for number in [5001, 5002] {
+        let stop = spoke(
+            &fixture.code,
+            BEGIN + 710,
+            Phase::Stop,
+            &session,
+            &transcript,
+        );
+        fixture.queue(number, stop);
+        let mut machine = at(&fixture, 720);
+        fixture.drain_with(&mut machine);
+        assert_eq!(machine.reads_of(&transcript), 1);
+        let is_look = |command: &String| command.starts_with("Code: git rev-list");
+        assert!(!machine.git.iter().any(is_look), "{:#?}", machine.git);
+        assert_eq!(fixture.queued().len(), 3);
+    }
+}
+
+/// The commands of a drain that decides a commit which was amended, beside another rewrite that leads to the new commit.
+fn after_an_amend(other: How) -> Vec<String> {
+    let fixture = Fixture::with_store("sha1");
+    let old = fixture.commit(11, &["x"]);
+    git_in(&fixture.code, &["checkout", "-q", "--detach", "HEAD~1"]);
+    let new = commit_in(&fixture.code, 20, &["x"]);
+    git_in(&fixture.code, &["branch", "-q", "-f", "main", "HEAD"]);
+    let gone = CommitId::new(&"b".repeat(40)).unwrap();
+    fixture.queue_commit(1, 11, &old);
+    let pairs = [(How::Amend, old.clone()), (other, gone)];
+    for (number, (how, from)) in (2..).zip(pairs) {
+        let body = replaced(&fixture, 20, how, &[(from, new.clone())]);
+        fixture.queue(number, body);
+    }
+    let mut machine = at(&fixture, 700);
+    fixture.drain_with(&mut machine);
+    assert_eq!((fixture.queued(), fixture.log()), Default::default());
+    let named = |command: String| command.replace(old.as_str(), "<old>");
+    std::mem::take(&mut machine.git)
+        .into_iter()
+        .map(named)
+        .collect()
+}
+
+// REQ-NFR-004 (ARCHITECTURE section 5.4): the reflog is one command, and only when the pairs are those of a squash.
+#[test]
+fn a_commit_that_can_be_temporary_costs_one_command() {
+    let without = after_an_amend(How::Amend);
+    let with = after_an_amend(How::Rebase);
+    let is_log = |command: &&String| command.contains(" git log ");
+    assert!(!without.iter().any(|command| is_log(&command)));
+    assert_eq!(with.iter().filter(is_log).count(), 1);
+    assert_eq!(with.len(), without.len() + 1);
 }

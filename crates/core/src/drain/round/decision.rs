@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::commits::Case;
 use super::{Fate, Round};
 use crate::drain::{
-    Candidates, Fault, History, Kind, Looked, Member, Presence, SessionState, decide, paths, to_add,
+    Candidates, Decided, Fault, History, Kind, Looked, Member, Presence, SessionState, decide,
+    paths, to_add,
 };
 use crate::event::EventName;
 use crate::ids::{CommitId, SessionKey};
@@ -88,10 +89,13 @@ impl Weighed<'_> {
     /// Takes what Git said, by event, and decides.
     pub fn answer(self, histories: &BTreeMap<EventName, Result<History, Fault>>) -> Drafted {
         let mut round = self.round;
-        // The ledger does not have what this round adds, two events can be of one commit, and one can have been replaced.
-        let mut added = Ledger::new();
-        let mut records = Vec::new();
-        let mut asked = BTreeMap::new();
+        let mut draft = Draft {
+            ledger: self.ledger,
+            added: Ledger::new(),
+            records: Vec::new(),
+            asked: BTreeMap::new(),
+        };
+        let mut temporary = Vec::new();
         for case in self.cases {
             let failed = Err(Fault::Git);
             let history = match histories.get(&case.name).unwrap_or(&failed) {
@@ -103,42 +107,83 @@ impl Weighed<'_> {
             };
             let members = round.members(&case.candidates);
             let decided = decide(&case.event, history, &round.worktrees, &members, round.now);
-            let decided = decided.and_then(|mut decided| {
-                let links = &mut decided.links;
-                links.retain(|link| !round.is_excluded(&case.candidates, link.session()));
-                let lacking = to_add(&decided.links, self.ledger)?;
-                let new = to_add(&decided.links, &added)?;
-                Ok((decided, lacking, new))
-            });
-            let Ok((decided, lacking, mut new)) = decided else {
+            let Ok(Decided {
+                mut links,
+                is_early,
+            }) = decided
+            else {
                 round.fail(case.name, case.failure(Kind::Limit));
                 continue;
             };
-            let fate = match decided.is_early {
+            links.retain(|link| !round.is_excluded(&case.candidates, link.session()));
+            let fate = match is_early {
                 true => Fate::Waiting,
                 false => Fate::Settled,
             };
             round.fates.insert(case.name, fate);
-            let linked = match round.is_paused {
-                true => Vec::new(),
-                false => round.linked_families(&case.candidates, &decided.links),
-            };
-            round.to_store.extend(linked.iter().cloned());
-            let needs_records = !lacking.is_empty();
-            new.retain(|record| lacking.contains(record) && added.insert(record.clone()));
-            records.append(&mut new);
-            let one = Asked {
-                needs_records,
-                linked,
-            };
-            asked.insert(case.name, one);
+            match round.temporary.contains(&case.event.commit) {
+                true => temporary.push((case, links)),
+                false => draft.record(&mut round, &case, &links, &links),
+            }
         }
-        round.copy(self.ledger, &mut records, &mut asked);
+        let early = round.hold_rewrites();
+        // What the others bring is known now, and a temporary commit is linked only to what is missing without it.
+        let needed = round.needed(&draft, &temporary);
+        for (case, links) in temporary {
+            let needed = needed.get(&case.event.commit);
+            let mut recorded = links.clone();
+            recorded.retain(|link| needed.is_some_and(|needed| needed.contains(link.session())));
+            draft.record(&mut round, &case, &links, &recorded);
+        }
+        round.copy(&early, &mut draft);
         Drafted {
             round,
-            records,
-            asked,
+            records: draft.records,
+            asked: draft.asked,
         }
+    }
+}
+
+/// What a round records, as far as it is known.
+pub(super) struct Draft<'l> {
+    /// The ledger as it was read. It does not have what the round adds.
+    pub ledger: &'l Ledger,
+    /// The records alone: two events can be of one commit.
+    added: Ledger,
+    pub records: Vec<Record>,
+    pub asked: BTreeMap<EventName, Asked>,
+}
+
+impl Draft<'_> {
+    /// Adds those of the `links` of a commit that are `recorded`. The sessions of all of them are captured: one that is left out is
+    /// that of a commit that another one brings it to.
+    fn record(&mut self, round: &mut Round, case: &Case, links: &[Link], recorded: &[Link]) {
+        let lacking = to_add(recorded, self.ledger);
+        let (Ok(lacking), Ok(mut new)) = (lacking, to_add(recorded, &self.added)) else {
+            round.fail(case.name, case.failure(Kind::Limit));
+            return;
+        };
+        let linked = match round.is_paused {
+            true => Vec::new(),
+            false => round.linked_families(&case.candidates, links),
+        };
+        round.to_store.extend(linked.iter().cloned());
+        new.retain(|record| lacking.contains(record) && self.added.insert(record.clone()));
+        self.records.append(&mut new);
+        let one = Asked {
+            needs_records: !lacking.is_empty(),
+            linked,
+        };
+        self.asked.insert(case.name, one);
+    }
+
+    /// The ledger with the records.
+    pub fn whole(&self) -> Ledger {
+        let mut whole = self.ledger.clone();
+        for record in &self.records {
+            whole.insert(record.clone());
+        }
+        whole
     }
 }
 

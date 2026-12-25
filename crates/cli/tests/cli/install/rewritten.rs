@@ -11,43 +11,40 @@ use crate::drain::CLAUDE_ID;
 use crate::git;
 
 /// Files that the session edited, as its transcript says.
-const EDITED: [&str; 2] = ["plan.txt", "beds/north.txt"];
+pub const EDITED: [&str; 2] = ["plan.txt", "beds/north.txt"];
 
 impl World {
     /// What Git runs is run by the agent from here on.
-    fn begins_to_work(&mut self) {
+    pub fn begins_to_work(&mut self) {
         for (name, value) in [("CLAUDECODE", "1"), ("CLAUDE_CODE_SESSION_ID", CLAUDE_ID)] {
             self.env.push((name.to_string(), value.to_string()));
         }
     }
 
     /// A person is at work again. Git makes the same commit again within one second, unless somebody else does it.
-    fn is_taken_over(&mut self) {
+    pub fn is_taken_over(&mut self) {
         let other = ("GIT_COMMITTER_NAME".to_string(), "Another".to_string());
         self.env = vec![other];
     }
 }
 
-/// A world in which a session made `count` commits after the first one, each of a file of its own, and ended. All
-/// that is recorded, and the queue is empty.
+/// A world in which a session made `count` commits after the first one, each of a file of its own, one right after the other,
+/// and ended. All that is recorded, and the queue is empty.
 fn with_commits(format: &str, count: usize) -> (World, Vec<String>) {
     let mut world = World::with_format(format);
     world.ok(&["init"]);
     world.begins_to_work();
-    // One drain finds all of it, so that no commit waits for the transcript.
-    let queue = world.hold_queue();
     let made = (0..count).map(|n| commit(&world, &format!("f{n}"), "text"));
     let made = made.collect();
     world.env.clear();
     world.says("SessionEnd");
-    drop(queue);
     wait_until("the commits", || world.waiting() == 0);
     world.is_taken_over();
     (world, made)
 }
 
 /// Commits a file with this text, and gives the ID.
-fn commit(world: &World, file: &str, text: &str) -> String {
+pub fn commit(world: &World, file: &str, text: &str) -> String {
     world.put(
         &world.dir.at(&format!("code/{file}")),
         text.as_bytes(),
@@ -59,7 +56,7 @@ fn commit(world: &World, file: &str, text: &str) -> String {
 }
 
 /// What `show` says of the links of a commit: the kind, and the reason.
-fn shown(world: &World, commit: &str) -> Vec<String> {
+pub fn shown(world: &World, commit: &str) -> Vec<String> {
     let out = world.ok(&["show", commit]);
     assert!(out.contains(CLAUDE_ID), "{out}");
     let words = out.lines().map(|line| line.split_whitespace().collect());
@@ -175,11 +172,7 @@ fn rebased_commits_have_the_sessions_of_the_old_ones() {
 #[test]
 fn a_squash_has_the_links_of_all() {
     let (mut world, made) = with_commits("sha1", 3);
-    let editor = "sed -i.old -e '2,$s/^pick/fixup/'";
-    world
-        .env
-        .push(("GIT_SEQUENCE_EDITOR".to_string(), editor.to_string()));
-    world.git(&["rebase", "-q", "-i", "HEAD~3"]);
+    world.squashes(3, None);
     assert_eq!(world.id("HEAD~1"), world.id("main~1"));
     wait_until("the end of the queue", || world.waiting() == 0);
     let mut found = shown(&world, "HEAD");

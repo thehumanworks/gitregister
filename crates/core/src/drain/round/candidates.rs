@@ -157,6 +157,8 @@ impl<'l> Matched<'l> {
                     case.candidates.sessions.push(session);
                 }
             }
+            let sessions = case.candidates.sessions.iter().cloned();
+            round.known.insert(case.name, sessions.collect());
             if let Some(kind) = round.missing(case) {
                 round.fail(case.name, case.failure(kind));
                 return false;

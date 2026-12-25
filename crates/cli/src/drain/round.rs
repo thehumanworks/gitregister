@@ -7,7 +7,7 @@ use register_core::drain::round::{
     Directory, Ended, Found, Opening, States, Unlisted, Written, begin,
 };
 use register_core::drain::{
-    Carried, Fault, File, Looked, Parsed, SessionState, Standing, StateError, Tried,
+    Carried, Fault, File, Looked, Parsed, Replacements, SessionState, Standing, StateError, Tried,
 };
 use register_core::event::{AbsolutePath, EventName};
 use register_core::ids::{CommitId, SessionId, SessionKey, Time};
@@ -19,6 +19,7 @@ use super::Stopped;
 use super::arena::Arena;
 use super::history::histories;
 use super::look::{Known, Looker};
+use super::reflog::reflogs;
 use super::standing::{Asked, standings};
 use crate::config::Config;
 use crate::machine::Machine;
@@ -43,7 +44,7 @@ pub struct Given {
     pub files: Vec<File>,
     /// As in [`Opening`].
     pub others: BTreeSet<EventName>,
-    pub replaced: BTreeSet<CommitId>,
+    pub replaced: Replacements,
     pub news: BTreeSet<SessionKey>,
     pub carried: Carried,
     pub tried: Result<Parsed<Tried>, StateError>,
@@ -140,14 +141,17 @@ pub fn run(
             .collect(),
     });
     let asked = commits.chain(rewrites);
+    let on_the_way = sorted.on_the_way();
     let (standings, here) = match &links {
-        Ok(_) => standings(looker.machine, layout, asked),
+        Ok(_) => standings(looker.machine, layout, asked, &on_the_way),
         Err(fault) => {
             let failed = asked.map(|asked| (asked.event, Standing::Failed(*fault)));
             (failed.collect(), BTreeSet::new())
         }
     };
-    let matched = sorted.answer(&standings, here);
+    let worktrees = sorted.worktrees(&standings, &here);
+    let reflogs = reflogs(looker.machine, layout, worktrees);
+    let matched = sorted.answer(&standings, here, &reflogs);
     let (families, searched) = looker.candidates(&matched.sessions(), &matched.searches());
     let weighed = matched.answer(families, searched);
     let histories = histories(looker.machine, &weighed.commits());

@@ -4,20 +4,24 @@
 mod agents;
 mod asked;
 mod by_hand;
+mod detached;
 mod doctor;
 pub mod drained;
 pub mod machine;
+mod news;
 mod rewritten;
 mod sections;
 mod serial;
 mod shared;
 mod somebody;
+mod squashed;
+mod temporary;
 mod ways;
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
@@ -39,6 +43,8 @@ pub struct World {
     pub dir: TempDir,
     /// More variables, which can also replace those of the world.
     pub env: Vec<(String, String)>,
+    /// The directory of the Git that everything here runs, when it is not the one of the path.
+    git: Option<PathBuf>,
     /// The lock of the store, which is let go of after the directory is gone: fields are dropped in their order.
     last: Option<File>,
 }
@@ -108,10 +114,18 @@ impl World {
         World::with_format("sha1")
     }
 
+    /// One in which people, agents and the program find this Git.
+    pub fn with_git(git: &Path) -> World {
+        let mut world = World::new();
+        world.git = Some(git.parent().unwrap().to_path_buf());
+        world
+    }
+
     pub fn with_format(object_format: &str) -> World {
         let dir = TempDir::new();
         let world = World {
             env: Vec::new(),
+            git: None,
             last: None,
             dir,
         };
@@ -165,12 +179,13 @@ impl World {
     pub fn command(&self, program: &str, args: &[&str]) -> Command {
         let path = std::env::var_os("PATH").unwrap();
         let others = std::env::split_paths(&path).filter(|dir| !dir.join("gitregister").exists());
+        let path = self.git.iter().cloned().chain(others);
         let mut command = Command::new(program);
         command
             .args(args)
             .current_dir(self.code())
             .env_clear()
-            .env("PATH", std::env::join_paths(others).unwrap())
+            .env("PATH", std::env::join_paths(path).unwrap())
             .env("HOME", self.dir.at("home"))
             .env("TMPDIR", self.dir.path())
             .env("GIT_CONFIG_NOSYSTEM", "1")

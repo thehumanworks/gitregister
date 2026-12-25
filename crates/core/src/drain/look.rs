@@ -5,7 +5,7 @@ use std::fmt;
 
 use super::SessionFacts;
 use crate::capture::{Decision, Refusal, Writing};
-use crate::ids::SessionKey;
+use crate::ids::{SessionKey, SnapshotId};
 use crate::redaction::RedactionError;
 use crate::session_tree::MAX_SNAPSHOTS;
 
@@ -68,6 +68,8 @@ pub enum Looked {
         decision: Decision,
         /// The facts of the redacted transcript.
         facts: SessionFacts,
+        /// The snapshot that `captured/` names, when it was read. It is written after the news of it was told.
+        before: Option<SnapshotId>,
     },
     /// The session was purged. The transcript was not read.
     Purged,
@@ -99,6 +101,15 @@ impl Looked {
             | Looked::Refused(_)
             | Looked::NoRoom
             | Looked::Failed(_) => None,
+        }
+    }
+
+    /// Whether this is a snapshot that no earlier round told the commits of: the transcript has grown, or the state files were
+    /// lost, as when a drain ends before its work is done. One that is only read again is none.
+    pub(super) fn is_new(&self) -> bool {
+        match self {
+            Looked::Read { facts, before, .. } => before.as_ref() != Some(facts.snapshot()),
+            _ => false,
         }
     }
 
@@ -239,10 +250,10 @@ impl Family {
         [(main, &self.main)].into_iter().chain(self.subs.iter())
     }
 
-    /// Whether there are facts that no earlier round had: a transcript has grown, or the state files were lost.
+    /// Whether there are facts that no earlier round had.
     pub(super) fn is_new(&self) -> bool {
         let mut all = [&self.main].into_iter().chain(self.subs.looked.values());
-        all.any(|looked| matches!(looked, Looked::Read { .. }))
+        all.any(Looked::is_new)
     }
 
     /// Whether the next round has to look at it again.

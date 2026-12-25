@@ -30,11 +30,12 @@ pub struct Asked<'c> {
 }
 
 /// Says it for each event, which is `Here` or `Unreached` when Git has all of its commits, and gives the commits that are
-/// here. However many there are, Git is started twice.
+/// here, also those of `others`. However many there are, Git is started twice.
 pub fn standings<'c>(
     host: &mut impl Host,
     layout: &Layout,
     events: impl Iterator<Item = Asked<'c>>,
+    others: &'c BTreeSet<CommitId>,
 ) -> (BTreeMap<EventName, Standing>, BTreeSet<CommitId>) {
     let mut found = BTreeMap::new();
     let mut worktrees = BTreeMap::new();
@@ -57,7 +58,7 @@ pub fn standings<'c>(
         return (found, BTreeSet::new());
     }
     let ids = asked.iter().flat_map(|(_, ids)| ids);
-    let ids: BTreeSet<&CommitId> = ids.copied().collect();
+    let ids: BTreeSet<&CommitId> = ids.copied().chain(others).collect();
     let there = match can_fetch(host, layout) {
         // Git would fetch what it lacks. The events wait for a newer Git (ARCHITECTURE section 7.3).
         Ok(true) => Err(Standing::Busy),
@@ -150,7 +151,7 @@ pub fn wait_for_ends(machine: &mut impl Machine, layout: &Layout, worktrees: &BT
 }
 
 /// The Git directory of a worktree, found as Git finds it. None when there is no such worktree any more.
-fn git_directory(
+pub fn git_directory(
     host: &mut impl Host,
     layout: &Layout,
     worktree: &str,
@@ -230,7 +231,7 @@ mod tests {
             worktree: commit.worktree.as_str(),
             commits: vec![&commit.commit],
         });
-        let (found, here) = standings(host, &layout(minor), asked);
+        let (found, here) = standings(host, &layout(minor), asked, &BTreeSet::new());
         let is_here = |standing: &&Standing| **standing == Standing::Here;
         assert_eq!(here.len(), found.values().filter(is_here).count());
         assert!(host.unexpected().is_empty(), "{:?}", host.unexpected());
@@ -260,6 +261,44 @@ mod tests {
         let gone = Standing::Gone;
         let expected = [Standing::Here, gone, Standing::Unreached, gone];
         assert_eq!(stand(&mut host, 50, "/code", "abce"), expected);
+    }
+
+    // REQ-LINEAGE-001 (ARCHITECTURE section 5.4): more commits are asked about in the same question. They are the event of nobody.
+    #[test]
+    fn commits_on_the_way_are_in_the_same_question() {
+        let (a, b, c) = (id('a'), id('b'), id('c'));
+        let mut host = FakeHost::new();
+        let input = format!("{a}\n{b}\n{c}\n");
+        let kinds = format!("{a} commit 200\n{b} commit 7\n{c} missing\n");
+        host.expect(
+            Call::git(Repo::Code, &HEADERS, input.as_bytes()),
+            answer(0, &kinds),
+        );
+        host.expect(
+            Call::git(Repo::Code, &LOST, format!("{a}\n{b}\n").as_bytes()),
+            answer(0, &format!("{a}\n")),
+        );
+        let commit = |text: &str| CommitId::new(text).unwrap();
+        let event = EventName::new(1, 1, 0).unwrap();
+        let asked = || Asked {
+            event,
+            worktree: "/code",
+            commits: Vec::new(),
+        };
+        let own = commit(&a);
+        let one = Asked {
+            commits: vec![&own],
+            ..asked()
+        };
+        let others = BTreeSet::from([commit(&b), commit(&c)]);
+        let (found, here) = standings(&mut host, &layout(50), [one].into_iter(), &others);
+        assert_eq!(found, [(event, Standing::Unreached)].into());
+        assert_eq!(here, [commit(&b)].into());
+        assert!(host.unexpected().is_empty() && host.missing() == 0);
+        // Without an event nothing is asked.
+        let nobody = standings(&mut host, &layout(50), [].into_iter(), &others);
+        assert_eq!(nobody, Default::default());
+        assert!(host.unexpected().is_empty());
     }
 
     // REQ-CAPTURE-008: Git fails, or does not say as much as it was asked.

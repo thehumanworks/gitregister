@@ -5,6 +5,8 @@
 //! The transport commands of ARCHITECTURE section 5.5 are the ones that reach a remote. They run in exactly the forms that
 //! the core builds, which write nothing to that repository.
 //!
+//! `log` reads too, and is not on the list: it runs in the one form that prints a reflog.
+//!
 //! There are two exceptions to reading, both in the configuration of the repository: `init` and `uninstall` set and remove
 //! the four hooks of gitregister (ARCHITECTURE section 5.9), and `share` and `fetch` set what gitregister does with a remote
 //! (section 5.5): the keys `share`, `fetch` and `commits` below `register.<remote>`. Nothing else in it is written.
@@ -49,6 +51,49 @@ pub const HOOK_PROBE: [&str; 7] = [
     "list",
     "post-commit",
 ];
+
+/// How many entries of a reflog a command can ask for.
+const MAX_REFLOG: u32 = 10_000;
+
+/// Whether a command prints the reflog of the `HEAD` of a worktree, newest entry first, with the commit and the message of each.
+/// No command for programs prints the messages: `rev-list -g` leaves them empty. `log` is for people and reads much of the
+/// configuration, so only these exact arguments run, with which it starts no program. It opens the file of `mailmap.file` though it
+/// prints no name, unless it is told not to, and waits for ever when that is a pipe (ARCHITECTURE section 7.1).
+fn reads_reflog(args: &[&str]) -> bool {
+    let [
+        "log",
+        "-g",
+        "--no-show-signature",
+        "--no-mailmap",
+        "-s",
+        "--format=%H %gs",
+        count,
+        head,
+        "--",
+    ] = args
+    else {
+        return false;
+    };
+    let count = count.strip_prefix("--max-count=");
+    // Digits only: a number can also be read with a sign before it.
+    let count = count.filter(|count| count.bytes().all(|one| one.is_ascii_digit()));
+    let count = count.and_then(|count| count.parse::<u32>().ok());
+    count.is_some_and(|count| count <= MAX_REFLOG) && is_head(head)
+}
+
+/// Whether this names the `HEAD` of a worktree and nothing else: the one of this worktree, the main one, or a linked one by its ID.
+fn is_head(name: &str) -> bool {
+    if ["HEAD", "main-worktree/HEAD"].contains(&name) {
+        return true;
+    }
+    let id = name.strip_prefix("worktrees/");
+    let id = id.and_then(|rest| rest.strip_suffix("/HEAD"));
+    // What a name of a ref cannot have, so that Git reads no revision into it.
+    let is_special = |one: char| one.is_ascii_control() || " /~^:?*[\\".contains(one);
+    id.is_some_and(|id| {
+        !id.is_empty() && !id.contains("..") && !id.contains("@{") && !id.contains(is_special)
+    })
+}
 
 /// Whether a command sets a key of one of the four hooks of gitregister, or removes one, or the section of one.
 fn changes_own_hook(args: &[&str]) -> bool {
@@ -153,6 +198,7 @@ pub(crate) fn check(repo: Repo, args: &[&str]) -> Result<(), HostError> {
     let is_refused = |arg: &&str| writes_a_file(arg) || runs_a_program(arg);
     if repo == Repo::Store
         || args == HOOK_PROBE
+        || reads_reflog(args)
         || changes_own_hook(args)
         || sets_own_remote(args)
         || transport(repo, args).is_some()

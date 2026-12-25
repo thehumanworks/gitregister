@@ -9,11 +9,12 @@ use register_core::capture::{
     Stored, prepare, to_compare,
 };
 use register_core::drain::round::{
-    Directory, Ended, Found, LookAt, Opening, Searched, States, Stock, Unlisted, Written, begin,
+    Directory, Ended, Found, LookAt, Opening, Searched, StateFile, States, Stock, Unlisted,
+    Written, begin,
 };
 use register_core::drain::{
-    Carried, Content, Family, Fault, File, History, LogLine, Looked, Parsed, Refused, SessionFacts,
-    SessionState, Standing, SubSessions, Tried,
+    Carried, Content, Family, Fault, File, History, LogLine, Looked, Parsed, Reflog, Refused,
+    Replacements, SessionFacts, SessionState, Standing, SubSessions, Tried,
 };
 use register_core::event::{self, Body, EventName};
 use register_core::ids::{CommitId, SessionId, SessionKey, SnapshotId, Time};
@@ -43,8 +44,11 @@ pub struct World {
     pub now: u64,
     pub is_paused: bool,
     pub queue: BTreeMap<String, Vec<u8>>,
-    /// The commits that rewrites replaced for which the queue that a round is given has no place.
-    pub replaced: BTreeSet<CommitId>,
+    /// What rewrites replaced for which the queue that a round is given has no place.
+    pub replaced: Replacements,
+    /// What Git prints of the reflog of `HEAD`, by worktree, and which of them were read since the test last looked.
+    pub reflogs: BTreeMap<String, String>,
+    pub read_reflogs: Vec<String>,
     pub states: BTreeMap<(Directory, SessionId), Vec<u8>>,
     pub tried: Vec<u8>,
     pub ledger: Ledger,
@@ -59,8 +63,12 @@ pub struct World {
     pub excluded: BTreeSet<SessionKey>,
     /// The sessions whose tree in the store is of a newer format.
     pub newer_trees: BTreeSet<SessionKey>,
+    /// Whether the user has named secrets, so that the rules have no name.
+    pub has_secrets: bool,
     pub store_fails: bool,
     pub states_fail: bool,
+    /// Whether the files that only save work cannot be written, which nobody is told.
+    pub cache_fails: bool,
     pub search_fails: bool,
     /// Why the state files are not all known.
     pub unlisted: Option<Unlisted>,
@@ -72,6 +80,8 @@ pub struct World {
     pub neutral: Neutral,
     /// How many transcripts a round takes, if there is a limit. It takes one in any case.
     pub room: Option<usize>,
+    /// After how many more writes the process ends, if it does before its work is done.
+    pub writes: Option<usize>,
     /// What was asked for, since the test last looked.
     pub reads: Vec<SessionKey>,
     pub git: usize,
@@ -113,6 +123,12 @@ impl World {
             standing: Standing::Here,
         };
         self.commits.insert(id.clone(), made);
+    }
+
+    /// Adds an entry to the reflog of a worktree.
+    pub fn moves(&mut self, worktree: &str, commit: &CommitId, message: &str) {
+        let reflog = self.reflogs.entry(worktree.to_string()).or_default();
+        *reflog = format!("{} {message}\n{reflog}", commit.as_str());
     }
 
     pub fn purge(&mut self, session: &SessionKey) {
@@ -175,12 +191,24 @@ impl World {
         loop {
             let carried = rounds.last().map(|round| round.carried.clone());
             let ended = self.round(carried.unwrap_or_default());
-            let is_last = !ended.more;
+            let is_last = !ended.more || self.writes == Some(0);
             rounds.push(ended);
             if is_last {
                 return rounds;
             }
             assert!(rounds.len() < 100, "the drain does not end");
+        }
+    }
+
+    /// Whether the process still lives to write something. A write is one change of the store, or one file.
+    fn can_write(&mut self) -> bool {
+        match &mut self.writes {
+            Some(0) => false,
+            Some(left) => {
+                *left -= 1;
+                true
+            }
+            None => true,
         }
     }
 
@@ -270,7 +298,20 @@ impl World {
             }
             standing.insert(name, one);
         }
-        let matched = sorted.answer(&standing, here);
+        for commit in sorted.on_the_way() {
+            if self.commits.get(&commit).map(|made| made.standing) == Some(Standing::Here) {
+                here.insert(commit);
+            }
+        }
+        let mut reflogs = BTreeMap::new();
+        for worktree in sorted.worktrees(&standing, &here) {
+            let name = worktree.as_str().to_string();
+            if let Some(printed) = self.reflogs.get(&name) {
+                reflogs.insert(worktree, Reflog::parse(printed.as_bytes()));
+            }
+            self.read_reflogs.push(name);
+        }
+        let matched = sorted.answer(&standing, here, &reflogs);
 
         let families = self.look_at_all(matched.sessions(), &mut held);
         let mut searched = BTreeMap::new();
@@ -335,7 +376,7 @@ impl World {
             true => Written::Failed(Fault::Git),
             false => Written::Whole,
         };
-        if !self.store_fails {
+        if !self.store_fails && !plan.is_empty() && self.can_write() {
             for (_, bytes) in plan.files() {
                 match record::parse(bytes) {
                     Ok(record::Parsed::Known(record)) => assert!(self.ledger.insert(record)),
@@ -357,17 +398,34 @@ impl World {
         self.show(&applied);
 
         let mut unwritten = BTreeSet::new();
-        for file in applied.files() {
-            if self.states_fail {
-                unwritten.insert(file.session);
-            } else {
+        let files = applied.files().into_iter();
+        let (states, cache): (Vec<_>, Vec<_>) =
+            files.partition(|file| file.directory == Directory::Sessions);
+        if self.states_fail {
+            unwritten.extend(applied.files().into_iter().map(|file| file.session));
+        } else {
+            self.write_states(states);
+        }
+        let ended = applied.answer(&unwritten);
+        if let Some(tried) = &ended.tried
+            && self.can_write()
+        {
+            self.tried = tried.encode().unwrap();
+        }
+        if !self.states_fail && !self.cache_fails {
+            self.write_states(cache);
+        }
+        self.finish(&ended);
+        ended
+    }
+
+    fn write_states(&mut self, files: Vec<StateFile>) {
+        for file in files {
+            if self.can_write() {
                 self.states
                     .insert((file.directory, file.session), file.bytes);
             }
         }
-        let ended = applied.answer(&unwritten);
-        self.finish(&ended);
-        ended
     }
 
     /// Whether there is something new of a session that no event tells of.
@@ -422,15 +480,15 @@ impl World {
         all.dedup();
         assert_eq!(all.len(), count, "an event is in two places: {ended:?}");
         for name in &settled {
-            assert!(self.queue.remove(name).is_some());
+            assert!(!self.can_write() || self.queue.remove(name).is_some());
         }
         for name in &ended.set_aside {
+            if !self.can_write() {
+                continue;
+            }
             let bytes = self.queue.remove(name).unwrap();
             self.failed.insert(name.clone(), bytes);
             self.set_aside.push(name.clone());
-        }
-        if let Some(tried) = &ended.tried {
-            self.tried = tried.encode().unwrap();
         }
         self.log.extend(ended.log.iter().cloned());
     }
@@ -523,7 +581,11 @@ impl World {
         let Some(text) = text.filter(|_| !self.missing.contains(at)) else {
             return Looked::Failed(Fault::Missing);
         };
-        let rules = Rules::new(&[], &[], "1.0").unwrap();
+        let secrets: &[String] = match self.has_secrets {
+            true => &["a secret of the user".to_string()],
+            false => &[],
+        };
+        let rules = Rules::new(secrets, &[], "1.0").unwrap();
         let file = |directory| self.states.get(&(directory, session.id().clone()));
         let captured = match file(Directory::Captured).and_then(|bytes| Captured::parse(bytes)) {
             Some(Parsed::Known(captured)) => Some(captured),
@@ -616,6 +678,7 @@ impl World {
         Looked::Read {
             decision,
             facts: facts.unwrap(),
+            before: captured.map(|captured| captured.snapshot),
         }
     }
 }

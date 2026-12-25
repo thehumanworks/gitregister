@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use register_core::drain::round::{Directory, Found, Opening, Searched, States, Written, begin};
 use register_core::drain::{
-    About, Carried, Fault, History, Kind, MAX_EVENTS, Operation, Parsed, SessionState, Standing,
-    Tried,
+    About, Carried, Fault, History, Kind, MAX_EVENTS, Operation, Parsed, Replacements,
+    SessionState, Standing, Tried,
 };
 use register_core::event::{self, Body, Phase};
 use register_core::ids::CommitId;
@@ -61,7 +61,7 @@ fn a_round_goes_from_question_to_answer() {
         files: vec![file(name(1), bytes(Body::Commit(event.clone())))],
         carried: Carried::default(),
         others: BTreeSet::new(),
-        replaced: BTreeSet::new(),
+        replaced: Replacements::default(),
         news: BTreeSet::new(),
         tried: Ok(Parsed::Known(Tried::new())),
         now: time(101 + DAY),
@@ -80,7 +80,11 @@ fn a_round_goes_from_question_to_answer() {
     let sorted = captured.answer(&ledger);
     assert!(sorted.commits().eq([(name(1), &event)]));
 
-    let matched = sorted.answer(&[(name(1), Standing::Here)].into(), BTreeSet::new());
+    let matched = sorted.answer(
+        &[(name(1), Standing::Here)].into(),
+        BTreeSet::new(),
+        &BTreeMap::new(),
+    );
     assert!(matched.sessions().is_empty());
     let searches = matched.searches();
     assert_eq!(searches.len(), 1);
@@ -121,7 +125,7 @@ fn the_states_to_read_are_those_of_the_batch() {
             files,
             carried: Carried::default(),
             others: BTreeSet::new(),
-            replaced: BTreeSet::new(),
+            replaced: Replacements::default(),
             news: BTreeSet::new(),
             tried: Ok(Parsed::Known(Tried::new())),
             now: time(101),
@@ -152,7 +156,7 @@ fn what_the_first_commit_needs_is_required() {
         files: files.to_vec(),
         carried: Carried::default(),
         others: BTreeSet::new(),
-        replaced: BTreeSet::new(),
+        replaced: Replacements::default(),
         news: BTreeSet::new(),
         tried: Ok(Parsed::Known(Tried::new())),
         now: time(101),
@@ -176,12 +180,12 @@ fn what_the_first_commit_needs_is_required() {
         folded.answer(BTreeMap::new()).answer(&ledger)
     };
 
-    let matched = sorted(states.into()).answer(&standing, BTreeSet::new());
+    let matched = sorted(states.into()).answer(&standing, BTreeSet::new(), &BTreeMap::new());
     let asked = matched.sessions().into_iter();
     let asked = asked.map(|one| (one.session.clone(), one.is_required));
     assert!(asked.eq(expected.clone()));
     // The same without states, when their files are looked for.
-    let matched = sorted(BTreeMap::new()).answer(&standing, BTreeSet::new());
+    let matched = sorted(BTreeMap::new()).answer(&standing, BTreeSet::new(), &BTreeMap::new());
     let asked = matched.searches().into_iter();
     let asked = asked.map(|one| (one.session.clone(), one.is_required));
     assert!(asked.eq(expected));

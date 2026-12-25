@@ -5,11 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use register_core::drain::round::Ended;
 use register_core::drain::{
-    Around, Before, Carried, Content, FAILED, File, MAX_EVENTS, MAX_PAIRS, Queued, Tried, batch,
-    is_due, resting,
+    Around, Before, Carried, Content, FAILED, File, MAX_EVENTS, MAX_PAIRS, Queued, Replacements,
+    Tried, batch, is_due, resting,
 };
 use register_core::event::{self, AbsolutePath, Body, Commit, EventName, Parsed, Rewrite};
-use register_core::ids::{CommitId, SessionKey, Time};
+use register_core::ids::{SessionKey, Time};
 use register_core::record::Rewrite as How;
 use register_host::{Host, HostError, Layout, MAX_DIR_ENTRIES};
 use register_kernel::limits::MAX_CANONICAL_BYTES;
@@ -45,8 +45,8 @@ pub struct Queue {
     files: BTreeMap<String, Content>,
     /// The events that are not among them, as far as `tried` says something of them.
     others: BTreeSet<EventName>,
-    /// The commits that rewrites replaced that were not among them at some time in this drain.
-    replaced: BTreeSet<CommitId>,
+    /// What rewrites replaced that were not among them at some time in this drain.
+    replaced: Replacements,
     /// What the files are that were opened.
     classes: BTreeMap<String, Class>,
     /// The files that a round was given and that are still there.
@@ -84,7 +84,7 @@ impl Queue {
             piece,
             files: BTreeMap::new(),
             others: BTreeSet::new(),
-            replaced: BTreeSet::new(),
+            replaced: Replacements::default(),
             classes: BTreeMap::new(),
             given: BTreeSet::new(),
             staying: BTreeSet::new(),
@@ -334,9 +334,9 @@ impl Queue {
         self.files.iter().map(file).collect()
     }
 
-    /// The same, for a round that is about to run, with the events that `tried` names and the commits that rewrites replaced
-    /// that are not among them.
-    pub fn give(&mut self) -> (Vec<File>, BTreeSet<EventName>, BTreeSet<CommitId>) {
+    /// The same, for a round that is about to run, with the events that `tried` names and what rewrites replaced that are not
+    /// among them.
+    pub fn give(&mut self) -> (Vec<File>, BTreeSet<EventName>, Replacements) {
         self.given.extend(self.files.keys().cloned());
         (self.files(), self.others.clone(), self.replaced.clone())
     }
@@ -494,7 +494,7 @@ mod tests {
             // The commits of one that has no place are known all the same, from the one look at it.
             let last = CommitId::new(&format!("a{:039x}", 249)).unwrap();
             let replaced = queue.give().2;
-            assert_eq!(replaced.contains(&last), count > 41, "{count}");
+            assert_eq!(replaced.has(&last), count > 41, "{count}");
             // The second look opens nothing, and finds the same.
             assert!(!look(&mut queue, &mut host));
             assert_eq!(names(&queue), kept);
@@ -692,7 +692,7 @@ mod tests {
                 .into(),
             carried: Carried::default(),
             others: BTreeSet::new(),
-            replaced: BTreeSet::new(),
+            replaced: Replacements::default(),
             news: BTreeSet::new(),
             tried: Ok(register_core::drain::Parsed::Known(Tried::new())),
             now: Time::new(2).unwrap(),
@@ -704,7 +704,7 @@ mod tests {
         let ledger = register_core::ledger::Ledger::new();
         let standing = BTreeMap::from([(event(waiting), Standing::Here)]);
         let matched = captured.answer(&ledger);
-        let matched = matched.answer(&standing, BTreeSet::new());
+        let matched = matched.answer(&standing, BTreeSet::new(), &BTreeMap::new());
         let session = SessionKey::new("codex:t").unwrap();
         let searched = BTreeMap::from([(session, Searched::NotFound)]);
         let weighed = matched.answer(BTreeMap::new(), searched);

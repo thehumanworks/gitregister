@@ -85,6 +85,12 @@ pub fn another_prompt(text: &str) -> String {
     )
 }
 
+/// The lines of a transcript of Claude Code that come before its first tool call.
+pub fn before_the_calls(text: &str) -> &str {
+    let call = text.find("\"tool_use\"").unwrap();
+    &text[..text[..call].rfind('\n').unwrap() + 1]
+}
+
 /// The name of the event with this number.
 pub fn name(number: u64) -> String {
     EventName::new(number, 1, 0).unwrap().to_string()

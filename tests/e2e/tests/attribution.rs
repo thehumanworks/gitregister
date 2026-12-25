@@ -154,6 +154,49 @@ fn a_commit_waits_for_the_session_that_its_marker_names() {
     repo.assert_links(&commit, &[agent_link(&agent, "")]);
 }
 
+// Scenario 2, ARCHITECTURE §5.1 (step 3) and §5.2, "Decided again": a new snapshot of a session is news for every commit that
+// waits for it. REQ-LINK-001, REQ-LINK-008: an agent whose start nobody told commits three times in a row, and the drain of the
+// last commit finds its transcript. The stop after that brings nothing new, and the first two would wait for a day.
+#[test]
+fn three_commits_in_a_row_wait_for_one_transcript() {
+    let sandbox = Sandbox::with_agents();
+    let repo = registered(&sandbox);
+    let mut agent = Agent::claude(&sandbox, &repo.dir, 1);
+    let mut commits = Vec::new();
+    for file in ["one.txt", "two.txt"] {
+        repo.write(file, "new\n");
+        repo.git(&["add", file]);
+        repo.git_as(&agent.variables(), &["commit", "-q", "-m", "A change"])
+            .ok();
+        commits.push(repo.head());
+    }
+    eventually(
+        "both commits wait for the transcript",
+        || {
+            let status = repo.register(&["status", "--json"]).ok().json();
+            let waiting = status.at("waiting.waitingForTranscript").number();
+            (waiting == 2).then_some(())
+        },
+        || repo.state_of_the_register(),
+    );
+    // The transcript reaches past both, and it is no new file: one that was written to just now is read again each time.
+    next_second();
+    agent.prompt("Change the readme");
+    let transcript = std::fs::File::options().write(true).open(&agent.transcript);
+    let earlier = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    transcript.unwrap().set_modified(earlier).unwrap();
+    repo.write("three.txt", "new\n");
+    repo.git(&["add", "three.txt"]);
+    repo.git_as(&agent.variables(), &["commit", "-q", "-m", "A change"])
+        .ok();
+    let expected = [agent_link(&agent, "")];
+    repo.assert_links_appear(&repo.head(), &expected);
+    agent.event("Stop");
+    for commit in commits {
+        repo.assert_links_appear(&commit, &expected);
+    }
+}
+
 /// A session that was started in a directory outside the repository and commits in it with `git -C`.
 fn commits_from_elsewhere(program: Program) {
     let sandbox = Sandbox::with_agents();

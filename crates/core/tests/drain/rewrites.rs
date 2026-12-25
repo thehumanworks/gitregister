@@ -4,7 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use register_core::drain::round::{Opening, States, begin};
 use register_core::drain::{
-    Carried, Copied, Fault, MAX_PAIRS, Parsed, Replaced, Sessions, Standing, Tried, copy_links,
+    Carried, Copied, Fault, MAX_PAIRS, Parsed, Replaced, Replacements, Sessions, Standing, Tried,
+    batch, copy_links,
 };
 use register_core::event::{Body, Pairs, Phase, Rewrite};
 use register_core::ids::{CommitId, SessionKey};
@@ -106,6 +107,17 @@ fn say(link: &Link) -> String {
 
 /// The replacements that `a>B amend 5` and the like state.
 fn copies(replaced: &[&str], ledger: &Ledger, passed: &Sessions, gone: &str) -> Copied {
+    copies_through(replaced, ledger, passed, gone, "")
+}
+
+/// The same with the commits of `unseen`, which Git can have made on the way to a squash.
+fn copies_through(
+    replaced: &[&str],
+    ledger: &Ledger,
+    passed: &Sessions,
+    gone: &str,
+    unseen: &str,
+) -> Copied {
     let parse = |line: &&str| {
         let words: Vec<&str> = line.split(' ').collect();
         let (old, new) = words[0].split_once('>').unwrap();
@@ -125,7 +137,14 @@ fn copies(replaced: &[&str], ledger: &Ledger, passed: &Sessions, gone: &str) -> 
         how: *how,
         at: *at,
     });
-    copy_links(replaced, ledger, passed, &here).unwrap()
+    copy_links(
+        replaced,
+        ledger,
+        passed,
+        &here,
+        &unseen.chars().map(id).collect(),
+    )
+    .unwrap()
 }
 
 fn said(copied: &Copied) -> Vec<String> {
@@ -293,6 +312,122 @@ fn each_link_of_an_old_commit_is_copied() {
     }
 }
 
+// REQ-LINEAGE-001 (ARCHITECTURE section 5.4): `T` and `U` are commits that Git made on the way to a squash and that no ref
+// reaches. Each case has the ledger, the replacements and the links of the new commits: the origins are the commits that led to
+// `T`, and `T` is one only when it has a link itself or nothing is known of what led to it.
+#[test]
+fn what_led_to_an_unseen_commit_is_the_origin() {
+    type Lines<'a> = &'a [&'a str];
+    let both: Lines<'_> = &["a one agent", "b one agent"];
+    let picked: Lines<'_> = &["a>T rebase 5", "T>N amend 6", "b>N rebase 7"];
+    let cases: [(Lines<'_>, Lines<'_>, Lines<'_>); 18] = [
+        // `pick a`, `exec true`, `fixup b` onto another base.
+        (both, picked, &["N one < a rebase 5", "N one < b rebase 7"]),
+        (&["a one agent"], picked, &["N one < a rebase 5"]),
+        (&["b one agent"], picked, &["N one < b rebase 7"]),
+        (
+            &["a one agent", "b two agent"],
+            picked,
+            &["N one < a rebase 5", "N two < b rebase 7"],
+        ),
+        // `pick a`, `fixup b`, `break`, `fixup c`.
+        (
+            &["a one agent", "b one agent", "c one agent"],
+            &[
+                "a>T rebase 5",
+                "b>T rebase 5",
+                "T>N amend 6",
+                "c>N rebase 7",
+            ],
+            &[
+                "N one < a rebase 5",
+                "N one < b rebase 5",
+                "N one < c rebase 7",
+            ],
+        ),
+        // More than one on the way, in any order.
+        (
+            both,
+            &["U>N amend 7", "T>U amend 6", "a>T rebase 5", "b>U rebase 8"],
+            &["N one < a rebase 5", "N one < b rebase 8"],
+        ),
+        // It has a link itself.
+        (
+            &["a one agent", "T one agent"],
+            picked,
+            &["N one < T amend 6"],
+        ),
+        (
+            &["a one agent", "T two agent"],
+            picked,
+            &["N one < a rebase 5", "N two < T amend 6"],
+        ),
+        // A pair of the new commit names the origin already, and what it says stands.
+        (
+            &["a one agent"],
+            &["a>T amend 5", "T>N amend 6", "a>N rebase 7"],
+            &["N one < a rebase 7"],
+        ),
+        // Two ways to one, and one way twice.
+        (
+            &["a one agent"],
+            &[
+                "a>T rebase 6",
+                "a>U rebase 5",
+                "a>U amend 8",
+                "T>N amend 7",
+                "U>N amend 7",
+            ],
+            &["N one < a amend 8", "N one < a rebase 5"],
+        ),
+        // `B` is gone and is no commit of a squash. It is known better than `T`, and less than one that is there.
+        (
+            &["a one agent"],
+            &["a>B amend 4", "B>T rebase 5", "T>N amend 6"],
+            &["N one < B rebase 5"],
+        ),
+        (
+            both,
+            &["a>B amend 4", "B>T rebase 5", "T>N amend 6", "b>N rebase 7"],
+            &["N one < b rebase 7"],
+        ),
+        // The session was withdrawn on the way, or from the new commit.
+        (&["a one agent", "T one void"], picked, &[]),
+        (
+            &["a one agent", "b one agent", "T one void"],
+            picked,
+            &["N one < b rebase 7"],
+        ),
+        (&["a one agent", "N one void"], picked, &[]),
+        // Somebody linked the new commit again, and that link is all it gets.
+        (&["a one agent", "N one again"], picked, &[]),
+        // Around in a circle, also through the new commit.
+        (
+            &["a one agent"],
+            &["a>T rebase 5", "T>U amend 6", "U>T amend 6", "U>N amend 7"],
+            &["N one < a rebase 5"],
+        ),
+        (
+            &["N one agent"],
+            &["N>T amend 5", "T>N amend 6"],
+            &["N one < T amend 6"],
+        ),
+    ];
+    for (records, replaced, expected) in cases {
+        let ledger = ledger(records);
+        let copied = copies_through(replaced, &ledger, &Sessions::new(), "BTU", "TU");
+        assert_eq!(said(&copied), expected, "{records:?} {replaced:?}");
+    }
+    // An earlier batch gave the session, and says no more of it.
+    let passed = Sessions::from([(id('T'), BTreeSet::from([key(ONE)]))]);
+    let copied = copies_through(&["T>N amend 6"], &Ledger::new(), &passed, "T", "T");
+    assert_eq!(said(&copied), ["N one < T amend 6"]);
+    // It was withdrawn from `T` after that, so `T` does not have it from `a`.
+    let ledger = ledger(&["a one agent", "T one void"]);
+    let copied = copies_through(&["a>T rebase 5", "T>N amend 6"], &ledger, &passed, "T", "T");
+    assert_eq!(said(&copied), ["N one < T amend 6"]);
+}
+
 // REQ-LINEAGE-001, REQ-NFR-007: beside a link that a newer version wrote, those that this one can read are copied.
 #[test]
 fn a_link_that_cannot_be_read_holds_up_no_other() {
@@ -348,7 +483,7 @@ fn a_thousand_pairs_are_copied() {
         .windows(2)
         .rev()
         .map(|pair| replaced(&pair[0], &pair[1]));
-    let copied = copy_links(chain, &ledger, &Sessions::new(), &here).unwrap();
+    let copied = copy_links(chain, &ledger, &Sessions::new(), &here, &BTreeSet::new()).unwrap();
     assert_eq!(copied.links.len(), 1000);
     let of = |link: &Link| (link.origin().cloned(), link.commit().clone());
     let found: BTreeSet<_> = copied.links.iter().map(of).collect();
@@ -365,7 +500,7 @@ fn a_thousand_pairs_are_copied() {
     let news: Vec<CommitId> = (0..1000).map(|n| commit_id('e', n)).collect();
     let here = news.iter().cloned().collect();
     let rebase = ids.iter().zip(&news).map(|(old, new)| replaced(old, new));
-    let copied = copy_links(rebase, &ledger, &Sessions::new(), &here).unwrap();
+    let copied = copy_links(rebase, &ledger, &Sessions::new(), &here, &BTreeSet::new()).unwrap();
     assert_eq!(copied.links.len(), 1001);
 }
 
@@ -422,7 +557,7 @@ fn the_order_of_the_replacements_does_not_matter() {
                     how: *how,
                     at: time(*at),
                 });
-                copy_links(replaced, &ledger, &Sessions::new(), here).unwrap()
+                copy_links(replaced, &ledger, &Sessions::new(), here, &BTreeSet::new()).unwrap()
             };
             let copied = of(pairs);
             let mut mixed = pairs.clone();
@@ -572,7 +707,7 @@ fn a_round_asks_for_both_commits_of_a_pair() {
         files: vec![file(name(1), bytes(event.clone()))],
         carried: Carried::default(),
         others: BTreeSet::new(),
-        replaced: BTreeSet::new(),
+        replaced: Replacements::default(),
         news: BTreeSet::new(),
         tried: Ok(Parsed::Known(Tried::new())),
         now: time(200),
@@ -771,7 +906,8 @@ fn a_commit_is_decided_before_its_rewrite_has_a_place() {
             }
             world.add(200, last);
         } else {
-            world.replaced.insert(id('a'));
+            let files = [file(name(200), bytes(last))];
+            world.replaced = batch(files, &Carried::default()).replaced;
         }
         tell_the_rest(&mut world);
         let first = world.round(Carried::default());
@@ -788,8 +924,486 @@ fn a_commit_is_decided_before_its_rewrite_has_a_place() {
     }
 }
 
+/// What Git writes in the reflog for a commit that it makes on the way to a squash, and for one that somebody made.
+const FIXUP: &str = "rebase (fixup): one";
+const COMMIT: &str = "commit: one";
+const AMENDED: &str = "commit (amend): one";
+const PICK: &str = "rebase (pick): one";
+const FINISH: &str = "rebase (finish): returning to refs/heads/main";
+
+// REQ-LINEAGE-001, REQ-LINK-008 (ARCHITECTURE section 5.4): what Git reports of a squash of two to five commits that
+// wait for their transcript. The new commit has them as origins, and no commit that nobody saw. When an agent runs the rebase
+// its marker is with the events of the temporary commits as well, and the new commit has a link of its own. On another base Git
+// makes the first commit again before that, and no pair says so.
+#[test]
+fn a_squash_has_no_temporary_origin() {
+    // The commits, and what Git makes of them one after the other.
+    let cases = [
+        ("ab", "aN"),
+        ("abc", "aTN"),
+        ("abcd", "aTUN"),
+        ("abcde", "aTUVN"),
+        ("ab", "TN"),
+        ("abc", "TUN"),
+        ("abcde", "TUVWN"),
+    ];
+    for (olds, chain) in cases {
+        for markers in [&[][..], &[ONE]] {
+            let mut world = replaced_before_decided(olds);
+            for (n, new) in (20..).zip(chain.chars().filter(char::is_ascii_uppercase)) {
+                world.made(&id(new), 102, &[]);
+                stands(&mut world, new, Standing::Unreached);
+                world.moves(HERE, &id(new), FIXUP);
+                world.add(n, Body::Commit(commit(102, &id(new), markers)));
+            }
+            for (n, (old, new)) in (30..).zip(chain.chars().zip(chain.chars().skip(1))) {
+                world.add(n, rewrite(102, AMEND, &[(old, new)]));
+            }
+            stands(&mut world, 'N', Standing::Here);
+            let pairs: Vec<(char, char)> = olds.chars().map(|old| (old, 'N')).collect();
+            world.add(40, rewrite(102, REBASE, &pairs));
+            // Once before the transcript has grown, and once after.
+            world.now = 103;
+            world.drain();
+            tell_the_rest(&mut world);
+            world.drain();
+            let mut expected: Vec<String> = olds
+                .chars()
+                .map(|old| format!("one rewritten {old}"))
+                .collect();
+            if !markers.is_empty() {
+                expected.insert(0, "one agent".to_string());
+            }
+            assert_eq!(links(&world, 'N'), expected, "{olds} {chain} {markers:?}");
+            assert_eq!(links(&world, 'a'), ["one assisted"]);
+            assert!(world.queue.is_empty() && world.log.is_empty());
+        }
+    }
+}
+
+// REQ-LINEAGE-001 (ARCHITECTURE section 5.4): each part of the rule for a commit that nothing reaches. It is a temporary one of
+// a squash only when amends lead from it to what a rebase made, the rebase does not name it or one on the way, nothing reaches
+// one on the way, and Git's own rebase wrote each. The event is that of `a`. Whatever the rule says, `a` is decided when no
+// other commit brings the session, unless a pair of it is gone, which nothing can follow any more.
+#[test]
+fn a_replaced_commit_is_left_out_only_in_a_squash() {
+    type Pairs<'a> = &'a [(How, char, char)];
+    type Entries<'a> = &'a [(&'a str, char, &'a str)];
+    const OF_GIT: Entries<'_> = &[(HERE, 'a', FIXUP), (HERE, 'T', FIXUP), (HERE, 'N', FIXUP)];
+    const PAIR: Pairs<'_> = &[(AMEND, 'a', 'N'), (REBASE, 'b', 'N')];
+    const CHAIN: Pairs<'_> = &[(AMEND, 'a', 'T'), (AMEND, 'T', 'N'), (REBASE, 'b', 'N')];
+    // The pairs, the reflogs, the commits that a branch holds, and whether `a` is decided although `b` has the session too.
+    let cases: [(Pairs<'_>, Entries<'_>, &str, bool); 27] = [
+        (&[(AMEND, 'a', 'N')], OF_GIT, "", true),
+        (&[(REBASE, 'a', 'N')], OF_GIT, "", true),
+        (PAIR, OF_GIT, "", false),
+        (&[(AMEND, 'a', 'N'), (REBASE, 'a', 'N')], OF_GIT, "", true),
+        (&[(AMEND, 'a', 'N'), (REBASE, 'b', 'M')], OF_GIT, "", true),
+        (&[(AMEND, 'a', 'N'), (REBASE, 'N', 'M')], OF_GIT, "", true),
+        (CHAIN, OF_GIT, "", false),
+        (
+            &[
+                (AMEND, 'a', 'f'),
+                (AMEND, 'f', 'N'),
+                (REBASE, 'f', 'N'),
+                (REBASE, 'b', 'N'),
+            ],
+            &[(HERE, 'a', FIXUP), (HERE, 'f', FIXUP)],
+            "",
+            true,
+        ),
+        // The rebase left `a` as it was, and then Git amended it. A pair of a commit with itself names it like any other.
+        (
+            &[(AMEND, 'a', 'N'), (REBASE, 'a', 'a'), (REBASE, 'b', 'N')],
+            OF_GIT,
+            "",
+            true,
+        ),
+        // It leads nowhere, so no amend before it is one of a squash.
+        (&[(AMEND, 'a', 'N'), (REBASE, 'N', 'N')], OF_GIT, "", true),
+        // Whether the new commit is still there says nothing.
+        (PAIR, OF_GIT, "N", false),
+        // Somebody amended `a` on a branch, and then another branch was rebased onto that, where its one commit became empty; or
+        // somebody made `a` at an `edit` stop, and somebody amended it there. The pairs are those of a squash. The commit is real,
+        // so it is decided.
+        (PAIR, &[(HERE, 'a', COMMIT)], "", true),
+        (PAIR, &[(HERE, 'a', AMENDED)], "", true),
+        // One entry that says so is enough, wherever it stands.
+        (PAIR, &[(HERE, 'a', COMMIT), (HERE, 'a', FIXUP)], "", true),
+        (PAIR, &[(HERE, 'a', FIXUP), (HERE, 'a', COMMIT)], "", true),
+        // Whatever else says that `HEAD` stood on it does too: that is where somebody can amend it after the rebase.
+        (PAIR, &[(HERE, 'a', PICK), (HERE, 'a', FINISH)], "", true),
+        (PAIR, &[(HERE, 'a', FINISH), (HERE, 'a', PICK)], "", true),
+        // A known limit: a `reset` line of the rebase's own list went back to it (`label x`, `reset <base>`, `reset x`). It is a
+        // temporary commit all the same, and becomes an origin that nobody saw.
+        (
+            PAIR,
+            &[(HERE, 'a', "rebase (reset): 'x'"), (HERE, 'a', FIXUP)],
+            "",
+            true,
+        ),
+        // Two steps came to it.
+        (PAIR, &[(HERE, 'a', PICK), (HERE, 'a', FIXUP)], "", false),
+        // Nothing is known of it: no reflog, no entry, or only one that is no step.
+        (PAIR, &[], "", true),
+        (PAIR, &[(HERE, 'N', FIXUP)], "", true),
+        (PAIR, &[(HERE, 'a', "rebase (continue): one")], "", true),
+        // The rebase of another worktree has nothing to do with it.
+        (PAIR, &[("/work/other", 'a', FIXUP)], "", true),
+        // One on the way is real, so what leads to it is no temporary commit of the squash: somebody made it, or a branch holds it.
+        (CHAIN, &[(HERE, 'a', FIXUP), (HERE, 'T', COMMIT)], "", true),
+        (CHAIN, OF_GIT, "T", true),
+        // No history has a circle, and an event can say anything.
+        (&[(AMEND, 'a', 'T'), (AMEND, 'T', 'a')], OF_GIT, "", true),
+        (
+            &[
+                (AMEND, 'a', 'T'),
+                (AMEND, 'T', 'a'),
+                (AMEND, 'T', 'N'),
+                (AMEND, 'N', 'T'),
+                (REBASE, 'b', 'N'),
+            ],
+            OF_GIT,
+            "N",
+            false,
+        ),
+    ];
+    for (pairs, entries, held, is_decided) in cases {
+        // All in one round, or the first rewrite was handled and is gone when the event of the commit comes.
+        for (is_later, is_brought) in [(false, true), (true, true), (false, false), (true, false)] {
+            let what = format!("{pairs:?} {entries:?} {held} {is_later} {is_brought}");
+            let mut world = replaced_before_decided("a");
+            if is_brought {
+                world.ledger = ledger(&["b one agent"]);
+            }
+            for new in ['M', 'N', 'T'] {
+                world.made(&id(new), 102, &[]);
+                if new != 'M' && !held.contains(new) {
+                    stands(&mut world, new, Standing::Unreached);
+                }
+            }
+            for (worktree, commit, message) in entries {
+                world.moves(worktree, &id(*commit), message);
+            }
+            let mut carried = Carried::default();
+            let event = world.queue.remove(&name(11).to_string()).unwrap();
+            for (n, (how, old, new)) in (30..).zip(pairs) {
+                world.add(n, rewrite(102, *how, &[(*old, *new)]));
+                if is_later && n == 30 {
+                    carried = world.round(carried).carried;
+                }
+            }
+            world.queue.insert(name(11).to_string(), event);
+            tell_the_rest(&mut world);
+            world.round(carried);
+            let is_needed = !is_brought && !is_later;
+            let expected: &[&str] = match is_decided || is_needed {
+                true => &["one assisted"],
+                false => &[],
+            };
+            assert_eq!(links(&world, 'a'), expected, "{what}");
+            assert!(!world.has_event(11), "{what}");
+        }
+    }
+}
+
+// REQ-LINEAGE-001, REQ-NFR-004 (ARCHITECTURE section 5.4): a temporary commit waits for the transcript, and the commit of which
+// the rebase tells was decided long before. The pair of the rebase waits as well, because without it nothing would tell the
+// temporary commit apart, and it costs no question. In the end the temporary commit is no origin, and has no link.
+#[test]
+fn a_rebase_waits_with_a_temporary_commit() {
+    let mut world = replaced_before_decided("a");
+    world.ledger = ledger(&["b one agent"]);
+    world.moves(HERE, &id('a'), FIXUP);
+    world.made(&id('N'), 102, &[]);
+    world.add(30, rewrite(102, AMEND, &[('a', 'N')]));
+    world.add(31, rewrite(102, REBASE, &[('b', 'N')]));
+    world.now = 300;
+    world.drain();
+    assert_eq!(links(&world, 'N'), ["one rewritten b"]);
+    assert!([11, 30, 31].iter().all(|n| world.has_event(*n)));
+    world.git = 0;
+    world.drain();
+    assert_eq!(world.git, 0);
+    tell_the_rest(&mut world);
+    world.now = 300;
+    world.drain();
+    assert_eq!(links(&world, 'N'), ["one rewritten b"]);
+    assert!(links(&world, 'a').is_empty());
+    assert!(world.queue.is_empty() && world.log.is_empty());
+}
+
+// REQ-LINEAGE-001, REQ-CAPTURE-008 (ARCHITECTURE section 5.4): the same when the event of the temporary commit cannot be handled
+// for a while. What the pair of the rebase brings is copied at once.
+#[test]
+fn a_rebase_waits_with_a_temporary_commit_that_cannot_be_decided() {
+    for what in ["failed", "busy", "paused"] {
+        let mut world = replaced_before_decided("a");
+        world.ledger = ledger(&["b one agent"]);
+        world.moves(HERE, &id('a'), FIXUP);
+        world.made(&id('N'), 102, &[]);
+        world.add(30, rewrite(102, AMEND, &[('a', 'N')]));
+        world.add(31, rewrite(102, REBASE, &[('b', 'N')]));
+        tell_the_rest(&mut world);
+        match what {
+            "failed" => stands(&mut world, 'a', Standing::Failed(Fault::Git)),
+            "busy" => stands(&mut world, 'a', Standing::Busy),
+            _ => world.is_paused = true,
+        }
+        world.drain();
+        assert_eq!(links(&world, 'N'), ["one rewritten b"], "{what}");
+        assert!([11, 30, 31].iter().all(|n| world.has_event(*n)), "{what}");
+        world.is_paused = false;
+        stands(&mut world, 'a', Standing::Unreached);
+        world.now = 300;
+        world.drain();
+        assert_eq!(links(&world, 'N'), ["one rewritten b"], "{what}");
+        assert!(links(&world, 'a').is_empty(), "{what}");
+        assert!(world.queue.is_empty(), "{what}");
+    }
+}
+
+// REQ-LINEAGE-001, REQ-LINK-008 (ARCHITECTURE section 5.4): of temporary commits that all have the session, and that nothing
+// else brings it from, the last one is recorded, and only for the session that is missing.
+#[test]
+fn only_what_is_missing_is_taken_from_temporary_commits() {
+    let mut world = replaced_before_decided("a");
+    world.ledger = ledger(&["b two agent"]);
+    for one in ['T', 'N'] {
+        world.made(&id(one), 101, &["src/a.rs"]);
+    }
+    stands(&mut world, 'T', Standing::Unreached);
+    world.write(TWO, &(header(TWO, None) + &moment(150)));
+    world.add(12, Body::Commit(commit(101, &id('T'), &[TWO])));
+    for one in ['a', 'T'] {
+        world.moves(HERE, &id(one), FIXUP);
+    }
+    world.add(30, rewrite(102, AMEND, &[('a', 'T')]));
+    world.add(31, rewrite(102, AMEND, &[('T', 'N')]));
+    world.add(32, rewrite(102, REBASE, &[('b', 'N')]));
+    // It is open, so only a link is a reason to capture it.
+    world.add(91, Body::Session(session(100, TWO, Phase::Start)));
+    tell_the_rest(&mut world);
+    world.drain();
+    assert_eq!(links(&world, 'N'), ["one rewritten T", "two rewritten b"]);
+    assert_eq!(links(&world, 'T'), ["one assisted"]);
+    assert!(links(&world, 'a').is_empty());
+    // Both sessions are captured, also the one that the temporary commit is not linked to.
+    assert!(
+        [ONE, TWO]
+            .iter()
+            .all(|one| world.trees.contains_key(&key(one)))
+    );
+    assert!(world.queue.is_empty() && world.log.is_empty());
+}
+
+// REQ-LINEAGE-001 (ARCHITECTURE section 5.4): `pick a`, `exec true`, `fixup b` onto another base. Both are origins of the new
+// commit. When a branch holds the commit on the way, somebody saw it, and it is one instead of `a`.
+#[test]
+fn a_drain_names_what_led_to_a_temporary_commit() {
+    for is_held in [false, true] {
+        let mut world = world(&["a one agent", "b one agent"], "TN");
+        if !is_held {
+            stands(&mut world, 'T', Standing::Unreached);
+        }
+        world.add(30, rewrite(102, AMEND, &[('T', 'N')]));
+        world.add(31, rewrite(102, REBASE, &[('a', 'T'), ('b', 'N')]));
+        world.drain();
+        let expected = match is_held {
+            false => ["one rewritten a", "one rewritten b"],
+            true => ["one rewritten T", "one rewritten b"],
+        };
+        assert_eq!(links(&world, 'N'), expected);
+        assert!(world.queue.is_empty());
+    }
+}
+
+// REQ-LINEAGE-001 (ARCHITECTURE section 5.4): a branch holds `U`, so the commits that Git made on the way end there. `T` before it
+// is only one that is gone, and `U` has the link from it and not from `a`.
+#[test]
+fn a_commit_before_one_that_a_branch_holds_is_an_origin() {
+    let mut world = world(&["a one agent"], "TUN");
+    stands(&mut world, 'T', Standing::Unreached);
+    world.add(30, rewrite(102, AMEND, &[('T', 'U')]));
+    world.add(31, rewrite(102, AMEND, &[('U', 'N')]));
+    world.add(32, rewrite(102, REBASE, &[('a', 'T'), ('b', 'N')]));
+    world.drain();
+    assert_eq!(links(&world, 'U'), ["one rewritten T"]);
+    assert_eq!(links(&world, 'N'), ["one rewritten U"]);
+    assert!(world.queue.is_empty());
+}
+
+// REQ-LINEAGE-001, REQ-LINK-008 (ARCHITECTURE section 5.4): an earlier round of the drain gave the session to `M`, which is gone and
+// leads to the new commit as well. So nothing is missing there without the temporary commit, and that one is no origin.
+#[test]
+fn what_an_earlier_round_passed_on_is_not_missing() {
+    let mut world = replaced_before_decided("a");
+    world.ledger = ledger(&["c one agent"]);
+    world.moves(HERE, &id('a'), FIXUP);
+    for new in ['M', 'N'] {
+        world.made(&id(new), 102, &[]);
+    }
+    stands(&mut world, 'M', Standing::Gone);
+    let event = world.queue.remove(&name(11).to_string()).unwrap();
+    world.add(30, rewrite(102, AMEND, &[('c', 'M')]));
+    let carried = world.round(Carried::default()).carried;
+    assert!(links(&world, 'M').is_empty());
+    world.queue.insert(name(11).to_string(), event);
+    world.add(31, rewrite(102, AMEND, &[('a', 'N')]));
+    world.add(32, rewrite(102, REBASE, &[('M', 'N')]));
+    tell_the_rest(&mut world);
+    world.round(carried);
+    assert_eq!(links(&world, 'N'), ["one rewritten M"]);
+    assert!(links(&world, 'a').is_empty());
+    assert!(!world.has_event(11));
+}
+
+// REQ-LINEAGE-001, REQ-CAPTURE-008 (ARCHITECTURE section 5.4): somebody amended a commit once more that looks like a temporary one,
+// and the round cannot copy its links along that pair now: the pair has no place in the round, the shell gave only its old commit,
+// Git cannot say how the new commit stands, or the pair was set aside. The commit is recorded, because nobody decides it again.
+#[test]
+fn a_temporary_commit_is_recorded_for_a_pair_that_is_not_at_hand() {
+    for what in ["left", "given", "failed", "set aside"] {
+        let mut world = replaced_before_decided("a");
+        world.ledger = ledger(&["b one agent"]);
+        world.moves(HERE, &id('a'), FIXUP);
+        for new in ['M', 'N'] {
+            world.made(&id(new), 102, &[]);
+        }
+        let event = world.queue.remove(&name(11).to_string()).unwrap();
+        let other = rewrite(102, AMEND, &[('a', 'M')]);
+        match what {
+            "left" => {
+                for n in 0..(MAX_PAIRS / 250) as u64 {
+                    world.add(100 + n, rewrite(102, REBASE, &[('x', 'y'); 250]));
+                }
+                world.add(200, other);
+            }
+            "given" => {
+                let files = [file(name(200), bytes(other))];
+                world.replaced = batch(files, &Carried::default()).replaced;
+            }
+            _ => {
+                stands(&mut world, 'M', Standing::Failed(Fault::Git));
+                world.add(200, other);
+            }
+        }
+        if what == "set aside" {
+            world.drain();
+            world.drain();
+        }
+        world.add(30, rewrite(102, AMEND, &[('a', 'N')]));
+        world.add(31, rewrite(102, REBASE, &[('b', 'N')]));
+        let mut carried = Carried::default();
+        if what == "set aside" {
+            carried = world.round(carried).carried;
+            assert_eq!(world.set_aside, [name(200).to_string()]);
+        }
+        world.queue.insert(name(11).to_string(), event);
+        tell_the_rest(&mut world);
+        world.round(carried);
+        assert_eq!(links(&world, 'a'), ["one assisted"], "{what}");
+        assert!(!world.has_event(11), "{what}");
+        if what == "given" {
+            continue;
+        }
+        stands(&mut world, 'M', Standing::Here);
+        let back = std::mem::take(&mut world.failed);
+        world.queue.extend(back);
+        world.now = 300;
+        world.drain();
+        assert_eq!(links(&world, 'M'), ["one rewritten a"], "{what}");
+        assert!(world.queue.is_empty(), "{what}");
+    }
+}
+
+// REQ-LINEAGE-001, REQ-CAPTURE-008 (ARCHITECTURE sections 5.1 and 5.4): the same when nothing reaches the new commit and no pair
+// says yet what became of it. Git can still tell, and then the last commit has the session.
+#[test]
+fn a_temporary_commit_is_recorded_for_a_commit_that_git_has_just_replaced() {
+    let mut world = replaced_before_decided("a");
+    world.ledger = ledger(&["b one agent"]);
+    world.moves(HERE, &id('a'), FIXUP);
+    for new in ['M', 'N'] {
+        world.made(&id(new), 102, &[]);
+    }
+    stands(&mut world, 'M', Standing::Unreached);
+    world.add(30, rewrite(190, AMEND, &[('a', 'N')]));
+    world.add(31, rewrite(190, REBASE, &[('b', 'N')]));
+    world.add(32, rewrite(190, AMEND, &[('a', 'M')]));
+    tell_the_rest(&mut world);
+    world.drain();
+    assert_eq!(links(&world, 'a'), ["one assisted"]);
+    assert!(!world.has_event(11));
+    world.made(&id('C'), 191, &[]);
+    world.add(33, rewrite(191, AMEND, &[('M', 'C')]));
+    world.drain();
+    assert_eq!(links(&world, 'C'), ["one rewritten M"]);
+    assert!(world.queue.is_empty());
+}
+
+// REQ-LINEAGE-001 (ARCHITECTURE section 5.4): a branch holds a commit on the way to what a rebase made. It is real, so the commit
+// before it is decided, and it has the link of that one.
+#[test]
+fn a_commit_that_a_branch_holds_passes_on_what_was_before_it() {
+    let mut world = replaced_before_decided("a");
+    for new in ['T', 'N'] {
+        world.made(&id(new), 102, &[]);
+        world.moves(HERE, &id(new), FIXUP);
+    }
+    world.moves(HERE, &id('a'), FIXUP);
+    world.add(30, rewrite(102, AMEND, &[('a', 'T')]));
+    world.add(31, rewrite(102, AMEND, &[('T', 'N')]));
+    world.add(32, rewrite(102, REBASE, &[('b', 'N')]));
+    tell_the_rest(&mut world);
+    world.drain();
+    assert_eq!(links(&world, 'a'), ["one assisted"]);
+    assert_eq!(links(&world, 'T'), ["one rewritten a"]);
+    assert_eq!(links(&world, 'N'), ["one rewritten T"]);
+    assert!(world.queue.is_empty() && world.log.is_empty());
+}
+
+// REQ-NFR-004 (ARCHITECTURE section 5.4): the reflog is read once for each worktree in which a commit was made that can be a
+// temporary one, and for no other: not when a branch holds the commit, when its event waits without news or is not there, or
+// when no rebase has to do with it.
+#[test]
+fn a_reflog_is_read_only_for_a_commit_that_can_be_temporary() {
+    let squash: &[(How, char, char)] = &[(AMEND, 'a', 'N'), (REBASE, 'b', 'N')];
+    let amended: &[(How, char, char)] = &[(AMEND, 'a', 'M'), (REBASE, 'b', 'N')];
+    for (pairs, standing, has_news, expected) in [
+        (squash, Standing::Unreached, true, &[HERE][..]),
+        (squash, Standing::Unreached, false, &[]),
+        (squash, Standing::Here, true, &[]),
+        (squash, Standing::Gone, true, &[]),
+        (squash, Standing::Busy, true, &[]),
+        (squash, Standing::Failed(Fault::Git), true, &[]),
+        (amended, Standing::Unreached, true, &[]),
+    ] {
+        let mut world = replaced_before_decided("ac");
+        for new in ['M', 'N'] {
+            world.made(&id(new), 102, &[]);
+        }
+        stands(&mut world, 'a', standing);
+        for (n, (how, old, new)) in (30..).zip(pairs) {
+            world.add(n, rewrite(102, *how, &[(*old, *new)]));
+        }
+        // A second one of the same worktree.
+        world.add(40, rewrite(102, AMEND, &[('c', 'N')]));
+        world.queue.remove(&name(12).to_string());
+        if has_news {
+            tell_the_rest(&mut world);
+        }
+        world.round(Carried::default());
+        assert_eq!(
+            world.read_reflogs, expected,
+            "{pairs:?} {standing:?} {has_news}"
+        );
+    }
+}
+
 // REQ-LINEAGE-001 (ARCHITECTURE section 5.1): a rebase that was aborted names no commit, and a pair of a commit with itself
-// says nothing of it. One that Git does not have cannot be decided, whoever names it.
+// says nothing of what became of it. One that Git does not have cannot be decided, whoever names it. The stop of the session is
+// news for a commit that Git has, so it stays for one more drain, because the pair of an amend can be a moment away.
 #[test]
 fn a_commit_that_nothing_replaced_is_dropped() {
     for (standing, pairs) in [
@@ -804,6 +1418,8 @@ fn a_commit_that_nothing_replaced_is_dropped() {
             world.add(20, rewrite(102, REBASE, pairs));
         }
         tell_the_rest(&mut world);
+        world.drain();
+        assert_eq!(world.has_event(11), standing == Standing::Unreached);
         world.drain();
         assert!(world.links().is_empty(), "{:?}", world.links());
         assert!(world.queue.is_empty() && world.log.is_empty());

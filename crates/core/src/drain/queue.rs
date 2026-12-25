@@ -3,10 +3,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::Kind;
-use super::chains::olds;
+use super::chains::Replacements;
 use super::round::Chains;
 use crate::event::{self, Body, EventName, Parsed};
-use crate::ids::{CommitId, SessionKey};
+use crate::ids::{SessionKey, SnapshotId};
 
 /// The most events that one round takes.
 pub const MAX_EVENTS: usize = 10_000;
@@ -45,6 +45,12 @@ pub struct Carried {
     pub(super) failed: BTreeMap<SessionKey, Kind>,
     /// Whether the state file of a session with an event could not be read, so that nobody knows where it works.
     pub(super) has_unread_state: bool,
+    /// The snapshots that were news for the commits that wait. Each is news once, also when nothing can be written down about
+    /// the transcript and every round reads it again.
+    pub(super) told: BTreeSet<(SessionKey, SnapshotId)>,
+    /// The commits that waited and are looked at again because of news, that of an event or such a snapshot. No round of this
+    /// drain drops one of them.
+    pub(super) recalled: BTreeSet<EventName>,
     /// What the replaced commits have to do with each other.
     pub(super) chains: Chains,
 }
@@ -82,8 +88,10 @@ pub struct Batch {
     pub more: bool,
     /// Whether commits are among them. The round does not know what its news means for these.
     pub(super) has_more_commits: bool,
-    /// The commits that the rewrites of the queue replaced, whichever round takes these.
-    pub replaced: BTreeSet<CommitId>,
+    /// What the rewrites of the queue replaced, whichever round takes these.
+    pub replaced: Replacements,
+    /// What those of them replaced that are not among `rewrites`.
+    pub(super) elsewhere: Replacements,
     /// The names of all files that are not damaged, also of those that wait for another round.
     pub(super) names: BTreeSet<EventName>,
 }
@@ -121,10 +129,11 @@ pub fn batch(files: impl IntoIterator<Item = File>, carried: &Carried) -> Batch 
             }
         };
         if let Body::Rewrite(event) = event {
-            batch.replaced.extend(olds(event).cloned());
+            batch.replaced.add(event);
         }
         match event {
             Body::Pushed(_) => batch.left.push(text),
+            Body::Rewrite(event) if carried.is_done(&name) => batch.elsewhere.add(event),
             _ if carried.is_done(&name) => {}
             Body::Session(_) if taken >= MAX_EVENTS => batch.more = true,
             Body::Session(event) => {
@@ -151,12 +160,17 @@ pub fn batch(files: impl IntoIterator<Item = File>, carried: &Carried) -> Batch 
         batch.commits.push(Queued { name, event });
     }
     let mut pairs: usize = 0;
+    let mut is_left = false;
     for (name, event) in rewrites {
         let is_waiting = carried.waiting.contains(&name);
         // Those after it wait as well, because they can lead on from it.
         if has_more_sessions || batch.has_more_commits || (pairs >= MAX_PAIRS && !is_waiting) {
             batch.more = true;
-            break;
+            is_left = true;
+        }
+        if is_left {
+            batch.elsewhere.add(&event);
+            continue;
         }
         if !is_waiting {
             pairs = pairs.saturating_add(event.pairs.as_slice().len());

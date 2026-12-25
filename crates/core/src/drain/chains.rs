@@ -4,8 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::Queued;
-use crate::event::{EventName, Rewrite};
+use crate::event::{AbsolutePath, EventName, Rewrite};
 use crate::ids::{CommitId, Time};
+use crate::record::Rewrite as How;
 
 /// How long a commit that is not there any more, and that no rewrite of the queue replaced, is taken for one that Git has
 /// just replaced, in seconds. Git moves the branch first and names the pair to the hook afterwards.
@@ -16,7 +17,88 @@ pub(super) fn is_recent(at: Time, now: Time) -> bool {
     now.seconds().abs_diff(at.seconds()) <= REPLACED_WITHIN
 }
 
-/// The commits that a rewrite replaced. A rebase also names commits that it left as they were, which says nothing.
+/// A commit that somebody or Git amended, and the worktree in which that happened.
+pub(super) type Amended<'r> = (&'r CommitId, &'r AbsolutePath);
+
+/// Which commits the rewrites of a queue replaced, and how.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Replacements {
+    /// The commits that another one took the place of.
+    olds: BTreeSet<CommitId>,
+    /// The commits that a rebase was given, also those that it left as they were.
+    rebased: BTreeSet<CommitId>,
+    /// What the others of these became.
+    rebased_to: BTreeSet<CommitId>,
+    /// What amended commits became, each with the commits that were amended and the worktrees in which that happened.
+    amended_to: BTreeMap<CommitId, BTreeSet<(CommitId, AbsolutePath)>>,
+}
+
+impl Replacements {
+    /// Adds those of a rewrite.
+    pub(super) fn add(&mut self, rewrite: &Rewrite) {
+        if rewrite.how == How::Rebase {
+            let given = rewrite.pairs.as_slice().iter();
+            self.rebased.extend(given.map(|(old, _)| old.clone()));
+        }
+        for (old, new) in replaced(rewrite) {
+            self.olds.insert(old.clone());
+            match rewrite.how {
+                How::Amend => {
+                    let from = self.amended_to.entry(new.clone()).or_default();
+                    from.insert((old.clone(), rewrite.worktree.clone()));
+                }
+                How::Rebase => {
+                    self.rebased_to.insert(new.clone());
+                }
+            }
+        }
+    }
+
+    /// Adds others.
+    pub fn extend(&mut self, others: Replacements) {
+        self.olds.extend(others.olds);
+        self.rebased.extend(others.rebased);
+        self.rebased_to.extend(others.rebased_to);
+        for (new, olds) in others.amended_to {
+            self.amended_to.entry(new).or_default().extend(olds);
+        }
+    }
+
+    /// Whether another commit took the place of this one.
+    pub fn has(&self, commit: &CommitId) -> bool {
+        self.olds.contains(commit)
+    }
+
+    /// The commits on the way to a squash that Git made and nobody ever saw (ARCHITECTURE section 5.4). It amends the first
+    /// commit once for each other one, so amends lead from them to what the rebase made. The rebase names every commit that it
+    /// was given, the first one as well, and there the chain ends: what somebody amended before is not of the squash. It names one
+    /// that it left as it was with itself, which can be the one that it amends next (after an `exec` or a `break`). The pairs
+    /// of a commit that somebody made in the middle of the rebase are the same, so `is_temporary` has to say it of each. Where it
+    /// says no the chain ends as well.
+    pub(super) fn on_the_way(
+        &self,
+        is_temporary: impl Fn(Amended<'_>) -> bool,
+    ) -> BTreeSet<Amended<'_>> {
+        let mut found = BTreeSet::new();
+        let mut seen: BTreeSet<&CommitId> = self.rebased_to.iter().collect();
+        let mut open: Vec<&CommitId> = self.rebased_to.iter().collect();
+        // Each commit is opened once, so each pair is followed once.
+        while let Some(new) = open.pop() {
+            for (old, worktree) in self.amended_to.get(new).into_iter().flatten() {
+                if self.rebased.contains(old) || !is_temporary((old, worktree)) {
+                    continue;
+                }
+                found.insert((old, worktree));
+                if seen.insert(old) {
+                    open.push(old);
+                }
+            }
+        }
+        found
+    }
+}
+
+/// The commits that a rewrite replaced. A rebase also names commits that it left as they were, whose place nothing took.
 pub(super) fn olds(rewrite: &Rewrite) -> impl Iterator<Item = &CommitId> {
     replaced(rewrite).map(|(old, _)| old)
 }
@@ -86,6 +168,12 @@ impl<'a> Ways<'a> {
         self.spread(events, &[Way::Later])
     }
 
+    /// The same, with those that lead to the same commits. Only together they say what a squash is, and so which of its
+    /// commits are temporary.
+    pub fn with_squashes(&self, events: Vec<EventName>) -> BTreeSet<EventName> {
+        self.spread(events, &[Way::Later, Way::Beside])
+    }
+
     /// These and all that lead to them.
     pub fn with_earlier(&self, events: Vec<EventName>) -> BTreeSet<EventName> {
         self.spread(events, &[Way::Earlier])
@@ -130,7 +218,7 @@ pub struct Around<'a> {
 
 /// Those of the handled rewrites for which there is no news, so that nothing is asked for them. Such a rewrite waits for the
 /// event of its old commit, or for a minute in which Git may still tell what became of its new one, or it leads to one that
-/// waits. When something new hangs together with it, it is needed again.
+/// waits or to the same commit as one. When something new hangs together with it, it is needed again.
 pub fn resting(
     rewrites: &[Queued<Rewrite>],
     around: &Around<'_>,
@@ -142,7 +230,7 @@ pub fn resting(
     let ways = Ways::of(rewrites);
     let mut holding = ways.from(around.kept.iter().copied());
     holding.extend(&around.busy);
-    let mut waiting: Vec<EventName> = ways.with_later(holding).into_iter().collect();
+    let mut waiting: Vec<EventName> = ways.with_squashes(holding).into_iter().collect();
     let recent = rewrites
         .iter()
         .filter(|queued| is_recent(queued.event.at, now));

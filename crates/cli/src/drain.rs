@@ -15,6 +15,7 @@ mod look;
 mod news;
 mod places;
 mod queue;
+mod reflog;
 mod round;
 mod search;
 mod standing;

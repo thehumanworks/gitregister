@@ -8,11 +8,12 @@ use register_core::event::Phase;
 use register_core::ids::{CommitId, SessionKey};
 use register_kernel::names::LEDGER_REF;
 
-use super::commits::BEGIN;
+use super::commits::{BEGIN, link, made};
 use super::rewrites::waiting;
 use super::waiting::at;
 use super::{
-    CLAUDE, CLAUDE_ID, CLAUDE_SUB, CODEX, CODEX_ID, another_prompt, claude, codex, name, spoke,
+    CLAUDE, CLAUDE_ID, CLAUDE_SUB, CODEX, CODEX_ID, another_prompt, before_the_calls, claude,
+    codex, name, spoke,
 };
 use crate::copy;
 use crate::disturbed::{Disturbed, Fault};
@@ -202,5 +203,40 @@ fn a_drain_that_passes_links_on_and_ends_anywhere_is_completed_by_the_next_one()
     disturb_on(&fixture, Trouble::End, || at(&fixture, 101));
     for commit in [&old, &new] {
         assert_eq!(linked(&fixture, commit), std::slice::from_ref(&session));
+    }
+}
+
+// REQ-LINK-001, REQ-STORE-007, REQ-CAPTURE-008 (ARCHITECTURE section 5.1, step 3): two commits wait, and the drain of a third
+// one captures their session. Wherever it ends, `captured/` does not say that the session is unchanged before `tried` says
+// that they are to be decided.
+#[test]
+fn a_drain_that_has_news_for_other_commits_and_ends_anywhere_is_completed_by_the_next_one() {
+    let fixture = Fixture::with_store("sha1");
+    let session = claude(CLAUDE_ID);
+    let transcript = fixture.place("p/s.jsonl", before_the_calls(CLAUDE));
+    let start = spoke(
+        &fixture.code,
+        BEGIN + 8,
+        Phase::Start,
+        &session,
+        &transcript,
+    );
+    fixture.queue(1, start);
+    let edited = [(2, "plan.txt"), (3, "beds/north.txt")].map(|(number, file)| {
+        let commit = fixture.commit(600 + number, &[file]);
+        fixture.queue_commit(number, 600 + number, &commit);
+        commit
+    });
+    fixture.drain_with(&mut at(&fixture, 610));
+    assert_eq!(fixture.queued(), [name(2), name(3)]);
+    let third = fixture.commit(620, &["x"]);
+    let text = [CLAUDE, &another_prompt("Thank you.")].concat();
+    fixture.place("p/s.jsonl", fixture.told(&text, &third));
+    let markers = [("claude-code", Some(CLAUDE_ID))];
+    fixture.queue(4, made(&fixture.code, 620, &third, &markers));
+    disturb_on(&fixture, Trouble::End, || at(&fixture, 7300));
+    let assisted = link(session, "assisted", &["files:1"]);
+    for commit in &edited {
+        assert_eq!(fixture.links(commit), std::slice::from_ref(&assisted));
     }
 }

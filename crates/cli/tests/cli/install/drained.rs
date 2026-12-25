@@ -14,7 +14,7 @@ use super::World;
 use super::agents::{commands, files};
 use super::machine::hold_git;
 use crate::disturbed::Disturbed;
-use crate::drain::{CLAUDE, CLAUDE_ID, another_prompt, claude};
+use crate::drain::{CLAUDE, CLAUDE_ID, another_prompt, before_the_calls, claude};
 use crate::running::Running;
 use crate::{Fixture, git, run_on};
 
@@ -40,7 +40,8 @@ impl World {
         self.tells(event);
     }
 
-    fn transcript(&self) -> String {
+    /// Where the transcript is.
+    pub fn transcript(&self) -> String {
         let place = format!("home/.claude/projects/x/{CLAUDE_ID}.jsonl");
         self.dir.at(&place)
     }
@@ -56,9 +57,7 @@ impl World {
 
     /// Writes the lines of the transcript that come before its first tool call.
     pub fn write_transcript_without_calls(&self) {
-        let (before, _) = CLAUDE.split_once("\"tool_use\"").unwrap();
-        let (lines, _) = before.rsplit_once('\n').unwrap();
-        self.write_as_transcript(&format!("{lines}\n"));
+        self.write_as_transcript(before_the_calls(CLAUDE));
     }
 
     fn write_as_transcript(&self, text: &str) {

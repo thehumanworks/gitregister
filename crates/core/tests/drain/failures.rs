@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use register_core::drain::round::{Directory, Found, Opening, Unlisted, Written, begin};
 use register_core::drain::{
-    About, Carried, Fault, Kind, LogLine, Looked, Operation, Parsed, Refused, SessionState,
-    Standing, StateError, Tried,
+    About, Carried, Fault, Kind, LogLine, Looked, Operation, Parsed, Refused, Replacements,
+    SessionState, Standing, StateError, Tried,
 };
 use register_core::event::{Body, Phase};
 use register_core::ledger::Ledger;
@@ -479,7 +479,7 @@ fn a_missing_answer_is_a_failure() {
         ],
         carried: Carried::default(),
         others: BTreeSet::new(),
-        replaced: BTreeSet::new(),
+        replaced: Replacements::default(),
         news: BTreeSet::new(),
         tried: Ok(Parsed::Known(Tried::new())),
         now: time(101),
@@ -493,7 +493,7 @@ fn a_missing_answer_is_a_failure() {
         .answer(BTreeMap::new())
         .answer(&ledger);
     let weighed = sorted
-        .answer(&BTreeMap::new(), BTreeSet::new())
+        .answer(&BTreeMap::new(), BTreeSet::new(), &BTreeMap::new())
         .answer(BTreeMap::new(), BTreeMap::new());
     let (planned, plan) = weighed
         .answer(&BTreeMap::new())

@@ -3,6 +3,8 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::Duration;
 
 use register_host::fake::FakeHost;
 use register_host::{
@@ -519,6 +521,290 @@ fn the_configuration_takes_the_hooks_of_gitregister_and_nothing_else() {
     let listed = ask(&mut host, Repo::Code, &HOOK_PROBE, b"");
     assert_eq!(listed, "gitregister-probe\n");
     assert_eq!(fs::read(&config).unwrap(), before);
+}
+
+// REQ-STORE-004 (ARCHITECTURE section 7.1): `log` reads the messages of the reflog of a `HEAD`, in one form. Whatever else is asked
+// of it is refused.
+#[test]
+fn log_runs_only_to_read_the_reflog_of_a_head() {
+    let (dir, code) = with_repository();
+    let linked = dir.at("linked");
+    git(&code, &["worktree", "add", "-q", "--detach", &linked]);
+    git(
+        &linked,
+        &["commit", "-q", "--allow-empty", "-m", "in the linked one"],
+    );
+    let mut host = host(&code);
+    let mut fake = FakeHost::new();
+
+    let form = |count: &'static str, head: &'static str| {
+        let format = "--format=%H %gs";
+        [
+            "log",
+            "-g",
+            "--no-show-signature",
+            "--no-mailmap",
+            "-s",
+            format,
+            count,
+            head,
+            "--",
+        ]
+    };
+    let count = "--max-count=10000";
+    let of_linked = "worktrees/linked/HEAD";
+    for (at, head) in [
+        (&code, "HEAD"),
+        (&code, "main-worktree/HEAD"),
+        (&linked, of_linked),
+    ] {
+        let expected = git(at, &["log", "-g", "--format=%H %gs", "HEAD"]);
+        assert!(!expected.is_empty());
+        assert_eq!(
+            ask(&mut host, Repo::Code, &form(count, head), b""),
+            expected
+        );
+        let one = ask(&mut host, Repo::Code, &form("--max-count=1", head), b"");
+        assert_eq!(one.lines().next(), expected.lines().next());
+        assert_eq!(one.lines().count(), 1);
+    }
+    // A bare repository keeps no reflog, which is no failure.
+    let bare = dir.at("bare");
+    git(&code, &["clone", "-q", "--bare", ".", &bare]);
+    for head in ["HEAD", "main-worktree/HEAD"] {
+        let mut host = crate::host(&bare);
+        assert_eq!(ask(&mut host, Repo::Code, &form(count, head), b""), "");
+    }
+    // The answer for a worktree that is not there is a status.
+    assert_eq!(
+        status(&mut host, Repo::Code, &form(count, "worktrees/none/HEAD")),
+        128
+    );
+
+    let before = Footprint::of(&code);
+    let mut refused: Vec<Vec<&str>> = Vec::new();
+    let good = form(count, "HEAD");
+    // Each word left out, twice, or in another place.
+    for at in 0..good.len() {
+        let mut without = good.to_vec();
+        without.remove(at);
+        let mut twice = good.to_vec();
+        twice.insert(at, good[at]);
+        refused.extend([without, twice]);
+        if at > 0 {
+            let mut moved = good.to_vec();
+            moved.swap(at - 1, at);
+            refused.push(moved);
+        }
+    }
+    // One more word anywhere: an option, a path, another ref.
+    for more in [
+        "-p",
+        "--ext-diff",
+        "--textconv",
+        "--output=x",
+        "--show-signature",
+        "--mailmap",
+        "file",
+        "main",
+    ] {
+        for at in 0..=good.len() {
+            let mut longer = good.to_vec();
+            longer.insert(at, more);
+            refused.push(longer);
+        }
+    }
+    let changes: &[(usize, &[&str])] = &[
+        (2, &["--show-signature"]),
+        (3, &["--mailmap", "--use-mailmap"]),
+        (4, &["-p", "--patch"]),
+        (
+            5,
+            &[
+                "--format=%H",
+                "--format=%H %gs%n%G?",
+                "--format=%H %gs ",
+                "--pretty=%H %gs",
+                "--format=raw",
+            ],
+        ),
+        (
+            6,
+            &[
+                "--max-count=",
+                "--max-count=-1",
+                "--max-count=+1",
+                "--max-count=x",
+                "--max-count=1 ",
+                "--max-count=10001",
+                "--max-count=99999999999999999999",
+                "-n1",
+            ],
+        ),
+        (
+            7,
+            &[
+                "main",
+                "refs/heads/main",
+                "refs/heads/HEAD",
+                "refs/stash",
+                "ORIG_HEAD",
+                "HEAD~1",
+                "HEAD@{1}",
+                "^HEAD",
+                "--all",
+                "",
+                "/HEAD",
+                "worktrees/HEAD",
+                "worktrees//HEAD",
+                "worktrees/linked",
+                "worktrees/linked/ORIG_HEAD",
+                "worktrees/linked/HEAD~1",
+                "worktrees/a/b/HEAD",
+                "worktrees/../HEAD",
+                "worktrees/a..b/HEAD",
+                "worktrees/a@{1}/HEAD",
+                "worktrees/a^/HEAD",
+                "worktrees/a:b/HEAD",
+                "worktrees/a b/HEAD",
+                "worktrees/a\n/HEAD",
+                "main-worktree/main",
+                "x/HEAD",
+            ],
+        ),
+        (8, &["file"]),
+    ];
+    for (at, words) in changes {
+        for word in *words {
+            let mut changed = good.to_vec();
+            changed[*at] = word;
+            refused.push(changed);
+        }
+    }
+    for args in &refused {
+        let command = args.first().copied().unwrap_or_default().to_string();
+        let refusal = Err(HostError::NotReading { command });
+        // Without the first word it is no `log` any more, and `-g` is no command.
+        assert_eq!(host.git(Repo::Code, args, b""), refusal, "{args:?}");
+        assert_eq!(fake.git(Repo::Code, args, b""), refusal, "{args:?}");
+    }
+    assert_eq!(Footprint::of(&code), before);
+}
+
+// REQ-STORE-004, REQ-NFR-005 (ARCHITECTURE section 7.1): `log` is a command for people, whose configuration can make it run
+// programs, print other things and wait for a pipe. In this form it does none of that.
+#[test]
+fn no_configuration_changes_what_log_does() {
+    let (dir, code) = with_repository();
+    git(&code, &["commit", "-q", "--allow-empty", "-m", "one"]);
+    let expected = git(&code, &["log", "-g", "--format=%H %gs", "HEAD"]);
+    // A signature, which only `gpg.program` could say something about.
+    git(&code, &["update-ref", "HEAD", &signed(&code)]);
+    fs::write(format!("{code}/.git/info/attributes"), "* diff=x\n").unwrap();
+    let before = Footprint::of(&code);
+    let config = format!("{code}/.git/config");
+    let own = fs::read(&config).unwrap();
+    let ran = dir.at("ran");
+    let pipe = dir.at("pipe");
+    let made = host("/").run("mkfifo", &[&pipe], b"").unwrap();
+    assert_eq!(made.status, 0);
+    let program = dir.at("program");
+    fs::write(
+        &program,
+        format!("#!/bin/sh\necho \"$0 $*\" >>'{ran}'\ncat\n"),
+    )
+    .unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    let programs = [
+        "gpg.program",
+        "gpg.ssh.program",
+        "core.pager",
+        "pager.log",
+        "diff.external",
+        "diff.x.textconv",
+        "diff.x.command",
+        "core.fsmonitor",
+        "core.sshCommand",
+        "core.editor",
+        "credential.helper",
+        "log.showSignature.x",
+    ];
+    for key in programs {
+        git(&code, &["config", key, &program]);
+    }
+    git(&code, &["config", "alias.log", &format!("!{program}")]);
+    for (key, value) in [
+        ("log.showSignature", "true"),
+        ("log.decorate", "full"),
+        ("log.diffMerges", "separate"),
+        ("log.follow", "true"),
+        ("log.showRoot", "true"),
+        ("log.date", "relative"),
+        ("log.mailmap", "true"),
+        ("log.excludeDecoration", "x"),
+        ("log.abbrevCommit", "true"),
+        ("format.pretty", "%G? %GS %an"),
+        ("format.notes", "true"),
+        ("notes.displayRef", "*"),
+        ("color.ui", "always"),
+        ("i18n.logOutputEncoding", "ISO-8859-1"),
+        ("mailmap.file", &pipe),
+    ] {
+        git(&code, &["config", key, value]);
+    }
+    let (sender, printed) = mpsc::channel();
+    let place = code.clone();
+    let asked = std::thread::spawn(move || {
+        let form = [
+            "log",
+            "-g",
+            "--no-show-signature",
+            "--no-mailmap",
+            "-s",
+            "--format=%H %gs",
+            "--max-count=10000",
+            "HEAD",
+            "--",
+        ];
+        let printed = ask(&mut host(&place), Repo::Code, &form, b"");
+        sender.send(printed).unwrap();
+    });
+    let printed = printed.recv_timeout(Duration::from_secs(60));
+    if printed == Err(RecvTimeoutError::Timeout) {
+        // Whoever reads the pipe comes to its end then, so that no Git is left behind.
+        drop(fs::OpenOptions::new().write(true).open(&pipe));
+    }
+    asked.join().unwrap();
+    let printed = printed.expect("git waited for the pipe");
+    let (first, rest) = printed.split_once('\n').unwrap();
+    assert_eq!(
+        first,
+        format!("{} ", git(&code, &["rev-parse", "HEAD"]).trim_end())
+    );
+    assert_eq!(rest, expected);
+    assert!(!fs::exists(&ran).unwrap(), "{:?}", fs::read_to_string(&ran));
+    // Without the option the same configuration does run a program, so this would show it.
+    git(
+        &code,
+        &["log", "-g", "--no-mailmap", "-s", "--format=%G?", "HEAD"],
+    );
+    assert!(fs::exists(&ran).unwrap());
+    fs::write(&config, own).unwrap();
+    assert_eq!(Footprint::of(&code), before);
+}
+
+/// A commit with a signature that is none.
+fn signed(code: &str) -> String {
+    let tree = git(code, &["rev-parse", "HEAD^{tree}"]);
+    let text = format!(
+        "tree {}\nauthor A <a@x> 1700000000 +0000\ncommitter A <a@x> 1700000000 +0000\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----\n\nsigned\n",
+        tree.trim_end()
+    );
+    let path = format!("{code}/.git/signed");
+    fs::write(&path, text).unwrap();
+    let id = git(code, &["hash-object", "-t", "commit", "-w", &path]);
+    fs::remove_file(path).unwrap();
+    id.trim_end().to_string()
 }
 
 // REQ-STORE-004: the list is closed. A new command needs a look at what it can write, and a change here.

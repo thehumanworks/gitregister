@@ -153,7 +153,7 @@ impl Planned {
 /// A round whose plan is in the store.
 #[derive(Debug, Clone)]
 pub struct Applied {
-    round: Round,
+    pub(super) round: Round,
     asked: BTreeMap<EventName, Asked>,
     written: Written,
     stored: BTreeSet<SessionKey>,
@@ -243,12 +243,15 @@ impl Applied {
     }
 
     /// What `captured/` and `facts/` say about a transcript that was read, when the store has it.
-    fn cached<'a>(
+    pub(super) fn cached<'a>(
         &self,
         session: &SessionKey,
         looked: &'a Looked,
     ) -> Option<(Option<&'a Captured>, &'a SessionFacts)> {
-        let Looked::Read { decision, facts } = looked else {
+        let Looked::Read {
+            decision, facts, ..
+        } = looked
+        else {
             return None;
         };
         match decision {
@@ -297,6 +300,7 @@ impl Applied {
                 round.fail(*event, failure);
             }
         }
+        self.tell_commits(&mut round, unwritten);
         round.end()
     }
 

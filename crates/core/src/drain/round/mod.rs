@@ -24,6 +24,7 @@ mod candidates;
 mod commits;
 mod decision;
 mod finish;
+mod news;
 mod rewrites;
 mod sessions;
 
@@ -32,7 +33,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::log::Lines;
 use super::queue::{Batch, Carried, File, batch};
 use super::{
-    About, Family, Fault, Kind, Operation, Parsed, Queued, SessionState, StateError, Tried,
+    About, Family, Fault, Kind, Operation, Parsed, Queued, Replacements, SessionState, StateError,
+    Tried,
 };
 use crate::event::{self, AbsolutePath, EventName};
 use crate::ids::{CommitId, SessionId, SessionKey, Time};
@@ -61,8 +63,8 @@ pub struct Opening {
     pub worktrees: Vec<AbsolutePath>,
     /// Events of the queue that are not among `files`, at least those that `tried` names. They stay as they are.
     pub others: BTreeSet<EventName>,
-    /// The commits that rewrites of the queue replaced that are not among `files`.
-    pub replaced: BTreeSet<CommitId>,
+    /// What rewrites of the queue replaced that are not among `files`.
+    pub replaced: Replacements,
     /// Of the sessions that markers of the queued commits name, those with news of which no event tells: this clone has
     /// captured one that has no state, as after an `import`, or one is silent ([`SessionState::is_silent`]) and its files are
     /// not as at its last capture any more ([`crate::capture::Captured::has_changed`]).
@@ -126,7 +128,8 @@ pub fn begin(opening: Opening) -> Begun {
     };
     let mut batch = batch(opening.files, &opening.carried);
     batch.names.extend(opening.others);
-    batch.replaced.extend(opening.replaced);
+    batch.replaced.extend(opening.replaced.clone());
+    batch.elsewhere.extend(opening.replaced);
     let commits = batch.commits.iter();
     let commits = commits.map(|queued| (queued.name, queued.event.commit.clone()));
     let commits = commits.collect();
@@ -135,6 +138,7 @@ pub fn begin(opening: Opening) -> Begun {
         commits,
         resting: Vec::new(),
         here: BTreeSet::new(),
+        temporary: BTreeSet::new(),
         carried: opening.carried,
         tried,
         now: opening.now,
@@ -148,6 +152,7 @@ pub fn begin(opening: Opening) -> Begun {
         holds_commits: false,
         families: BTreeMap::new(),
         to_store: BTreeSet::new(),
+        known: BTreeMap::new(),
         fates: BTreeMap::new(),
         failures: BTreeMap::new(),
         lines: Lines::default(),
@@ -193,6 +198,8 @@ struct Round {
     resting: Vec<Queued<event::Rewrite>>,
     /// Those of the commits that took the place of others that a ref reaches.
     here: BTreeSet<CommitId>,
+    /// The commits that Git made on the way to a squash.
+    temporary: BTreeSet<CommitId>,
     carried: Carried,
     /// None when the file is of a newer version. Then nothing is counted.
     tried: Option<Tried>,
@@ -213,6 +220,8 @@ struct Round {
     families: BTreeMap<SessionKey, Family>,
     /// The families whose captures are written.
     to_store: BTreeSet<SessionKey>,
+    /// The sessions that were looked at for each commit that this round had to decide. What they said is no news for it.
+    known: BTreeMap<EventName, BTreeSet<SessionKey>>,
     /// Of the events for which it is known.
     fates: BTreeMap<EventName, Fate>,
     failures: BTreeMap<EventName, Failure>,

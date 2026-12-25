@@ -46,7 +46,7 @@ fn a_rewrite_rests_until_there_is_news() {
         &'static str,
         &'static [u64],
     );
-    let cases: [Case; 23] = [
+    let cases: [Case; 24] = [
         // It waits for the event of its old commit, also for years.
         (&[(1, "ab")], &[1], &[], "a", "", &[1]),
         (&[(1, "ab cd")], &[1], &[], "c", "", &[1]),
@@ -102,6 +102,8 @@ fn a_rewrite_rests_until_there_is_news() {
         // So it is for one that leads to the same commit, because the links of one can stand for those of the other.
         (&[(1, "ab"), (2, "cb")], &[1], &[], "ac", "", &[]),
         (&[(1, "ab"), (2, "cb")], &[1, 2], &[], "ac", "", &[1, 2]),
+        // It waits with one that leads to the same commit: only together they say what a squash is.
+        (&[(1, "ab"), (2, "cb")], &[1, 2], &[], "a", "", &[1, 2]),
         // In a busy worktree it is none, and what leads to it or follows from it waits for it.
         (
             &[(1, "ab"), (2, "bc"), (3, "cd")],
@@ -252,9 +254,19 @@ fn step(rng: &mut Rng, world: &mut World, n: u64) {
             world.add(n, Body::Commit(event));
         }
         4 | 5 => {
+            let is_amend = rng.below(2) == 0;
             let mut one = || *rng.pick(&['a', 'b', 'c', 'd', 'e', 'f']);
-            let pairs = format!("{}{} {}{}", one(), one(), one(), one());
-            world.add(n, Body::Rewrite(rewrite(now, &pairs)));
+            let pairs = match is_amend {
+                true => format!("{}{}", one(), one()),
+                false => format!("{}{} {}{}", one(), one(), one(), one()),
+            };
+            let mut event = rewrite(now, &pairs);
+            if is_amend {
+                event.how = How::Amend;
+            }
+            world.add(n, Body::Rewrite(event));
+            let message = *rng.pick(&["rebase (fixup): one", "commit: one"]);
+            world.moves(HERE, &id(made), message);
         }
         6 => {
             let all = [
