@@ -38,6 +38,8 @@ Added on 2026-12-25 (report of M3-12 round 3), item 17: a waiting commit that no
 
 Added on 2026-12-25 (report of M3-12 round 3), item 18: the tests that run with both Gits do nothing when `GITREGISTER_OLD_GIT` is not set, and `nix build` and the gate inside `nix flake check` run without it, so in the sandbox the old Git is never tried. Give the check derivation the old Git (the architect changes `flake.nix`; ask), then make a missing variable a plain failure in every such test (M3-12's `install::temporary` fails today only when `IN_NIX_SHELL` is set, which goes then).
 
+Added on 2026-12-25 (the architect's hand trial of `log`), item 19: in a repository without any commit, `log` and `show HEAD~1` say that Git cannot list the commits of 'HEAD' and that it names no commit. Say what is the case (there is no commit yet) for every command that takes a range or a commit, with status 0 for `log` and `sessions` (an empty list is an answer) unless ARCHITECTURE §5.7 says otherwise; a test in a repository made by `git init` alone, with both Gits.
+
 ## Files
 May create or change: `crates/host/src/**`, `crates/cli/src/**`, `crates/core/src/sync/**` (item 3), their tests, `crates/host/tests/**` (item 12)
 Must not change: formats (`docs/spec/FORMATS.md` is the architect's: a format question goes into the report), the verification layer, `scripts/**`
