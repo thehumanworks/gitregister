@@ -26,34 +26,39 @@
 
       # Everything the scripts, the gate and the agents call. Add a tool here,
       # never to a host profile (REQ-TOOL-001).
-      toolsFor = pkgs: [
-        pkgs.rustc
-        pkgs.cargo
-        pkgs.clippy
-        pkgs.rustfmt
-        pkgs.rust-analyzer
-        pkgs.cargo-mutants
-        pkgs.git
-        pkgs.glab
-        pkgs.jq
-        pkgs.shellcheck
-        pkgs.python3 # scripts/dev: the reference vector generator; tests of render: an independent HTML parser
-        pkgs.cmark-gfm # tests of render: the Markdown reader of the forges, as a reference
-        pkgs.zstd # DECISIONS D36: `scan` and `import` unpack a compressed transcript with it; the tests make such files
-        pkgs.hostname # tests of repair: the machine's name as Git writes it into gc.pid
-        pkgs.openssh # tests of signing: `ssh-keygen` makes a key and Git signs and verifies with it (DECISIONS D47)
-        pkgs.bashInteractive
-        # The shells whose hook scripts `init` adds lines to (ARCHITECTURE 5.9): the tests run the text in each.
-        pkgs.dash
-        pkgs.zsh
-        pkgs.ksh
-        pkgs.coreutils
-        pkgs.findutils
-        pkgs.diffutils
-        pkgs.gnugrep
-        pkgs.gnused
-        pkgs.gawk
-      ];
+      toolsFor =
+        pkgs:
+        [
+          pkgs.rustc
+          pkgs.cargo
+          pkgs.clippy
+          pkgs.rustfmt
+          pkgs.rust-analyzer
+          pkgs.cargo-mutants
+          pkgs.git
+          pkgs.glab
+          pkgs.jq
+          pkgs.shellcheck
+          pkgs.python3 # scripts/dev: the reference vector generator; tests of render: an independent HTML parser
+          pkgs.cmark-gfm # tests of render: the Markdown reader of the forges, as a reference
+          pkgs.zstd # DECISIONS D36: `scan` and `import` unpack a compressed transcript with it; the tests make such files
+          pkgs.hostname # tests of repair: the machine's name as Git writes it into gc.pid
+          pkgs.openssh # tests of signing: `ssh-keygen` makes a key and Git signs and verifies with it (DECISIONS D47)
+          pkgs.bashInteractive
+          # The shells whose hook scripts `init` adds lines to (ARCHITECTURE 5.9): the tests run the text in each.
+          pkgs.dash
+          pkgs.zsh
+          pkgs.ksh
+          pkgs.coreutils
+          pkgs.findutils
+          pkgs.diffutils
+          pkgs.gnugrep
+          pkgs.gnused
+          pkgs.gawk
+        ]
+        # The tests look at processes with `ps` (who is left, who waits for whom). macOS has
+        # its own in /bin; a NixOS machine has it only as a part of the system.
+        ++ pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.procps ];
 
       # The model checker and its own Rust toolchain (nix/kani.nix). Dev shell only:
       # the product never builds with it, and the sandboxed fast gate does not need it.
