@@ -1,10 +1,13 @@
 //! The lock of the store during a push. In a clone that leaves files out an old Git can fetch during a push, and what it
 //! fetches goes to the store (DECISIONS D51).
 
+use std::fs::{File, TryLockError};
+use std::io::ErrorKind;
+
 use register_core::ids::CommitId;
 use register_core::sync::transport::Change;
 use register_host::transport::{End, TransportError};
-use register_host::{Host, Locked, RealHost, StoreError};
+use register_host::{Host, Locked, StoreError};
 
 use crate::support::git;
 use crate::{Clone, Field, PROJECT, assert_same, each_git, feed, script, session, wait_until};
@@ -35,16 +38,24 @@ impl Gate {
     }
 }
 
-/// Whether somebody else can have the lock of this clone now. It is given back.
-fn is_free(other: &mut RealHost, lock: &str) -> bool {
-    let is_held = other.try_lock(lock) == Ok(Locked::Held);
-    other.unlock(lock).unwrap();
-    is_held
+/// Whether somebody else can have the lock of this clone now. The question leaves nothing behind. A host gives a lock back
+/// by closing its file, and a program that another test starts at that moment has the file too until it runs, so the next
+/// question could find the lock of this one. Here it is released, which counts for every copy of the open file.
+fn is_free(lock: &str) -> bool {
+    let file = match File::open(lock) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return true,
+        file => file.unwrap(),
+    };
+    match file.try_lock() {
+        Ok(()) => file.unlock().map(|()| true).unwrap(),
+        Err(TryLockError::WouldBlock) => false,
+        Err(error) => panic!("{error}"),
+    }
 }
 
-/// Waits until the lock can be had: a program that another test starts has every open file of this process for a moment.
-fn wait_for(other: &mut RealHost, lock: &str) {
-    wait_until("the lock", || is_free(other, lock));
+/// Waits until the lock can be had. A host that gave it back can still have left a copy, as above.
+fn wait_for(lock: &str) {
+    wait_until("the lock", || is_free(lock));
 }
 
 /// The old value of a session on the remote, and a clone whose store has that commit and nothing of its files, with a new
@@ -130,19 +141,18 @@ fn a_push_from_a_partial_clone_has_the_lock() {
             field.remote_hook("pre-receive", &body);
             let before = b.footprint();
             let lock = b.layout.lock();
-            let mut other = field.open(&b.code).host;
             let change = Change::write(session('7'), new, Some(old));
             let end = std::thread::scope(|scope| {
                 let pushing = scope.spawn(|| b.push_one(change));
                 if !program.is_empty() {
                     wait_until("the fetch", || fetching.is_waiting());
-                    let while_fetching = is_free(&mut other, &lock);
+                    let while_fetching = is_free(&lock);
                     fetching.open();
                     assert!(!while_fetching, "an old Git fetches without the lock");
                 }
                 wait_until("the push", || receiving.is_waiting());
                 assert_eq!(fetching.is_waiting(), !program.is_empty());
-                let while_pushing = is_free(&mut other, &lock);
+                let while_pushing = is_free(&lock);
                 // The look after a push that was refused goes through the first one.
                 fetching.open();
                 receiving.open();
@@ -150,7 +160,7 @@ fn a_push_from_a_partial_clone_has_the_lock() {
                 pushing.join().unwrap()
             });
             assert_eq!(end, expected);
-            wait_for(&mut other, &lock);
+            wait_for(&lock);
             assert_same(&before, &b.footprint());
         }
     });
@@ -174,11 +184,7 @@ fn a_push_from_another_clone_has_no_lock() {
                 let change = Change::write(session('7'), one.clone(), None);
                 let pushing = scope.spawn(|| b.push_one(change));
                 wait_until("the push", || receiving.is_waiting());
-                let start = std::time::Instant::now();
-                while !is_free(&mut other, &lock) && start.elapsed().as_secs() < 20 {
-                    std::thread::sleep(std::time::Duration::from_millis(5));
-                }
-                let while_pushing = is_free(&mut other, &lock);
+                let while_pushing = is_free(&lock);
                 receiving.open();
                 assert!(while_pushing, "the push has the lock");
                 assert_eq!(pushing.join().unwrap(), End::Taken);
@@ -215,16 +221,16 @@ fn a_push_never_waits_for_the_lock() {
         // The caller says so, and still has it afterwards.
         let pushed = b.push_with(&change, Some(Locked::Held)).unwrap();
         assert_eq!(pushed.ends[0].1, End::Taken);
-        assert!(!is_free(&mut other, &lock));
+        assert!(!is_free(&lock));
         b.host.unlock(&lock).unwrap();
-        wait_for(&mut other, &lock);
+        wait_for(&lock);
         // What is refused before Git starts leaves no lock.
         let lost = [Change::write(session('8'), new, Some(old.clone()))];
         std::fs::remove_dir_all(b.layout.store()).unwrap();
         b.host.ensure_store().unwrap();
         let failed = b.push_with(&lost, None);
         assert!(matches!(failed, Err(TransportError::NotInStore { .. })));
-        wait_for(&mut other, &lock);
+        wait_for(&lock);
     });
 }
 
@@ -253,16 +259,15 @@ fn a_git_that_pushes_keeps_the_lock_until_its_last_program_ends() {
         wait_until("the program", || left.is_waiting());
         let lock = there.layout.lock();
         drop(there);
-        let mut other = field.open(&b.code).host;
         for _ in 0..3 {
-            let is_free = is_free(&mut other, &lock);
+            let is_free = is_free(&lock);
             if is_free {
                 left.open();
             }
             assert!(!is_free);
         }
         left.open();
-        wait_for(&mut other, &lock);
+        wait_for(&lock);
         assert_eq!(std::fs::read(&lock).unwrap(), b"");
     });
 }

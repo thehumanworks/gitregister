@@ -34,7 +34,7 @@ use register_core::event::RemoteName;
 use register_core::ids::{CommitId, SessionId};
 use register_core::sync::transport::{Ask, Change, RemoteRef, Seen};
 use register_host::transport::{End, Fetched, Pushed, Transport, TransportError, Wanted};
-use register_host::{Host, Layout, Limits, Locked, Mode, RealHost};
+use register_host::{Host, Layout, Limits, Locked, Mode, RealHost, StoreError};
 use support::{Footprint, TempDir, git, make_repository, plain_env};
 
 const LEDGER: &str = "refs/register/ledger";
@@ -205,8 +205,16 @@ impl Clone {
         seen.at(&name).cloned()
     }
 
+    /// Pushes like a caller who has not asked for the lock. The push may need it and does not wait. What had it before gave
+    /// it back, but a program that another test starts can have a copy for a moment. Nothing was done then, and it is
+    /// pushed again.
     fn push(&mut self, changes: &[Change]) -> Result<Pushed, TransportError> {
-        self.push_with(changes, None)
+        let mut pushed = Err(StoreError::Busy.into());
+        wait_until("the lock", || {
+            pushed = self.push_with(changes, None);
+            pushed != Err(StoreError::Busy.into())
+        });
+        pushed
     }
 
     /// Pushes, given what the caller has of the lock.

@@ -152,3 +152,69 @@ Processes on current dev, the same for every size tested:
 ### Out-of-scope observations
 
 - `is_ledger_newer` could ask the reader, which would save one process in each drain.
+
+## Round 3
+
+Two tests of the host that failed now and then: `writers::whoever_is_killed_after_its_reader_has_written_nothing` and `partial::a_push_from_another_clone_has_no_lock`. In both the test was at fault and the product is right, so only tests changed. They have different causes.
+
+A run between 22:54 and 23:40 on 2026-12-24 counts for nothing here (the process table of the machine was full). I repeated everything that I had measured then.
+
+### 1. `writers::whoever_is_killed_after_its_reader_has_written_nothing`
+
+**The host.** It closes the input of its reader and then waits for the process that it started, with no time limit. Only after that it starts the writer. What it waits for is the process and not the pipe. A child that such a process left behind would not be waited for; `cat-file` on the store starts none.
+
+**The window.** The stand-in sent the kill and ended. A process does not stop at the moment when the signal is sent: when the thread that waits is not the main thread, as in every Rust test, it can go on for a moment. A small program that does only this went on in 499 of 18,000 rounds. It never did when the main thread waited, nor when the killer stayed until its parent was gone (0 of 18,000 each).
+
+**Both sightings fit.** The three objects in a pack are one of the fetches. The four loose objects that became one pack are the writer `gc --quiet`: with four loose objects it leaves exactly that. Git's automatic maintenance is turned off in every command that the host runs here. So the comparison of the store is the right one: it did find a writer at work.
+
+**On purpose.** With a kill that lands 10 ms or 200 ms late the old test failed 6 of 6 times. With a kill sent from the background it also gave the picture that was reported: a clean log and a changed store.
+
+**The change**, in `crates/host/tests/store/writers.rs`: the stand-in waits half a second before the kill, so that a host which does not wait for it shows itself, and then stays until its caller is gone, for a bounded time.
+
+**It still catches a wrong host:**
+
+| Broken by hand | Failed |
+|---|---|
+| `Drop` of the reader does not wait | 8 of 8 |
+| `end_readers` does nothing | 5 of 5 |
+| No `end_readers` before a fetch or push | 3 of 3 |
+
+### 2. `partial::a_push_from_another_clone_has_no_lock`
+
+**The cause.** No push and no child of the product had the lock. The first question of the test took the lock and gave it back by closing the file. A program that another test was starting at that moment had a copy of the open file until it ran, and with it the lock, so the second question found it busy.
+
+**What the test said when it failed**, with the output that you asked for:
+- In the whole suite, as it is: 2 failures in 6 runs. The loop had seen the lock free on its first question, after 2 and 5 ms. When `lsof` had run, half a second later, nobody had the file open.
+- Alone, with 8 threads that start programs: 4 failures in 8 runs, with the same picture.
+
+This confirms the auditor's reading. It is why fast runs failed more often: more programs start at the same time.
+
+**The change**, in `crates/host/tests/transport/partial.rs`: `is_free` opens the file itself and releases the lock before it closes it, which counts for every copy. So a question leaves nothing behind, and one question is enough; the loop of 20 seconds is gone. Under the same noise it passed 8 of 8.
+
+**It still catches a wrong host:** when every push takes the lock, this test fails. When no push takes it, three other tests of `partial.rs` fail.
+
+**The same shape elsewhere:**
+- `Clone::push` in `crates/host/tests/transport/main.rs`: a push from a partial clone asks for the lock once and does not wait, and a copy from the push before could answer `Store(Busy)`. This failed in 3 of the same 6 runs of the suite, in `partial::a_push_from_a_clone_that_lacks_something_changes_nothing_in_it` and `settings::settings_about_branches_and_objects_change_nothing`. Side by side under the same load, the second one failed 46 of 80 times with threads that start programs and 0 of 80 without. The helper now pushes again while the answer is `Busy`, for two minutes at most; nothing was done then. With it: 0 of 80 and 0 of 80. The tests that expect `Busy` use `push_with` and are not touched.
+- `fetch.rs` and `killed.rs` ask three times for `Busy`. A copy cannot make them fail.
+- Every other place in `transport/` and `store/` where a lock was given back before waits for it already (`hold`, `wait_until`).
+
+**What a user would have seen:** nothing. The program starts its programs one after the other, and each start is over before it goes on, so no copy is left when it gives a lock back.
+
+### One cause?
+
+No. The first is a signal that takes effect a moment after it was sent. The second is an open file that a program inherits while it starts. The process that is killed in the first test runs one test alone, so nothing starts beside it.
+
+### Evidence
+
+- gate: RESULT: PASS, on the final tree. An earlier run of this round failed on one test of another crate, see below.
+- the whole transport binary 10 times in a row, beside the gate: 10 of 10 pass (99 to 499 s).
+- `writers::` 10 times in a row, both Gits: 10 of 10 pass.
+- `crates/host/src` is as on dev.
+
+### Needs a decision
+
+None.
+
+### Out-of-scope observations
+
+- `install::drained::repair_does_not_bring_the_register_back_when_it_asks_again` (`crates/cli`) failed once in a gate, before the outage: the lock was asked for 4 times and not 3. Alone it passed 5 of 5. It has the same shape, a count of questions that a passing copy of the lock raises by one, but I did not show that. Not changed.

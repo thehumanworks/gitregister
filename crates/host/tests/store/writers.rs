@@ -284,14 +284,23 @@ fn child() {
 #[test]
 fn whoever_is_killed_after_its_reader_has_written_nothing() {
     for git in gits() {
-        // For each way to write there is a Git that kills its caller when a reader has ended.
+        // For each way to write there is a Git that kills its caller when a reader has ended. It waits before that, so that
+        // a caller which does not wait for it has the time to start the writer. And it stays until its caller is gone: a
+        // process can go on for a moment after the signal was sent, and that must not look like one that did not wait.
         let site = Site::new("sha1", &git);
         let dir = site.noted.fixture.dir.at("killing");
         let log = format!("{dir}/log");
         let script = format!(
             "#!/bin/sh
             echo \"$*\" >> '{log}'
-            case \"$*\" in *' cat-file '*) '{0}' \"$@\"; kill -KILL $PPID; exit 1;; esac
+            case \"$*\" in *' cat-file '*)
+                '{0}' \"$@\"
+                sleep 0.5
+                kill -KILL $PPID
+                n=0
+                while kill -s 0 $PPID && [ $n -lt 6000 ]; do n=$((n + 1)); sleep 0.05; done 2> /dev/null
+                exit 1;;
+            esac
             exec '{0}' \"$@\"
             ",
             git.display()
