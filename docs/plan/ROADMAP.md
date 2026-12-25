@@ -84,7 +84,7 @@ M4 starts with a spike packet in `tests/e2e` against plain Git remotes, before a
 | `M3-12-found-session-is-news` | core, cli: a captured session is news for every commit that waits for it, whoever caused the capture (found by M3-7a; DECISIONS D55) | M3-7a |
 | `M3-13-fsmonitor-off` | host: `core.fsmonitor=false` for every Git call, so that the drain's `diff-tree` neither runs the user's monitor program nor starts Git's daemon (found by M5-4) | M3-7a, M2-5c |
 | `M3-14-commit-during-uninstall` | install: a `git commit` that overlaps `uninstall` does not fail ("died of signal 9", "No such file"; found by the audit of M3-11, also on the code before it) | M3-11 |
-| `M3-15-unreached-commit-waits` | drain: a commit that nothing reaches waits 60 seconds for its pair before its event is dropped (an amend at once lost the session in most runs; fourth audit of M3-12, M7-5 item 17) | M3-11 |
+| `M3-15-unreached-commit-waits` | drain: a commit that nothing reaches waits 60 seconds for its pair before its event is dropped (an amend at once lost the session in most runs; fourth audit of M3-12, M7-5 item 17) | M3-12 |
 | `M3-7-rewrites-scan` | core, cli: `post-rewrite` and the lineage of §5.4; `scan` with `--since` | M3-5 |
 | `M3-8-e2e` | acceptance tester: the attribution, rewrite and hook rows of the scenario matrix; a real Claude Code session and a real Codex session, when the owner allows the run | M3-5 onwards |
 
