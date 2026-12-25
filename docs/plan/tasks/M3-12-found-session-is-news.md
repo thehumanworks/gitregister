@@ -34,6 +34,14 @@ Must not change: what a link's evidence is (§5.2's table), the formats of the s
 3. The property tests of the drain (order of events, kill at each step) still pass, and the measurement of a drain with 1,000 waiting commits and no news shows no new Git process and no new read (say the numbers before and after).
 4. `scripts/gate fast` and the e2e package pass; the mutation line for the changed core files is in the report.
 
+## Round 5 (2026-12-25, fourth audit: FIX for one finding that is now a named limit)
+
+The rule held in 130,000 queues in parts, 260,000 simulated histories and 240 runs with real Git: nothing lost against `dev` for what is in the queue when a commit is decided. The audit's MAJOR 1 (a settled temporary commit that somebody goes back to) is a known limit in ARCHITECTURE §5.4; its MAJOR 2 (an amend at once) is packet M3-15. This round changes tests, comments and the report only; no product behaviour.
+
+1. Four hand-made breaks pass every core drain test. Add a test for each that fails with the break: `needed` without the check for a withdrawn session; `origins` that walks on through a withdrawn temporary commit; `copy` that takes a commit on a branch as unseen; `needed` that ignores what earlier rounds passed on.
+2. `crates/core/tests/drain/bound.rs`: the comment says what the generator covers and what it does not (a queue that is whole before the first drain; no events between drains, no temporary commit that is reached later, one provider, failures of M and N only, at most 3 pairs in an event, one worktree). If one of these is cheap to add to the generator, add it and say which.
+3. The report: "Git asked once per temporary commit" is wrong where the squash holds a file that the session edited (two processes for each such commit, `crates/cli/src/drain/history.rs:71`; 115 for 50 commits, `dev` 114). Correct the sentence and give the numbers.
+
 ## Out of scope
 The 60 seconds of a rewrite event (D55). `scan`.
 

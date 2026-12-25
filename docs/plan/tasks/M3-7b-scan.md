@@ -49,6 +49,8 @@ Must not change: `docs/**`, `crates/core/src/link/**`, the formats.
 4. `doctor` or `status` need no change; if you think one does, say so and leave it.
 5. `scripts/gate fast` passes; the e2e suite passes; mutation check on the changed lines.
 
+Added on 2026-12-25 (fourth audit of M3-12): one more acceptance point. An agent runs `rebase -i` with `pick`, `fixup`, `fixup`; a drain runs; a person goes back to the state before the last fixup (`git reset --hard HEAD@{2}`). That commit has no link (ARCHITECTURE §5.4, known limits). `scan` links it to the agent's session again, with both Gits; if it cannot by its rules, the report says why and what would.
+
 ## Out of scope
 
 Links for commits older than the reflog; `resolve`; reading a rebase's pairs out of the reflog; any network.
