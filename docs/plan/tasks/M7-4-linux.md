@@ -24,3 +24,5 @@ May create or change: by the implementer, whatever a finding needs, inside the c
 
 ## Out of scope
 Windows. A CI runner on Linux (the README job is the only CI job and needs the owner's variable).
+
+Added on 2026-12-25 (report of M2-5c round 4): measure on Linux what was measured on macOS, the lock asked for right after `spawn` returned (macOS: 0 of 12,000 busy when the program is named by a path, 5 of 12,000 with a bare name, 1.2 ms at most). Every command asks again after 50 ms, so a moment costs that; `doctor` asks once and would say that the lock is held right now. If Linux shows the moment for programs named by a path, `doctor` asks a second time before it says so.

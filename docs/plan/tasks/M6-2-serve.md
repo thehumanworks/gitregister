@@ -36,3 +36,5 @@ Must not change: what `show`, `sessions`, `transcript` print.
 
 ## Out of scope
 More agents (M6-4, M6-5). Any option but `--port`. Threads. TLS. A token.
+
+Added on 2026-12-25 (report of M2-5c round 4): a process with several threads that starts programs hands a copy of every file it has open to a child for a moment, when the start is a fork (Rust's `Command` forks when the program is named without a path and `PATH` is set; with a path it uses `posix_spawn`, and files are opened close-on-exec). A lock's file that one thread has open can so stay held for a moment after that thread gave the lock back. The other commands start their programs one after the other and by path; the viewer is the first with several threads. So: the viewer takes no lock (ARCHITECTURE §5.12 says it only reads; hold a test to that), and it starts every program by its path. Say in the report which threads start programs.
