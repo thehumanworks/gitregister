@@ -92,6 +92,15 @@ impl Environment {
             .env(OWN_GIT, "1");
     }
 
+    /// For finding the repository of a directory that somebody named: what ties Git to a repository says where this program
+    /// was started, and not where that directory is.
+    pub(crate) fn for_named_directory(&self, command: &mut Command) {
+        self.as_given(command);
+        for name in LOCAL_ENV_VARS {
+            command.env_remove(name);
+        }
+    }
+
     /// For Git on the code repository: as given, without what ties it to another one.
     pub(crate) fn for_code(&self, command: &mut Command) {
         self.without_repository(command);

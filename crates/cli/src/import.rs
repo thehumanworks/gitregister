@@ -8,12 +8,13 @@ mod show;
 mod store;
 pub mod tree;
 
-use register_adapters::{Format, Known, full_beside};
+use register_adapters::{Format, Known};
 use register_core::capture::{Captured, Now, Prepared, Settings, Source, prepare, settled};
-use register_core::drain::Parsed;
-use register_core::ids::SnapshotId;
+use register_core::drain::{Parsed, SessionState};
+use register_core::event::AbsolutePath;
+use register_core::ids::{SessionKey, SnapshotId};
 use register_core::record::Scope;
-use register_host::{EntryKind, HostError, Layout, Metadata};
+use register_host::{HostError, Layout};
 use register_kernel::limits::MAX_CANONICAL_BYTES;
 
 use crate::config;
@@ -23,8 +24,11 @@ use crate::place::{StoreState, enter, store_state, take_lock};
 use crate::real_paths::RealPaths;
 use crate::redact::limits;
 use crate::source::{self, File};
-use crate::{advice, worktrees};
+use crate::{advice, antigravity, worktrees};
 use store::Stored;
+
+/// The most bytes of `state/sessions/<session id>` (FORMATS section 6), as in the drain.
+const MAX_SESSION_STATE: u64 = MAX_CANONICAL_BYTES as u64 * 66;
 
 /// The arguments.
 pub struct Asked<'a> {
@@ -117,9 +121,16 @@ fn import(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Resul
     let (format, session) = read::header_known(&file.bytes, asked.format, known)?;
     let mut paths = RealPaths::default();
     let worktrees = worktrees::all(machine, &layout, &config, &mut paths).map_err(of_host)?;
+    // Only the exclusion needs them, so nothing else stops at a state that cannot be read.
+    let directories = match config.exclude.is_empty() {
+        true => Vec::new(),
+        false => directories(machine, &layout, &session, program)?,
+    };
+    let directories: Vec<&str> = directories.iter().map(AbsolutePath::as_str).collect();
     let is_excluded = read::is_excluded_known(
         machine,
         (&file.bytes, format, known),
+        &directories,
         &config.exclude,
         &worktrees,
         &mut paths,
@@ -160,6 +171,9 @@ fn import(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Resul
         },
         format: format.as_str(),
         session: &session,
+        // Nobody says it.
+        directory: None,
+        is_outside: false,
     };
     let settings = Settings {
         rules: &config.rules,
@@ -212,14 +226,10 @@ fn whole(
     limit: usize,
 ) -> Result<(String, File), String> {
     let format = read::format(&file.bytes, asked.format)?;
-    let beside = path.rsplit_once('/').and_then(|(folder, name)| {
-        let is_cut = format == Format::AntigravityJsonl;
-        let full = full_beside(name).filter(|_| is_cut)?;
-        Some(format!("{folder}/{full}"))
-    });
-    // The user named the other file, so no link is followed to a file elsewhere (ARCHITECTURE section 7.2).
-    let is_file = |found: Metadata| found.kind == EntryKind::File;
-    let beside = beside.filter(|beside| machine.metadata(beside).is_ok_and(is_file));
+    let beside = match format {
+        Format::AntigravityJsonl => antigravity::whole_beside(machine, &path),
+        _ => None,
+    };
     let Some(beside) = beside else {
         return Ok((path, file));
     };
@@ -228,6 +238,34 @@ fn whole(
     match read::format(&full.bytes, None)? {
         Format::AntigravityJsonl if !full.is_link => Ok((beside, full)),
         _ => Ok((path, file)),
+    }
+}
+
+/// The directories that the hooks named for the session. A damaged state counts as none, as in the drain. When it cannot be
+/// read, nobody knows whether the session is excluded, so nothing is stored.
+fn directories(
+    machine: &mut impl Machine,
+    layout: &Layout,
+    session: &SessionKey,
+    program: &str,
+) -> Result<Vec<AbsolutePath>, String> {
+    let id = session.id().as_str();
+    let path = format!("{}/state/sessions/{id}", layout.register());
+    let bytes = match machine.read_file(&path, MAX_SESSION_STATE) {
+        Ok(bytes) => bytes,
+        Err(error) if error.is_not_found() => return Ok(Vec::new()),
+        Err(HostError::FileTooLarge { .. }) => return Ok(Vec::new()),
+        Err(error) => return Err(advice::of_host(&error, program)),
+    };
+    match SessionState::parse(&bytes) {
+        Ok(Parsed::Known(state)) if state.session() == session => {
+            Ok(state.directories().cloned().collect())
+        }
+        Ok(Parsed::Known(_)) | Err(_) => Ok(Vec::new()),
+        Ok(Parsed::Newer) => Err(format!(
+            "a newer version of gitregister wrote what is known of {}, and this version cannot tell whether register.exclude names one of its files. Nothing was stored; update gitregister.",
+            session.as_str()
+        )),
     }
 }
 

@@ -138,7 +138,7 @@ fn is_absent(error: &HostError) -> bool {
 }
 
 /// Whether there is a directory at a path, or behind a link there.
-fn is_directory(host: &mut impl Host, path: &str) -> bool {
+pub fn is_directory(host: &mut impl Host, path: &str) -> bool {
     let found = host.target_metadata(path);
     found.is_ok_and(|found| found.kind == EntryKind::Dir)
 }

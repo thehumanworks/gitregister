@@ -146,11 +146,39 @@ pub(crate) fn create_unsynced(at: &Path, bytes: &[u8]) -> io::Result<bool> {
     create(Temporary::write(at, bytes, |_| Ok(()))?, at)
 }
 
+/// The same for several files. All are written before the first gets its name, and nothing is done between two names.
+pub(crate) fn create_all_unsynced(files: &[(PathBuf, &[u8])]) -> io::Result<Vec<bool>> {
+    let mut written: Vec<Temporary> = Vec::new();
+    for (at, bytes) in files {
+        // The first one has the lock of the name that writers share, so the others would wait for it.
+        let temporary = match written.is_empty() {
+            true => Temporary::write(at, bytes, |_| Ok(())),
+            false => Temporary::write_apart(at, bytes),
+        };
+        match temporary {
+            Ok(temporary) => written.push(temporary),
+            Err(error) => {
+                written.iter().for_each(Temporary::remove);
+                return Err(error);
+            }
+        }
+    }
+    let each = written.iter().zip(files);
+    let linked: Vec<io::Result<bool>> = each.map(|(one, (at, _))| link(one, at)).collect();
+    written.iter().for_each(Temporary::remove);
+    linked.into_iter().collect()
+}
+
 fn create(temporary: Temporary, at: &Path) -> io::Result<bool> {
-    // Unlike a rename, a new link never replaces a file.
-    let linked = fs::hard_link(&temporary.path, at);
+    let linked = link(&temporary, at);
     temporary.remove();
-    match linked {
+    linked
+}
+
+/// Gives the content its name, or false when that is taken.
+fn link(temporary: &Temporary, at: &Path) -> io::Result<bool> {
+    // Unlike a rename, a new link never replaces a file.
+    match fs::hard_link(&temporary.path, at) {
         Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(false),
         linked => linked.map(|()| true),
     }
@@ -491,15 +519,26 @@ impl Temporary {
         finish: impl Fn(&File) -> io::Result<()>,
     ) -> io::Result<Temporary> {
         create_parent(at)?;
-        let mut temporary = Temporary::open(at, |file| lock_within(PATIENCE, file))?;
-        let written = temporary
-            .file
-            .write_all(bytes)
-            .and_then(|()| finish(&temporary.file));
-        match written {
-            Ok(()) => Ok(temporary),
+        let temporary = Temporary::open(at, |file| lock_within(PATIENCE, file))?;
+        temporary.fill(bytes, finish)
+    }
+
+    /// The same under a name of its own, for which nobody waits.
+    fn write_apart(at: &Path, bytes: &[u8]) -> io::Result<Temporary> {
+        create_parent(at)?;
+        Temporary::open_apart(at)?.fill(bytes, |_| Ok(()))
+    }
+
+    fn fill(
+        mut self,
+        bytes: &[u8],
+        finish: impl Fn(&File) -> io::Result<()>,
+    ) -> io::Result<Temporary> {
+        let written = self.file.write_all(bytes);
+        match written.and_then(|()| finish(&self.file)) {
+            Ok(()) => Ok(self),
             Err(error) => {
-                temporary.remove();
+                self.remove();
                 Err(error)
             }
         }
@@ -542,7 +581,11 @@ impl Temporary {
             // second name of a file that `create` finished.
             fs::remove_file(&path)?;
         }
-        // A unique name needs no lock. It stays when this process is killed.
+        Temporary::open_apart(at)
+    }
+
+    /// The same under a unique name, which needs no lock. It stays when this process is killed.
+    fn open_apart(at: &Path) -> io::Result<Temporary> {
         let path = at.with_file_name(unique_name(TEMPORARY));
         let mut options = OpenOptions::new();
         let file = options

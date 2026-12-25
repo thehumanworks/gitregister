@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use register_core::capture::{
     self, Captured, Decision, Known, Limits, Neutral, Now, Prepared, Rules, Settings, Source,
-    Stored, prepare, to_compare,
+    Stored, is_to_be_mixed, prepare, to_compare,
 };
 use register_core::drain::round::{
     Directory, Ended, Found, LookAt, Opening, Searched, StateFile, States, Stock, Unlisted,
@@ -16,7 +16,7 @@ use register_core::drain::{
     Carried, Content, Family, Fault, File, History, LogLine, Looked, Parsed, Reflog, Refused,
     Replacements, SessionFacts, SessionState, Standing, SubSessions, Tried,
 };
-use register_core::event::{self, Body, EventName};
+use register_core::event::{self, AbsolutePath, Body, EventName};
 use register_core::ids::{CommitId, SessionId, SessionKey, SnapshotId, Time};
 use register_core::json::{self};
 use register_core::ledger::Ledger;
@@ -24,7 +24,7 @@ use register_core::plan::{BlobId, Snapshot, Transcript};
 use register_core::record::{self, Link, Manifest, Record, Scope, Tombstone};
 
 use crate::events::{HERE, bytes, name, path, time, transcript_of};
-use crate::format::{FORMAT, read_facts, read_for_capture};
+use crate::format::{FORMAT, given, read_facts, read_for_capture};
 
 const SECOND: u64 = 1_000_000_000;
 
@@ -84,6 +84,10 @@ pub struct World {
     pub writes: Option<usize>,
     /// What was asked for, since the test last looked.
     pub reads: Vec<SessionKey>,
+    /// The directories that came with each question about a session.
+    pub directories: Vec<Vec<AbsolutePath>>,
+    /// What each question said of a place outside.
+    pub are_outside: Vec<bool>,
     pub git: usize,
     pub log: Vec<LogLine>,
     pub set_aside: Vec<String>,
@@ -325,7 +329,12 @@ impl World {
                 Searched::Failed(Fault::Unreadable)
             } else if self.transcripts.contains_key(&place) {
                 Searched::Found {
-                    family: Box::new(self.family(search.session, &place, search.at, &mut held)),
+                    family: Box::new(self.family(
+                        search.session,
+                        &place,
+                        (search.at, false),
+                        &mut held,
+                    )),
                     transcript: path(&place),
                 }
             } else if let Some((captured, facts)) = self.stored(search.session) {
@@ -502,22 +511,33 @@ impl World {
         for LookAt {
             session,
             transcript,
+            directories,
+            is_outside,
             last,
             is_required,
         } in asked
         {
+            self.directories
+                .push(directories.into_iter().cloned().collect());
+            self.are_outside.push(is_outside);
             let room = self.room;
             if is_required {
                 self.room = None;
             }
-            let family = self.family(session, transcript.as_str(), last, held);
+            let family = self.family(session, transcript.as_str(), (last, is_outside), held);
             self.room = room;
             assert!(families.insert(session.clone(), family).is_none());
         }
         families
     }
 
-    fn family(&mut self, main: &SessionKey, at: &str, last: Time, held: &mut Held) -> Family {
+    fn family(
+        &mut self,
+        main: &SessionKey,
+        at: &str,
+        last: (Time, bool),
+        held: &mut Held,
+    ) -> Family {
         let looked = self.look(main, at, last, held);
         let mut subs = SubSessions::new();
         let mut parents = vec![main.as_str().to_string()];
@@ -563,7 +583,14 @@ impl World {
         paths.iter().map(resolve).collect()
     }
 
-    fn look(&mut self, session: &SessionKey, at: &str, last: Time, held: &mut Held) -> Looked {
+    /// `last` is the time of the last event, and whether one said that the session was outside.
+    fn look(
+        &mut self,
+        session: &SessionKey,
+        at: &str,
+        (last, is_outside): (Time, bool),
+        held: &mut Held,
+    ) -> Looked {
         let state = self.ledger.session(session);
         if state.as_ref().is_some_and(|state| state.purged()) {
             return Looked::Purged;
@@ -605,6 +632,7 @@ impl World {
             && captured.snapshot == *facts.snapshot()
             && current.contains(&captured.snapshot)
             && tree.contains_key(&captured.snapshot)
+            && !is_to_be_mixed(is_outside, state.as_ref())
         {
             return Looked::AsCaptured(facts);
         }
@@ -628,6 +656,8 @@ impl World {
             settled: Some(modified),
             format: FORMAT,
             session: Box::leak(Box::new(session.clone())),
+            directory: None,
+            is_outside,
         };
         let limits = Limits {
             bytes: 4000,
@@ -672,7 +702,13 @@ impl World {
             Decision::Unchanged { snapshot, .. } | Decision::Known { snapshot } => snapshot.clone(),
             Decision::Purged => panic!("it was looked at before"),
         };
-        let facts = SessionFacts::read(snapshot, FORMAT, prepared.transcript(), read_facts);
+        let facts = SessionFacts::read(
+            snapshot,
+            FORMAT,
+            given(session),
+            prepared.transcript(),
+            read_facts,
+        );
         held.0
             .insert(session.clone(), Box::leak(Box::new(prepared)));
         Looked::Read {

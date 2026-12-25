@@ -233,6 +233,10 @@ impl Host for Watched {
         panic!("the store writes no file itself")
     }
 
+    fn create_all_unsynced(&mut self, _: &[(String, &[u8])]) -> Result<Vec<bool>, HostError> {
+        panic!("the store writes no file itself")
+    }
+
     fn replace_unsynced(&mut self, _: &str, _: &[u8]) -> Result<(), HostError> {
         panic!("the store writes no file itself")
     }

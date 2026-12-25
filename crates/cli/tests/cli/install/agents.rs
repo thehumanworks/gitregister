@@ -277,7 +277,9 @@ fn an_agent_that_is_not_there_gets_nothing_unless_it_is_named() {
     let out = world.ok(&["init"]);
     let left = lines(&out, "left");
     assert!(
-        left.len() == 1 && left[0].contains("init --agent codex"),
+        left.len() == 2
+            && left[0].contains("init --agent codex")
+            && left[1].contains("init --agent antigravity"),
         "{out}"
     );
     assert!(!fs::exists(world.dir.at("home/.codex")).unwrap());
@@ -331,13 +333,14 @@ fn the_variables_of_the_agents_lead_to_their_files() {
     set(&mut world, "HOME", "");
     let out = world.ok(&["init"]);
     let left = lines(&out, "left");
-    assert_eq!(left.len(), 2, "{out}");
+    assert_eq!(left.len(), 3, "{out}");
     assert!(left[0].starts_with("claude-code: ") && left[1].starts_with("codex: "));
+    assert!(left[2].starts_with("antigravity: "));
     // The name of an agent does not stand in for a path.
     let ran = world.run(&["init", "--json"]);
     let json = ran.json();
     let agents = json.get("agentHooks").unwrap().as_array().unwrap();
-    for (agent, name) in agents.iter().zip(["claude-code", "codex"]) {
+    for (agent, name) in agents.iter().zip(["claude-code", "codex", "antigravity"]) {
         let member = |key| agent.get(key).and_then(Json::as_str);
         assert_eq!(
             (member("agent"), member("result")),
@@ -345,7 +348,7 @@ fn the_variables_of_the_agents_lead_to_their_files() {
         );
         assert!(agent.get("path").is_none() && member("reason").is_some());
     }
-    assert_eq!(agents.len(), 2);
+    assert_eq!(agents.len(), 3);
     let ran = world.run(&["init", "--agent", "codex"]);
     assert_eq!(ran.status, 1);
     assert!(

@@ -36,6 +36,11 @@ pub struct Source<'a> {
     pub format: &'a str,
     /// The session that it says it is of, before anything was redacted.
     pub session: &'a SessionKey,
+    /// The directory that the session worked in, when somebody else than the transcript says it: see [`Given`].
+    pub directory: Option<&'a str>,
+    /// Whether the session had a directory outside the repository that the transcript does not name. Then its scope is
+    /// `Mixed`, whatever the transcript shows.
+    pub is_outside: bool,
 }
 
 /// What a transcript may have.
@@ -101,10 +106,20 @@ pub struct Given<'a> {
     pub directory: Option<&'a str>,
 }
 
-/// Reads the facts of a transcript in the named format, or none when it is not one. This crate has no readers, so the
+/// Why a reader has no facts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unread {
+    /// It is no transcript of the format, or the session cannot be told.
+    NoTranscript,
+    /// It has more lines than this, or as many entries (FORMATS section 5.5).
+    TooManyLines { limit: u64 },
+}
+
+/// Reads the facts of a transcript in the named format, or says why there are none. This crate has no readers, so the
 /// caller gives one. It is a function and not a closure so that it cannot hold the transcript as it was before
 /// redaction.
-pub type Reader = fn(format: &str, given: Given<'_>, transcript: &Redacted) -> Option<Facts>;
+pub type Reader =
+    fn(format: &str, given: Given<'_>, transcript: &Redacted) -> Result<Facts, Unread>;
 
 /// Why a transcript is not captured, as a whole (REQ-STORE-005). It holds nothing of the transcript.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -242,11 +257,14 @@ pub fn prepare<'a>(
     let given = Given {
         session: source.session,
         path: Some(source.path),
-        directory: None,
+        directory: source.directory,
     };
-    let facts = read(source.format, given, &transcript)
-        .filter(|facts| facts.session == *source.session)
-        .ok_or(Refusal::NameRedacted)?;
+    let facts = match read(source.format, given, &transcript) {
+        Ok(facts) if facts.session == *source.session => facts,
+        // The source was a transcript of that session.
+        Ok(_) | Err(Unread::NoTranscript) => return Err(Refusal::NameRedacted),
+        Err(Unread::TooManyLines { limit }) => return Err(Refusal::TooManyLines { limit }),
+    };
     if facts.is_session_given && !is_kept(facts.session.native(), &options) {
         return Err(Refusal::NameRedacted);
     }
@@ -269,7 +287,8 @@ pub fn prepare<'a>(
     let info = TranscriptInfo::new(count(stored.len()), source.format, &hex_digest(stored))
         .map_err(Refusal::Record)?;
     let places = places(&facts.files, &facts.directories);
-    let has_more = facts.has_more_directories || facts.has_more_files || places.is_none();
+    let has_more =
+        source.is_outside || facts.has_more_directories || facts.has_more_files || places.is_none();
     let files = places.unwrap_or_default();
     let neutral = Neutral::default();
     let scope = scope_of(

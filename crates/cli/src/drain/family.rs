@@ -100,6 +100,8 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
         let of_found = found.iter().map(|(search, transcript)| LookAt {
             session: search.session,
             transcript,
+            directories: Vec::new(),
+            is_outside: false,
             last: search.at,
             is_required: search.is_required,
         });
@@ -107,7 +109,7 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
         let mut families = self.families_and(&all, &absent);
         for session in absent {
             // Somebody imported it, or another file of it was captured, and the store says enough.
-            let stored = match self.stored_facts(session) {
+            let stored = match self.stored_facts(session, None) {
                 Some(facts) => Searched::Stored {
                     transcript: self.captured_from(session),
                     family: Box::new(Family::alone(Looked::AsCaptured(facts))),
@@ -125,12 +127,16 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
                 searched.insert(search.session.clone(), found);
             }
         }
+        let directory = |session: &SessionKey| {
+            let ask = all.iter().find(|ask| ask.session == session);
+            ask.and_then(LookAt::directory)
+        };
         for (session, family) in &mut families {
             if matches!(
                 family.main,
                 Looked::Failed(Fault::Missing | Fault::Unreadable | Fault::Parts)
                     | Looked::Refused(_)
-            ) && let Some(facts) = self.stored_facts(session)
+            ) && let Some(facts) = self.stored_facts(session, directory(session))
             {
                 family.main = Looked::AsCaptured(facts);
             }
@@ -258,12 +264,7 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
         if let Some(looked) = self.seen.get(&relative.session) {
             return looked.clone();
         }
-        let looked = self.look(
-            &relative.session,
-            &relative.files,
-            ask.last,
-            ask.is_required,
-        );
+        let looked = self.look(ask, &relative.session, &relative.files);
         self.seen.insert(relative.session.clone(), looked.clone());
         looked
     }

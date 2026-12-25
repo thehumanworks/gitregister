@@ -6,7 +6,9 @@ use super::decision::Asked;
 use super::{Drafted, Failure, Fate, Round};
 use crate::capture::{Captured, Decision, Prepared, Writing};
 use crate::drain::queue::Carried;
-use crate::drain::{About, Fault, Kind, LogLine, Looked, Operation, Refused, SessionFacts, Tried};
+use crate::drain::{
+    About, Family, Fault, Kind, LogLine, Looked, Operation, Refused, SessionFacts, Tried,
+};
 use crate::event::{EventName, Phase};
 use crate::ids::{CommitId, SessionId, SessionKey};
 use crate::plan::{PlanError, Snapshot, StorePlan, Transcript, Word};
@@ -282,7 +284,7 @@ impl Applied {
                 continue;
             }
             let outcome = match event.phase == Phase::Start {
-                true => Ok(Fate::Settled),
+                true => self.outcome_of_start(&event.session),
                 false => self.outcome(&event.session),
             };
             match outcome {
@@ -302,6 +304,19 @@ impl Applied {
         }
         self.tell_commits(&mut round, unwritten);
         round.end()
+    }
+
+    /// The same for the start of a session. It asks for no capture, but where one was made for it, that is written.
+    fn outcome_of_start(&self, main: &SessionKey) -> Result<Fate, Failure> {
+        if let Some(failure) = self.unsaved(main) {
+            return Err(failure);
+        }
+        let to_store = self.round.to_store.contains(main);
+        let family = self.round.families.get(main).filter(|_| to_store);
+        Ok(match family.is_some_and(Family::has_no_room) {
+            true => Fate::Postponed,
+            false => Fate::Settled,
+        })
     }
 
     /// What became of the capture of a session and of those that it started.

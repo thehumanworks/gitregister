@@ -188,7 +188,10 @@ fn init_says_when_the_shared_lines_do_not_work() {
             assert_eq!((ran.status, ran.err.as_str()), (1, ""), "{}", ran.out);
             let failed = lines(&ran.out, "not possible");
             assert_eq!(failed.len(), broken, "{}", ran.out);
-            assert_eq!(lines(&ran.out, "left").len(), 4 - broken);
+            let left = lines(&ran.out, "left").into_iter();
+            // There is no Antigravity in this home, which a run that asks for agents says too.
+            let left = left.filter(|line| !line.contains("/.gemini/"));
+            assert_eq!(left.count(), 4 - broken);
             for line in failed {
                 assert!(line.contains(&format!("'{again}'")), "{line}");
             }

@@ -4,7 +4,7 @@ use std::slice::from_ref;
 
 use register_core::capture::{Captured, Decision, MAX_REPLACED, Part, Source, Writing};
 use register_core::ids::SnapshotId;
-use register_core::record::{Body, Manifest, Provider, Record, SessionBody, SessionParts};
+use register_core::record::{Body, Manifest, Provider, Record, Scope, SessionBody, SessionParts};
 
 use crate::world::{
     PATH, SECOND, TOKEN, World, header, key, prepared, prompt, rules, sorted, source, time,
@@ -150,6 +150,267 @@ fn the_state_names_every_file_of_a_thread() {
         // The stored transcript is what the files are together.
         assert!(captured.plain);
     }
+}
+
+/// A session that worked in the repository, with these prompts.
+fn here(prompts: &[&str]) -> String {
+    let prompts = prompts.iter().map(|text| prompt(text, Some(100)));
+    let header = header(",\"cwd\":\"/work/project\"");
+    [header].into_iter().chain(prompts).collect()
+}
+
+fn outside(text: &str) -> Source<'_> {
+    Source {
+        is_outside: true,
+        ..source(text.as_bytes(), 500)
+    }
+}
+
+/// The scopes of the current snapshots.
+fn scopes(world: &World) -> Vec<Scope> {
+    let state = world.ledger.session(&key()).unwrap();
+    let entries = state.current().iter().flat_map(|id| state.entries(id));
+    entries.map(|entry| entry.body().scope()).collect()
+}
+
+// REQ-PRIV-004, REQ-CAPTURE-005: step 3. Of a session that was outside no snapshot with this transcript, or with the beginning
+// of it, says `repo` after a capture. The other way nothing changes.
+#[test]
+fn a_session_that_was_outside_gets_a_new_snapshot() {
+    let rules = rules(&[]);
+    let one = here(&["a"]);
+    for has_content in [true, false] {
+        let mut world = World::default();
+        let (first, _) = world.new_snapshot(&one, &rules);
+        assert_eq!(scopes(&world), [Scope::Repo]);
+        if !has_content {
+            world.tree.clear();
+        }
+        let second = writing(world.capture(outside(&one), &rules));
+        assert_eq!(second.manifest.body().replaces(), from_ref(&first));
+        assert!(second.record.is_some() && second.kept.is_empty());
+        assert_eq!(scopes(&world), [Scope::Mixed]);
+        assert_eq!(world.loaded, 0);
+        let after = world.clone();
+        for source in [outside(&one), source(one.as_bytes(), 500)] {
+            let decision = world.capture(source, &rules);
+            assert_eq!(unchanged(&decision), second.manifest.snapshot_id());
+        }
+        assert_eq!((&world.ledger, &world.tree), (&after.ledger, &after.tree));
+        assert_eq!(world.captured, after.captured);
+    }
+}
+
+// REQ-PRIV-004, REQ-CAPTURE-005: beside a snapshot that says `mixed` one of another clone can say `repo`, and there can be more
+// than one capture replaces.
+#[test]
+fn every_snapshot_that_says_repo_is_replaced() {
+    let rules = rules(&[]);
+    let one = here(&["a"]);
+    let mut world = World::default();
+    let first = writing(world.capture(outside(&one), &rules));
+    let beside = 2 * MAX_REPLACED;
+    for number in 0..beside {
+        let mut parts = parts_of(&first.manifest);
+        parts.scope = Scope::Repo;
+        parts.ended = time(1000 + number as u64);
+        let manifest = Manifest::new(SessionBody::new(parts).unwrap(), None).unwrap();
+        let record = Record::new(Body::Session(manifest.entry().clone())).unwrap();
+        assert!(world.ledger.insert(record));
+    }
+    assert_eq!(scopes(&world).len(), beside + 1);
+    let mut captures = 0;
+    while let Decision::Write(writing) = world.capture(outside(&one), &rules) {
+        assert!(writing.manifest.body().replaces().len() <= MAX_REPLACED);
+        captures += 1;
+        assert!(captures < 5);
+    }
+    assert_eq!(scopes(&world), [Scope::Mixed]);
+}
+
+// REQ-PRIV-004, REQ-CAPTURE-005 (ARCHITECTURE section 5.3, step 3): the snapshot carries the scope on. What continues one that
+// says `mixed` says so too, although nothing else does any more, and also when the store lacks its content.
+#[test]
+fn what_continues_a_mixed_snapshot_is_mixed() {
+    let rules = rules(&[]);
+    let (one, two, three) = (here(&["a"]), here(&["a", "b"]), here(&["a", "b", "c"]));
+    for has_content in [true, false] {
+        let mut world = World::default();
+        let first = writing(world.capture(outside(&one), &rules)).manifest;
+        assert_eq!(first.body().scope(), Scope::Mixed);
+        if !has_content {
+            world.tree.clear();
+        }
+        let mut before = first.snapshot_id().clone();
+        for text in [&two, &three] {
+            let source = source(text.as_bytes(), 500);
+            let alone = prepared(source, &rules).unwrap();
+            assert_eq!(alone.scope(), Scope::Repo);
+            let next = writing(world.capture(source, &rules));
+            assert_eq!(next.manifest.body().replaces(), [before]);
+            assert_eq!(next.manifest.body().scope(), Scope::Mixed);
+            assert_eq!(scopes(&world), [Scope::Mixed]);
+            before = next.manifest.snapshot_id().clone();
+        }
+    }
+    // A tombstone can be there before the entry, and then the capture is known by an ID that has this scope in it.
+    let mut world = World::default();
+    writing(world.capture(outside(&one), &rules));
+    let snapshot = writing(world.clone().capture(source(two.as_bytes(), 500), &rules));
+    let snapshot = snapshot.manifest.snapshot_id().clone();
+    world.tombstone(Some(&snapshot));
+    let decision = world.capture(source(two.as_bytes(), 500), &rules);
+    assert_eq!(decision, Decision::Known { snapshot });
+    // What goes on from one that says `repo` says what its places say.
+    let mut world = World::default();
+    world.new_snapshot(&one, &rules);
+    world.new_snapshot(&two, &rules);
+    assert_eq!(scopes(&world), [Scope::Repo]);
+}
+
+// REQ-PRIV-004, REQ-CAPTURE-005: one of the snapshots is enough, also one for which this capture has no room, and one that
+// another transcript stands beside.
+#[test]
+fn one_mixed_snapshot_of_several_is_enough() {
+    let rules = rules(&[]);
+    let (one, two, other) = (here(&["a"]), here(&["a", "b"]), here(&["x"]));
+    let mut world = World::default();
+    let (first, _) = world.new_snapshot(&one, &rules);
+    let manifest = world.tree[&first].0.clone();
+    let beside = |number: usize, scope| {
+        let mut parts = parts_of(&manifest);
+        parts.ended = time(1000 + number as u64);
+        parts.scope = scope;
+        Manifest::new(SessionBody::new(parts).unwrap(), None).unwrap()
+    };
+    // This one has no room, because those that come first are replaced.
+    let mut all = (0..).map(|number| beside(number, Scope::Mixed));
+    let mixed = all
+        .find(|one| one.snapshot_id().as_str().starts_with("fff"))
+        .unwrap();
+    let others = (0..2 * MAX_REPLACED).map(|number| beside(number, Scope::Repo));
+    for manifest in others.chain([mixed.clone()]) {
+        let record = Record::new(Body::Session(manifest.entry().clone())).unwrap();
+        assert!(world.ledger.insert(record));
+    }
+    let new = writing(world.clone().capture(source(two.as_bytes(), 500), &rules));
+    let replaces = new.manifest.body().replaces();
+    assert_eq!(replaces.len(), MAX_REPLACED);
+    assert!(!replaces.contains(mixed.snapshot_id()));
+    assert_eq!(new.manifest.body().scope(), Scope::Mixed);
+    let new = writing(world.capture(source(other.as_bytes(), 500), &rules));
+    assert_eq!(new.manifest.body().replaces(), []);
+    assert_eq!(new.manifest.body().scope(), Scope::Mixed);
+}
+
+// REQ-PRIV-004, REQ-CAPTURE-005: with other rules of redaction the text is another one, and the snapshot is known by the file.
+#[test]
+fn the_scope_goes_on_with_other_rules() {
+    let mut world = World::default();
+    let one = here(&["a hidden word"]);
+    let first = writing(world.capture(outside(&one), &rules(&[])));
+    let next = writing(world.capture(source(one.as_bytes(), 500), &rules(&["hidden"])));
+    assert_eq!(
+        next.manifest.body().replaces(),
+        [first.manifest.snapshot_id().clone()]
+    );
+    assert_eq!(scopes(&world), [Scope::Mixed]);
+}
+
+// REQ-PRIV-004, REQ-CAPTURE-005 (ARCHITECTURE section 5.3, step 3): the scope is one of the session. With other rules a capture
+// stands beside the `mixed` one when something was redacted there, or when `captured/` is lost, and it is `mixed` too.
+#[test]
+fn a_capture_beside_a_mixed_snapshot_is_mixed() {
+    let (plain, redacted) = (here(&["the zebra"]), here(&["the zebra", TOKEN]));
+    for (one, is_lost) in [(&redacted, false), (&redacted, true), (&plain, true)] {
+        let grown = one.clone() + &prompt("more", Some(300));
+        for new in [one, &grown] {
+            let mut world = World::default();
+            let first = writing(world.capture(outside(one), &rules(&[])));
+            let first = first.manifest.snapshot_id().clone();
+            if is_lost {
+                world.captured = None;
+            }
+            let source = source(new.as_bytes(), 500);
+            let zebra = rules(&["zebra"]);
+            assert_eq!(prepared(source, &zebra).unwrap().scope(), Scope::Repo);
+            let next = writing(world.capture(source, &zebra)).manifest;
+            assert_eq!(next.body().replaces(), []);
+            assert_eq!(
+                world.current(),
+                sorted(vec![first, next.snapshot_id().clone()])
+            );
+            assert_eq!(scopes(&world), [Scope::Mixed, Scope::Mixed]);
+            // It is there now, and nothing is made of it again.
+            let decision = world.capture(source, &zebra);
+            assert_eq!(unchanged(&decision), next.snapshot_id());
+        }
+    }
+}
+
+// REQ-PRIV-004, REQ-CAPTURE-005: only what is current counts. After a tombstone alone took the `mixed` snapshot away, the next
+// capture says what its places say.
+#[test]
+fn a_removed_mixed_snapshot_says_nothing_of_the_next() {
+    let rules = rules(&[]);
+    let (one, two) = (here(&["a"]), here(&["a", "b"]));
+    let mut world = World::default();
+    let first = writing(world.capture(outside(&one), &rules)).manifest;
+    world.tombstone(Some(first.snapshot_id()));
+    world.tree.clear();
+    writing(world.capture(source(two.as_bytes(), 500), &rules));
+    assert_eq!(scopes(&world), [Scope::Repo]);
+}
+
+// REQ-CAPTURE-005, REQ-PRIV-004: a longer snapshot beside is not read when the decision does not need it: of an unchanged file,
+// and of one that gets another scope, unchanged or grown.
+#[test]
+fn a_longer_transcript_is_read_only_when_it_decides() {
+    let rules = rules(&[]);
+    let (one, grown) = (here(&["a"]), here(&["a", "b"]));
+    let mut world = World::default();
+    let (first, _) = world.new_snapshot(&one, &rules);
+    let (beside, _) = world.new_snapshot(&here(&["x", "a much longer prompt than those"]), &rules);
+    assert_eq!(world.current(), sorted(vec![first.clone(), beside]));
+    world.loaded = 0;
+    let decision = world.capture(source(one.as_bytes(), 500), &rules);
+    assert_eq!(unchanged(&decision), &first);
+    for text in [&one, &grown] {
+        let mut world = world.clone();
+        let new = writing(world.capture(outside(text), &rules));
+        assert_eq!(new.manifest.body().replaces(), from_ref(&first));
+        assert_eq!(world.loaded, 0);
+    }
+    assert_eq!(world.loaded, 0);
+}
+
+// REQ-CAPTURE-005: a file that got shorter, or another one, does not take the place of what is stored. That a snapshot says
+// `repo` does not change it.
+#[test]
+fn nothing_is_lost_for_the_scope() {
+    let rules = rules(&[]);
+    let (long, short, other) = (here(&["a", "b"]), here(&["a"]), here(&["c"]));
+    let mut world = World::default();
+    let (first, _) = world.new_snapshot(&long, &rules);
+    let decision = world.capture(outside(&short), &rules);
+    assert_eq!(unchanged(&decision), &first);
+    assert_eq!(scopes(&world), [Scope::Repo]);
+    let beside = writing(world.capture(outside(&other), &rules));
+    assert_eq!(beside.manifest.body().replaces(), []);
+    assert_eq!(beside.kept, [first]);
+    // There is no end of new snapshots.
+    let decision = world.capture(outside(&other), &rules);
+    assert_eq!(unchanged(&decision), beside.manifest.snapshot_id());
+}
+
+// REQ-CAPTURE-005: step 1 comes before the scope.
+#[test]
+fn a_purged_session_that_was_outside_stays_purged() {
+    let mut world = World::default();
+    world.new_snapshot(&here(&["a"]), &rules(&[]));
+    world.tombstone(None);
+    let decision = world.capture(outside(&here(&["a"])), &rules(&[]));
+    assert_eq!(decision, Decision::Purged);
 }
 
 // REQ-STORE-007: step 5a. The ledger has the entry and the store lacks the content: the same snapshot is written again,

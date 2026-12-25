@@ -4,6 +4,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use register_core::install::Program;
 use register_core::install::agent::Agent;
@@ -85,10 +86,22 @@ impl World {
 
     /// Runs the text, and checks that it printed nothing and that no file was left.
     fn run(&self, command: &mut Command, input: &[u8], status: i32, what: &str) {
+        self.run_and_say(command, input, status, "", what);
+    }
+
+    /// The same for a text that prints this and nothing else.
+    fn run_and_say(
+        &self,
+        command: &mut Command,
+        input: &[u8],
+        status: i32,
+        says: &str,
+        what: &str,
+    ) {
         let output = output(command, input, what);
         assert_eq!(output.status.code(), Some(status), "{what}: {output:?}");
-        let is_silent = output.stdout.is_empty() && output.stderr.is_empty();
-        assert!(is_silent, "{what}: {output:?}");
+        let is_said = output.stdout == says.as_bytes() && output.stderr.is_empty();
+        assert!(is_said, "{what}: {output:?}");
         assert_eq!(fs::read_dir(&self.temporary).unwrap().count(), 0, "{what}");
     }
 
@@ -400,7 +413,8 @@ fn the_command_of_the_configuration_gets_the_arguments_that_are_appended() {
     });
 }
 
-// REQ-INST-002
+// REQ-INST-002, REQ-CAPTURE-004, REQ-CAPTURE-008: the stand-in for the program prints to both streams and fails, and in some
+// cases there is none. Only Antigravity is told something, and always the same.
 #[test]
 fn the_command_of_an_agent_hands_on_what_the_agent_says() {
     in_each_shell(|shell| {
@@ -423,7 +437,11 @@ fn the_command_of_an_agent_hands_on_what_the_agent_says() {
                 let what = format!("{name} {agent:?} {case:?}");
                 let mut command = bare(shell, &case.path, &world.temporary);
                 command.args(["-c", &agent.command(&case.program)]);
-                world.run(&mut command, input.as_bytes(), 0, &what);
+                let says = match agent {
+                    Agent::Antigravity => "{}\n",
+                    Agent::ClaudeCode | Agent::Codex => "",
+                };
+                world.run_and_say(&mut command, input.as_bytes(), 0, says, &what);
                 let ours = case.is_found.then(|| Given {
                     arguments: format!("hook\nagent\n{}\n", agent.name()),
                     input: if number == deaf {
@@ -433,6 +451,36 @@ fn the_command_of_an_agent_hands_on_what_the_agent_says() {
                     },
                 });
                 assert_eq!(world.ours.take(), Vec::from_iter(ours), "{what}");
+            }
+        }
+    });
+}
+
+// REQ-CAPTURE-004, REQ-CAPTURE-008: options that end a script at
+// the first failure, and an agent that does not listen. The command has five seconds. A machine that runs several gates at
+// once can hold a program up for longer, so one of a few tries has to be in time.
+#[test]
+fn the_command_of_antigravity_ends_well_and_in_time() {
+    in_each_shell(|(name, shell)| {
+        let world = World::new();
+        let cases = world.cases();
+        for case in &cases {
+            let text = Agent::Antigravity.command(&case.program);
+            for before in ["set -eu; ", "exec >&-; "] {
+                let what = format!("{name} {before} {case:?}");
+                let is_in_time = (0..5).any(|_| {
+                    let mut command = bare(shell, &case.path, &world.temporary);
+                    command.args(["-c", &format!("{before}{text}")]);
+                    let says = if before.starts_with("set") {
+                        "{}\n"
+                    } else {
+                        ""
+                    };
+                    let start = Instant::now();
+                    world.run_and_say(&mut command, b"{}", 0, says, &what);
+                    start.elapsed() < Duration::from_secs(5)
+                });
+                assert!(is_in_time, "{what}");
             }
         }
     });

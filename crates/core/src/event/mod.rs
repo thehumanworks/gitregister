@@ -47,6 +47,8 @@ pub struct Session {
     pub phase: Phase,
     pub transcript: AbsolutePath,
     pub cwd: AbsolutePath,
+    /// Whether the agent's hook named, for the same conversation, a directory that is not in this repository.
+    pub is_outside: bool,
 }
 
 /// A push to a remote was attempted.
@@ -185,6 +187,7 @@ pub fn parse(bytes: &[u8]) -> Result<Parsed, EventError> {
                 phase: field(&value, "phase", |phase| Phase::new(phase.as_str()?))?,
                 transcript: path("transcript")?,
                 cwd: path("cwd")?,
+                is_outside: flag(&value, "outside").ok_or(EventError::BadField("outside"))?,
             })
         }
         ("pushed", 1) => Body::Pushed(Pushed {
@@ -210,6 +213,14 @@ fn field<'a, T>(
 ) -> Result<T, EventError> {
     let field = value.get(key).and_then(read);
     field.ok_or(EventError::BadField(key))
+}
+
+/// Whether a value has this key, which is only ever `true`. None when it is there and is anything else.
+pub(crate) fn flag(value: &Value, key: &str) -> Option<bool> {
+    match value.get(key) {
+        None => Some(false),
+        Some(flag) => flag.as_bool().filter(|flag| *flag),
+    }
 }
 
 fn to_commit(id: &Value) -> Option<CommitId> {
@@ -265,17 +276,19 @@ fn to_value(body: &Body) -> Value {
             ];
             ("rewrite", rewrite.at, fields)
         }
-        Body::Session(session) => (
-            "session",
-            session.at,
-            vec![
+        Body::Session(session) => {
+            let mut fields = vec![
                 ("provider", text(session.session.provider())),
                 ("native", text(session.session.native())),
                 ("phase", text(session.phase.as_str())),
                 ("transcript", text(session.transcript.as_str())),
                 ("cwd", text(session.cwd.as_str())),
-            ],
-        ),
+            ];
+            if session.is_outside {
+                fields.push(("outside", Value::Bool(true)));
+            }
+            ("session", session.at, fields)
+        }
         Body::Pushed(pushed) => {
             let remote = text(pushed.remote.as_str());
             ("pushed", pushed.at, vec![("remote", remote)])

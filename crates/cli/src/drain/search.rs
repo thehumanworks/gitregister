@@ -23,6 +23,10 @@ pub fn find(
     most: usize,
 ) -> Result<Option<String>, HostError> {
     let format = format_of(session);
+    if format == Format::AntigravityJsonl {
+        // Nothing in a file of its says where the session worked, so none is looked for (DECISIONS D60).
+        return Ok(None);
+    }
     let folders = places.folders.of(host, format).to_vec();
     let mut search = Search {
         session,

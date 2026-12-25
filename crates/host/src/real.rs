@@ -11,6 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use register_core::sync::transport::Operation;
 
+use crate::discover::Asked;
 use crate::environment::{Environment, git_dir_option, store_options};
 use crate::process::{Lent, capture, capture_with};
 use crate::reader::{Question, Readers};
@@ -29,6 +30,8 @@ pub struct RealHost {
     found: Option<(PathBuf, Layout)>,
     /// Whether the repository was found for a hook, which lists no directory.
     is_hook: bool,
+    /// What `found` was for each directory that a hook named.
+    looked_at: BTreeMap<PathBuf, (PathBuf, Layout)>,
     /// Open files with a lock. A lock is only given up by closing its file: every Git that was given it shares this one
     /// open file, so that asking for a release here would take the lock from that Git too.
     locks: BTreeMap<String, File>,
@@ -50,6 +53,7 @@ impl RealHost {
             self_exe,
             found: None,
             is_hook: false,
+            looked_at: BTreeMap::new(),
             locks: BTreeMap::new(),
             readers: Readers::default(),
         }
@@ -72,7 +76,8 @@ impl RealHost {
         self.find().map(|(_, layout)| layout)
     }
 
-    /// The repository for a hook, with one run of Git: the one that `directory` is in, or that of the working directory.
+    /// The repository for a hook, with one run of Git: the one that `directory` is in, whatever the environment names
+    /// (ARCHITECTURE section 7.1), or without a directory the one that Git works on, as [`RealHost::discover`] finds it.
     /// `with_head` asks for the commit of `HEAD` too. From here on this host works in `directory`, and what it runs or
     /// starts is for this repository. Git is not asked for its version: the one in the layout is a floor and not a fact.
     pub fn discover_for_hook(
@@ -80,16 +85,38 @@ impl RealHost {
         directory: Option<&str>,
         with_head: bool,
     ) -> Result<HookPlace, HostError> {
-        if let Some(directory) = directory {
-            self.cwd = self.at(directory);
-        }
+        let asked = match directory {
+            Some(directory) => {
+                self.cwd = self.at(directory);
+                Asked::OfDirectory
+            }
+            None => Asked::OfGit,
+        };
         let git = self.find_git()?;
-        let place = discover::discover_for_hook(&git, &self.cwd, &self.environment, with_head)?;
+        let environment = &self.environment;
+        let place = discover::discover_for_hook(&git, &self.cwd, environment, asked, with_head)?;
         // One that is open asks the store of the repository from before.
         self.end_readers();
-        self.found = Some((git, place.layout.clone()));
+        let found = (git, place.layout.clone());
+        if asked == Asked::OfDirectory {
+            self.looked_at.insert(self.cwd.clone(), found.clone());
+        }
+        self.found = Some(found);
         self.is_hook = true;
         Ok(place)
+    }
+
+    /// Goes back to where this host was after [`RealHost::discover_for_hook`] for `directory`, an absolute path, without a
+    /// run of Git. False, and nothing changes, when that did not find a repository there.
+    pub fn return_to(&mut self, directory: &str) -> bool {
+        let directory = PathBuf::from(directory);
+        let Some(found) = self.looked_at.get(&directory).cloned() else {
+            return false;
+        };
+        self.end_readers();
+        self.found = Some(found);
+        self.cwd = directory;
+        true
     }
 
     /// Creates the store of the repository unless it is there. True when this call created it.
@@ -315,6 +342,18 @@ impl Host for RealHost {
     fn create_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError> {
         self.before_change(path)?;
         files::create_unsynced(&self.at(path), bytes).map_err(HostError::io("create", path))
+    }
+
+    fn create_all_unsynced(&mut self, files: &[(String, &[u8])]) -> Result<Vec<bool>, HostError> {
+        for (path, _) in files {
+            self.before_change(path)?;
+        }
+        let at: Vec<(PathBuf, &[u8])> = files
+            .iter()
+            .map(|(path, bytes)| (self.at(path), *bytes))
+            .collect();
+        let path = files.first().map_or("", |(path, _)| path);
+        files::create_all_unsynced(&at).map_err(HostError::io("create", path))
     }
 
     fn replace_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {

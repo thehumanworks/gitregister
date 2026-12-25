@@ -3,16 +3,22 @@
 
 mod add;
 mod layout;
+mod named;
 mod remove;
 
 use std::collections::BTreeSet;
 use std::fmt;
 
-use super::Program;
+use super::{Change, Program};
 use crate::json::{JsonError, Limits, Located, Shape, locate};
 
-pub use add::add;
-pub use remove::remove;
+/// Where the events are in the file of an agent.
+enum Place {
+    /// Under this key at the top, or at the top itself. An event has groups, each with a list `hooks` of handlers.
+    Groups(Option<&'static str>),
+    /// Under the name of a hook at the top. An event has the handlers.
+    Named,
+}
 
 /// The key at the top of Claude Code's `settings.json` that holds the hooks.
 const CLAUDE_CODE_KEY: Option<&str> = Some("hooks");
@@ -20,6 +26,11 @@ const CLAUDE_CODE_KEY: Option<&str> = Some("hooks");
 /// The same for Codex's `hooks.json`. `None` would mean that the events are at the top. The research
 /// (`docs/research/agent-hooks.md`) can be read either way; packet M3-8 confirms it with the program.
 const CODEX_KEY: Option<&str> = Some("hooks");
+
+/// The statement that gives Antigravity the object that it expects of a hook. An empty one asks for nothing. It stands after
+/// the program and not in it, so that the answer is there without a program too. `echo` is without `command`, which in
+/// `zsh` would start a program.
+const ANSWER: &str = "echo '{}' 2>/dev/null || :";
 
 /// The most that is read of an agent's file: far more than anybody writes by hand.
 const LIMITS: Limits = Limits::TRANSCRIPT_LINE;
@@ -29,31 +40,53 @@ const LIMITS: Limits = Limits::TRANSCRIPT_LINE;
 pub enum Agent {
     ClaudeCode,
     Codex,
+    Antigravity,
 }
 
 impl Agent {
     /// Every agent program whose hooks `init` installs.
-    pub const ALL: [Agent; 2] = [Agent::ClaudeCode, Agent::Codex];
+    pub const ALL: [Agent; 3] = [Agent::ClaudeCode, Agent::Codex, Agent::Antigravity];
 
     /// The provider name, which `--agent` and `gitregister hook agent` take.
     pub fn name(self) -> &'static str {
         match self {
             Agent::ClaudeCode => "claude-code",
             Agent::Codex => "codex",
+            Agent::Antigravity => "antigravity",
+        }
+    }
+
+    /// The events that `init` adds a handler to, in the order of `Event::ALL`.
+    pub fn events(self) -> &'static [Event] {
+        match self {
+            Agent::ClaudeCode | Agent::Codex => &Event::ALL,
+            Agent::Antigravity => &named::EVENTS,
+        }
+    }
+
+    /// The seconds that `init` gives a handler in the file, or none where it leaves that to the agent.
+    pub fn timeout(self) -> Option<u64> {
+        match self {
+            Agent::ClaudeCode | Agent::Codex => None,
+            Agent::Antigravity => Some(named::TIMEOUT),
         }
     }
 
     /// The command of the handlers: it gives `program` the standard input that the agent gives the handler.
     pub fn command(self, program: &Program) -> String {
         let arguments = format!("hook agent {}", self.name());
-        program.run(&arguments, "").join("; ")
+        let mut statements = program.run(&arguments, "");
+        if self == Agent::Antigravity {
+            statements.push(ANSWER.to_string());
+        }
+        statements.join("; ")
     }
 
-    /// The key at the top of the agent's file that holds the hooks, or `None` if they are the top.
-    fn key(self) -> Option<&'static str> {
+    fn place(self) -> Place {
         match self {
-            Agent::ClaudeCode => CLAUDE_CODE_KEY,
-            Agent::Codex => CODEX_KEY,
+            Agent::ClaudeCode => Place::Groups(CLAUDE_CODE_KEY),
+            Agent::Codex => Place::Groups(CODEX_KEY),
+            Agent::Antigravity => Place::Named,
         }
     }
 }
@@ -69,10 +102,34 @@ pub fn is_ours(command: &str) -> bool {
     })
 }
 
+/// The file of `agent` with a handler for each of its events that calls `program`: a new one if there is none, or the bytes
+/// of `file` with what it lacks. A handler of ours that looks for the program elsewhere gets the new command.
+pub fn add(file: Option<&[u8]>, agent: Agent, program: &Program) -> Result<Change, Reason> {
+    let command = agent.command(program);
+    match agent.place() {
+        Place::Groups(key) => add::add_at(file, key, &command),
+        Place::Named => named::add(file, &command),
+    }
+}
+
+/// The file of `agent` without the handlers that a version of `init` wrote. A group, an event and the object with the
+/// events go too when nothing else is in them. For a file that `add` changed and nobody else, that is what `add` was
+/// given; for one that `add` made, it is an empty object.
+pub fn remove(file: &[u8], agent: Agent) -> Result<Change, Reason> {
+    match agent.place() {
+        Place::Groups(key) => remove::remove_at(file, key),
+        Place::Named => named::remove(file),
+    }
+}
+
 /// The program that the handler of `init` calls for each event of `Event::ALL`, or none where there is no such handler.
 pub fn programs(file: &[u8], agent: Agent) -> Result<[Option<Program>; 4], Reason> {
     let top = read(file)?;
-    let hooks = events(&top, agent.key())?;
+    let key = match agent.place() {
+        Place::Groups(key) => key,
+        Place::Named => return named::programs(&top),
+    };
+    let hooks = events(&top, key)?;
     Ok(Event::ALL.map(|event| {
         let mut commands = remove::commands(hooks?.get(event.name())?);
         let (_, ours) = commands.find(|(_, text)| is_ours(text))?;
@@ -80,7 +137,7 @@ pub fn programs(file: &[u8], agent: Agent) -> Result<[Option<Program>; 4], Reaso
     }))
 }
 
-/// An event of an agent that `init` adds a handler to. Both agents have them under the same names.
+/// An event of an agent that `init` adds a handler to. The agents that have it give it the same name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
     SessionStart,
@@ -90,7 +147,7 @@ pub enum Event {
 }
 
 impl Event {
-    /// Every event that `init` adds a handler to.
+    /// Every event that `init` adds a handler to in the file of some agent.
     pub const ALL: [Event; 4] = [
         Event::SessionStart,
         Event::Stop,
@@ -122,6 +179,8 @@ pub enum Reason {
     HooksNotAnObject,
     /// The value of the event is not an array.
     EventNotAnArray(Event),
+    /// The file has a hook of the name that `init` gives its own, and no version of `init` wrote it like that.
+    SomebodysHook,
 }
 
 impl fmt::Display for Reason {
@@ -132,6 +191,11 @@ impl fmt::Display for Reason {
             Reason::KeyTwice(at) => write!(
                 f,
                 "a JSON object has the same key twice (byte offset {at}); remove one"
+            ),
+            Reason::SomebodysHook => write!(
+                f,
+                "the file has a hook named `{}` that init did not write",
+                named::NAME
             ),
             Reason::HooksNotAnObject => f.write_str("the value of `hooks` is not a JSON object"),
             Reason::EventNotAnArray(event) => {

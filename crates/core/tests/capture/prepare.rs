@@ -1,7 +1,7 @@
 //! What a transcript gives before anything is decided.
 
 use register_core::capture::{
-    Decision, Facts, Given, Limits, Neutral, Refusal, Settings, Source, prepare,
+    Decision, Facts, Given, Limits, Neutral, Refusal, Settings, Source, Unread, prepare,
 };
 use register_core::ids::SessionKey;
 use register_core::json;
@@ -273,6 +273,24 @@ fn the_scope_follows_from_the_directories() {
     }
 }
 
+// REQ-PRIV-004, REQ-CAPTURE-004 (ARCHITECTURE section 5.3, step 3): what the hook said counts whatever the transcript shows,
+// also when the shell decides again.
+#[test]
+fn a_conversation_that_was_outside_is_mixed() {
+    let text = header(",\"cwd\":\"/work/project\"");
+    for (is_outside, scope) in [(false, Scope::Repo), (true, Scope::Mixed)] {
+        let source = Source {
+            is_outside,
+            ..source(text.as_bytes(), 1)
+        };
+        let mut prepared = prepared(source, &rules(&[])).unwrap();
+        assert_eq!(prepared.scope(), scope);
+        let directories = ["/real/project".to_string()];
+        prepared.decide_scope(&directories, &[], &directories, &Neutral::default());
+        assert_eq!(prepared.scope(), scope);
+    }
+}
+
 // REQ-CAPTURE-005: the caller says what the directories really are, and the scope and what is written follow that. That
 // there are more directories than are listed stays true.
 #[test]
@@ -372,7 +390,7 @@ fn the_scope_is_decided_by_the_real_files() {
     }
 }
 
-type Read = fn(&str, Given<'_>, &Redacted) -> Option<Facts>;
+type Read = fn(&str, Given<'_>, &Redacted) -> Result<Facts, Unread>;
 
 // REQ-CAPTURE-004, REQ-REDACT-001: a transcript that does not name its session gets it from outside, with the path. What
 // the reader answers is compared all the same, so that no reader can put a transcript under another session.
@@ -387,9 +405,9 @@ fn a_reader_is_told_the_session_and_cannot_answer_with_another() {
     };
     let three = SessionKey::new("tester:three").unwrap();
     let as_told: Read = |format, given, transcript| {
-        assert_eq!((given.path, given.directory), (Some(PATH), None));
+        assert_eq!((given.path, given.directory), (Some(PATH), Some("/w")));
         let session = given.session.clone();
-        Some(Facts {
+        Ok(Facts {
             session,
             ..read(format, given, transcript)?
         })
@@ -397,6 +415,7 @@ fn a_reader_is_told_the_session_and_cannot_answer_with_another() {
     let as_stated: Read = read;
     let source = || Source {
         session: &three,
+        directory: Some("/w"),
         ..source(text.as_bytes(), 1)
     };
     let told = prepare(source(), &settings, as_told).unwrap();
@@ -411,7 +430,7 @@ fn a_reader_is_told_the_session_and_cannot_answer_with_another() {
 fn a_session_that_is_given_passes_the_rules_too() {
     let text = header("");
     let as_given: Read = |format, given, transcript| {
-        Some(Facts {
+        Ok(Facts {
             session: given.session.clone(),
             is_session_given: true,
             ..read(format, given, transcript)?
@@ -447,11 +466,30 @@ fn a_session_that_is_given_passes_the_rules_too() {
     }
 }
 
+// REQ-STORE-005, REQ-CAPTURE-004: a format can count more than its lines. That it has too many is the reason then, and not that
+// redaction changed a name.
+#[test]
+fn a_transcript_with_too_many_entries_has_too_many_lines() {
+    let text = header("");
+    let rules = rules(&[]);
+    let settings = Settings {
+        rules: &rules,
+        limits: LIMITS,
+        worktrees: &[],
+    };
+    let too_many: Read = |_, _, _| Err(Unread::TooManyLines { limit: 7 });
+    let refusal = prepare(source(text.as_bytes(), 1), &settings, too_many).err();
+    assert_eq!(refusal, Some(Refusal::TooManyLines { limit: 7 }));
+    let none: Read = |_, _, _| Err(Unread::NoTranscript);
+    let refusal = prepare(source(text.as_bytes(), 1), &settings, none).err();
+    assert_eq!(refusal, Some(Refusal::NameRedacted));
+}
+
 /// `facts` with so many files and directories.
-fn many(mut facts: Facts, start: &str, files: usize, directories: usize) -> Option<Facts> {
+fn many(mut facts: Facts, start: &str, files: usize, directories: usize) -> Result<Facts, Unread> {
     facts.directories = (0..directories).map(|at| format!("/w/{at}")).collect();
     facts.files = (0..files).map(|at| format!("{start}{at}")).collect();
-    Some(facts)
+    Ok(facts)
 }
 
 // REQ-CAPTURE-005, REQ-NFR-008: more places than are looked at are not known to be inside.

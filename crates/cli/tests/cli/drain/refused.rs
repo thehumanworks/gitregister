@@ -191,6 +191,85 @@ fn the_scope_is_decided_as_import_decides_it() {
     }
 }
 
+/// Puts a copy of a directory in the place of another.
+fn copied(from: &str, to: &str) {
+    let _ = fs::remove_dir_all(to);
+    let status = std::process::Command::new("cp")
+        .args(["-R", from, to])
+        .status();
+    assert!(status.unwrap().success());
+}
+
+// REQ-PRIV-004, REQ-CAPTURE-003 (ARCHITECTURE section 5.3, step 3): where a place lies can change, and with it what it says of
+// the scope. The next snapshot has the text about it all the same, so it stays `mixed`. `import` prints what it stored.
+#[test]
+fn a_mixed_session_stays_mixed_when_its_places_change() {
+    for (is_worktree, is_import) in [(true, false), (false, false), (true, true), (false, true)] {
+        let fixture = Fixture::with_store("sha1");
+        let elsewhere = fixture.dir.at("scratch/elsewhere");
+        fs::create_dir_all(&elsewhere).unwrap();
+        let file = format!("{elsewhere}/x");
+        let text = claude_session(&fixture.code, &["a", &file]);
+        let transcript = fixture.place("p/s.jsonl", &text);
+        let session = claude(CLAUDE_ID);
+        fixture.stop(1, &session, &transcript);
+        let home = fixture.dir.at("home");
+        let machine = with(&fixture.code, &[("HOME", &home)]);
+        assert_eq!(run_on(&["drain"], machine).status, 0);
+        assert_eq!(fixture.stated(&session).0, Scope::Mixed);
+
+        let scratch = fixture.dir.at("scratch");
+        let mut variables = vec![("HOME", home.as_str())];
+        if is_worktree {
+            fs::remove_dir(&elsewhere).unwrap();
+            let args = ["worktree", "add", "-q", "-b", "elsewhere", &elsewhere];
+            git(&fixture.code, &args);
+        } else {
+            variables.push(("TMPDIR", &scratch));
+        }
+        // Another session with the same places is `repo` now.
+        let other = CLAUDE_ID.replace("0c1d2e3f4a5b", "000000000001");
+        let same = fixture.place("p/other.jsonl", text.replace(CLAUDE_ID, &other));
+        let longer = text.clone() + &claude_session(&fixture.code, &["b"]);
+        fixture.place("p/s.jsonl", &longer);
+        if is_import {
+            let ran = run_on(&["import", &same], with(&fixture.code, &variables));
+            assert!(!ran.out.contains("mixed scope"), "{}", ran.out);
+            let (register, saved) = (fixture.register(), fixture.dir.at("saved"));
+            copied(&register, &saved);
+            let ran = run_on(&["import", &transcript], with(&fixture.code, &variables));
+            assert!(ran.out.contains("mixed scope"), "{}", ran.out);
+            // The tombstone of this snapshot can come from elsewhere before its entry does. The same capture is known then, and
+            // its ID has the scope in it.
+            let state = fixture.ledger().session(&session).unwrap();
+            let snapshot = state.current()[0].clone();
+            copied(&register, &fixture.dir.at("after"));
+            copied(&saved, &register);
+            fixture.entomb(&session, Some(snapshot));
+            let ran = run_on(&["import", &transcript], with(&fixture.code, &variables));
+            assert!(ran.out.starts_with("already recorded"), "{}", ran.out);
+            assert!(ran.out.contains("mixed scope"), "{}", ran.out);
+            copied(&fixture.dir.at("after"), &register);
+        } else {
+            fixture.stop(2, &session, &transcript);
+            fixture.stop(3, &claude(&other), &same);
+            let machine = with(&fixture.code, &variables);
+            assert_eq!(run_on(&["drain"], machine).status, 0);
+        }
+        assert_eq!(fixture.stored(&session), [longer]);
+        assert_eq!(fixture.stated(&session).0, Scope::Mixed, "{is_worktree}");
+        assert_eq!(fixture.stated(&claude(&other)).0, Scope::Repo);
+        if is_import {
+            // Another transcript stands beside it, and is of the same session.
+            fixture.place("p/s.jsonl", claude_session(&fixture.code, &["c"]));
+            let ran = run_on(&["import", &transcript], with(&fixture.code, &variables));
+            assert!(ran.out.starts_with("captured"), "{}", ran.out);
+            assert!(ran.out.contains("mixed scope"), "{}", ran.out);
+            assert_eq!(fixture.stored(&session).len(), 2);
+        }
+    }
+}
+
 // REQ-CAPTURE-005: after `purge` nothing brings a session back.
 #[test]
 fn a_purged_session_is_not_captured_again() {

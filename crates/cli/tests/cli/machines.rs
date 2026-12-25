@@ -1,5 +1,6 @@
 //! The two machines of the tests: one in memory, and the real one with every call written down.
 
+use std::cell::Cell;
 use std::io::{ErrorKind, Read, empty};
 
 use register_cli::Machine;
@@ -34,6 +35,8 @@ pub struct With<H> {
     pub writes: Writes,
     /// The standard input.
     pub input: Box<dyn Read>,
+    /// The seconds by which the clock goes on with each look at it, and how often somebody looked.
+    pub ticks: (u64, Cell<u64>),
 }
 
 /// What becomes of a new file, a line in the log and a start in the background.
@@ -79,6 +82,7 @@ pub fn fake(host: FakeHost, layout: Result<Layout, HostError>) -> With<FakeHost>
         most_messages: usize::MAX,
         writes: Writes::Never,
         input: Box::new(empty()),
+        ticks: (0, Cell::new(0)),
     }
 }
 
@@ -97,6 +101,7 @@ pub fn watched(mut host: RealHost) -> With<RealHost> {
         most_messages: usize::MAX,
         writes: Writes::Never,
         input: Box::new(empty()),
+        ticks: (0, Cell::new(0)),
     }
 }
 
@@ -178,6 +183,11 @@ impl<H: Host> Machine for &mut With<H> {
             head,
             has_unsupported_worktree: false,
         })
+    }
+
+    fn return_to(&mut self, _: &str) -> bool {
+        // Every directory is in the one repository that there is.
+        self.layout.is_ok()
     }
 
     fn input(&mut self) -> Box<dyn Read> {
@@ -264,6 +274,23 @@ impl<H: Host> Host for &mut With<H> {
             Writes::Full => Err(HostError::Io {
                 operation: "create",
                 path: path.to_string(),
+                kind: ErrorKind::StorageFull,
+                code: Some(28),
+            }),
+        }
+    }
+
+    fn create_all_unsynced(&mut self, files: &[(String, &[u8])]) -> Result<Vec<bool>, HostError> {
+        let names: Vec<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
+        let names = names.join(" ");
+        let host = self.note(format!("create {names}"));
+        let created = host.create_all_unsynced(files);
+        match self.writes {
+            Writes::Never => panic!("created {names}"),
+            Writes::Kept => created,
+            Writes::Full => Err(HostError::Io {
+                operation: "create",
+                path: names,
                 kind: ErrorKind::StorageFull,
                 code: Some(28),
             }),
@@ -365,6 +392,8 @@ impl<H: Host> Host for &mut With<H> {
     }
 
     fn now(&self) -> u64 {
-        self.host.now()
+        let (seconds, looks) = &self.ticks;
+        looks.set(looks.get() + 1);
+        self.host.now() + seconds * looks.get() * 1_000_000_000
     }
 }

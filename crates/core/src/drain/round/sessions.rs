@@ -45,8 +45,9 @@ impl Begun {
                 Found::Bytes(Ok(Parsed::Known(state))) if *state.session().id() == id => {
                     round.states.insert(state.session().clone(), state);
                 }
-                // A damaged one counts as none, and the next event writes it again.
-                Found::Bytes(Ok(Parsed::Known(_)) | Err(_)) => {}
+                Found::Bytes(Ok(Parsed::Known(_)) | Err(_)) => {
+                    round.damaged.insert(id);
+                }
                 Found::Bytes(Ok(Parsed::Newer)) => {
                     round.barred.insert(id);
                 }
@@ -71,14 +72,13 @@ impl Begun {
                 }
                 continue;
             }
-            let old = round.states.remove(session);
-            if let Some(new) = SessionState::fold(old.clone(), [&queued.event]) {
-                if old.as_ref() != Some(&new) {
-                    round.changed.insert(session.clone());
-                }
-                round.states.insert(session.clone(), new);
-            }
-            if queued.event.phase != Phase::Start && !round.is_paused {
+            // One of which something is known can have been captured as one that stayed in the repository.
+            let is_known =
+                round.states.contains_key(session) || round.damaged.contains(session.id());
+            round.fold(&queued.event);
+            let state = round.states.get(session);
+            let is_outside = is_known && state.is_some_and(SessionState::is_outside);
+            if (queued.event.phase != Phase::Start || is_outside) && !round.is_paused {
                 to_capture.insert(session.clone());
             }
             round.batch.sessions.push(queued);
@@ -95,7 +95,7 @@ pub struct Folded {
 }
 
 impl Folded {
-    /// The transcripts of the sessions to capture: those that stopped or ended.
+    /// The transcripts of the sessions to capture: those that stopped or ended, and those that began again and were outside.
     pub fn sessions(&self) -> Vec<LookAt<'_>> {
         let sessions = self.round.to_store.iter();
         sessions

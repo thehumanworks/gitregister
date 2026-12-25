@@ -17,6 +17,9 @@ pub trait Machine: Host + Sized {
         directory: Option<&str>,
         with_head: bool,
     ) -> Result<HookPlace, HostError>;
+    /// Goes back to where [`Machine::discover_for_hook`] was for this absolute path, without a run of Git. False when that
+    /// found no repository there.
+    fn return_to(&mut self, directory: &str) -> bool;
     /// Creates the store unless it is there. True when this call created it.
     fn ensure_store(&mut self) -> Result<bool, HostError>;
     /// Removes the register with everything in it. The caller has the lock of the store.
@@ -44,6 +47,10 @@ impl Machine for RealHost {
         with_head: bool,
     ) -> Result<HookPlace, HostError> {
         RealHost::discover_for_hook(self, directory, with_head)
+    }
+
+    fn return_to(&mut self, directory: &str) -> bool {
+        RealHost::return_to(self, directory)
     }
 
     fn ensure_store(&mut self) -> Result<bool, HostError> {

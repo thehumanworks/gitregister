@@ -82,10 +82,15 @@ impl Fixture {
 
     /// Records that a session was purged, and removes what the store has of it.
     pub fn purge(&self, session: &SessionKey) {
+        self.entomb(session, None);
+    }
+
+    /// Writes the tombstone of a session, or of one of its snapshots.
+    pub fn entomb(&self, session: &SessionKey, snapshot: Option<SnapshotId>) {
         let (mut host, layout) = (real(&self.code), self.layout());
         let mut store = Store::new(&mut host, &layout, Limits::default());
         let head = store.ledger_head().unwrap();
-        let tombstone = Tombstone::new(session.clone(), None, make::at(0));
+        let tombstone = Tombstone::new(session.clone(), snapshot, make::at(0));
         let record = Record::new(Body::Tombstone(tombstone)).unwrap();
         let plan = adding(head, vec![record]);
         store.apply(&plan, Locked::Unsupported).unwrap();
@@ -612,8 +617,12 @@ fn an_unchanged_file_is_known_by_its_session() {
         let (out, status, _) = run(&[&wrong[..], &[&path]].concat());
         assert_eq!((out.as_str(), status), ("", 2), "{wrong:?}");
     }
+    // With names to exclude it asks for one more file, which says the directories of the session.
     git(&fixture.code, &["config", "register.exclude", "private"]);
-    assert_eq!(run(&[&path]), known);
+    let mut asked = known.clone();
+    let of_events = fixture.state_file().replace("/captured/", "/sessions/");
+    asked.2.insert(1, of_events);
+    assert_eq!(run(&[&path]), asked);
     git(&fixture.code, &["config", "--unset", "register.exclude"]);
 
     let state = fs::read_to_string(fixture.state_file()).unwrap();
@@ -668,9 +677,11 @@ fn the_scope_does_not_depend_on_the_name_of_a_directory() {
     .zip(1..)
     .map(|((directory, expected), at)| (directory, expected, at))
     {
-        // At another time each, or two of one length would be taken for the same.
+        // At another time each, or two of one length would be taken for the same. And a session of its own for each, because one
+        // that is stored keeps the scope that it has.
         let time = 1_790_000_000 + at;
-        fixture.put_at(EXAMPLE.replace("/work/project", &directory), time);
+        let content = EXAMPLE.replace("run_42", &format!("run_{at}"));
+        fixture.put_at(content.replace("/work/project", &directory), time);
         let ran = fixture.run(&["import", "--json", &fixture.transcript()]);
         let json = ran.json();
         let scope = json.get("scope").and_then(Json::as_str);
@@ -691,7 +702,8 @@ fn the_scope_does_not_depend_on_the_name_of_a_directory() {
             fs::remove_dir_all(&side).unwrap();
         }
         let time = 1_790_000_100 + u64::from(is_gone);
-        fixture.put_at(EXAMPLE.replace("/work/project", directory), time);
+        let content = EXAMPLE.replace("run_42", "run_side");
+        fixture.put_at(content.replace("/work/project", directory), time);
         let ran = fixture.run(&["import", "--json", &fixture.transcript()]);
         let json = ran.json();
         let scope = json.get("scope").and_then(Json::as_str);
@@ -748,7 +760,9 @@ fn a_file_that_was_changed_elsewhere_makes_a_session_mixed() {
     .into_iter()
     .enumerate()
     {
+        // A session of its own for each, because one that is stored keeps the scope that it has.
         let content = EXAMPLE
+            .replace("run_42", &format!("run_{at}"))
             .replace("[\"/work/project/src/a.rs\"]", &format!("{files:?}"))
             .replace("/work/project", main);
         fixture.put_at(content, 1_790_000_000 + at as u64);

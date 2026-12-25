@@ -312,7 +312,8 @@ fn a_shared_directory_is_refused_until_it_is_allowed() {
         // Back to the configuration. The lines stay, whoever made the setting, until somebody says so.
         let ran = world.run(&["init", "--hooks", "config"]);
         assert_eq!(ran.status, 0);
-        assert_eq!(lines(&ran.out, "left").len(), 4, "{}", ran.out);
+        // The four, and Antigravity, which is not there.
+        assert_eq!(lines(&ran.out, "left").len(), 5, "{}", ran.out);
         world.ok(&["init", "--hooks", "config", "--shared-hooks"]);
         assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
         world.ok(&["init", "--hooks", "files", "--shared-hooks"]);

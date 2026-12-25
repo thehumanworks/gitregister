@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use register_core::capture::{
     Captured, Decision, Facts, Given, Known, Limits, Prepared, Refusal, Rules, Settings, Source,
-    Stored, Writing, decide, prepare, to_compare,
+    Stored, Unread, Writing, decide, prepare, to_compare,
 };
 use register_core::ids::{SessionKey, SnapshotId, Time};
 use register_core::json::{self, Json};
@@ -54,7 +54,11 @@ pub fn prompt(text: &str, at: Option<u64>) -> String {
 }
 
 /// Reads the format of these tests.
-pub fn read(format: &str, _: Given<'_>, transcript: &Redacted) -> Option<Facts> {
+pub fn read(format: &str, _: Given<'_>, transcript: &Redacted) -> Result<Facts, Unread> {
+    facts_of(format, transcript).ok_or(Unread::NoTranscript)
+}
+
+fn facts_of(format: &str, transcript: &Redacted) -> Option<Facts> {
     assert_eq!(format, FORMAT);
     let lines = transcript.as_str().lines();
     let mut values = lines.map(|line| json::parse(line.as_bytes(), LIMITS.line).ok());
@@ -120,6 +124,8 @@ pub fn source(bytes: &[u8], modified: u64) -> Source<'_> {
         settled: Some(modified * SECOND),
         format: FORMAT,
         session: &KEY,
+        directory: None,
+        is_outside: false,
     }
 }
 

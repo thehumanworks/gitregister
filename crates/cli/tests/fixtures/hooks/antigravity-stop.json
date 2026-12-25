@@ -1,0 +1,11 @@
+{
+  "conversationId": "5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5",
+  "workspacePaths": ["@CWD@"],
+  "transcriptPath": "/invented/antigravity/brain/5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5/.system_generated/logs/transcript.jsonl",
+  "artifactDirectoryPath": "/invented/PLANTED",
+  "modelName": "auto",
+  "executionNum": 1,
+  "terminationReason": "NO_TOOL_CALL",
+  "error": "",
+  "fullyIdle": true
+}

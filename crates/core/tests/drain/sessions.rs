@@ -37,6 +37,31 @@ fn a_state_has_what_the_events_say_together() {
     assert!(!state.has_more_directories());
 }
 
+// REQ-CAPTURE-004, REQ-PRIV-004 (FORMATS section 6): one event is enough, whenever it was, and a file without the key is that
+// of an older version.
+#[test]
+fn a_session_was_outside_once_an_event_said_so() {
+    let event = |seconds, is_outside| event::Session {
+        is_outside,
+        ..at(seconds, Phase::Stop, "/t", "/w")
+    };
+    for (said, expected) in [
+        ([false, false, false], false),
+        ([true, false, false], true),
+        ([false, true, false], true),
+        ([false, false, true], true),
+    ] {
+        let events: Vec<_> = (5..).zip(said).map(|(at, is)| event(at, is)).collect();
+        let state = fold(&events);
+        assert_eq!(state.is_outside(), expected, "{said:?}");
+        let bytes = state.encode().unwrap();
+        let text = String::from_utf8(bytes.clone()).unwrap();
+        assert_eq!(text.contains("\"outside\":true"), expected, "{text}");
+        assert_eq!(text.contains("outside"), expected, "{text}");
+        assert_eq!(SessionState::parse(&bytes), Ok(Parsed::Known(state)));
+    }
+}
+
 // REQ-CAPTURE-009: a session is open unless its latest event is the end.
 #[test]
 fn the_latest_event_says_whether_a_session_is_open() {
@@ -158,12 +183,11 @@ fn some_events(rng: &mut Rng, size: usize) -> Vec<event::Session> {
         let (transcript, cwd) = (rng.below(4), rng.below(90));
         let phase = *rng.pick(&phases);
         let times = 1 + rng.below(6) as u64;
-        at(
-            times,
-            phase,
-            &format!("/t/{transcript}"),
-            &format!("/w/{cwd:02}"),
-        )
+        let (transcript, cwd) = (format!("/t/{transcript}"), format!("/w/{cwd:02}"));
+        event::Session {
+            is_outside: rng.below(40) == 0,
+            ..at(times, phase, &transcript, &cwd)
+        }
     };
     (0..size).map(|_| one(rng)).collect()
 }

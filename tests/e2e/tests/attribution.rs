@@ -16,11 +16,11 @@ fn registered(sandbox: &Sandbox) -> Repo {
     repo
 }
 
-/// Runs `init` and checks that it installed the hooks of Git and of both agents.
+/// Runs `init` and checks that it installed the hooks of Git and looked at the file of each agent.
 fn init(repo: &Repo) {
     let done = repo.register(&["init", "--json"]).ok().json();
     assert_eq!(done.at("gitHooks.way").text(), "files");
-    assert_eq!(done.at("agentHooks").items().len(), 2);
+    assert_eq!(done.at("agentHooks").items().len(), 3);
 }
 
 /// A session that began: its start hook ran and its file has the first prompt. It begins in a second of its own, because

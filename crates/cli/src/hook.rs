@@ -133,10 +133,30 @@ fn within<M: Machine>(
     work: impl FnOnce(&mut Hook<'_, M>) -> Result<(), Problem>,
 ) {
     // Without a repository there is no log either.
-    let Ok(place) = machine.discover_for_hook(directory, with_head) else {
-        return;
-    };
+    if let Ok(place) = machine.discover_for_hook(directory, with_head) {
+        work_at(machine, operation, place, work);
+    }
+}
+
+/// The same in the repository that the machine is in, which `place` says.
+fn work_at<M: Machine>(
+    machine: &mut M,
+    operation: &'static str,
+    place: HookPlace,
+    work: impl FnOnce(&mut Hook<'_, M>) -> Result<(), Problem>,
+) {
     let now = machine.now();
+    work_at_time(machine, operation, now, place, work);
+}
+
+/// The same with a time that was taken before, for events that belong together.
+fn work_at_time<M: Machine>(
+    machine: &mut M,
+    operation: &'static str,
+    now: u64,
+    place: HookPlace,
+    work: impl FnOnce(&mut Hook<'_, M>) -> Result<(), Problem>,
+) {
     let mut hook = Hook {
         machine,
         operation,
@@ -193,14 +213,23 @@ impl<M: Machine> Hook<'_, M> {
 
     /// Puts an event into the queue.
     fn record(&mut self, body: Body) -> Result<(), Problem> {
-        let event = Event::new(body).map_err(|_| Problem::Is(Kind::TooLarge))?;
+        self.queue(vec![event_of(body)?])
+    }
+
+    /// Puts events into the queue. No drain is to see some of them and not the others, so they get their names together.
+    fn queue(&mut self, mut waiting: Vec<Event>) -> Result<(), Problem> {
         let events = format!("{}/events", self.place.layout.register());
         for _ in 0..MAX_NAMES {
-            let name = EventName::new(self.now, process::id(), self.counter);
-            let name = name.ok_or(Problem::Is(Kind::TooLarge))?;
-            self.counter += 1;
-            let path = format!("{events}/{name}");
-            if self.machine.create_unsynced(&path, event.encode())? {
+            let mut files = Vec::new();
+            for event in &waiting {
+                let name = EventName::new(self.now, process::id(), self.counter);
+                let name = name.ok_or(Problem::Is(Kind::TooLarge))?;
+                self.counter += 1;
+                files.push((format!("{events}/{name}"), event.encode()));
+            }
+            let mut created = self.machine.create_all_unsynced(&files)?.into_iter();
+            waiting.retain(|_| created.next() != Some(true));
+            if waiting.is_empty() {
                 return Ok(());
             }
         }
@@ -225,6 +254,11 @@ impl<M: Machine> Hook<'_, M> {
         // When the log cannot be written either, there is nobody to tell.
         let _ = log::write(self.machine, &self.place.layout, &entry);
     }
+}
+
+/// The event with this body, if it is not too large for one.
+fn event_of(body: Body) -> Result<Event, Problem> {
+    Event::new(body).map_err(|_| Problem::Is(Kind::TooLarge))
 }
 
 /// The markers in the environment of the hook.

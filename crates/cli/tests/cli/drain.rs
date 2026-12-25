@@ -1,5 +1,6 @@
 //! `drain`, from the queue to the store: what the sessions of the queue leave there, in the state files and in the queue.
 
+mod antigravity;
 pub mod commits;
 mod counted;
 mod damaged;
@@ -75,6 +76,7 @@ pub fn spoke(cwd: &str, at: u64, phase: Phase, session: &SessionKey, transcript:
         phase,
         transcript: absolute(transcript),
         cwd: absolute(cwd),
+        is_outside: false,
     })
 }
 

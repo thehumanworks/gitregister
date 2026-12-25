@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use register_adapters::{Format, own_directories, transcript_folders};
 use register_host::{Host, HostError};
 
+use crate::antigravity;
 use crate::real_paths::RealPaths;
 
 /// A folder of an agent.
@@ -29,9 +30,21 @@ impl Folders {
     /// single agent writes.
     pub fn of(&mut self, host: &mut impl Host, format: Format) -> &[Folder] {
         self.known.entry(format.as_str()).or_insert_with(|| {
+            let (homes, names) = match format {
+                // Its transcripts lie among other files of its own. The adapters name no folder, because none is searched
+                // for them (DECISIONS D60).
+                Format::AntigravityJsonl => {
+                    let home = antigravity::home(host).into_iter().collect();
+                    (home, &antigravity::PROGRAMS[..])
+                }
+                _ => {
+                    let homes = own_directories(format, |name| host.env(name));
+                    (homes, transcript_folders(format))
+                }
+            };
             let mut folders: Vec<Folder> = Vec::new();
-            for home in own_directories(format, |name| host.env(name)) {
-                for name in transcript_folders(format) {
+            for home in homes {
+                for name in names {
                     let path = format!("{}/{name}", home.trim_end_matches('/'));
                     // For a user without a home directory it is often `/dev/null`, below which there is nothing to list.
                     if is_below_a_file(host, &path) {

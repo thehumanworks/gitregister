@@ -88,6 +88,7 @@ fn body(rng: &mut Rng, size: usize) -> Body {
             phase: *rng.pick(&[Phase::Start, Phase::Stop, Phase::End]),
             transcript: path(rng, size),
             cwd: path(rng, size),
+            is_outside: rng.below(2) == 0,
         }),
         _ => Body::Pushed(Pushed {
             at,

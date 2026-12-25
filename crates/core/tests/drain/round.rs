@@ -2,7 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use register_core::drain::round::{Directory, Found, Opening, Searched, States, Written, begin};
+use register_core::drain::round::{
+    Directory, Found, LookAt, Opening, Searched, States, Written, begin,
+};
 use register_core::drain::{
     About, Carried, Fault, History, Kind, MAX_EVENTS, Operation, Parsed, Replacements,
     SessionState, Standing, Tried,
@@ -10,6 +12,7 @@ use register_core::drain::{
 use register_core::event::{self, Body, Phase};
 use register_core::ids::CommitId;
 use register_core::ledger::Ledger;
+use register_core::record::Scope;
 
 use crate::events::{
     DAY, HERE, ONE, TWO, bytes, commit, commit_id, file, key, name, path, session, time,
@@ -640,4 +643,177 @@ fn two_events_of_one_commit_are_one_link() {
     world.drain();
     assert_eq!(world.links(), ["claude-code:one assisted files:1"]);
     assert!(world.queue.is_empty());
+}
+
+// REQ-CAPTURE-004, REQ-PRIV-004: the question about a transcript has every directory of the events, for `register.exclude`. For
+// a transcript that says none it is the first of two, which has the other in it, whichever came first.
+#[test]
+fn a_question_has_the_directories_of_the_events() {
+    let inner = path(&format!("{HERE}/sub"));
+    for order in [[1, 2], [2, 1]] {
+        let mut world = a_session();
+        world.queue.clear();
+        for (number, cwd) in order.into_iter().zip([path(HERE), inner.clone()]) {
+            let said = event::Session {
+                cwd,
+                ..session(160, ONE, Phase::Stop)
+            };
+            world.add(number, Body::Session(said));
+        }
+        world.drain();
+        assert!(!world.directories.is_empty());
+        let both = [path(HERE), inner.clone()];
+        assert!(world.directories.iter().all(|asked| *asked == both));
+        let key = key(ONE);
+        let asked = LookAt {
+            session: &key,
+            transcript: &inner,
+            directories: both.iter().collect(),
+            is_outside: false,
+            last: time(1),
+            is_required: false,
+        };
+        assert_eq!(asked.directory(), Some(&both[0]));
+    }
+}
+
+// REQ-PRIV-004, REQ-CAPTURE-004: that a conversation was outside is known for as long as its state is there. Here the start
+// says it, which captures nothing, and a later drain looks at the transcript for a commit.
+#[test]
+fn a_question_says_what_an_earlier_event_said_of_a_place_outside() {
+    for is_outside in [false, true] {
+        let mut world = with_commit(&[]);
+        let commit = std::mem::take(&mut world.queue);
+        let started = event::Session {
+            is_outside,
+            ..session(80, ONE, Phase::Start)
+        };
+        world.add(1, Body::Session(started));
+        world.drain();
+        assert_eq!((world.queue.len(), world.are_outside.len()), (0, 0));
+        world.queue = commit
+            .into_iter()
+            .filter(|(_, bytes)| is_commit(bytes))
+            .collect();
+        world.drain();
+        assert!(!world.are_outside.is_empty());
+        assert!(world.are_outside.iter().all(|said| *said == is_outside));
+    }
+}
+
+fn is_commit(bytes: &[u8]) -> bool {
+    match event::parse(bytes) {
+        Ok(event::Parsed::Known(event)) => matches!(event.body(), Body::Commit(_)),
+        other => panic!("{other:?}"),
+    }
+}
+
+const TALK: &str = "antigravity:one";
+
+/// What a hook says of the conversation: when, at which phase, and whether it was outside.
+fn told(at: u64, phase: Phase, is_outside: bool) -> Body {
+    Body::Session(event::Session {
+        is_outside,
+        ..session(at, TALK, phase)
+    })
+}
+
+/// A world with the conversation, which nothing in its transcript shows outside.
+fn a_talk() -> World {
+    let mut world = World::new(300);
+    world.write(TALK, &(header(TALK, None) + &edit(90, "src/a.rs")));
+    world
+}
+
+/// The scopes of the current snapshots of the conversation.
+fn current(world: &World, session: &str) -> Vec<Scope> {
+    let state = world.ledger.session(&key(session)).unwrap();
+    let entries = state.current().iter().flat_map(|id| state.entries(id));
+    entries.map(|entry| entry.body().scope()).collect()
+}
+
+// REQ-PRIV-004 (ARCHITECTURE section 5.3, step 3): the first event that says so is enough, also a start, and the transcript
+// has not grown. Then there is nothing new, whatever a later event says.
+#[test]
+fn a_captured_session_becomes_mixed_once() {
+    for phase in [Phase::Start, Phase::Stop, Phase::End] {
+        let mut world = a_talk();
+        world.add(1, told(150, Phase::Stop, false));
+        world.drain();
+        assert_eq!(current(&world, TALK), [Scope::Repo]);
+        world.add(2, told(160, phase, true));
+        world.drain();
+        assert_eq!(current(&world, TALK), [Scope::Mixed], "{phase:?}");
+        let (scopes, reads) = (world.scopes(), world.reads.len());
+        assert_eq!(scopes.len(), 2);
+        for (n, phase, is_outside) in [
+            (3, Phase::Stop, true),
+            (4, Phase::Start, false),
+            (5, Phase::Stop, false),
+        ] {
+            world.add(n, told(160 + n, phase, is_outside));
+            world.drain();
+        }
+        assert_eq!((world.scopes(), world.reads.len()), (scopes, reads));
+        assert!(world.queue.is_empty() && world.log.is_empty());
+    }
+}
+
+// REQ-CAPTURE-008, REQ-PRIV-004: a start that brings a new snapshot is not done before that is written.
+#[test]
+fn a_start_waits_for_its_snapshot() {
+    let mut world = a_talk();
+    world.add(1, told(150, Phase::Stop, false));
+    world.drain();
+    let before = world.clone();
+
+    world.add(2, told(160, Phase::Start, true));
+    world.store_fails = true;
+    world.drain();
+    assert!(world.has_event(2));
+    world.store_fails = false;
+    world.drain();
+    assert!(!world.has_event(2));
+    assert_eq!(current(&world, TALK), [Scope::Mixed]);
+
+    // Another session takes the room of a round, and both are captured in the end.
+    let mut world = before;
+    world.room = Some(1);
+    world.write(ONE, &(header(ONE, None) + &edit(90, "src/a.rs")));
+    world.add(2, told(160, Phase::Start, true));
+    world.add(3, Body::Session(session(160, ONE, Phase::Stop)));
+    world.drain();
+    assert_eq!(current(&world, TALK), [Scope::Mixed]);
+    assert_eq!(current(&world, ONE), [Scope::Repo]);
+
+    // A conversation of which nothing is known has no transcript yet when it starts.
+    let mut world = World::new(300);
+    world.add(1, told(150, Phase::Start, true));
+    world.drain();
+    assert!(world.queue.is_empty() && world.are_outside.is_empty() && world.log.is_empty());
+}
+
+// REQ-PRIV-004 (ARCHITECTURE section 5.3, step 3): what a damaged state said is not known, so it counts as one that said
+// `outside`, for an agent whose hook can say that.
+#[test]
+fn a_damaged_state_can_have_said_that_the_session_was_outside() {
+    let other = SessionState::fold(None, [&session(5, TWO, Phase::Stop)]).unwrap();
+    for bytes in [Vec::new(), b"{}".to_vec(), other.encode().unwrap()] {
+        for phase in [Phase::Start, Phase::Stop] {
+            for (talk, scope) in [(TALK, Scope::Mixed), (ONE, Scope::Repo)] {
+                let mut world = World::new(300);
+                world.write(talk, &(header(talk, None) + &edit(90, "src/a.rs")));
+                world.add(1, Body::Session(session(150, talk, Phase::Stop)));
+                world.drain();
+                assert_eq!(current(&world, talk), [Scope::Repo]);
+                let place = (Directory::Sessions, key(talk).id().clone());
+                world.states.insert(place, bytes.clone());
+                world.add(2, Body::Session(session(160, talk, phase)));
+                world.drain();
+                assert_eq!(current(&world, talk), [scope], "{phase:?}");
+                let state = world.state(&key(talk)).unwrap();
+                assert_eq!(state.is_outside(), scope == Scope::Mixed);
+            }
+        }
+    }
 }

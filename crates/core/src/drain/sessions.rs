@@ -8,11 +8,18 @@ use register_kernel::limits::MAX_CANONICAL_BYTES;
 use register_kernel::names;
 
 use super::state::{self, Parsed, State, StateError, field, text};
-use crate::event::{self, AbsolutePath, Phase};
+use crate::event::{self, AbsolutePath, Phase, flag};
 use crate::ids::{SessionKey, Time};
+use crate::install::agent::Agent;
 
 /// The most directories that a state lists.
 const MAX_DIRECTORIES: usize = 64;
+
+/// Whether the hook of this provider can say that a session was outside: it names every directory of a conversation. The
+/// others name the one that the session is in.
+pub(super) fn can_be_outside(provider: &str) -> bool {
+    provider == Agent::Antigravity.name()
+}
 
 /// What the `session` events of one session said, folded so that neither their order nor a repeat matters: each part is
 /// the least or the greatest of what the events have.
@@ -28,6 +35,8 @@ pub struct SessionState {
     /// The smallest ones.
     directories: BTreeSet<AbsolutePath>,
     has_more: bool,
+    /// Whether any of the events said so.
+    is_outside: bool,
 }
 
 impl SessionState {
@@ -57,6 +66,7 @@ impl SessionState {
             transcript: event.transcript.clone(),
             directories: BTreeSet::from([event.cwd.clone()]),
             has_more: false,
+            is_outside: event.is_outside,
         }
     }
 
@@ -68,6 +78,7 @@ impl SessionState {
         self.transcript = transcript.1.0;
         self.first = self.first.min(event.at);
         self.last = self.last.max(event.at);
+        self.is_outside |= event.is_outside;
         self.directories.insert(event.cwd.clone());
         if self.directories.len() > MAX_DIRECTORIES {
             self.directories.pop_last();
@@ -121,6 +132,12 @@ impl SessionState {
         self.has_more
     }
 
+    /// Whether the agent named, for the same conversation, a directory that is not in this repository. Then the session is
+    /// `mixed`, whatever its transcript shows.
+    pub fn is_outside(&self) -> bool {
+        self.is_outside
+    }
+
     /// The bytes of the file. There are none only for a state that no events of valid files make.
     pub fn encode(&self) -> Option<Vec<u8>> {
         state::encode(self)
@@ -139,7 +156,7 @@ impl State for SessionState {
 
     fn fields(&self) -> Vec<(&'static str, Value)> {
         let directories = self.directories.iter().map(|path| text(path.as_str()));
-        vec![
+        let mut fields = vec![
             ("provider", text(self.session.provider())),
             ("native", text(self.session.native())),
             ("first", Value::Int(self.first.seconds())),
@@ -150,7 +167,11 @@ impl State for SessionState {
             ("transcript_at", Value::Int(self.last.seconds())),
             ("dirs", Value::Array(directories.collect())),
             ("more", Value::Bool(self.has_more)),
-        ]
+        ];
+        if self.is_outside {
+            fields.push(("outside", Value::Bool(true)));
+        }
+        fields
     }
 
     fn read(value: &Value) -> Result<SessionState, StateError> {
@@ -182,6 +203,7 @@ impl State for SessionState {
             transcript: field(value, "transcript", path)?,
             directories,
             has_more: field(value, "more", more)?,
+            is_outside: flag(value, "outside").ok_or(StateError::BadField("outside"))?,
         })
     }
 }

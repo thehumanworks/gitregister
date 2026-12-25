@@ -1,6 +1,7 @@
 //! The hooks: what Git and the agents call. Most of it runs the built program from hooks of real Git, wired by hand.
 
 mod agent;
+mod antigravity;
 mod failing;
 mod git;
 mod inside;
@@ -16,7 +17,7 @@ use register_core::event::{Body, Event, EventName, Parsed, parse};
 
 use register_host::{Host, Locked, RealHost};
 
-use crate::{Fixture, TempDir, git, real};
+use crate::{Fixture, TempDir, git, processes, real};
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_gitregister");
 
@@ -242,6 +243,15 @@ fn assert_silent(mut command: Command, input: &[u8]) -> u32 {
     let said = (output.status.code(), &*output.stdout, &*output.stderr);
     assert_eq!(said, (Some(0), &b""[..], &b""[..]), "{command:?}");
     id
+}
+
+/// The `PATH` with each Git of the tests first. One that is not there would leave the test to the next Git.
+fn paths() -> Vec<String> {
+    let path = std::env::var("PATH").unwrap();
+    let gits = processes::gits().into_iter();
+    let gits = gits.inspect(|git| assert!(git.is_file(), "no {}", git.display()));
+    gits.map(|git| format!("{}:{path}", git.parent().unwrap().display()))
+        .collect()
 }
 
 /// The ID of a commit.

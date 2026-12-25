@@ -6,6 +6,9 @@ use register_core::json::{Json, JsonError, Limits, parse};
 
 use crate::program;
 
+/// The agents whose files have groups of handlers under `hooks`.
+const WITH_GROUPS: [Agent; 2] = [Agent::ClaudeCode, Agent::Codex];
+
 fn change(change: Result<Change, Reason>) -> String {
     match change {
         Ok(Change::Write(new)) => String::from_utf8(new).unwrap(),
@@ -87,7 +90,7 @@ const NEW: &str = r#"{
 // REQ-INST-002
 #[test]
 fn a_new_file_has_only_the_hooks() {
-    for agent in Agent::ALL {
+    for agent in WITH_GROUPS {
         let new = change(add(None, agent, &program()));
         assert_eq!(new, NEW.replace("COMMAND", &command(agent, &program())));
         // `init` did not know the file, so what is left is not its to delete.
@@ -102,7 +105,7 @@ fn a_new_file_has_only_the_hooks() {
 #[test]
 fn a_file_tells_the_program_of_each_event() {
     let ours = Some(program());
-    for agent in Agent::ALL {
+    for agent in WITH_GROUPS {
         let new = change(add(None, agent, &program()));
         let all = [(); 4].map(|()| ours.clone());
         assert_eq!(programs(new.as_bytes(), agent), Ok(all.clone()));
@@ -348,7 +351,7 @@ fn a_file_of_another_shape_is_left_alone() {
         ),
     ];
     for (file, reason) in cases {
-        for agent in Agent::ALL {
+        for agent in WITH_GROUPS {
             let refused = add(Some(file.as_bytes()), agent, &program());
             assert_eq!(refused, Err(reason.clone()), "{file}");
             let refused = remove(file.as_bytes(), agent);

@@ -143,6 +143,15 @@ pub(crate) fn discover(
     read_answer(&answer, git_version, &cwd.display().to_string())
 }
 
+/// Which repository a hook asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Asked {
+    /// The one that Git works on: the environment can name it.
+    OfGit,
+    /// The one that a directory is in, whatever the environment says.
+    OfDirectory,
+}
+
 /// Finds the repository of `cwd` for a hook, with one run of `git`. The version of Git is not looked at: a hook says
 /// nothing about it, and with a Git that does not know the questions there is no answer. The layout has the oldest
 /// supported version, which is a floor and not a fact.
@@ -150,11 +159,18 @@ pub(crate) fn discover_for_hook(
     git: &Path,
     cwd: &Path,
     environment: &Environment,
+    asked: Asked,
     with_head: bool,
 ) -> Result<HookPlace, HostError> {
     let head: &[&str] = if with_head { &["HEAD"] } else { &[] };
     let questions = [&QUESTIONS[..], head, &[TOP_LEVEL]].concat();
-    let answer = ask(git, cwd, environment, &questions)?;
+    let mut command = Command::new(git);
+    match asked {
+        Asked::OfGit => environment.as_given(&mut command),
+        Asked::OfDirectory => environment.for_named_directory(&mut command),
+    }
+    command.args(questions).current_dir(cwd);
+    let answer = capture(command, "git", b"")?;
     read_answer_for_hook(&answer, with_head, &cwd.display().to_string())
 }
 

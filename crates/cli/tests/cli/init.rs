@@ -27,7 +27,7 @@ fn init_creates_the_store_and_says_what_is_next() {
         let ran = fixture.run(&["init"]);
         assert_eq!((ran.status, ran.err.as_str()), (0, ""));
         let store = fixture.store();
-        let agents = "Agent hooks, in your own files, which serve every repository of yours:\n  left         /dev/null/.claude/settings.json: /dev/null/.claude is not there; 'gitregister init --agent claude-code' creates it\n  left         /dev/null/.codex/hooks.json: /dev/null/.codex is not there; 'gitregister init --agent codex' creates it\n";
+        let agents = "Agent hooks, in your own files, which serve every repository of yours:\n  left         /dev/null/.claude/settings.json: /dev/null/.claude is not there; 'gitregister init --agent claude-code' creates it\n  left         /dev/null/.codex/hooks.json: /dev/null/.codex is not there; 'gitregister init --agent codex' creates it\n  left         /dev/null/.gemini/config/hooks.json: /dev/null/.gemini has none of its folders (antigravity-cli, antigravity, antigravity-ide); 'gitregister init --agent antigravity' creates it\n";
         let hooks = |done: &str| {
             let hooks = [
                 "prepare-commit-msg",

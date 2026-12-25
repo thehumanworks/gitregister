@@ -1030,6 +1030,7 @@ events_ok = [
     ev("a session starts", change(session_ev, phase="start")),
     ev("a turn of a session stops", session_ev),
     ev("a session ends", change(session_ev, phase="end")),
+    ev("a session whose hook named, for the same conversation, a directory outside this repository", change(session_ev, provider="antigravity", outside=True)),
     ev("a push was attempted", pushed_ev),
 ]
 events_newer = [
@@ -1062,6 +1063,10 @@ events_bad = [
     bad("a phase that is not known", change(session_ev, phase="pause")),
     bad("a transcript that is not an absolute path", change(session_ev, transcript="t.jsonl")),
     bad("a directory that is not an absolute path", change(session_ev, cwd="w")),
+    bad("outside: false (the key is absent or true)", change(session_ev, outside=False)),
+    bad("outside: a string", change(session_ev, outside="true")),
+    bad("outside: a number", change(session_ev, outside=1)),
+    bad("outside in an event that is no session event", change(commit_ev, outside=True)),
     bad("no type", without(pushed_ev, "t")),
     bad("an empty type", change(pushed_ev, t="")),
     bad("a type with a capital letter", change(pushed_ev, t="Pushed")),
@@ -1104,11 +1109,12 @@ def fold(events):
     dirs = sorted({e["cwd"] for e in events}, key=lambda d: d.encode("utf-8"))
     return {"t": "session-state", "v": 1, "provider": events[0]["provider"], "native": events[0]["native"],
             "first": min(e["at"] for e in events), "last": max(e["at"] for e in events), "phase": latest["phase"],
-            "transcript": path, "transcript_at": path_at, "dirs": dirs[:64], "more": len(dirs) > 64}
+            "transcript": path, "transcript_at": path_at, "dirs": dirs[:64], "more": len(dirs) > 64,
+            **({"outside": True} if any(e.get("outside") for e in events) else {})}
 
 
-def sev(at, phase, cwd="/home/u/w", transcript=None):
-    return change(session_ev, at=at, phase=phase, cwd=cwd, transcript=transcript or session_ev["transcript"])
+def sev(at, phase, cwd="/home/u/w", transcript=None, outside=False):
+    return change(session_ev, at=at, phase=phase, cwd=cwd, transcript=transcript or session_ev["transcript"], **({"outside": True} if outside else {}))
 
 
 def folded(note, events):
@@ -1126,6 +1132,8 @@ folds = [
     folded("the transcript moved: the path of the latest event", [sev(T0, "start", transcript="/a/old.jsonl"), sev(T0 + 5, "stop", transcript="/a/new.jsonl")]),
     folded("two paths in one second: the smaller", [sev(T0, "start", transcript="/a/b.jsonl"), sev(T0, "stop", transcript="/a/a.jsonl")]),
     folded("65 directories: the greatest is left out", [sev(T0 + i, "stop", cwd="/home/u/w/d%02d" % i) for i in range(65)]),
+    folded("one event of three named a directory outside this repository: the state keeps it", [sev(T0, "start", outside=True), sev(T0 + 60, "stop"), sev(T0 + 61, "end")]),
+    folded("the latest event alone named one", [sev(T0, "start"), sev(T0 + 60, "stop", outside=True)]),
 ]
 
 SNAP = "9a" * 32
@@ -1166,6 +1174,7 @@ states_bad = [
     bad("a session state with directories not sorted", change(fold([sev(T0, "start")]), dirs=["/b", "/a"])),
     bad("a session state with a directory twice", change(fold([sev(T0, "start")]), dirs=["/a", "/a"])),
     bad("a session state with 65 directories", change(fold([sev(T0, "start")]), dirs=["/d%02d" % i for i in range(65)])),
+    bad("a session state with outside: false", change(fold([sev(T0, "start")]), outside=False)),
     bad("a session state whose first time is after its last", change(fold([sev(T0, "start")]), first=T0 + 1)),
     bad("a session state whose transcript time is after its last time", change(fold([sev(T0, "start")]), transcript_at=T0 + 1)),
 ]

@@ -85,6 +85,8 @@ pub struct Disturbed {
     pub read: Vec<(String, usize)>,
     /// Each file of which anything was read.
     pub opened: Vec<String>,
+    /// Each directory that was listed.
+    pub listed: Vec<String>,
 }
 
 impl Disturbed {
@@ -125,6 +127,7 @@ impl Disturbed {
             announced: None,
             read: Vec::new(),
             opened: Vec::new(),
+            listed: Vec::new(),
         }
     }
 
@@ -212,6 +215,10 @@ impl Machine for &mut Disturbed {
     }
 
     fn discover_for_hook(&mut self, _: Option<&str>, _: bool) -> Result<HookPlace, HostError> {
+        panic!("this command is no hook")
+    }
+
+    fn return_to(&mut self, _: &str) -> bool {
         panic!("this command is no hook")
     }
 
@@ -325,6 +332,10 @@ impl Host for &mut Disturbed {
         created
     }
 
+    fn create_all_unsynced(&mut self, files: &[(String, &[u8])]) -> Result<Vec<bool>, HostError> {
+        panic!("created {} files as a hook does", files.len())
+    }
+
     fn replace_unsynced(&mut self, path: &str, _: &[u8]) -> Result<(), HostError> {
         panic!("replaced {path} as a hook does")
     }
@@ -386,6 +397,7 @@ impl Host for &mut Disturbed {
     }
 
     fn list_dir(&mut self, path: &str) -> Result<Listing, HostError> {
+        self.listed.push(path.to_string());
         match self.unlisted.filter(|(end, _)| path.ends_with(end)) {
             Some((_, true)) => {
                 return Err(HostError::TooManyEntries {

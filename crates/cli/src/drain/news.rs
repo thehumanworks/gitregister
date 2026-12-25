@@ -17,7 +17,8 @@ use crate::place;
 
 /// Of the sessions that the markers of the commits in the queue name, those that this clone has captured without an event,
 /// as after an `import`, and those that are silent and whose transcript is another one since its capture. For
-/// each of them this looks at two state files and at how each file of the transcript is, and reads none.
+/// each of them this looks at two state files and at how each file of the transcript is, and reads none but the start of one of
+/// Antigravity.
 pub fn news(
     machine: &mut impl Machine,
     layout: &Layout,

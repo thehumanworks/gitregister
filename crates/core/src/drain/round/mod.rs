@@ -36,6 +36,7 @@ use super::{
     About, Family, Fault, Kind, Operation, Parsed, Queued, Replacements, SessionState, StateError,
     Tried,
 };
+use crate::drain::sessions::can_be_outside;
 use crate::event::{self, AbsolutePath, EventName};
 use crate::ids::{CommitId, SessionId, SessionKey, Time};
 
@@ -111,11 +112,24 @@ pub enum States {
 pub struct LookAt<'r> {
     pub session: &'r SessionKey,
     pub transcript: &'r AbsolutePath,
+    /// The directories of its events, sorted: `register.exclude` is tried with each of them (ARCHITECTURE section 5.3). None
+    /// when no event named the session.
+    pub directories: Vec<&'r AbsolutePath>,
+    /// Whether an event said that the conversation had a directory outside this repository.
+    pub is_outside: bool,
     /// The time of its last event: the end of a session whose transcript has no time (FORMATS section 3.3).
     pub last: Time,
     /// Whether the shell has to take all of it in this round (`Looked::NoRoom`). Of a session that is not required it takes
     /// one transcript in any case when it holds none yet, so every round gets on.
     pub is_required: bool,
+}
+
+impl<'r> LookAt<'r> {
+    /// The directory for a transcript that does not say where the session worked (FORMATS section 5.5). Of several it is
+    /// the first by name, so that a directory comes before those in it.
+    pub fn directory(&self) -> Option<&'r AbsolutePath> {
+        self.directories.first().copied()
+    }
 }
 
 /// Begins a round.
@@ -147,6 +161,7 @@ pub fn begin(opening: Opening) -> Begun {
         states: BTreeMap::new(),
         changed: BTreeSet::new(),
         barred: BTreeSet::new(),
+        damaged: BTreeSet::new(),
         news: opening.news,
         unlisted: None,
         holds_commits: false,
@@ -211,6 +226,8 @@ struct Round {
     changed: BTreeSet<SessionKey>,
     /// The sessions whose state file is there and cannot be used. It is not written over.
     barred: BTreeSet<SessionId>,
+    /// The sessions whose state file is damaged. It counts as none, and is written again.
+    damaged: BTreeSet<SessionId>,
     /// As in [`Opening::news`].
     news: BTreeSet<SessionKey>,
     /// Why nobody knows all sessions that can have made a commit.
@@ -240,12 +257,32 @@ impl Round {
         self.failures.insert(event, failure);
     }
 
+    /// Adds an event to the state of its session. What a damaged file said is not known. If it can have said that the session
+    /// was outside, it did.
+    fn fold(&mut self, event: &event::Session) {
+        let session = &event.session;
+        let is_lost = self.damaged.contains(session.id()) && can_be_outside(session.provider());
+        let event = event::Session {
+            is_outside: event.is_outside || is_lost,
+            ..event.clone()
+        };
+        let old = self.states.remove(session);
+        if let Some(new) = SessionState::fold(old.clone(), [&event]) {
+            if old.as_ref() != Some(&new) {
+                self.changed.insert(session.clone());
+            }
+            self.states.insert(session.clone(), new);
+        }
+    }
+
     /// The question about the transcript of a session with a state.
     fn look_at<'r>(&'r self, session: &SessionKey, is_required: bool) -> Option<LookAt<'r>> {
         let state = self.states.get(session)?;
         Some(LookAt {
             session: state.session(),
             transcript: state.transcript(),
+            directories: state.directories().collect(),
+            is_outside: state.is_outside(),
             last: state.last(),
             is_required,
         })

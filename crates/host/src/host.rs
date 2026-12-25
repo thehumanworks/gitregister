@@ -115,6 +115,10 @@ pub trait Host {
     /// the disk (DECISIONS D39). Other processes see a whole file or none. After a power cut it can be missing, empty or cut
     /// short.
     fn create_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError>;
+    /// The same for several files in one directory, for whoever must not see some of them without the others. All contents
+    /// are written first, and then the files get their names one after another, with nothing between. A name that is taken is
+    /// false in its place. When a content cannot be written, no file gets its name.
+    fn create_all_unsynced(&mut self, files: &[(String, &[u8])]) -> Result<Vec<bool>, HostError>;
     /// Replaces a regular file that is there, and keeps its mode. It is for a hook as well and does not wait either.
     fn replace_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError>;
     /// Puts `new` in the place of a regular file whose content is still `old`, or, without `old`, where nothing is. The file

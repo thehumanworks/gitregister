@@ -3,18 +3,52 @@
 use std::ffi::OsString;
 use std::io::{self, Read, sink};
 
-use register_core::event::{AbsolutePath, Body, Phase, Session};
+use register_core::event::{self, AbsolutePath, Body, Event, Phase};
 use register_core::ids::SessionKey;
 use register_core::json::{Json, Limits, parse};
+use register_host::HookPlace;
 use register_host::log::Kind;
 
-use super::{Problem, within, wrong_call};
+use super::{Problem, event_of, within, work_at_time, wrong_call};
+use crate::antigravity;
 use crate::machine::Machine;
 
 const OPERATION: &str = "hook-agent";
 
-/// The agents whose hooks call this one.
-const PROVIDERS: [&str; 2] = ["claude-code", "codex"];
+/// An agent whose hooks call this one.
+struct Provider {
+    name: &'static str,
+    /// The keys at the top of the input, and the variables, by which another program says who it is that runs the hooks of
+    /// this agent. Its sessions are none of the agent's, and a transcript of its own is read by nothing here.
+    foreign_keys: &'static [&'static str],
+    foreign_variables: &'static [&'static str],
+}
+
+/// Every one, with what is known of others that run its hooks (`docs/research/more-agents.md`). Grok Build, once Cursor, is
+/// two programs, and the settings of Claude Code are read by both. What the one in the terminal gives a hook has keys that
+/// Claude Code does not have, and none of those that it has.
+const PROVIDERS: [Provider; 3] = [
+    Provider {
+        name: "claude-code",
+        foreign_keys: &["cursor_version"],
+        foreign_variables: &["CURSOR_VERSION", "GROK_HOOK_EVENT"],
+    },
+    Provider {
+        name: "codex",
+        foreign_keys: &[],
+        foreign_variables: &[],
+    },
+    Provider {
+        name: ANTIGRAVITY,
+        foreign_keys: &[],
+        foreign_variables: &[],
+    },
+];
+
+const ANTIGRAVITY: &str = "antigravity";
+
+/// How many of the paths are looked at that Antigravity gives. Each costs a run of Git, for which the agent waits.
+const MAX_PATHS: usize = 8;
 
 /// The most that is read of standard input. It can hold the last message of the model.
 const LIMITS: Limits = Limits {
@@ -26,58 +60,58 @@ const LIMITS: Limits = Limits {
 enum Told {
     /// Something that no event is written for.
     Nothing,
+    /// A conversation, in each directory that is looked at.
     Session {
-        phase: Phase,
-        session: SessionKey,
-        transcript: AbsolutePath,
-        cwd: AbsolutePath,
+        each: Vec<Session>,
+        /// Whether the agent named a place that is none of these.
+        has_others: bool,
     },
     /// Something else than an agent says, with the directory that it names all the same, if it does.
     Damaged(Option<AbsolutePath>),
 }
 
+/// A session at a phase, in a directory.
+struct Session {
+    phase: Phase,
+    session: SessionKey,
+    transcript: AbsolutePath,
+    cwd: AbsolutePath,
+}
+
+impl Provider {
+    /// Whether another program than the agent calls. Without an input that can be read, only the variables say so.
+    fn is_foreign(&self, machine: &impl Machine, input: Option<&Json>) -> bool {
+        let mut keys = self.foreign_keys.iter();
+        let mut variables = self.foreign_variables.iter();
+        keys.any(|key| input.is_some_and(|input| input.get(key).is_some()))
+            || variables.any(|name| machine.env(name).is_some())
+    }
+}
+
 /// Writes down what the agent says of its session.
 pub fn report(machine: &mut impl Machine, arguments: &[OsString]) {
-    let Some(provider) = arguments.first() else {
+    let Some(name) = arguments.first() else {
         return wrong_call(machine, OPERATION);
     };
-    let Some(provider) = PROVIDERS.into_iter().find(|known| provider == known) else {
+    let Some(provider) = PROVIDERS.iter().find(|known| name == known.name) else {
         return;
     };
-    let told = match read(machine.input()) {
-        Ok(input) => understand(provider, &input),
-        Err(_) => Told::Damaged(None),
+    let input = read(machine.input()).ok();
+    let input = input.and_then(|input| parse(&input, LIMITS).ok());
+    let input = input.filter(|input| matches!(input, Json::Object(_)));
+    if provider.is_foreign(machine, input.as_ref()) {
+        return;
+    }
+    let told = match input {
+        Some(input) if provider.name == ANTIGRAVITY => of_antigravity(&input),
+        Some(input) => understand(provider.name, &input),
+        // It runs a hook in the folder of `hooks.json`, and in no repository that this is about.
+        None if provider.name == ANTIGRAVITY => Told::Nothing,
+        None => Told::Damaged(None),
     };
     match told {
         Told::Nothing => {}
-        Told::Session {
-            phase,
-            session,
-            transcript,
-            cwd,
-        } => {
-            let directory = cwd.clone();
-            within(
-                machine,
-                OPERATION,
-                Some(directory.as_str()),
-                false,
-                |hook| {
-                    let at = hook.at()?;
-                    hook.record(Body::Session(Session {
-                        at,
-                        session,
-                        phase,
-                        transcript,
-                        cwd,
-                    }))?;
-                    match phase {
-                        Phase::Start => Ok(()),
-                        Phase::Stop | Phase::End => hook.start_drain(),
-                    }
-                },
-            );
-        }
+        Told::Session { each, has_others } => record(machine, each, has_others),
         Told::Damaged(cwd) => {
             let directory = cwd.as_ref().map(AbsolutePath::as_str);
             within(machine, OPERATION, directory, false, |_| {
@@ -85,6 +119,86 @@ pub fn report(machine: &mut impl Machine, arguments: &[OsString]) {
             });
         }
     }
+}
+
+/// Writes the event of each session in the repository of its directory. Each says whether the conversation was outside of that
+/// repository, so all are looked for before the first is written.
+fn record(machine: &mut impl Machine, each: Vec<Session>, has_others: bool) {
+    let find = |told: Session| {
+        let place = machine.discover_for_hook(Some(told.cwd.as_str()), false);
+        (told, place.ok())
+    };
+    let each: Vec<(Session, Option<HookPlace>)> = each.into_iter().map(find).collect();
+    let common_dirs = each.iter().map(|(_, place)| {
+        let place = place.as_ref();
+        place.map(|place| place.layout.common_dir.clone())
+    });
+    let common_dirs: Vec<Option<String>> = common_dirs.collect();
+    let mut repositories: Vec<Repository> = Vec::new();
+    let mut is_work = false;
+    let now = machine.now();
+    for (told, place) in each {
+        // Without a repository nothing is written. The machine is where it looked last.
+        let Some(place) = place.filter(|_| machine.return_to(told.cwd.as_str())) else {
+            continue;
+        };
+        let own = &place.layout.common_dir;
+        let is_elsewhere = |other: &Option<String>| other.as_ref() != Some(own);
+        let is_outside = has_others || common_dirs.iter().any(is_elsewhere);
+        is_work |= told.phase != Phase::Start;
+        let (directory, here) = (told.cwd.clone(), place.clone());
+        let mut made = None;
+        work_at_time(machine, OPERATION, now, place, |hook| {
+            made = Some(event_of(Body::Session(event::Session {
+                at: hook.at()?,
+                session: told.session,
+                phase: told.phase,
+                transcript: told.transcript,
+                cwd: told.cwd,
+                is_outside,
+            }))?);
+            Ok(())
+        });
+        let Some(made) = made else {
+            continue;
+        };
+        let is_it =
+            |known: &&mut Repository| known.place.layout.common_dir == here.layout.common_dir;
+        match repositories.iter_mut().find(is_it) {
+            Some(known) => known.events.push(made),
+            None => repositories.push(Repository {
+                directory,
+                place: here,
+                events: vec![made],
+            }),
+        }
+    }
+    // The events of a repository get their names together, and one drain is started after that: one that sees one directory of
+    // two does not know that a file in the other one is excluded.
+    for Repository {
+        directory,
+        place,
+        events,
+    } in repositories
+    {
+        if machine.return_to(directory.as_str()) {
+            work_at_time(machine, OPERATION, now, place, |hook| {
+                hook.queue(events)?;
+                match is_work {
+                    true => hook.start_drain(),
+                    false => Ok(()),
+                }
+            });
+        }
+    }
+}
+
+/// A repository that the agent works in, with what is written there.
+struct Repository {
+    /// The first of its directories that the agent named.
+    directory: AbsolutePath,
+    place: HookPlace,
+    events: Vec<Event>,
 }
 
 /// The input, up to one byte more than is accepted. The rest is read and dropped, so that the agent can write all of it.
@@ -97,11 +211,7 @@ fn read(mut input: impl Read) -> io::Result<Vec<u8>> {
 }
 
 /// Reads four members of the object and no others.
-fn understand(provider: &str, input: &[u8]) -> Told {
-    let input = match parse(input, LIMITS) {
-        Ok(input @ Json::Object(_)) => input,
-        _ => return Told::Damaged(None),
-    };
+fn understand(provider: &str, input: &Json) -> Told {
     let text = |name| input.get(name).and_then(Json::as_str);
     let phase = match text("hook_event_name") {
         Some("SessionStart") => Phase::Start,
@@ -121,11 +231,59 @@ fn understand(provider: &str, input: &[u8]) -> Told {
     let session = session.and_then(|native| SessionKey::new(&format!("{provider}:{native}")));
     match (session, path("transcript_path"), path("cwd")) {
         (Some(session), Some(transcript), Some(cwd)) => Told::Session {
-            phase,
-            session,
-            transcript,
-            cwd,
+            each: vec![Session {
+                phase,
+                session,
+                transcript,
+                cwd,
+            }],
+            has_others: false,
         },
         (_, _, cwd) => Told::Damaged(cwd),
+    }
+}
+
+/// The same for Antigravity, whose conversation can be about several directories: it is a session of each.
+fn of_antigravity(input: &Json) -> Told {
+    let mut paths = Vec::new();
+    // Of a path that is not looked at, and of what is none, nobody knows where it is.
+    let mut has_others = false;
+    let given = input.get("workspacePaths").and_then(Json::as_array);
+    for (at, path) in given.unwrap_or_default().iter().enumerate() {
+        match path.as_str().and_then(AbsolutePath::new) {
+            Some(path) if paths.contains(&path) => {}
+            Some(path) if at < MAX_PATHS => paths.push(path),
+            _ => has_others = true,
+        }
+    }
+    // As for the others, and there is no place to note anything without a path.
+    let transcript = input.get("transcriptPath");
+    if paths.is_empty() || matches!(transcript, None | Some(Json::Null)) {
+        return Told::Nothing;
+    }
+    // No key says which event it is. These come with the end of a turn only.
+    let mut of_stop = ["executionNum", "terminationReason", "fullyIdle"].into_iter();
+    let phase = match of_stop.any(|key| input.get(key).is_some()) {
+        true => Phase::Stop,
+        false => Phase::Start,
+    };
+    let session = input.get("conversationId").and_then(Json::as_str);
+    let session = session.and_then(antigravity::conversation);
+    let session = session.and_then(|id| SessionKey::new(&format!("{ANTIGRAVITY}:{id}")));
+    let transcript = transcript
+        .and_then(Json::as_str)
+        .and_then(AbsolutePath::new);
+    let (Some(session), Some(transcript)) = (session, transcript) else {
+        return Told::Damaged(paths.into_iter().next());
+    };
+    let of = |cwd| Session {
+        phase,
+        session: session.clone(),
+        transcript: transcript.clone(),
+        cwd,
+    };
+    Told::Session {
+        each: paths.into_iter().map(of).collect(),
+        has_others,
     }
 }

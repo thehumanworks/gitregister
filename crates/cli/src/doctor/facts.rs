@@ -5,7 +5,7 @@ use register_host::{
     ObjectFormat, Repo, Store, StoreError,
 };
 
-use super::checks::{self, BinaryFact, Check, NAMES, Outcome, StoreFact};
+use super::checks::{self, BinaryFact, Check, GROK_BUILD, NAMES, Outcome, StoreFact};
 use super::hooks::Hooks;
 use crate::VERSION;
 use crate::machine::Machine;
@@ -87,7 +87,11 @@ impl Facts {
         }
         outcomes.resize(NAMES.len(), skip("needs a repository"));
         let check = |(name, outcome)| Check { name, outcome };
-        NAMES.into_iter().zip(outcomes).map(check).collect()
+        let mut checks: Vec<Check> = NAMES.into_iter().zip(outcomes).map(check).collect();
+        let grok_build = self.inside.as_ref().map(|inside| &inside.hooks);
+        let grok_build = grok_build.and_then(Hooks::grok_build);
+        checks.extend(grok_build.map(|outcome| check((GROK_BUILD, outcome))));
+        checks
     }
 }
 

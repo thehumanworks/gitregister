@@ -88,6 +88,27 @@ fn a_failed_write_leaves_the_old_content_and_no_temporary_file() {
     fs::set_permissions(dir.at("taken"), fs::Permissions::from_mode(0o700)).unwrap();
 }
 
+// REQ-NFR-003, REQ-STORE-007: files that are created together leave no other file, and none waits for the lock of another.
+#[test]
+fn files_that_are_created_together_wait_for_nobody() {
+    let dir = TempDir::new();
+    let paths: Vec<String> = (0..8).map(|number| dir.at(&format!("{number}"))).collect();
+    let files: Vec<(String, &[u8])> = paths.iter().map(|path| (path.clone(), &b"x"[..])).collect();
+    let start = std::time::Instant::now();
+    assert_eq!(host("/").create_all_unsynced(&files), Ok(vec![true; 8]));
+    // One file that waits for another does so for 250 ms.
+    assert!(start.elapsed().as_millis() < 7 * 250);
+    assert_eq!(names(&dir).len(), 8);
+
+    let refused = [
+        (dir.at("8"), &b"x"[..]),
+        (dir.at("9"), b"x"),
+        (dir.at("0/x"), b"x"),
+    ];
+    assert!(host("/").create_all_unsynced(&refused).is_err());
+    assert_eq!(names(&dir).len(), 8);
+}
+
 // REQ-STORE-007: two hooks can choose one name. Exactly one of them has it.
 #[test]
 fn one_of_many_exclusive_writers_wins_and_its_content_is_whole() {

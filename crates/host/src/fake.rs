@@ -302,6 +302,21 @@ impl Host for FakeHost {
         self.put("create", path, bytes.to_vec()).map(|()| true)
     }
 
+    fn create_all_unsynced(&mut self, files: &[(String, &[u8])]) -> Result<Vec<bool>, HostError> {
+        self.begin();
+        let before = (self.files.clone(), self.dirs.clone());
+        let mut created = Vec::new();
+        for (path, bytes) in files {
+            let is_free = !self.files.contains_key(path) && !self.dirs.contains(path);
+            if is_free && let Err(error) = self.put("create", path, bytes.to_vec()) {
+                (self.files, self.dirs) = before;
+                return Err(error);
+            }
+            created.push(is_free);
+        }
+        Ok(created)
+    }
+
     fn replace_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {
         self.begin();
         match self.describe(path, path)?.kind {

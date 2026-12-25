@@ -11,12 +11,14 @@ use crate::install::File;
 use crate::install::agents::{self, Place};
 use crate::install::git_hooks::State;
 use crate::install::git_hooks::setting::Owner;
-use crate::install::{is_on_path, is_program};
+use crate::install::{is_directory, is_on_path, is_program};
 
 /// Everything that is looked at.
 pub struct Hooks {
     git: Result<State, HostError>,
-    agents: [Result<Place, String>; 2],
+    agents: [Result<Place, String>; 3],
+    /// The directory of Grok Build, once Cursor, if one is there.
+    grok_build: Option<String>,
     /// The paths in the hooks where no program is.
     missing: Vec<String>,
     /// Whether `gitregister` on `PATH` runs. Asked only when a hook depends on it.
@@ -47,6 +49,7 @@ impl Hooks {
         let mut hooks = Hooks {
             git: State::look(host, layout),
             agents: Agent::ALL.map(|agent| agents::place(host, agent)),
+            grok_build: grok_build(host),
             missing: Vec::new(),
             is_on_path: None,
             is_bare: layout.is_bare,
@@ -74,7 +77,7 @@ impl Hooks {
                 all.extend(in_effect.by_setting);
             }
         }
-        for place in self.agents.iter().flatten().filter(|place| place.is_found) {
+        for place in self.agents.iter().flatten().filter(|place| is_used(place)) {
             all.extend(place.programs().into_iter().flatten().flatten());
         }
         let mut each: Vec<Program> = Vec::new();
@@ -84,6 +87,14 @@ impl Hooks {
             }
         }
         each
+    }
+
+    /// What is said to a person who has Grok Build. It reads the settings of Claude Code, and nothing here can turn that off.
+    pub fn grok_build(&self) -> Option<Outcome> {
+        let directory = self.grok_build.as_ref()?;
+        Some(ok(format!(
+            "{directory} is there; Grok Build (once Cursor) runs Claude Code's hooks too, and gitregister ignores those calls"
+        )))
     }
 
     /// The outcomes, in the order of the names of the checks.
@@ -304,10 +315,24 @@ fn in_effect(state: &State, at: usize, hook: Hook) -> (InEffect, Option<String>)
     (in_effect, why)
 }
 
+/// Whether the agent is found, or somebody asked for its hooks without that.
+fn is_used(place: &Place) -> bool {
+    place.is_found || place.has_ours()
+}
+
+/// The first directory of the program that is in the user's home.
+fn grok_build(host: &mut impl Host) -> Option<String> {
+    let home = host.env("HOME").filter(|home| home.starts_with('/'))?;
+    let directories =
+        [".cursor", ".grok"].map(|name| format!("{}/{name}", home.trim_end_matches('/')));
+    let mut directories = directories.into_iter();
+    directories.find(|directory| is_directory(host, directory))
+}
+
 fn of_agent(place: &Result<Place, String>, agent: Agent, program: &str) -> Outcome {
     let place = match place {
-        Ok(place) if place.is_found => place,
-        Ok(place) => return Outcome::Skip(format!("{} is not there", place.directory)),
+        Ok(place) if is_used(place) => place,
+        Ok(place) => return Outcome::Skip(place.is_absent.clone()),
         Err(why) => return Outcome::Skip(why.clone()),
     };
     let path = &place.path;
@@ -317,18 +342,23 @@ fn of_agent(place: &Result<Place, String>, agent: Agent, program: &str) -> Outco
         Err(reason) => return warn(format!("{path} cannot be used: {reason}"), init),
     };
     let events = Event::ALL.into_iter().zip(&programs);
+    let events = events.filter(|(event, _)| agent.events().contains(event));
     let missing = events.filter(|(_, program)| program.is_none());
     let missing: Vec<&str> = missing.map(|(event, _)| event.name()).collect();
     if missing.is_empty() {
         return ok(match agent {
-            Agent::ClaudeCode => format!("hooks in {path}"),
+            Agent::ClaudeCode | Agent::Antigravity => format!("hooks in {path}"),
             Agent::Codex => format!(
                 "hooks in {path}; whether you have reviewed them in codex (/hooks), without which it does not run them, cannot be seen from here"
             ),
         });
     }
-    let found = match (&place.file, missing.len() == Event::ALL.len()) {
+    let found = match (&place.file, missing.len() == agent.events().len()) {
         (File::Other { why, .. }, _) => format!("{path} has not all of the hooks, and {why}"),
+        // Nothing in the environment of its commands names the session.
+        (_, true) if agent == Agent::Antigravity => {
+            format!("no hooks in {path}, so its sessions are not recorded by themselves")
+        }
         (_, true) => format!("no hooks in {path}, so its sessions are found only by their commits"),
         (_, false) => format!("{path} has no hook for {}", missing.join(", ")),
     };

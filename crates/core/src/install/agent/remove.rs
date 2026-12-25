@@ -1,16 +1,9 @@
 //! Removing the handlers of `init` from an agent's file, and what is empty because of that.
 
 use super::layout::{WAS_EMPTY, elements, gap};
-use super::{Agent, Edit, Reason, apply, events, is_ours, read};
+use super::{Edit, Reason, apply, events, is_ours, read};
 use crate::install::Change;
 use crate::json::Located;
-
-/// The file of `agent` without the handlers that a version of `init` wrote. A group, an event and the object `hooks` go
-/// too when nothing else is in them. For a file that `add` changed and nobody else, that is what `add` was given; for
-/// one that `add` made, it is an empty object.
-pub fn remove(file: &[u8], agent: Agent) -> Result<Change, Reason> {
-    remove_at(file, agent.key())
-}
 
 /// `remove` for a file that has the events under `key`, or at the top.
 pub(super) fn remove_at(file: &[u8], key: Option<&str>) -> Result<Change, Reason> {
@@ -30,16 +23,31 @@ pub(super) fn remove_at(file: &[u8], key: Option<&str>) -> Result<Change, Reason
         });
         fate = thin(file, &top, fates.collect());
     }
+    Ok(left(file, &top, fate))
+}
+
+/// The file without the members `name` of the object `top` that it holds.
+pub(super) fn without_member(file: &[u8], top: &Located, name: &str) -> Change {
+    let members = top.as_object().unwrap_or_default().iter();
+    let fates = members.map(|member| match member.key == name {
+        true => Fate::Goes,
+        false => Fate::Stays(Vec::new()),
+    });
+    left(file, top, thin(file, top, fates.collect()))
+}
+
+/// What is left of the file when its top value has this fate.
+fn left(file: &[u8], top: &Located, fate: Fate) -> Change {
     let edits = match fate {
         Fate::Stays(edits) => edits,
         // The top value itself stays.
         Fate::Goes => vec![cut(top.start.saturating_add(1), top.end.saturating_sub(1))],
     };
-    Ok(if edits.is_empty() {
+    if edits.is_empty() {
         Change::Unchanged
     } else {
         Change::Write(apply(file, &edits))
-    })
+    }
 }
 
 /// The places and the texts of the commands of the handlers in the groups of an event.

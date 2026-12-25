@@ -277,7 +277,7 @@ pub const AGENT: Opt = Opt {
         kind: Kind::Text,
     }),
     repeats: true,
-    summary: "Only this agent, found or not: claude-code or codex",
+    summary: "Only this one, found or not: claude-code, codex, antigravity",
 };
 
 pub const NO_AGENTS: Opt = Opt {
@@ -386,7 +386,7 @@ pub const COMMANDS: &[Command] = &[
         help: &[
             "Creates the register, a private repository inside the Git directory, where sessions and their links to commits are kept, and installs the hooks that fill it. Nothing is sent anywhere. Running it again puts right what is missing.",
             "Git hooks: files of their own where the repository has no hooks; else settings in its configuration, which Git 2.54 and later runs beside your hooks; else lines in your hook scripts. A directory that core.hooksPath names is changed only with --shared-hooks.",
-            "Agent hooks: Claude Code's settings.json and Codex's hooks.json in your home, which serve every repository, if the agent's directory is there. Codex runs them after you have reviewed them with /hooks.",
+            "Agent hooks: Claude Code's settings.json and the hooks.json of Codex and of Antigravity in your home, which serve every repository, if the agent's directory is there. Codex runs them after you have reviewed them with /hooks.",
             "The exit status is 1 when something was not possible; the rest is done.",
         ],
     },

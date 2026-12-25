@@ -95,13 +95,36 @@ impl Layout {
         format!("{open}{}{}{close}", elements.join(","), self.line())
     }
 
-    /// A group with one handler that runs `command`.
-    pub fn group(&self, command: &str) -> String {
+    /// A handler that runs `command` and has this many seconds, or those that the agent gives any.
+    fn handler(&self, command: &str, timeout: Option<u64>) -> String {
         let mut quoted = String::new();
         write_string(command, &mut quoted);
         let kind = |_: &Layout| "\"type\": \"command\"".to_string();
         let command = |_: &Layout| format!("\"command\": {quoted}");
-        let handler = |layout: &Layout| layout.container(['{', '}'], &[&kind, &command]);
+        let timeout = timeout.map(|seconds| move |_: &Layout| format!("\"timeout\": {seconds}"));
+        let mut members: Vec<&dyn Fn(&Layout) -> String> = vec![&kind, &command];
+        members.extend(timeout.iter().map(|one| one as &dyn Fn(&Layout) -> String));
+        self.container(['{', '}'], &members)
+    }
+
+    /// The member `name` with these events, each with one handler.
+    pub fn named(&self, name: &str, events: &[Event], command: &str, timeout: u64) -> String {
+        let event = |event: Event| {
+            move |layout: &Layout| {
+                let handler = |layout: &Layout| layout.handler(command, Some(timeout));
+                let handlers = layout.container(['[', ']'], &[&handler]);
+                format!("\"{}\": {handlers}", event.name())
+            }
+        };
+        let events: Vec<_> = events.iter().copied().map(event).collect();
+        let events = events.iter().map(|one| one as &dyn Fn(&Layout) -> String);
+        let events: Vec<_> = events.collect();
+        format!("\"{name}\": {}", self.container(['{', '}'], &events))
+    }
+
+    /// A group with one handler that runs `command`.
+    pub fn group(&self, command: &str) -> String {
+        let handler = |layout: &Layout| layout.handler(command, None);
         let hooks =
             |layout: &Layout| format!("\"hooks\": {}", layout.container(['[', ']'], &[&handler]));
         self.container(['{', '}'], &[&hooks])

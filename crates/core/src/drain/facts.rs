@@ -7,7 +7,7 @@
 //!
 //! ```
 //! use register_core::drain::{Reader, Stated};
-//! let _: Reader = |_format, _redacted| None::<Stated>;
+//! let _: Reader = |_format, _given, _redacted| None::<Stated>;
 //! ```
 //!
 //! and one that holds on to other bytes is not:
@@ -15,7 +15,7 @@
 //! ```compile_fail,E0308
 //! use register_core::drain::{Reader, Stated};
 //! let source = b"the file as it is".to_vec();
-//! let _: Reader = |_format, _redacted| (source.len() > 1).then(|| None::<Stated>).flatten();
+//! let _: Reader = |_format, _given, _redacted| (source.len() > 1).then(|| None::<Stated>).flatten();
 //! ```
 
 use std::fmt;
@@ -25,6 +25,7 @@ use register_kernel::canonical::Value;
 use register_kernel::redact::Redacted;
 
 use super::state::{self, Parsed, State, StateError, field, object, optional, text};
+use crate::capture::Given;
 use crate::event::AbsolutePath;
 use crate::ids::{SessionKey, SnapshotId, Time};
 use crate::link::{self, HexWords};
@@ -69,9 +70,9 @@ pub struct StatedCall {
     pub words: Option<HexWords>,
 }
 
-/// Reads a stored transcript in the named format, or gives none when it is not one. This crate has no readers, so the
-/// caller gives one.
-pub type Reader = fn(format: &str, transcript: &Redacted) -> Option<Stated>;
+/// Reads a stored transcript in the named format, with what is known of it from elsewhere, or gives none when it is not one.
+/// This crate has no readers, so the caller gives one.
+pub type Reader = fn(format: &str, given: Given<'_>, transcript: &Redacted) -> Option<Stated>;
 
 /// What the link decision needs to know about one session.
 #[derive(Clone, PartialEq, Eq)]
@@ -109,10 +110,11 @@ impl SessionFacts {
     pub fn read(
         snapshot: SnapshotId,
         format: &str,
+        given: Given<'_>,
         transcript: &Redacted,
         read: Reader,
     ) -> Option<SessionFacts> {
-        let mut stated = read(format, transcript)?;
+        let mut stated = read(format, given, transcript)?;
         let spare_edits = stated.edits.len().saturating_sub(MAX_EDITS);
         stated.edits.drain(..spare_edits);
         let spare_calls = stated.calls.len().saturating_sub(MAX_CALLS);

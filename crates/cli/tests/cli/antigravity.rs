@@ -7,10 +7,10 @@ use register_core::json::{Json, write as written};
 use crate::import::{EXAMPLE, word};
 use crate::{Fixture, Ran, write};
 
-const ID: &str = "5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5";
+pub const ID: &str = "5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5";
 
 /// A conversation with an edit of `file`, and a text that the file that is cut has not whole.
-fn conversation(file: &str, text: &str) -> String {
+pub fn conversation(file: &str, text: &str) -> String {
     let line = |index: u64, kind: &str, members: &str| {
         format!(
             r#"{{"step_index":{index},"source":"MODEL","type":"{kind}","status":"DONE","created_at":"2026-12-01T10:00:0{index}Z",{members}}}"#

@@ -4,12 +4,13 @@ use std::collections::BTreeMap;
 use std::slice::from_ref;
 
 use register_core::capture::{
-    Captured, Decision, Prepared, Stored as StoredTranscript, Writing, decide, to_compare,
+    Captured, Decision, Prepared, Stored as StoredTranscript, Writing, decide, scope_after,
+    to_compare,
 };
 use register_core::ids::{CommitId, SessionId, SessionKey, SnapshotId, Time};
 use register_core::ledger::{Ledger, SessionState};
 use register_core::plan::PlanError;
-use register_core::record::Manifest;
+use register_core::record::{Manifest, Scope};
 use register_core::session_tree::{MAX_SNAPSHOTS, SessionTreeProblem};
 use register_host::{Applied, Host, Layout, LedgerPart, Locked, Store, StoreError};
 
@@ -174,7 +175,8 @@ fn try_once(
             without_writing(outcome, content, state)
         }
         Decision::Known { snapshot } => {
-            let content = Content::new(prepared, snapshot);
+            let scope = scope_after(prepared, &known);
+            let content = Content::new(prepared, snapshot, scope);
             without_writing(Outcome::Known, Some(content), None)
         }
         Decision::Write(writing) => {
@@ -203,7 +205,8 @@ fn written(seen: &Seen, prepared: &Prepared<'_>, writing: Writing) -> Stored {
         ..
     } = writing;
     let is_new = record.is_some();
-    let content = Content::new(prepared, manifest.snapshot_id().clone());
+    let scope = manifest.body().scope();
+    let content = Content::new(prepared, manifest.snapshot_id().clone(), scope);
     let outcome = match is_new {
         true => Outcome::Captured,
         false => Outcome::Completed,
@@ -246,8 +249,8 @@ impl Content {
         }
     }
 
-    /// What a capture is about, which is or would be `snapshot`.
-    fn new(prepared: &Prepared<'_>, snapshot: SnapshotId) -> Content {
+    /// What a capture is about, which is or would be `snapshot` with this scope.
+    fn new(prepared: &Prepared<'_>, snapshot: SnapshotId, scope: Scope) -> Content {
         let mut kinds: BTreeMap<&'static str, u64> = BTreeMap::new();
         for one in prepared.found() {
             *kinds.entry(one.kind).or_default() += 1;
@@ -257,7 +260,7 @@ impl Content {
             bytes: prepared.bytes(),
             redactions: prepared.found().len() as u64,
             kinds: Some(kinds.into_iter().collect()),
-            scope: prepared.scope(),
+            scope,
         }
     }
 }

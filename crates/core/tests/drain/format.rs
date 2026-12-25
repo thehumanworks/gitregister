@@ -81,7 +81,11 @@ pub fn read_for_capture(
     _: &str,
     _: capture::Given<'_>,
     transcript: &Redacted,
-) -> Option<capture::Facts> {
+) -> Result<capture::Facts, capture::Unread> {
+    captured(transcript).ok_or(capture::Unread::NoTranscript)
+}
+
+fn captured(transcript: &Redacted) -> Option<capture::Facts> {
     let lines = lines(transcript);
     let session = SessionKey::new(text(lines.first()?, "session")?)?;
     Some(capture::Facts {
@@ -110,8 +114,17 @@ pub fn read_for_capture(
     })
 }
 
+/// What is known of a transcript that says everything itself.
+pub fn given(session: &SessionKey) -> capture::Given<'_> {
+    capture::Given {
+        session,
+        path: None,
+        directory: None,
+    }
+}
+
 /// What the link decision reads.
-pub fn read_facts(_: &str, transcript: &Redacted) -> Option<Stated> {
+pub fn read_facts(_: &str, _: capture::Given<'_>, transcript: &Redacted) -> Option<Stated> {
     let lines = lines(transcript);
     let cwd: Arc<str> = Arc::from(HERE);
     let edits = lines.iter().filter_map(|line| {

@@ -166,14 +166,19 @@ fn a_worktree_in_the_directory_of_an_agent_is_the_repository() {
         git(main, &["worktree", "add", "-q", &side, "side"]);
         let plan = format!("{own}/plans/p.md");
         let beside = format!("{own}/worktrees/two/code/a");
-        for (cwd, files, expected) in [
+        for (number, (cwd, files, expected)) in [
             (&side, &["a", &format!("{side}/b")][..], "repo"),
             (main, &[&format!("{side}/b")], "repo"),
             (&side, &[&beside], "mixed"),
             (&side, &[&plan], of_plan),
             (main, &[&plan], of_plan),
-        ] {
-            fixture.put(claude_session(cwd, files));
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            // A session of its own for each, because one that is stored keeps the scope that it has.
+            let content = claude_session(cwd, files);
+            fixture.put(content.replace("0c1d2e3f4a5b", &format!("{number:012}")));
             let machine = with(main, &[("HOME", &home)]);
             let ran = run_on(&["import", "--json", &fixture.transcript()], machine);
             let json = ran.json();

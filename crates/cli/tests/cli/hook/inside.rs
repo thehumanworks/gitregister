@@ -155,6 +155,74 @@ fn the_drain_is_started_once_for_what_waits() {
     }
 }
 
+// REQ-PRIV-004, REQ-CAPTURE-009: a drain that sees one of two directories does not know that a file in the other one is
+// excluded. So there is one for a repository, after all of its events.
+#[test]
+fn the_drain_is_started_after_the_events_of_all_paths() {
+    let given = String::from_utf8(input("antigravity-stop.json", "/code")).unwrap();
+    let paths = "[\"/code\",\"/code/private\",\"/code/other\"]";
+    let mut machine = machine(Writes::Kept);
+    machine.host.env.clear();
+    let given = given.replace("[\"/code\"]", paths);
+    machine.input = Box::new(io::Cursor::new(given.into_bytes()));
+    run(&mut machine, &["agent", "antigravity"]);
+    let calls = machine.calls.iter();
+    let calls = calls.filter(|call| call.starts_with("create") || call.starts_with("start"));
+    let calls: Vec<&String> = calls.collect();
+    // One call for all of them, so nothing is between two names.
+    let names = [0, 1, 2].map(name).join(" ");
+    let expected = [format!("create {names}"), "start [\"drain\"]".to_string()];
+    assert_eq!(calls, expected.iter().collect::<Vec<_>>());
+}
+
+// REQ-CAPTURE-009, FORMATS section 6: what one call of a hook says has one time, in the names and in the events.
+#[test]
+fn the_events_of_one_call_have_one_time() {
+    let given = String::from_utf8(input("antigravity-stop.json", "/code")).unwrap();
+    let given = given.replace("[\"/code\"]", "[\"/code\",\"/code/a\",\"/code/b\"]");
+    let mut machine = machine(Writes::Kept);
+    machine.host.env.clear();
+    machine.ticks.0 = 1;
+    machine.input = Box::new(io::Cursor::new(given.into_bytes()));
+    run(&mut machine, &["agent", "antigravity"]);
+    let created = machine.calls.iter().find(|call| call.starts_with("create"));
+    let paths: Vec<&str> = created.unwrap().split(' ').skip(1).collect();
+    assert_eq!(paths.len(), 3);
+    for path in paths {
+        let name = path.rsplit_once('/').unwrap().1;
+        let text = std::str::from_utf8(machine.host.file(path).unwrap()).unwrap();
+        let second = name[..20].parse::<u64>().unwrap() / 1_000_000_000;
+        assert!(text.contains(&format!("\"at\":{second},")), "{path} {text}");
+        assert_eq!(second, 1_800_000_001);
+    }
+}
+
+// REQ-CAPTURE-009: of several events only those whose name is taken get another one, and each is there once.
+#[test]
+fn an_event_whose_name_is_taken_gets_another() {
+    for taken in [vec![1], vec![0, 1, 2], vec![0, 3]] {
+        let given = String::from_utf8(input("antigravity-stop.json", "/code")).unwrap();
+        let given = given.replace("[\"/code\"]", "[\"/code\",\"/code/a\",\"/code/b\"]");
+        let mut machine = machine(Writes::Kept);
+        machine.host.env.clear();
+        for number in &taken {
+            let path = name(*number);
+            machine.host.write_file_atomic(&path, b"taken").unwrap();
+        }
+        machine.input = Box::new(io::Cursor::new(given.into_bytes()));
+        run(&mut machine, &["agent", "antigravity"]);
+        let files = (0..16).filter_map(|number| machine.host.file(&name(number)));
+        let texts = files.map(|bytes| std::str::from_utf8(bytes).unwrap());
+        let (old, new): (Vec<_>, Vec<_>) = texts.partition(|text| *text == "taken");
+        assert_eq!((old.len(), new.len()), (taken.len(), 3), "{taken:?}");
+        for cwd in ["/code", "/code/a", "/code/b"] {
+            let cwd = format!("\"cwd\":\"{cwd}\"");
+            assert_eq!(new.iter().filter(|text| text.contains(&cwd)).count(), 1);
+        }
+        assert_eq!((machine.host.spawned.len(), log(&machine)), (1, ""));
+    }
+}
+
 // REQ-LINK-005: the message is read, and nothing else is.
 #[test]
 fn the_trailer_reads_the_message_and_one_setting() {
@@ -233,6 +301,8 @@ fn pairs_are_not_kept_in_memory() {
 fn the_drain_works_on_the_repository_of_the_hook() {
     let fixture = Fixture::with_store("sha1");
     let code = &fixture.code;
+    let other = Fixture::with_store("sha256");
+    let git_dir = format!("{}/.git", other.code);
     let said = fixture.dir.at("said");
     let program = fixture.dir.at("program");
     let body = format!(
@@ -249,6 +319,13 @@ fn the_drain_works_on_the_repository_of_the_hook() {
         (
             "/",
             vec![],
+            vec!["hook", "agent", "claude-code"],
+            input("claude-code-stop.json", code),
+        ),
+        // What the agent was started with names another repository.
+        (
+            "/",
+            vec![("GIT_DIR", &*git_dir), ("GIT_WORK_TREE", &*other.code)],
             vec!["hook", "agent", "claude-code"],
             input("claude-code-stop.json", code),
         ),
@@ -269,6 +346,7 @@ fn the_drain_works_on_the_repository_of_the_hook() {
             most_messages: usize::MAX,
             writes: Writes::Kept,
             input: Box::new(io::Cursor::new(given)),
+            ticks: (0, Cell::new(0)),
         };
         let place = {
             let directory = if cwd == "/" {

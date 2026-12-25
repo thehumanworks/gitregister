@@ -15,7 +15,7 @@ use crate::make::{link, session};
 use crate::plant::{self, file, ledger_format};
 use crate::{Fixture, Ran, TempDir, git, make_repository, plain_env, real, run_on, take, write};
 
-const NAMES: [&str; 13] = [
+const NAMES: [&str; 14] = [
     "git",
     "repository",
     "store",
@@ -29,6 +29,7 @@ const NAMES: [&str; 13] = [
     "hook program",
     "claude-code",
     "codex",
+    "antigravity",
 ];
 
 /// The lines of a check: its result, what was found, and the fix.

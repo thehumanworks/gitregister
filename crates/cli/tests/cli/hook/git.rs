@@ -185,20 +185,23 @@ fn the_worktree_is_the_one_of_the_commit() {
         ("GIT_INDEX_FILE", &index),
     ];
     let sub = format!("{code}/sub");
-    for (cwd, env, worktree) in [
-        (sub.as_str(), &[][..], code),
-        (
-            code,
-            &[("GIT_DIR", ".git"), ("GIT_INDEX_FILE", ".git/index")],
-            code,
-        ),
-        (outside, &full, code),
-        (&sub, &full, code),
-        (&linked, &[], &linked),
-    ] {
-        git_in(cwd, &args, env);
-        let expected = commit(worktree, &id(worktree, "HEAD"), "");
-        assert_eq!(timeless(&wired.take()), [expected], "{cwd} {env:?}");
+    for path in super::paths() {
+        for (cwd, env, worktree) in [
+            (sub.as_str(), &[][..], code),
+            (
+                code,
+                &[("GIT_DIR", ".git"), ("GIT_INDEX_FILE", ".git/index")],
+                code,
+            ),
+            (outside, &full, code),
+            (&sub, &full, code),
+            // Git itself names the directory of the worktree in `GIT_DIR` for the hook.
+            (&linked, &[], &linked),
+        ] {
+            git_in(cwd, &args, &[&[("PATH", path.as_str())], env].concat());
+            let expected = commit(worktree, &id(worktree, "HEAD"), "");
+            assert_eq!(timeless(&wired.take()), [expected], "{cwd} {env:?}");
+        }
     }
     git_in(
         &linked,

@@ -1,18 +1,19 @@
 //! Looking at one transcript: as far as `capture::decide`, in the order that `LookAt` gives.
 
+mod facts;
+
 use std::collections::{BTreeMap, BTreeSet};
 
-use register_adapters::Format;
+use register_adapters::{AdapterError, Format};
 use register_core::capture::{
-    Captured, Decision, Neutral, Part, Prepared, Settings, Source, Stored, decide, prepare,
-    to_compare,
+    Captured, Decision, Given, Neutral, Part, Prepared, Settings, Source, Stored, decide,
+    is_to_be_mixed, prepare, to_compare,
 };
-use register_core::drain::round::{Directory, Stock};
+use register_core::drain::round::{Directory, LookAt, Stock};
 use register_core::drain::{Fault, Looked, Parsed, Refused, SessionFacts};
 use register_core::event::AbsolutePath;
-use register_core::ids::{CommitId, SessionId, SessionKey, SnapshotId, Time};
+use register_core::ids::{CommitId, SessionId, SessionKey};
 use register_core::ledger::{Ledger, SessionState};
-use register_core::redaction::{Options, redact_transcript};
 use register_host::SnapshotFiles;
 
 use super::arena::Arena;
@@ -33,12 +34,11 @@ use crate::worktrees;
 /// has to take are not refused for it.
 const MAX_HELD: usize = 64 * 1024 * 1024;
 
-/// The most bytes of `state/facts/<session id>` (FORMATS section 6).
-const MAX_FACTS: u64 = 32 * 1024 * 1024;
-
 /// A file that was read, with what a capture borrows of it.
 pub struct Taken {
     session: SessionKey,
+    directory: Option<String>,
+    is_outside: bool,
     bytes: Vec<u8>,
     /// The first file.
     file: Part,
@@ -67,8 +67,8 @@ pub struct Looker<'l, 'r, 'p, 's: 'p, M> {
     pub stock: BTreeMap<SessionKey, Stock<'p>>,
     /// The files `captured/` and `facts/` that a newer version wrote. They are left as they are.
     pub newer: BTreeSet<(Directory, SessionId)>,
-    /// The files that were read, as they were then.
-    pub read: BTreeMap<SessionKey, BTreeSet<Seen>>,
+    /// The files that were read, as they were then, and whether it was known that the session was outside.
+    pub read: BTreeMap<SessionKey, (BTreeSet<Seen>, bool)>,
     /// How many bytes it holds.
     pub held: usize,
 }
@@ -78,6 +78,8 @@ pub struct Looker<'l, 'r, 'p, 's: 'p, M> {
 /// files in each round and never come to those after them.
 pub struct Known {
     pub files: BTreeSet<Seen>,
+    /// Whether it was known then that the session was outside.
+    pub is_outside: bool,
     pub looked: Looked,
 }
 
@@ -159,67 +161,18 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
         view.look_for(self.machine, layout, snapshots);
     }
 
-    /// The file that this clone captured the session from.
-    pub fn captured_from(&self, session: &SessionKey) -> Option<AbsolutePath> {
-        AbsolutePath::new(&self.captured.get(session)?.path)
-    }
-
-    /// The facts of a current snapshot of a session whose file cannot be used. The link decision is made from what is stored
-    /// (ARCHITECTURE section 5.2), so it does not need the file.
-    pub fn stored_facts(&mut self, session: &SessionKey) -> Option<SessionFacts> {
-        let captured = self.captured.get(session).map(|one| one.snapshot.clone());
-        let current = self.view()?.state(session)?.current();
-        let captured = captured.filter(|snapshot| current.contains(snapshot));
-        let snapshot = captured.or_else(|| current.first().cloned())?;
-        if let Some(facts) = self.facts(session)
-            && *facts.snapshot() == snapshot
-        {
-            return Some(facts);
-        }
-        let mut store = open(self.machine, self.around.layout);
-        let content = store
-            .read_session_content(session, Some(&snapshot))
-            .ok()??;
-        self.facts_of(session, snapshot, content.transcript()?)
-    }
-
-    /// The facts of a transcript that the store has. It is redacted, and only what the kernel redacted is read for facts,
-    /// so it is redacted once more, which finds nothing new, or what the rules of today find.
-    fn facts_of(
-        &self,
-        session: &SessionKey,
-        snapshot: SnapshotId,
-        transcript: &[u8],
-    ) -> Option<SessionFacts> {
-        let options = Options {
-            custom: self.around.config.rules.custom(),
-            // It was within the limit when it was stored.
-            max_bytes: usize::MAX,
-            line: limits(&self.around.config).line,
-        };
-        let redacted = redact_transcript(transcript, &options).ok()?;
-        let format = format_of(session).as_str();
-        SessionFacts::read(snapshot, format, &redacted.transcript, stated)
-    }
-
-    /// Looks at the transcript of a session, which these files are together. `last` is the time of its last event.
-    pub fn look(
-        &mut self,
-        session: &SessionKey,
-        files: &[String],
-        last: Time,
-        is_required: bool,
-    ) -> Looked {
-        let looked = self.try_look(session, files, last, is_required);
+    /// Looks at the transcript of a session, which these files are together: the one that `ask` is about, or one that it
+    /// started.
+    pub fn look(&mut self, ask: &LookAt<'_>, session: &SessionKey, files: &[String]) -> Looked {
+        let looked = self.try_look(ask, session, files);
         looked.unwrap_or_else(Looked::Failed)
     }
 
     fn try_look(
         &mut self,
+        ask: &LookAt<'_>,
         session: &SessionKey,
         files: &[String],
-        last: Time,
-        is_required: bool,
     ) -> Result<Looked, Fault> {
         let layout = self.around.layout;
         let view = self.view.as_mut().ok_or(Fault::Git)?;
@@ -248,11 +201,16 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
             let captured = captured.as_ref().map(|captured| &captured.snapshot);
             captured == Some(facts.snapshot())
         };
-        if let Some(facts) = facts.filter(is_of_it) {
+        // What the last capture says of the scope is not true any more. Then the files are read, although they are the same.
+        let is_to_be_mixed = is_to_be_mixed(ask.is_outside, state.as_ref());
+        if let Some(facts) = facts.filter(is_of_it).filter(|_| !is_to_be_mixed) {
             return Ok(Looked::AsCaptured(facts));
         }
         let known = self.around.known.get(session);
-        if let Some(known) = known.filter(|known| known.files == seen(&found)) {
+        // An event since then can have said that the session was outside.
+        let is_known =
+            |known: &&Known| known.files == seen(&found) && (known.is_outside || !is_to_be_mixed);
+        if let Some(known) = known.filter(is_known) {
             return Ok(known.looked.clone());
         }
         // Somebody can have paused the capture since the last one.
@@ -269,7 +227,7 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
         }
         // After redaction it has about as many bytes again.
         let needed = size.saturating_mul(2).saturating_add(self.held);
-        if !is_required && self.held > 0 && needed > MAX_HELD {
+        if !ask.is_required && self.held > 0 && needed > MAX_HELD {
             return Ok(Looked::NoRoom);
         }
         // The clock comes first, so that every change after the reading is later than that.
@@ -277,16 +235,29 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
         let Some((bytes, found)) = read_parts(self.machine, session, found, limit)? else {
             return Ok(Looked::Refused(Refused::TooLarge));
         };
-        self.read.insert(session.clone(), seen(&found));
+        self.read
+            .insert(session.clone(), (seen(&found), ask.is_outside));
         let format = format_of(session);
-        match read::header(&bytes, Some(format.as_str())) {
-            Ok((_, stated)) if stated == *session => {}
+        let given = Given {
+            session,
+            path: found.first().map(|(path, _)| path.as_str()),
+            directory: ask.directory().map(AbsolutePath::as_str),
+        };
+        let known = read::known(given);
+        match read::session(&bytes, format, known) {
+            Ok(stated) if stated == *session => {}
+            // It counts as one with too many lines. Which files it changed cannot be told either.
+            Err(AdapterError::TooManyEntries { .. }) => {
+                return Ok(Looked::Refused(Refused::Limit));
+            }
             _ => return Ok(Looked::Refused(Refused::OtherSession)),
         }
-        let is_excluded = read::is_excluded(
+        let directories = ask.directories.iter();
+        let directories: Vec<&str> = directories.map(|one| one.as_str()).collect();
+        let is_excluded = read::is_excluded_known(
             self.machine,
-            &bytes,
-            format,
+            (&bytes, format, known),
+            &directories,
             &self.around.config.exclude,
             &self.around.worktrees,
             &mut self.around.paths,
@@ -299,6 +270,8 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
         let mut parts = parts(&found, read_at).into_iter();
         let taken = self.taken.add(Taken {
             session: session.clone(),
+            directory: given.directory.map(str::to_string),
+            is_outside: ask.is_outside,
             bytes,
             file: parts.next().ok_or(Fault::Missing)?,
             parts: parts.collect(),
@@ -309,10 +282,12 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
             bytes: &taken.bytes,
             size: taken.file.bytes,
             parts: &taken.parts,
-            modified: last,
+            modified: ask.last,
             settled: taken.file.modified,
             format: format.as_str(),
             session: &taken.session,
+            directory: taken.directory.as_deref(),
+            is_outside: taken.is_outside,
         };
         let settings = Settings {
             rules: &self.around.config.rules,
@@ -354,11 +329,11 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
         let facts = match &longer {
             Some(Stored { transcript, .. }) => match self.facts(session) {
                 Some(facts) if facts.snapshot() == snapshot => Some(facts),
-                _ => self.facts_of(session, snapshot.clone(), transcript),
+                _ => self.facts_of(given, snapshot.clone(), transcript),
             },
             None => {
                 let transcript = prepared.transcript();
-                SessionFacts::read(snapshot.clone(), format.as_str(), transcript, stated)
+                SessionFacts::read(snapshot.clone(), format.as_str(), given, transcript, stated)
             }
         };
         let Some(facts) = facts else {
@@ -398,21 +373,6 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
         }
         if let Some(neutral) = self.neutral.get(format.as_str()) {
             prepared.decide_scope(&directories, &files, worktrees, neutral);
-        }
-    }
-
-    /// What `facts/` has of the session. A file that is damaged or cannot be read counts as none.
-    fn facts(&mut self, session: &SessionKey) -> Option<SessionFacts> {
-        let id = session.id();
-        let register = self.around.layout.register();
-        let path = format!("{register}/state/facts/{}", id.as_str());
-        let bytes = self.machine.read_file(&path, MAX_FACTS).ok()?;
-        match SessionFacts::parse(&bytes).ok()? {
-            Parsed::Known(facts) => Some(facts),
-            Parsed::Newer => {
-                self.newer.insert((Directory::Facts, id.clone()));
-                None
-            }
         }
     }
 }

@@ -2,8 +2,10 @@
 
 use std::collections::BTreeSet;
 
-use register_adapters::{Format, Known, Limits, detect, entries_known, facts_known, tried_files};
-use register_core::capture::{Exclude, Facts, Given};
+use register_adapters::{
+    AdapterError, Format, Known, Limits, detect, entries_known, facts_known, tried_files,
+};
+use register_core::capture::{Exclude, Facts, Given, Unread};
 use register_core::ids::SessionKey;
 use register_host::Host;
 use register_kernel::redact::Redacted;
@@ -19,11 +21,6 @@ pub fn format(bytes: &[u8], asked: Option<&str>) -> Result<Format, String> {
     }
 }
 
-/// The format and the session of a file that states its session, by its first lines and before redaction.
-pub fn header(bytes: &[u8], asked: Option<&str>) -> Result<(Format, SessionKey), String> {
-    header_known(bytes, asked, Known::default())
-}
-
 /// The format and the session of any file, by its first lines and by what is known of it.
 pub fn header_known(
     bytes: &[u8],
@@ -31,23 +28,43 @@ pub fn header_known(
     known: Known<'_>,
 ) -> Result<(Format, SessionKey), String> {
     let format = format(bytes, asked)?;
-    let entries = entries_known(format, bytes, Limits::TRANSCRIPT, known);
-    let entries = entries.map_err(|error| format!("the file cannot be imported: {error}."))?;
-    Ok((format, entries.header().session.clone()))
+    let session = session(bytes, format, known);
+    let session = session.map_err(|error| format!("the file cannot be imported: {error}."))?;
+    Ok((format, session))
 }
 
-/// The facts of a redacted transcript, as a capture asks for them.
-pub fn facts(format: &str, given: Given<'_>, transcript: &Redacted) -> Option<Facts> {
-    let format = Format::parse(format).ok()?;
-    let known = Known {
+/// The session of a file of this format, before redaction.
+pub fn session(bytes: &[u8], format: Format, known: Known<'_>) -> Result<SessionKey, AdapterError> {
+    let entries = entries_known(format, bytes, Limits::TRANSCRIPT, known)?;
+    Ok(entries.header().session.clone())
+}
+
+/// What is known of a transcript from outside, as the adapters take it.
+pub fn known(given: Given<'_>) -> Known<'_> {
+    Known {
         session: Some(given.session.native()),
         path: given.path,
         directory: given.directory,
-    };
+    }
+}
+
+/// The facts of a redacted transcript, as a capture asks for them.
+pub fn facts(format: &str, given: Given<'_>, transcript: &Redacted) -> Result<Facts, Unread> {
+    let format = Format::parse(format).map_err(|_| Unread::NoTranscript)?;
     let is_session_given = !format.states_session();
-    let facts = facts_known(format, transcript.as_bytes(), Limits::TRANSCRIPT, known).ok()?;
+    let facts = facts_known(
+        format,
+        transcript.as_bytes(),
+        Limits::TRANSCRIPT,
+        known(given),
+    );
+    let facts = facts.map_err(|error| match error {
+        // A format can count more than its lines (FORMATS section 5.5).
+        AdapterError::TooManyEntries { limit } => Unread::TooManyLines { limit },
+        _ => Unread::NoTranscript,
+    })?;
     let directories = facts.directories.items.iter();
-    Some(Facts {
+    Ok(Facts {
         session: facts.session,
         is_session_given,
         parent: facts.parent,
@@ -72,24 +89,13 @@ pub fn facts(format: &str, given: Given<'_>, transcript: &Redacted) -> Option<Fa
     })
 }
 
-/// Whether the session of a file that states its session changed a file that is excluded: see [`is_excluded_known`].
-pub fn is_excluded(
-    host: &mut impl Host,
-    bytes: &[u8],
-    format: Format,
-    exclude: &Exclude,
-    worktrees: &[String],
-    paths: &mut RealPaths,
-) -> bool {
-    let file = (bytes, format, Known::default());
-    is_excluded_known(host, file, exclude, worktrees, paths)
-}
-
 /// Whether the session changed a file that is excluded, or can have, by its name in the transcript or by where that leads
-/// now. The names are those of the source, because redaction can change a name, and all that leaves here is yes or no.
+/// now. A name that is not absolute is tried from each of `directories` too: nothing says in which directory of the session
+/// the agent meant it. The names are those of the source, because redaction can change a name, and all that leaves here is yes or no.
 pub fn is_excluded_known(
     host: &mut impl Host,
     (bytes, format, known): (&[u8], Format, Known<'_>),
+    directories: &[&str],
     exclude: &Exclude,
     worktrees: &[String],
     paths: &mut RealPaths,
@@ -108,11 +114,18 @@ pub fn is_excluded_known(
     let exclude = exclude.with_real_roots(&roots);
     let mut places = BTreeSet::new();
     for (file, directory) in files {
-        let directory = directory.as_deref();
-        if exclude.matches(&file, directory, worktrees) {
-            return true;
+        // An absolute name is the same from everywhere.
+        let others = match file.starts_with('/') {
+            true => &[][..],
+            false => directories,
+        };
+        let others = others.iter().copied().map(Some);
+        for directory in [directory.as_deref()].into_iter().chain(others) {
+            if exclude.matches(&file, directory, worktrees) {
+                return true;
+            }
+            places.extend(Exclude::places(&file, directory, worktrees));
         }
-        places.extend(Exclude::places(&file, directory, worktrees));
     }
     let mut places = places.iter();
     places.any(|place| exclude.matches(&paths.of(host, place), None, worktrees))
@@ -168,6 +181,40 @@ mod tests {
         assert!(facts.directories.is_empty());
     }
 
+    // REQ-STORE-005, REQ-CAPTURE-004: a call counts as a line, and that there are too many is the reason that `prepare` gets.
+    // What is no transcript is another one.
+    #[test]
+    fn too_many_entries_are_too_many_lines() {
+        let calls = vec![r#"{"name":""}"#; 500_001].join(",");
+        let line = |index: usize| {
+            format!(
+                r#"{{"step_index":{index},"source":"s","type":"PLANNER_RESPONSE","created_at":"t","tool_calls":[{calls}]}}"#
+            ) + "\n"
+        };
+        let custom = Custom::new(&[], &[]).unwrap();
+        let session = SessionKey::new("antigravity:c").unwrap();
+        let given = Given {
+            session: &session,
+            path: None,
+            directory: None,
+        };
+        let limit = Limits::TRANSCRIPT.lines;
+        let too_many = Unread::TooManyLines { limit };
+        for (text, expected) in [
+            (line(0) + &line(1), too_many),
+            ("no transcript\n".to_string(), Unread::NoTranscript),
+        ] {
+            let options = Options {
+                custom: &custom,
+                max_bytes: usize::MAX,
+                line: Limits::TRANSCRIPT.line,
+            };
+            let redacted = redact_transcript(text.as_bytes(), &options).unwrap();
+            let read = facts("antigravity-jsonl", given, &redacted.transcript);
+            assert_eq!(read.err(), Some(expected));
+        }
+    }
+
     // REQ-PRIV-004: FORMATS section 5.5, an edit is looked at whatever became of it, and however many calls came before.
     #[test]
     fn an_edit_is_excluded_whatever_became_of_it() {
@@ -218,7 +265,8 @@ mod tests {
             };
             let file = (bytes.as_bytes(), Format::AntigravityJsonl, known);
             let (mut host, mut paths) = (FakeHost::new(), RealPaths::default());
-            let found = is_excluded_known(&mut host, file, &exclude, &["/w".into()], &mut paths);
+            let found =
+                is_excluded_known(&mut host, file, &[], &exclude, &["/w".into()], &mut paths);
             assert_eq!(found, is_excluded);
         }
         // The cut file has the name in escapes.
@@ -233,6 +281,7 @@ mod tests {
         assert!(is_excluded_known(
             &mut host,
             file,
+            &[],
             &exclude,
             &["/w".into()],
             &mut paths
@@ -256,7 +305,14 @@ mod tests {
             };
             let file = (bytes.as_bytes(), Format::AntigravityJsonl, known);
             let (mut host, mut paths) = (FakeHost::new(), RealPaths::default());
-            is_excluded_known(&mut host, file, &exclude, &["/w".to_string()], &mut paths)
+            is_excluded_known(
+                &mut host,
+                file,
+                &[],
+                &exclude,
+                &["/w".to_string()],
+                &mut paths,
+            )
         };
         assert!(is_excluded(Some("/w/private")));
         assert!(!is_excluded(Some("/w")));

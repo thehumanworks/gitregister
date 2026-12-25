@@ -3,11 +3,12 @@
 use std::fs;
 
 use register_host::{
-    GitVersion, HookPlace, Host, HostError, Layout, OLDEST_GIT, ObjectFormat, Repo,
+    GitVersion, HookPlace, Host, HostError, LOCAL_ENV_VARS, Layout, OLDEST_GIT, ObjectFormat,
+    RealHost, Repo,
 };
 
 use crate::support::{Footprint, TempDir, git, make_repository};
-use crate::{fake_git, host, host_with, real_git, with_repository};
+use crate::{fake_git, host, host_with, real_git, wait_until, with_repository};
 
 fn discover(cwd: &str) -> Result<Layout, HostError> {
     host(cwd).discover()
@@ -312,6 +313,156 @@ fn a_hook_finds_the_same_repository_with_one_run_of_git() {
         let answer = host.git(Repo::Code, &["rev-parse", "HEAD"], b"").unwrap();
         assert_eq!(answer.stdout, head.as_bytes(), "{cwd}");
     }
+}
+
+/// The Git on the `PATH`, and the oldest one that is supported if there is one to test with.
+fn gits() -> Vec<String> {
+    let old = std::env::var("GITREGISTER_OLD_GIT").ok();
+    [real_git()].into_iter().chain(old).collect()
+}
+
+// REQ-CAPTURE-009, REQ-PRIV-004, REQ-STORE-003 (ARCHITECTURE section 7.1): the variables that tie Git to a repository say how
+// an agent was started. A directory that somebody names is looked up without them, whatever they say. A hook of Git names
+// none, and its repository is that of `GIT_DIR`.
+#[test]
+fn a_named_directory_is_looked_up_without_the_variables_of_git() {
+    let (dir, code) = with_repository();
+    let (linked, other, plain) = (dir.at("linked"), dir.at("other"), dir.at("plain"));
+    git(&code, &["worktree", "add", "-q", &linked, "side"]);
+    make_repository(&other, "sha256");
+    fs::create_dir(&plain).unwrap();
+    let sub = format!("{code}/sub");
+    let (named, of_linked) = (
+        format!("{other}/.git"),
+        format!("{code}/.git/worktrees/linked"),
+    );
+    let each: Vec<(&str, &str)> = LOCAL_ENV_VARS.map(|name| (name, "/no/such")).to_vec();
+    for git in gits() {
+        let path = git.rsplit_once('/').unwrap().0;
+        let found = |env: &[(&str, &str)], cwd: &str, named: Option<&str>| {
+            let env = [&[("PATH", path)], env].concat();
+            let place = host_with(cwd, &env).discover_for_hook(named, false);
+            place.map(|place| (place.layout.git_dir, place.layout.worktree))
+        };
+        for env in [
+            &[("GIT_DIR", named.as_str())][..],
+            &[("GIT_DIR", &named), ("GIT_WORK_TREE", &other)],
+            // As Git sets it for an alias in a linked worktree.
+            &[("GIT_DIR", &of_linked), ("GIT_PREFIX", "")],
+            &[("GIT_WORK_TREE", &other)],
+            &[("GIT_COMMON_DIR", &named)],
+            &[
+                ("GIT_CONFIG_COUNT", "1"),
+                ("GIT_CONFIG_KEY_0", "core.worktree"),
+                ("GIT_CONFIG_VALUE_0", &other),
+            ],
+            &[("GIT_CONFIG_COUNT", "x")],
+            &each,
+        ] {
+            for (place, git_dir, worktree) in [
+                (&code, format!("{code}/.git"), &code),
+                (&sub, format!("{code}/.git"), &code),
+                (&linked, of_linked.clone(), &linked),
+                (&other, named.clone(), &other),
+            ] {
+                let expected = Ok((git_dir, Some(worktree.clone())));
+                assert_eq!(found(env, "/", Some(place)), expected, "{place} {env:?}");
+                assert_eq!(found(env, &other, Some(place)), expected);
+            }
+            assert!(found(env, &code, Some(&plain)).is_err(), "{env:?}");
+        }
+        for (env, cwd) in [
+            (
+                &[("GIT_DIR", named.as_str()), ("GIT_WORK_TREE", &other)][..],
+                &code,
+            ),
+            (&[("GIT_DIR", ".git")], &other),
+        ] {
+            let expected = Ok((named.clone(), Some(other.clone())));
+            assert_eq!(found(env, cwd, None), expected);
+        }
+        let of_git = found(&[("GIT_DIR", &of_linked)], &linked, None);
+        assert_eq!(of_git, Ok((of_linked.clone(), Some(linked.clone()))));
+    }
+}
+
+// REQ-CAPTURE-009, REQ-STORE-003, REQ-NFR-004: a hook that has looked at several places goes back to one without a run of Git,
+// and what it runs and starts from there has the directory and the environment that a new look would have given it.
+#[test]
+fn a_hook_goes_back_to_a_place_that_it_looked_at() {
+    let (dir, code) = with_repository();
+    let (linked, other, bare) = (dir.at("linked"), dir.at("other"), dir.at("bare"));
+    git(&code, &["worktree", "add", "-q", &linked, "side"]);
+    git(&code, &["clone", "-q", "--bare", ".", &bare]);
+    make_repository(&other, "sha256");
+    let sub = format!("{code}/sub");
+    // Words of the shell alone: no other program is on the `PATH`.
+    let show = "pwd -P; export -p";
+    let calls = dir.at("calls");
+    let body = format!(
+        "{{ echo \"$*\"; {show}; }} >> '{calls}'; exec '{}' \"$@\"",
+        real_git()
+    );
+    let counted = fake_git(&dir, &body);
+    // What the environment names is none of the places that are looked at.
+    let named = format!("{other}/.git");
+    let places = [&code, &sub, &linked, &other, &bare];
+    for env in [
+        vec![("PATH", counted.as_str())],
+        vec![("PATH", counted.as_str()), ("GIT_DIR", &named)],
+    ] {
+        // What the host does with Git, and what a program that it starts sees.
+        let shows = |mut host: RealHost| {
+            fs::write(&calls, "").unwrap();
+            for repo in [Repo::Code, Repo::Store] {
+                let _ = host.git(repo, &["rev-parse", "HEAD"], b"");
+            }
+            let said = dir.at("said");
+            let script = format!("{{ {show}; echo the end; }} > '{said}'");
+            host.spawn_detached(&["-c", &script]).unwrap();
+            let is_done =
+                || fs::read_to_string(&said).is_ok_and(|said| said.ends_with("the end\n"));
+            wait_until("the program", is_done);
+            let seen = fs::read_to_string(&said).unwrap();
+            fs::remove_file(&said).unwrap();
+            // The working directory of a relative path, too.
+            let here = host.absolute("x").unwrap();
+            (seen, fs::read_to_string(&calls).unwrap(), here)
+        };
+        for place in places {
+            let mut fresh = host_with("/", &env);
+            fresh.discover_for_hook(Some(place), false).unwrap();
+            let layout = fresh.discover().unwrap();
+            let without = host("/").discover_for_hook(Some(place), false);
+            assert_eq!(layout, without.unwrap().layout, "{place} {env:?}");
+
+            let mut back = host_with("/", &env);
+            for one in places {
+                back.discover_for_hook(Some(one), false).unwrap();
+            }
+            assert!(back.discover_for_hook(Some("/no/such"), false).is_err());
+            fs::write(&calls, "").unwrap();
+            assert!(back.return_to(place));
+            assert_eq!(back.discover().unwrap(), layout, "{place}");
+            assert_eq!(fs::read_to_string(&calls).unwrap(), "", "{place}");
+            assert_eq!(shows(back), shows(fresh), "{place}");
+        }
+    }
+
+    // What a hook of Git finds in a directory is not what the directory says.
+    let mut host = host_with(&code, &[("GIT_DIR", &named), ("GIT_WORK_TREE", &other)]);
+    let place = host.discover_for_hook(None, false).unwrap();
+    assert_eq!(place.layout.common_dir, named);
+    assert!(!host.return_to(&code));
+
+    // It is no other way to name a repository.
+    let mut host = crate::host("/");
+    assert!(!host.return_to(&code));
+    assert!(host.discover_for_hook(Some("/no/such"), false).is_err());
+    assert!(!host.return_to("/no/such"));
+    host.discover_for_hook(Some(&code), false).unwrap();
+    assert!(!host.return_to(&other) && !host.return_to(&linked));
+    assert_eq!(host.discover().unwrap().common_dir, format!("{code}/.git"));
 }
 
 // REQ-STORE-003, REQ-CAPTURE-008

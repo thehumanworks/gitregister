@@ -119,6 +119,37 @@ fn a_write_replaces_and_an_exclusive_one_does_not() {
     });
 }
 
+// REQ-PRIV-004, REQ-CAPTURE-009: several files get their names when all of them are written, and otherwise none does.
+#[test]
+fn several_files_are_created_together_or_not_at_all() {
+    on_both(|host, root| {
+        let at = |name: &str| format!("{root}/events/{name}");
+        let files = [(at("1"), &b"one"[..]), (at("2"), b""), (at("3"), b"three")];
+        assert_eq!(host.create_all_unsynced(&files), Ok(vec![true; 3]));
+        for (path, bytes) in &files {
+            assert_eq!(host.read_file(path, 9).unwrap(), *bytes);
+        }
+        let files = [(at("4"), &b"four"[..]), (at("1"), b"x"), (at("5"), b"five")];
+        assert_eq!(
+            host.create_all_unsynced(&files),
+            Ok(vec![true, false, true])
+        );
+        assert_eq!(host.read_file(&at("1"), 9).unwrap(), b"one");
+
+        // The last one cannot be written, because a file is where its directory would be.
+        let files = [
+            (at("6"), &b"six"[..]),
+            (at("7"), b"seven"),
+            (at("1/x"), b"x"),
+        ];
+        assert!(host.create_all_unsynced(&files).is_err());
+        for name in ["6", "7"] {
+            assert!(host.read_file(&at(name), 9).unwrap_err().is_not_found());
+        }
+        assert_eq!(host.create_all_unsynced(&[]), Ok(vec![]));
+    });
+}
+
 // REQ-CAPTURE-009: a hook's own ways of writing do what the others do.
 #[test]
 fn a_write_of_a_hook_is_whole_and_replaces_only_what_is_there() {

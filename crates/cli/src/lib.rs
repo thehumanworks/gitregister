@@ -15,6 +15,7 @@
 )]
 
 mod advice;
+mod antigravity;
 mod code;
 mod config;
 mod content;

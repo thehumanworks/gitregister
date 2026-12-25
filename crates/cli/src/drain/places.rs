@@ -4,17 +4,22 @@
 use std::collections::BTreeMap;
 
 use register_adapters::{
-    Candidate, Format, Limits, Moment, Name, codex_transcripts, entries, sub_session, sub_sessions,
+    Candidate, Format, Limits, Moment, Name, codex_transcripts, detect, entries, sub_session,
+    sub_sessions,
 };
 use register_core::drain::Fault;
 use register_core::ids::SessionKey;
 use register_host::{EntryKind, Host, HostError};
 
 use super::folders::{Folders, resolved};
+use crate::antigravity::whole_beside;
 use crate::place::list;
 
 /// How much of a file is read to find out whose it is. Nearly always the first is enough.
 pub const STARTS: [u64; 2] = [64 * 1024, 1024 * 1024];
+
+/// The same where the first line can be the longest that there is, and its line end.
+const LONGEST_START: u64 = Limits::TRANSCRIPT.line.max_bytes as u64 + 1;
 
 /// How the name of a file ends that Codex has compressed.
 pub const PACKED: &str = ".zst";
@@ -24,6 +29,7 @@ pub fn format_of(session: &SessionKey) -> Format {
     match session.provider() {
         "claude-code" => Format::ClaudeCodeJsonl,
         "codex" => Format::CodexJsonl,
+        "antigravity" => Format::AntigravityJsonl,
         _ => Format::GenericJsonl,
     }
 }
@@ -135,19 +141,33 @@ impl Places {
     }
 
     /// The files of the session whose file is said to be at `path`, the first part of the session first. A Codex thread can
-    /// have several, in the directories of different days (FORMATS section 5.4).
+    /// have several, in the directories of different days (FORMATS section 5.4). Of the two files of a conversation of
+    /// Antigravity it is the one that is whole (section 5.5).
     pub fn parts(
         &mut self,
         host: &mut impl Host,
         session: &SessionKey,
         path: &str,
     ) -> Result<Vec<String>, Fault> {
+        let format = format_of(session);
+        if format == Format::AntigravityJsonl
+            && let Some(whole) = whole_beside(host, path)
+            && self.folders.have(host, format, &whole)
+        {
+            // One that the program has only begun is no transcript yet.
+            let is_one =
+                |lines: &[u8]| detect(lines, Limits::TRANSCRIPT).filter(|is| *is == format);
+            let found = first_lines(host, format, &whole, LONGEST_START, is_one);
+            if found.map_err(|_| Fault::Unreadable)?.is_some() {
+                return Ok(vec![whole]);
+            }
+        }
         let alone = vec![path.to_string()];
         let Some((own, file)) = path.rsplit_once('/') else {
             return Ok(alone);
         };
         let today = Moment::from_seconds(host.now() / 1_000_000_000);
-        let (Format::CodexJsonl, Some(today)) = (format_of(session), today) else {
+        let (Format::CodexJsonl, Some(today)) = (format, today) else {
             return Ok(alone);
         };
         let folders = self.folders.of(host, Format::CodexJsonl).to_vec();
@@ -270,6 +290,24 @@ pub fn started(
     path: &str,
     limit: u64,
 ) -> Result<Option<Started>, HostError> {
+    first_lines(host, format, path, limit, |lines| {
+        let entries = entries(format, lines, Limits::TRANSCRIPT).ok()?;
+        let header = entries.header();
+        Some(Started {
+            session: header.session.clone(),
+            parent: header.parent.clone(),
+        })
+    })
+}
+
+/// What `says` finds in the first lines of a file, which are read in larger steps until it finds something.
+fn first_lines<T>(
+    host: &mut impl Host,
+    format: Format,
+    path: &str,
+    limit: u64,
+    says: impl Fn(&[u8]) -> Option<T>,
+) -> Result<Option<T>, HostError> {
     let sizes = STARTS.into_iter().filter(|size| *size < limit);
     for size in sizes.chain([limit]) {
         let start = host.read_start(path, size)?;
@@ -283,12 +321,8 @@ pub fn started(
                 .map(|at| at + 1),
         };
         let lines = end.and_then(|end| start.get(..end)).unwrap_or_default();
-        if let Ok(entries) = entries(format, lines, Limits::TRANSCRIPT) {
-            let header = entries.header();
-            return Ok(Some(Started {
-                session: header.session.clone(),
-                parent: header.parent.clone(),
-            }));
+        if let Some(found) = says(lines) {
+            return Ok(Some(found));
         }
         // Codex says it in the first line and nowhere else.
         if is_whole || (format == Format::CodexJsonl && !lines.is_empty()) {

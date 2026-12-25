@@ -8,7 +8,7 @@ use crate::ids::{CommitId, SnapshotId, Time};
 use crate::ledger::SessionState;
 use crate::plan::{PlanError, Snapshot, StorePlan, Transcript, Word};
 use crate::record::{
-    Body, Manifest, Record, RecordError, SessionBody, SessionEntry, TranscriptInfo,
+    Body, Manifest, Record, RecordError, Scope, SessionBody, SessionEntry, TranscriptInfo,
 };
 
 /// The most snapshots that one capture replaces (FORMATS section 3.3).
@@ -101,12 +101,24 @@ impl Writing {
     }
 }
 
+/// Whether a current snapshot of the session says that it stayed in the repository, and a hook has said otherwise
+/// ([`Source::is_outside`](super::Source)). Then the transcript is captured once more, also when nothing in it has changed.
+pub fn is_to_be_mixed(is_outside: bool, state: Option<&SessionState>) -> bool {
+    let current = state.map_or(&[][..], SessionState::current).iter();
+    let mut entries = current.flat_map(|id| state.map_or(&[][..], |state| state.entries(id)));
+    is_outside && entries.any(says_repo)
+}
+
+fn says_repo(entry: &SessionEntry) -> bool {
+    entry.body().scope() == Scope::Repo
+}
+
 /// The snapshots whose transcripts `decide` has to see, those with the most bytes first: the current ones that are
 /// longer than the new transcript, so that it can be the beginning of one. There is none when the file is unchanged or
 /// has grown.
 pub fn to_compare(prepared: &Prepared<'_>, known: &Known<'_>) -> Vec<SnapshotId> {
     let is_here = known.local.iter().any(|one| is_same(prepared, one.body()));
-    if is_here || missing_content(prepared, known).is_some() {
+    if is_here || replaces_repo(prepared, known) || missing_content(prepared, known).is_some() {
         return Vec::new();
     }
     let bytes = |manifest: &&Manifest| manifest.body().transcript().bytes();
@@ -127,6 +139,10 @@ pub fn decide(
     // Step 1.
     if known.state.is_some_and(SessionState::purged) {
         return Ok(Decision::Purged);
+    }
+    // Step 3: no more is needed for a new snapshot than that the scope is another one.
+    if replaces_repo(prepared, known) {
+        return write(prepared, known);
     }
     // Step 5a.
     let mut local = known.local.iter();
@@ -155,9 +171,25 @@ pub fn decide(
             captured: None,
         });
     }
-    // Steps 6 and 7.
+    write(prepared, known)
+}
+
+/// The scope of a new snapshot: `Mixed` when a current snapshot of the session says so, whether the capture continues it or
+/// stands beside it, and whatever the state and the places say by now. The new one can have the same text about another place.
+pub fn scope_after(prepared: &Prepared<'_>, known: &Known<'_>) -> Scope {
+    let mut entries = known.current().iter().flat_map(|id| known.entries(id));
+    match entries.any(|entry| entry.body().scope() == Scope::Mixed) {
+        true => Scope::Mixed,
+        false => prepared.scope(),
+    }
+}
+
+/// Steps 6 to 8: a new snapshot.
+fn write(prepared: &Prepared<'_>, known: &Known<'_>) -> Result<Decision, RecordError> {
     let mut parts = prepared.parts.clone();
-    parts.replaces = replaced(prepared, known);
+    parts.scope = scope_after(prepared, known);
+    let replaced = replaced(prepared, known).into_iter();
+    parts.replaces = replaced.take(MAX_REPLACED).collect();
     let manifest = manifest(prepared, SessionBody::new(parts)?)?;
     let snapshot = manifest.snapshot_id();
     let is_known = known.state.is_some_and(|state| {
@@ -200,8 +232,16 @@ fn missing_content(prepared: &Prepared<'_>, known: &Known<'_>) -> Option<Manifes
         })
 }
 
+/// Whether the capture continues a snapshot that says `repo` of a session that was outside. When there are more than one
+/// capture replaces, the next one goes on.
+fn replaces_repo(prepared: &Prepared<'_>, known: &Known<'_>) -> bool {
+    let is_repo = |id: &SnapshotId| known.entries(id).iter().any(says_repo);
+    is_to_be_mixed(prepared.source.is_outside, known.state)
+        && replaced(prepared, known).iter().any(is_repo)
+}
+
 /// The current snapshots that the capture continues (step 6).
-fn replaced(prepared: &Prepared<'_>, known: &Known<'_>) -> Vec<SnapshotId> {
+fn replaced(prepared: &Prepared<'_>, known: &Known<'_>) -> BTreeSet<SnapshotId> {
     let stated: Vec<(&SnapshotId, Vec<&TranscriptInfo>)> = known
         .current()
         .iter()
@@ -231,7 +271,7 @@ fn replaced(prepared: &Prepared<'_>, known: &Known<'_>) -> Vec<SnapshotId> {
             replaced.insert(captured.snapshot.clone());
         }
     }
-    replaced.into_iter().take(MAX_REPLACED).collect()
+    replaced
 }
 
 /// True when the text whose beginnings have these digests, by their lengths, starts with that transcript.

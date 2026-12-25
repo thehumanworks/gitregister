@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
+use register_core::capture::Given;
 use register_core::detect::Custom;
 use register_core::drain::{Parsed, SessionFacts, StateError, Stated, StatedCall, StatedEdit};
 use register_core::ids::SnapshotId;
@@ -12,7 +13,7 @@ use register_core::redaction::{Options, redact_transcript};
 use register_kernel::redact::Redacted;
 
 use crate::events::{HERE, key, time};
-use crate::format::{call, edit, header, read_facts};
+use crate::format::{call, edit, given, header, read_facts};
 use crate::support::{Rng, check};
 
 fn snapshot() -> SnapshotId {
@@ -38,7 +39,14 @@ thread_local! {
 /// The facts of a transcript that says this.
 fn facts(stated: Stated) -> SessionFacts {
     STATED.with(|place| *place.borrow_mut() = Some(stated));
-    SessionFacts::read(snapshot(), "any", &redacted("{}"), |_, _| STATED.take()).unwrap()
+    SessionFacts::read(
+        snapshot(),
+        "any",
+        given(&key("tester:one")),
+        &redacted("{}"),
+        |_, _, _| STATED.take(),
+    )
+    .unwrap()
 }
 
 fn round_trip(facts: &SessionFacts) {
@@ -75,7 +83,14 @@ fn the_facts_are_those_that_the_link_decision_takes() {
         call(30, None, "make sentinel"),
     ]
     .concat();
-    let facts = SessionFacts::read(snapshot(), "any", &redacted(&text), read_facts).unwrap();
+    let facts = SessionFacts::read(
+        snapshot(),
+        "any",
+        given(&key("claude-code:one")),
+        &redacted(&text),
+        read_facts,
+    )
+    .unwrap();
     let kept = HexWords::of("3f78685 abcdef0");
     let none = HexWords::default();
     let expected = Session {
@@ -128,12 +143,35 @@ fn the_facts_are_those_that_the_link_decision_takes() {
 fn a_secret_is_not_in_the_facts() {
     let token = concat!("ghp", "_0123456789abcdefghijklmnopqrstuvwxyz");
     let text = header("claude-code:one", None) + &edit(10, token);
-    let facts = SessionFacts::read(snapshot(), "any", &redacted(&text), read_facts).unwrap();
+    let facts = SessionFacts::read(
+        snapshot(),
+        "any",
+        given(&key("claude-code:one")),
+        &redacted(&text),
+        read_facts,
+    )
+    .unwrap();
     let paths: Vec<&str> = facts.edited().collect();
     assert_eq!(paths.len(), 1);
     assert!(!paths[0].contains("0123456789"), "{paths:?}");
     // What is no transcript has no facts.
-    let none = SessionFacts::read(snapshot(), "any", &redacted("{}"), |_, _| None);
+    let session = key("claude-code:one");
+    let given = Given {
+        session: &session,
+        path: Some("/file"),
+        directory: Some("/w"),
+    };
+    let none = SessionFacts::read(
+        snapshot(),
+        "any",
+        given,
+        &redacted("{}"),
+        |format, given, _| {
+            assert_eq!((format, given.session.native()), ("any", "one"));
+            assert_eq!((given.path, given.directory), (Some("/file"), Some("/w")));
+            None
+        },
+    );
     assert_eq!(none, None);
 }
 

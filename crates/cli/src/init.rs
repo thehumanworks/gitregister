@@ -11,7 +11,7 @@ use crate::advice;
 use crate::install::agents::{self, REVIEW};
 use crate::install::git_hooks::State;
 use crate::install::step::{Done, Step};
-use crate::install::{Manner, own_program, take_lock_of_hooks};
+use crate::install::{File, Manner, own_program, take_lock_of_hooks};
 use crate::machine::Machine;
 use crate::output::{Answer, Status, object};
 use crate::place::{StoreState, enter, store_state};
@@ -156,7 +156,7 @@ fn understand(asked: &Asked<'_>) -> Result<Wishes, String> {
             return Err(format!(
                 "'{}' is no agent that hooks are installed for: {}.",
                 repeated(name),
-                Agent::ALL.map(Agent::name).join(" or ")
+                Agent::ALL.map(Agent::name).join(", ")
             ));
         };
         if !named.contains(&agent) {
@@ -347,13 +347,18 @@ fn agents(
             Ok(place) if place.is_found || are_named => place.install(machine, own, manner),
             // Its name would not help either.
             Ok(place) if place.why_not.is_some() => {
-                let why = format!("{} is not there", place.directory);
+                let why = place.is_absent.clone();
                 place.step(Done::Left(why))
             }
             Ok(place) => {
+                // Without the agent there can be a file all the same.
+                let does = match place.file {
+                    File::Nothing => "creates it",
+                    _ => "changes it all the same",
+                };
                 let why = format!(
-                    "{} is not there; '{program} init --agent {name}' creates it",
-                    place.directory
+                    "{}; '{program} init --agent {name}' {does}",
+                    place.is_absent
                 );
                 place.step(Done::Left(why))
             }

@@ -178,11 +178,16 @@ pub fn run(
     };
     let has_written = !plan.is_empty() && written == Written::Whole;
     if written == Written::Whole {
-        for (session, files) in read {
+        for (session, (files, is_outside)) in read {
             let is_written = written_captures.contains(&session);
             let looked = seen.remove(&session);
             if let Some(looked) = looked.and_then(|looked| to_know(looked, is_written)) {
-                around.known.insert(session, Known { files, looked });
+                let known = Known {
+                    files,
+                    is_outside,
+                    looked,
+                };
+                around.known.insert(session, known);
             }
         }
     }

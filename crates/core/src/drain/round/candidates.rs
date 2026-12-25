@@ -203,12 +203,9 @@ impl Round {
             phase,
             transcript: transcript.clone(),
             cwd: by.worktree.clone(),
+            is_outside: false,
         };
-        let state = self.states.remove(session);
-        if let Some(state) = SessionState::fold(state, [&event]) {
-            self.states.insert(session.clone(), state);
-            self.changed.insert(session.clone());
-        }
+        self.fold(&event);
     }
 }
 

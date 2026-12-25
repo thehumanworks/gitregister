@@ -32,7 +32,7 @@ pub struct Check {
 }
 
 /// The names of the checks, in the order in which they are printed.
-pub const NAMES: [&str; 13] = [
+pub const NAMES: [&str; 14] = [
     "git",
     "repository",
     "store",
@@ -46,7 +46,11 @@ pub const NAMES: [&str; 13] = [
     "hook program",
     "claude-code",
     "codex",
+    "antigravity",
 ];
+
+/// The name of the line that is there only for a person who has that program.
+pub const GROK_BUILD: &str = "grok build";
 
 pub fn ok(found: impl Into<String>) -> Outcome {
     Outcome::Ok(found.into())

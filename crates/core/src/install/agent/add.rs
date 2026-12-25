@@ -2,15 +2,12 @@
 
 use super::layout::{Layout, WAS_EMPTY, elements, gap};
 use super::remove::commands;
-use super::{Agent, Edit, Event, Reason, apply, events, is_ours, read};
-use crate::install::{Change, Program};
+use super::{Edit, Event, Reason, apply, events, is_ours, read};
+use crate::install::Change;
 use crate::json::{Located, write_string};
 
-/// The file of `agent` with a handler for each event that calls `program`: a new one if there is none, or the bytes of
-/// `file` with what it lacks. A handler of ours that looks for the program elsewhere gets the new command.
-pub fn add(file: Option<&[u8]>, agent: Agent, program: &Program) -> Result<Change, Reason> {
-    add_at(file, agent.key(), &agent.command(program))
-}
+/// A new file that has nothing yet.
+pub(super) const NEW: &[u8] = b"{}\n";
 
 /// `add` for a file that has the events under `key`, or at the top.
 pub(super) fn add_at(
@@ -18,7 +15,7 @@ pub(super) fn add_at(
     key: Option<&str>,
     command: &str,
 ) -> Result<Change, Reason> {
-    let file = file.unwrap_or(b"{}\n");
+    let file = file.unwrap_or(NEW);
     let top = read(file)?;
     let layout = Layout::top().inside(file, &top);
     let edits = match (key, events(&top, key)?) {
@@ -32,10 +29,15 @@ pub(super) fn add_at(
         }
         (None, _) => add_to(file, &top, &layout, true, command)?,
     };
+    changed(file, &edits)
+}
+
+/// The file with the edits.
+pub(super) fn changed(file: &[u8], edits: &[Edit]) -> Result<Change, Reason> {
     if edits.is_empty() {
         return Ok(Change::Unchanged);
     }
-    let new = apply(file, &edits);
+    let new = apply(file, edits);
     // A file that has become too long would be one that nothing can be removed from.
     read(&new)?;
     Ok(Change::Write(new))
@@ -68,10 +70,7 @@ fn add_to(
             edits.push(insert(file, groups, &layout, false, &[group]));
         }
         for (place, _) in ours.filter(|(_, text)| *text != command) {
-            let mut text = String::new();
-            write_string(command, &mut text);
-            let (start, end) = (place.start, place.end);
-            edits.push(Edit { start, end, text });
+            edits.push(replace(place, command));
         }
     }
     if !missing.is_empty() {
@@ -81,8 +80,22 @@ fn add_to(
     Ok(edits)
 }
 
+/// The edit that puts this command where another one stands.
+pub(super) fn replace(place: &Located, command: &str) -> Edit {
+    let mut text = String::new();
+    write_string(command, &mut text);
+    let (start, end) = (place.start, place.end);
+    Edit { start, end, text }
+}
+
 /// The edit that puts `new` after the last element of `container`, whose elements have this layout.
-fn insert(file: &[u8], container: &Located, layout: &Layout, is_top: bool, new: &[String]) -> Edit {
+pub(super) fn insert(
+    file: &[u8],
+    container: &Located,
+    layout: &Layout,
+    is_top: bool,
+    new: &[String],
+) -> Edit {
     let line = layout.line();
     let after_bracket = container.start.saturating_add(1);
     let (at, text) = match (elements(container).last(), gap(file, container)) {

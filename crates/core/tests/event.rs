@@ -52,6 +52,7 @@ fn examples() -> [(&'static str, Body); 4] {
         phase: Phase::Stop,
         transcript: path("/home/ana/t.jsonl"),
         cwd: path("/w/sub"),
+        is_outside: false,
     };
     let pushed = Pushed {
         at: at(),
@@ -187,6 +188,31 @@ fn a_reader_refuses_what_the_format_does_not_allow() {
     }
 }
 
+// REQ-CAPTURE-004, REQ-NFR-007: FORMATS section 6, the key is there only when it is true, so an event without it is the one
+// that older versions write.
+#[test]
+fn a_session_event_can_say_that_there_was_a_place_outside() {
+    let text = with(SESSION, "\"phase\"", "\"outside\":true,\"phase\"");
+    let Ok(Parsed::Known(event)) = parse(text.as_bytes()) else {
+        panic!("{text}");
+    };
+    let Body::Session(session) = event.body() else {
+        panic!("{event:?}");
+    };
+    assert!(session.is_outside);
+    let inside = Session {
+        is_outside: false,
+        ..session.clone()
+    };
+    let inside = Event::new(Body::Session(inside)).unwrap();
+    assert_eq!(inside.encode(), SESSION.as_bytes());
+    for value in ["false", "1", "\"true\"", "[true]"] {
+        let text = text.replace("\"outside\":true", &format!("\"outside\":{value}"));
+        let expected = Err(EventError::BadField("outside"));
+        assert_eq!(parse(text.as_bytes()), expected, "{text}");
+    }
+}
+
 // REQ-NFR-007: whatever else is in it, such a file is from a newer program and not damaged.
 #[test]
 fn a_newer_version_and_an_unknown_type_are_told_from_damage() {
@@ -300,6 +326,7 @@ fn an_event_that_no_file_can_hold_does_not_exist() {
             phase: Phase::End,
             transcript: AbsolutePath::new(&path).unwrap(),
             cwd: AbsolutePath::new("/").unwrap(),
+            is_outside: false,
         };
         Event::new(Body::Session(session))
     };

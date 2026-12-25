@@ -15,7 +15,7 @@ use register_core::record::{Body, Evidence, Link, LinkKind, Record, Void};
 use register_core::redaction::{Options, redact_transcript};
 
 use crate::events::{DAY, HERE, ONE, TWO, commit, commit_id, key, path, session, time};
-use crate::format::{call, edit, header, moment, read_facts};
+use crate::format::{call, edit, given, header, moment, read_facts};
 use crate::world::say;
 
 const MONTH: u64 = 30 * DAY;
@@ -195,7 +195,14 @@ fn facts(lines: &[String]) -> SessionFacts {
     };
     let redacted = redact_transcript(text.as_bytes(), &options).unwrap();
     let snapshot = SnapshotId::new(&"9a".repeat(32)).unwrap();
-    SessionFacts::read(snapshot, "any", &redacted.transcript, read_facts).unwrap()
+    SessionFacts::read(
+        snapshot,
+        "any",
+        given(&key(ONE)),
+        &redacted.transcript,
+        read_facts,
+    )
+    .unwrap()
 }
 
 /// A decision about a commit at 100 that changed `src/a.rs`.
