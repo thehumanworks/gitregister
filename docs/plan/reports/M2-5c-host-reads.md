@@ -230,7 +230,7 @@ The tests of `crates/cli` that failed now and then under load. **No fault of the
 | `install::serial::uninstall_between_the_two_keys_of_a_hook_waits_for_init`, `install::drained::deleting_the_data_*`, `import::several_first_imports_make_one_store` | real time limit: the 10 seconds that a command waits for the lock | a slowed Git; an old log has the same message |
 | `hook::git::a_push_of_many_refs_succeeds` | real time limit, in the test: an event had to be less than 600 s old | two old gate logs, both at that line |
 | `killed::a_git_that_lost_its_writer_keeps_the_lock_until_it_ends` (in `crates/host`) | a signal that lands late | came back by itself once in 72; forced, it came at once |
-| `install::serial::a_register_that_is_deleted_meanwhile_stays_away` | was the race in the product that M3-11 has repaired | with 100 ms put into the window: 6 of 6 pass; it was 41 failures of 48 in round 2 |
+| `install::serial::a_register_that_is_deleted_meanwhile_stays_away` | was the race in the product that M3-6d (`0f59228`) has repaired (corrected by the architect on 2026-12-25 from the agent's own answer: the row named M3-11, which is not worked yet) | with 100 ms put into the window: 0 of 40 fail, and 25 of 40 with the old line put back; it was 41 failures of 48 in round 2 |
 
 ### 1. The inherited copy
 
