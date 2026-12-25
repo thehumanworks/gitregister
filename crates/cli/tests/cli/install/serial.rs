@@ -1,21 +1,13 @@
 //! Two programs that change the hooks at the same time (DECISIONS D44).
 
 use std::fs;
-use std::process::{Child, Stdio};
+use std::process::Child;
 use std::time::Duration;
 
 use super::machine::hold_git;
 use super::{HOOKS, World};
 use crate::disturbed::Disturbed;
-use crate::running::Running;
 use crate::{Fixture, git, run_on};
-
-/// Starts the program and does not wait for it.
-fn start(world: &World, args: &[&str]) -> Running {
-    let mut command = world.command(&world.program(), args);
-    let command = command.stdout(Stdio::piped()).stderr(Stdio::piped());
-    Running::start(command)
-}
 
 /// Whether a program ends within a while in which it does when nothing holds it up.
 fn ends(child: &mut Child) -> bool {
@@ -49,13 +41,12 @@ fn uninstall_between_the_two_keys_of_a_hook_waits_for_init() {
     world.ok(&["uninstall"]);
     let event = "*'hook.gitregister-post-commit.event post-commit'*";
     let held = hold_git(&mut world, "$*", event);
-    let init = start(&world, &["init", "--hooks", "config", "--no-agents"]);
+    let init = world.start(&["init", "--hooks", "config", "--no-agents"]);
     held.wait("the command is written");
-    let mut uninstall = start(&world, &["uninstall"]);
-    let was_early = ends(&mut uninstall);
+    let mut uninstall = world.start(&["uninstall"]);
+    let was_early = ends(&mut uninstall.running);
     held.release();
-    let init = Child::from(init).wait_with_output().unwrap();
-    let uninstall = Child::from(uninstall).wait_with_output().unwrap();
+    let (init, uninstall) = (init.end(), uninstall.end());
     for [command, event] in keys(&world) {
         assert_eq!(
             command, event,
@@ -64,8 +55,8 @@ fn uninstall_between_the_two_keys_of_a_hook_waits_for_init() {
     }
     world.git(&["commit", "-q", "--allow-empty", "-m", "x"]);
     assert!(!was_early, "it waited");
-    assert!(init.status.success(), "{init:?}");
-    assert!(uninstall.status.success(), "{uninstall:?}");
+    assert_eq!(init.status, 0, "{init:?}");
+    assert_eq!(uninstall.status, 0, "{uninstall:?}");
     assert_eq!(keys(&world), [[false; 2]; 4], "the last one decides");
 }
 
@@ -97,12 +88,12 @@ fn hooks_are_changed_only_under_the_lock() {
                 if second[0] == "init" {
                     world.ok(&[second, &["--dry-run"]].concat());
                 }
-                let mut running = start(&world, second);
-                assert!(!ends(&mut running), "{second:?} waits");
+                let mut second = world.start(second);
+                assert!(!ends(&mut second.running), "it waits");
                 assert_eq!(world.files(), before);
                 drop(queue);
-                let output = Child::from(running).wait_with_output().unwrap();
-                assert!(output.status.success(), "{output:?}");
+                let ran = second.end();
+                assert_eq!(ran.status, 0, "{ran:?}");
                 assert_ne!(world.files(), before);
             });
         }
@@ -147,18 +138,18 @@ fn a_register_that_appears_meanwhile_is_waited_for() {
     let mut world = World::new();
     // `uninstall` is stopped at its first look at the settings, which is after it looked for the register.
     let held = hold_git(&mut world, "$GATE $*", "'held '*get-regexp*");
-    let mut command = world.command(&world.program(), &["uninstall"]);
-    let command = command.env("GATE", "held").stdout(Stdio::piped());
-    let mut uninstall = Running::start(command);
+    world.env.push(("GATE".to_string(), "held".to_string()));
+    let mut uninstall = world.start(&["uninstall"]);
+    world.env.pop();
     held.wait("uninstall looks");
     world.ok(&["init", "--hooks", "config", "--no-agents"]);
     let queue = world.hold_queue();
     held.release();
     let before = keys(&world);
-    assert!(!ends(&mut uninstall), "it waits for the lock");
+    assert!(!ends(&mut uninstall.running), "it waits for the lock");
     assert_eq!(keys(&world), before);
     drop(queue);
-    assert!(uninstall.wait().unwrap().success());
+    assert_eq!(uninstall.end().status, 0);
     assert_eq!(keys(&world), [[false; 2]; 4]);
 }
 
@@ -169,11 +160,11 @@ fn a_register_without_a_store_has_a_lock_too() {
     world.ok(&["init", "--hooks", "config", "--no-agents"]);
     fs::remove_dir_all(format!("{}/store.git", world.register())).unwrap();
     let queue = world.hold_queue();
-    let mut uninstall = start(&world, &["uninstall"]);
-    assert!(!ends(&mut uninstall), "it waits for the lock");
+    let mut uninstall = world.start(&["uninstall"]);
+    assert!(!ends(&mut uninstall.running), "it waits for the lock");
     assert_eq!(keys(&world), [[true; 2]; 4]);
     drop(queue);
-    assert!(uninstall.wait().unwrap().success());
+    assert_eq!(uninstall.end().status, 0);
     assert_eq!(keys(&world), [[false; 2]; 4]);
 }
 
@@ -188,15 +179,14 @@ fn a_register_that_is_deleted_meanwhile_stays_away() {
         let world = World::new();
         world.ok(&["init", "--hooks", "config", "--no-agents"]);
         let queue = world.hold_queue();
-        let mut running = start(&world, args);
-        assert!(!ends(&mut running), "it waits for the lock");
+        let mut started = world.start(args);
+        assert!(!ends(&mut started.running), "it waits for the lock");
         fs::rename(world.register(), world.dir.at("away")).unwrap();
-        let output = Child::from(running).wait_with_output().unwrap();
+        let ran = started.end();
         drop(queue);
-        assert_eq!(output.status.code(), Some(status), "{output:?}");
+        assert_eq!(ran.status, status, "{ran:?}");
         assert!(!fs::exists(world.register()).unwrap());
         assert_eq!(keys(&world), [[status != 0; 2]; 4]);
-        let said = String::from_utf8(output.stderr).unwrap();
-        assert_eq!(said.contains("deleted the register"), status != 0, "{said}");
+        assert_eq!(ran.err.contains("deleted the register"), status != 0);
     }
 }

@@ -39,11 +39,14 @@ struct Wired {
     fixture: Fixture,
     /// It has the lock of the store, so that a drain that a hook starts leaves the events to the test.
     _locked: RealHost,
+    /// When it was made, in seconds. Every event is from then or later.
+    since: u64,
 }
 
 impl Wired {
     /// With a register.
     fn new(object_format: &str) -> Wired {
+        let since = seconds();
         let fixture = Fixture::with_store(object_format);
         wire(&fixture.code);
         let mut host = real(&fixture.code);
@@ -52,6 +55,7 @@ impl Wired {
         Wired {
             fixture,
             _locked: host,
+            since,
         }
     }
 
@@ -75,7 +79,7 @@ impl Wired {
     }
 
     /// The events in the queue, in the order of their names. Each file has a name and a content as FORMATS section 6
-    /// says, and a time that is now.
+    /// says, and a time since this was made.
     fn events(&self) -> Vec<Event> {
         let Ok(entries) = fs::read_dir(self.at("events")) else {
             return Vec::new();
@@ -101,8 +105,7 @@ impl Wired {
         };
         let nanoseconds: u64 = name[..20].parse().unwrap();
         assert_eq!(at.seconds(), nanoseconds / 1_000_000_000, "{name}");
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-        assert!((at.seconds()..at.seconds() + 600).contains(&now.as_secs()));
+        assert!((self.since..=seconds()).contains(&at.seconds()), "{name}");
         event
     }
 
@@ -147,6 +150,12 @@ impl Wired {
             assert!(!is_there, "{planted} in {}", path.display());
         }
     }
+}
+
+/// The time now, in whole seconds since 1970.
+fn seconds() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.unwrap().as_secs()
 }
 
 fn contains(bytes: &[u8], what: &[u8]) -> bool {

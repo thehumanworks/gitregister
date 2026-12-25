@@ -3,7 +3,7 @@
 use std::fs::{self, File};
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use register_core::ids::{SessionKey, SnapshotId};
 use register_core::json::Json;
@@ -16,7 +16,7 @@ use register_kernel::names::{LEDGER_REF, session_ref};
 use crate::disturbed::Disturbed;
 use crate::make::{self, adding};
 use crate::plant::{self, file, session_format};
-use crate::{Fixture, Footprint, Ran, git, real, run_on, write};
+use crate::{Fixture, Footprint, Ran, git, in_the_end, real, run_on, take, write};
 
 /// The example of FORMATS section 5.1, whose directory is that of the repository.
 pub const EXAMPLE: &str = concat!(
@@ -913,7 +913,8 @@ fn several_first_imports_make_one_store() {
     std::thread::scope(|scope| {
         for file in &files {
             scope.spawn(|| {
-                let ran = fixture.run(&["import", file]);
+                let import = || fixture.run(&["import", file]);
+                let ran = in_the_end(Instant::now(), import(), import);
                 assert_eq!((ran.status, ran.err.as_str()), (0, ""));
             });
         }
@@ -1079,14 +1080,8 @@ fn a_busy_lock_is_waited_for_and_not_for_ever() {
     assert_eq!(fixture.import_with(&mut machine).status, 0);
     assert_eq!(machine.pauses, 3);
     // The lock is free again.
-    let mut other = real(&fixture.code);
     let lock = format!("{}/lock", fixture.register());
-    // A program that another test is starting has every open file of this process for a moment, and so the lock.
-    let start = std::time::Instant::now();
-    while other.try_lock(&lock) != Ok(Locked::Held) {
-        assert!(start.elapsed().as_secs() < 120, "it was not let go of");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    take(&mut real(&fixture.code), &lock);
 }
 
 // REQ-STORE-007, REQ-CAPTURE-005: without locks another writer can come between. The capture is then decided again on
@@ -1277,24 +1272,22 @@ fn records_of_a_newer_format_are_mentioned() {
     assert_eq!(fixture.ledger().unknown_format(), 1);
 }
 
-// REQ-STORE-007: a lock that somebody really has is waited for in real time, here and in the program.
+// REQ-STORE-007: a lock that somebody really has is waited for in real time.
 #[test]
 fn a_lock_that_is_held_for_a_moment_is_waited_for() {
     let fixture = Fixture::with_store("sha1");
     fixture.put(EXAMPLE);
     let lock = format!("{}/lock", fixture.register());
     let mut other = real(&fixture.code);
-    let start = std::time::Instant::now();
-    while other.try_lock(&lock) != Ok(Locked::Held) {
-        assert!(start.elapsed().as_secs() < 120, "nobody lets go of it");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    take(&mut other, &lock);
     std::thread::scope(|scope| {
         scope.spawn(move || {
-            std::thread::sleep(Duration::from_millis(300));
+            // Long enough for the command to come as far as the lock.
+            std::thread::sleep(Duration::from_secs(2));
             other.unlock(&lock).unwrap();
         });
-        let ran = fixture.import();
+        let import = ["import", &fixture.transcript()];
+        let ran = run_on(&import, real(&fixture.code));
         assert_eq!((ran.status, ran.err.as_str()), (0, ""));
     });
 }

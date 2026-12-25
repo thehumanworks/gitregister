@@ -101,14 +101,12 @@ fn signal_group(name: &str, group: u32) -> bool {
     signal(name, &format!("-{group}"))
 }
 
-/// Ends the child at once, like `kill -9`, and with it the Git that it started, or not. Gives the group of both.
+/// Ends the child at once, like `kill -9`, and then the Git that it started, or not. Gives the group of both. The child
+/// goes first, while that Git still waits: a signal needs its time, and a child that heard of the end of its Git before its
+/// own would start another one.
 fn kill(mut child: Running, with_git: bool) -> u32 {
     let group = child.id();
-    if with_git {
-        assert!(signal_group("KILL", group));
-    } else {
-        child.kill().unwrap();
-    }
+    child.kill().unwrap();
     child.wait().unwrap();
     if with_git {
         // A signal can miss a process that is just being started. That one would keep the lock.

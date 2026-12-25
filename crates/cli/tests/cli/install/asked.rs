@@ -4,6 +4,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
 use super::{HOOKS, World, lines};
+use crate::REFUSED;
 use crate::import::EXAMPLE;
 use register_core::json::Json;
 
@@ -146,13 +147,10 @@ fn the_data_is_deleted_only_when_asked() {
     world.ok(&["init"]);
     let queue = world.hold_queue();
     let before = world.files();
-    let ran = world.run(&["uninstall", "--delete-data"]);
-    assert_eq!((ran.status, ran.out.as_str()), (2, ""));
-    assert!(
-        ran.err.contains("another gitregister command is running"),
-        "{}",
-        ran.err
-    );
+    let mut uninstall = world.command(&world.program(), &["uninstall", "--delete-data"]);
+    let output = uninstall.output().unwrap();
+    assert_eq!((output.status.code(), output.stdout.len()), (Some(2), 0));
+    assert_eq!(String::from_utf8(output.stderr).unwrap(), REFUSED);
     assert_eq!(world.files(), before);
     drop(queue);
 

@@ -3,7 +3,7 @@
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
-use std::process::{Child, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant, SystemTime};
 
 use register_adapters::Moment;
@@ -209,21 +209,16 @@ fn deleting_the_data_waits_for_a_drain_at_work() {
     let held = hold_git(&mut world, "$*", "*fast-import*");
     world.stop();
     held.wait("the drain");
-    let uninstall = ["uninstall", "--delete-data"];
-    let program = world.program();
-    let mut command = world.command(&program, &uninstall);
-    let mut running = Running::start(command.stdout(Stdio::piped()));
+    let mut uninstall = world.start(&["uninstall", "--delete-data"]);
     std::thread::sleep(Duration::from_millis(500));
-    assert!(running.try_wait().unwrap().is_none(), "it waits");
+    let is_waiting = uninstall.running.try_wait().unwrap().is_none();
+    assert!(is_waiting, "it waits");
     assert!(fs::exists(world.hook("post-commit")).unwrap());
     held.release();
-    let output = Child::from(running).wait_with_output().unwrap();
-    let out = String::from_utf8(output.stdout).unwrap();
-    assert!(output.status.success(), "{out}");
-    assert!(
-        out.contains(": 1 session and 0 links went with it."),
-        "{out}"
-    );
+    let ran = uninstall.end();
+    assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{}", ran.out);
+    let went = ": 1 session and 0 links went with it.";
+    assert!(ran.out.contains(went), "{}", ran.out);
     std::thread::sleep(Duration::from_millis(300));
     assert!(!fs::exists(world.register()).unwrap());
 }

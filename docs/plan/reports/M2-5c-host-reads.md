@@ -218,3 +218,102 @@ None.
 ### Out-of-scope observations
 
 - `install::drained::repair_does_not_bring_the_register_back_when_it_asks_again` (`crates/cli`) failed once in a gate, before the outage: the lock was asked for 4 times and not 3. Alone it passed 5 of 5. It has the same shape, a count of questions that a passing copy of the lock raises by one, but I did not show that. Not changed.
+
+## Round 4
+
+The tests of `crates/cli` that failed now and then under load. **No fault of the product was found, and no file of a product crate changed.** There are three causes, all in the tests.
+
+| Test | Cause | Shown by |
+|---|---|---|
+| `install::drained::repair_does_not_bring_the_register_back_when_it_asks_again` | inherited copy of the lock file | noise; the reported `(4, 2)` came back |
+| `pause::a_pause_waits_for_the_drain_that_runs` | the same | noise; the reported `Busy` for `Held` came back |
+| `install::serial::uninstall_between_the_two_keys_of_a_hook_waits_for_init`, `install::drained::deleting_the_data_*`, `import::several_first_imports_make_one_store` | real time limit: the 10 seconds that a command waits for the lock | a slowed Git; an old log has the same message |
+| `hook::git::a_push_of_many_refs_succeeds` | real time limit, in the test: an event had to be less than 600 s old | two old gate logs, both at that line |
+| `killed::a_git_that_lost_its_writer_keeps_the_lock_until_it_ends` (in `crates/host`) | a signal that lands late | came back by itself once in 72; forced, it came at once |
+| `install::serial::a_register_that_is_deleted_meanwhile_stays_away` | was the race in the product that M3-11 has repaired | with 100 ms put into the window: 6 of 6 pass; it was 41 failures of 48 in round 2 |
+
+### 1. The inherited copy
+
+"Noise" is 6 threads of the same test binary that start programs. Runs with and without it went side by side.
+
+| Test | Old, with noise | Old, without | New, with noise | New, without |
+|---|---|---|---|---|
+| `repair_does_not_bring…` | 1 of 60 failed | 0 of 60 | 0 of 80 | 0 of 80 |
+| `a_pause_waits…` | 6 of 60 failed | 0 of 60 | 0 of 60 | 0 of 60 |
+
+One failure in 60 is too rare for 0 of 80 to prove the repair of the first test. The new test `disturbed::a_command_is_not_told_of_a_lock_that_goes_at_once` shows it without chance.
+
+Where the lock is open in the test process:
+- `Disturbed` (`disturbed.rs`) runs the command in the test process on a host of its own, so each lock that the command takes and gives back is open there. `repair` gives it back and the drain asks at once. A busy answer made one request more, and the test deleted the register at the third request, which was then the one of the drain and not the one to pack.
+- `pause.rs` asked once, right after a `pause` in the same process had given the lock back (lines 85 and 105 of the old file).
+
+What changed:
+- `Disturbed` asks again by itself when the lock is busy and the test did not say so. The command hears nothing of it, so `locked`, `pauses`, `calls` and `before_lock` no longer depend on other tests. That covers every test that counts requests. Its `pause` takes no time any more. A lock that the command itself keeps ends the test after two minutes.
+- `take` in `main.rs` waits for a lock that was given back. It replaces three loops of the same kind and the two single questions in `pause.rs`.
+- `a_lock_that_is_held_for_a_moment_is_waited_for` has a real holder and used `Disturbed`. It now uses the real machine, and the lock is held for 2 s and not 300 ms.
+- The end of `a_pause_waits…` ("it did not keep the lock") could not fail, because the machine was gone by then. The machine now stays.
+
+### 2. The time limits
+
+With a Git that takes 3 s for `fast-import` and for each setting of a hook, the old `uninstall_between…` and `several_first_imports…` failed with "another gitregister command is running; try again." With 12 s, `deleting_the_data_waits…` failed too. The new ones pass in both cases. `deleting_the_data_is_final…` did not fail here with 12 s, so for that one the cause is read from the code. An earlier log (`.work/m36d-mut/mut4-cli.log`) has the same message for `uninstall_between…`.
+
+- `World::run`, `World::start` (new) and the import test run a command again when it says that, as ARCHITECTURE 5.1 tells a person to. Each refusal must have taken the full ten seconds (at least 9.95 s) and printed nothing else, and after two minutes the test fails. So a command that does not wait is still caught.
+- An event of the hook tests must now be from the time since the fixture was made. That is a closer bound than 600 s and does not depend on the load.
+
+### 3. The late signal
+
+The old test sent one kill to the writer and its Git together. When the Git died first, the writer went on for a moment and started another `update-ref` to discard its temporary refs. The stand-in stopped that one too, nobody killed it, and it had the lock: "waited for: the lock".
+- The test from before round 1, 72 runs under load: 1 failed with exactly that, and 4 times a writer said that its Git was killed.
+- With the writer killed 0.2 s after its Git, that test failed in its one run, at the same line.
+- Since round 1 the kill is repeated, so the long wait was gone. With the late kill it still failed 4 of 4, on the leftovers after `update-ref`.
+- `kill` now ends the writer first and waits for its end, and then ends the Git, which stands still meanwhile. 72 runs under load: 72 pass, and no writer went on.
+
+My guess in round 1, that a signal misses a process that is just being started, was not confirmed: 0 of 4,000.
+
+### Can it happen to a user?
+
+No path of the product keeps a lock after it was given back.
+
+- **Files.** `File::open` and `try_clone` open close-on-exec on macOS and Linux, so a started program loses its copy when it begins to run. Only a file given as a standard stream stays open.
+- **`Command`.** It uses `posix_spawn` when it can, and fork and exec when, for example, the program is a bare name and `PATH` was set for the child. The product always names its programs by a path; the test helpers use a bare name.
+- **Measured on macOS**, one thread, the lock given back right after `spawn` returned and asked for at once: 0 of 12,000 busy with a path. With a bare name 5 of 12,000, for 0.08 to 1.2 ms. So my sentence in round 3, "each start is over before it goes on", is not quite true for a fork.
+- **Linux, not measured.** From what I know of the kernel, `spawn` can return there a moment before the close-on-exec files are closed. The program would need to give the lock back in that moment. Every request of a command is repeated after 50 ms, so the cost would be 50 ms. `doctor` asks once and could say "held right now".
+- **Paths that hand the lock on.** Only the deliberate ones of D31: the Git that writes to the store has it as standard error, a fetch or a push as standard input. The host waits for that Git. What such a Git leaves behind keeps the lock on purpose, and automatic maintenance is off. By my reading of Git, helpers that stay in the background, such as the credential cache, do not get that input. I could not try a fetch with such a helper, because the hook for network commands refused it.
+- **The drain in the background** is started only by hooks and `resume`, which have no lock then. Its streams are null. `lock::a_child_does_not_inherit_the_lock` covers it.
+- **Threads.** The program starts programs from one thread only. That would change if a viewer with several threads took the lock.
+
+### The same shapes elsewhere in `crates/cli/tests`
+
+- Counts of requests or pauses in `drained`, `repair`, `import`, `link`, `pause`, `drain/*`: covered by `Disturbed`.
+- One question after an unlock: only `pause.rs`. `status.rs`, `readers.rs` and `hook/mod.rs` also ask once, but nobody had that lock before.
+- `World::hold_queue` gives the lock back by closing. Who asks next is a program that waits, so a copy costs it 50 ms.
+
+### Each changed test on a product broken by hand
+
+| Broken | Failed |
+|---|---|
+| `open_lock` makes the directory again | `repair_does_not_bring…`, `no_command_brings…`, `asking_for_the_lock…` |
+| `repair` keeps the lock for the drain | `repair_does_not_bring…` |
+| `pause` keeps the lock; `pause` does not wait | `a_pause_waits…`, both times |
+| events with an old time | `a_push_of_many_refs…` |
+| the lock is asked for once | 6 tests of `serial`, both `deleting_the_data_*`, `several_first_imports…`, `a_lock_that_is_held_for_a_moment…` |
+| hooks change without the lock | 6 tests of `serial`, `deleting_the_data_waits…`, `the_data_is_deleted_only_when_asked` |
+| `import` keeps the lock | `a_busy_lock_is_waited_for…` |
+| the look at the lock always says held | `the_lock_is_free_or_held…` |
+| the writing Git is not lent the lock | `a_git_that_lost_its_writer…` |
+| `Disturbed` passes a busy answer on (the test machine, not the product) | the new test in `disturbed.rs` |
+
+### Evidence
+
+- gate: RESULT: PASS, twice, on the final tree.
+- the whole cli test binary 5 times in a row, beside those gates: 5 of 5, 573 tests each, 493 to 720 s.
+- Machine load 40 to 100 throughout. In a first mixed run of the old tests, two runs failed because my own build replaced the program at that moment. They are not counted.
+- No product code changed, so there is no mutation run.
+
+### Needs a decision
+
+None.
+
+### Out-of-scope observations
+
+- `of_two_drains_one_does_the_work` still gives the second drain 300 ms to reach the lock. On a slow machine it passes without testing that (noted in QA-1).

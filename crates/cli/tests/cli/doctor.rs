@@ -7,15 +7,13 @@ use std::path::Path;
 
 use register_core::json::Json;
 use register_host::fake::{Call, FakeHost};
-use register_host::{
-    HOOK_PROBE, Host, HostError, Locked, Mode, Output as GitOutput, RealHost, Repo,
-};
+use register_host::{HOOK_PROBE, Host, HostError, Mode, Output as GitOutput, RealHost, Repo};
 use register_kernel::names::LEDGER_REF;
 
 use crate::machines::{fake, layout, printed, watched};
 use crate::make::{link, session};
 use crate::plant::{self, file, ledger_format};
-use crate::{Fixture, Ran, TempDir, git, make_repository, plain_env, real, run_on, write};
+use crate::{Fixture, Ran, TempDir, git, make_repository, plain_env, real, run_on, take, write};
 
 const NAMES: [&str; 13] = [
     "git",
@@ -428,12 +426,7 @@ fn the_lock_is_free_or_held_or_not_supported() {
     let of_locks = machine.calls.iter().filter(|call| call.contains("lock "));
     assert!(of_locks.eq([&format!("probe_lock {lock}")]));
     let mut other = real(&fixture.code);
-    // A program that another test is starting has every open file of this process for a moment, and so the lock.
-    let start = std::time::Instant::now();
-    while other.try_lock(&lock) != Ok(Locked::Held) {
-        assert!(start.elapsed().as_secs() < 120, "it was not let go of");
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    take(&mut other, &lock);
 
     let mut machine = watched(real(&fixture.code));
     let ran = run_on(&["doctor"], &mut machine);

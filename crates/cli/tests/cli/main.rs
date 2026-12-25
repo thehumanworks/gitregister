@@ -53,10 +53,11 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use register_cli::{Machine, Start, run};
 use register_core::json::{Json, Limits, parse};
-use register_host::{HostError, Layout, Mode, RealHost};
+use register_host::{Host, HostError, Layout, Locked, Mode, RealHost};
 use support::{Footprint, TempDir, collect, git, make_repository, plain_env};
 
 /// What a command did.
@@ -120,6 +121,40 @@ fn real(cwd: impl AsRef<Path>) -> RealHost {
     let env = plain_env(&home_of(&cwd));
     let cwd = cwd.as_ref().to_path_buf();
     RealHost::new(cwd, env, "/bin/sh".into(), Mode::Foreground)
+}
+
+/// How long a test waits for what has to happen, on a machine that does much else.
+const PATIENCE: Duration = Duration::from_secs(120);
+
+/// What a command of a person says when somebody else had the lock for the ten seconds that it waits (ARCHITECTURE section
+/// 5.1).
+const REFUSED: &str = "gitregister: another gitregister command is running; try again.\n";
+const TEN_SECONDS: Duration = Duration::from_millis(199 * 50);
+
+/// What a command says in the end that was run at `since` and gave `first`. While others are at work with the lock for
+/// longer than it waits, it is run again as it says, which is always safe. A machine that does much else can take that long
+/// for the work of a moment. The command has to wait its time before it says so, and has to have the lock in the end.
+fn in_the_end(mut since: Instant, first: Ran, mut again: impl FnMut() -> Ran) -> Ran {
+    let start = Instant::now();
+    let mut ran = first;
+    while ran.err == REFUSED {
+        assert!(since.elapsed() >= TEN_SECONDS, "it did not wait");
+        assert_eq!((ran.status, ran.out.as_str()), (2, ""));
+        assert!(start.elapsed() < PATIENCE, "nobody can have the lock");
+        since = Instant::now();
+        ran = again();
+    }
+    ran
+}
+
+/// Takes the lock at `path`, which nobody keeps. A lock that was given back can still be found busy for a moment, because a
+/// program that another test starts has every open file of this process until it runs.
+fn take(host: &mut RealHost, path: &str) {
+    let start = Instant::now();
+    while host.try_lock(path) != Ok(Locked::Held) {
+        assert!(start.elapsed() < PATIENCE, "it was not let go of");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// The first and the last of each range of characters that no output has, copied from ARCHITECTURE section 7.6 and not

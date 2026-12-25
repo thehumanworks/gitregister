@@ -18,12 +18,13 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use register_core::event::{Body, EventName, Parsed, parse};
 
-use crate::{Ran, TempDir, everything, git};
+use crate::running::Running;
+use crate::{Ran, TempDir, everything, git, in_the_end};
 
 /// The hooks, in the order in which they are printed.
 pub const HOOKS: [&str; 4] = [
@@ -73,6 +74,33 @@ impl Drop for World {
             std::thread::sleep(Duration::from_millis(5));
         }
     }
+}
+
+/// A command that was started and not waited for.
+pub struct Started {
+    since: Instant,
+    pub running: Running,
+    command: Command,
+}
+
+impl Started {
+    /// Waits for the answer.
+    pub fn end(mut self) -> Ran {
+        let first = Child::from(self.running).wait_with_output().unwrap();
+        let again = || said(self.command.output().unwrap());
+        in_the_end(self.since, said(first), again)
+    }
+}
+
+fn said(output: Output) -> Ran {
+    let ran = Ran {
+        status: u8::try_from(output.status.code().unwrap()).unwrap(),
+        out: String::from_utf8(output.stdout).unwrap(),
+        err: String::from_utf8(output.stderr).unwrap(),
+    };
+    crate::assert_is_plain(&ran.out);
+    crate::assert_is_plain(&ran.err);
+    ran
 }
 
 impl World {
@@ -155,21 +183,25 @@ impl World {
         command
     }
 
-    /// Runs the program.
+    /// Runs the program, and again while a drain that a hook started is at work for longer than it waits.
     pub fn run(&self, args: &[&str]) -> Ran {
         self.ran(self.command(&self.program(), args))
     }
 
     fn ran(&self, mut command: Command) -> Ran {
-        let output = command.output().unwrap();
-        let ran = Ran {
-            status: u8::try_from(output.status.code().unwrap()).unwrap(),
-            out: String::from_utf8(output.stdout).unwrap(),
-            err: String::from_utf8(output.stderr).unwrap(),
-        };
-        crate::assert_is_plain(&ran.out);
-        crate::assert_is_plain(&ran.err);
-        ran
+        let mut run = || said(command.output().unwrap());
+        in_the_end(Instant::now(), run(), run)
+    }
+
+    /// Starts the program, and gives what waits for its answer. That is the one of [`World::run`].
+    pub fn start(&self, args: &[&str]) -> Started {
+        let mut command = self.command(&self.program(), args);
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        Started {
+            since: Instant::now(),
+            running: Running::start(&mut command),
+            command,
+        }
     }
 
     /// Runs the program, which has to do all that was asked, and gives what it printed.

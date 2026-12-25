@@ -3,11 +3,11 @@
 use std::fs;
 use std::time::{Duration, Instant};
 
-use register_host::{Host, Locked};
+use register_host::Host;
 
 use crate::disturbed::Disturbed;
 use crate::install::World;
-use crate::{Fixture, real, run_on};
+use crate::{Fixture, real, run_on, take};
 
 // REQ-PRIV-004: no hook leaves anything while it is paused, and each command says what is now the case.
 #[test]
@@ -82,7 +82,7 @@ fn a_pause_waits_for_the_drain_that_runs() {
     let paused = format!("{}/state/paused", fixture.register());
     for begins in ["Capture is paused: ", "Capture is paused already."] {
         let mut drain = real(&fixture.code);
-        assert_eq!(drain.try_lock(&lock), Ok(Locked::Held));
+        take(&mut drain, &lock);
         let code = fixture.code.clone();
         let pause = std::thread::spawn(move || run_on(&["pause"], real(&code)));
         let start = Instant::now();
@@ -101,8 +101,12 @@ fn a_pause_waits_for_the_drain_that_runs() {
             ran.out
         );
     }
-    // It did not keep the lock.
-    assert_eq!(real(&fixture.code).try_lock(&lock), Ok(Locked::Held));
+    // It gives the lock back itself, and not only by its end: its machine is still there.
+    let mut machine = Disturbed::new(&fixture.code);
+    assert_eq!(run_on(&["pause"], &mut machine).status, 0);
+    assert_eq!(machine.locked, 1);
+    take(&mut real(&fixture.code), &lock);
+    drop(machine);
 }
 
 // REQ-PRIV-004: it does not wait for ever, and says then what it does not know. Without locks a drain is known by its file.

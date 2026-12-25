@@ -11,7 +11,7 @@ use register_host::{
 };
 
 use crate::machines::{Writes, busy, fake, layout, unsupported, watched};
-use crate::{Fixture, real};
+use crate::{Fixture, PATIENCE, real, run_on, take};
 
 /// How a call goes wrong.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,7 +57,7 @@ pub struct Disturbed {
     /// Whether the filesystem has no locks.
     pub without_locks: bool,
     pub pauses: usize,
-    /// What happens while a pause lasts, which then takes no time.
+    /// What happens while a pause lasts.
     pub instead_of_pause: Option<Box<dyn FnMut()>>,
     /// What another program does before each `fast-import`.
     pub meanwhile: Option<Box<dyn FnMut()>>,
@@ -177,6 +177,23 @@ impl Disturbed {
     }
 }
 
+/// The answer of a lock that no other host has: only this machine says that one is busy, and it is told to. A lock that a
+/// command before has given back can still be found busy for a moment, because a program that another test starts has every
+/// open file of this process until it runs. The command under test does not hear of that: it would ask once more, and what
+/// a test counts or does at a certain request would be about another one. A lock that the command itself has not given back
+/// stays busy, and the test fails.
+fn free(host: &mut RealHost, path: &str) -> Result<Locked, HostError> {
+    let start = Instant::now();
+    loop {
+        match host.try_lock(path) {
+            Ok(Locked::Busy) => {}
+            answer => return answer,
+        }
+        assert!(start.elapsed() < PATIENCE, "somebody keeps the lock");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 fn failed<T>(operation: &'static str, path: &str) -> Result<T, HostError> {
     Err(HostError::Io {
         operation,
@@ -210,16 +227,11 @@ impl Machine for &mut Disturbed {
         self.host.own_path()
     }
 
-    fn pause(&mut self, time: Duration) {
+    /// It takes no time, because what this machine says does not change with it.
+    fn pause(&mut self, _: Duration) {
         self.pauses += 1;
         if let Some(meanwhile) = &mut self.instead_of_pause {
-            return meanwhile();
-        }
-        // Nobody waits for a busy lock that is only said to be. A lock that somebody has takes real time to get: a program
-        // that another test starts has every open file of this process until it runs, and so also a lock that the
-        // command before has given back.
-        if self.busy == 0 {
-            std::thread::sleep(time);
+            meanwhile();
         }
     }
 }
@@ -426,7 +438,7 @@ impl Host for &mut Disturbed {
         if self.without_locks {
             return unsupported(&mut self.host, path);
         }
-        self.whole(|host| host.try_lock(path))
+        self.whole(|host| free(host, path))
     }
 
     fn unlock(&mut self, path: &str) -> Result<(), HostError> {
@@ -468,4 +480,24 @@ fn no_machine_of_the_tests_has_a_lock_without_its_directory() {
         is_refused(&mut machine, &lock);
     }
     assert!(!std::fs::exists(directory).unwrap());
+}
+
+// REQ-STORE-007: a lock that was given back and is found busy for a moment, as when another test starts a program then. The
+// command asks once and waits for nothing, so what a test counts does not depend on the other tests.
+#[test]
+fn a_command_is_not_told_of_a_lock_that_goes_at_once() {
+    let fixture = Fixture::with_store("sha1");
+    let lock = format!("{}/lock", fixture.register());
+    let mut before = real(&fixture.code);
+    take(&mut before, &lock);
+    let mut machine = Disturbed::new(&fixture.code);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(Duration::from_millis(200));
+            before.unlock(&lock).unwrap();
+        });
+        let ran = run_on(&["repair"], &mut machine);
+        assert_eq!((ran.status, ran.err.as_str()), (0, ""));
+    });
+    assert_eq!((machine.locked, machine.pauses), (1, 0));
 }
