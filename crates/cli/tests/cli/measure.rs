@@ -135,7 +135,9 @@ fn measure() {
 
 /// What the machine has to do beside this, in the words of `uptime`. A time says little without it.
 pub fn load() -> String {
-    let output = Command::new("uptime").output();
+    let output = Command::new("uptime")
+        .envs([crate::support::ceiling()])
+        .output();
     let printed = output.map_or(Vec::new(), |output| output.stdout);
     let printed = String::from_utf8_lossy(&printed).into_owned();
     let load = printed.trim_end().rsplit_once("load average");

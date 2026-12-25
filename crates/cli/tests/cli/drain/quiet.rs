@@ -166,6 +166,7 @@ fn a_panic_is_a_line_in_the_log() {
     let transcript = fixture.place("p/s.jsonl", CLAUDE);
     fixture.stop(1, &session, &transcript);
     let ran = Command::new(std::env::current_exe().unwrap())
+        .envs([crate::support::ceiling()])
         .args(["--exact", "drain::quiet::child", "--nocapture"])
         .env(PLACE, &fixture.code)
         .output()

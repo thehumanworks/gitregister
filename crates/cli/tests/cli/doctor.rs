@@ -391,6 +391,7 @@ fn the_fix_for_permissions_works_as_it_is_printed() {
     let ran = run_on(&["doctor"], real(&code));
     let fix = check(&ran, "permissions").2.unwrap();
     let done = std::process::Command::new("/bin/sh")
+        .envs([crate::support::ceiling()])
         .args(["-c", &fix])
         .status();
     assert!(done.unwrap().success());
@@ -751,6 +752,7 @@ fn many_loose_objects_are_a_warning() {
 fn script(at: &str, body: &str) {
     let write = "printf '%s' \"$1\" > \"$2\" && chmod +x \"$2\"";
     let done = std::process::Command::new("/bin/sh")
+        .envs([crate::support::ceiling()])
         .args(["-c", write, "sh", &format!("#!/bin/sh\n{body}\n"), at])
         .status();
     assert!(done.unwrap().success());

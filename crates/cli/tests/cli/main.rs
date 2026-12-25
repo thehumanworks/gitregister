@@ -1,6 +1,7 @@
 //! The command line: what it accepts, what it prints, how it exits, and what it leaves alone.
 
 mod antigravity;
+mod apart;
 mod binary;
 mod counting;
 mod disturbed;
@@ -25,6 +26,8 @@ mod measure;
 mod measure_verify;
 mod naming;
 mod outcome;
+#[path = "../../../host/tests/support/outer.rs"]
+mod outer;
 mod parsing;
 mod partial;
 mod pause;
@@ -256,6 +259,7 @@ fn row<'a>(out: &'a str, name: &str) -> &'a str {
 fn copy(from: &str, to: &str) {
     let _ = fs::remove_dir_all(to);
     let copied = std::process::Command::new("cp")
+        .envs([support::ceiling()])
         .args(["-R", from, to])
         .status();
     assert!(copied.unwrap().success());

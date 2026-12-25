@@ -15,7 +15,8 @@ use crate::{Clone, Field, assert_same, each_git, passed, script};
 /// The variables of a call that are about Git, but for those that every test has.
 fn of_git(environment: &str) -> Vec<String> {
     let lines = environment.lines().filter(|line| {
-        let is_known = line.starts_with("GIT_CONFIG_") || line.starts_with("GIT_NO_");
+        let of_every_test = ["GIT_CONFIG_", "GIT_NO_", "GIT_CEILING_DIRECTORIES="];
+        let is_known = of_every_test.iter().any(|name| line.starts_with(name));
         (line.starts_with("GIT") && !is_known) || line.starts_with("LC_ALL")
     });
     let mut lines: Vec<String> = lines.map(str::to_string).collect();

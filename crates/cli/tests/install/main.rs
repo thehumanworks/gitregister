@@ -37,6 +37,7 @@ const DIRECTORIES: [&str; 7] = [
 fn write_script(path: &Path, text: &[u8]) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     let mut command = Command::new("/bin/sh");
+    command.envs([support::ceiling()]);
     command
         .args(["-c", "cat >\"$1\" && chmod 755 \"$1\"", "sh"])
         .arg(path);
@@ -97,7 +98,10 @@ fn output(command: &mut Command, input: &[u8], what: &str) -> Output {
 /// Sends a signal to every process of a group, and says whether there is one. The signal `0` only asks.
 fn signal(group: u32, name: &str) -> bool {
     let kill = format!("kill -s {name} -- -{group} 2>/dev/null");
-    let done = Command::new("/bin/sh").args(["-c", &kill]).status();
+    let done = Command::new("/bin/sh")
+        .envs([support::ceiling()])
+        .args(["-c", &kill])
+        .status();
     done.unwrap().success()
 }
 
@@ -231,6 +235,7 @@ fn bare(program: impl AsRef<OsStr>, path: &OsStr, temporary: &Path) -> Command {
     let mut command = Command::new(program);
     command
         .env_clear()
+        .envs([support::ceiling()])
         .env("PATH", path)
         .env("TMPDIR", temporary)
         .env("HOME", "/dev/null");

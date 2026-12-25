@@ -19,6 +19,7 @@ fn start(fixture: &Fixture) -> Running {
         .arg("drain")
         .current_dir(&fixture.code)
         .env_clear()
+        .envs([crate::support::ceiling()])
         .env("PATH", std::env::var_os("PATH").unwrap())
         .env("HOME", crate::home_of(&fixture.code))
         .env("GIT_CONFIG_NOSYSTEM", "1")

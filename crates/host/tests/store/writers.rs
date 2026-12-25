@@ -127,6 +127,7 @@ impl Site {
 
         let packed = plant::object(&there, "blob", b"packed\n");
         let mut pack = Command::new("sh");
+        pack.envs([crate::support::ceiling()]);
         let made = pack
             .args(["-c", "echo $0 | git pack-objects -q --stdout", &packed])
             .current_dir(&there)
@@ -307,6 +308,7 @@ fn whoever_is_killed_after_its_reader_has_written_nothing() {
         );
         let write = "mkdir -p \"$2\" && printf '%s' \"$1\" > \"$2/git\" && chmod +x \"$2/git\"";
         let done = Command::new("/bin/sh")
+            .envs([crate::support::ceiling()])
             .args(["-c", write, "sh", &script, &dir])
             .status();
         assert!(done.unwrap().success());
@@ -316,6 +318,7 @@ fn whoever_is_killed_after_its_reader_has_written_nothing() {
             fs::write(&input, &writer.input).unwrap();
             fs::write(&log, "").unwrap();
             let ended = Command::new(std::env::current_exe().unwrap())
+                .envs([crate::support::ceiling()])
                 .args(["--exact", "writers::child"])
                 .env(PLACE, &site.noted.fixture.code)
                 .env(PATH, format!("{dir}:{}", std::env::var("PATH").unwrap()))

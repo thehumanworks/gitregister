@@ -612,6 +612,7 @@ fn a_pack_that_somebody_keeps_stays() {
     let store = fixture.layout.store();
     let blob = plant::object(&store, "blob", b"kept on purpose");
     let pack = Command::new("git")
+        .envs([crate::support::ceiling()])
         .args(["pack-objects", "--stdout", "-q"])
         .current_dir(&store)
         .stdin(Stdio::piped())
@@ -646,6 +647,7 @@ fn the_file_with_which_fast_import_keeps_its_pack_is_known() {
     let mut fixture = Fixture::new("sha1");
     let store = fixture.layout.store();
     let mut git = Command::new("git")
+        .envs([crate::support::ceiling()])
         .args(["-c", "fastimport.unpackLimit=0", "fast-import", "--quiet"])
         .current_dir(&store)
         .stdin(Stdio::piped())

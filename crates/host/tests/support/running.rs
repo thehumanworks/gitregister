@@ -1,5 +1,5 @@
-//! Programs that a test starts and does not wait for at once. It uses nothing of this crate, so that the tests of another
-//! crate can include it with `#[path]`.
+//! Programs that a test starts and does not wait for at once. It uses nothing of this crate but `support`, so that the
+//! tests of another crate can include it with `#[path]`.
 
 use std::ops::{Deref, DerefMut};
 use std::os::unix::process::CommandExt;
@@ -57,6 +57,7 @@ impl Drop for Running {
 pub fn signal(name: &str, process: &str) -> bool {
     let script = "kill -s \"$1\" -- \"$2\" 2> /dev/null";
     let mut command = Command::new("/bin/sh");
+    command.envs([crate::support::ceiling()]);
     let sent = command.args(["-c", script, "sh", name, process]).status();
     sent.is_ok_and(|status| status.success())
 }

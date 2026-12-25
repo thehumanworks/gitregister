@@ -39,7 +39,7 @@ pub use json::Json;
 pub use picture::Picture;
 pub use repo::{Format, Repo};
 pub use run::{Run, Started};
-pub use sandbox::{Env, Sandbox};
+pub use sandbox::{Env, Sandbox, ceiling};
 pub use store::{Change, Files, LEDGER, Snapshot, Store, link_record, session_id, void_record};
 pub use transcript::Transcript;
 

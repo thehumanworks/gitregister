@@ -64,6 +64,7 @@ impl Noted {
         // could still have it open.
         let write = "mkdir -p \"$2\" && printf '%s' \"$1\" > \"$2/git\" && chmod +x \"$2/git\"";
         let done = Command::new("/bin/sh")
+            .envs([crate::support::ceiling()])
             .args(["-c", write, "sh", &script, &bin])
             .status();
         assert!(done.unwrap().success());
@@ -136,13 +137,17 @@ pub fn answer(host: &mut RealHost, question: [&str; 3], names: &str) -> String {
 /// Whether there is a process with this number.
 fn is_running(number: &str) -> bool {
     let kill = format!("kill -s 0 {number} 2> /dev/null");
-    let done = Command::new("/bin/sh").args(["-c", &kill]).status();
+    let done = Command::new("/bin/sh")
+        .envs([crate::support::ceiling()])
+        .args(["-c", &kill])
+        .status();
     done.unwrap().success()
 }
 
 /// What the command itself prints. The input is too small to fill a pipe.
 fn printed(store: &str, args: &[&str], input: &str) -> Vec<u8> {
     let mut child = Command::new("git")
+        .envs([crate::support::ceiling()])
         .args(args)
         .current_dir(store)
         .stdin(Stdio::piped())
@@ -388,6 +393,7 @@ fn an_idle_reader_is_not_killed() {
         );
         let write = "printf '%s' \"$1\" > \"$2/git\"";
         let done = Command::new("/bin/sh")
+            .envs([crate::support::ceiling()])
             .args(["-c", write, "sh", &script, bin])
             .status();
         assert!(done.unwrap().success());
@@ -434,7 +440,10 @@ fn a_reader_that_ends_is_followed_by_another() {
         }
         // Somebody ends it.
         let (number, _) = noted.readers().pop().unwrap();
-        let ended = Command::new("kill").args(["-KILL", &number]).status();
+        let ended = Command::new("kill")
+            .envs([crate::support::ceiling()])
+            .args(["-KILL", &number])
+            .status();
         assert!(ended.unwrap().success());
         let error = ask(&mut host, CONTENT, &good).unwrap_err();
         assert!(
@@ -470,6 +479,7 @@ fn a_reader_that_lost_its_input_is_followed_by_another() {
         );
         let write = "printf '%s' \"$1\" > \"$2/git\"";
         let done = Command::new("/bin/sh")
+            .envs([crate::support::ceiling()])
             .args(["-c", write, "sh", &script, bin])
             .status();
         assert!(done.unwrap().success());
@@ -541,6 +551,7 @@ fn start(noted: &Noted, name: &str, is_idle: bool) -> Running {
         name.to_string()
     };
     let mut command = Command::new(std::env::current_exe().unwrap());
+    command.envs([crate::support::ceiling()]);
     command
         .args(["--exact", "reader::child", "--nocapture"])
         .env(PLACE, &noted.fixture.code)

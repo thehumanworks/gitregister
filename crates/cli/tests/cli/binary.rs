@@ -14,6 +14,7 @@ pub fn shell(script: &str, cwd: &str, path: &str) -> Output {
         .args(["-c", script, "sh", PROGRAM])
         .current_dir(cwd)
         .env_clear()
+        .envs([crate::support::ceiling()])
         .env("PATH", path)
         .env("HOME", crate::home_of(cwd))
         .env("GIT_CONFIG_NOSYSTEM", "1")

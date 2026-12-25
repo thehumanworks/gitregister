@@ -106,6 +106,8 @@ fn another_program_gets_the_given_environment_without_the_repository() {
     names.sort_unstable();
     let expected = [
         "GH_HOST",
+        // Every process of a test has it.
+        "GIT_CEILING_DIRECTORIES",
         "GIT_CONFIG_NOSYSTEM",
         "GIT_NO_LAZY_FETCH",
         "GIT_NO_REPLACE_OBJECTS",

@@ -355,7 +355,11 @@ fn value(repository: &str, name: &str) -> String {
 /// Runs a plain Git with something on its standard input.
 fn feed(repository: &str, args: &[&str], input: &str) -> String {
     let mut command = Command::new("git");
-    command.args(args).current_dir(repository).env_clear();
+    command
+        .args(args)
+        .current_dir(repository)
+        .env_clear()
+        .envs([support::ceiling()]);
     command.env("PATH", std::env::var_os("PATH").unwrap());
     for (name, value) in [
         ("HOME", "/dev/null"),
@@ -405,6 +409,7 @@ fn script(path: &str, body: &str) {
     let write = "printf '%s' \"$1\" > \"$2\" && chmod +x \"$2\"";
     let body = format!("#!/bin/sh\n{body}\n");
     let done = Command::new("/bin/sh")
+        .envs([support::ceiling()])
         .args(["-c", write, "sh", &body, path])
         .status();
     assert!(done.unwrap().success());

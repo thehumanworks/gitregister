@@ -133,6 +133,7 @@ fn transcript(number: usize, text: &str) -> Vec<u8> {
 /// Every object of a repository by `cat-file`, whether it is loose or in a pack, and reachable or not.
 fn objects(store: &str) -> Vec<u8> {
     let output = std::process::Command::new("git")
+        .envs([crate::support::ceiling()])
         .args(["cat-file", "--batch-all-objects", "--batch"])
         .current_dir(store)
         .output()
@@ -238,6 +239,7 @@ fn no_secret_is_left_anywhere() {
     let paths = git(&store, &["ls-tree", "-r", "--name-only", &name]);
     let path = paths.lines().find(|path| path.ends_with("/transcript"));
     let stored = std::process::Command::new("git")
+        .envs([crate::support::ceiling()])
         .args(["cat-file", "blob", &format!("{name}:{}", path.unwrap())])
         .current_dir(&store)
         .output();

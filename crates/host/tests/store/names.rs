@@ -23,7 +23,11 @@ const STRANGE: [&[u8]; 4] = [
 /// The names of all refs, as Git prints them.
 fn listed(store: &str) -> Vec<Vec<u8>> {
     let args = ["for-each-ref", "--format=%(refname)"];
-    let git = Command::new("git").args(args).current_dir(store).output();
+    let git = Command::new("git")
+        .envs([crate::support::ceiling()])
+        .args(args)
+        .current_dir(store)
+        .output();
     let printed = git.unwrap().stdout;
     let lines = printed.split(|byte| *byte == b'\n');
     lines

@@ -276,6 +276,7 @@ fn a_store_with_lost_objects_loses_nothing_more() {
     let (_, command) = remains.split_once("run '").unwrap();
     let (command, _) = command.split_once("' and import").unwrap();
     let done = std::process::Command::new("/bin/sh")
+        .envs([crate::support::ceiling()])
         .args(["-c", command])
         .status();
     assert!(done.unwrap().success(), "{command}");
@@ -854,7 +855,10 @@ fn kill_all(mut first: std::process::Child) {
     let group = format!("-{}", first.id());
     let kill = ["-c", "kill -9 -- \"$1\" 2>/dev/null", "sh", &group];
     let is_there = || {
-        let status = std::process::Command::new("/bin/sh").args(kill).status();
+        let status = std::process::Command::new("/bin/sh")
+            .envs([crate::support::ceiling()])
+            .args(kill)
+            .status();
         status.unwrap().success()
     };
     is_there();
@@ -878,6 +882,7 @@ fn a_gc_that_was_killed_is_made_good() {
     for pause in [0, 5, 10, 20, 40, 80, 160] {
         copy(&start, &register);
         let gc = std::process::Command::new("git")
+            .envs([crate::support::ceiling()])
             .args(["-C", &planted.store, "-c", "rerere.enabled=false"])
             .args(["-c", "gc.writeCommitGraph=false", "gc", "--quiet"])
             .process_group(0)
@@ -921,6 +926,7 @@ fn after_a_killed_gc_the_store_is_packed_again() {
         };
         let gc = || {
             std::process::Command::new("git")
+                .envs([crate::support::ceiling()])
                 .args(["-C", &planted.store, "gc", "--quiet"])
                 .output()
                 .unwrap()

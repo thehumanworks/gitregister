@@ -6,6 +6,7 @@ use std::process::Command;
 #[test]
 fn version_prints_the_name_and_number() {
     let output = Command::new(e2e::binary())
+        .envs([e2e::ceiling()])
         .arg("--version")
         .output()
         .unwrap();

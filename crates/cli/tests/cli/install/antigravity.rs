@@ -482,7 +482,10 @@ fn a_commit_in_antigravity_is_linked_to_its_conversation() {
 fn a_conversation_in_two_repositories_is_in_both() {
     let world = World::with_antigravity();
     let (one, two) = (world.code(), world.dir.at("second"));
-    let made = Command::new("cp").args(["-R", &one, &two]).status();
+    let made = Command::new("cp")
+        .envs([crate::support::ceiling()])
+        .args(["-R", &one, &two])
+        .status();
     assert!(made.unwrap().success());
     world.ok(&["init"]);
     world.ok(&["-C", &two, "init"]);
@@ -564,7 +567,10 @@ fn the_environment_of_the_program_does_not_name_its_repositories() {
     for is_both in [true, false] {
         let mut world = World::with_antigravity();
         let (one, two) = (world.code(), world.dir.at("second"));
-        let made = Command::new("cp").args(["-R", &one, &two]).status();
+        let made = Command::new("cp")
+            .envs([crate::support::ceiling()])
+            .args(["-R", &one, &two])
+            .status();
         assert!(made.unwrap().success());
         world.ok(&["init"]);
         world.ok(&["-C", &two, "init"]);

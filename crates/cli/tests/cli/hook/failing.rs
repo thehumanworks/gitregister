@@ -371,6 +371,7 @@ fn panicking() {
 #[test]
 fn a_panic_ends_a_hook_with_success_and_without_a_word() {
     let mut child = Command::new(std::env::current_exe().unwrap());
+    child.envs([crate::support::ceiling()]);
     child.args(["--exact", "hook::failing::panicking", "--nocapture"]);
     let output = child.env(JOB, "1").output().unwrap();
     assert_eq!(output.status.code(), Some(0));

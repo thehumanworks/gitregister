@@ -51,7 +51,14 @@ fn plan_again<'a>(
 }
 
 fn run(program: &str, args: &[&str]) {
-    assert!(Command::new(program).args(args).status().unwrap().success());
+    assert!(
+        Command::new(program)
+            .envs([crate::support::ceiling()])
+            .args(args)
+            .status()
+            .unwrap()
+            .success()
+    );
 }
 
 /// The refs that somebody reads.

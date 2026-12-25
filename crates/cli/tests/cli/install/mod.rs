@@ -137,6 +137,7 @@ impl World {
         // A copy, because a test takes it away. Another process makes it: Linux does not start a file that a child of
         // another test still has open for writing.
         let copied = Command::new("cp")
+            .envs([crate::support::ceiling()])
             .args(["-p", crate::binary::PROGRAM, &world.program()])
             .status();
         assert!(copied.unwrap().success());
@@ -187,6 +188,7 @@ impl World {
             .args(args)
             .current_dir(self.code())
             .env_clear()
+            .envs([crate::support::ceiling()])
             .env("PATH", std::env::join_paths(path).unwrap())
             .env("HOME", self.dir.at("home"))
             .env("TMPDIR", self.dir.path())
@@ -260,6 +262,7 @@ impl World {
         fs::write(&from, text).unwrap();
         let script = "mkdir -p \"${2%/*}\" && cat \"$1\" > \"$2\"";
         let done = Command::new("/bin/sh")
+            .envs([crate::support::ceiling()])
             .args(["-c", script, "sh", &from, path])
             .status();
         assert!(done.unwrap().success());

@@ -46,6 +46,7 @@ fn hook_files_do_not_run() {
         assert!(!std::fs::exists(&mark).unwrap());
         // They do run for a push of the user.
         let mut git = std::process::Command::new("git");
+        git.envs([crate::support::ceiling()]);
         git.env("PATH", field.path())
             .env("GIT_CONFIG_GLOBAL", "/dev/null");
         let pushed = git

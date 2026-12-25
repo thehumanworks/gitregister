@@ -81,6 +81,7 @@ fn child() {
 /// Starts a writer in a second process. With a stand-in, that is the Git which it finds.
 fn start(place: &str, round: u64, stand_in: Option<&StandIn>) -> Running {
     let mut command = Command::new(std::env::current_exe().unwrap());
+    command.envs([crate::support::ceiling()]);
     command
         .args(["--exact", "killed::child", "--nocapture"])
         .env(PLACE, place)
@@ -165,6 +166,7 @@ impl StandIn {
         let write = "mkdir -p \"$2\" && printf '%s' \"$1\" > \"$2/git\" && chmod +x \"$2/git\"";
         let bin = format!("{at}/bin");
         let done = Command::new("/bin/sh")
+            .envs([crate::support::ceiling()])
             .args(["-c", write, "sh", &script, &bin])
             .status();
         assert!(done.unwrap().success());

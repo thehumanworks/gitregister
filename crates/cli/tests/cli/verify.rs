@@ -1302,6 +1302,7 @@ fn damage_to_what_was_checked_before_is_found_by_a_full_check() {
             let quoted = arguments.join(" ");
             let script = format!("GIT_INDEX_FILE='{index}' git {quoted}");
             let mut child = std::process::Command::new("/bin/sh")
+                .envs([crate::support::ceiling()])
                 .args(["-c", &script])
                 .current_dir(&planted.store)
                 .stdin(std::process::Stdio::piped())

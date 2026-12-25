@@ -147,6 +147,7 @@ fn a_named_session_is_looked_up_once_or_not_at_all() {
         ));
     }
     let mut import = std::process::Command::new("git")
+        .envs([crate::support::ceiling()])
         .args(["fast-import", "--quiet"])
         .current_dir(&fixture.code)
         .stdin(std::process::Stdio::piped())

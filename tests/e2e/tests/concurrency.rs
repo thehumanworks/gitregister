@@ -191,6 +191,7 @@ fn kill(program: &mut Started, group: bool) {
         let target = format!("-{}", program.id());
         // An error only says that the group has ended already.
         let sent = std::process::Command::new("/bin/sh")
+            .envs([e2e::ceiling()])
             .args(["-c", "kill -KILL -- \"$1\" 2>/dev/null", "sh", &target])
             .status();
         drop(sent);

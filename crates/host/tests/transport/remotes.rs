@@ -7,6 +7,7 @@ use crate::{Field, each_git, origin};
 /// What `git remote get-url` says.
 fn shown(field: &Field, code: &str, push: bool) -> Vec<String> {
     let mut command = std::process::Command::new("git");
+    command.envs([crate::support::ceiling()]);
     command
         .env("PATH", field.path())
         .env("HOME", field.dir.at("home"));

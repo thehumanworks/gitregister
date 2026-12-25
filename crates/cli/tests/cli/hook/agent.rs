@@ -111,6 +111,7 @@ fn an_input_over_its_limit_is_not_used() {
         let input = format!("{whole}{}", " ".repeat(bytes - whole.len()));
         // The status and the streams are compared, and also that all of it could be written.
         let mut command = Command::new("/bin/sh");
+        command.envs([crate::support::ceiling()]);
         let script = "trap '' PIPE; { cat || echo broken >&2; } | \"$1\" hook agent claude-code";
         command.args(["-c", script, "sh", PROGRAM]);
         command.current_dir(wired.code());

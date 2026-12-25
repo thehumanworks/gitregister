@@ -12,6 +12,21 @@ pub const AUTHOR: (&str, &str) = ("Ada Example", "ada@example.com");
 
 static COUNT: AtomicU32 = AtomicU32::new(0);
 
+/// Where the sandboxes are. Without symbolic links (macOS: /tmp), so that paths compare equal to the ones that Git prints.
+fn temporary() -> PathBuf {
+    std::env::temp_dir()
+        .canonicalize()
+        .expect("a temporary directory")
+}
+
+/// The variable that every process of a test gets. The temporary directory can lie in a repository, as a directory in the
+/// repository of this project does, and Git looks for one in the directories above. With this it does not go up into the
+/// temporary directory, so a place without a repository is one. The sandbox itself would not do: Git does not heed the
+/// name of the directory that it starts in, and tests work there too.
+pub fn ceiling() -> (&'static str, PathBuf) {
+    ("GIT_CEILING_DIRECTORIES", temporary())
+}
+
 /// How the programs of one test run: their home, their `PATH` and nothing else of the caller.
 #[derive(Clone, Debug)]
 pub struct Env {
@@ -26,6 +41,7 @@ impl Env {
         // tests), no XDG_CONFIG_HOME, no agent's marker.
         command
             .env_clear()
+            .envs([ceiling()])
             .current_dir(dir)
             .env("PATH", self.search_path())
             .env("HOME", self.root.join("home"))
@@ -136,11 +152,7 @@ impl Sandbox {
             std::process::id(),
             COUNT.fetch_add(1, Ordering::Relaxed)
         );
-        // Without symbolic links (macOS: /tmp), so that paths compare equal to the ones that Git prints.
-        let base = std::env::temp_dir()
-            .canonicalize()
-            .expect("a temporary directory");
-        let root = base.join(name);
+        let root = temporary().join(name);
         // What an earlier process with the same ID left.
         if root.exists() {
             remove(&root);

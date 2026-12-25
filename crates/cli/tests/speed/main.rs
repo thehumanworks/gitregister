@@ -61,6 +61,7 @@ fn command(code: &str, args: &[&str], env: &[(&str, &str)]) -> Command {
         .args(args)
         .current_dir(code)
         .env_clear()
+        .envs([support::ceiling()])
         .env("PATH", std::env::var_os("PATH").unwrap())
         .env("HOME", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")

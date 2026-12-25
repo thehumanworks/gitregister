@@ -118,6 +118,7 @@ fn a_transaction_that_was_half_done_is_completed() {
                     git(&store, &["gc", "-q", "--prune=now"]);
                     let other = after[1 - moved].as_deref().unwrap();
                     let is_there = std::process::Command::new("git")
+                        .envs([crate::support::ceiling()])
                         .args(["-C", &store, "cat-file", "-e", other])
                         .output();
                     assert!(

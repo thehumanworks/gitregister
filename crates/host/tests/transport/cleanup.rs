@@ -59,6 +59,7 @@ fn a_cleanup_under_a_pack_writer_loses_nothing() {
                 .args(["index-pack", "--stdin"])
                 .current_dir(a.layout.store())
                 .env_clear()
+                .envs([crate::support::ceiling()])
                 .env("PATH", field.path())
                 .env("GIT_CONFIG_NOSYSTEM", "1")
                 .env("HOME", "/dev/null")

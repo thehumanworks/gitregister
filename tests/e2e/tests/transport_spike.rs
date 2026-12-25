@@ -1404,6 +1404,7 @@ fn fact_13_the_named_git_is_the_one_that_runs() {
         let field = Field::new(git, Format::Sha1);
         let program = git.unwrap_or(Path::new("git"));
         let direct = std::process::Command::new(program)
+            .envs([e2e::ceiling()])
             .arg("--version")
             .output()
             .expect("the program runs");

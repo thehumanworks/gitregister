@@ -189,18 +189,20 @@ fn wire(code: &str) {
 fn write_program(path: &str, text: &str) {
     let script = "mkdir -p \"${1%/*}\" && printf '%s' \"$2\" > \"$1\" && chmod +x \"$1\"";
     let done = Command::new("/bin/sh")
+        .envs([crate::support::ceiling()])
         .args(["-c", script, "sh", path, text])
         .status();
     assert!(done.unwrap().success());
 }
 
 /// A command with the environment of a user without configuration.
-fn command(program: &str, cwd: &str, args: &[&str], env: &[(&str, &str)]) -> Command {
+pub fn command(program: &str, cwd: &str, args: &[&str], env: &[(&str, &str)]) -> Command {
     let mut command = Command::new(program);
     command
         .args(args)
         .current_dir(cwd)
         .env_clear()
+        .envs([crate::support::ceiling()])
         .env("PATH", std::env::var_os("PATH").unwrap())
         .env("HOME", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -224,7 +226,7 @@ fn git_in(cwd: &str, args: &[&str], env: &[(&str, &str)]) -> Output {
 
 /// Calls a hook of the built program with an input, and sees that it prints nothing and that its status is 0. Gives the ID
 /// of its process.
-fn call(cwd: &str, args: &[&str], env: &[(&str, &str)], input: &[u8]) -> u32 {
+pub fn call(cwd: &str, args: &[&str], env: &[(&str, &str)], input: &[u8]) -> u32 {
     let args = [&["hook"], args].concat();
     assert_silent(command(PROGRAM, cwd, &args, env), input)
 }

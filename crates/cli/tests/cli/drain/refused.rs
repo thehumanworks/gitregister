@@ -195,6 +195,7 @@ fn the_scope_is_decided_as_import_decides_it() {
 fn copied(from: &str, to: &str) {
     let _ = fs::remove_dir_all(to);
     let status = std::process::Command::new("cp")
+        .envs([crate::support::ceiling()])
         .args(["-R", from, to])
         .status();
     assert!(status.unwrap().success());

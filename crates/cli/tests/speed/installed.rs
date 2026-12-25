@@ -78,6 +78,7 @@ impl Repository {
             .args(args)
             .current_dir(&self.code)
             .env_clear()
+            .envs([crate::support::ceiling()])
             .env("PATH", std::env::var_os("PATH").unwrap())
             .env("HOME", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")

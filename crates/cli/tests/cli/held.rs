@@ -141,6 +141,7 @@ fn a_test_that_panics_leaves_no_program_behind() {
 fn a_script_that_waits_ends_by_itself() {
     let shell = |script: &str| {
         let mut command = Command::new("/bin/sh");
+        command.envs([crate::support::ceiling()]);
         command.args(["-c", script]);
         command
     };

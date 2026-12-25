@@ -64,6 +64,7 @@ impl Counted {
         // could still have it open.
         let write = "mkdir -p \"$2\" && printf '%s' \"$1\" > \"$2/git\" && chmod +x \"$2/git\"";
         let done = Command::new("/bin/sh")
+            .envs([crate::support::ceiling()])
             .args(["-c", write, "sh", &script, &bin])
             .status();
         assert!(done.unwrap().success());
@@ -526,6 +527,7 @@ fn a_killed_program_leaves_no_git() {
             .args(["transcript", session(1).as_str()])
             .current_dir(&fixture.code)
             .env_clear()
+            .envs([crate::support::ceiling()])
             .env("PATH", &counted.path)
             .env("HOME", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -570,7 +572,10 @@ fn a_killed_program_leaves_no_git() {
 
 fn is_running(number: &str) -> bool {
     let kill = format!("kill -s 0 {number} 2> /dev/null");
-    let done = Command::new("/bin/sh").args(["-c", &kill]).status();
+    let done = Command::new("/bin/sh")
+        .envs([crate::support::ceiling()])
+        .args(["-c", &kill])
+        .status();
     done.unwrap().success()
 }
 

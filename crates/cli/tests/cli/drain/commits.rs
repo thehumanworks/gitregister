@@ -40,6 +40,7 @@ pub fn commit_in(worktree: &str, seconds: u64, files: &[&str]) -> CommitId {
         .args(files)
         .current_dir(worktree)
         .env_clear()
+        .envs([crate::support::ceiling()])
         .env("PATH", path())
         .env("HOME", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")

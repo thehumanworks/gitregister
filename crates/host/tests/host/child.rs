@@ -18,6 +18,7 @@ pub const WRITTEN: usize = 300_000;
 /// Starts `job` on `place` in a second process and waits until it says that it is ready.
 pub fn start(job: &str, place: &str) -> Running {
     let mut command = Command::new(std::env::current_exe().unwrap());
+    command.envs([crate::support::ceiling()]);
     command
         .args(["--exact", "child::child", "--nocapture"])
         .env(JOB, job)
@@ -45,7 +46,10 @@ pub fn kill(mut child: Running) {
 /// The same for the child and everything it started.
 pub fn kill_with_children(mut child: Running) {
     let kill = format!("kill -s KILL -- -{}", child.id());
-    let done = Command::new("/bin/sh").args(["-c", &kill]).status();
+    let done = Command::new("/bin/sh")
+        .envs([crate::support::ceiling()])
+        .args(["-c", &kill])
+        .status();
     assert!(done.unwrap().success());
     child.wait().unwrap();
 }

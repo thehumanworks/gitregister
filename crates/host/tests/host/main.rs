@@ -1,5 +1,6 @@
 //! The tests of the shell against the real machine: real Git, real files, real processes.
 
+mod apart;
 mod child;
 mod contract;
 mod discover;
@@ -8,6 +9,8 @@ mod git;
 mod links;
 mod lock;
 mod log;
+#[path = "../support/outer.rs"]
+mod outer;
 mod process;
 #[path = "../support/running.rs"]
 mod running;
@@ -69,6 +72,7 @@ fn take(host: &mut (impl Host + ?Sized), lock: &str) {
 fn fake_git(dir: &TempDir, body: &str) -> String {
     let write = "mkdir -p bin && printf '%s' \"$1\" > bin/git && chmod +x bin/git";
     let done = std::process::Command::new("/bin/sh")
+        .envs([support::ceiling()])
         .args(["-c", write, "sh", &format!("#!/bin/sh\n{body}\n")])
         .current_dir(dir.path())
         .status();

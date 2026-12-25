@@ -11,6 +11,19 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+/// Where the directories of the tests are. Git resolves symbolic links, so the tests compare resolved paths.
+fn temporary() -> PathBuf {
+    fs::canonicalize(std::env::temp_dir()).unwrap()
+}
+
+/// The variable that every process of a test gets. The temporary directory can lie in a repository, as a directory in the
+/// repository of this project does, and Git looks for one in the directories above. With this it does not go up into the
+/// temporary directory, so a place without a repository is one. The directory of the test itself would not do: Git does not
+/// heed the name of the directory that it starts in, and tests work there too.
+pub fn ceiling() -> (OsString, OsString) {
+    ("GIT_CEILING_DIRECTORIES".into(), temporary().into())
+}
+
 /// A fresh directory, removed at the end of the test.
 pub struct TempDir(PathBuf);
 
@@ -19,8 +32,7 @@ impl TempDir {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         let name = format!("gitregister-test-{}-{number}", std::process::id());
-        // Git resolves symbolic links, so the tests compare resolved paths.
-        let path = fs::canonicalize(std::env::temp_dir()).unwrap().join(name);
+        let path = temporary().join(name);
         fs::create_dir(&path).unwrap();
         TempDir(path)
     }
@@ -55,6 +67,7 @@ pub fn plain_env(home: &Path) -> Vec<(OsString, OsString)> {
         ("PATH".into(), std::env::var_os("PATH").unwrap()),
         ("HOME".into(), home.into()),
         ("GIT_CONFIG_NOSYSTEM".into(), "1".into()),
+        ceiling(),
     ]
 }
 
@@ -64,6 +77,7 @@ pub fn git(dir: impl AsRef<Path>, args: &[&str]) -> String {
         .args(args)
         .current_dir(&dir)
         .env_clear()
+        .envs([ceiling()])
         .env("PATH", std::env::var_os("PATH").unwrap())
         .env("HOME", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
