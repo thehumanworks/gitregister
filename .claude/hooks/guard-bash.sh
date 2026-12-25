@@ -35,6 +35,9 @@ fi
 if printf '%s' "$flat" | grep -qE '(^|[;&|[:space:]])(curl|wget|gh|glab|ssh|scp|nc)[[:space:]]'; then
   deny "Network and forge commands are not available to agents. Forge behaviour is tested with the fake gh/glab in tests/forge. If you need a document, name it in your report."
 fi
+if printf '%s' "$flat" | grep -qE '(^|[;&|[:space:]])(pkill|killall)[[:space:]]'; then
+  deny "Stop only processes that you started, each by its process ID (kill <pid>). pkill and killall match the processes of other agents too: on 2026-12-25 a pattern interrupted another agent's shell."
+fi
 
 # Writes to protected paths through the shell, one command segment at a time.
 old_ifs="$IFS"; IFS=$'\n'
