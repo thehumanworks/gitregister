@@ -40,6 +40,8 @@ Added on 2026-12-25 (report of M3-12 round 3), item 18: the tests that run with 
 
 Added on 2026-12-25 (the architect's hand trial of `log`), item 19: in a repository without any commit, `log` and `show HEAD~1` say that Git cannot list the commits of 'HEAD' and that it names no commit. Say what is the case (there is no commit yet) for every command that takes a range or a commit, with status 0 for `log` and `sessions` (an empty list is an answer) unless ARCHITECTURE §5.7 says otherwise; a test in a repository made by `git init` alone, with both Gits.
 
+Added on 2026-12-25 (report of M5-3), item 20: `show -- --output=x`, `log -- --output=x` and `blame -- --output=x <file>` answer that Git's command was not run and that this is a bug of gitregister: the host looks for `--output` also after `--end-of-options` and after `--`, where it is a name. Nothing unsafe happens; the sentence is wrong. Item 21: the host sets `GIT_NO_REPLACE_OBJECTS`, so with `refs/replace` in the repository `blame` can name another commit for a line than the user's own `git blame`; try it with both Gits and either say it in ARCHITECTURE §5.7 as a known difference or decide otherwise. Item 22: the lines that explain `~` and `?` and the few that fill the sessions column stand twice, in `crates/cli/src/log/page.rs` and `crates/cli/src/blame/page.rs`: one place.
+
 ## Files
 May create or change: `crates/host/src/**`, `crates/cli/src/**`, `crates/core/src/sync/**` (item 3), their tests, `crates/host/tests/**` (item 12)
 Must not change: formats (`docs/spec/FORMATS.md` is the architect's: a format question goes into the report), the verification layer, `scripts/**`
