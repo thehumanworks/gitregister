@@ -44,3 +44,15 @@ Must not change: `crates/host/src/transport/**`, the drain's decisions, the form
 ## Out of scope
 
 Deleting single sessions (`purge`, M4-4a). Copies of the `.git` directory that somebody made.
+
+## Round 2 (2026-12-25, audit of M3-11: FIX, two MAJOR)
+
+Tests first, with seams and no sleep where a window is meant. The rules are in ARCHITECTURE §5.9, the paragraph "A register that was deleted stays deleted". The auditor's scripts are in `/private/tmp/claude-501/s/316734722964/scratchpad/audit-m311` (`t2.py`, `t8.py` for 1; `t6.py`, `t7.py`, `t10.py` for 2), if a restart has not emptied it.
+
+1. MAJOR 1 (`crates/host/src/store.rs`, `remove`): a deletion waits up to 10 s for the lock of the register's directory and then works by path, without looking whether the directory it locked still has the name. Deletion A empties the register; deletion B has removed the hooks and waits; A finishes; `init` makes a new register with hooks; B gets the lock of the directory that is gone and deletes the new register by its path: hooks without a register, and `init` said status 0 (18 of 60 with 6,000 event files, 1 of 400 with a small register). After the wait, compare the locked directory with the one at the path (the auditor's trial: 0 of 40 with it, 14 of 40 without; before the wait it does not help). When they differ, the register that was to be deleted is gone: done, status 0, the new one untouched. Find out whether the rare "`git init` failed" of `init` in those runs has the same cause.
+2. MAJOR 2 (no locks): `git fast-import` makes the directories above its files again, `register/` included; then `is_gone` is false because `store.git` exists, and the host writes `state/sessions/<id>` (session ID, directory, transcript path), `state/tried` and `log`. The store counts as gone when a file that only `ensure` writes is gone (your choice which; say it). Test with a stand-in for the Git of a drain that creates `register/store.git/objects/pack` during the deletion: no file of ours appears. What Git itself leaves is a known limit (§5.9).
+3. MINOR 1, 2 and 4: one place that turns the failure of a command whose register went while it worked into the sentence "this repository has no register yet", status 2: `repair` ("Cannot lock … entity not found"), `status` ("damaged"), `show`/`log`/`sessions` ("`git …` failed with status 128"), `import` and `link` after `take_lock` (`place.rs:72`), `resume` (today "Capture is on again", status 0), `try_lock` (os error 22).
+4. MINOR 3: `unlink` in a repository without a register creates one today (`crates/cli/src/link.rs:72-76`, status 0, a whole store). It answers "no register yet", status 2, and creates nothing. `link.rs` is in your list for this.
+5. Files beyond the first list that this round may change: `crates/host/src/{real,store}.rs`, `crates/cli/src/link.rs`, and the one place of item 3.
+
+Out of this round: a commit that overlaps an `uninstall` and fails (packet M3-14, yours next).
