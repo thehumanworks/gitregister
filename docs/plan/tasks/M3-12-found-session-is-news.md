@@ -36,3 +36,5 @@ Must not change: what a link's evidence is (§5.2's table), the formats of the s
 
 ## Out of scope
 The 60 seconds of a rewrite event (D55). `scan`.
+
+Added on 2026-12-25 (round 2, after the audit): the rule for a temporary commit is the one of ARCHITECTURE §5.4 as it stands now (the reflog of `HEAD`), not the wording above. For it this packet may also change `crates/host/src/code_commands.rs` and its tests: the one form of `git log -g` that §7.1 allows, and no other.
