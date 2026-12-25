@@ -48,6 +48,8 @@ Added on 2026-12-25 (audit of M6-5), item 24: Antigravity's hook finds the repos
 
 Added on 2026-12-25 (audit of M5-4), item 25: `ignore = all` in `.gitmodules` hid a submodule's change from `resolve`'s `diff-tree` (now `--ignore-submodules=none`). Check the other calls that list what a commit changed (the drain's `diff-tree` for the `files` evidence, `scan`): does the setting hide a change there, with both Gits, and does a link depend on it? `.git/info/grafts` is followed by `resolve`, `blame` and `log`, and `refs/replace` is not (item 21): decide both together.
 
+Added on 2026-12-25 (round 5 of M3-12), item 26: a pair that was set aside and that `repair` puts back after its temporary commit was decided without a link gives the new commit no link (ARCHITECTURE §5.4, known limits; the program before M3-12 gave one). The implementer's small `core` test for it is kept as `.work/_architect/m312-rd5/aside.rs`. Decide: `repair` opens the decision of the temporary commit again when it puts back a pair that names it, or the limit stays; and make the generator of `crates/core/tests/drain/bound.rs` find the case within its 10,000 cases, which it can make and does not.
+
 ## Files
 May create or change: `crates/host/src/**`, `crates/cli/src/**`, `crates/core/src/sync/**` (item 3), their tests, `crates/host/tests/**` (item 12)
 Must not change: formats (`docs/spec/FORMATS.md` is the architect's: a format question goes into the report), the verification layer, `scripts/**`

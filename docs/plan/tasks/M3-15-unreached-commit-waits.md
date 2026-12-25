@@ -18,6 +18,7 @@ Fixed (ARCHITECTURE §5.1, "One more commit is kept"; FORMATS §6 `tried`, optio
 - Until its time is over the event is no work unless the queue got a new event: a queue that holds only such events is learned from the file system alone, with no Git process and no lock. `status` counts the event as waiting.
 - The rule replaces the narrower one of M3-12 ("stays for the next drain"); nothing of it may be lost: every test of M3-12 for that rule still passes or is replaced by a stronger one, named in the report.
 - The clock is the host's, given to `core` as a number, as elsewhere.
+- The check for a withdrawn session in `Round::needed` (`crates/core/src/drain/round/rewrites.rs`) is reached by nothing: with a panic in its place every drain test passes and so do 100,000 cases of the property (round 5 of M3-12). Remove it, or keep it with a test that reaches it; the report says which and why.
 The implementer's choice: where in `core` the time is compared, and how the round gets the notes.
 
 ## Files

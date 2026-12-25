@@ -116,6 +116,7 @@ The MUST items first (DECISIONS D52), then the SHOULD items (DECISIONS D53).
 | `M5-2-log-named` | cli, render: `log` written in pieces with its filters; `named` in `show` and `log` | M5-1 |
 | `M5-3-blame` | core, cli, host: `blame` over Git's `blame --porcelain`, nothing written | M5-2 |
 | `M5-4-resolve` | cli, host: `resolve` (named, candidates by patch ID, `--from`), `--write` as one transaction | M5-2 |
+| `M5-11-message-memory` | cli, host: what is kept of a commit's message has a bound (subject 4,096 bytes, 64 co-author values), and the messages of many commits are never held at once (re-audit of M5-3: 731 MB for 40 commits) | M5-2 |
 | `M5-5-check` | cli: `check` with `linked`, `transcripts`, `signed` and the three statuses | M5-2, M4-3, M4-5a |
 | `M5-6-e2e-reading` | acceptance tester: these commands from the specification, and what it leaves open | M4-6b (the tester's time) |
 | `M5-7-why` | core, cli: the matcher of writing calls, the block rule, `why` with its three answers | M5-3 |
