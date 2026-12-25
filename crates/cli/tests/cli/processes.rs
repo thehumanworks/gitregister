@@ -256,11 +256,13 @@ fn show_of_a_range_starts_the_same_for_any_number_of_commits() {
         fixture.add(links.collect());
         fixture
     };
+    // Whether it is a commit, the ends of the range and that they are commits, the IDs, what they say, is it shallow.
     let expected = after_found(&[
         "rev-parse",
-        "rev-list",
         "rev-parse",
         "cat-file",
+        "rev-list",
+        "rev-list",
         "rev-parse",
         "for-each-ref",
         "ls-tree",
@@ -269,6 +271,34 @@ fn show_of_a_range_starts_the_same_for_any_number_of_commits() {
     let fixture = of(50);
     for range in ["long~1..long", "long~50..long"] {
         same(range, &["show", range], &[&fixture], &expected);
+    }
+}
+
+// REQ-NFR-005, REQ-QUERY-002: a commit costs no process. What the document says of the sessions beside their number takes
+// one reading Git more.
+#[test]
+fn the_log_starts_the_same_for_any_number_of_commits() {
+    let of = |count: usize| {
+        let (fixture, _) = stored(count as u64, Vec::new());
+        fixture.commits("long", 100);
+        let ids = git(&fixture.code, &["rev-list", "long"]);
+        let ids = ids.lines().take(count).zip(0..);
+        let links =
+            ids.map(|(id, number)| linked(id, session(number).as_str(), &["tool-commit"], None));
+        fixture.add(links.collect());
+        fixture
+    };
+    let registers = [of(1), of(50)];
+    // The ends of the range and that they are commits, is it shallow, the IDs, what they say.
+    let walk = ["rev-parse", "cat-file", "rev-parse", "rev-list", "rev-list"];
+    let text = after_found(&[&walk[..], &["for-each-ref", "cat-file"]].concat());
+    let json = after_found(&[&walk[..], &["for-each-ref", "ls-tree", "cat-file"]].concat());
+    for (arguments, expected) in [
+        (&["log", "long"][..], &text),
+        (&["log", "long", "--agent-only"], &text),
+        (&["log", "long", "--json"], &json),
+    ] {
+        same("log", arguments, &registers.each_ref(), expected);
     }
 }
 

@@ -14,6 +14,7 @@ pub enum Action {
     Link,
     Unlink,
     Show,
+    Log,
     Sessions,
     Transcript,
     Redact,
@@ -178,6 +179,40 @@ pub const ALL: Opt = Opt {
     value: None,
     repeats: false,
     summary: "Show withdrawn links too",
+};
+
+/// How many commits `log` shows, as `git log` takes it.
+pub const COUNT: Opt = Opt {
+    name: "-n",
+    value: Some(Place {
+        name: "count",
+        kind: Kind::Text,
+    }),
+    repeats: false,
+    summary: "Show at most this many commits, of those that are kept",
+};
+
+/// The same in its long form.
+pub const MAX_COUNT: Opt = Opt {
+    name: "--max-count",
+    value: COUNT.value,
+    repeats: false,
+    summary: "The same as -n",
+};
+
+/// Which commits `log` shows.
+pub const AGENT_ONLY: Opt = Opt {
+    name: "--agent-only",
+    value: None,
+    repeats: false,
+    summary: "Only commits with a session, linked or named",
+};
+
+pub const NO_AGENT: Opt = Opt {
+    name: "--no-agent",
+    value: None,
+    repeats: false,
+    summary: "Only commits without a session",
 };
 
 /// The form in which a transcript is printed.
@@ -374,6 +409,28 @@ pub const COMMANDS: &[Command] = &[
         json: true,
         help: &[
             "Prints for each commit the sessions that are linked to it: the agent, the time, the evidence for each link, whether the transcript is here, and how the session began. A name can also be a range, such as main..HEAD, of at most 1,000 commits.",
+            "Then it lists the sessions that the commit's message names and that no link records, as after a cherry-pick. A line in a message is what somebody typed, so it is not counted as a link.",
+            "It first records what the hooks have queued, for which it waits a moment when another gitregister command is at work. Beside that it only reads.",
+        ],
+    },
+    Command {
+        name: "log",
+        action: Action::Log,
+        summary: "List commits with their sessions",
+        positionals: &[Positional {
+            place: Place {
+                name: "range",
+                kind: Kind::Text,
+            },
+            required: false,
+            repeats: false,
+        }],
+        options: &[COUNT, MAX_COUNT, AGENT_ONLY, NO_AGENT],
+        json: true,
+        help: &[
+            "Prints one line for each commit, in the order of 'git rev-list': its first digits, its sessions and its subject. A range is what 'git log' takes, such as main..HEAD; without one it is HEAD.",
+            "The sessions are the number of those that are linked, with their agents; then a ~ with the number of those that only the commit's message names; or - for none. '{program} show <commit>' says more.",
+            "A long history is written while it is read, so '{program} log | head' does not wait for the whole.",
             "It first records what the hooks have queued, for which it waits a moment when another gitregister command is at work. Beside that it only reads.",
         ],
     },

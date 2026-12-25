@@ -1,7 +1,7 @@
 //! The `gitregister` command: argument parsing, command dispatch and the wiring of the other crates.
 //!
 //! A command never prints. It gives back an [`Answer`](output::Answer) made of text that is safe for a terminal, and
-//! [`run`] prints it.
+//! [`run`] prints it. Only `log` writes before its answer is whole, through [`log::Out`].
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -26,6 +26,7 @@ mod import;
 mod init;
 mod install;
 mod link;
+mod log;
 mod machine;
 mod named;
 mod nearest;
@@ -104,13 +105,14 @@ pub fn run<M: Machine>(
         return Status::Done as u8;
     }
     let program = name_of(start.called);
+    let mut out = log::Out::new(out);
     let (answer, request) = match parse(COMMANDS, start.arguments) {
-        Ok(request) => (answer(&request, program, start, open), request),
+        Ok(request) => (answer(&request, program, start, open, &mut out), request),
         Err(refused) => (refuse(&refused.error, program), refused.request),
     };
     // The help is text whatever else is asked for.
     let as_json = (request.has(&JSON) || is_json_page(&request)) && !request.has(&HELP);
-    print(answer, as_json, out, err)
+    print(answer, as_json, &mut out, err)
 }
 
 /// Whether `transcript` was asked for the form that is JSON, in its other spelling.
@@ -131,6 +133,7 @@ fn answer<M: Machine>(
     program: &str,
     start: &Start<'_>,
     open: impl FnOnce(&[&Path]) -> Result<M, HostError>,
+    out: &mut log::Out<'_>,
 ) -> Answer {
     if request.has(&HELP) {
         return show_help(request.command, program);
@@ -189,10 +192,23 @@ fn answer<M: Machine>(
             let asked = show::Asked {
                 names: texts(request.positionals.iter()),
                 with_withdrawn: request.has(&table::ALL),
+                as_json: request.has(&JSON),
                 has_colour: has_colour(start.is_terminal, machine),
             };
-            up_to_date(machine, program, true, |machine| {
+            up_to_date(machine, program, true, |machine, _| {
                 show::run(machine, &asked, program)
+            })
+        }),
+        Action::Log => with(machine(), program, |machine| {
+            let mut asked = match log_asked(request, has_colour(start.is_terminal, machine)) {
+                Ok(asked) => asked,
+                Err(problem) => {
+                    return Answer::failed(format!("{problem} Run '{program} help log'."));
+                }
+            };
+            up_to_date(machine, program, false, |machine, is_read| {
+                asked.is_queue_read = is_read;
+                log::run(machine, &asked, out, program)
             })
         }),
         Action::Sessions => with(machine(), program, |machine| {
@@ -201,14 +217,14 @@ fn answer<M: Machine>(
                 range: text(request.positionals.first()),
                 paths: &texts(request.values(&table::PATH)),
             };
-            up_to_date(machine, program, true, |machine| {
+            up_to_date(machine, program, true, |machine, _| {
                 sessions::run(machine, &asked, Limits::default(), program)
             })
         }),
         Action::Transcript => with(machine(), program, |machine| {
             let has_colour = has_colour(start.is_terminal, machine);
             match transcript_asked(request, has_colour) {
-                Ok(asked) => up_to_date(machine, program, false, |machine| {
+                Ok(asked) => up_to_date(machine, program, false, |machine, _| {
                     transcript::run(machine, &asked, program)
                 }),
                 Err(problem) => {
@@ -274,6 +290,28 @@ fn pair<'r>(request: &'r Request<'_>) -> (&'r str, &'r str) {
         names.next().unwrap_or_default(),
         names.next().unwrap_or_default(),
     )
+}
+
+fn log_asked<'r>(request: &'r Request<'_>, has_colour: bool) -> Result<log::Asked<'r>, String> {
+    let keep = match (
+        request.has(&table::AGENT_ONLY),
+        request.has(&table::NO_AGENT),
+    ) {
+        (true, true) => return Err("--agent-only and --no-agent were both given.".to_string()),
+        (true, false) => log::Keep::WithSessions,
+        (false, true) => log::Keep::WithoutSessions,
+        (false, false) => log::Keep::All,
+    };
+    let short = text(request.values(&table::COUNT).next());
+    let long = text(request.values(&table::MAX_COUNT).next());
+    Ok(log::Asked {
+        range: text(request.positionals.first()).unwrap_or("HEAD"),
+        most: log::count(short, long)?,
+        keep,
+        as_json: request.has(&JSON),
+        has_colour,
+        is_queue_read: false,
+    })
 }
 
 fn transcript_asked<'r>(
@@ -344,15 +382,16 @@ fn with<M: Machine>(
 
 /// Runs a command that answers from the store after a drain, so that the answer has what the hooks queued a moment ago
 /// (ARCHITECTURE section 5.1). When that drain cannot come to its end the answer is the one that the store has, and says so.
-/// `has_document` is for a command whose document has a place for it (FORMATS section 8).
+/// `has_document` is for a command whose document has a place for it (FORMATS section 8). The command is told whether the
+/// drain came to its end.
 fn up_to_date<M: Machine>(
     machine: &mut M,
     program: &str,
     has_document: bool,
-    command: impl FnOnce(&mut M) -> Answer,
+    command: impl FnOnce(&mut M, bool) -> Answer,
 ) -> Answer {
     let is_read = drain::before_reading(machine);
-    let mut answer = command(machine);
+    let mut answer = command(machine, is_read);
     if !is_read {
         answer.notes.push(format!(
             "the events that wait could not be handled now, so what they tell of is not in this answer. Run '{program} status' to see what waits."

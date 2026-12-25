@@ -1,5 +1,9 @@
 //! The commands that answer from the store drain before they read (REQ-CAPTURE-009, ARCHITECTURE section 5.1).
 
+use std::ffi::OsString;
+use std::io::{self, ErrorKind, Write};
+
+use register_cli::{Start, run};
 use register_core::event::{Body, Pairs, Rewrite};
 use register_core::ids::{CommitId, Time};
 use register_core::json::Json;
@@ -13,8 +17,9 @@ use crate::disturbed::Disturbed;
 use crate::{Fixture, Ran, plant, real, run_on};
 
 /// The documents that say whether the queue was read.
-const DOCUMENTS: [&[&str]; 3] = [
+const DOCUMENTS: [&[&str]; 4] = [
     &["show", "HEAD", "--json"],
+    &["log", "--json"],
     &["sessions", "--json"],
     &["sessions", "HEAD~1..HEAD", "--json"],
 ];
@@ -50,6 +55,7 @@ fn read_with(arguments: &[&str], machine: &mut Disturbed) -> Ran {
 fn the_help_says_whether_a_command_takes_the_lock() {
     for (arguments, drains) in [
         (&["show", "HEAD"][..], true),
+        (&["log"], true),
         (&["sessions"], true),
         (&["transcript", CODEX_ID], true),
         (&["status"], false),
@@ -235,6 +241,41 @@ fn a_reader_says_when_the_queue_could_not_be_read() {
         let mut lines = fixture.logged();
         lines.dedup();
         assert_eq!(lines, logged.into_iter().collect::<Vec<_>>(), "{what}");
+    }
+}
+
+/// A pipe whose reader has gone.
+struct Gone;
+
+impl Write for Gone {
+    fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+        Err(ErrorKind::BrokenPipe.into())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+// REQ-INST-005, REQ-CAPTURE-009, ARCHITECTURE section 7.5: a closed pipe ends the writing quietly, also when there was
+// something to say about the queue.
+#[test]
+fn a_reader_that_has_gone_is_told_nothing_of_the_queue() {
+    let (fixture, _) = queued();
+    let texts: [&[&str]; 3] = [&["show", "HEAD"], &["log"], &["sessions"]];
+    for arguments in DOCUMENTS.iter().chain(&texts) {
+        let mut machine = Disturbed::new(&fixture.code);
+        (machine.drains, machine.busy) = (true, usize::MAX);
+        let words: Vec<OsString> = arguments.iter().map(OsString::from).collect();
+        let start = Start {
+            called: "gitregister".as_ref(),
+            arguments: &words,
+            is_terminal: false,
+        };
+        let mut err = Vec::new();
+        let status = run(&start, |_| Ok(&mut machine), &mut Gone, &mut err);
+        let err = String::from_utf8(err).unwrap();
+        assert_eq!((status, err.as_str()), (0, ""), "{arguments:?}");
     }
 }
 

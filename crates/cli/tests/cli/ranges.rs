@@ -37,13 +37,15 @@ fn a_range_with_an_end_that_is_no_commit_is_refused() {
             &["show", "HEAD", name],
             &["sessions", name],
             &["sessions", name, "--path", "file"],
+            &["log", name],
+            &["log", name, "--agent-only"],
         ] {
             assert_eq!(fixture.refused(arguments), says, "{arguments:?}");
         }
     }
     // Git itself takes no such end where both sides are looked for.
     for name in ["HEAD:file...HEAD", "HEAD...HEAD^{tree}", "content...HEAD"] {
-        for command in ["show", "sessions"] {
+        for command in ["show", "log", "sessions"] {
             let err = fixture.refused(&[command, name]);
             assert!(err.contains(&format!("the commits of '{name}'")), "{err}");
         }
@@ -68,21 +70,23 @@ fn the_forms_of_a_range() {
     ] {
         assert_eq!(count(&["show", range], "commits"), shown, "{range}");
         assert_eq!(count(&["sessions", range], "sessions"), listed, "{range}");
+        assert_eq!(count(&["log", range], "commits"), shown, "{range}");
     }
-    // `sessions` takes what else stands for a set of commits.
-    for (range, listed) in [
-        ("HEAD", 1),
-        ("noted", 0),
-        ("HEAD^@", 0),
-        ("HEAD^!", 1),
-        ("HEAD^-", 1),
-        ("^HEAD", 0),
+    // `log` and `sessions` take what else stands for a set of commits.
+    for (range, listed, logged) in [
+        ("HEAD", 1, 2),
+        ("noted", 0, 1),
+        ("HEAD^@", 0, 1),
+        ("HEAD^!", 1, 1),
+        ("HEAD^-", 1, 1),
+        ("^HEAD", 0, 0),
     ] {
+        assert_eq!(count(&["log", range], "commits"), logged, "{range}");
         assert_eq!(count(&["sessions", range], "sessions"), listed, "{range}");
     }
     // Two revisions in one argument are none, and options are not taken.
     for range in ["^HEAD~1 HEAD", "--all", "--not HEAD"] {
-        for command in ["show", "sessions"] {
+        for command in ["show", "log", "sessions"] {
             let ran = fixture.run(&[command, "--", range]);
             assert_eq!((ran.status, ran.out.as_str()), (2, ""), "{range}");
         }
@@ -106,7 +110,7 @@ fn an_answer_of_git_counts_only_when_it_is_one() {
         format!("{id} commit many\n"),
         format!("{id} commit 200 more\n"),
     ];
-    let cases: [(&str, &[&str], &[&str]); 5] = [
+    let cases: [(&str, &[&str], &[&str]); 7] = [
         (
             of_ends,
             &["sessions", "HEAD~1..HEAD"],
@@ -116,6 +120,16 @@ fn an_answer_of_git_counts_only_when_it_is_one() {
             of_commit,
             &["show", "HEAD~1..HEAD"],
             &["", "\n", "nonsense\n", &kind, &two[..two.len() / 2]],
+        ),
+        (
+            of_ends,
+            &["log", "HEAD"],
+            &["", "content\n", "^\n", &id[..39]],
+        ),
+        (
+            of_shallow,
+            &["log", "HEAD"],
+            &["", "--is-shallow-repository\n", "true"],
         ),
         (
             of_shallow,

@@ -1,9 +1,12 @@
 //! Commits of the user's repository: how a person names them, and what Git says about them. Everything here only reads, and
 //! none of it makes Git fetch (ARCHITECTURE section 7.3).
 
+mod walk;
+
 use std::collections::BTreeSet;
 
 use register_core::ids::CommitId;
+use register_core::message::{self, Said};
 #[cfg(test)]
 pub use register_host::transport::PARTIAL;
 use register_host::transport::is_partial_clone;
@@ -45,6 +48,26 @@ pub enum Known {
     NotAsked,
 }
 
+/// A commit with what its message says. That is nothing for one that is not here.
+pub struct Told {
+    pub commit: Commit,
+    pub said: Said,
+}
+
+/// The commits that several names name.
+pub struct Named {
+    pub commits: Vec<Told>,
+    /// Whether this clone lacks a commit of a range, so that it and those behind it are not among them.
+    pub is_cut: bool,
+}
+
+/// What is asked about a commit, for [`told`].
+const WITH_MESSAGE: &str = "--format=%H%x00%s%x00%B%x00";
+const WITHOUT_MESSAGE: &str = "--format=%H%x00%s%x00%x00";
+
+/// With this `rev-list` does not fetch, however old it is, and a newer one goes on past a commit that is not here.
+const NO_FETCH: &str = "--missing=allow-any";
+
 /// The commits that arguments name.
 pub struct Code<'m, H> {
     machine: &'m mut H,
@@ -69,35 +92,99 @@ impl<'m, H: Host> Code<'m, H> {
         })
     }
 
+    /// The machine, for what is not about the user's commits.
+    pub fn machine(&mut self) -> &mut H {
+        self.machine
+    }
+
     /// The one commit that `name` names.
     pub fn one(&mut self, name: &str) -> Result<Commit, String> {
-        self.find(name)?.ok_or_else(|| no_commit(name))
+        let found = self.find(name)?.ok_or_else(|| no_commit(name))?;
+        Ok(found.commit)
     }
 
     /// The commits that `names` name, in their order and each once. A name can also be a range, of at most `limit`
     /// commits.
-    pub fn all(&mut self, names: &[&str], limit: usize) -> Result<Vec<Commit>, String> {
-        let mut found = Vec::new();
+    pub fn all(&mut self, names: &[&str], limit: usize) -> Result<Named, String> {
+        let mut commits = Vec::new();
+        let mut is_cut = false;
         for name in names {
             match self.find(name)? {
-                Some(one) => found.push(one),
+                Some(one) => commits.push(one),
                 None if name.contains("..") => {
-                    let range = self.range(name, &[], limit)?;
-                    found.extend(range.map_err(|count| {
-                        format!(
+                    let mut walk = self.walk(name)?;
+                    let mut found = Vec::new();
+                    while !walk.is_over && found.len() <= limit {
+                        let more = limit.saturating_add(1).saturating_sub(found.len());
+                        let ids = self.next(&mut walk, more)?;
+                        found.extend(self.read(&mut walk, &ids)?);
+                    }
+                    if found.len() > limit {
+                        return Err(format!(
                             "'{}' has {} commits, and at most {} are shown at once. Name a shorter range.",
                             repeated(name),
-                            digits(count),
+                            digits(self.count(&walk)?),
                             digits(limit as u64)
-                        )
-                    })?);
+                        ));
+                    }
+                    commits.extend(found);
+                    is_cut |= walk.is_cut;
                 }
                 None => return Err(no_commit(name)),
             }
         }
         let mut seen = BTreeSet::new();
-        found.retain(|commit| seen.insert(commit.id.clone()));
-        Ok(found)
+        commits.retain(|one: &Told| seen.insert(one.commit.id.clone()));
+        Ok(Named { commits, is_cut })
+    }
+
+    /// The first of these commits, up to one that is not here.
+    fn told(&mut self, ids: &[CommitId]) -> Result<Vec<Told>, String> {
+        let asked: String = ids.iter().map(|id| format!("{}\n", id.as_str())).collect();
+        let args = [
+            "rev-list",
+            "--no-walk=unsorted",
+            "--ignore-missing",
+            NO_FETCH,
+            "--no-commit-header",
+            "--encoding=UTF-8",
+            WITH_MESSAGE,
+            "--stdin",
+        ];
+        let half = ids.len() / 2;
+        let output = match self.machine.git(Repo::Code, &args, asked.as_bytes()) {
+            Err(HostError::OutputTooLarge { .. }) if half > 0 => {
+                let (first, rest) = ids.split_at(half);
+                let mut found = self.told(first)?;
+                if found.len() == half {
+                    found.extend(self.told(rest)?);
+                }
+                return Ok(found);
+            }
+            output => output.map_err(|error| advice::of_host(&error, self.program))?,
+        };
+        if output.status == 0 {
+            let mut found = told(&output.stdout).ok_or_else(|| not_understood("rev-list"))?;
+            let pairs = found.iter().zip(ids);
+            let here = pairs
+                .take_while(|(told, id)| told.commit.id == **id)
+                .count();
+            found.truncate(here);
+            return Ok(found);
+        }
+        // A commit-graph lists commits whose objects are gone, and a newer Git fails when it comes to one.
+        let here = match self.can_fetch {
+            true => ids.len(),
+            false => {
+                let found = self.objects(ids.iter().map(|id| id.as_str().to_string()))?;
+                found.iter().take_while(|one| one.is_some()).count()
+            }
+        };
+        match ids.split_at(here) {
+            (_, []) => Err(self.failed("rev-list", output.status)),
+            ([], _) => Ok(Vec::new()),
+            (here, _) => self.told(here),
+        }
     }
 
     /// The commits that `rev-list` gives for a range, of which those that change one of `paths` when there are any. When
@@ -121,50 +208,35 @@ impl<'m, H: Host> Code<'m, H> {
         for path in paths {
             names.push(self.pathspec(path)?);
         }
-        let refused = || {
-            let paths = match names.is_empty() {
-                true => "",
-                false => ", and that each path is inside this repository",
-            };
-            format!(
-                "Git cannot list the commits of '{}'. Check with 'git log' that it names commits{paths}.",
-                repeated(range)
-            )
-        };
+        let refused = || cannot_list(range, !names.is_empty());
         let most = format!("--max-count={}", limit.saturating_add(1));
-        let commits = self.described(&most, range, &names)?.ok_or_else(refused)?;
-        if !self.is_of_commits(range, commits.is_empty())? {
+        let commits = self.described(&[&most, WITHOUT_MESSAGE], range, &names)?;
+        let commits = commits.ok_or_else(refused)?;
+        let ends = self.ends(range)?;
+        // Nothing is listed for a range without a name, such as the parents of the first commit.
+        if ends.is_empty() && !commits.is_empty() {
+            return Err(not_understood("rev-parse"));
+        }
+        if self.commits_of(&ends)?.is_none() {
             return Err(no_commit(range));
         }
         if commits.len() <= limit {
-            return Ok(Ok(commits));
+            return Ok(Ok(commits.into_iter().map(|one| one.commit).collect()));
         }
         let count = self
             .rev_list(&["--count"], range, &names)?
             .ok_or_else(refused)?;
-        let count = count.trim_end().parse();
+        let count = String::from_utf8_lossy(&count).trim_end().parse();
         let count = count.map_err(|_| not_understood("rev-list"))?;
         Ok(Err(count))
     }
 
-    /// Whether everything that a range names is a commit or leads to one. `rev-list` takes the name of a file or a directory
-    /// too: it lists nothing for it, and the whole history for a range that excludes it. `is_empty` says that it listed
-    /// nothing, as it does for a range without a name, such as the parents of the first commit.
-    fn is_of_commits(&mut self, range: &str, is_empty: bool) -> Result<bool, String> {
-        let args = ["--revs-only", "--end-of-options", range];
-        let printed = self.answer("rev-parse", &args, b"")?;
-        let ends = printed.split_terminator('\n');
-        let ends = ends.map(|end| CommitId::new(end.strip_prefix('^').unwrap_or(end)));
-        let ends: Option<Vec<CommitId>> = ends.collect();
-        let ends = ends.filter(|ends| is_empty || !ends.is_empty());
-        let ends = ends.ok_or_else(|| not_understood("rev-parse"))?;
-        let names = ends.iter().map(|id| format!("{}^{{commit}}", id.as_str()));
-        let kinds = self.kinds(&names.collect::<Vec<_>>())?;
-        Ok(kinds.iter().all(Option::is_some))
-    }
-
-    /// The kind of each of these objects, or none for one that is not here or does not lead to what its name asks for.
-    fn kinds(&mut self, names: &[String]) -> Result<Vec<Option<String>>, String> {
+    /// The ID of each of these objects, or none for one that is not here or does not lead to what its name asks for.
+    fn objects(
+        &mut self,
+        names: impl Iterator<Item = String>,
+    ) -> Result<Vec<Option<CommitId>>, String> {
+        let names = Vec::from_iter(names);
         if names.is_empty() {
             return Ok(Vec::new());
         }
@@ -172,17 +244,17 @@ impl<'m, H: Host> Code<'m, H> {
         let printed = self.answer("cat-file", &["--batch-check"], asked.as_bytes())?;
         let mut lines = printed.split_terminator('\n');
         // `<name> missing`, or `<id> <kind> <size>`.
-        let kind = |name: &String| {
+        let object = |name: &String| {
             let line = lines.next()?;
             if line.strip_suffix(" missing") == Some(name) {
                 return Some(None);
             }
             let mut words = line.split(' ');
-            let (id, kind, size) = (words.next()?, words.next()?, words.next()?);
-            let is_right = CommitId::new(id).is_some() && size.parse::<u64>().is_ok();
-            (is_right && words.next().is_none()).then(|| Some(kind.to_string()))
+            let (id, _, size) = (words.next()?, words.next()?, words.next()?);
+            let is_right = size.parse::<u64>().is_ok() && words.next().is_none();
+            CommitId::new(id).filter(|_| is_right).map(Some)
         };
-        let found: Option<Vec<Option<String>>> = names.iter().map(kind).collect();
+        let found: Option<Vec<Option<CommitId>>> = names.iter().map(object).collect();
         let found = found.filter(|_| lines.next().is_none());
         found.ok_or_else(|| not_understood("cat-file"))
     }
@@ -197,30 +269,20 @@ impl<'m, H: Host> Code<'m, H> {
         }
     }
 
-    /// The commits that `rev-list` gives, with their subject lines, or none when it does not take the names.
+    /// The commits that `rev-list` gives, with their subject lines, or none when it does not take the names. One of the
+    /// options says whether the messages are read too.
     fn described(
         &mut self,
-        option: &str,
+        options: &[&str],
         range: &str,
         paths: &[String],
-    ) -> Result<Option<Vec<Commit>>, String> {
-        let format = "--format=%H%x00%s";
-        let options = [option, "--no-commit-header", "--encoding=UTF-8", format];
+    ) -> Result<Option<Vec<Told>>, String> {
+        let options = [options, &["--no-commit-header", "--encoding=UTF-8"]].concat();
         let Some(printed) = self.rev_list(&options, range, paths)? else {
             return Ok(None);
         };
-        let one = |line: &str| {
-            let (id, subject) = line.split_once('\0')?;
-            let subject = subject.to_string();
-            Some(Commit {
-                id: CommitId::new(id)?,
-                known: Known::Here { subject },
-            })
-        };
-        // A subject has no line feed, and it can have what other programs take for the end of a line.
-        let commits: Option<Vec<Commit>> = printed.split_terminator('\n').map(one).collect();
-        let commits = commits.map(Some);
-        commits.ok_or_else(|| not_understood("rev-list"))
+        let found = told(&printed).map(Some);
+        found.ok_or_else(|| not_understood("rev-list"))
     }
 
     fn rev_list(
@@ -228,7 +290,7 @@ impl<'m, H: Host> Code<'m, H> {
         options: &[&str],
         range: &str,
         paths: &[String],
-    ) -> Result<Option<String>, String> {
+    ) -> Result<Option<Vec<u8>>, String> {
         let mut args = vec!["rev-list"];
         args.extend(options);
         args.extend(["--end-of-options", range, "--"]);
@@ -248,20 +310,22 @@ impl<'m, H: Host> Code<'m, H> {
     }
 
     /// The commit that a name stands for, if it stands for one. A whole ID needs no commit to be here.
-    fn find(&mut self, name: &str) -> Result<Option<Commit>, String> {
+    fn find(&mut self, name: &str) -> Result<Option<Told>, String> {
         let is_whole = match self.layout.object_format {
             ObjectFormat::Sha1 => name.len() == 40,
             ObjectFormat::Sha256 => name.len() == 64,
         };
         let whole = CommitId::new(&name.to_ascii_lowercase()).filter(|_| is_whole);
         if let Some(id) = whole {
+            let untold = |id, known| {
+                let (commit, said) = (Commit { id, known }, Said::default());
+                Ok(Some(Told { commit, said }))
+            };
             if self.can_fetch {
-                let known = Known::NotAsked;
-                return Ok(Some(Commit { id, known }));
+                return untold(id, Known::NotAsked);
             }
-            if self.kinds(&[id.as_str().to_string()])? == [None] {
-                let known = Known::Absent;
-                return Ok(Some(Commit { id, known }));
+            if self.objects([id.as_str().to_string()].into_iter())? == [None] {
+                return untold(id, Known::Absent);
             }
         }
         // A tag leads to a commit, and a tree does not.
@@ -273,9 +337,10 @@ impl<'m, H: Host> Code<'m, H> {
             if status != 0 {
                 return Ok(None);
             }
-            name = printed.trim_end().to_string();
+            name = String::from_utf8_lossy(&printed).trim_end().to_string();
         }
-        let found = self.described("--no-walk", &name, &[])?;
+        let options = ["--no-walk", NO_FETCH, WITH_MESSAGE];
+        let found = self.described(&options, &name, &[])?;
         let mut found = found.unwrap_or_default().into_iter();
         // A name with `^` before it stands for no commit.
         Ok(found.next().filter(|_| found.len() == 0))
@@ -289,7 +354,7 @@ impl<'m, H: Host> Code<'m, H> {
         stdin: &[u8],
     ) -> Result<String, String> {
         match self.ask(&[&[operation], args].concat(), stdin)? {
-            (0, printed) => Ok(printed),
+            (0, printed) => Ok(String::from_utf8_lossy(&printed).into_owned()),
             (status, _) => Err(self.failed(operation, status)),
         }
     }
@@ -299,13 +364,43 @@ impl<'m, H: Host> Code<'m, H> {
     }
 
     /// The exit status of a command and what it printed.
-    fn ask(&mut self, args: &[&str], stdin: &[u8]) -> Result<(i32, String), String> {
+    fn ask(&mut self, args: &[&str], stdin: &[u8]) -> Result<(i32, Vec<u8>), String> {
         let output = self.machine.git(Repo::Code, args, stdin);
         let output = output.map_err(|error| advice::of_host(&error, self.program))?;
-        // Only a subject line can be something else than UTF-8.
-        let printed = String::from_utf8_lossy(&output.stdout).into_owned();
-        Ok((output.status, printed))
+        Ok((output.status, output.stdout))
     }
+}
+
+/// Reads the commits that `rev-list` prints in one of the formats above. Only a NUL separates them for certain: a subject
+/// line has no line feed, but it can have what other programs take for the end of a line, and a message can have anything.
+fn told(printed: &[u8]) -> Option<Vec<Told>> {
+    let mut found = Vec::new();
+    let mut rest = printed;
+    while !rest.is_empty() {
+        let mut fields = rest.splitn(4, |byte| *byte == 0);
+        let (id, subject) = (fields.next()?, fields.next()?);
+        let (message, after) = (fields.next()?, fields.next()?);
+        let subject = String::from_utf8_lossy(subject).into_owned();
+        let commit = Commit {
+            id: CommitId::new(std::str::from_utf8(id).ok()?)?,
+            known: Known::Here { subject },
+        };
+        let said = message::read(message);
+        found.push(Told { commit, said });
+        rest = after.strip_prefix(b"\n")?;
+    }
+    Some(found)
+}
+
+fn cannot_list(range: &str, has_paths: bool) -> String {
+    let paths = match has_paths {
+        true => ", and that each path is inside this repository",
+        false => "",
+    };
+    format!(
+        "Git cannot list the commits of '{}'. Check with 'git log' that it names commits{paths}.",
+        repeated(range)
+    )
 }
 
 fn no_commit(name: &str) -> String {

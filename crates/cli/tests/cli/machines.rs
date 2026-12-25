@@ -28,6 +28,8 @@ pub struct With<H> {
     pub meanwhile: Option<Meanwhile>,
     /// The commands of Git that are not run, by what stands in them, and what they answer.
     pub instead: Vec<(&'static str, Output)>,
+    /// Of how many commits Git can print the messages at once before that is too much.
+    pub most_messages: usize,
     /// What becomes of what a hook writes.
     pub writes: Writes,
     /// The standard input.
@@ -74,6 +76,7 @@ pub fn fake(host: FakeHost, layout: Result<Layout, HostError>) -> With<FakeHost>
         without_locks: false,
         meanwhile: None,
         instead: Vec::new(),
+        most_messages: usize::MAX,
         writes: Writes::Never,
         input: Box::new(empty()),
     }
@@ -91,6 +94,7 @@ pub fn watched(mut host: RealHost) -> With<RealHost> {
         without_locks: false,
         meanwhile: None,
         instead: Vec::new(),
+        most_messages: usize::MAX,
         writes: Writes::Never,
         input: Box::new(empty()),
     }
@@ -208,6 +212,13 @@ impl<H: Host> Host for &mut With<H> {
             return Ok(answer.clone());
         }
         let input = String::from_utf8_lossy(stdin).into_owned();
+        if command.contains("%B") && input.lines().count() > self.most_messages {
+            self.calls.push(command);
+            return Err(HostError::OutputTooLarge {
+                program: "git".to_string(),
+                limit: 1,
+            });
+        }
         self.given.push((command.clone(), input));
         self.note(command).git(repo, args, stdin)
     }

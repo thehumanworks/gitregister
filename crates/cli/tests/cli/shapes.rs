@@ -5,7 +5,7 @@ use register_core::json::{Json, Limits, parse};
 
 use crate::import::{EXAMPLE, MORE};
 use crate::recorded::{key, linked, tombstone};
-use crate::{Fixture, Ran};
+use crate::{Fixture, Ran, git};
 
 const KEY: &str = "my-agent:run_42";
 
@@ -31,6 +31,12 @@ fn fixture() -> Fixture {
     ] {
         assert_eq!(fixture.timed(&[command, commit, session]).status, 0);
     }
+    // A commit whose message names two sessions, one of which is captured.
+    let message = format!("three\n\nAgent-Session: codex:picked\nAgent-Session: {KEY}\n");
+    let tree = git(&fixture.code, &["rev-parse", "HEAD^{tree}"]);
+    let args = ["commit-tree", "-p", "HEAD", "-m", &message, tree.trim()];
+    let id = git(&fixture.code, &args);
+    git(&fixture.code, &["branch", "named", id.trim()]);
     fixture
 }
 
@@ -63,9 +69,10 @@ fn the_documents_are_those_of_the_examples() {
     let run = |arguments: &[&str]| fixture.timed(&[arguments, &["--json"]].concat());
     is_like(
         "show",
-        &run(&["show", "--all", "HEAD", "HEAD~1", &"ab".repeat(20)]),
+        &run(&["show", "--all", "HEAD", "HEAD~1", &"ab".repeat(20), "named"]),
         0,
     );
+    is_like("log", &run(&["log", "-n", "2", "named"]), 0);
     is_like("sessions", &run(&["sessions"]), 0);
     is_like(
         "sessions-range",

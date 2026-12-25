@@ -26,6 +26,7 @@
 //! let path: Safe = String::from("a\u{1b}[2Jb").into();
 //! ```
 
+mod column;
 mod session;
 
 use std::fmt;
@@ -34,6 +35,7 @@ use register_core::json::Json;
 
 use crate::visible::{self, is_hidden, push_json_escape};
 
+pub use column::{Sessions, sessions_column};
 pub use session::write_session;
 
 /// Text that cannot make a terminal do anything but show it. A line break is escaped too, so it is one line at most.

@@ -14,6 +14,7 @@ mod install;
 mod interrupted;
 mod link;
 mod links;
+mod log;
 mod machines;
 #[path = "../../../host/tests/store/make.rs"]
 #[allow(dead_code)] // allow: shared with the tests of the host, which use more of it

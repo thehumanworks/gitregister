@@ -5,7 +5,8 @@ use register_core::ledger::LogicalLink;
 use register_core::query::LinkedSession;
 use register_render::terminal::{Colour, Safe};
 
-use super::{Found, Read, Said};
+use super::{Answers, Found, Read, Sessions};
+use crate::code::{Commit, Known};
 use crate::named::short;
 use crate::output::{integer, object};
 use crate::view::{
@@ -30,7 +31,8 @@ impl Ink {
 pub fn lines(found: &Found, has_colour: bool, program: &str) -> Vec<Safe> {
     let ink = Ink(has_colour);
     let mut lines = Vec::new();
-    for (commit, Said { answer, withdrawn }) in &found.commits {
+    for (told, sessions) in found.commits.iter().zip(&found.answers.commits) {
+        let (commit, answer) = (&told.commit, &sessions.answer);
         if !lines.is_empty() {
             lines.push(Safe::default());
         }
@@ -40,7 +42,7 @@ pub fn lines(found: &Found, has_colour: bool, program: &str) -> Vec<Safe> {
         heading.push(&Safe::escape(&format!(" {rest}")));
         lines.push(heading);
         for session in &answer.sessions {
-            if let Some(read) = found.sessions.get(&session.facts.key) {
+            if let Some(read) = found.answers.sessions.get(&session.facts.key) {
                 let shown = shown(session, read, answer.newer_format);
                 lines.extend(about(
                     session,
@@ -53,25 +55,23 @@ pub fn lines(found: &Found, has_colour: bool, program: &str) -> Vec<Safe> {
             }
         }
         if answer.sessions.is_empty() {
-            let more = match withdrawn {
+            let more = match sessions.withdrawn {
                 0 => String::new(),
                 1 => format!(": 1 was withdrawn, and '{program} show --all' shows it"),
                 more => format!(
                     ": {} were withdrawn, and '{program} show --all' shows them",
-                    digits(*more as u64)
+                    digits(more as u64)
                 ),
             };
             lines.push(Safe::escape(&format!("  no sessions linked{more}")));
         }
+        lines.extend(beside_links(commit, sessions, program));
         if answer.newer_format {
             lines.push(Safe::escape(&format!("  {NEWER_RECORDS}")));
         }
     }
-    let mut last = Vec::new();
-    if found.is_cut {
-        last.push("This clone is shallow: a range has only those of its commits that are here.");
-    }
-    if found.has_unknown_classes {
+    let mut last = Vec::from_iter(found.cut);
+    if found.answers.has_unknown_classes {
         last.push(UNKNOWN_CLASSES);
     }
     if !last.is_empty() && !lines.is_empty() {
@@ -79,6 +79,30 @@ pub fn lines(found: &Found, has_colour: bool, program: &str) -> Vec<Safe> {
     }
     lines.extend(last.into_iter().map(Safe::escape));
     lines
+}
+
+/// The sessions that only the message names, and which command records them or looks for others.
+fn beside_links(commit: &Commit, sessions: &Sessions, program: &str) -> Vec<Safe> {
+    let id = short(commit.id.as_str());
+    let named = sessions.named.iter().map(|one| one.key.as_str());
+    let mut lines: Vec<String> = named
+        .map(|key| format!("  {key}  named in the message, not recorded"))
+        .collect();
+    match lines.len() {
+        0 => {}
+        1 => lines.push(format!("    '{program} resolve {id} --write' records it")),
+        _ => lines.push(format!("    '{program} resolve {id} --write' records them")),
+    }
+    if sessions.names_more {
+        lines.push("  the message names more sessions than are read".to_string());
+    }
+    let is_here = matches!(commit.known, Known::Here { .. });
+    if is_here && lines.is_empty() && sessions.answer.sessions.is_empty() {
+        lines.push(format!(
+            "  '{program} resolve {id}' looks for commits that make the same change"
+        ));
+    }
+    lines.iter().map(|line| Safe::escape(line)).collect()
 }
 
 fn shown<'a>(session: &'a LinkedSession, read: &'a Read, is_touched: bool) -> Shown<'a> {
@@ -177,29 +201,51 @@ fn about(
 }
 
 pub fn json(found: &Found) -> Vec<(String, Json)> {
-    let mut answers = found.commits.iter().map(|(_, said)| &said.answer);
-    let may_be_incomplete = found.has_unknown_classes
-        || answers.any(|answer| {
-            let mut sessions = answer.sessions.iter();
-            answer.newer_format || sessions.any(|one| one.facts.newer_format)
-        });
-    let commits = found.commits.iter().map(|(commit, Said { answer, .. })| {
-        let sessions = answer.sessions.iter().filter_map(|session| {
-            let read = found.sessions.get(&session.facts.key)?;
-            let shown = shown(session, read, answer.newer_format);
-            Some(session_json(session, read, &shown))
-        });
-        let mut members = commit_json(commit);
-        members.push(("sessions".to_string(), Json::Array(sessions.collect())));
-        let newer = Json::Bool(answer.newer_format);
-        members.push(("mayBeIncomplete".to_string(), newer));
-        Json::Object(members)
-    });
+    let commits = found.commits.iter().zip(&found.answers.commits);
+    let commits =
+        commits.map(|(told, sessions)| commit_document(&told.commit, sessions, &found.answers));
     present([
         ("commits", Some(Json::Array(commits.collect()))),
-        ("rangeIsCut", Some(Json::Bool(found.is_cut))),
-        ("mayBeIncomplete", Some(Json::Bool(may_be_incomplete))),
+        ("rangeIsCut", Some(Json::Bool(found.cut.is_some()))),
+        (
+            "mayBeIncomplete",
+            Some(Json::Bool(found.answers.may_be_incomplete())),
+        ),
     ])
+}
+
+impl Answers {
+    /// Whether something about one of the commits cannot be read.
+    fn may_be_incomplete(&self) -> bool {
+        self.has_unknown_classes || self.commits.iter().any(Sessions::may_miss_something)
+    }
+}
+
+/// A commit with its sessions, which are among those of `answers`.
+pub fn commit_document(commit: &Commit, sessions: &Sessions, answers: &Answers) -> Json {
+    let answer = &sessions.answer;
+    let linked = answer.sessions.iter().filter_map(|session| {
+        let read = answers.sessions.get(&session.facts.key)?;
+        let shown = shown(session, read, answer.newer_format);
+        Some(session_json(session, read, &shown))
+    });
+    let named = sessions.named.iter().map(|one| {
+        object([
+            ("key", text(one.key.as_str())),
+            ("id", text(one.key.id().as_str())),
+            ("hasEntry", Json::Bool(one.has_entry)),
+        ])
+    });
+    let mut members = commit_json(commit);
+    members.extend(present([
+        ("sessions", Some(Json::Array(linked.collect()))),
+        ("named", Some(Json::Array(named.collect()))),
+        (
+            "mayBeIncomplete",
+            Some(Json::Bool(sessions.may_be_incomplete())),
+        ),
+    ]));
+    Json::Object(members)
 }
 
 fn session_json(session: &LinkedSession, read: &Read, shown: &Shown<'_>) -> Json {

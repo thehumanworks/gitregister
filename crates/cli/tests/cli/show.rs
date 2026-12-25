@@ -132,11 +132,16 @@ fn pretty(out: &str, expected: &str) {
 fn nothing_linked_and_withdrawn_links() {
     let fixture = Fixture::with_store("sha256");
     let head = fixture.id("HEAD");
-    let nothing = format!("{}  two\n  no sessions linked\n", &head[..12]);
+    let hint = format!(
+        "  'gitregister resolve {}' looks for commits that make the same change\n",
+        &head[..12]
+    );
+    let nothing = format!("{}  two\n  no sessions linked\n{hint}", &head[..12]);
     assert_eq!(fixture.ok(&["show", "HEAD"]), nothing);
     fixture.timed(&["link", "HEAD", KEY]);
     fixture.timed(&["unlink", "HEAD", KEY]);
-    let withdrawn = |says: &str| format!("{}  two\n  no sessions linked: {says}\n", &head[..12]);
+    let withdrawn =
+        |says: &str| format!("{}  two\n  no sessions linked: {says}\n{hint}", &head[..12]);
     assert_eq!(
         fixture.ok(&["show", "HEAD"]),
         withdrawn("1 was withdrawn, and 'gitregister show --all' shows it")
@@ -401,7 +406,10 @@ fn records_of_a_newer_version_are_mentioned() {
     let out = fixture.ok(&["show", "HEAD"]);
     assert_eq!(
         out,
-        format!("{}  two\n  no sessions linked\n  {says}\n", &one[..12])
+        format!(
+            "{0}  two\n  no sessions linked\n  'gitregister resolve {0}' looks for commits that make the same change\n  {says}\n",
+            &one[..12]
+        )
     );
     assert!(!fixture.ok(&["show", "HEAD~1"]).contains(says));
 
