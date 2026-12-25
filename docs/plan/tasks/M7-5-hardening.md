@@ -82,5 +82,7 @@ Must not change: formats (`docs/spec/FORMATS.md` is the architect's: a format qu
 
 38. `share <remote> ledger` over the pieces of a deleted register says "the register is damaged … Run 'gitregister doctor'", status 2, where `init` names `uninstall --delete-data` (audit of M3-14, finding 5). One advice for both; check what `doctor` names there.
 
+39. `private` and `allow` for a session that only a record of a newer format names end with status 2 and say to update gitregister (sync round 4). So a user cannot decide about such a session until then, and when no other session is `never`, `sync --restore` puts the record back to a remote that had it. Left as it is for now: no released version writes such a record, and the message says what to do. Before a second record format exists, decide whether `private <key>` may be recorded for a key that this version cannot read anything about.
+
 ## Out of scope
 New commands or flags. Performance work (M7-1). Linux (M7-4).
