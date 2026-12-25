@@ -19,6 +19,8 @@ Fixed:
 
 The implementer's choice: how the fixture is built fast (it may take minutes; it is cached in a directory the caller names), the layout of the report.
 
+Added on 2026-12-25 (audit of M5-4): `resolve` with 100,000 linked commits that the clone does not have took 23 s in a release build (`sessions` on the same register 2.5 s; Git's `cat-file --batch-check` alone about 0.1 ms for each absent ID). Measure where the time goes and bound it.
+
 ## Files
 May create or change: `tests/perf/**`, `Cargo.toml` (the member line), `docs/perf/REPORT.md`
 Must not change: any product crate (a number that misses its bound goes into the report under "Needs a decision" with a profile, and becomes a packet), `scripts/**`, `flake.nix`

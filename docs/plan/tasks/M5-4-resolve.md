@@ -32,6 +32,20 @@ Must not change: `crates/cli/src/link.rs` beyond sharing its transaction (no cha
 6. e2e: `verify` passes after each write; the footprint test covers `resolve`; a run killed after each write step is continued by the next run (the suite kills a command at each of its Git calls for `import`, in `tests/e2e/tests/concurrency.rs`; take that helper out into `tests/e2e/src/` to share it, without changing what the `import` test checks).
 7. `scripts/gate fast` and the e2e package pass (the package as it is on `dev` with your file).
 
+## Round 2 (2026-12-25, audit: FIX, four MAJOR, none of them a half-written link)
+
+Held: nothing written without `--write`; 360 kills all or nothing with both Gits, SHA-1 and SHA-256; three writers at once; 45 hostile settings; every `diff-tree` in an allowed form; no fetch in 18 partial clones. The rules of this round are in ARCHITECTURE §5.7 ("Rules that the audit of M5-4 added"), §7.1 (both forms end with `--ignore-submodules=none`) and FORMATS §8 `resolve` (`rangeIsCut`).
+
+1. MAJOR: a second `resolve <c1> <c2> <c3> --write --accept-candidates` writes six more links, each copy from the others (`crates/cli/src/resolve.rs:304` `commits_with_links`, `crates/core/src/resolve.rs:202` `origins`). A session that a commit has only by `patch-id` links gives no candidate. Tests: the three cherry-picks, run twice, both Gits and SHA-256: the second run writes nothing and offers no command; 30 commits with one equal patch; `--from <copy>` still records.
+2. MAJOR: a patch with a part that is no text (`Binary files … differ`) is not compared. Tests with both Gits: `*.lock -diff` and two different bumps (no candidate, `mayBeIncomplete`, the text says why); a real binary file; a commit with a text file and a binary one; `--from` records for such a commit.
+3. MAJOR: `rangeIsCut` in the document, as `show` has it. Test: the auditor's clone (depth 2, `old` fetched at depth 1, `resolve old..main --write --json`). Example documents updated.
+4. MAJOR: the command to copy. Whole IDs; no braces in a shown range. Tests: a commit that is not in the clone; a branch named like the first twelve digits of the commit; branches `m{1`, `1}` and `m1`. The test runs the printed line through `sh` and compares what is recorded with the preview.
+5. Wording: "an equal patch", in the page, the help and the hint that `show` prints. A purged session that is recorded is said as `link` says it. `--from <branch>` says that it took one commit. With several candidates the text says that `--from <candidate>` records one.
+6. `--ignore-submodules=none` in both forms, in `compare.rs` and in the host's check. Test: `ignore = all`, a commit that adds `f` and moves the submodule is no candidate for one that only adds `f`.
+7. One linked commit that Git cannot diff no longer ends the command: found in halves, counted as not compared; what a message names is recorded all the same. Tests: a lost blob of one linked commit; a bad `diff.<driver>.xfuncname`.
+8. Tests for two behaviours that had none: linked commits older than a shallow clone (`compare.rs:128-131`); `hasEntry` with `--from` (`resolve.rs:295-298`).
+Not in this round: the time with 100,000 linked commits that the clone lacks (M7-1); `--from=--output=x` called a bug of gitregister (M7-5 item 20).
+
 ## Out of scope
 `forge sync` (REQ-LINEAGE-004). A cache of patch IDs.
 
