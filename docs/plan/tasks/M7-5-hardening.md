@@ -73,5 +73,7 @@ Must not change: formats (`docs/spec/FORMATS.md` is the architect's: a format qu
 32. Two tests that are missing: an `unreached` entry goes when a rewrite names its commit (`finish.rs:398-399`; without `!is_replaced` every core drain test passes), and the order of `with_decided` and `with_unreached` (`finish.rs:463-464`; swapped, `tried` could pass 1 MiB and no test sees it).
 33. The tests and comments of the drain's cost cite REQ-NFR-003 (the platforms) where REQ-NFR-004 is meant (`crates/cli/tests/cli/drain/counted.rs:122,156`, `crates/cli/src/drain/queue.rs:599,632`, and the packet of M3-15).
 
+34. A push that Git gives up before it asks anybody (a signed push without a key that works) is called `unreachable` (report of sync round 2). The contract is right (nothing remembered, Git's words shown, the next run tries again); the word is not. Decide whether `published` gets a word of its own for it (FORMATS 8, a requirement first) or the text line says "Git did not start the push".
+
 ## Out of scope
 New commands or flags. Performance work (M7-1). Linux (M7-4).
