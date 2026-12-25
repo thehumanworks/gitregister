@@ -63,3 +63,5 @@ Each with two clones (A, B) and a bare remote in a scratch directory, real Git, 
 ## Out of scope
 
 Signing the published commit (M4-3: leave one place where it will be signed), `purge` and `scrub` (M4-4), transcripts on demand, shallow and partial clones beyond what M4-2a's fetch already gives, `sync --after-push` and `register.<remote>.auto`, `status`/`doctor` lines about remotes (M4-5), the black-box matrix (M4-6), ssh and http(s).
+
+Added on 2026-12-25 (report of M4-2b round 5): `RemoteError::at_url` gets the URL as it is configured, not one that is already in its shown form (a shown URL that is shown again can lose a part of a path with an `@`). And find out whether `refs/register/remotes/<remote>/…` in the store has the problem that the state directory had: two remote names that differ only in the case of their letters, or a rename that changes only the case, on a file system that takes them for one (loose refs are files). If so, such a name is unfit there as well (ARCHITECTURE §5.5 already refuses it for `share` and `fetch`); a test.
