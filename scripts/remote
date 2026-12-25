@@ -1,0 +1,71 @@
+#!/bin/sh
+# Run a command on the build machine instead of this one.
+#
+#   scripts/remote [--no-back] -- <command> [argument ...]
+#
+# The tree you are in (the main checkout, or a copy under .work/) is copied to the
+# build machine without its build output, the command runs there in the same
+# subdirectory, and files that the command changed (a formatter, a generator)
+# come back. The build machine keeps its own target/ for each tree, so a second
+# run is incremental.
+#
+# The build machine is the host `gitregister-build` of the ssh configuration in
+# $GITREGISTER_REMOTE (default ~/.config/gitregister/remote-ssh-config); trees go
+# to gitregister-w/<name> in the home directory there. Without that file the
+# command runs here, so the script is safe to use anywhere.
+#
+# One command at a time for each tree. The machine is Linux: what passes there
+# has not run on macOS.
+set -u
+
+back=1
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --no-back) back=0; shift ;;
+    --) shift; break ;;
+    -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "scripts/remote: write -- before the command (see --help)" >&2; exit 2 ;;
+  esac
+done
+[ $# -gt 0 ] || { echo "scripts/remote: no command given" >&2; exit 2; }
+
+config="${GITREGISTER_REMOTE:-$HOME/.config/gitregister/remote-ssh-config}"
+if [ ! -f "$config" ]; then
+  echo "scripts/remote: no build machine is configured ($config); running here" >&2
+  exec "$@"
+fi
+
+top="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "scripts/remote: not inside a Git work tree" >&2; exit 2; }
+sub="$(git rev-parse --show-prefix 2>/dev/null)"
+name="$(basename "$top")"
+case "$name" in
+  ''|.*|*[!A-Za-z0-9._-]*) echo "scripts/remote: the tree's directory name '$name' cannot be used on the build machine" >&2; exit 2 ;;
+esac
+host=gitregister-build
+there="gitregister-w/$name"
+
+quote() { printf "'"; printf '%s' "$1" | sed "s/'/'\\\\''/g"; printf "' "; }
+command=""
+for word in "$@"; do command="$command$(quote "$word")"; done
+
+rsh="ssh -F $config"
+excludes="--exclude=/target --exclude=/.work --exclude=/result --exclude=/result-* --exclude=/.direnv --exclude=.DS_Store"
+
+# shellcheck disable=SC2086  # the options are words on purpose
+rsync -a -z --delete --mkpath $excludes -e "$rsh" "$top/" "$host:$there/" || {
+  echo "scripts/remote: could not copy the tree to the build machine (rsync status $?)" >&2; exit 255; }
+
+# shellcheck disable=SC2086,SC2029  # the command is quoted above, for the far shell
+$rsh "$host" "cd $(quote "$there/$sub")&& $command"
+status=$?
+if [ "$status" -eq 255 ]; then
+  echo "scripts/remote: the connection to the build machine failed or was lost (ssh status 255); the command may not have finished" >&2
+fi
+
+if [ "$back" -eq 1 ]; then
+  # Only files that are newer there: an edit made here while the command ran stays.
+  # shellcheck disable=SC2086
+  rsync -a -z --update --exclude=/.git $excludes -e "$rsh" "$host:$there/" "$top/" ||
+    echo "scripts/remote: could not copy changed files back (rsync status $?)" >&2
+fi
+exit "$status"
