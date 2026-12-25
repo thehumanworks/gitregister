@@ -14,7 +14,7 @@ First find the cause and write it into the report, with both Gits: why does the 
 Fixed: a hook file is never changed in place; a new content takes the name in one step (write beside it, rename), so that whoever runs the file gets the old content or the new one, both whole. What is the implementer's choice, to be argued in the report: how the deletion of a file that is ours alone is done so that a Git which has already found the hook does not fail (Git's own behaviour when a hook goes between its look and its run decides what is possible; if a window remains that only Git could close, measure it and say so). If the cure needs a rule that §5.9 does not have (a file left behind, a wait), stop and ask with the measurements.
 
 ## Files
-May create or change: `crates/core/src/install/**`, `crates/cli/src/install/**`, `crates/cli/src/uninstall.rs` or where the hook files are written and removed, their tests, `tests/e2e/tests/` (one new file).
+May create or change: `crates/core/src/install/**`, `crates/cli/src/install/**`, `crates/cli/src/uninstall.rs` or where the hook files are written and removed, their tests, `tests/e2e/tests/` (one new file); for acceptance 5 also `crates/cli/src/init.rs` and its tests.
 Must not change: the hook's own program, the formats, other commands.
 
 ## Acceptance
@@ -22,6 +22,8 @@ Must not change: the hook's own program, the formats, other commands.
 2. A test that fails on today's code: commits in a loop while `uninstall` runs (plain and `--delete-data`), both Gits; no commit fails that would not fail without gitregister. If a window remains, the test states its measured bound and the report says why it cannot be closed.
 3. `init` over existing hooks and `uninstall` still leave a foreign hook's own lines byte for byte (the existing tests).
 4. Gate, e2e after `cargo build --workspace`, mutants of the changed lines.
+
+5. From round 2 of M3-11 (ARCHITECTURE §5.9, known limits): `init` over what a drain's Git left of a deleted register (`register/store.git` with files of Git and neither `HEAD` nor `config`) fails today with "directory not empty (os error 66)" and advice about permissions. It says instead that what is left of a deleted register is in the way and names `gitregister uninstall --delete-data`, status 2, and creates and deletes nothing. A test with such leftovers (made by hand in the test, both shapes: only empty directories, and a file under `objects/pack`), and one that the named command followed by `init` works.
 
 ## Out of scope
 The agent hook files (`~/.claude/settings.json` and the like), which no commit runs.
