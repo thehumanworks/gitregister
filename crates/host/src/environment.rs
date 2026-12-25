@@ -35,6 +35,18 @@ pub const LOCAL_ENV_VARS: [&str; 15] = [
 /// is gitregister's own doing.
 pub const OWN_GIT: &str = "GITREGISTER_OWN_GIT";
 
+/// A setting for every command on a repository (ARCHITECTURE section 7.1): no monitor of the file system. A Git that loads
+/// the index would run the program that the user has set for it, or start a daemon of its own, which stays. The names of
+/// these variables end in the place of the setting among those that are counted.
+const NO_MONITOR: [(&str, &str); 3] = [
+    ("GIT_CONFIG_COUNT", "1"),
+    ("GIT_CONFIG_KEY_0", "core.fsmonitor"),
+    ("GIT_CONFIG_VALUE_0", "false"),
+];
+
+/// How the variables begin that hold the settings which `GIT_CONFIG_COUNT` counts.
+const COUNTED: [&str; 2] = ["GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"];
+
 /// A file that is always empty, and a directory that never has a hook in it.
 const NULL_DEVICE: &str = "/dev/null";
 
@@ -70,7 +82,8 @@ impl Environment {
     }
 
     /// For finding the repository: as given, because inside a hook `GIT_DIR` is how Git names it. Only
-    /// the language is fixed, because the reason for a refusal is in Git's message.
+    /// the language is fixed, because the reason for a refusal is in Git's message. These commands load no index, so no
+    /// monitor of the user starts.
     pub(crate) fn as_given(&self, command: &mut Command) {
         command
             .env_clear()
@@ -82,7 +95,7 @@ impl Environment {
     /// For Git on the code repository: as given, without what ties it to another one.
     pub(crate) fn for_code(&self, command: &mut Command) {
         self.without_repository(command);
-        command.env(OWN_GIT, "1");
+        command.envs(NO_MONITOR).env(OWN_GIT, "1");
     }
 
     /// The same for a transport command (ARCHITECTURE section 5.5), which has the objects of the store within reach. The
@@ -132,9 +145,14 @@ impl Environment {
         command.env(ALTERNATES, one_path(&code_objects(layout)));
     }
 
-    /// For other programs and for this binary in the background: as given, without what ties it to a repository.
+    /// For other programs and for this binary in the background: as given, without what ties it to a repository and without
+    /// the settings that came with it.
     pub(crate) fn without_repository(&self, command: &mut Command) {
-        let kept = |name: &OsStr| !LOCAL_ENV_VARS.iter().any(|local| name == *local);
+        let kept = |name: &OsStr| {
+            let is_counted = |start: &str| name.as_encoded_bytes().starts_with(start.as_bytes());
+            !LOCAL_ENV_VARS.iter().any(|local| name == *local)
+                && !COUNTED.into_iter().any(is_counted)
+        };
         self.fill(command, kept);
     }
 
@@ -147,6 +165,7 @@ impl Environment {
         command
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", NULL_DEVICE)
+            .envs(NO_MONITOR)
             .env(OWN_GIT, "1");
     }
 

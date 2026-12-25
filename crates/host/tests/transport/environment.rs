@@ -222,6 +222,143 @@ fn no_trace_of_the_configuration_is_in_what_a_transport_command_says() {
     });
 }
 
+/// What each call wrote down: its arguments in the first line, then its variables.
+fn calls(log: &str) -> Vec<String> {
+    let log = std::fs::read_to_string(log).unwrap_or_default();
+    log.split("== ").skip(1).map(str::to_string).collect()
+}
+
+/// The variables of a call that hold settings of Git, in order.
+fn settings(call: &str) -> Vec<&str> {
+    let kinds = ["COUNT=", "KEY_", "VALUE_", "PARAMETERS="];
+    let is_one = |line: &&str| {
+        let name = line.strip_prefix("GIT_CONFIG_");
+        name.is_some_and(|name| kinds.iter().any(|kind| name.starts_with(kind)))
+    };
+    let mut lines: Vec<&str> = call.lines().filter(is_one).collect();
+    lines.sort_unstable();
+    lines
+}
+
+// REQ-STORE-004, REQ-CAPTURE-008, REQ-NFR-003: a Git that loads the index would start the monitor of the user. The variables
+// that say so are the only ones of their kind: what the caller has set in the same way reaches no command.
+#[test]
+fn every_git_is_told_to_start_no_monitor() {
+    each_git(|program| {
+        let field = Field::new(program, "sha1");
+        let mut a = field.clone("a");
+        let one = a.commit(&[("one", "1\n")], &[]);
+        a.publish(&one, None);
+        // The copying for a fetch runs when the code repository has the commit too.
+        let kept = format!("{}:refs/kept", crate::LEDGER);
+        git(&a.code, &["fetch", "-q", "origin", &kept]);
+        std::fs::remove_dir_all(a.layout.register()).unwrap();
+        let log = field.at("log");
+        let real = field.real_git();
+        let body = format!("{{ echo \"== $*\"; env; }} >> '{log}'; exec '{real}' \"$@\"");
+        script(&field.at("bin/git"), &body);
+        let path = format!("{}:{}", field.at("bin"), field.path());
+        let of_caller = [
+            ("PATH", path.as_str()),
+            ("GIT_CONFIG_PARAMETERS", "'test.one=1'"),
+            ("GIT_CONFIG_COUNT", "3"),
+            ("GIT_CONFIG_KEY_0", "test.two"),
+            ("GIT_CONFIG_VALUE_0", "2"),
+            ("GIT_CONFIG_KEY_1", "core.fsmonitor"),
+            ("GIT_CONFIG_VALUE_1", "true"),
+            ("GIT_CONFIG_KEY_2", "test.three"),
+            ("GIT_CONFIG_VALUE_2", "3"),
+        ];
+        let code = field.at("a");
+        let mut a = field.open_with(&code, &of_caller);
+        a.look(&[Ask::Heads]).unwrap();
+        a.fetch_ledger(None);
+        let two = a.commit(&[("two", "2\n")], &[&one]);
+        a.push(&[Change::write(RemoteRef::ledger(), two, Some(one))])
+            .unwrap();
+        for (repo, args) in [
+            (Repo::Code, &["diff-tree", "HEAD"][..]),
+            (Repo::Code, &register_host::HOOK_PROBE),
+            (Repo::Store, &["count-objects"]),
+            (Repo::Store, &["update-ref", "--stdin"]),
+            (Repo::Store, &["cat-file", "--batch"]),
+        ] {
+            a.host.git(repo, args, b"").unwrap();
+        }
+
+        let expected = [
+            "GIT_CONFIG_COUNT=1",
+            "GIT_CONFIG_KEY_0=core.fsmonitor",
+            "GIT_CONFIG_VALUE_0=false",
+        ];
+        let calls = calls(&log);
+        // Finding the repository keeps the variables as they are (ARCHITECTURE section 7.1). It loads no index.
+        let (search, others) = calls.split_at(2);
+        for (call, name) in search.iter().zip(["version\n", "rev-parse --path-format"]) {
+            assert!(call.starts_with(name) && call.contains("\nGIT_CONFIG_COUNT=3\n"));
+        }
+        for call in others {
+            assert_eq!(settings(call), expected, "{call}");
+        }
+        for name in [
+            "init",
+            "ls-remote",
+            "fetch",
+            "push",
+            "pack-objects",
+            "index-pack",
+            "rev-list",
+            "diff-tree",
+            "hook",
+            "config",
+            "count-objects",
+            "update-ref",
+            "cat-file",
+        ] {
+            let is_it = |call: &String| {
+                let words = call.lines().next().unwrap();
+                words.split(' ').any(|word| word == name)
+            };
+            assert!(others.iter().any(is_it), "{name} did not run");
+        }
+    });
+}
+
+// REQ-STORE-004, REQ-CAPTURE-008: by its effect. The first two are for the search, which has the variables of the caller.
+#[test]
+fn the_monitor_of_the_user_does_not_run() {
+    each_git(|program| {
+        let field = Field::new(program, "sha1");
+        let a = field.clone("a");
+        let mark = field.at("mark");
+        let monitor = field.at("monitor");
+        script(
+            &monitor,
+            &format!("echo ran >> '{mark}'; printf 't\\0/\\0'"),
+        );
+        git(&a.code, &["config", "core.fsmonitor", &monitor]);
+        let ran = || std::fs::exists(&mark).unwrap();
+
+        let mut host = field.host(&a.code, &[]);
+        host.discover().unwrap();
+        host.discover_for_hook(None, true).unwrap();
+        assert!(!ran(), "the search");
+        for args in [
+            &["diff-tree", "-r", "HEAD"][..],
+            &["cat-file", "-e", ":staged"],
+            &["rev-parse", ":staged"],
+            &["rev-list", "--indexed-objects", "--objects"],
+        ] {
+            assert_eq!(host.git(Repo::Code, args, b"").unwrap().status, 0);
+            assert!(!ran(), "{args:?}");
+            // It does run for a Git without the rule.
+            git(&a.code, args);
+            assert!(ran(), "{args:?} starts no monitor");
+            std::fs::remove_file(&mark).unwrap();
+        }
+    });
+}
+
 // REQ-STORE-004: a form that the core does not build is refused, whoever asks.
 #[test]
 fn no_other_form_of_a_transport_command_runs() {
