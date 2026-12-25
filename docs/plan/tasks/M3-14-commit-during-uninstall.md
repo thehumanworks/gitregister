@@ -29,3 +29,16 @@ Must not change: the hook's own program, the formats, other commands.
 
 ## Out of scope
 The agent hook files (`~/.claude/settings.json` and the like), which no commit runs.
+
+## Decided on 2026-12-25 (after the implementer's first measurements and the re-check of M3-11 round 3: PASS)
+
+Base: a clone of `.work/accept-m311b` at `ad3b4a7` (today's dev with M3-11 rounds 1 to 3); the two files of acceptance 5 come over from `.work/m311`.
+
+- The cure may wait. A hook file that is ours alone is first made not executable (Git then passes it by), all four at once; then `uninstall` waits about a second, once and not for each file, so that a Git that had already found a hook has started it and its shell has opened it; then the files are deleted. A file is still never changed in place, and nothing of ours is left behind. If the measurements show a better order (a stand-in content by rename first, a shorter wait that is as good), take it and argue it; a file left behind for good is not among the choices. Say what a commit prints during that second (Git's hint about a hook that is not executable) and whether it can be avoided without touching the user's settings.
+- What remains after the cure is measured with both Gits (acceptance 2) and is written by the architect into ARCHITECTURE §5.9 as a known limit, with the numbers. The first-run check of macOS that the implementer suspects behind signal 9: say what shows it, and whether a file that has run once is safe from it.
+- `uninstall --agents`, `uninstall --delete-data` and a failing step in between: the wait is made once, and a run that is interrupted during it leaves hook files that are not executable; `init` and `doctor` must then say and mend that (a test for each).
+
+7. From the re-check of M3-11: `share <remote> none` needs no register, and without one it says "stopped", status 0. When the register goes while it works it says the sentence of §5.9 with status 2 today although it did stop the sharing (`crates/cli/src/lib.rs:268`; the auditor's `t27.py`). It says that the sharing is stopped, status 0, as without a register. The test of round 3 that expects the other answer changes with it; say so in the report.
+8. From the same re-check: `share` with a level looks for the register once before it writes its keys (`crates/cli/src/share.rs:298`, the loop at 307), so up to two keys are still written after the register went. It looks before each key. Nothing unsafe followed from it (no consent is written), so one test is enough.
+
+Acceptance 6 (`sync`) is left out of this packet's work until `sync` is on dev; it goes to whichever of the two lands second.
