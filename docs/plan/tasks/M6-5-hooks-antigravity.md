@@ -44,6 +44,16 @@ Must not change: `crates/adapters` beyond a fix that a test of yours proves nece
 6. A hand trial is the architect's; leave the commands for it in the report (scratch `HOME`, never the user's files).
 7. Mutation testing of what you added: no survivor outside the accepted list.
 
+## Round 3 (2026-12-25, audit of rounds 1 and 2: FIX, one MAJOR)
+
+The specification for this round is in the work copy `.work/m65` (it lands with the packet): ARCHITECTURE §7.1 ("An agent's hook is different for the paths that the agent's input names"), §5.3 step 3 ("The scope of a session only ever goes from `repo` to `mixed`"), the paragraph on `register.exclude` ("A name that is not absolute is tried from every directory"), FORMATS §6 `session-state`.
+
+1. MAJOR (F1), for every agent's hook, not Antigravity's alone: a path that the agent's input names (`cwd`, a workspace path) is looked up in that directory without the variables of `git rev-parse --local-env-vars`. Today `crates/host/src/discover.rs` `ask` keeps the environment, so with `GIT_DIR` set (Git sets it for a `!` alias and for the editor of `git commit` in a linked worktree) every path answers with one repository: `[wt, z]` is `repo`, `[b]` alone is recorded in `a`. The Git hooks keep the environment as before. The drain that the hook starts gets the `GIT_DIR` and `GIT_WORK_TREE` of what this lookup found, never a foreign directory as work tree. Tests, both Gits: the auditor's cases (a stand-in started through `git -C wt -c alias.x='!...' x` with `[wt, z]`, `[z, wt]`, `[wt, b]`; `GIT_DIR=a/.git` exported with `[a, b]`, `[a, plain folder]`, `[b]` alone, for Antigravity and for Claude Code); `discover::a_hook_goes_back_to_a_place_that_it_looked_at` no longer expects that every lookup is the repository of `GIT_DIR`; a Git hook (`post-commit` in a linked worktree with `GIT_DIR` set by Git) finds what it found before.
+2. F4: when the state says `outside` and the current snapshot is `repo`, the drain makes a new snapshot, also with an unchanged transcript. Never the other way. A state file that is there and cannot be read counts, for an agent whose hook can say `outside`, as one that said it. Tests: `Stop [a]`, drain, `Stop [a, b]` with the same transcript, drain: the current snapshot is `mixed`, and a third drain makes nothing; a damaged state file, then an event without the key: `mixed`.
+3. F2: a name that is not absolute is tried against `register.exclude` from every directory of the session's state; one match excludes. Test: workspace `[a, a/private]` in both orders with `register.exclude=private` and an `edit_file` of `x`: excluded. Say in the report what else uses "the first directory" (`state.directories().next()`), and what it decides there.
+4. F5: the tests and the report cite the requirement of the link kinds they check, not REQ-LINK-005 (the trailer; Antigravity has no known mark, D60, so no trailer is written for it: one test says so).
+Not in this round: the time limit for lookups (M7-5 item 24); the input over the size limit (a known limit, ARCHITECTURE §5.3).
+
 ## Out of scope
 
 A real run of Antigravity (needs the owner). Adapters for Cursor, Grok Build and OpenCode. The documentation page on the generic format for other agents (M7).

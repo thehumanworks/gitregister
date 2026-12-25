@@ -44,6 +44,8 @@ Added on 2026-12-25 (report of M5-3), item 20: `show -- --output=x`, `log -- --o
 
 Added on 2026-12-25 (fifth audit of M4-2b), item 23: the argument parser repeats what was typed, whole, on standard error (`'https://ada:<password>@host.example/x' is one argument too many`; the same for a fourth argument of `share`, an unknown option, an unknown command, `help <url>`), while `fetch` and `share` hide such a URL on purpose. A message that repeats an argument shows it as `share` would show a URL (`crates/cli/src/parse.rs`).
 
+Added on 2026-12-25 (audit of M6-5), item 24: Antigravity's hook finds the repository of every workspace path before it writes the first event (it must know `outside` first), so one path that Git does not answer for (a dead network mount) loses the event for every repository and costs the agent the hook's whole timeout at each event. To build: one time limit for all lookups of a hook together (2 s, below the hook's timeout); a path whose lookup did not finish, or was not started in time, counts as outside (as a failed lookup does), the child is stopped, and the events for the repositories that were found are written with `outside`. A test with a stand-in Git that sleeps for one path: the event of the other repository is there within the limit, and no child is left.
+
 ## Files
 May create or change: `crates/host/src/**`, `crates/cli/src/**`, `crates/core/src/sync/**` (item 3), their tests, `crates/host/tests/**` (item 12)
 Must not change: formats (`docs/spec/FORMATS.md` is the architect's: a format question goes into the report), the verification layer, `scripts/**`
