@@ -34,3 +34,5 @@ May create or change: `crates/cli/src/blame.rs`, `crates/cli/src/blame/**`, `cra
 
 ## Out of scope
 `why` (REQ-QUERY-004). Options of `git blame` beyond the two named.
+
+Added on 2026-12-25 (second audit of M3-12): Git opens the file that `mailmap.file` names, and waits for ever when it is a pipe; `git log` did so even with a format that prints no name. Find out with both Gits whether `blame --porcelain` reads it, and if so switch it off for that command (`-c mailmap.file= -c mailmap.blob= -c log.mailmap=false`, or what works), with a test that sets `mailmap.file` to a FIFO and has a bound on its time.
