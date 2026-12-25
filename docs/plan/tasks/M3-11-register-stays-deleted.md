@@ -56,3 +56,12 @@ Tests first, with seams and no sleep where a window is meant. The rules are in A
 5. Files beyond the first list that this round may change: `crates/host/src/{real,store}.rs`, `crates/cli/src/link.rs`, and the one place of item 3.
 
 Out of this round: a commit that overlaps an `uninstall` and fails (packet M3-14, yours next).
+
+## Round 3 (2026-12-25, second audit: both MAJORs of round 1 closed; `t8.py` 0 of 100 bad runs where round 1 had 22 of 45)
+
+The auditor's scripts are in `.work/_scratch/audit-m311-2/` (`./env.sh python3 t22.py`, `t23.py`; `ino.dylib` and `noflock.dylib` with their sources).
+
+1. MAJOR (new in round 2): on a file system without fixed file numbers `uninstall --delete-data` deletes nothing and says "Deleted … went with it", status 0 (`crates/host/src/store.rs:142-148` returns `Ok(())` when `has_name` is false, and it is never true there; `t22.py`, both Gits; round 1 deleted). ARCHITECTURE §5.9 now says: a deletion does as `init` does (three looks that each show another number say nothing, and it deletes what has the name), and the command says that it deleted only when the register is gone afterwards, and otherwise says that it is still there, status 2. Tests for both sentences through the seam that the tests of `ensure` use, and the stale-lock test of round 2 stays green.
+2. MINOR: `fetch` and `share` are outside `with_register` (`crates/cli/src/lib.rs:268,277`). When the register goes while they work: the one sentence without a remote's name before it, status 2; never "merged" with status 0; never Git's words about `for-each-ref`, `cat-file` or `ls-tree`, and never "its ledger does not only grow" (`t23.py`, 9 of 16 steps of `fetch`); and no `register.<remote>.fetch` or `.share` key is left that this run set. `wait_for_lock` in the receiving half must not create `register/lock` among what Git left of a deleted register (the auditor read that it could and did not see it): a test.
+3. Not a finding: a `fetch` or a `share` with a level that starts before the deletion and looks for the register after it makes a new one without hooks. §4.1 says so, and §5.9 now cites it.
+4. Files this round may change beyond the earlier lists: `crates/cli/src/{fetch,share}.rs`, `crates/cli/src/sync/{receive,settings,mod}.rs`, `crates/cli/src/uninstall.rs`, their tests.

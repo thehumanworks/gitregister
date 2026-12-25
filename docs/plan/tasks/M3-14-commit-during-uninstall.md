@@ -25,5 +25,7 @@ Must not change: the hook's own program, the formats, other commands.
 
 5. From round 2 of M3-11 (ARCHITECTURE §5.9, known limits): `init` over what a drain's Git left of a deleted register (`register/store.git` with files of Git and neither `HEAD` nor `config`) fails today with "directory not empty (os error 66)" and advice about permissions. It says instead that what is left of a deleted register is in the way and names `gitregister uninstall --delete-data`, status 2, and creates and deletes nothing. A test with such leftovers (made by hand in the test, both shapes: only empty directories, and a file under `objects/pack`), and one that the named command followed by `init` works.
 
+6. From the second audit of M3-11: when `sync` is on dev by then (packet M4-2c), it ends like `fetch` when its register goes while it works (the one sentence, status 2, no setting left; ARCHITECTURE §5.9), with a test; if it is not on dev yet, the report says so.
+
 ## Out of scope
 The agent hook files (`~/.claude/settings.json` and the like), which no commit runs.
