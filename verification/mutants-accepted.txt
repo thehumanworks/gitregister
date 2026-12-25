@@ -5,3 +5,4 @@ crates/kernel/src/sha256.rs:170:30: replace ^ with | in compress # the two terms
 crates/kernel/src/sha256.rs:177:32: replace ^ with | in compress # the majority function: checked for all eight bit combinations, the result is the same
 crates/kernel/src/sha256.rs:177:42: replace ^ with | in compress # the majority function: checked for all eight bit combinations, the result is the same
 crates/kernel/src/hex.rs:23:40: replace | with ^ in decode # the high and the low half of a byte never have the same bit set
+crates/render/src/html/viewer/search.rs:283:9: replace <impl Write for Nowhere>::write_str -> fmt::Result with Ok(Default::default()) # Nowhere throws the text away and never fails: the mutant is the same function
