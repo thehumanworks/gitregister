@@ -30,6 +30,8 @@ Added on 2026-12-24 (audit of M6-4), item 13: the exclusion and calls that the f
 
 Added on 2026-12-24 (audit of M3-12), item 14: `import` of a transcript that grew gives no news (audit of M3-12): `crates/cli/src/import.rs:221` writes `captured/` without touching `tried`, so a commit that waits for that session is decided only at the session's next event, or after a day when it says nothing more. ARCHITECTURE §5.1 step 3 says whoever caused the capture. Test first (a commit waits, the transcript is imported, the next drain decides it), then the fix. Its test is one more of acceptance point 2.
 
+Added on 2026-12-25 (report of M4-2b round 4), item 15: tracing by configuration. The transport commands lose the `GIT_TRACE*` variables (ARCHITECTURE §7.1) but keep the user's configuration, and `trace2.normalTarget`, `trace2.eventTarget` and `trace2.perfTarget` there can turn a trace on as well. Find out with both Gits what such a trace writes to standard error when its target is `2` (a URL with a password, an `http.extraHeader` value, arguments), and if any of it is a secret, switch the three keys off for the transport commands (`-c` with an empty value) with a test like the one for the variables. Its test is one more of acceptance point 2.
+
 ## Files
 May create or change: `crates/host/src/**`, `crates/cli/src/**`, `crates/core/src/sync/**` (item 3), their tests, `crates/host/tests/**` (item 12)
 Must not change: formats (`docs/spec/FORMATS.md` is the architect's: a format question goes into the report), the verification layer, `scripts/**`
