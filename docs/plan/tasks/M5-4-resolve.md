@@ -44,6 +44,7 @@ Held: nothing written without `--write`; 360 kills all or nothing with both Gits
 6. `--ignore-submodules=none` in both forms, in `compare.rs` and in the host's check. Test: `ignore = all`, a commit that adds `f` and moves the submodule is no candidate for one that only adds `f`.
 7. One linked commit that Git cannot diff no longer ends the command: found in halves, counted as not compared; what a message names is recorded all the same. Tests: a lost blob of one linked commit; a bad `diff.<driver>.xfuncname`.
 8. Tests for two behaviours that had none: linked commits older than a shallow clone (`compare.rs:128-131`); `hasEntry` with `--from` (`resolve.rs:295-298`).
+9. `blame` (decided on the report of M5-3 round 2, built here because that packet is in acceptance): of Git's words the first line that begins with `fatal: ` is passed on, and the first line of all when none does (ARCHITECTURE §5.7). Tests: `blame.coloring=bad` with `-L 7,9` on a file of one line, both Gits, says that the file has only 1 line; words without such a line; an empty answer.
 Not in this round: the time with 100,000 linked commits that the clone lacks (M7-1); `--from=--output=x` called a bug of gitregister (M7-5 item 20).
 
 ## Out of scope
