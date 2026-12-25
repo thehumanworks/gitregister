@@ -122,12 +122,16 @@ fn a_key_costs_no_read_of_the_links() {
 fn digits_without_a_store_are_refused_before_one_is_made() {
     let fixture = Fixture::new("sha1");
     let before = fixture.everything();
-    for command in ["link", "unlink"] {
+    for (command, says) in [
+        (
+            "link",
+            "no session is recorded whose ID starts with '0123456789'",
+        ),
+        // It withdraws, and there is nothing to withdraw.
+        ("unlink", "this repository has no register yet"),
+    ] {
         let err = fixture.refused(&[command, "HEAD", "0123456789"]);
-        assert!(
-            err.contains("no session is recorded whose ID starts with '0123456789'"),
-            "{err}"
-        );
+        assert!(err.contains(says), "{err}");
     }
     assert_eq!(fixture.everything(), before);
 }

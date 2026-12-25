@@ -2,12 +2,13 @@
 
 use std::fs::{self, File};
 use std::io;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
 use crate::environment::{Environment, store_options};
-use crate::files::{create_dir, lock_within, unique_name};
+use crate::files::{LOCK_TRIES, create_dir, is_same, lock_within, unique_name};
 use crate::process::capture;
 use crate::{GitVersion, HostError, Layout, Locked};
 
@@ -28,6 +29,15 @@ pub(crate) fn exists(layout: &Layout) -> bool {
     Path::new(&layout.store()).join("HEAD").is_file()
 }
 
+/// How far a deletion of the register is, for a test that stops it there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Removal {
+    /// It has opened the directory, and asks for the lock on it.
+    Waits,
+    /// The directory is empty and still there. It comes here once more each time that somebody has put something there.
+    Emptied,
+}
+
 /// Creates the store unless it is there. True when this call created it.
 pub(crate) fn ensure(
     git: &Path,
@@ -40,13 +50,12 @@ pub(crate) fn ensure(
         return Ok(false);
     }
     let failed = |operation| HostError::io(operation, &register);
-    create_dir(Path::new(&register)).map_err(failed("create"))?;
 
     // The lock on the directory itself keeps two creators apart, so that one cannot take the other's
     // unfinished store for a leftover. It is not `register/lock`, which the caller may hold.
-    let directory = File::open(&register).map_err(failed("open"))?;
     let patience = if is_whole { Duration::ZERO } else { PATIENCE };
-    match lock_within(patience, &directory) {
+    let (_directory, locked) = create_and_lock(&register, |file| lock_within(patience, file))?;
+    match locked {
         // Left by creators that were killed. Best effort: the Git of a killed creator can still be at
         // work, and then the next call takes away what it leaves.
         Ok(Locked::Held) => {
@@ -82,20 +91,72 @@ pub(crate) fn ensure(
     created
 }
 
+/// Creates the directory of the register unless it is there, and locks it. A lock on one that a deletion took while this
+/// waited keeps nobody away, so then there is another try. The first error is that of the directory, the second that of the
+/// lock.
+fn create_and_lock(
+    register: &str,
+    lock: impl Fn(&File) -> io::Result<Locked>,
+) -> Result<(File, io::Result<Locked>), HostError> {
+    let failed = |operation| HostError::io(operation, register);
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        create_dir(Path::new(register)).map_err(failed("create"))?;
+        let directory = match File::open(register) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound && tries < LOCK_TRIES => continue,
+            opened => opened.map_err(failed("open"))?,
+        };
+        let locked = lock(&directory);
+        let counts = !matches!(locked, Ok(Locked::Held))
+            || has_name(&directory, register).map_err(failed("look at"))?
+            || tries == LOCK_TRIES;
+        if counts {
+            return Ok((directory, locked));
+        }
+    }
+}
+
 /// Removes the register with the store and everything else in it. The caller has the lock of the store, so nobody writes to
-/// it. A hook takes no lock, and can put an event there until the store is gone.
-pub(crate) fn remove(layout: &Layout) -> Result<(), HostError> {
+/// it. A hook takes no lock, and can put an event there until the directory is gone. `step` is called at each step.
+/// `lock` is the open file of the lock that the caller has, if there are locks.
+pub(crate) fn remove(
+    layout: &Layout,
+    lock: Option<&File>,
+    step: &mut dyn FnMut(Removal),
+) -> Result<(), HostError> {
+    remove_by(layout, lock, step, &|path| fs::metadata(path))
+}
+
+/// The same, where `look` says what is at a path.
+fn remove_by(
+    layout: &Layout,
+    lock: Option<&File>,
+    step: &mut dyn FnMut(Removal),
+    look: &dyn Fn(&str) -> io::Result<fs::Metadata>,
+) -> Result<(), HostError> {
     let register = layout.register();
     let failed = |operation| HostError::io(operation, &register);
     let directory = match File::open(&register) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         opened => opened.map_err(failed("open"))?,
     };
+    step(Removal::Waits);
     // As in `ensure`: nobody creates a store in what is taken away here.
     match lock_within(PATIENCE, &directory) {
         Ok(Locked::Held | Locked::Unsupported) => {}
         Ok(Locked::Busy) => return Err(failed("lock")(io::ErrorKind::WouldBlock.into())),
         Err(error) => return Err(failed("lock")(error)),
+    }
+    // Somebody else deleted it while this waited for one of the two locks. What has the name now is a register that was made
+    // since, and nobody asked to delete that.
+    let is_mine = still_has_name(&directory, || look(&register));
+    let is_mine = is_mine.and_then(|is_mine| match lock {
+        Some(lock) if is_mine => still_has_name(lock, || look(&layout.lock())),
+        _ => Ok(is_mine),
+    });
+    if !is_mine.map_err(failed("look at"))? {
+        return Ok(());
     }
     // In one step there is no store for anybody. If this process is killed now, the next `ensure` takes the rest away.
     let unfinished = format!("{register}/{}", unique_name(UNFINISHED));
@@ -105,14 +166,67 @@ pub(crate) fn remove(layout: &Layout) -> Result<(), HostError> {
     }
     let start = Instant::now();
     loop {
-        match fs::remove_dir_all(&register) {
+        let removed = empty(Path::new(&register)).and_then(|()| {
+            step(Removal::Emptied);
+            fs::remove_dir(&register)
+        });
+        match removed {
             // A hook that began before the store was gone has written its event.
             Err(error)
                 if error.kind() == io::ErrorKind::DirectoryNotEmpty
                     && start.elapsed() < PATIENCE => {}
+            // Somebody else who deletes it was faster.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
             removed => return removed.map_err(failed("remove")),
         }
     }
+}
+
+/// Whether an open file or directory is still the one at `path`.
+fn has_name(file: &File, path: &str) -> io::Result<bool> {
+    is_same(&file.metadata()?, fs::metadata(path))
+}
+
+/// Whether an open file or directory still has its name, where `look` says what has the name now. Two looks that agree on
+/// another number are needed for a no: on a file system without fixed numbers for its files each look shows another one, and
+/// says nothing.
+fn still_has_name(
+    file: &File,
+    mut look: impl FnMut() -> io::Result<fs::Metadata>,
+) -> io::Result<bool> {
+    let mine = file.metadata()?;
+    let mut others = Vec::new();
+    while others.len() < LOCK_TRIES {
+        let there = match look() {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            there => there?,
+        };
+        let other = (there.dev(), there.ino());
+        if other == (mine.dev(), mine.ino()) {
+            return Ok(true);
+        }
+        if others.contains(&other) {
+            return Ok(false);
+        }
+        others.push(other);
+    }
+    Ok(true)
+}
+
+/// Removes what is in a directory. What goes meanwhile counts as removed.
+fn empty(directory: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let removed = entry.file_type().and_then(|kind| match kind.is_dir() {
+            true => fs::remove_dir_all(entry.path()),
+            false => fs::remove_file(entry.path()),
+        });
+        match removed {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            removed => removed?,
+        }
+    }
+    Ok(())
 }
 
 /// Makes a complete repository at `path`, down to the disk.
@@ -163,4 +277,120 @@ fn unfinished(register: &str) -> Vec<PathBuf> {
         })
         .map(|entry| entry.path())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use crate::ObjectFormat;
+
+    use super::*;
+
+    // REQ-STORE-007, REQ-INST-004: a deletion takes the directory while `init` waits for the lock on it. With the lock on a
+    // directory that is gone it would build a store where the next deletion can take it away.
+    #[test]
+    fn a_lock_on_a_directory_that_went_is_none() {
+        let name = unique_name("gitregister-test-ensure");
+        let register = std::env::temp_dir().join(name);
+        let register = register.to_str().unwrap();
+        for (times, expected) in [(0, 1), (1, 2), (2, 3), (9, 3)] {
+            let asked = Cell::new(0);
+            let (directory, locked) = create_and_lock(register, |_| {
+                asked.set(asked.get() + 1);
+                if asked.get() <= times {
+                    fs::remove_dir(register).unwrap();
+                }
+                Ok(Locked::Held)
+            })
+            .unwrap();
+            assert_eq!((locked.unwrap(), asked.get()), (Locked::Held, expected));
+            assert_eq!(has_name(&directory, register).unwrap(), times < 9);
+            let _ = fs::remove_dir(register);
+        }
+        for busy in [Locked::Busy, Locked::Unsupported] {
+            let (_, locked) = create_and_lock(register, |_| {
+                fs::remove_dir(register).unwrap();
+                Ok(busy)
+            })
+            .unwrap();
+            assert_eq!(locked.unwrap(), busy);
+        }
+    }
+    /// A directory of one test.
+    struct Scratch(String);
+
+    impl Scratch {
+        fn new(name: &str) -> Scratch {
+            let directory = std::env::temp_dir().join(unique_name(name));
+            fs::create_dir(&directory).unwrap();
+            Scratch(directory.to_str().unwrap().to_string())
+        }
+
+        fn file(&self, name: &str) -> String {
+            let path = format!("{}/{name}", self.0);
+            fs::write(&path, "").unwrap();
+            path
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    // REQ-INST-004: what has the name is another register when two looks agree on its number. Three looks that each show
+    // another number are those of a file system without fixed ones, and say nothing.
+    #[test]
+    fn numbers_that_change_at_every_look_say_nothing() {
+        let scratch = Scratch::new("gitregister-test-numbers");
+        let files = ["mine", "a", "b", "c"].map(|name| scratch.file(name));
+        let mine = File::open(&files[0]).unwrap();
+        for (looks, expected) in [
+            (&[0][..], (true, 1)),
+            (&[1, 1], (false, 2)),
+            (&[1, 2, 1], (false, 3)),
+            (&[1, 2, 2], (false, 3)),
+            (&[1, 0], (true, 2)),
+            (&[1, 2, 3], (true, 3)),
+            (&[9], (false, 1)),
+            (&[1, 9], (false, 2)),
+        ] {
+            let mut asked = 0;
+            let is_mine = still_has_name(&mine, || {
+                asked += 1;
+                let gone = || io::Error::from(io::ErrorKind::NotFound);
+                fs::metadata(files.get(looks[asked - 1]).ok_or_else(gone)?)
+            });
+            assert_eq!((is_mine.unwrap(), asked), expected, "{looks:?}");
+        }
+    }
+
+    // REQ-INST-004: on such a file system a deletion deletes, with a lock and without one.
+    #[test]
+    fn a_register_whose_number_always_changes_is_deleted() {
+        let scratch = Scratch::new("gitregister-test-deletion");
+        let numbers = Cell::new(0);
+        let look = |_: &str| {
+            numbers.set(numbers.get() + 1);
+            fs::metadata(scratch.file(&format!("number-{}", numbers.get())))
+        };
+        let layout = Layout {
+            git_version: REF_FORMAT,
+            git_dir: scratch.0.clone(),
+            common_dir: scratch.0.clone(),
+            worktree: None,
+            object_format: ObjectFormat::Sha1,
+            is_bare: true,
+        };
+        for has_lock in [false, true] {
+            fs::create_dir_all(format!("{}/refs", layout.store())).unwrap();
+            fs::write(layout.lock(), "").unwrap();
+            let lock = has_lock.then(|| File::open(layout.lock()).unwrap());
+            let removed = remove_by(&layout, lock.as_ref(), &mut |_| {}, &look);
+            assert_eq!(removed, Ok(()));
+            assert!(!fs::exists(layout.register()).unwrap(), "{has_lock}");
+        }
+    }
 }

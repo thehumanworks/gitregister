@@ -24,6 +24,11 @@ pub trait Machine: Host + Sized {
     fn ensure_store(&mut self) -> Result<bool, HostError>;
     /// Removes the register with everything in it. The caller has the lock of the store.
     fn remove_register(&mut self) -> Result<(), HostError>;
+    /// Whether the repository has no register now. None when nobody can tell.
+    fn has_no_register(&mut self) -> Option<bool> {
+        let layout = self.discover().ok()?;
+        self.has_no_store(&layout).ok()
+    }
     /// Where the program is that this process runs, unless the path is not UTF-8.
     fn own_path(&self) -> Option<String>;
     /// Does nothing for a while.

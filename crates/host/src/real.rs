@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::File;
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -19,6 +19,7 @@ use crate::{
     EntryKind, HookPlace, Host, HostError, Layout, Listing, Locked, MAX_DIR_ENTRIES, Metadata,
     Mode, Output, Repo, code_commands, discover, files, store,
 };
+use store::Removal;
 
 /// The machine, seen from one working directory with one environment.
 #[derive(Debug)]
@@ -130,11 +131,20 @@ impl RealHost {
     /// Removes everything that gitregister has in the repository. The caller has the lock of the store. What is not there
     /// counts as removed.
     pub fn remove_register(&mut self) -> Result<(), HostError> {
+        self.remove_register_in_steps(&mut |_| {})
+    }
+
+    /// The same, and it calls `step` at each step. With this a test stops a deletion there.
+    pub fn remove_register_in_steps(
+        &mut self,
+        step: &mut dyn FnMut(Removal),
+    ) -> Result<(), HostError> {
         let (_, layout) = self.find()?;
         self.refuse_link(&layout)?;
         // Some filesystems keep a file of the store as long as somebody has it open.
         self.end_readers();
-        store::remove(&layout)
+        let lock = self.lock_of_store(&layout)?;
+        store::remove(&layout, lock.as_ref(), step)
     }
 
     /// Where the program is that this process runs, unless the path is not UTF-8.
@@ -177,15 +187,60 @@ impl RealHost {
 
     /// The same for a call that changes something at `path`, if that is in the register of the repository.
     fn before_change(&mut self, path: &str) -> Result<(), HostError> {
-        let Some((_, layout)) = &self.found else {
-            return Ok(());
-        };
-        let layout = layout.clone();
-        let below = path.strip_prefix(&layout.register());
-        if below.is_some_and(|below| below.is_empty() || below.starts_with('/')) {
-            self.refuse_link(&layout)?;
+        match self.layout_around(path) {
+            Some(layout) => self.refuse_link(&layout),
+            None => Ok(()),
         }
-        Ok(())
+    }
+
+    /// The same for a call that writes to a file at `path`. In a register that is deleted nothing is written, whatever is
+    /// there still or again.
+    fn before_content(&mut self, path: &str) -> Result<(), HostError> {
+        self.before_change(path)?;
+        match self.is_deleted(path) {
+            true => Err(HostError::NoStore),
+            false => Ok(()),
+        }
+    }
+
+    /// The same, and it makes the directories that are missing.
+    fn before_write(&mut self, operation: &'static str, path: &str) -> Result<(), HostError> {
+        self.before_content(path)?;
+        let register = self.register_around(path);
+        let created = files::create_parent(&self.at(path), register.as_deref());
+        self.written(operation, path, created)
+    }
+
+    /// The layout of the repository, if `path` is in its register.
+    fn layout_around(&self, path: &str) -> Option<Layout> {
+        let (_, layout) = self.found.as_ref()?;
+        let below = path.strip_prefix(&layout.register())?;
+        (below.is_empty() || below.starts_with('/')).then(|| layout.clone())
+    }
+
+    fn register_around(&self, path: &str) -> Option<PathBuf> {
+        let layout = self.layout_around(path);
+        layout.map(|layout| layout.register().into())
+    }
+
+    /// Whether `path` is in a register that somebody has deleted, or is deleting now.
+    fn is_deleted(&mut self, path: &str) -> bool {
+        let layout = self.layout_around(path);
+        layout.is_some_and(|layout| self.has_no_store(&layout).unwrap_or(false))
+    }
+
+    /// The answer of a call that wrote at `path`. In a register that is deleted there is one reason for every failure, and
+    /// systems have several errors for a directory that goes.
+    fn written<T>(
+        &mut self,
+        operation: &'static str,
+        path: &str,
+        done: io::Result<T>,
+    ) -> Result<T, HostError> {
+        done.map_err(|error| match self.is_deleted(path) {
+            true => HostError::NoStore,
+            false => HostError::io(operation, path)(error),
+        })
     }
 
     /// Ends the Git that is kept open. Whoever starts a program that can change the store does this first: then nobody of
@@ -330,30 +385,34 @@ impl Host for RealHost {
     }
 
     fn write_file_atomic(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {
-        self.before_change(path)?;
-        files::write_atomic(&self.at(path), bytes).map_err(HostError::io("write", path))
+        self.before_write("write", path)?;
+        let done = files::write_atomic(&self.at(path), bytes);
+        self.written("write", path, done)
     }
 
     fn write_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {
-        self.before_change(path)?;
-        files::write_unsynced(&self.at(path), bytes).map_err(HostError::io("write", path))
+        self.before_write("write", path)?;
+        let done = files::write_unsynced(&self.at(path), bytes);
+        self.written("write", path, done)
     }
 
     fn create_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError> {
-        self.before_change(path)?;
-        files::create_unsynced(&self.at(path), bytes).map_err(HostError::io("create", path))
+        self.before_write("create", path)?;
+        let done = files::create_unsynced(&self.at(path), bytes);
+        self.written("create", path, done)
     }
 
     fn create_all_unsynced(&mut self, files: &[(String, &[u8])]) -> Result<Vec<bool>, HostError> {
         for (path, _) in files {
-            self.before_change(path)?;
+            self.before_write("create", path)?;
         }
         let at: Vec<(PathBuf, &[u8])> = files
             .iter()
             .map(|(path, bytes)| (self.at(path), *bytes))
             .collect();
         let path = files.first().map_or("", |(path, _)| path);
-        files::create_all_unsynced(&at).map_err(HostError::io("create", path))
+        let done = files::create_all_unsynced(&at);
+        self.written("create", path, done)
     }
 
     fn replace_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {
@@ -368,19 +427,25 @@ impl Host for RealHost {
         new: &[u8],
         mode: u32,
     ) -> Result<bool, HostError> {
-        self.before_change(path)?;
-        files::exchange(&self.at(path), old, new, mode).map_err(HostError::io("write", path))
+        self.before_write("write", path)?;
+        let done = files::exchange(&self.at(path), old, new, mode);
+        self.written("write", path, done)
     }
 
     fn append(&mut self, path: &str, line: &[u8]) -> Result<(), HostError> {
-        self.before_change(path)?;
+        self.before_content(path)?;
         files::append(&self.at(path), line).map_err(HostError::io("append to", path))
     }
 
     fn rename(&mut self, from: &str, to: &str) -> Result<(), HostError> {
         self.before_change(from)?;
-        self.before_change(to)?;
-        files::rename(&self.at(from), &self.at(to)).map_err(HostError::io("rename", from))
+        self.before_content(to)?;
+        let register = self.register_around(to);
+        let done = files::rename(&self.at(from), &self.at(to), register.as_deref());
+        done.map_err(|error| match self.is_deleted(to) {
+            true => HostError::NoStore,
+            false => HostError::io("rename", from)(error),
+        })
     }
 
     fn remove_file(&mut self, path: &str) -> Result<(), HostError> {
@@ -406,8 +471,10 @@ impl Host for RealHost {
     }
 
     fn move_unnamed(&mut self, path: &str, aside: &str) -> Result<usize, HostError> {
-        self.before_change(aside)?;
-        files::move_unnamed(&self.at(path), &self.at(aside), MAX_DIR_ENTRIES)
+        self.before_content(aside)?;
+        let (at, to) = (self.at(path), self.at(aside));
+        let register = self.register_around(aside);
+        files::move_unnamed(&at, &to, MAX_DIR_ENTRIES, register.as_deref())
             .map_err(HostError::io("rename", path))
     }
 
@@ -433,8 +500,13 @@ impl Host for RealHost {
 
     fn try_lock(&mut self, path: &str) -> Result<Locked, HostError> {
         self.before_change(path)?;
-        let (file, locked) =
-            files::open_lock(&self.at(path)).map_err(HostError::io("lock", path))?;
+        let (file, locked) = match files::open_lock(&self.at(path)) {
+            // This one is about the file, which is there. The others are those of a directory that went.
+            Err(error) if error.kind() == ErrorKind::PermissionDenied => {
+                Err(HostError::io("lock", path)(error))
+            }
+            opened => self.written("lock", path, opened),
+        }?;
         if locked == Locked::Held {
             self.locks.insert(path.to_string(), file);
         }

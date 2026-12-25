@@ -7,7 +7,7 @@ use register_cli::Machine;
 use register_host::fake::FakeHost;
 use register_host::{
     EntryKind, HookPlace, Host, HostError, Layout, Listing, Locked, Metadata, Output, RealHost,
-    Repo,
+    Removal, Repo,
 };
 
 use crate::machines::{Writes, busy, fake, layout, unsupported, watched};
@@ -24,8 +24,8 @@ pub enum Fault {
     EndsAfter,
 }
 
-/// What happens after a file was read, given its path.
-type AfterRead = Box<dyn FnMut(&str)>;
+/// What another program does at a call about a file, given its path.
+type OnPath = Box<dyn FnMut(&str)>;
 
 pub struct Disturbed {
     host: RealHost,
@@ -34,6 +34,10 @@ pub struct Disturbed {
     /// The fault, and at which call from 1 on.
     pub fault: Option<(usize, Fault)>,
     pub calls: usize,
+    /// What another program does just before this call, from 1 on.
+    pub before_call: Option<(usize, Box<dyn FnMut()>)>,
+    /// Whether the command may start a drain. It is not started.
+    pub starts: bool,
     /// Which of the calls can have changed something on the disk.
     pub changes: Vec<usize>,
     /// Whether the call that failed was one of Git.
@@ -65,10 +69,17 @@ pub struct Disturbed {
     pub meanwhile: Option<Box<dyn FnMut()>>,
     /// What another program does just before the lock is taken.
     pub before_lock: Option<Box<dyn FnMut()>>,
-    /// What another program does just after the register was removed. Without it nothing may remove the register.
-    pub after_removal: Option<Box<dyn FnMut()>>,
+    /// What another program does while the register is removed, when its directory is empty and still there. Without it
+    /// nothing may remove the register.
+    pub while_removing: Option<Box<dyn FnMut()>>,
+    /// The same when it asks for the lock on the directory.
+    pub before_removing: Option<Box<dyn FnMut()>>,
+    /// What another program does just before a file is written, given its path.
+    pub before_write: Option<OnPath>,
+    /// Whether the command may change hooks.
+    pub installs: bool,
     /// What another program does after a file was read, given its path.
-    pub after_read: Option<AfterRead>,
+    pub after_read: Option<OnPath>,
     /// Whether the command may write to the log and move files, as only the drain does.
     pub drains: bool,
     /// A word of a command of Git that is always refused.
@@ -101,6 +112,8 @@ impl Disturbed {
             now: 1_800_000_000_000_000_000,
             fault: None,
             calls: 0,
+            before_call: None,
+            starts: false,
             changes: Vec::new(),
             failed_git: false,
             of_git: Vec::new(),
@@ -117,7 +130,10 @@ impl Disturbed {
             instead_of_pause: None,
             meanwhile: None,
             before_lock: None,
-            after_removal: None,
+            while_removing: None,
+            before_removing: None,
+            before_write: None,
+            installs: false,
             after_read: None,
             drains: false,
             refuses: None,
@@ -142,6 +158,11 @@ impl Disturbed {
         call: impl FnOnce(&mut RealHost, bool) -> Result<T, HostError>,
     ) -> Result<T, HostError> {
         self.calls += 1;
+        if let Some((at, before_call)) = &mut self.before_call
+            && *at == self.calls
+        {
+            before_call();
+        }
         let gone = Err(HostError::Killed {
             program: "test".to_string(),
             signal: 9,
@@ -162,6 +183,13 @@ impl Disturbed {
                 gone
             }
             _ => gone,
+        }
+    }
+
+    /// Lets another program act before a file is written.
+    fn begin_write(&mut self, path: &str) {
+        if let Some(before_write) = &mut self.before_write {
+            before_write(path);
         }
     }
 
@@ -227,10 +255,20 @@ impl Machine for &mut Disturbed {
     }
 
     fn remove_register(&mut self) -> Result<(), HostError> {
-        let removed = self.whole(RealHost::remove_register);
-        let after_removal = self.after_removal.as_mut();
-        after_removal.expect("nothing removes the register")();
-        removed
+        let emptied = self.while_removing.take();
+        let mut emptied = emptied.expect("nothing removes the register");
+        let mut before = self.before_removing.take();
+        self.whole(|host| {
+            host.remove_register_in_steps(&mut |step| match step {
+                Removal::Waits => before.iter_mut().for_each(|before| before()),
+                Removal::Emptied => emptied(),
+            })
+        })
+    }
+
+    /// This look at the end of a command is no step of its work, so it is not counted and nothing disturbs it.
+    fn has_no_register(&mut self) -> Option<bool> {
+        self.host.has_no_register()
     }
 
     fn own_path(&self) -> Option<String> {
@@ -297,7 +335,8 @@ impl Host for &mut Disturbed {
     }
 
     fn spawn_detached(&mut self, args: &[&str]) -> Result<(), HostError> {
-        panic!("started {args:?} in the background")
+        assert!(self.starts, "started {args:?} in the background");
+        Ok(())
     }
 
     fn read_file(&mut self, path: &str, limit: u64) -> Result<Vec<u8>, HostError> {
@@ -318,12 +357,14 @@ impl Host for &mut Disturbed {
 
     fn write_file_atomic(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {
         assert!(!self.drains, "waited for the disk with {path}");
+        self.begin_write(path);
         self.whole(|host| host.write_file_atomic(path, bytes))
     }
 
     fn create_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError> {
         let is_announced = self.without_locks && path.contains("/state/drains/");
         assert!(is_announced && self.drains, "created {path} as a hook does");
+        self.begin_write(path);
         self.changes.push(self.calls + 1);
         let created = self.whole(|host| host.create_unsynced(path, bytes));
         if let Some(announced) = &mut self.announced {
@@ -345,6 +386,7 @@ impl Host for &mut Disturbed {
         if self.unwritten.is_some_and(|part| path.contains(part)) {
             return failed("write", path);
         }
+        self.begin_write(path);
         self.changes.push(self.calls + 1);
         let start = Instant::now();
         let written = self.whole(|host| host.write_unsynced(path, bytes));
@@ -355,11 +397,12 @@ impl Host for &mut Disturbed {
     fn exchange(
         &mut self,
         path: &str,
-        _: Option<&[u8]>,
-        _: &[u8],
-        _: u32,
+        old: Option<&[u8]>,
+        new: &[u8],
+        mode: u32,
     ) -> Result<bool, HostError> {
-        panic!("exchanged {path}")
+        assert!(self.installs, "exchanged {path}");
+        self.whole(|host| host.exchange(path, old, new, mode))
     }
 
     fn append(&mut self, path: &str, line: &[u8]) -> Result<(), HostError> {

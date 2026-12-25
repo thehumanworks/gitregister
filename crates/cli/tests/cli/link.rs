@@ -148,16 +148,16 @@ fn the_start_of_two_ids_names_none_of_them() {
 // not.
 #[test]
 fn the_store_is_created_when_there_is_something_to_write() {
+    let fixture = Fixture::new("sha1");
+    let before = fixture.everything();
     for command in ["link", "unlink"] {
-        let fixture = Fixture::new("sha1");
-        let before = fixture.everything();
         for arguments in [["nope", KEY], ["HEAD^{tree}", KEY], ["HEAD", "nobody"]] {
             fixture.refused(&[&[command][..], &arguments].concat());
         }
         assert_eq!(fixture.everything(), before);
-        fixture.ok(&[command, "HEAD", KEY]);
-        assert_eq!(fixture.ledger().len(), 1);
     }
+    fixture.ok(&["link", "HEAD", KEY]);
+    assert_eq!(fixture.ledger().len(), 1);
 }
 
 // REQ-LINK-009: what Git takes for a commit is one here. A whole ID needs no commit to be here.

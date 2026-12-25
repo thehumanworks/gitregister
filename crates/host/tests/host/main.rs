@@ -3,6 +3,7 @@
 mod apart;
 mod child;
 mod contract;
+mod deleted;
 mod discover;
 mod files;
 mod git;

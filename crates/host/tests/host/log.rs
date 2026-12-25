@@ -174,9 +174,9 @@ fn a_full_log_becomes_the_older_one_of_two() {
     let at = |name: &str| format!("{register}/{name}");
     // A failure where there is no register, or no longer one, makes none (REQ-INST-004).
     let none = write(&mut host, &layout, &Entry::new("none", Kind::Io));
-    assert!(none.unwrap_err().is_not_found());
+    assert_eq!(none, Err(HostError::NoStore));
     assert!(!std::fs::exists(&register).unwrap());
-    std::fs::create_dir(&register).unwrap();
+    assert_eq!(host.ensure_store(), Ok(true));
     write(&mut host, &layout, &Entry::new("first", Kind::Io)).unwrap();
 
     let line = host.read_file(&at("log"), 99).unwrap();
@@ -200,8 +200,9 @@ fn a_full_log_becomes_the_older_one_of_two() {
         .into_iter()
         .map(|e| e.name)
         .collect();
-    assert_eq!(names, ["log", "log.1"]);
+    assert_eq!(names, ["log", "log.1", "store.git"]);
     // A log is not a store.
+    std::fs::remove_dir_all(layout.store()).unwrap();
     assert_eq!(
         host.git(Repo::Store, &["rev-parse"], b""),
         Err(HostError::NoStore)

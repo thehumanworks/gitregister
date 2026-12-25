@@ -20,7 +20,7 @@ use register_kernel::limits::MAX_CANONICAL_BYTES;
 use crate::config;
 use crate::machine::Machine;
 use crate::output::Answer;
-use crate::place::{StoreState, enter, store_state, take_lock};
+use crate::place::{StoreState, enter, no_register, store_state, take_lock};
 use crate::real_paths::RealPaths;
 use crate::redact::limits;
 use crate::source::{self, File};
@@ -285,8 +285,7 @@ fn locked(
     state: &str,
     program: &str,
 ) -> Result<Report, String> {
-    let path = format!("{}/lock", layout.register());
-    let lock = take_lock(machine, &path, program)?;
+    let lock = take_lock(machine, layout, program)?;
     let stored = store::store(machine, layout, prepared, captured, lock, program);
     let written = match &stored {
         Ok(Stored {
@@ -296,7 +295,11 @@ fn locked(
         _ => Ok(()),
     };
     // The system releases it when this program ends, if this fails.
-    let _ = machine.unlock(&path);
+    let _ = machine.unlock(&layout.lock());
+    // `place::with_register` does not know of a register that this has made.
+    if let Some(problem) = no_register(machine, program) {
+        return Err(problem);
+    }
     let mut report = stored?.report;
     report.problem = written.err().map(|error| {
         let error = advice::of_host(&error, program);

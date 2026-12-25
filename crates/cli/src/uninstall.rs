@@ -9,10 +9,10 @@ use crate::advice;
 use crate::install::agents;
 use crate::install::git_hooks::State;
 use crate::install::step::{Done, Step};
-use crate::install::{Manner, has_register, take_lock_of_hooks};
+use crate::install::{Manner, has_register, take_lock_to_remove};
 use crate::machine::Machine;
 use crate::output::{Answer, Status};
-use crate::place::{StoreState, enter, store_state, there};
+use crate::place::{StoreState, enter, store_state};
 use crate::status::recorded::{self, MAX_OPENED, Recorded};
 use crate::words::things;
 
@@ -37,11 +37,11 @@ fn uninstall(machine: &mut impl Machine, asked: &Asked, program: &str) -> Result
     let layout = enter(machine, program)?;
     let register = layout.register();
     // Before the first look: whoever has the lock is at work with the hooks, or with what would be deleted.
-    let mut lock = take_lock_of_hooks(machine, &layout, program)?;
+    let mut lock = take_lock_to_remove(machine, &layout, program)?;
     let mut state = State::look(machine, &layout).map_err(of_host)?;
     if lock.is_none() && has_register(machine, &layout).map_err(of_host)? {
         // An `init` that began after the question whether there is a register is at work, and it has seen no lock.
-        lock = take_lock_of_hooks(machine, &layout, program)?;
+        lock = take_lock_to_remove(machine, &layout, program)?;
         state = State::look(machine, &layout).map_err(of_host)?;
     }
 
@@ -82,12 +82,7 @@ fn uninstall(machine: &mut impl Machine, asked: &Asked, program: &str) -> Result
     let mut problem = None;
     match lock {
         Some(lock) => match delete(machine, &layout, lock, program) {
-            Ok(line) => {
-                lines.push(line);
-                if there(machine.metadata(&register)).is_ok_and(|found| found.is_some()) {
-                    lines.push(format!("  Something was written there again meanwhile, by a hook or another command that was running; '{command} --delete-data' deletes that too."));
-                }
-            }
+            Ok(line) => lines.push(line),
             Err(error) => problem = Some(error),
         },
         None if has_register => {
@@ -142,8 +137,12 @@ fn delete(
     let removed = machine.remove_register();
     // The file of the lock is gone too, or the system releases it when this program ends.
     let _ = machine.unlock(&layout.lock());
-    match removed {
-        Ok(()) => Ok(format!("Deleted {register}: {what}.")),
+    let is_there = removed.and_then(|()| has_register(machine, layout));
+    match is_there {
+        Ok(false) => Ok(format!("Deleted {register}: {what}.")),
+        Ok(true) => Err(format!(
+            "{register} is still there: somebody made it again at this moment, or it could not be deleted. '{program} status' says what is in it, and '{program} uninstall --delete-data' run again deletes it."
+        )),
         Err(error) => Err(advice::of_host(&error, program)),
     }
 }

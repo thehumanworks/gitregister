@@ -11,7 +11,7 @@ use crate::advice;
 use crate::install::agents::{self, REVIEW};
 use crate::install::git_hooks::State;
 use crate::install::step::{Done, Step};
-use crate::install::{File, Manner, own_program, take_lock_of_hooks};
+use crate::install::{File, Manner, own_program, take_lock_to_install};
 use crate::machine::Machine;
 use crate::output::{Answer, Status, object};
 use crate::place::{StoreState, enter, store_state};
@@ -76,7 +76,7 @@ pub fn run(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Answ
         }
         // A plan changes nothing, so it waits for nobody.
         false if is_plan => hooks(machine, &layout, &wishes, is_plan, &mut report, program),
-        false => match take_lock_of_hooks(machine, &layout, program) {
+        false => match take_lock_to_install(machine, &layout, program) {
             Ok(Some(_)) => {
                 let done = hooks(machine, &layout, &wishes, is_plan, &mut report, program);
                 let _ = machine.unlock(&layout.lock());

@@ -84,7 +84,9 @@ pub struct Metadata {
 
 /// The machine, as the rest of the program sees it. A path that is not absolute starts at the working
 /// directory of the host. The methods that write a file create the directories above it, readable by
-/// their owner only.
+/// their owner only. In the register of the repository that the host has found they create what is missing below it and
+/// never the register itself. When somebody has deleted that, or is deleting it, a write that fails says
+/// [`HostError::NoStore`]. The machine in memory finds no repository, so it creates every directory.
 pub trait Host {
     /// Runs `git` on one of the two repositories, with the rules of ARCHITECTURE section 7.1. While this host holds the
     /// lock of the store, a command of [`crate::STORE_WRITERS`] on the store keeps that lock until it has ended, and
@@ -182,6 +184,25 @@ pub trait Host {
     fn env(&self, name: &str) -> Option<String>;
     /// Nanoseconds since 1970-01-01 UTC.
     fn now(&self) -> u64;
+
+    /// Whether the register has no store: there never was one, or somebody has deleted it, or is deleting it now, which
+    /// takes the store first. Only the creation of a store writes the files that this looks for. Directories say nothing,
+    /// because a Git that was at work makes those above its own files again (ARCHITECTURE section 5.9). A store that has
+    /// one of the two files is damaged and not gone.
+    fn has_no_store(&mut self, layout: &Layout) -> Result<bool, HostError> {
+        for name in ["HEAD", "config"] {
+            match self.metadata(&format!("{}/{name}", layout.store())) {
+                Err(error) if error.is_not_found() => {}
+                // A file has the name of the store, or of the register.
+                Err(HostError::Io {
+                    kind: ErrorKind::NotADirectory,
+                    ..
+                }) => return Ok(false),
+                found => return found.map(|_| false),
+            }
+        }
+        Ok(true)
+    }
 
     /// The first of the register's own directories and files that is a symbolic link, if one is (ARCHITECTURE section
     /// 7.2). A command asks before it writes and stops then. It says how things are at this moment: something that is

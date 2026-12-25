@@ -165,18 +165,20 @@ fn answer<M: Machine>(
             };
             init::run(machine, &asked, program)
         }),
-        Action::Status => with(machine(), program, |machine| status::run(machine, program)),
-        Action::Doctor => with(machine(), program, |machine| {
+        Action::Status => {
+            with_register(machine(), program, |machine| status::run(machine, program))
+        }
+        Action::Doctor => with_register(machine(), program, |machine| {
             let colour = has_colour(start.is_terminal, machine);
             doctor::run(machine, program, colour)
         }),
-        Action::Verify => with(machine(), program, |machine| {
+        Action::Verify => with_register(machine(), program, |machine| {
             verify::run(machine, request.has(&table::FULL), program)
         }),
-        Action::Repair => with(machine(), program, |machine| {
+        Action::Repair => with_register(machine(), program, |machine| {
             repair::run(machine, request.has(&table::NOTHING_RUNNING), program)
         }),
-        Action::Import => with(machine(), program, |machine| {
+        Action::Import => with_register(machine(), program, |machine| {
             let asked = import::Asked {
                 file: file(request),
                 provider: text(request.values(&table::PROVIDER).next()),
@@ -184,15 +186,15 @@ fn answer<M: Machine>(
             };
             import::run(machine, &asked, program)
         }),
-        Action::Link => with(machine(), program, |machine| {
+        Action::Link => with_register(machine(), program, |machine| {
             let (commit, session) = pair(request);
             link::run(machine, Wish::Link, commit, session, program)
         }),
-        Action::Unlink => with(machine(), program, |machine| {
+        Action::Unlink => with_register(machine(), program, |machine| {
             let (commit, session) = pair(request);
             link::run(machine, Wish::Unlink, commit, session, program)
         }),
-        Action::Show => with(machine(), program, |machine| {
+        Action::Show => with_register(machine(), program, |machine| {
             let asked = show::Asked {
                 names: texts(request.positionals.iter()),
                 with_withdrawn: request.has(&table::ALL),
@@ -215,7 +217,7 @@ fn answer<M: Machine>(
                 log::run(machine, &asked, out, program)
             })
         }),
-        Action::Sessions => with(machine(), program, |machine| {
+        Action::Sessions => with_register(machine(), program, |machine| {
             let asked = sessions::Asked {
                 provider: text(request.values(&table::OF_PROVIDER).next()),
                 range: text(request.positionals.first()),
@@ -225,7 +227,7 @@ fn answer<M: Machine>(
                 sessions::run(machine, &asked, Limits::default(), program)
             })
         }),
-        Action::Transcript => with(machine(), program, |machine| {
+        Action::Transcript => with_register(machine(), program, |machine| {
             let has_colour = has_colour(start.is_terminal, machine);
             match transcript_asked(request, has_colour) {
                 Ok(asked) => up_to_date(machine, program, false, |machine, _| {
@@ -252,17 +254,19 @@ fn answer<M: Machine>(
         Action::Redact => with(machine(), program, |machine| {
             redact::run(machine, file(request), program)
         }),
-        Action::Pause => with(machine(), program, |machine| pause::pause(machine, program)),
-        Action::Resume => with(machine(), program, |machine| {
+        Action::Pause => {
+            with_register(machine(), program, |machine| pause::pause(machine, program))
+        }
+        Action::Resume => with_register(machine(), program, |machine| {
             pause::resume(machine, program)
         }),
-        Action::Private => with(machine(), program, |machine| {
+        Action::Private => with_register(machine(), program, |machine| {
             private::run(machine, State::Never, file(request), program)
         }),
-        Action::Allow => with(machine(), program, |machine| {
+        Action::Allow => with_register(machine(), program, |machine| {
             private::run(machine, State::Allow, file(request), program)
         }),
-        Action::Share => with(machine(), program, |machine| {
+        Action::Share => with_register(machine(), program, |machine| {
             let mut given = texts(request.positionals.iter()).into_iter();
             let asked = share::Asked {
                 remote: given.next().unwrap_or_default(),
@@ -271,7 +275,7 @@ fn answer<M: Machine>(
             };
             share::run(machine, &asked, program)
         }),
-        Action::Fetch => with(machine(), program, |machine| {
+        Action::Fetch => with_register(machine(), program, |machine| {
             let remote = text(request.positionals.first());
             fetch::run(machine, remote, Limits::default(), program)
         }),
@@ -397,6 +401,17 @@ fn with<M: Machine>(
     }
 }
 
+/// The same for a command that uses the register, which can go while it works.
+fn with_register<M: Machine>(
+    machine: Result<M, HostError>,
+    program: &str,
+    command: impl FnOnce(&mut M) -> Answer,
+) -> Answer {
+    with(machine, program, |machine| {
+        place::with_register(machine, program, command)
+    })
+}
+
 /// Runs a command that answers from the store after a drain, so that the answer has what the hooks queued a moment ago
 /// (ARCHITECTURE section 5.1). When that drain cannot come to its end the answer is the one that the store has, and says so.
 /// `has_document` is for a command whose document has a place for it (FORMATS section 8). The command is told whether the
@@ -409,7 +424,8 @@ fn up_to_date<M: Machine>(
 ) -> Answer {
     let is_read = drain::before_reading(machine);
     let mut answer = command(machine, is_read);
-    if !is_read {
+    // Where the register went meanwhile nothing waits.
+    if !is_read && place::no_register(machine, program).is_none() {
         answer.notes.push(format!(
             "the events that wait could not be handled now, so what they tell of is not in this answer. Run '{program} status' to see what waits."
         ));

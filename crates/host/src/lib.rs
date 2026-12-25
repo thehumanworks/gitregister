@@ -30,6 +30,7 @@ pub use files::MAX_DIR_ENTRIES;
 pub use host::{DirEntry, EntryKind, Host, Listing, Locked, Metadata, Output, Repo};
 pub use process::MAX_OUTPUT_BYTES;
 pub use real::RealHost;
+pub use store::Removal;
 pub use store_io::{
     Applied, Damage, Earlier, Heads, HeldSnapshot, InTheWay, LedgerPart, Leftover, Leftovers,
     Limits, Object, ObjectKind, Packed, ReadSession, SessionContent, SessionManifests,

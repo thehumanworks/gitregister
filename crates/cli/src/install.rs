@@ -162,9 +162,20 @@ pub fn own_program(machine: &mut impl Machine) -> Program {
     program.unwrap_or_else(Program::on_path)
 }
 
-/// Takes the lock that everybody has who changes the Git hooks (DECISIONS D44). None when there is no register, for which
-/// nothing is created.
-pub fn take_lock_of_hooks(
+/// Takes the lock that everybody has who changes the Git hooks (DECISIONS D44), for a command that installs some. None when
+/// there is no store under the lock: then somebody deletes the register, and hooks for it would call for nothing. Without a
+/// store a lock says little, because the directory with its file can be the next thing to go.
+pub fn take_lock_to_install(
+    machine: &mut impl Machine,
+    layout: &Layout,
+    program: &str,
+) -> Result<Option<Locked>, String> {
+    of_hooks(wait_for_lock_of_store(machine, layout), program)
+}
+
+/// The same for a command that removes hooks, which it also does where the register has no store. None when there is no
+/// register, for which nothing is created.
+pub fn take_lock_to_remove(
     machine: &mut impl Machine,
     layout: &Layout,
     program: &str,
@@ -178,13 +189,21 @@ pub fn take_lock_of_hooks(
         // A directory without a store in it has a lock too.
         locked = wait_for_lock(machine, &layout.lock());
     }
+    of_hooks(locked, program)
+}
+
+/// What the answer of the lock means to a command that changes hooks.
+fn of_hooks(
+    locked: Result<Option<Locked>, HostError>,
+    program: &str,
+) -> Result<Option<Locked>, String> {
     match locked {
         Ok(Some(lock)) => Ok(Some(lock)),
         Ok(None) => Err("another gitregister command is running; try again.".to_string()),
         // Somebody deleted the register while this waited.
         Err(HostError::NoStore) => Ok(None),
         Err(error) if error.is_not_found() => Ok(None),
-        Err(error) => Err(of_host(error)),
+        Err(error) => Err(advice::of_host(&error, program)),
     }
 }
 

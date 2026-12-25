@@ -56,6 +56,7 @@ mod support;
 mod table;
 mod transcript;
 mod verify;
+mod went;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;

@@ -101,7 +101,7 @@ fn repair(machine: &mut impl Machine, is_alone: bool, program: &str) -> Result<V
     let at = Time::new(machine.now() / 1_000_000_000)
         .ok_or("the clock of this machine is wrong, and a record needs the time. Set it right.")?;
     let path = layout.lock();
-    let lock = take_lock(machine, &path, program)?;
+    let lock = take_lock(machine, &layout, program)?;
     let mut place = Place {
         layout: &layout,
         program,
@@ -121,7 +121,7 @@ fn repair(machine: &mut impl Machine, is_alone: bool, program: &str) -> Result<V
         }
     };
     let events = events::settle(machine, &place, back);
-    let packing = match has_lock.or_else(|()| take_lock(machine, &path, program)) {
+    let packing = match has_lock.or_else(|()| take_lock(machine, &layout, program)) {
         Ok(lock) => {
             place.lock = lock;
             pack(machine, &place, &seen)

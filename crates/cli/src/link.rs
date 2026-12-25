@@ -14,7 +14,7 @@ use crate::code::{Code, Commit};
 use crate::machine::Machine;
 use crate::named::{self, Name};
 use crate::output::{Answer, integer};
-use crate::place::{StoreState, enter, open, store_state, take_lock};
+use crate::place::{StoreState, enter, no_register, open, store_state, take_lock};
 use crate::view::{UNKNOWN_CLASSES, commit_json, commit_line, text};
 
 /// How often the ledger is read and the record planned, when other writers without a lock move it meanwhile.
@@ -67,6 +67,10 @@ fn record(
     if state == StoreState::Broken {
         return Err(advice::of_broken_store(&layout, program));
     }
+    if state == StoreState::Absent && wish == Wish::Unlink {
+        // Nothing was recorded here that could be withdrawn.
+        return Err(of_host(HostError::NoStore));
+    }
     let commit = Code::new(machine, &layout, program)?.one(commit)?;
     let session = named::parse(session, program)?;
     if state == StoreState::Absent {
@@ -75,11 +79,14 @@ fn record(
         // Only now, when there is something to write (ARCHITECTURE section 4.1).
         machine.ensure_store().map_err(of_host)?;
     }
-    let path = layout.lock();
-    let lock = take_lock(machine, &path, program)?;
+    let lock = take_lock(machine, &layout, program)?;
     let written = write(machine, &layout, wish, &commit.id, &session, lock, program);
     // The system releases it when this program ends, if this fails.
-    let _ = machine.unlock(&path);
+    let _ = machine.unlock(&layout.lock());
+    // `place::with_register` does not know of a register that this has made.
+    if let Some(problem) = no_register(machine, program) {
+        return Err(problem);
+    }
     let (session, done) = written?;
     Ok((commit, session, done))
 }

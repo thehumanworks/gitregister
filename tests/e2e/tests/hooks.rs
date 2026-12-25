@@ -799,6 +799,77 @@ fn uninstall_keeps_what_is_recorded_unless_told() {
     assert_eq!(repo.git(&["status", "--porcelain"]), "");
 }
 
+// REQ-INST-004, REQ-CAPTURE-008: a hook that began before the deletion and goes on after it would make the register again,
+// with the event in it that the person has just had deleted. The hook runs through a stand-in for the program that holds
+// it: `post-commit` before it begins, and `post-rewrite` in the middle, where it waits for the commits that Git names. The
+// stand-in lets go of it by itself after two minutes.
+#[test]
+fn a_hook_that_outlives_the_deletion_leaves_nothing() {
+    for (hook, commit) in [
+        (
+            "post-commit",
+            &["commit", "-q", "--allow-empty", "-m", "x"][..],
+        ),
+        ("post-rewrite", &["commit", "-q", "--amend", "-m", "x"]),
+    ] {
+        let sandbox = Sandbox::new();
+        let repo = sandbox.repo("code");
+        // `init` writes the path of the program that runs it.
+        let program = sandbox.path("app/gitregister");
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        std::fs::copy(e2e::binary(), &program).unwrap();
+        let mut init = repo.env.command(&program, &repo.dir);
+        init.args(["init", "--hooks", "files"]);
+        Started::new(init, b"").wait().ok();
+        let [held, go, pairs, ended] =
+            ["held", "go", "pairs", "ended"].map(|name| sandbox.path(name));
+        let (real, wait) = (
+            e2e::binary(),
+            format!(
+                "echo >'{}'; n=0; while [ ! -e '{}' ] && [ $n -lt 6000 ]; do sleep 0.02; n=$((n + 1)); done",
+                text(&held),
+                text(&go)
+            ),
+        );
+        // It is given a second to come to its standard input. If that is too short, the test shows less and does not fail.
+        let run = match hook {
+            "post-commit" => format!("{wait}\n'{0}' \"$@\"", text(&real)),
+            _ => format!(
+                "cat >'{1}'\n{{ sleep 1; {wait}; cat '{1}'; }} | '{0}' \"$@\"",
+                text(&real),
+                text(&pairs)
+            ),
+        };
+        std::fs::remove_file(&program).unwrap();
+        executable(
+            &program,
+            &format!(
+                "#!/bin/sh\n[ \"$2\" = {hook} ] || exec '{}' \"$@\"\n{run}\necho $? >'{}'\n",
+                text(&real),
+                text(&ended)
+            ),
+        );
+        std::thread::scope(|scope| {
+            let commit = scope.spawn(|| repo.git_as(&[], commit));
+            eventually(
+                "the hook is held",
+                || held.exists().then_some(()),
+                || format!("{hook} of {}", commit.is_finished()),
+            );
+            repo.register(&["uninstall", "--delete-data"])
+                .ok()
+                .says("Deleted ");
+            assert!(!repo.register_dir().exists(), "{hook}");
+            assert!(!ended.exists(), "{hook} was not held");
+            std::fs::write(&go, "").unwrap();
+            let commit = commit.join().unwrap();
+            assert_eq!(commit.ok().all(), "", "{hook}");
+        });
+        assert_eq!(std::fs::read_to_string(&ended).unwrap(), "0\n", "{hook}");
+        assert!(!repo.register_dir().exists(), "{hook}");
+    }
+}
+
 // ---- pause ----
 
 // Scenario 17. REQ-PRIV-004: what a person did while capture was paused would be recorded afterwards. "While it is there the

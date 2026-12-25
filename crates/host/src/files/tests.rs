@@ -200,3 +200,74 @@ fn names_that_are_not_utf8_are_counted() {
     let names: Vec<&str> = listing.entries.iter().map(|e| e.name.as_str()).collect();
     assert_eq!((names, listing.not_utf8), (vec!["a", "b"], 2));
 }
+
+// REQ-STORE-007, REQ-INST-004: the file went, and another has its name, between the opening and the lock. The lock on the
+// file that went keeps nobody away, so it is the other one that counts.
+#[test]
+fn a_lock_counts_only_on_the_file_that_has_the_name() {
+    let dir = Dir::new();
+    let at = dir.0.join("lock");
+    let asked = Cell::new(0);
+    let replace = |times: usize| {
+        asked.set(asked.get() + 1);
+        if asked.get() <= times {
+            // The new one is made first, so that it cannot get the number of the old one.
+            fs::write(dir.0.join("new"), "").unwrap();
+            fs::rename(dir.0.join("new"), &at).unwrap();
+        }
+    };
+    for (times, expected) in [(0, 1), (1, 2), (2, 3), (9, 3)] {
+        asked.set(0);
+        let (file, locked) = open_and_lock(&at, |_| {
+            replace(times);
+            Ok(Locked::Held)
+        })
+        .unwrap();
+        assert_eq!((locked, asked.get()), (Locked::Held, expected), "{times}");
+        // A system that has another number each time has a lock all the same.
+        let (mine, there) = (file.metadata().unwrap(), fs::metadata(&at).unwrap());
+        assert_eq!(mine.ino() == there.ino(), times < 9, "{times}");
+    }
+    // Nothing is made sure of for a lock that this one does not have.
+    for answer in [Locked::Busy, Locked::Unsupported] {
+        asked.set(0);
+        let (_, locked) = open_and_lock(&at, |_| {
+            replace(1);
+            Ok(answer)
+        })
+        .unwrap();
+        assert_eq!((locked, asked.get()), (answer, 1));
+    }
+
+    // The directory went with the file, and stays away.
+    let below = dir.0.join("register");
+    fs::create_dir(&below).unwrap();
+    let gone = open_and_lock(&below.join("lock"), |_| {
+        fs::remove_dir_all(&below).unwrap();
+        Ok(Locked::Held)
+    });
+    assert_eq!(gone.unwrap_err().kind(), ErrorKind::NotFound);
+    assert!(!fs::exists(&below).unwrap());
+    // A link to a file has the lock of that file.
+    std::os::unix::fs::symlink("lock", dir.0.join("link")).unwrap();
+    asked.set(0);
+    let locked = open_and_lock(&dir.0.join("link"), |_| {
+        replace(0);
+        Ok(Locked::Held)
+    });
+    assert_eq!((locked.unwrap().1, asked.get()), (Locked::Held, 1));
+}
+
+// REQ-INST-004, REQ-STORE-007: a register that goes while several files are written for it stays away. None of them makes a
+// directory, the first as little as those after it, and of what was written nothing is left.
+#[test]
+fn files_that_are_created_together_make_no_directory() {
+    let dir = Dir::new();
+    let (there, gone) = (dir.0.join("1"), dir.0.join("register/events/2"));
+    for paths in [[&there, &gone], [&gone, &there]] {
+        let files = paths.map(|path| (path.clone(), &b"x"[..]));
+        let created = create_all_unsynced(&files);
+        assert_eq!(created.unwrap_err().kind(), ErrorKind::NotFound);
+        assert_eq!(dir.names(), [""; 0]);
+    }
+}

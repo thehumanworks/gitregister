@@ -9,7 +9,7 @@ use crate::advice;
 use crate::code::Code;
 use crate::machine::Machine;
 use crate::output::{Answer, Status};
-use crate::place::enter_store;
+use crate::place::{enter_store, no_register};
 use crate::show::{Depth, Entries, Sessions, read, why_cut};
 use page::Page;
 
@@ -101,6 +101,8 @@ pub fn run(
     let problem = match ended.and_then(|end| Ok(page.end(&end)?)) {
         Ok(()) | Err(Stop::Output) => None,
         Err(Stop::Problem(problem)) => {
+            // It is in what is written too, so `place::with_register` would come too late.
+            let problem = no_register(machine, program).unwrap_or(problem);
             if !page.has_begun() {
                 return Answer::failed(problem);
             }

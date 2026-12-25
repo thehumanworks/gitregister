@@ -9,7 +9,7 @@ use crate::advice;
 use crate::drain;
 use crate::machine::Machine;
 use crate::output::Answer;
-use crate::place::{enter_store, there, wait_for_lock};
+use crate::place::{enter_store, there, wait_for_lock_of_store};
 
 /// How often it is asked whether a drain runs where there are no locks: for about as long as a lock is waited for.
 const TRIES: usize = 200;
@@ -43,7 +43,7 @@ pub fn pause(machine: &mut impl Machine, program: &str) -> Answer {
 /// Waits until no drain runs that began before now. False when that cannot be said after a while.
 fn has_quiet(machine: &mut impl Machine, layout: &Layout) -> bool {
     let path = layout.lock();
-    match wait_for_lock(machine, &path) {
+    match wait_for_lock_of_store(machine, layout) {
         // The system releases it when this program ends, if this fails.
         Ok(Some(Locked::Held)) => {
             let _ = machine.unlock(&path);

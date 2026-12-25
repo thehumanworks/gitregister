@@ -6,6 +6,7 @@ use register_host::{EntryKind, Host, HostError, Layout, Limits, Listing, Locked,
 
 use crate::advice;
 use crate::machine::Machine;
+use crate::output::Answer;
 
 /// How often the lock is asked for, and how long to wait between two times: ten seconds in all.
 const LOCK_TRIES: usize = 200;
@@ -68,29 +69,53 @@ pub fn open<'h, H: Host>(host: &'h mut H, layout: &Layout) -> Store<'h, H> {
     Store::new(host, layout, limits)
 }
 
+/// Runs a command that uses the register. When there was one and somebody has deleted it by the end, that is all there is to
+/// say, whatever the command found or did: what a step of it says of a register that goes is chance (ARCHITECTURE section
+/// 5.9).
+pub fn with_register<M: Machine>(
+    machine: &mut M,
+    program: &str,
+    command: impl FnOnce(&mut M) -> Answer,
+) -> Answer {
+    let was_there = no_register(machine, program).is_none();
+    let answer = command(machine);
+    let problem = no_register(machine, program).filter(|_| was_there);
+    problem.map_or(answer, Answer::failed)
+}
+
+/// The words for a person when the repository has no register. None when it has one, and when nobody can tell.
+pub fn no_register(machine: &mut impl Machine, program: &str) -> Option<String> {
+    let has_none = machine.has_no_register();
+    (has_none == Some(true)).then(|| advice::of_host(&HostError::NoStore, program))
+}
+
 /// Takes the lock of the store, or gives up after a while with words for a person.
-pub fn take_lock(machine: &mut impl Machine, path: &str, program: &str) -> Result<Locked, String> {
-    match wait_for_lock(machine, path) {
+pub fn take_lock(
+    machine: &mut impl Machine,
+    layout: &Layout,
+    program: &str,
+) -> Result<Locked, String> {
+    match wait_for_lock_of_store(machine, layout) {
         Ok(Some(lock)) => Ok(lock),
         Ok(None) => Err("another gitregister command is running; try again.".to_string()),
         Err(error) => Err(advice::of_host(&error, program)),
     }
 }
 
-/// The answer of the lock of the store, or none when somebody else still has it after a while.
+/// The answer of a lock in a register that may have no store, or none when somebody else still has it after a while.
 pub fn wait_for_lock(machine: &mut impl Machine, path: &str) -> Result<Option<Locked>, HostError> {
     wait_while(machine, path, |_| Ok(()))
 }
 
-/// The same for a drain, which nobody told that somebody deletes the register. Asking for a lock creates its file, so it
-/// asks only while there is a store. The error is [`HostError::NoStore`] when there is none.
-pub fn wait_for_lock_of_store(
-    machine: &mut impl Machine,
+/// The same for whoever needs a store. Asking for a lock creates its file, so it asks only while there is a store. The error
+/// is [`HostError::NoStore`] when there is none.
+pub fn wait_for_lock_of_store<M: Machine>(
+    machine: &mut M,
     layout: &Layout,
 ) -> Result<Option<Locked>, HostError> {
-    let is_there = |machine: &mut _| match store_state(machine, layout)? {
-        StoreState::Absent => Err(HostError::NoStore),
-        StoreState::Broken | StoreState::Present => Ok(()),
+    let is_there = |machine: &mut M| match machine.has_no_store(layout)? {
+        true => Err(HostError::NoStore),
+        false => Ok(()),
     };
     let locked = match wait_while(machine, &layout.lock(), is_there) {
         // The directory of the file went after the look.

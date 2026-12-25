@@ -27,6 +27,8 @@ pub struct With<H> {
     pub without_locks: bool,
     /// What another program does before each command of Git, given its arguments.
     pub meanwhile: Option<Meanwhile>,
+    /// What another program does before a hook creates a file.
+    pub before_write: Option<Box<dyn FnMut()>>,
     /// The commands of Git that are not run, by what stands in them, and what they answer.
     pub instead: Vec<(&'static str, Output)>,
     /// Of how many commits Git can print the messages at once before that is too much.
@@ -78,6 +80,7 @@ pub fn fake(host: FakeHost, layout: Result<Layout, HostError>) -> With<FakeHost>
         not_utf8: String::new(),
         without_locks: false,
         meanwhile: None,
+        before_write: None,
         instead: Vec::new(),
         most_messages: usize::MAX,
         writes: Writes::Never,
@@ -97,6 +100,7 @@ pub fn watched(mut host: RealHost) -> With<RealHost> {
         not_utf8: String::new(),
         without_locks: false,
         meanwhile: None,
+        before_write: None,
         instead: Vec::new(),
         most_messages: usize::MAX,
         writes: Writes::Never,
@@ -266,6 +270,9 @@ impl<H: Host> Host for &mut With<H> {
     }
 
     fn create_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError> {
+        if let Some(before_write) = &mut self.before_write {
+            before_write();
+        }
         let host = self.note(format!("create {path}"));
         let created = host.create_unsynced(path, bytes);
         match self.writes {
@@ -283,6 +290,9 @@ impl<H: Host> Host for &mut With<H> {
     fn create_all_unsynced(&mut self, files: &[(String, &[u8])]) -> Result<Vec<bool>, HostError> {
         let names: Vec<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
         let names = names.join(" ");
+        if let Some(before_write) = &mut self.before_write {
+            before_write();
+        }
         let host = self.note(format!("create {names}"));
         let created = host.create_all_unsynced(files);
         match self.writes {

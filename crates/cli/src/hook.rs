@@ -169,8 +169,10 @@ fn work_at_time<M: Machine>(
         Ok(false) => Ok(()),
         Err(problem) => Err(problem),
     };
-    if let Err(problem) = done {
-        hook.log(&problem);
+    match done {
+        // Somebody deleted the register meanwhile, and with it went the log.
+        Ok(()) | Err(Problem::Host(HostError::NoStore)) => {}
+        Err(problem) => hook.log(&problem),
     }
 }
 

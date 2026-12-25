@@ -5,6 +5,7 @@ use std::fs;
 use register_core::event::{Body, Phase};
 
 use super::{SESSION, Wired, assert_silent, call, command, counting_git, input, timeless};
+use crate::install::drained::wait_until;
 use crate::{Fixture, TempDir, git};
 
 const ID: &str = "5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5";
@@ -310,6 +311,28 @@ fn an_agent_that_git_started_works_on_all_of_its_paths() {
                 assert_eq!(!places(&two).is_empty(), in_two, "{paths:?} {args:?}");
             }
         }
+    }
+}
+
+// REQ-CAPTURE-004, REQ-INST-004: the hook is back in a repository when it writes there and starts a drain. A guard of the
+// register and the drain are for the repository that it is in, so each has to get its own. Here every drain has something to
+// say in the log of its repository.
+#[test]
+fn each_repository_of_a_conversation_gets_its_own_drain() {
+    let [one, two] = ["sha1", "sha256"].map(Fixture::with_store);
+    for fixture in [&one, &two] {
+        git(
+            &fixture.code,
+            &["config", "register.maxTranscriptBytes", "x"],
+        );
+    }
+    let paths = list(&[&one.code, &two.code]);
+    call("/", &HOOK, &[], stop(&paths).as_bytes());
+    for (at, fixture) in [&one, &two].into_iter().enumerate() {
+        let log = format!("{}/log", fixture.register());
+        let said = || fs::read_to_string(&log).unwrap_or_default();
+        wait_until(&format!("the drain of {at}"), || !said().is_empty());
+        assert!(said().contains(" drain-capture config"), "{}", said());
     }
 }
 

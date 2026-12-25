@@ -9,7 +9,7 @@ use register_render::terminal::Safe;
 use crate::advice;
 use crate::machine::Machine;
 use crate::output::{Answer, Status};
-use crate::place::{StoreState, enter, store_state};
+use crate::place::{StoreState, enter, no_register, store_state};
 use crate::sync::receive::{Asked, Received, receive};
 use crate::sync::settings::{self, Key, Settings};
 use crate::sync::view;
@@ -60,10 +60,14 @@ fn fetch(
         limits,
         program,
     };
-    let received: Vec<Received> = remotes
-        .iter()
-        .map(|remote| receive(machine, &layout, remote, &asked))
-        .collect();
+    // This command can have made the register itself, and then `with_register` does not know that it went.
+    let still_there = |machine: &mut _| no_register(machine, program).map_or(Ok(()), Err);
+    let mut received: Vec<Received> = Vec::new();
+    for remote in &remotes {
+        received.push(receive(machine, &layout, remote, &asked));
+        // No other remote is asked for a register that went, and nothing is enabled for it.
+        still_there(machine)?;
+    }
     let mut answer = answer(&received, program);
     // The next `fetch` without a name takes it too.
     if let (Some(remote), Some(one)) = (&named, received.first())
@@ -73,6 +77,7 @@ fn fetch(
     {
         fail(&mut answer, vec![problem.clone()], problem);
     }
+    still_there(machine)?;
     Ok(answer)
 }
 

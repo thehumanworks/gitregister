@@ -28,7 +28,7 @@ use register_host::{
 use super::state::{Files, Name};
 use crate::advice;
 use crate::machine::Machine;
-use crate::place::{open, wait_for_lock};
+use crate::place::{open, wait_for_lock_of_store};
 use crate::words::digits;
 
 /// How often a remote is looked at when it moves between a look and the fetch.
@@ -258,8 +258,8 @@ impl Run<'_> {
             let looked = Transport::new(machine, self.layout).look(self.remote, &asks);
             *seen = looked.map_err(|error| self.of_transport(error))?;
             let ledger = seen.at(&RemoteRef::ledger());
-            let lock = wait_for_lock(machine, &path).map_err(|error| self.of_host(error))?;
-            let Some(lock) = lock else {
+            let lock = wait_for_lock_of_store(machine, self.layout);
+            let Some(lock) = lock.map_err(|error| self.of_host(error))? else {
                 return Err(Stop::for_now(
                     Outcome::Busy,
                     "another gitregister command is running, so nothing was fetched; try again."

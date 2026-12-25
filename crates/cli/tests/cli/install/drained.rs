@@ -1,9 +1,12 @@
 //! The hooks that `init` put in place, and the drain that they start: it does its work, it ends, and it is in nobody's way.
 
+use std::cell::{Cell, RefCell};
 use std::fs;
-use std::io::Write;
+use std::io::{Cursor, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::process::Stdio;
+use std::rc::Rc;
+use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime};
 
 use register_adapters::Moment;
@@ -15,8 +18,9 @@ use super::agents::{commands, files};
 use super::machine::hold_git;
 use crate::disturbed::Disturbed;
 use crate::drain::{CLAUDE, CLAUDE_ID, another_prompt, before_the_calls, claude};
+use crate::machines::{With, Writes, watched};
 use crate::running::Running;
-use crate::{Fixture, git, run_on};
+use crate::{Fixture, PATIENCE, git, run_on};
 
 /// Waits for what a program in the background does.
 pub fn wait_until(what: &str, mut is_so: impl FnMut() -> bool) {
@@ -255,6 +259,17 @@ fn asking_for_the_lock_does_not_bring_a_deleted_register_back() {
     assert!(!fs::exists(fixture.register()).unwrap());
 }
 
+/// Somebody else deletes the register, if it is there, and a Git that a drain had started makes the directories of its
+/// files again.
+fn deletion_during_git(fixture: &Fixture) -> Box<dyn FnMut()> {
+    let mut delete = deletion(fixture);
+    let objects = format!("{}/objects/pack", fixture.store());
+    Box::new(move || {
+        delete();
+        fs::create_dir_all(&objects).unwrap();
+    })
+}
+
 /// Somebody else deletes the register, if it is there.
 fn deletion(fixture: &Fixture) -> Box<dyn FnMut()> {
     let register = fixture.register();
@@ -273,13 +288,13 @@ fn no_command_brings_a_deleted_register_back_with_its_lock() {
     for without_locks in [false, true] {
         let session = format!("claude-code:{CLAUDE_ID}");
         for (command, status, says) in [
-            ("import", 2, "Cannot lock "),
-            ("link", 2, "Cannot lock "),
-            ("unlink", 2, "Cannot lock "),
-            ("repair", 2, "Cannot lock "),
+            ("import", 2, "this repository has no register yet"),
+            ("link", 2, "this repository has no register yet"),
+            ("unlink", 2, "this repository has no register yet"),
+            ("repair", 2, "this repository has no register yet"),
             ("init", 2, "somebody deleted the register at this moment"),
             ("uninstall", 0, ""),
-            ("pause", 0, ""),
+            ("pause", 2, "this repository has no register yet"),
         ] {
             let fixture = Fixture::with_store("sha1");
             let transcript = fixture.place("p/s.jsonl", CLAUDE);
@@ -328,8 +343,8 @@ fn repair_does_not_bring_the_register_back_when_it_asks_again() {
     }));
     let ran = run_on(&["repair"], &mut machine);
     assert_eq!((machine.locked, ran.status), (3, 2), "{ran:?}");
-    let failed = "the store cannot be packed: Cannot lock ";
-    assert!([ran.out, ran.err].concat().contains(failed));
+    let none = "gitregister: this repository has no register yet. Run 'gitregister init'.\n";
+    assert_eq!((&*ran.out, &*ran.err), ("", none));
     assert!(!fs::exists(fixture.register()).unwrap());
 }
 
@@ -434,22 +449,280 @@ fn a_line_in_the_log_does_not_bring_a_deleted_register_back() {
     }
 }
 
-// REQ-INST-004: a hook that ran since before writes its event when the register was just deleted. The person hears of it.
+// REQ-CAPTURE-008, REQ-INST-004: the register goes after a hook has seen it and before the hook writes its event. The hook
+// ends as always, starts no drain, and leaves nothing: no event, no directory for one and no line in a log.
 #[test]
-fn a_register_that_is_back_at_once_is_said() {
-    let fixture = Fixture::with_store("sha1");
-    let events = format!("{}/events", fixture.register());
-    let mut machine = Disturbed::new(&fixture.code);
-    let left = events.clone();
-    machine.after_removal = Some(Box::new(move || fs::create_dir_all(&left).unwrap()));
-    let ran = run_on(&["uninstall", "--delete-data"], &mut machine);
-    assert_eq!((ran.status, ran.err.as_str()), (0, ""));
-    let said = "Something was written there again meanwhile, by a hook or another command that was running; 'gitregister uninstall --delete-data' deletes that too.";
-    assert!(ran.out.ends_with(&format!("\n  {said}\n")), "{}", ran.out);
-    assert!(fs::exists(&events).unwrap());
+fn a_hook_does_not_bring_a_deleted_register_back() {
+    let pairs = format!("{} {}\n", "a".repeat(40), "b".repeat(40)).repeat(600);
+    for hook in [
+        &["post-commit"][..],
+        &["post-rewrite", "rebase"],
+        &["pre-push", "origin", "x"],
+        &["agent", "claude-code"],
+        // Two events, which are written together.
+        &["agent", "antigravity"],
+    ] {
+        let fixture = Fixture::with_store("sha1");
+        let code = &fixture.code;
+        let given = match hook[hook.len() - 1] {
+            "antigravity" => format!(
+                "{{\"conversationId\":\"{CLAUDE_ID}\",\"transcriptPath\":\"/t.jsonl\",\"workspacePaths\":[\"{code}\",\"{code}/sub\"],\"fullyIdle\":true}}"
+            ),
+            "claude-code" => format!(
+                "{{\"session_id\":\"{CLAUDE_ID}\",\"transcript_path\":\"/t.jsonl\",\"cwd\":\"{code}\",\"hook_event_name\":\"Stop\"}}"
+            ),
+            _ => pairs.clone(),
+        };
+        let mut machine = With {
+            writes: Writes::Kept,
+            before_write: Some(deletion(&fixture)),
+            input: Box::new(Cursor::new(given)),
+            ..watched(crate::real(code))
+        };
+        let ran = run_on(&[&["hook"], hook].concat(), &mut machine);
+        assert_eq!((ran.status, &*ran.out, &*ran.err), (0, "", ""), "{hook:?}");
+        let wrote = |call: &&String| {
+            ["create ", "append ", "start "]
+                .iter()
+                .any(|start| call.starts_with(start))
+        };
+        let wrote: Vec<_> = machine.calls.iter().filter(wrote).collect();
+        assert!(
+            wrote.len() == 1
+                && wrote[0].matches("/register/events/").count()
+                    == if hook[1..] == ["antigravity"] { 2 } else { 1 },
+            "{hook:?} {wrote:?}"
+        );
+        assert!(!fs::exists(fixture.register()).unwrap(), "{hook:?}");
+    }
+}
 
-    machine.after_removal = Some(Box::new(|| {}));
+// REQ-PRIV-004, REQ-LEDGER-003, REQ-INST-004: the same for the commands that write a small file without the lock. They say
+// what they say where there is no register, with the same status.
+#[test]
+fn a_command_without_the_lock_does_not_bring_a_deleted_register_back() {
+    let session = format!("claude-code:{CLAUDE_ID}");
+    for (arguments, file) in [
+        (&["pause"][..], "/state/paused"),
+        (&["private", &session], "/state/sharing/"),
+        (&["allow", &session], "/state/sharing/"),
+        (&["verify"], "/state/verified"),
+        (&["verify", "--full"], "/state/verified"),
+    ] {
+        let without = Fixture::new("sha1").run(arguments);
+        assert_eq!(without.status, 2);
+        assert!(without.err.contains("has no register yet"), "{without:?}");
+        let fixture = Fixture::with_store("sha1");
+        let transcript = fixture.place("p/s.jsonl", CLAUDE);
+        fixture.ok(&["import", &transcript]);
+        let mut machine = Disturbed::new(&fixture.code);
+        let mut delete = deletion(&fixture);
+        let written = Rc::new(RefCell::new(Vec::new()));
+        let paths = Rc::clone(&written);
+        machine.before_write = Some(Box::new(move |path| {
+            paths.borrow_mut().push(path.to_string());
+            delete();
+        }));
+        let ran = run_on(arguments, &mut machine);
+        assert_eq!(ran, without, "{arguments:?}");
+        let written = written.borrow();
+        assert!(
+            written.len() == 1 && written[0].contains(file),
+            "{arguments:?} {written:?}"
+        );
+        assert!(!fs::exists(fixture.register()).unwrap(), "{arguments:?}");
+    }
+}
+
+// REQ-STORE-007, REQ-INST-004: where the filesystem has no locks a deletion waits for no drain (DECISIONS D41). Whatever
+// the drain was about to write, nothing is there again.
+#[test]
+fn a_drain_without_locks_does_not_bring_a_deleted_register_back() {
+    for file in [
+        "/state/drains/",
+        "/state/sessions/",
+        "/state/tried",
+        "/state/captured/",
+        "/state/facts/",
+    ] {
+        let fixture = Fixture::with_store("sha1");
+        let transcript = fixture.place("p/s.jsonl", CLAUDE);
+        let commit = fixture.commit(1, &["one"]);
+        fixture.stop(1, &claude(CLAUDE_ID), &transcript);
+        fixture.queue_commit(2, 1, &commit);
+        let mut machine = Disturbed::new(&fixture.code);
+        machine.without_locks = true;
+        // A try that failed is counted there.
+        machine.refuses = (file == "/state/tried").then_some("fast-import");
+        let mut delete = deletion(&fixture);
+        let is_reached = Rc::new(Cell::new(false));
+        let reached = Rc::clone(&is_reached);
+        machine.before_write = Some(Box::new(move |path| {
+            if path.contains(file) {
+                reached.set(true);
+                delete();
+            }
+        }));
+        fixture.drain_with(&mut machine);
+        assert!(is_reached.get(), "{file}");
+        assert!(!fs::exists(fixture.register()).unwrap(), "{file}");
+    }
+}
+
+// REQ-STORE-007, REQ-INST-004: the same when the Git of that drain is still at work and makes the directory of the register
+// again. No file of ours comes into it: not what is known of a session, not a line in the log.
+#[test]
+fn a_drain_writes_nothing_where_its_git_left_something() {
+    for file in [
+        "/state/drains/",
+        "/state/sessions/",
+        "/state/tried",
+        "/state/captured/",
+        "/state/facts/",
+    ] {
+        let fixture = Fixture::with_store("sha1");
+        let transcript = fixture.place("p/s.jsonl", CLAUDE);
+        let commit = fixture.commit(1, &["one"]);
+        fixture.stop(1, &claude(CLAUDE_ID), &transcript);
+        fixture.queue_commit(2, 1, &commit);
+        let mut machine = Disturbed::new(&fixture.code);
+        machine.without_locks = true;
+        machine.refuses = (file == "/state/tried").then_some("fast-import");
+        let mut delete = deletion_during_git(&fixture);
+        let is_reached = Rc::new(Cell::new(false));
+        let reached = Rc::clone(&is_reached);
+        machine.before_write = Some(Box::new(move |path| {
+            if path.contains(file) && !reached.replace(true) {
+                delete();
+            }
+        }));
+        fixture.drain_with(&mut machine);
+        assert!(is_reached.get(), "{file}");
+        let names = |path: &str| {
+            let entries = fs::read_dir(path).unwrap();
+            entries.map(|e| e.unwrap().file_name()).collect::<Vec<_>>()
+        };
+        assert_eq!(names(&fixture.register()), ["store.git"], "{file}");
+        assert_eq!(names(&fixture.store()), ["objects"], "{file}");
+    }
+}
+
+// REQ-STORE-007, REQ-INST-004: a drain waits for the lock while that happens. It asks no more, because asking makes the file.
+#[test]
+fn a_waiting_drain_makes_no_lock_where_git_left_something() {
+    let fixture = Fixture::with_store("sha1");
+    let transcript = fixture.place("p/s.jsonl", CLAUDE);
+    fixture.stop(1, &claude(CLAUDE_ID), &transcript);
+    let mut machine = Disturbed::new(&fixture.code);
+    machine.busy = 1;
+    machine.instead_of_pause = Some(deletion_during_git(&fixture));
+    fixture.drain_with(&mut machine);
+    assert_eq!((machine.pauses, machine.locked), (1, 1));
+    let left = fs::read_dir(fixture.register()).unwrap();
+    let left: Vec<_> = left.map(|entry| entry.unwrap().file_name()).collect();
+    assert_eq!(left, ["store.git"]);
+}
+
+/// What a deletion says when there is a register after it.
+fn still_there(register: &str) -> String {
+    format!(
+        "gitregister: {register} is still there: somebody made it again at this moment, or it could not be deleted. 'gitregister status' says what is in it, and 'gitregister uninstall --delete-data' run again deletes it.\n"
+    )
+}
+
+// REQ-INST-004: what the Git of a drain makes again just then is not called deleted, and the second call takes it away.
+#[test]
+fn a_deletion_says_when_something_is_there_again() {
+    let fixture = Fixture::with_store("sha1");
+    let mut machine = Disturbed::new(&fixture.code);
+    machine.while_removing = Some(Box::new(|| {}));
+    machine.before_removing = Some(deletion_during_git(&fixture));
     let ran = run_on(&["uninstall", "--delete-data"], &mut machine);
-    assert_eq!(ran.status, 0);
-    assert!(!ran.out.contains("meanwhile"), "{}", ran.out);
+    let register = fixture.register();
+    assert_eq!((ran.status, ran.err), (2, still_there(&register)));
+    assert!(!ran.out.contains("Deleted"), "{}", ran.out);
+    let ran = fixture.run(&["uninstall", "--delete-data"]);
+    assert_eq!((ran.status, &*ran.err), (0, ""));
+    assert!(
+        ran.out.contains(&format!("Deleted {register}: ")),
+        "{}",
+        ran.out
+    );
+    assert!(!fs::exists(&register).unwrap());
+}
+
+// REQ-INST-004, REQ-INST-001: a second deletion waits while the first one ends, and `init` makes a new register before it
+// goes on. What it was to delete is gone, so it is done, and the new register stays with its hooks.
+#[test]
+fn a_deletion_that_waited_leaves_what_init_made_since() {
+    for without_locks in [false, true] {
+        let fixture = Fixture::with_store("sha1");
+        let register = fixture.register();
+        let made = Rc::new(RefCell::new(None));
+        let (init, code) = (Rc::clone(&made), fixture.code.clone());
+        let mut machine = Disturbed::new(&fixture.code);
+        machine.without_locks = without_locks;
+        machine.while_removing = Some(Box::new(|| {}));
+        machine.before_removing = Some(Box::new(move || {
+            crate::real(&code).remove_register().unwrap();
+            let mut machine = Disturbed::new(&code);
+            (machine.without_locks, machine.installs) = (without_locks, true);
+            let ran = run_on(&["init", "--no-agents"], &mut machine);
+            *init.borrow_mut() = Some((ran, crate::everything(&format!("{code}/.git"))));
+        }));
+        let ran = run_on(&["uninstall", "--delete-data"], &mut machine);
+        assert_eq!((ran.status, ran.err), (2, still_there(&register)));
+        assert!(!ran.out.contains("Deleted"), "{}", ran.out);
+        let (init, after) = made.take().unwrap();
+        assert_eq!((init.status, &*init.err), (0, ""), "{init:?}");
+        assert!(crate::everything(&format!("{}/.git", fixture.code)) == after);
+        assert!(fs::exists(format!("{register}/store.git/HEAD")).unwrap());
+    }
+}
+
+// REQ-INST-001, REQ-INST-004: a deletion has removed everything but the directory itself when `init` asks for the lock. It
+// gets one, on a new file in the directory that is about to go, and that is worth nothing: no hook is installed.
+#[test]
+fn a_lock_in_a_directory_that_is_about_to_go_installs_nothing() {
+    for without_locks in [false, true] {
+        let fixture = Fixture::with_store("sha1");
+        let hooks = format!("{}/.git/hooks", fixture.code);
+        let before = crate::everything(&hooks);
+        let (emptied, is_empty) = mpsc::channel();
+        let (go, may_go) = mpsc::channel();
+        let (code, register) = (fixture.code.clone(), fixture.register());
+        let mut deletion = Some(move || {
+            let mut machine = Disturbed::new(&code);
+            machine.without_locks = without_locks;
+            let mut is_first = true;
+            machine.while_removing = Some(Box::new(move || {
+                if std::mem::replace(&mut is_first, false) {
+                    assert_eq!(fs::read_dir(&register).unwrap().count(), 0);
+                    emptied.send(()).unwrap();
+                    may_go.recv_timeout(PATIENCE).unwrap();
+                }
+            }));
+            run_on(&["uninstall", "--delete-data"], &mut machine)
+        });
+        let running = Rc::new(RefCell::new(None));
+        let started = Rc::clone(&running);
+        let mut machine = Disturbed::new(&fixture.code);
+        (machine.without_locks, machine.installs) = (without_locks, true);
+        machine.before_lock = Some(Box::new(move || {
+            // `init` has seen the store by now.
+            if let Some(deletion) = deletion.take() {
+                *started.borrow_mut() = Some(std::thread::spawn(deletion));
+                is_empty.recv_timeout(PATIENCE).unwrap();
+            }
+        }));
+        let init = run_on(&["init", "--no-agents"], &mut machine);
+        go.send(()).unwrap();
+        let deleted = running.take().unwrap().join().unwrap();
+        assert_eq!((deleted.status, &*deleted.err), (0, ""), "{deleted:?}");
+        assert!(!fs::exists(fixture.register()).unwrap());
+        assert!(crate::everything(&hooks) == before, "{init:?}");
+        assert_eq!(init.status, 2, "{init:?}");
+        let says = "somebody deleted the register at this moment, so no hook was installed.";
+        assert!(init.err.contains(says), "{init:?}");
+    }
 }

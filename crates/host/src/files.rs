@@ -1,6 +1,7 @@
 //! Small files: whole or not there, readable by their owner only.
 //!
-//! A new content is written to one fixed name in the directory of the file and then moved into place.
+//! A new content is written to one fixed name in the directory of the file and then moved into place. Whoever writes makes
+//! sure of the directory before, with [`create_parent`].
 //! Who writes under that name holds the lock on it. A name that is there and not locked was left by a
 //! writer that was killed, and the next writer in that directory takes it away. So at most one such
 //! file is left, and no write has to search for it. Only a writer that waited too long for its turn, or
@@ -26,6 +27,9 @@ const TEMPORARY: &str = ".gitregister.tmp";
 /// How long a writer waits for another one in the same directory. A hook may be waiting for it.
 const PATIENCE: Duration = Duration::from_millis(250);
 const PAUSE: Duration = Duration::from_millis(2);
+
+/// How often a lock is asked for on a file that loses its name to another meanwhile.
+pub(crate) const LOCK_TRIES: usize = 3;
 
 /// The content of the regular file at `at`, unless it has more than `limit` bytes.
 pub(crate) fn read(at: &Path, path: &str, limit: u64) -> Result<Vec<u8>, HostError> {
@@ -190,13 +194,13 @@ pub(crate) fn append(at: &Path, line: &[u8]) -> io::Result<()> {
     private_file().append(true).open(at)?.write_all(line)
 }
 
-/// Gives the file at `from` the name `to`, whose directory is made when it is not there.
-pub(crate) fn rename(from: &Path, to: &Path) -> io::Result<()> {
+/// Gives the file at `from` the name `to`, whose directory is made as [`create_parent`] does when it is not there.
+pub(crate) fn rename(from: &Path, to: &Path, register: Option<&Path>) -> io::Result<()> {
     match fs::rename(from, to) {
         // One of the two is not there. Without the file nothing is made.
         Err(error) if error.kind() == ErrorKind::NotFound => {
             fs::symlink_metadata(from)?;
-            create_parent(to)?;
+            create_parent(to, register)?;
             fs::rename(from, to)
         }
         renamed => renamed,
@@ -350,7 +354,12 @@ pub(crate) fn visit(
 }
 
 /// Moves the entries of the directory at `at` whose names are not UTF-8 into `aside`, and says how many it moved.
-pub(crate) fn move_unnamed(at: &Path, aside: &Path, limit: usize) -> io::Result<usize> {
+pub(crate) fn move_unnamed(
+    at: &Path,
+    aside: &Path,
+    limit: usize,
+    register: Option<&Path>,
+) -> io::Result<usize> {
     let mut names = Vec::new();
     for entry in fs::read_dir(at)? {
         let name = entry?.file_name();
@@ -362,7 +371,7 @@ pub(crate) fn move_unnamed(at: &Path, aside: &Path, limit: usize) -> io::Result<
         }
     }
     let moved = names.iter();
-    let moved = moved.filter(|name| rename(&at.join(name), &aside.join(name)).is_ok());
+    let moved = moved.filter(|name| rename(&at.join(name), &aside.join(name), register).is_ok());
     Ok(moved.count())
 }
 
@@ -390,16 +399,42 @@ fn arrange(found: Vec<(OsString, EntryKind, u64)>) -> Listing {
 /// as long as the file is open, here or in a process that was given it. A request that fails for any reason but that
 /// there are no locks is an error (DECISIONS D35).
 pub(crate) fn open_lock(at: &Path) -> io::Result<(File, Locked)> {
-    let file = match File::open(at) {
-        // It makes no directory, as `append`.
-        Err(error) if error.kind() == ErrorKind::NotFound => {
-            open_or_create(at)?;
-            File::open(at)
+    open_and_lock(at, |file| request(PATIENCE, false, || file.try_lock()))
+}
+
+fn open_and_lock(
+    at: &Path,
+    lock: impl Fn(&File) -> io::Result<Locked>,
+) -> io::Result<(File, Locked)> {
+    let mut tries = 0;
+    loop {
+        let file = match File::open(at) {
+            // It makes no directory, as `append`.
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                open_or_create(at)?;
+                File::open(at)
+            }
+            opened => opened,
+        }?;
+        let locked = lock(&file)?;
+        tries += 1;
+        // When the register was deleted since the file was opened, a lock on it keeps nobody away.
+        let counts = locked != Locked::Held
+            || is_same(&file.metadata()?, fs::metadata(at))?
+            // It never is on a file system that has no fixed numbers for its files.
+            || tries == LOCK_TRIES;
+        if counts {
+            return Ok((file, locked));
         }
-        opened => opened,
-    }?;
-    let locked = request(PATIENCE, false, || file.try_lock())?;
-    Ok((file, locked))
+    }
+}
+
+/// Whether an open file is still the one that was found by its name.
+pub(crate) fn is_same(mine: &fs::Metadata, there: io::Result<fs::Metadata>) -> io::Result<bool> {
+    match there {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        there => there.map(|there| (there.dev(), there.ino()) == (mine.dev(), mine.ino())),
+    }
 }
 
 /// The answer that [`open_lock`] would give, or none when there is no file at `at`. The file is closed again, and with it
@@ -478,8 +513,28 @@ pub(crate) fn unique_name(prefix: &str) -> String {
     format!("{prefix}.{}.{number}", std::process::id())
 }
 
-fn create_parent(at: &Path) -> io::Result<()> {
-    at.parent().map_or(Ok(()), create_dir)
+/// Creates the directory of a file and those above it, as far as they are missing, for their owner only. For a file in the
+/// register it makes one after another those below `register`, and never `register` itself: somebody can delete it at any
+/// moment, and it is not to be there again.
+pub(crate) fn create_parent(at: &Path, register: Option<&Path>) -> io::Result<()> {
+    let Some(parent) = at.parent() else {
+        return Ok(());
+    };
+    let Some(register) = register else {
+        return create_dir(parent);
+    };
+    let below = parent.strip_prefix(register).unwrap_or(Path::new(""));
+    let mut dir = register.to_path_buf();
+    for name in below {
+        dir.push(name);
+        // This fails when the directory above is not there, so nothing has to be looked at before.
+        match DirBuilder::new().mode(0o700).create(&dir) {
+            // When it is no directory, whatever is done in it says so.
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            created => created?,
+        }
+    }
+    Ok(())
 }
 
 fn private_file() -> OpenOptions {
@@ -512,20 +567,18 @@ pub(crate) fn flushes() -> usize {
 }
 
 impl Temporary {
-    /// Writes `bytes` to a temporary file beside `at`, and then does `finish` to it.
+    /// Writes `bytes` to a temporary file beside `at`, in a directory that is there, and then does `finish` to it.
     fn write(
         at: &Path,
         bytes: &[u8],
         finish: impl Fn(&File) -> io::Result<()>,
     ) -> io::Result<Temporary> {
-        create_parent(at)?;
         let temporary = Temporary::open(at, |file| lock_within(PATIENCE, file))?;
         temporary.fill(bytes, finish)
     }
 
     /// The same under a name of its own, for which nobody waits.
     fn write_apart(at: &Path, bytes: &[u8]) -> io::Result<Temporary> {
-        create_parent(at)?;
         Temporary::open_apart(at)?.fill(bytes, |_| Ok(()))
     }
 
@@ -567,11 +620,7 @@ impl Temporary {
             // The writer before this one may have moved the file into place while this one waited.
             // Then `file` is a finished file, and another has to be opened.
             let mine = file.metadata()?;
-            let there = match fs::symlink_metadata(&path) {
-                Err(error) if error.kind() == ErrorKind::NotFound => continue,
-                there => there?,
-            };
-            if (there.dev(), there.ino()) != (mine.dev(), mine.ino()) {
+            if !is_same(&mine, fs::symlink_metadata(&path))? {
                 continue;
             }
             if mine.len() == 0 && mine.nlink() == 1 {

@@ -342,6 +342,7 @@ fn the_drain_works_on_the_repository_of_the_hook() {
             not_utf8: String::new(),
             without_locks: false,
             meanwhile: None,
+            before_write: None,
             instead: Vec::new(),
             most_messages: usize::MAX,
             writes: Writes::Kept,

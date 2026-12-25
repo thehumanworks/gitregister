@@ -15,7 +15,7 @@ use crate::advice;
 use crate::fetch::known;
 use crate::machine::Machine;
 use crate::output::{Answer, object};
-use crate::place::{StoreState, enter, store_state};
+use crate::place::{StoreState, enter, no_register, store_state};
 use crate::sync::settings::{self, Key, OfRemote, Settings};
 use crate::sync::state::{Files, Name};
 use crate::view::text;
@@ -294,6 +294,10 @@ impl Agreed<'_> {
         // The old consent goes first and the new one comes last: whatever ends this in between, nothing is enabled that the
         // user did not see.
         files.remove(machine, Name::Consent).map_err(of_host)?;
+        // For a register that went nothing is enabled.
+        if let Some(problem) = no_register(machine, program) {
+            return Err(problem);
+        }
         let mut keys = vec![(Key::Share, self.level.as_str()), (Key::Fetch, "true")];
         if let Some(commits) = self.commits
             && set.commits.as_ref() != Ok(&Some(commits.clone()))
