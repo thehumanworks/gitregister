@@ -11,7 +11,9 @@ use register_core::record::{Prompt, Provider, derive_prompt};
 use register_kernel::limits::MAX_INT;
 
 use crate::entry::len;
-use crate::{AdapterError, Entry, Format, Header, Kind, Limits, Moment, Status, Tool, entries};
+use crate::{
+    AdapterError, Entry, Format, Header, Kind, Known, Limits, Moment, Status, Tool, entries_known,
+};
 
 /// What a transcript says about its session.
 ///
@@ -126,13 +128,24 @@ impl Call {
     }
 }
 
-/// The facts of a transcript in `format`.
+/// The facts of a transcript in a `format` that states its session.
 pub fn facts(format: Format, bytes: &[u8], limits: Limits) -> Result<Facts, AdapterError> {
-    let mut entries = entries(format, bytes, limits)?;
+    facts_known(format, bytes, limits, Known::default())
+}
+
+/// The facts of a transcript in any `format`, with what is known of it from outside its bytes.
+pub fn facts_known(
+    format: Format,
+    bytes: &[u8],
+    limits: Limits,
+    known: Known<'_>,
+) -> Result<Facts, AdapterError> {
+    let mut entries = entries_known(format, bytes, limits, known)?;
     let mut sum = Sum::new(entries.header(), limits);
     for entry in &mut entries {
         sum.add(entry);
     }
+    sum.add_tokens(entries.other_tokens());
     let mut facts = sum.finish();
     facts.other_lines = entries.other_lines();
     facts.unpaired = entries.unpaired();
@@ -195,11 +208,8 @@ impl Sum {
                 self.add_directory(cwd);
             }
         }
+        self.add_tokens(entry.tokens);
         let facts = &mut self.facts;
-        if let Some(tokens) = entry.tokens {
-            let sum = facts.tokens.unwrap_or(0).saturating_add(tokens);
-            facts.tokens = Some(sum.min(MAX_INT));
-        }
         for path in entry.files {
             let edit = Edit {
                 at: at.or(end),
@@ -243,6 +253,13 @@ impl Sum {
             Kind::Response => &mut facts.responses,
         };
         *count = count.saturating_add(1);
+    }
+
+    fn add_tokens(&mut self, tokens: Option<u64>) {
+        if let Some(tokens) = tokens {
+            let sum = self.facts.tokens.unwrap_or(0).saturating_add(tokens);
+            self.facts.tokens = Some(sum.min(MAX_INT));
+        }
     }
 
     fn add_time(&mut self, time: Time) {

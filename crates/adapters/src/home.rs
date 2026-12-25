@@ -5,13 +5,13 @@ use crate::Format;
 /// The own directory of the agent that writes `format`: its settings, its transcripts, and what it notes for itself, such
 /// as plans, memory and task lists. `variable` gives a variable of the environment.
 ///
-/// None for a format that no single agent writes, and when the variables do not lead to an absolute path. A variable that
-/// is empty counts as one that is not there.
+/// None for a format that no single agent writes, for Antigravity, whose own directory no rule names yet, and when the
+/// variables do not lead to an absolute path. A variable that is empty counts as one that is not there.
 pub fn own_directory(format: Format, variable: impl Fn(&str) -> Option<String>) -> Option<String> {
     let (moved, usual) = match format {
         Format::ClaudeCodeJsonl => ("CLAUDE_CONFIG_DIR", ".claude"),
         Format::CodexJsonl => ("CODEX_HOME", ".codex"),
-        Format::GenericJsonl => return None,
+        Format::GenericJsonl | Format::AntigravityJsonl => return None,
     };
     let variable = |name| variable(name).filter(|value| !value.is_empty());
     let directory = match variable(moved) {
@@ -36,11 +36,12 @@ pub fn own_directories(format: Format, variable: impl Fn(&str) -> Option<String>
 }
 
 /// The directories in the own directory of the agent that hold transcripts and nothing else (ARCHITECTURE section 7.2).
-/// Codex moves the file of a thread that a person archives from the first one to the second.
+/// Codex moves the file of a thread that a person archives from the first one to the second. None for Antigravity: nothing in
+/// a file of its says where the session worked, so none is looked for (DECISIONS D60).
 pub fn transcript_folders(format: Format) -> &'static [&'static str] {
     match format {
         Format::ClaudeCodeJsonl => &["projects"],
         Format::CodexJsonl => &["sessions", "archived_sessions"],
-        Format::GenericJsonl => &[],
+        Format::GenericJsonl | Format::AntigravityJsonl => &[],
     }
 }

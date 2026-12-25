@@ -1,0 +1,70 @@
+{
+  "session": "antigravity:5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5",
+  "parent": null,
+  "provider": {
+    "kind": "antigravity",
+    "agent": "antigravity",
+    "client": "cli",
+    "model": null,
+    "version": null
+  },
+  "cwd": "/work/garden",
+  "started": 1796119200,
+  "ended": 1796119505,
+  "prompts": 2,
+  "responses": 2,
+  "tools": 8,
+  "tokens": 320,
+  "otherLines": 5,
+  "edits": [
+    {
+      "at": 1796119220,
+      "path": "/work/garden/beds.txt"
+    },
+    {
+      "at": 1796119220,
+      "path": "notes.txt"
+    }
+  ],
+  "calls": [
+    {
+      "start": 1796119208,
+      "end": 1796119210,
+      "cwd": "/work/garden",
+      "command": "ls",
+      "output": []
+    },
+    {
+      "start": 1796119230,
+      "end": 1796119231,
+      "cwd": "/work/garden",
+      "command": "cat 'wrong one.txt'",
+      "output": []
+    },
+    {
+      "start": 1796119240,
+      "end": 1796119240,
+      "cwd": "/work/garden",
+      "command": "git commit -am \"Plant the beans\"",
+      "output": [
+        "3f78685"
+      ]
+    },
+    {
+      "start": 1796119505,
+      "end": null,
+      "cwd": "/work/garden",
+      "command": "sleep 600",
+      "output": null
+    }
+  ],
+  "directories": [
+    "/work/garden"
+  ],
+  "partial": false,
+  "title": "Plant the beans by the wall.",
+  "prompt": {
+    "start": "Plant the beans\nby the wall.",
+    "bytes": 28
+  }
+}

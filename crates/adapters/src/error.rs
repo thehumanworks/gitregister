@@ -16,6 +16,14 @@ pub enum AdapterError {
     NoConversation,
     /// The first object of the file does not state a Codex thread.
     NoThread,
+    /// The first object of the file is no step of a conversation in Antigravity.
+    NoStep,
+    /// The format does not state its session, and nothing else says which one it is.
+    NoSession,
+    /// The session that was given for a file cannot be one.
+    BadSession,
+    /// The prompts, the responses and the tool calls are more than a file can have lines.
+    TooManyEntries { limit: u64 },
     /// The file is compressed with zstd.
     Compressed,
     /// The file has no line.
@@ -40,7 +48,7 @@ impl fmt::Display for AdapterError {
         match self {
             AdapterError::UnsupportedFormat => write!(
                 f,
-                "this version of gitregister cannot read that transcript format; it reads: generic-jsonl, claude-code-jsonl, codex-jsonl"
+                "this version of gitregister cannot read that transcript format; it reads: generic-jsonl, claude-code-jsonl, codex-jsonl, antigravity-jsonl"
             ),
             AdapterError::NoConversation => write!(
                 f,
@@ -49,6 +57,22 @@ impl fmt::Display for AdapterError {
             AdapterError::NoThread => write!(
                 f,
                 "this is not a rollout file of Codex: its first line does not state the thread (`session_meta` with an `id`)"
+            ),
+            AdapterError::NoStep => write!(
+                f,
+                "this is not a transcript of Antigravity: its first object is no step of a conversation (`step_index`, `type`, `source` and `created_at`)"
+            ),
+            AdapterError::NoSession => write!(
+                f,
+                "a transcript of Antigravity does not say which conversation it is of; the ID is the name of a folder in its path, `<id>/.system_generated/logs/transcript.jsonl`, so take the file where Antigravity wrote it, or put a copy into folders with these names"
+            ),
+            AdapterError::BadSession => write!(
+                f,
+                "the ID that was given for this transcript of Antigravity cannot be that of a session, which has 1 to 128 letters, digits, `.`, `_` and `-`"
+            ),
+            AdapterError::TooManyEntries { limit } => write!(
+                f,
+                "the transcript has more than {limit} prompts, responses and tool calls, each of which counts as a line, and is not stored; split it into several sessions"
             ),
             AdapterError::Compressed => write!(
                 f,

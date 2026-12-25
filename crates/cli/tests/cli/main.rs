@@ -1,5 +1,6 @@
 //! The command line: what it accepts, what it prints, how it exits, and what it leaves alone.
 
+mod antigravity;
 mod binary;
 mod counting;
 mod disturbed;

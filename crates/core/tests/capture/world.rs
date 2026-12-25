@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 
 use register_core::capture::{
-    Captured, Decision, Facts, Known, Limits, Prepared, Refusal, Rules, Settings, Source, Stored,
-    Writing, decide, prepare, to_compare,
+    Captured, Decision, Facts, Given, Known, Limits, Prepared, Refusal, Rules, Settings, Source,
+    Stored, Writing, decide, prepare, to_compare,
 };
 use register_core::ids::{SessionKey, SnapshotId, Time};
 use register_core::json::{self, Json};
@@ -54,7 +54,7 @@ pub fn prompt(text: &str, at: Option<u64>) -> String {
 }
 
 /// Reads the format of these tests.
-pub fn read(format: &str, transcript: &Redacted) -> Option<Facts> {
+pub fn read(format: &str, _: Given<'_>, transcript: &Redacted) -> Option<Facts> {
     assert_eq!(format, FORMAT);
     let lines = transcript.as_str().lines();
     let mut values = lines.map(|line| json::parse(line.as_bytes(), LIMITS.line).ok());
@@ -73,6 +73,7 @@ pub fn read(format: &str, transcript: &Redacted) -> Option<Facts> {
     let agent = header.get("agent").and_then(Json::as_str);
     let agent = agent.and_then(Provider::clean);
     let mut facts = Facts {
+        is_session_given: false,
         provider: Provider::new(session.provider(), agent.as_deref(), None, None, None).ok()?,
         session,
         parent,

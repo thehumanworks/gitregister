@@ -8,7 +8,7 @@ use register_kernel::sha256::hex_digest;
 
 use super::{Neutral, Part, Rules, scope};
 use crate::ids::{SessionKey, Time};
-use crate::json;
+use crate::json::{self, Json};
 use crate::record::{
     Prompt, Provider, RecordError, Scope, SessionParts, Stats, StatsParts, TranscriptInfo,
     derive_title,
@@ -63,6 +63,9 @@ pub struct Settings<'a> {
 #[derive(Clone)]
 pub struct Facts {
     pub session: SessionKey,
+    /// True when the transcript does not name its session, so that this is the one of [`Given`]. Redaction did not go over
+    /// that, so `prepare` does.
+    pub is_session_given: bool,
     /// The session that started this one. None when the transcript states none.
     pub parent: Option<SessionKey>,
     pub provider: Provider,
@@ -86,10 +89,22 @@ pub struct Facts {
     pub prompt: Option<Prompt>,
 }
 
+/// What is known of a transcript from outside its bytes, for a format that does not state it (FORMATS section 5.5). It has
+/// no `Debug`, because a path is private.
+#[derive(Clone, Copy)]
+pub struct Given<'a> {
+    /// The session that the capture is of. The facts must name the same one.
+    pub session: &'a SessionKey,
+    /// The absolute path of the file.
+    pub path: Option<&'a str>,
+    /// The directory that the session worked in.
+    pub directory: Option<&'a str>,
+}
+
 /// Reads the facts of a transcript in the named format, or none when it is not one. This crate has no readers, so the
 /// caller gives one. It is a function and not a closure so that it cannot hold the transcript as it was before
 /// redaction.
-pub type Reader = fn(format: &str, transcript: &Redacted) -> Option<Facts>;
+pub type Reader = fn(format: &str, given: Given<'_>, transcript: &Redacted) -> Option<Facts>;
 
 /// Why a transcript is not captured, as a whole (REQ-STORE-005). It holds nothing of the transcript.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,7 +129,7 @@ impl fmt::Display for Refusal {
             ),
             Refusal::NameRedacted => write!(
                 f,
-                "redaction changes the first line of the transcript so that it does not name its session or its parent any more, and the transcript is not stored; the parent, the session ID or the provider holds a secret, so write another ID in the file"
+                "redaction changes the first line of the transcript so that it does not name its session or its parent any more, and the transcript is not stored; the parent, the session ID or the provider holds a secret, so write another ID in the file, or in the name of the folder that the ID comes from"
             ),
             Refusal::Record(error) => write!(
                 f,
@@ -224,9 +239,17 @@ pub fn prepare<'a>(
         return Err(Refusal::TooManyLines { limit: lines });
     }
     let transcript = redacted.transcript;
-    let facts = read(source.format, &transcript)
+    let given = Given {
+        session: source.session,
+        path: Some(source.path),
+        directory: None,
+    };
+    let facts = read(source.format, given, &transcript)
         .filter(|facts| facts.session == *source.session)
         .ok_or(Refusal::NameRedacted)?;
+    if facts.is_session_given && !is_kept(facts.session.native(), &options) {
+        return Err(Refusal::NameRedacted);
+    }
 
     let (started, ended) = match facts.times {
         Some((started, ended)) => (Some(started), ended),
@@ -278,6 +301,18 @@ pub fn prepare<'a>(
         files,
         has_more,
     })
+}
+
+/// Whether redaction leaves this ID as it is, as a string of a transcript.
+fn is_kept(native: &str, options: &Options<'_>) -> bool {
+    let line = json::write(&Json::String(native.to_string()));
+    let options = Options {
+        // The limit is that of the transcript, which this is not.
+        max_bytes: usize::MAX,
+        ..*options
+    };
+    let redacted = redact_transcript(line.as_bytes(), &options);
+    redacted.is_ok_and(|redacted| redacted.found.is_empty())
 }
 
 /// [`scope`] of a session that may have worked at more places than these.

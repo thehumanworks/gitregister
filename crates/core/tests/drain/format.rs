@@ -77,10 +77,15 @@ fn times(lines: &[Json]) -> Option<(Time, Time)> {
 }
 
 /// What a capture reads.
-pub fn read_for_capture(_: &str, transcript: &Redacted) -> Option<capture::Facts> {
+pub fn read_for_capture(
+    _: &str,
+    _: capture::Given<'_>,
+    transcript: &Redacted,
+) -> Option<capture::Facts> {
     let lines = lines(transcript);
     let session = SessionKey::new(text(lines.first()?, "session")?)?;
     Some(capture::Facts {
+        is_session_given: false,
         parent: text(&lines[0], "parent").and_then(SessionKey::new),
         provider: Provider::new(session.provider(), None, None, None, None).ok()?,
         session,

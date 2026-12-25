@@ -17,6 +17,7 @@
     )
 )]
 
+mod antigravity;
 mod candidate;
 mod claude;
 mod codex;
@@ -26,20 +27,23 @@ mod facts;
 mod format;
 mod generic;
 mod home;
+mod known;
 mod line;
 mod moment;
 mod sub_sessions;
 mod typed;
 mod view;
 
+pub use antigravity::{client_of_path, full_beside, session_of_path};
 pub use candidate::{Candidate, Name};
 pub use claude::claude_transcripts;
 pub use codex::{CodexPart, CodexPartsError, codex_join, codex_order, codex_transcripts};
 pub use entry::{Entry, Kind, Status, Tool};
 pub use error::AdapterError;
-pub use facts::{Bounded, Call, Edit, Facts, Times, facts};
-pub use format::{Entries, Format, Header, Limits, detect, entries};
+pub use facts::{Bounded, Call, Edit, Facts, Times, facts, facts_known};
+pub use format::{Entries, Format, Header, Limits, detect, entries, entries_known, tried_files};
 pub use home::{own_directories, own_directory, transcript_folders};
+pub use known::Known;
 pub use moment::Moment;
 pub use sub_sessions::{sub_session, sub_sessions};
 pub use view::{Links, active_millis, write_filtered_view, write_view};

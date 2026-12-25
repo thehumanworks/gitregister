@@ -8,7 +8,7 @@ use register_core::json;
 use register_core::record::{Prompt, Provider};
 
 use crate::entry::len;
-use crate::{AdapterError, Entry, claude, codex, generic};
+use crate::{AdapterError, Entry, Known, antigravity, claude, codex, generic};
 
 /// How a file begins that is compressed with zstd (RFC 8878, section 3.1.1).
 const ZSTD: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
@@ -22,15 +22,26 @@ pub enum Format {
     ClaudeCodeJsonl,
     /// A rollout file of Codex (FORMATS section 5.4).
     CodexJsonl,
+    /// A transcript of Antigravity (FORMATS section 5.5). It does not state its session: see [`Known`].
+    AntigravityJsonl,
 }
 
 impl Format {
+    /// Whether a transcript names its session. The ID of any other is given with the file: see [`Known`].
+    pub fn states_session(self) -> bool {
+        match self {
+            Format::GenericJsonl | Format::ClaudeCodeJsonl | Format::CodexJsonl => true,
+            Format::AntigravityJsonl => false,
+        }
+    }
+
     /// The name of the format in a manifest.
     pub fn as_str(self) -> &'static str {
         match self {
             Format::GenericJsonl => "generic-jsonl",
             Format::ClaudeCodeJsonl => "claude-code-jsonl",
             Format::CodexJsonl => "codex-jsonl",
+            Format::AntigravityJsonl => "antigravity-jsonl",
         }
     }
 
@@ -40,6 +51,7 @@ impl Format {
             Format::GenericJsonl,
             Format::ClaudeCodeJsonl,
             Format::CodexJsonl,
+            Format::AntigravityJsonl,
         ]
         .into_iter()
         .find(|format| format.as_str() == name)
@@ -97,9 +109,10 @@ impl fmt::Debug for Header {
     }
 }
 
-/// The format of a transcript, by its first lines: the header of the generic format; or the start of a Codex thread as the
-/// first object, or a message of Claude Code, among the first 1,000 lines. The version of the format is not looked at: a
-/// newer one is recognised here, and refused with that reason when it is read. A compressed file has none.
+/// The format of a transcript, by its first lines: the header of the generic format; or the start of a Codex thread or a
+/// step of Antigravity as the first object, or a message of Claude Code, among the first 1,000 lines. The version of the
+/// format is not looked at: a newer one is recognised here, and refused with that reason when it is read. A compressed file
+/// has none.
 pub fn detect(bytes: &[u8], limits: Limits) -> Option<Format> {
     if bytes.starts_with(&ZSTD) {
         None
@@ -107,6 +120,8 @@ pub fn detect(bytes: &[u8], limits: Limits) -> Option<Format> {
         Some(Format::GenericJsonl)
     } else if codex::is_codex(bytes, limits) {
         Some(Format::CodexJsonl)
+    } else if antigravity::is_antigravity(bytes, limits) {
+        Some(Format::AntigravityJsonl)
     } else {
         claude::is_claude(bytes, limits).then_some(Format::ClaudeCodeJsonl)
     }
@@ -115,7 +130,7 @@ pub fn detect(bytes: &[u8], limits: Limits) -> Option<Format> {
 /// Reads a transcript entry by entry.
 ///
 /// It holds a line or two at a time and no entry it has given. A clone goes on from the same place, so a second pass
-/// costs time and not memory. For Claude Code and Codex, `entries` goes over the whole transcript once to find what an entry
+/// costs time and not memory. For every format but the generic one, `entries` goes over the whole transcript once to find what an entry
 /// needs from later lines, such as where the results of tool calls are, and holds a few bytes for each call.
 #[derive(Clone)]
 pub struct Entries<'a>(Reader<'a>);
@@ -125,11 +140,23 @@ enum Reader<'a> {
     Generic(generic::Reader<'a>),
     Claude(claude::Reader<'a>),
     Codex(codex::Reader<'a>),
+    Antigravity(Box<antigravity::Reader<'a>>),
 }
 
-/// The entries of a transcript in `format`. A compressed file is refused in every format, so that the person is told so
-/// also when `detect` finds none.
+/// The entries of a transcript in a `format` that states its session. A compressed file is refused in every format, so that
+/// the person is told so also when `detect` finds none.
 pub fn entries(format: Format, bytes: &[u8], limits: Limits) -> Result<Entries<'_>, AdapterError> {
+    entries_known(format, bytes, limits, Known::default())
+}
+
+/// The entries of a transcript in any `format`, with what is known of it from outside its bytes. A format that states its
+/// session does not look at that.
+pub fn entries_known<'a>(
+    format: Format,
+    bytes: &'a [u8],
+    limits: Limits,
+    known: Known<'_>,
+) -> Result<Entries<'a>, AdapterError> {
     if bytes.starts_with(&ZSTD) {
         return Err(AdapterError::Compressed);
     }
@@ -137,8 +164,39 @@ pub fn entries(format: Format, bytes: &[u8], limits: Limits) -> Result<Entries<'
         Format::GenericJsonl => Reader::Generic(generic::Reader::new(bytes, limits)?),
         Format::ClaudeCodeJsonl => Reader::Claude(claude::Reader::new(bytes, limits)?),
         Format::CodexJsonl => Reader::Codex(codex::Reader::new(bytes, limits)?),
+        Format::AntigravityJsonl => {
+            Reader::Antigravity(Box::new(antigravity::Reader::new(bytes, limits, known)?))
+        }
     };
     Ok(Entries(reader))
+}
+
+/// The files that the tool calls of a transcript wrote or tried to write, each with the directory that a relative one is
+/// in. They are for the exclusion of a session (`register.exclude`): a call that failed, or whose result is missing, can
+/// have written the file, and its arguments hold text of the file either way.
+///
+/// `Entry::files` has only what is evidence. For every format but Antigravity this is the same.
+pub fn tried_files<'a>(
+    format: Format,
+    bytes: &'a [u8],
+    limits: Limits,
+    known: Known<'a>,
+) -> Result<impl Iterator<Item = (String, Option<Arc<str>>)> + 'a, AdapterError> {
+    let entries = entries_known(format, bytes, limits, known)?;
+    let cwd = entries.header().cwd.clone();
+    let is_own = format == Format::AntigravityJsonl;
+    let own = is_own.then(|| antigravity::edits(bytes, limits));
+    let own = own
+        .into_iter()
+        .flatten()
+        .map(move |path| (path, cwd.clone()));
+    let written = (!is_own).then_some(entries).into_iter().flatten();
+    let written = written.flat_map(|entry| {
+        let cwd = entry.cwd;
+        let files = entry.files.into_iter();
+        files.map(move |path| (path, cwd.clone()))
+    });
+    Ok(own.chain(written))
 }
 
 impl Entries<'_> {
@@ -148,15 +206,26 @@ impl Entries<'_> {
             Reader::Generic(reader) => reader.header(),
             Reader::Claude(reader) => reader.header(),
             Reader::Codex(reader) => reader.header(),
+            Reader::Antigravity(reader) => reader.header(),
         }
     }
 
-    /// How many of the lines read so far are neither the header nor an entry.
+    /// How many of the lines read so far are neither the header nor an entry. For Antigravity a line that ends a call is not
+    /// among them (FORMATS section 5.5).
     pub fn other_lines(&self) -> u64 {
         match &self.0 {
             Reader::Generic(reader) => reader.other_lines(),
             Reader::Claude(reader) => reader.other_lines(),
             Reader::Codex(reader) => reader.other_lines(),
+            Reader::Antigravity(reader) => reader.other_lines(),
+        }
+    }
+
+    /// The tokens so far that a line stated which is no entry. Only Antigravity has such lines (FORMATS section 5.5).
+    pub(crate) fn other_tokens(&self) -> Option<u64> {
+        match &self.0 {
+            Reader::Antigravity(reader) => reader.other_tokens(),
+            Reader::Generic(_) | Reader::Claude(_) | Reader::Codex(_) => None,
         }
     }
 
@@ -167,15 +236,17 @@ impl Entries<'_> {
             Reader::Generic(_) => return None,
             Reader::Claude(reader) => (reader.title(), reader.prompt()),
             Reader::Codex(reader) => (reader.title(), reader.prompt()),
+            Reader::Antigravity(reader) => (reader.title(), reader.prompt()),
         };
         Some((title.map(str::to_string), prompt.cloned()))
     }
 
     /// How many tool calls of the transcript are past `Limits::calls`, so that no result was looked for. They are
-    /// `pending`, whether they ended or not. Always 0 for a format whose calls have their result in their own line.
+    /// `pending`, whether they ended or not. Always 0 for a format whose calls have their result in their own line, and for
+    /// Antigravity, where a result stands before the next response.
     pub fn unpaired(&self) -> u64 {
         match &self.0 {
-            Reader::Generic(_) => 0,
+            Reader::Generic(_) | Reader::Antigravity(_) => 0,
             Reader::Claude(reader) => reader.unpaired(),
             Reader::Codex(reader) => reader.unpaired(),
         }
@@ -190,6 +261,7 @@ impl Iterator for Entries<'_> {
             Reader::Generic(reader) => reader.next(),
             Reader::Claude(reader) => reader.next(),
             Reader::Codex(reader) => reader.next(),
+            Reader::Antigravity(reader) => reader.next(),
         }
     }
 }

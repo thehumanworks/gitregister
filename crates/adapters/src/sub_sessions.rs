@@ -4,6 +4,7 @@
 //!   `subagents/workflows/<name>/agent-*.jsonl`. The sub-agents of a sub-agent lie beside its file in the same way.
 //! - Codex: a rollout file like any other, in the directory of the day on which the thread began. Its first line names
 //!   the session that started it, and nothing in its name does.
+//! - Antigravity: none are known (FORMATS section 5.5).
 
 use register_core::ids::SessionKey;
 
@@ -19,7 +20,7 @@ pub fn sub_sessions(format: Format, transcript: &str, today: Moment) -> Vec<Cand
     match format {
         Format::ClaudeCodeJsonl => beside(transcript),
         Format::CodexJsonl => since(transcript, today),
-        Format::GenericJsonl => Vec::new(),
+        Format::GenericJsonl | Format::AntigravityJsonl => Vec::new(),
     }
 }
 

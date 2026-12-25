@@ -2,34 +2,54 @@
 
 use std::collections::BTreeSet;
 
-use register_adapters::{Format, Limits, detect, entries, facts as read_facts};
-use register_core::capture::{Exclude, Facts};
+use register_adapters::{Format, Known, Limits, detect, entries_known, facts_known, tried_files};
+use register_core::capture::{Exclude, Facts, Given};
 use register_core::ids::SessionKey;
 use register_host::Host;
 use register_kernel::redact::Redacted;
 
 use crate::real_paths::RealPaths;
 
-/// The format and the session of a file, by its first lines and before redaction.
-pub fn header(bytes: &[u8], asked: Option<&str>) -> Result<(Format, SessionKey), String> {
-    let limits = Limits::TRANSCRIPT;
-    let format = match asked {
-        Some(name) => Format::parse(name).map_err(|error| format!("{error}."))?,
+/// The format that was asked for, or else that of the file by its first lines.
+pub fn format(bytes: &[u8], asked: Option<&str>) -> Result<Format, String> {
+    match asked {
+        Some(name) => Format::parse(name).map_err(|error| format!("{error}.")),
         // A file of no known format is measured by the one that anybody can write.
-        None => detect(bytes, limits).unwrap_or(Format::GenericJsonl),
-    };
-    let entries = entries(format, bytes, limits);
+        None => Ok(detect(bytes, Limits::TRANSCRIPT).unwrap_or(Format::GenericJsonl)),
+    }
+}
+
+/// The format and the session of a file that states its session, by its first lines and before redaction.
+pub fn header(bytes: &[u8], asked: Option<&str>) -> Result<(Format, SessionKey), String> {
+    header_known(bytes, asked, Known::default())
+}
+
+/// The format and the session of any file, by its first lines and by what is known of it.
+pub fn header_known(
+    bytes: &[u8],
+    asked: Option<&str>,
+    known: Known<'_>,
+) -> Result<(Format, SessionKey), String> {
+    let format = format(bytes, asked)?;
+    let entries = entries_known(format, bytes, Limits::TRANSCRIPT, known);
     let entries = entries.map_err(|error| format!("the file cannot be imported: {error}."))?;
     Ok((format, entries.header().session.clone()))
 }
 
 /// The facts of a redacted transcript, as a capture asks for them.
-pub fn facts(format: &str, transcript: &Redacted) -> Option<Facts> {
+pub fn facts(format: &str, given: Given<'_>, transcript: &Redacted) -> Option<Facts> {
     let format = Format::parse(format).ok()?;
-    let facts = read_facts(format, transcript.as_bytes(), Limits::TRANSCRIPT).ok()?;
+    let known = Known {
+        session: Some(given.session.native()),
+        path: given.path,
+        directory: given.directory,
+    };
+    let is_session_given = !format.states_session();
+    let facts = facts_known(format, transcript.as_bytes(), Limits::TRANSCRIPT, known).ok()?;
     let directories = facts.directories.items.iter();
     Some(Facts {
         session: facts.session,
+        is_session_given,
         parent: facts.parent,
         provider: facts.provider,
         times: facts.times.map(|times| (times.started, times.ended)),
@@ -52,8 +72,7 @@ pub fn facts(format: &str, transcript: &Redacted) -> Option<Facts> {
     })
 }
 
-/// Whether the session changed a file that is excluded, by its name in the transcript or by where that leads now. The
-/// names are those of the source, because redaction can change a name, and all that leaves here is yes or no.
+/// Whether the session of a file that states its session changed a file that is excluded: see [`is_excluded_known`].
 pub fn is_excluded(
     host: &mut impl Host,
     bytes: &[u8],
@@ -62,10 +81,23 @@ pub fn is_excluded(
     worktrees: &[String],
     paths: &mut RealPaths,
 ) -> bool {
+    let file = (bytes, format, Known::default());
+    is_excluded_known(host, file, exclude, worktrees, paths)
+}
+
+/// Whether the session changed a file that is excluded, or can have, by its name in the transcript or by where that leads
+/// now. The names are those of the source, because redaction can change a name, and all that leaves here is yes or no.
+pub fn is_excluded_known(
+    host: &mut impl Host,
+    (bytes, format, known): (&[u8], Format, Known<'_>),
+    exclude: &Exclude,
+    worktrees: &[String],
+    paths: &mut RealPaths,
+) -> bool {
     if exclude.is_empty() {
         return false;
     }
-    let Ok(entries) = entries(format, bytes, Limits::TRANSCRIPT) else {
+    let Ok(files) = tried_files(format, bytes, Limits::TRANSCRIPT, known) else {
         return false;
     };
     let roots: Vec<String> = exclude
@@ -75,14 +107,12 @@ pub fn is_excluded(
         .collect();
     let exclude = exclude.with_real_roots(&roots);
     let mut places = BTreeSet::new();
-    for entry in entries {
-        let directory = entry.cwd.as_deref();
-        for file in entry.files.iter() {
-            if exclude.matches(file, directory, worktrees) {
-                return true;
-            }
-            places.extend(Exclude::places(file, directory, worktrees));
+    for (file, directory) in files {
+        let directory = directory.as_deref();
+        if exclude.matches(&file, directory, worktrees) {
+            return true;
         }
+        places.extend(Exclude::places(&file, directory, worktrees));
     }
     let mut places = places.iter();
     places.any(|place| exclude.matches(&paths.of(host, place), None, worktrees))
@@ -95,5 +125,142 @@ pub fn check_provider(asked: Option<&str>, stated: &str) -> Result<(), String> {
             "--provider says '{asked}', and the file says '{stated}'. Leave the option out, or name the file of the session that you mean."
         )),
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use register_core::detect::Custom;
+    use register_core::redaction::{Options, redact_transcript};
+    use register_host::fake::FakeHost;
+
+    use super::*;
+
+    // REQ-CAPTURE-004: what is given with a transcript reaches the reader of a format that does not state it.
+    #[test]
+    fn what_is_given_is_in_the_facts() {
+        let line =
+            r#"{"step_index":0,"source":"s","type":"t","created_at":"2026-12-01T10:00:00Z"}"#;
+        let custom = Custom::new(&[], &[]).unwrap();
+        let options = Options {
+            custom: &custom,
+            max_bytes: line.len(),
+            line: Limits::TRANSCRIPT.line,
+        };
+        let redacted = redact_transcript(line.as_bytes(), &options).unwrap();
+        let session = SessionKey::new("antigravity:c").unwrap();
+        let read = |path, directory| {
+            let given = Given {
+                session: &session,
+                path,
+                directory,
+            };
+            facts("antigravity-jsonl", given, &redacted.transcript).unwrap()
+        };
+        let facts = read(Some("/antigravity-ide/copy"), Some("/work"));
+        assert_eq!(facts.session, session);
+        assert!(facts.is_session_given);
+        assert_eq!(facts.provider.client(), Some("ide"));
+        assert_eq!(facts.directories, ["/work"]);
+        let facts = read(None, None);
+        assert_eq!(facts.session, session);
+        assert_eq!(facts.provider.client(), None);
+        assert!(facts.directories.is_empty());
+    }
+
+    // REQ-PRIV-004: FORMATS section 5.5, an edit is looked at whatever became of it, and however many calls came before.
+    #[test]
+    fn an_edit_is_excluded_whatever_became_of_it() {
+        let edit = r#"{"name":"edit_file","args":{"Path":"private/x"}}"#;
+        let run = r#"{"name":"run_command","args":{"CommandLine":"ls"}}"#;
+        let line = |index: usize, kind: &str, members: &str| {
+            format!(
+                r#"{{"step_index":{index},"source":"s","type":"{kind}","created_at":"t"{members}}}"#
+            ) + "\n"
+        };
+        let calls = |index, calls: &[&str]| {
+            let calls = format!(r#","tool_calls":[{}]"#, calls.join(","));
+            line(index, "PLANNER_RESPONSE", &calls)
+        };
+        let next = line(2, "PLANNER_RESPONSE", r#","content":"a""#);
+        let many = Limits::TRANSCRIPT.calls;
+        let exclude = Exclude::new(&["private".to_string()]).unwrap();
+        for (is_excluded, bytes) in [
+            (true, calls(1, &[edit]) + &next),
+            (true, calls(1, &[run, edit]) + &line(2, "GENERIC", "")),
+            (
+                true,
+                calls(1, &[edit]) + &line(2, "GENERIC", r#","error":"e""#),
+            ),
+            (true, calls(1, &vec![run; many]) + &calls(2, &[edit])),
+            (
+                true,
+                calls(1, &[&edit.replace("private/x", r#"\"private/x"#)]),
+            ),
+            // Its number goes back. Nothing else of such a line is read, and one of another type never has a call.
+            (
+                true,
+                line(5, "USER_INPUT", r#","content":"a""#) + &calls(3, &[edit]),
+            ),
+            (
+                false,
+                line(5, "USER_INPUT", "") + &calls(3, &[&edit.replace("edit_file", "read_file")]),
+            ),
+            (
+                false,
+                calls(1, &[edit]).replace("PLANNER_RESPONSE", "ERROR_MESSAGE"),
+            ),
+            (false, calls(1, &[&edit.replace("private", "src")]) + &next),
+        ] {
+            let known = Known {
+                session: Some("c"),
+                ..Known::default()
+            };
+            let file = (bytes.as_bytes(), Format::AntigravityJsonl, known);
+            let (mut host, mut paths) = (FakeHost::new(), RealPaths::default());
+            let found = is_excluded_known(&mut host, file, &exclude, &["/w".into()], &mut paths);
+            assert_eq!(found, is_excluded);
+        }
+        // The cut file has the name in escapes.
+        let exclude = Exclude::new(&["privé".to_string()]).unwrap();
+        let cut = calls(1, &[&edit.replace("private/x", r#"\"priv\\u00e9/x"#)]);
+        let known = Known {
+            session: Some("c"),
+            ..Known::default()
+        };
+        let file = (cut.as_bytes(), Format::AntigravityJsonl, known);
+        let (mut host, mut paths) = (FakeHost::new(), RealPaths::default());
+        assert!(is_excluded_known(
+            &mut host,
+            file,
+            &exclude,
+            &["/w".into()],
+            &mut paths
+        ));
+    }
+
+    // REQ-PRIV-004: a relative path starts where the session worked, which only the hook of Antigravity says.
+    #[test]
+    fn a_relative_path_is_excluded_where_it_leads() {
+        let lines = [
+            r#"{"step_index":0,"source":"s","type":"PLANNER_RESPONSE","created_at":"t","tool_calls":[{"name":"edit_file","args":{"Path":"x"}}]}"#,
+            r#"{"step_index":1,"source":"s","type":"GENERIC","created_at":"t"}"#,
+        ];
+        let bytes = lines.join("\n");
+        let exclude = Exclude::new(&["private".to_string()]).unwrap();
+        let is_excluded = |directory| {
+            let known = Known {
+                session: Some("c"),
+                path: None,
+                directory,
+            };
+            let file = (bytes.as_bytes(), Format::AntigravityJsonl, known);
+            let (mut host, mut paths) = (FakeHost::new(), RealPaths::default());
+            is_excluded_known(&mut host, file, &exclude, &["/w".to_string()], &mut paths)
+        };
+        assert!(is_excluded(Some("/w/private")));
+        assert!(!is_excluded(Some("/w")));
+        assert!(!is_excluded(Some("/other/private")));
+        assert!(!is_excluded(None));
     }
 }

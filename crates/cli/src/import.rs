@@ -8,11 +8,12 @@ mod show;
 mod store;
 pub mod tree;
 
+use register_adapters::{Format, Known, full_beside};
 use register_core::capture::{Captured, Now, Prepared, Settings, Source, prepare, settled};
 use register_core::drain::Parsed;
 use register_core::ids::SnapshotId;
 use register_core::record::Scope;
-use register_host::{HostError, Layout};
+use register_host::{EntryKind, HostError, Layout, Metadata};
 use register_kernel::limits::MAX_CANONICAL_BYTES;
 
 use crate::config;
@@ -21,7 +22,8 @@ use crate::output::Answer;
 use crate::place::{StoreState, enter, store_state, take_lock};
 use crate::real_paths::RealPaths;
 use crate::redact::limits;
-use crate::{advice, source, worktrees};
+use crate::source::{self, File};
+use crate::{advice, worktrees};
 use store::Stored;
 
 /// The arguments.
@@ -106,13 +108,18 @@ fn import(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Resul
     // Reading is cheap, and the first line names the session, whose last capture is found by that. What this saves is the
     // redaction and the hashing.
     let file = source::read_with_time(machine, asked.file, config.max_bytes)?;
-    let (format, session) = read::header(&file.bytes, asked.format)?;
+    let (path, file) = whole(machine, asked, path, file, config.max_bytes)?;
+    // Antigravity's files do not name their session. The path does.
+    let known = Known {
+        path: Some(&path),
+        ..Known::default()
+    };
+    let (format, session) = read::header_known(&file.bytes, asked.format, known)?;
     let mut paths = RealPaths::default();
     let worktrees = worktrees::all(machine, &layout, &config, &mut paths).map_err(of_host)?;
-    let is_excluded = read::is_excluded(
+    let is_excluded = read::is_excluded_known(
         machine,
-        &file.bytes,
-        format,
+        (&file.bytes, format, known),
         &config.exclude,
         &worktrees,
         &mut paths,
@@ -193,6 +200,35 @@ fn import(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Resul
     };
     report.skipped_env = config.skipped_env;
     Ok(report)
+}
+
+/// The file to import: the one at `path`, or the one that lies beside it and has whole what that one cuts short (FORMATS
+/// section 5.5).
+fn whole(
+    machine: &mut impl Machine,
+    asked: &Asked<'_>,
+    path: String,
+    file: File,
+    limit: usize,
+) -> Result<(String, File), String> {
+    let format = read::format(&file.bytes, asked.format)?;
+    let beside = path.rsplit_once('/').and_then(|(folder, name)| {
+        let is_cut = format == Format::AntigravityJsonl;
+        let full = full_beside(name).filter(|_| is_cut)?;
+        Some(format!("{folder}/{full}"))
+    });
+    // The user named the other file, so no link is followed to a file elsewhere (ARCHITECTURE section 7.2).
+    let is_file = |found: Metadata| found.kind == EntryKind::File;
+    let beside = beside.filter(|beside| machine.metadata(beside).is_ok_and(is_file));
+    let Some(beside) = beside else {
+        return Ok((path, file));
+    };
+    let full = source::read_with_time(machine, &beside, limit)?;
+    // One that the program has only begun is no transcript yet.
+    match read::format(&full.bytes, None)? {
+        Format::AntigravityJsonl if !full.is_link => Ok((beside, full)),
+        _ => Ok((path, file)),
+    }
 }
 
 /// What this clone captured last of the session. It only saves work, so a file that is damaged or cannot be read counts as

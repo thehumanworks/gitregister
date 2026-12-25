@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use register_adapters::{Entries, Format, Limits, entries};
+use register_adapters::{Entries, Format, Known, Limits, entries_known};
 use register_core::ids::{CommitId, SessionKey, SnapshotId};
 use register_core::ledger::{Ledger, Stored};
 use register_core::query::{Current, SessionFacts, Standing};
@@ -106,11 +106,15 @@ pub fn touched_sessions(
     pairs.map(|pair| pair.session().clone()).collect()
 }
 
-/// The entries of a stored transcript.
+/// The entries of a stored transcript. Its manifest names the session, because not every format does.
 pub fn read<'t>(
     manifest: &Manifest,
     transcript: &'t [u8],
 ) -> Result<Entries<'t>, register_adapters::AdapterError> {
     let format = Format::parse(manifest.body().transcript().format())?;
-    entries(format, transcript, Limits::TRANSCRIPT)
+    let known = Known {
+        session: Some(manifest.body().session().native()),
+        ..Known::default()
+    };
+    entries_known(format, transcript, Limits::TRANSCRIPT, known)
 }

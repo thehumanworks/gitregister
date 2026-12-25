@@ -1,6 +1,8 @@
 //! What a transcript gives before anything is decided.
 
-use register_core::capture::{Decision, Facts, Neutral, Refusal, Settings, Source, prepare};
+use register_core::capture::{
+    Decision, Facts, Given, Limits, Neutral, Refusal, Settings, Source, prepare,
+};
 use register_core::ids::SessionKey;
 use register_core::json;
 use register_core::record::{Body, Manifest, Record, Scope};
@@ -8,7 +10,9 @@ use register_core::redaction::RedactionError;
 use register_kernel::redact::Redacted;
 use register_kernel::sha256::hex_digest;
 
-use crate::world::{LIMITS, TOKEN, World, header, prepared, prompt, read, rules, source, time};
+use crate::world::{
+    LIMITS, PATH, TOKEN, World, header, prepared, prompt, read, rules, source, time,
+};
 
 fn manifest(text: &str, modified: u64) -> Manifest {
     match World::default().capture(source(text.as_bytes(), modified), &rules(&[])) {
@@ -239,6 +243,7 @@ fn nothing_of_a_transcript_is_in_its_debug_output() {
     for (error, words) in [
         (Refusal::TooManyLines { limit: 7 }, "more than 7 lines"),
         (Refusal::NameRedacted, "session ID or the provider"),
+        (Refusal::NameRedacted, "the name of the folder"),
         (
             Refusal::Redaction(RedactionError::InputTooLarge),
             "register.maxTranscriptBytes",
@@ -367,7 +372,80 @@ fn the_scope_is_decided_by_the_real_files() {
     }
 }
 
-type Read = fn(&str, &Redacted) -> Option<Facts>;
+type Read = fn(&str, Given<'_>, &Redacted) -> Option<Facts>;
+
+// REQ-CAPTURE-004, REQ-REDACT-001: a transcript that does not name its session gets it from outside, with the path. What
+// the reader answers is compared all the same, so that no reader can put a transcript under another session.
+#[test]
+fn a_reader_is_told_the_session_and_cannot_answer_with_another() {
+    let text = header("");
+    let rules = rules(&[]);
+    let settings = Settings {
+        rules: &rules,
+        limits: LIMITS,
+        worktrees: &[],
+    };
+    let three = SessionKey::new("tester:three").unwrap();
+    let as_told: Read = |format, given, transcript| {
+        assert_eq!((given.path, given.directory), (Some(PATH), None));
+        let session = given.session.clone();
+        Some(Facts {
+            session,
+            ..read(format, given, transcript)?
+        })
+    };
+    let as_stated: Read = read;
+    let source = || Source {
+        session: &three,
+        ..source(text.as_bytes(), 1)
+    };
+    let told = prepare(source(), &settings, as_told).unwrap();
+    assert_eq!(told.session(), &three);
+    let stated = prepare(source(), &settings, as_stated).err();
+    assert_eq!(stated, Some(Refusal::NameRedacted));
+}
+
+// REQ-REDACT-001: the ID of a transcript that does not name its session never went through redaction with the bytes. One
+// that redaction would change is refused as it is when it stands in the file, by every rule that there is.
+#[test]
+fn a_session_that_is_given_passes_the_rules_too() {
+    let text = header("");
+    let as_given: Read = |format, given, transcript| {
+        Some(Facts {
+            session: given.session.clone(),
+            is_session_given: true,
+            ..read(format, given, transcript)?
+        })
+    };
+    const ID: &str = "5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5";
+    let read = |native: &str, literals: &[&str]| {
+        let session = SessionKey::new(&format!("tester:{native}")).unwrap();
+        let rules = rules(literals);
+        let settings = Settings {
+            rules: &rules,
+            limits: Limits {
+                bytes: text.len(),
+                ..LIMITS
+            },
+            worktrees: &[],
+        };
+        let source = Source {
+            session: &session,
+            ..source(text.as_bytes(), 1)
+        };
+        prepare(source, &settings, as_given).map(|prepared| prepared.session().clone())
+    };
+    let kept = SessionKey::new(&format!("tester:{ID}")).unwrap();
+    assert_eq!(read(ID, &[]), Ok(kept.clone()));
+    assert_eq!(read(ID, &["another"]), Ok(kept));
+    // The limit on bytes is that of the transcript, and an ID can be longer than a short one.
+    let long = "a".repeat(120);
+    assert!(long.len() > text.len());
+    assert!(read(&long, &[]).is_ok());
+    for (native, literals) in [(ID, &[ID][..]), (ID, &["3a4b-4c5d"]), (TOKEN, &[])] {
+        assert_eq!(read(native, literals), Err(Refusal::NameRedacted));
+    }
+}
 
 /// `facts` with so many files and directories.
 fn many(mut facts: Facts, start: &str, files: usize, directories: usize) -> Option<Facts> {
@@ -387,10 +465,16 @@ fn too_many_places_are_not_looked_at() {
         worktrees: &["/w".to_string()],
     };
     let cases: [(Read, _); 4] = [
-        (|a, b| many(read(a, b)?, "/w/", 100_000, 1), Some(100_000)),
-        (|a, b| many(read(a, b)?, "/w/", 100_001, 1), None),
-        (|a, b| many(read(a, b)?, "", 100, 1_000), Some(100_000)),
-        (|a, b| many(read(a, b)?, "", 101, 1_000), None),
+        (
+            |a, b, c| many(read(a, b, c)?, "/w/", 100_000, 1),
+            Some(100_000),
+        ),
+        (|a, b, c| many(read(a, b, c)?, "/w/", 100_001, 1), None),
+        (
+            |a, b, c| many(read(a, b, c)?, "", 100, 1_000),
+            Some(100_000),
+        ),
+        (|a, b, c| many(read(a, b, c)?, "", 101, 1_000), None),
     ];
     for (read, places) in cases {
         let prepared = prepare(source(text.as_bytes(), 1), &settings, read).unwrap();
