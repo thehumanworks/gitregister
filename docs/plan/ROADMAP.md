@@ -82,6 +82,7 @@ M4 starts with a spike packet in `tests/e2e` against plain Git remotes, before a
 | `M3-10-tool-commit-output` | core: a call whose output names the commits it made gives no `tool-commit` to another commit of the same second | M3-5d |
 | `M3-11-register-stays-deleted` | host, cli: a write below the register never creates the register itself, so nothing that ran during `uninstall --delete-data` brings it back | M3-6d, M2-5c |
 | `M3-12-found-session-is-news` | core, cli: a captured session is news for every commit that waits for it, whoever caused the capture (found by M3-7a; DECISIONS D55) | M3-7a |
+| `M3-13-fsmonitor-off` | host: `core.fsmonitor=false` for every Git call, so that the drain's `diff-tree` neither runs the user's monitor program nor starts Git's daemon (found by M5-4) | M3-7a, M2-5c |
 | `M3-7-rewrites-scan` | core, cli: `post-rewrite` and the lineage of §5.4; `scan` with `--since` | M3-5 |
 | `M3-8-e2e` | acceptance tester: the attribution, rewrite and hook rows of the scenario matrix; a real Claude Code session and a real Codex session, when the owner allows the run | M3-5 onwards |
 

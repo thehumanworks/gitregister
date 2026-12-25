@@ -34,3 +34,5 @@ Must not change: `crates/cli/src/link.rs` beyond sharing its transaction (no cha
 
 ## Out of scope
 `forge sync` (REQ-LINEAGE-004). A cache of patch IDs.
+
+Added on 2026-12-25 (the implementer's questions before building; decided by the architect in ARCHITECTURE §5.7 "What `resolve` asks Git" and §7.1, FORMATS §8): the two `diff-tree` forms; partial and shallow clones (no status 2 for the whole command: the named sessions and `--from` work everywhere, candidates as far as files are here); `--accept-candidates` when candidates cannot be looked for is status 2; `--write` without a store as `link`; patch IDs before the lock, the decision under it. Tests for each, with both Gits: a program in `core.fsmonitor` is not run and no daemon starts; `diff.suppressBlankEmpty=true` does not change the candidates; the host refuses every other form of `diff-tree` that this command could build; a partial clone of each kind (no fetch: count the objects before and after); a shallow clone's edge commit; a second writer between the first look and the lock.
