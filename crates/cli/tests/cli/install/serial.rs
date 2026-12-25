@@ -4,17 +4,17 @@ use std::fs;
 use std::process::{Child, Stdio};
 use std::time::Duration;
 
-use super::drained::wait_until;
-use super::machine::{before_git, wait_for};
+use super::machine::hold_git;
 use super::{HOOKS, World};
 use crate::disturbed::Disturbed;
+use crate::running::Running;
 use crate::{Fixture, git, run_on};
 
 /// Starts the program and does not wait for it.
-fn start(world: &World, args: &[&str]) -> Child {
+fn start(world: &World, args: &[&str]) -> Running {
     let mut command = world.command(&world.program(), args);
     let command = command.stdout(Stdio::piped()).stderr(Stdio::piped());
-    command.spawn().unwrap()
+    Running::start(command)
 }
 
 /// Whether a program ends within a while in which it does when nothing holds it up.
@@ -47,21 +47,15 @@ fn uninstall_between_the_two_keys_of_a_hook_waits_for_init() {
     // With a register and no hooks, as after an earlier `uninstall`.
     world.ok(&["init", "--no-agents"]);
     world.ok(&["uninstall"]);
-    let (started, go) = (world.dir.at("started"), world.dir.at("go"));
-    before_git(
-        &mut world,
-        &format!(
-            "case \"$*\" in *'hook.gitregister-post-commit.event post-commit'*) : >'{started}'; {};; esac",
-            wait_for(&go)
-        ),
-    );
+    let event = "*'hook.gitregister-post-commit.event post-commit'*";
+    let held = hold_git(&mut world, "$*", event);
     let init = start(&world, &["init", "--hooks", "config", "--no-agents"]);
-    wait_until("the command is written", || fs::exists(&started).unwrap());
+    held.wait("the command is written");
     let mut uninstall = start(&world, &["uninstall"]);
     let was_early = ends(&mut uninstall);
-    fs::write(&go, "").unwrap();
-    let init = init.wait_with_output().unwrap();
-    let uninstall = uninstall.wait_with_output().unwrap();
+    held.release();
+    let init = Child::from(init).wait_with_output().unwrap();
+    let uninstall = Child::from(uninstall).wait_with_output().unwrap();
     for [command, event] in keys(&world) {
         assert_eq!(
             command, event,
@@ -107,7 +101,7 @@ fn hooks_are_changed_only_under_the_lock() {
                 assert!(!ends(&mut running), "{second:?} waits");
                 assert_eq!(world.files(), before);
                 drop(queue);
-                let output = running.wait_with_output().unwrap();
+                let output = Child::from(running).wait_with_output().unwrap();
                 assert!(output.status.success(), "{output:?}");
                 assert_ne!(world.files(), before);
             });
@@ -151,25 +145,15 @@ fn uninstall_creates_nothing_for_a_lock() {
 #[test]
 fn a_register_that_appears_meanwhile_is_waited_for() {
     let mut world = World::new();
-    let (started, go) = (world.dir.at("started"), world.dir.at("go"));
     // `uninstall` is stopped at its first look at the settings, which is after it looked for the register.
-    before_git(
-        &mut world,
-        &format!(
-            "case \"$GATE $*\" in 'held '*get-regexp*) : >'{started}'; {};; esac",
-            wait_for(&go)
-        ),
-    );
+    let held = hold_git(&mut world, "$GATE $*", "'held '*get-regexp*");
     let mut command = world.command(&world.program(), &["uninstall"]);
-    let mut uninstall = command
-        .env("GATE", "held")
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    wait_until("uninstall looks", || fs::exists(&started).unwrap());
+    let command = command.env("GATE", "held").stdout(Stdio::piped());
+    let mut uninstall = Running::start(command);
+    held.wait("uninstall looks");
     world.ok(&["init", "--hooks", "config", "--no-agents"]);
     let queue = world.hold_queue();
-    fs::write(&go, "").unwrap();
+    held.release();
     let before = keys(&world);
     assert!(!ends(&mut uninstall), "it waits for the lock");
     assert_eq!(keys(&world), before);
@@ -207,7 +191,7 @@ fn a_register_that_is_deleted_meanwhile_stays_away() {
         let mut running = start(&world, args);
         assert!(!ends(&mut running), "it waits for the lock");
         fs::rename(world.register(), world.dir.at("away")).unwrap();
-        let output = running.wait_with_output().unwrap();
+        let output = Child::from(running).wait_with_output().unwrap();
         drop(queue);
         assert_eq!(output.status.code(), Some(status), "{output:?}");
         assert!(!fs::exists(world.register()).unwrap());

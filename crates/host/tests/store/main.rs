@@ -15,6 +15,8 @@ mod plant;
 mod race;
 mod read;
 mod reader;
+#[path = "../support/running.rs"]
+mod running;
 mod session;
 #[path = "../support/mod.rs"]
 mod support;

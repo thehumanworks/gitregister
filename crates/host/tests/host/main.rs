@@ -9,6 +9,8 @@ mod links;
 mod lock;
 mod log;
 mod process;
+#[path = "../support/running.rs"]
+mod running;
 mod store;
 #[path = "../support/mod.rs"]
 mod support;

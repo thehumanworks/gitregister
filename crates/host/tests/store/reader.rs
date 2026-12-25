@@ -4,9 +4,8 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -14,6 +13,7 @@ use register_host::{Host, HostError, Layout, Limits, Locked, Mode, Output, RealH
 
 use crate::make::{adding, link, redacted, session, snapshot};
 use crate::plant::{self, git_with};
+use crate::running::Running;
 use crate::support::plain_env;
 use crate::{FORMATS, Fixture, moves, wait_until};
 
@@ -534,21 +534,20 @@ fn child() {
 }
 
 /// Starts a process that asks once, or one that reads the same object again and again.
-fn start(noted: &Noted, name: &str, is_idle: bool) -> Child {
+fn start(noted: &Noted, name: &str, is_idle: bool) -> Running {
     let name = if is_idle {
         format!("{name}\n")
     } else {
         name.to_string()
     };
-    let mut child = Command::new(std::env::current_exe().unwrap())
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
         .args(["--exact", "reader::child", "--nocapture"])
         .env(PLACE, &noted.fixture.code)
         .env(PATH, &noted.path)
         .env(NAME, name)
-        .stdout(Stdio::piped())
-        .process_group(0)
-        .spawn()
-        .unwrap();
+        .stdout(Stdio::piped());
+    let mut child = Running::start(&mut command);
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
     assert!(lines.any(|line| line.unwrap().contains("ready")));
     child

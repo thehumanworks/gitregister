@@ -8,6 +8,7 @@ use super::{
     AGENT, PROGRAM, Twins, Wired, assert_silent, call, command, git_in, input, timeless,
     write_program,
 };
+use crate::running::Running;
 use crate::{TempDir, everything, git};
 
 /// The arguments that Git or an agent gives to each hook, and an input that has a planted text where there is room.
@@ -390,7 +391,7 @@ fn hooks_at_the_same_time_lose_nothing() {
         .map(|number| {
             let remote = format!("remote-{number}");
             let args = ["hook", "pre-push", &remote, "x"];
-            command(PROGRAM, wired.code(), &args, &[]).spawn().unwrap()
+            Running::start(&mut command(PROGRAM, wired.code(), &args, &[]))
         })
         .collect();
     for mut child in children {

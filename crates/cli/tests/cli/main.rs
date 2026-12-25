@@ -6,6 +6,7 @@ mod disturbed;
 mod doctor;
 mod drain;
 mod excluded;
+mod held;
 mod hook;
 mod import;
 mod init;
@@ -33,6 +34,8 @@ mod ranges;
 mod recorded;
 mod redact;
 mod repair;
+#[path = "../../../host/tests/support/running.rs"]
+mod running;
 mod scope;
 mod secrets;
 mod sessions;

@@ -11,9 +11,11 @@ use super::{CLAUDE, CLAUDE_ID, CODEX, CODEX_ID, claude, codex, name};
 use crate::Fixture;
 use crate::binary::PROGRAM;
 use crate::disturbed::Disturbed;
+use crate::running::Running;
 
-fn start(fixture: &Fixture) -> Child {
-    Command::new(PROGRAM)
+fn start(fixture: &Fixture) -> Running {
+    let mut command = Command::new(PROGRAM);
+    command
         .arg("drain")
         .current_dir(&fixture.code)
         .env_clear()
@@ -22,9 +24,8 @@ fn start(fixture: &Fixture) -> Child {
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap()
+        .stderr(Stdio::piped());
+    Running::start(&mut command)
 }
 
 // REQ-STORE-007: the second drain begins while the first one holds the lock.
@@ -34,7 +35,7 @@ fn of_two_drains_one_does_the_work() {
     let session = claude(CLAUDE_ID);
     let transcript = fixture.place("p/s.jsonl", CLAUDE);
     fixture.stop(1, &session, &transcript);
-    let second: Rc<RefCell<Option<Child>>> = Rc::default();
+    let second: Rc<RefCell<Option<Running>>> = Rc::default();
     let mut first = Disturbed::new(&fixture.code);
     let (of, started) = (Rc::clone(&fixture), Rc::clone(&second));
     first.meanwhile = Some(Box::new(move || {
@@ -47,7 +48,7 @@ fn of_two_drains_one_does_the_work() {
     let refs = fixture.refs();
     drop(first);
     let second = second.borrow_mut().take().unwrap();
-    let output = second.wait_with_output().unwrap();
+    let output = Child::from(second).wait_with_output().unwrap();
     assert!(output.status.success());
     assert_eq!((output.stdout.len(), output.stderr.len()), (0, 0));
     assert_eq!(fixture.refs(), refs);

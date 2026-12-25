@@ -3,7 +3,7 @@
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
-use std::process::Stdio;
+use std::process::{Child, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 
 use register_adapters::Moment;
@@ -12,9 +12,10 @@ use register_kernel::names::session_ref;
 
 use super::World;
 use super::agents::{commands, files};
-use super::machine::{before_git, wait_for};
+use super::machine::hold_git;
 use crate::disturbed::Disturbed;
 use crate::drain::{CLAUDE, CLAUDE_ID, another_prompt, claude};
+use crate::running::Running;
 use crate::{Fixture, git, run_on};
 
 /// Waits for what a program in the background does.
@@ -166,7 +167,7 @@ fn a_waiting_drain_does_not_bring_a_deleted_register_back() {
     world.ok(&["init"]);
     let queue = world.hold_queue();
     world.stop();
-    let mut drain = world.command(&world.program(), &["drain"]).spawn().unwrap();
+    let mut drain = Running::start(&mut world.command(&world.program(), &["drain"]));
     std::thread::sleep(Duration::from_millis(500));
     assert!(drain.try_wait().unwrap().is_none(), "it waits");
     // What `uninstall --delete-data` does with the lock.
@@ -205,25 +206,18 @@ fn deleting_the_data_is_final_while_drains_run() {
 fn deleting_the_data_waits_for_a_drain_at_work() {
     let mut world = World::new();
     world.ok(&["init"]);
-    let (started, go) = (world.dir.at("started"), world.dir.at("go"));
-    before_git(
-        &mut world,
-        &format!(
-            "case \"$*\" in *fast-import*) : >'{started}'; {};; esac",
-            wait_for(&go)
-        ),
-    );
+    let held = hold_git(&mut world, "$*", "*fast-import*");
     world.stop();
-    wait_until("the drain", || fs::exists(&started).unwrap());
+    held.wait("the drain");
     let uninstall = ["uninstall", "--delete-data"];
     let program = world.program();
     let mut command = world.command(&program, &uninstall);
-    let mut running = command.stdout(Stdio::piped()).spawn().unwrap();
+    let mut running = Running::start(command.stdout(Stdio::piped()));
     std::thread::sleep(Duration::from_millis(500));
     assert!(running.try_wait().unwrap().is_none(), "it waits");
     assert!(fs::exists(world.hook("post-commit")).unwrap());
-    fs::write(&go, "").unwrap();
-    let output = running.wait_with_output().unwrap();
+    held.release();
+    let output = Child::from(running).wait_with_output().unwrap();
     let out = String::from_utf8(output.stdout).unwrap();
     assert!(output.status.success(), "{out}");
     assert!(

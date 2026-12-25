@@ -5,7 +5,7 @@ use std::fs;
 use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -20,9 +20,10 @@ use crate::binary::PROGRAM;
 use crate::disturbed::Disturbed;
 use crate::drain::commits::{link as linked_by, made};
 use crate::drain::{CLAUDE, CLAUDE_ID, claude};
-use crate::install::machine::wait_for;
+use crate::held::Held;
 use crate::make::{adding, entry, link, redacted, session};
 use crate::recorded::linked;
+use crate::running::Running;
 use crate::support::plain_env;
 use crate::{Fixture, git, make, real, run_on};
 
@@ -490,7 +491,8 @@ fn a_killed_program_leaves_no_git() {
 
     let start = |counted: &Counted| {
         let _ = fs::remove_file(&counted.log);
-        Command::new(PROGRAM)
+        let mut command = Command::new(PROGRAM);
+        command
             .args(["transcript", session(1).as_str()])
             .current_dir(&fixture.code)
             .env_clear()
@@ -499,15 +501,13 @@ fn a_killed_program_leaves_no_git() {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap()
+            .stderr(Stdio::piped());
+        Running::start(&mut command)
     };
-    let go = fixture.dir.at("go");
-    for git in gits() {
+    for (number, git) in gits().into_iter().enumerate() {
         for word in ["cat-file", "ls-tree"] {
-            let _ = fs::remove_file(&go);
-            let first = format!("case \"$*\" in *' {word} '*) {};; esac", wait_for(&go));
+            let held = Held::new(&fixture.dir, &format!("go-{number}-{word}"));
+            let first = format!("case \"$*\" in *' {word} '*) {};; esac", held.lines());
             let counted = Counted::with(&fixture, &git, &first);
             let mut child = start(&counted);
             until("it is held", || !counted.numbers(word).is_empty());
@@ -518,13 +518,13 @@ fn a_killed_program_leaves_no_git() {
             child.kill().unwrap();
             child.wait().unwrap();
             // The Git that waits is let go. Then it finds that nobody is there.
-            fs::write(&go, "").unwrap();
+            held.release();
             let all = [readers, counted.numbers(word)].concat();
             until("every Git ends", || !all.iter().any(|one| is_running(one)));
         }
 
         let counted = Counted::new(&fixture, &git);
-        let whole = start(&counted).wait_with_output().unwrap();
+        let whole = Child::from(start(&counted)).wait_with_output().unwrap();
         assert!(whole.status.success(), "{:?}", whole.stderr);
         assert!(whole.stdout.len() > 4 * 65_536, "{}", whole.stdout.len());
         let mut child = start(&counted);

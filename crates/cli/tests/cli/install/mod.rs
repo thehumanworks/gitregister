@@ -5,7 +5,7 @@ mod agents;
 mod asked;
 mod by_hand;
 mod doctor;
-mod drained;
+pub mod drained;
 pub mod machine;
 mod rewritten;
 mod sections;
@@ -19,6 +19,7 @@ use std::fs::{self, File};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use register_core::event::{Body, EventName, Parsed, parse};
 
@@ -49,12 +50,27 @@ pub struct Events {
 }
 
 /// A drain that a hook started can still be at work or wait for its turn. The directory goes when no drain is at work, and
-/// one that waits then finds no store and ends.
+/// one that waits then finds no store and ends. A test that panics waits for them too, but not for ever.
 impl Drop for World {
     fn drop(&mut self) {
         let has_store = fs::exists(format!("{}/store.git", self.register()));
-        if !std::thread::panicking() && has_store.is_ok_and(|has_store| has_store) {
+        if !has_store.is_ok_and(|has_store| has_store) {
+            return;
+        }
+        if !std::thread::panicking() {
             self.last = Some(self.hold_queue());
+            return;
+        }
+        // A second panic would end the whole test program, so nothing here is one.
+        let mut lock = File::options();
+        let path = format!("{}/lock", self.register());
+        self.last = lock.write(true).open(path).ok();
+        let start = Instant::now();
+        while let Some(lock) = &self.last
+            && lock.try_lock().is_err()
+            && start.elapsed().as_secs() < 10
+        {
+            std::thread::sleep(Duration::from_millis(5));
         }
     }
 }

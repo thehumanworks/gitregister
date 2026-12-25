@@ -1,13 +1,13 @@
 //! A second process that a test can kill: this test binary, started again to run only `child`.
 
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::process::CommandExt;
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use register_host::{Host, Locked};
 
 use crate::host;
+use crate::running::Running;
 
 const JOB: &str = "GITREGISTER_TEST_JOB";
 const PLACE: &str = "GITREGISTER_TEST_PLACE";
@@ -16,16 +16,15 @@ const PLACE: &str = "GITREGISTER_TEST_PLACE";
 pub const WRITTEN: usize = 300_000;
 
 /// Starts `job` on `place` in a second process and waits until it says that it is ready.
-pub fn start(job: &str, place: &str) -> Child {
-    let mut child = Command::new(std::env::current_exe().unwrap())
+pub fn start(job: &str, place: &str) -> Running {
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
         .args(["--exact", "child::child", "--nocapture"])
         .env(JOB, job)
         .env(PLACE, place)
         .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .process_group(0)
-        .spawn()
-        .unwrap();
+        .stdout(Stdio::piped());
+    let mut child = Running::start(&mut command);
     child
         .stdin
         .take()
@@ -38,13 +37,13 @@ pub fn start(job: &str, place: &str) -> Child {
 }
 
 /// Ends a child at once, like `kill -9`.
-pub fn kill(mut child: Child) {
+pub fn kill(mut child: Running) {
     child.kill().unwrap();
     child.wait().unwrap();
 }
 
 /// The same for the child and everything it started.
-pub fn kill_with_children(mut child: Child) {
+pub fn kill_with_children(mut child: Running) {
     let kill = format!("kill -s KILL -- -{}", child.id());
     let done = Command::new("/bin/sh").args(["-c", &kill]).status();
     assert!(done.unwrap().success());

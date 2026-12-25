@@ -5,6 +5,7 @@ use std::fs;
 
 use super::{World, lines, read};
 use crate::doctor::expect;
+use crate::held::Held;
 
 /// Puts a script before the real Git, which is asked when the script did not end.
 pub fn before_git(world: &mut World, script: &str) {
@@ -18,12 +19,12 @@ pub fn before_git(world: &mut World, script: &str) {
     world.env.push(("PATH".to_string(), path));
 }
 
-/// A script that waits until a test puts a file at `go`. A test that is killed never does, so after five minutes or more it
-/// gives up, and with it the Git that it stands for fails.
-pub fn wait_for(go: &str) -> String {
-    format!(
-        "n=0; while [ ! -e '{go}' ]; do n=$((n + 1)); [ $n -gt 6000 ] && exit 99; sleep 0.05; done"
-    )
+/// Holds Git at the calls for which the words `words` of a shell are like `pattern`. Without a release they fail.
+pub fn hold_git(world: &mut World, words: &str, pattern: &str) -> Held {
+    let held = Held::new(&world.dir, "go");
+    let script = format!("case \"{words}\" in {pattern}) {};; esac", held.lines());
+    before_git(world, &script);
+    held
 }
 
 /// What a Git before 2.54 does: it knows `git hook run` and no `git hook list`.

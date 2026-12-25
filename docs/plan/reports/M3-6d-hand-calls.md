@@ -309,3 +309,112 @@ None.
 ## Out-of-scope observations
 
 - `pause` on a register that goes between its two steps says "Capture is paused", although there is nothing left to pause. It makes nothing again, so I left it.
+
+# Round 3, second part: tests that left processes behind
+
+This part did not apply to dev any more. Round 4 below has what is on dev now; the names of files and types here are those of round 3.
+
+Only test code changed. **Three tests could leave programs behind for ever. Now their programs end with the test, also when it panics, and by themselves when the test program is killed.**
+
+## Which tests, and why
+
+| Test | What stayed |
+|---|---|
+| `install::serial::a_register_that_appears_meanwhile_is_waited_for` | `gitregister uninstall`, its stand-in for Git (`config --get-regexp`) |
+| `install::drained::deleting_the_data_waits_for_a_drain_at_work` | `gitregister drain`, started by a hook, and its stand-in (`fast-import`) |
+| `install::serial::uninstall_between_the_two_keys_of_a_hook_waits_for_init` | `gitregister init`, and its stand-in. You did not find this one, but it does the same |
+
+The stand-in waited for the file `go`. Whatever ended the test before it wrote that file left the loop without an end:
+
+- **An assertion or `wait_until` that fails before the release.** The directory went with the test, so the file could never come. A slow machine does this, and mutation testing does it on purpose. My own mutation runs of these files are a likely source of some of the 26.
+- **A kill of the test program** (a gate or a mutant that is stopped). The directory stayed and nobody wrote the file.
+
+A side effect: the programs also held the output of `cargo test` open. When I piped it, the command did not end for ten minutes, until I stopped them.
+
+## What changed
+
+| File in `crates/cli/tests/cli` | What |
+|---|---|
+| `install/held.rs` (new) | `HeldGit`, the only stand-in that waits. One function writes the loop: it ends when the directory is gone, or after 1,200 looks 50 ms apart. After that later calls do not wait either, because one `uninstall` asks Git several times. When the test ends without a release, `Drop` ends the stand-in and the program that called it, so also a drain that the test never started itself |
+| `running.rs` (new) | `Running`, a program that a test started, in a group of its own. `Drop` ends the group if the program still runs |
+| `install/serial.rs`, `install/drained.rs` | Use both; the three copies of the loop are gone |
+| `install/mod.rs` | `World` waits for a drain at work before its directory goes also when the test panics, for 10 seconds at most. Before, it did so only after a test that passed |
+| `drain/together.rs`, `hook/failing.rs` | Use `Running`. Their programs end by themselves, but could outlive the test |
+| `main.rs` | Names the new module |
+
+`install/machine.rs` has no loop and is unchanged. No assertion of an existing test changed.
+
+## How it was shown
+
+| Trial | Before | After |
+|---|---|---|
+| Each of the three tests made to panic by hand just before its release | Six processes alive ten minutes later | None |
+| The test program killed with signal 9 while all three were held | Not tried | All six ended by themselves; none left when I looked after 80 seconds |
+
+Two tests stay: `a_test_that_panics_leaves_no_program_behind` (a program of the test, and a drain of a hook) asks for the processes while the directory is still there, and `a_script_that_waits_ends_by_itself` tests both ends of the loop. Without the `Drop` the first fails; without the look at the directory the second does.
+
+`scripts/gate fast` with these changes: `RESULT: PASS`. After it no process of a test directory was left. I did not run e2e again: the program did not change.
+
+**For Nix:** `install/held.rs` and `running.rs` are new and not tracked, so stage them.
+
+## Not done
+
+- The loops in `crates/host/tests` are outside this item. Those in `transport/` and `host/process.rs`, and one of the two in `host/lock.rs`, have a bound. The other in `host/lock.rs` (line 48) and the one in `store/killed.rs` end when their directory goes, but not when the test program is killed.
+
+# Round 4
+
+The stand-ins are merged onto dev (5d77931), and the host's tests use the same guard. Only test code changed. **A test that panics leaves no program behind. After a kill with signal 9 every program ends by itself, within about five minutes on this loaded machine.** `scripts/gate fast` passes; the run before it failed on one test that this packet does not touch (see "One failure in the gate").
+
+## What changed
+
+| File | What |
+|---|---|
+| `crates/host/tests/support/running.rs` (new) | `Running`: a started program in a group of its own, which `Drop` ends with its group. The cli tests include the same file by `#[path]`, so there is no copy and no new crate |
+| `crates/cli/tests/cli/held.rs` (new) | `Held`: the only loop in the cli tests that waits for a file. It ends when the test's directory is gone, or after 2,400 looks 50 ms apart. Round 3 had 1,200, but a test here may wait two minutes. `Drop` ends the stand-in and the program that called it |
+| `install/machine.rs` | `hold_git` puts `Held` before Git. `wait_for`, dev's loop with a bound of five minutes, is gone |
+| `install/{mod,drained,serial}.rs` | Merged by hand. Dev's additions stay |
+| `processes.rs`, `drain/together.rs`, `hook/failing.rs` | Use the guards |
+| `crates/host/tests/host/child.rs`, `store/{killed,reader}.rs` | The second processes are `Running` |
+| `store/killed.rs` | The stand-in gives up after 12,000 looks, not 30,000. With 30,000 it was still there after 11 minutes |
+
+No assertion of an existing test changed.
+
+## The files you named
+
+| File | Finding |
+|---|---|
+| `drain/readers.rs`, `drain/killed.rs`, `store/watched.rs` | Start no program that they do not wait for, and have no stand-in that waits. Unchanged |
+| `store/writers.rs` | Its stand-ins do not wait, and its one detached program is `git --version`. Unchanged |
+| `install/machine.rs` | Had the loop, used by `drained.rs`, `serial.rs` and `processes.rs`. Replaced |
+| `processes.rs` (not on your list) | `a_killed_program_leaves_no_git` could leave a program and its Git. Fixed |
+| `store/killed.rs` | A panic left the second process, which sleeps for up to ten minutes. Fixed |
+| `host/lock.rs` | Dev already gave the loop a bound of 6,000 looks, and it ends when its file is gone. Loop unchanged; its second process is now `Running` |
+
+This replaces "Not done" of round 3's second part.
+
+## How it was shown
+
+The trials ran in a copy of the tree. I stopped 11 tests by hand while their programs ran: your three, four more of the cli and four of the host.
+
+| Trial | Result |
+|---|---|
+| All 11 panic | 11 failures "by hand"; right after them no process and no directory left |
+| Test programs killed with signal 9 while the programs were held | The cli's programs were there after 65 seconds and gone after 125. The host's second processes were gone after 5 seconds. The stand-in of `store/killed.rs` was gone after 297 seconds, measured again with the new bound |
+| After the gate that passed | No process of a test directory without a parent |
+
+Mutants of the two helpers, by hand: all four fail a test in `held.rs`. They were no `Drop` for `Held`, none for `Running`, no look at the directory, and no file made at the bound.
+
+## One failure in the gate
+
+`writers::whoever_is_killed_after_its_reader_has_written_nothing` (from M2-5c) failed once in a full gate run at a load of about 70, and passed five times alone and in the next gate run. The store had a pack of three objects more than before, which looks like one of the test's fetches. My guess, not shown: the process went on for a moment after its reader's script had sent the kill, and started the fetch. I changed nothing there.
+
+## Not done
+
+- e2e and `nix flake check` were not run. The program did not change.
+- After a kill with signal 9 the directories of the tests stay, as before.
+
+**For Nix:** stage `crates/cli/tests/cli/held.rs` and `crates/host/tests/support/running.rs`.
+
+## Needs a decision
+
+None for this packet. Whoever has M2-5c should look at the failure above: if my guess is wrong, a write began before its reader had ended.

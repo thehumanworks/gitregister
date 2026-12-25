@@ -3,8 +3,7 @@
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::process::CommandExt;
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -15,6 +14,7 @@ use register_kernel::redact::Redacted;
 
 use crate::apply::{check_history, leftovers};
 use crate::make::{adding, entry, link, redacted, session, snapshot};
+use crate::running::{Running, signal};
 use crate::{Fixture, PATIENCE, hold, host, moves, session_head, wait_until};
 
 const PLACE: &str = "GITREGISTER_TEST_PLACE";
@@ -79,33 +79,30 @@ fn child() {
 }
 
 /// Starts a writer in a second process. With a stand-in, that is the Git which it finds.
-fn start(place: &str, round: u64, stand_in: Option<&StandIn>) -> Child {
+fn start(place: &str, round: u64, stand_in: Option<&StandIn>) -> Running {
     let mut command = Command::new(std::env::current_exe().unwrap());
     command
         .args(["--exact", "killed::child", "--nocapture"])
         .env(PLACE, place)
         .env(ROUND, round.to_string())
-        .stdout(Stdio::piped())
-        .process_group(0);
+        .stdout(Stdio::piped());
     if let Some(stand_in) = stand_in {
         let path = std::env::var("PATH").unwrap();
         command.env("PATH", format!("{}/bin:{path}", stand_in.at));
     }
-    let mut child = command.spawn().unwrap();
+    let mut child = Running::start(&mut command);
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
     assert!(lines.any(|line| line.unwrap().contains("ready")));
     child
 }
 
 /// Sends a signal to all processes of a group. False when there is none.
-fn signal_group(signal: &str, group: u32) -> bool {
-    let kill = format!("kill -s {signal} -- -{group} 2> /dev/null");
-    let done = Command::new("/bin/sh").args(["-c", &kill]).status();
-    done.unwrap().success()
+fn signal_group(name: &str, group: u32) -> bool {
+    signal(name, &format!("-{group}"))
 }
 
 /// Ends the child at once, like `kill -9`, and with it the Git that it started, or not. Gives the group of both.
-fn kill(mut child: Child, with_git: bool) -> u32 {
+fn kill(mut child: Running, with_git: bool) -> u32 {
     let group = child.id();
     if with_git {
         assert!(signal_group("KILL", group));
@@ -130,7 +127,7 @@ enum When {
 }
 
 /// A `git` that stops at one command until it is told to go on, or its directory is gone. All others are the real one. When
-/// the test is killed, nobody tells it and the directory stays, so after five minutes or more it fails.
+/// the test is killed, nobody tells it and the directory stays, so after two minutes or more it fails.
 struct StandIn {
     at: String,
 }
@@ -158,7 +155,7 @@ impl StandIn {
             "#!/bin/sh
             hold() {{
                 echo > '{at}/waits'; n=0
-                while [ -d '{at}' ] && [ ! -e '{at}/go' ]; do n=$((n + 1)); [ $n -gt 30000 ] && exit 99; sleep 0.01; done
+                while [ -d '{at}' ] && [ ! -e '{at}/go' ]; do n=$((n + 1)); [ $n -gt 12000 ] && exit 99; sleep 0.01; done
             }}
             for arg; do [ \"$arg\" = {word} ] && stop=yes; done
             [ -z \"$stop\" ] && exec '{git}' \"$@\"
