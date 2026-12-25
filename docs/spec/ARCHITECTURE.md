@@ -403,6 +403,8 @@ Drain; read the local ledger tree for the commits asked about (direct path looku
 | `resolve <commit>… --write --accept-candidates` | The same, and for every candidate shown for the commits named, all of them: evidence `patch-id`, the candidate as origin | |
 | `resolve <commit> --from <range> --write` | For each session of each commit of the range: evidence `range`, that commit as origin | The named sessions (`not stated`): the user said where the commit came from, not that its message is right. `--accept-candidates` with `--from` is refused with status 2 |
 
+A run decides on the ledger as it is and writes what its preview shows. A link that the run itself records (a `trailer` link of a commit that had none) gives candidates only to the next run: a history with commits that carry the line and copies of them that do not is done after two runs with `--accept-candidates`, and a third writes nothing (measured in round 4 of M5-4: 29 links, then 30, then 0). To do both in one run, a commit would have to be a candidate for a session that no record names yet, and the preview would offer a command that finds nothing when it is run for the copy alone.
+
 Never written, and said so with the reason, in the preview as in the write, both decided on the ledger as it is under the lock:
 
 - a pair (the commit and the session) that has a Void, open or answered: after a withdrawal only what a person links by hand counts (FORMATS §3.2), so an observation would be a record that never counts. The reason is `withdrawn`, and `link` is how a person takes it back;

@@ -75,5 +75,7 @@ Must not change: formats (`docs/spec/FORMATS.md` is the architect's: a format qu
 
 34. A push that Git gives up before it asks anybody (a signed push without a key that works) is called `unreachable` (report of sync round 2). The contract is right (nothing remembered, Git's words shown, the next run tries again); the word is not. Decide whether `published` gets a word of its own for it (FORMATS 8, a requirement first) or the text line says "Git did not start the push".
 
+35. `resolve --write` that recorded `trailer` links does not say that a second run can now find candidates from them (ARCHITECTURE 5.7; report of M5-4 round 4). One line after the write, only when such links were written and `--accept-candidates` was given. Also from that report: when the limit of 500 failing Git calls is reached, the answer does not say that a refused setting may be the cause; and `diff-tree --always` would save the second call for a lost directory (changes the form in 7.1).
+
 ## Out of scope
 New commands or flags. Performance work (M7-1). Linux (M7-4).
