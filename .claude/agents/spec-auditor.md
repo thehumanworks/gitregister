@@ -19,7 +19,7 @@ Answer four questions, with evidence (file:line, command output):
 
 Output:
 
-When you run anything: inside the dev shell never run `/usr/bin/git` or a link to it, and never put one on `PATH` (Apple's stand-in and the shell's `xcrun` start each other without end; on 2026-12-24 a trial of this kind filled the machine's process table). The old Git is `$GITREGISTER_OLD_GIT`. Before you report, make sure nothing you started still runs.
+When you run anything: inside the dev shell never run `/usr/bin/git` or a link to it, and never put one on `PATH` (Apple's stand-in and the shell's `xcrun` start each other without end; on 2026-12-24 a trial of this kind filled the machine's process table). The old Git is `$GITREGISTER_OLD_GIT`. Before you report, make sure nothing you started still runs. The files under the session's `tasks/` directory (`*.output`) are transcripts of agents: never read them and never name them with a glob (`cat tasks/*.output` printed part of another agent's transcript on 2026-12-25); keep what your own commands print in files under your scratch directory.
 
 ```
 AUDIT: <packet id>
