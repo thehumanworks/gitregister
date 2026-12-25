@@ -62,3 +62,5 @@ The acceptance tester's tests for these commands are in your copy (`tests/e2e/te
 ## Out of scope
 
 `sync` and everything that sends (M4-2c), `--accept`/`--restore` as options (the function takes the parameter; the options are M4-2c's), signing (M4-3), `purge`/`scrub` on remotes (M4-4), transcripts on demand and `sync --after-push` (M4-5), `status` and `doctor` lines about remotes (M4-5), ssh and http(s) remotes.
+
+Added on 2026-12-25: the architect's orders for rounds 4 to 7, after ARCHITECTURE §5.5 and §7.1 changed with the audits, allowed changes in `crates/host/src/transport/**`, `crates/core/src/sync/transport/**`, `crates/host/src/environment.rs`, `crates/cli/src/advice.rs` and `crates/cli/src/table.rs`, which the list above does not name or names as not to change (asked by the fourth audit).
