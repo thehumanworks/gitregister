@@ -42,6 +42,8 @@ Added on 2026-12-25 (the architect's hand trial of `log`), item 19: in a reposit
 
 Added on 2026-12-25 (report of M5-3), item 20: `show -- --output=x`, `log -- --output=x` and `blame -- --output=x <file>` answer that Git's command was not run and that this is a bug of gitregister: the host looks for `--output` also after `--end-of-options` and after `--`, where it is a name. Nothing unsafe happens; the sentence is wrong. Item 21: the host sets `GIT_NO_REPLACE_OBJECTS`, so with `refs/replace` in the repository `blame` can name another commit for a line than the user's own `git blame`; try it with both Gits and either say it in ARCHITECTURE §5.7 as a known difference or decide otherwise. Item 22: the lines that explain `~` and `?` and the few that fill the sessions column stand twice, in `crates/cli/src/log/page.rs` and `crates/cli/src/blame/page.rs`: one place.
 
+Added on 2026-12-25 (fifth audit of M4-2b), item 23: the argument parser repeats what was typed, whole, on standard error (`'https://ada:<password>@host.example/x' is one argument too many`; the same for a fourth argument of `share`, an unknown option, an unknown command, `help <url>`), while `fetch` and `share` hide such a URL on purpose. A message that repeats an argument shows it as `share` would show a URL (`crates/cli/src/parse.rs`).
+
 ## Files
 May create or change: `crates/host/src/**`, `crates/cli/src/**`, `crates/core/src/sync/**` (item 3), their tests, `crates/host/tests/**` (item 12)
 Must not change: formats (`docs/spec/FORMATS.md` is the architect's: a format question goes into the report), the verification layer, `scripts/**`
