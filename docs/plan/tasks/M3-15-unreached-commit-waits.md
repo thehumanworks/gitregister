@@ -35,3 +35,9 @@ Must not change: the hooks' order or what they write; `docs/spec/**`, `scripts/*
 
 ## Out of scope
 The temporary commits of a squash (M3-12). A time limit for anything else in the queue.
+
+## Round 2 (2026-12-25, the implementer's own open case)
+
+1. ARCHITECTURE §5.1 now says: a pair whose new commit is gone is not done with while that commit is itself kept (it has a note whose minute is not over, or a rewrite in the queue names it as its old commit). The case: an agent's commit A is amended to B during a rebase; more than 60 seconds later the rebase is given up with `--quit` and B is amended to C; C has A's session. A core test at 61 seconds and at an hour, a command-level test with both Gits, and the property of `bound.rs` widened so that it makes pairs more than a minute apart. `left` in `round/rewrites.rs`, `resting` in `chains.rs`.
+2. The report lists the eighth changed test (`an_event_without_a_place_is_named_when_it_was_tried`).
+3. What stays bounded: say in the report how long such a pair can stay at most, and that an aborted rebase still leaves nothing after its minute (acceptance 2 again).
