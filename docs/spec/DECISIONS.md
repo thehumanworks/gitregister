@@ -701,3 +701,10 @@ REQ-SERVE-001 to 003 ask for a local read-only viewer with the features of GitLa
 
 **Open.** Whether a command that Antigravity runs carries a marker; until a real run shows one, its commits are linked by `tool-commit` and `files` only. Whether a hook that prints nothing is an error for Antigravity (ours prints `{}`). Whether Antigravity's sub-agents write transcripts of their own. None of this was run against the real program: that needs the owner's word.
 
+## D61. `resolve` never makes a register (2026-12-25)
+
+**Context.** ARCHITECTURE §5.7 said that `resolve --write` without a store makes one when there is something to write, as `link` does. Packet M3-11 then fixed who may create the register's directory (§4.1, §5.9: `init`, `import`, `link`, `fetch`, `sync` and a `share` that sets a level, each only when it finds none at its first look), so that a register that was deleted stays deleted. The join of M5-4 onto M3-11 had to choose.
+
+**Decision.** `resolve` is not among them. Without a register it ends with status 2 and the sentence that names `init`, with or without `--write`, and a register that goes while it works is not made again. `link` stays as it is: there a person names one session and one commit and means to record them here.
+
+**Alternatives.** Keeping `resolve --write` beside `link` (one more command that makes a register as a side effect of a search, in a repository whose owner may have just removed it; the links that it would record there are found again by the same command after `init`).
