@@ -15,8 +15,8 @@ pub use pair::{LogicalLink, Pair};
 pub use session::SessionState;
 pub use tree::{Content, Leaf, MODE_FILE, TreeError, TreeProblem};
 
-use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::ops::Bound::{self, Excluded, Included, Unbounded};
 
@@ -71,9 +71,23 @@ impl Stored {
 pub struct Ledger {
     // A path starts with the class and the commit or session, so the sorted map is also the index by both.
     records: BTreeMap<String, Stored>,
+    // The commits and sessions that a record of unknown format is about, in any class. A remote decides how many classes
+    // there are, so a question about one commit cannot go through them.
+    unknown: BTreeSet<String>,
 }
 
 impl Ledger {
+    /// The ledger with these records, each at its path.
+    fn of(records: BTreeMap<String, Stored>) -> Ledger {
+        let unknown = records
+            .iter()
+            .filter(|(_, stored)| stored.known().is_none());
+        // The class, two characters of the key, the key, the record ID.
+        let keys = unknown.filter_map(|(path, _)| path.split('/').nth(2));
+        let unknown = keys.map(str::to_string).collect();
+        Ledger { records, unknown }
+    }
+
     /// The ledger without records.
     pub fn new() -> Ledger {
         Ledger::default()
@@ -81,8 +95,7 @@ impl Ledger {
 
     /// The ledger that a Git tree holds, or the first problem in path order.
     pub fn read<'a>(leaves: impl IntoIterator<Item = Leaf<'a>>) -> Result<Ledger, TreeError> {
-        let records = tree::read(leaves)?;
-        Ok(Ledger { records })
+        Ok(Ledger::of(tree::read(leaves)?))
     }
 
     /// The files of the tree to write, sorted by path, the file `format` among them.
@@ -140,8 +153,7 @@ impl Ledger {
             UnionError::Unsorted { .. } => MergeError::Unsorted,
         })?;
         let owned = |(path, stored): (&str, &Stored)| (path.to_string(), stored.clone());
-        let records = all.into_iter().map(owned).collect();
-        Ok(Ledger { records })
+        Ok(Ledger::of(all.into_iter().map(owned).collect()))
     }
 
     /// Ok when this ledger only adds to `parent`: every record of `parent` is here with the same bytes.
@@ -165,32 +177,12 @@ impl Ledger {
     /// True when a record of unknown format is about this commit: in the directory of the commit in any class, also one
     /// that this version does not know.
     pub fn has_unknown_format_of_commit(&self, commit: &CommitId) -> bool {
-        self.has_unknown_format_at(commit.as_str())
+        self.unknown.contains(commit.as_str())
     }
 
     /// The same about a session.
     pub fn has_unknown_format_of_session(&self, session: &SessionId) -> bool {
-        self.has_unknown_format_at(session.as_str())
-    }
-
-    /// Goes from class to class, and in each only to the directory of `key`.
-    fn has_unknown_format_at(&self, key: &str) -> bool {
-        let mut from = String::new();
-        loop {
-            let mut rest = self.records.range::<str, _>((Included(&*from), Unbounded));
-            let Some((path, _)) = rest.next() else {
-                return false;
-            };
-            let class = path.split('/').next().unwrap_or_default();
-            let start = key.get(..2).unwrap_or_default();
-            let directory = format!("{class}/{start}/{key}/");
-            let mut here = self.records_under(&directory);
-            if here.any(|(_, stored)| stored.known().is_none()) {
-                return true;
-            }
-            // The first text after every path of the class, because `0` follows `/`.
-            from = format!("{class}0");
-        }
+        self.unknown.contains(session.as_str())
     }
 
     /// All records with their paths, sorted by path.

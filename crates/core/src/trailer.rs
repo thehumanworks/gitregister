@@ -2,7 +2,8 @@
 
 use crate::ids::SessionKey;
 
-const NAME: &str = "Agent-Session";
+/// The name of the trailer. Its letters may have any case.
+pub(crate) const NAME: &str = "Agent-Session";
 
 /// `message` with one trailer for each of the sessions that it does not name yet, in the order given. None when there is
 /// nothing to add, and for a message without any text: Git refuses to commit with an empty message, and a trailer would
@@ -83,6 +84,7 @@ fn line_end(message: &[u8]) -> &'static [u8] {
     }
 }
 
-fn is_line_feed(byte: &u8) -> bool {
+/// Whether a line of a message ends here.
+pub(crate) fn is_line_feed(byte: &u8) -> bool {
     *byte == b'\n'
 }

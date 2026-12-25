@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ids::{CommitId, RecordId, SessionKey, SnapshotId, Time};
 use crate::ledger::{Ledger, LogicalLink, Pair, SessionState, Stored};
+use crate::message::Said;
 use crate::record::{Body, EnvelopeKey, Manifest, Record, SessionEntry};
 
 /// What the ledger says about a commit.
@@ -41,6 +42,14 @@ pub struct Withdrawal {
     pub at: Time,
     /// Whether a person linked the pair again afterwards (FORMATS section 3.2).
     pub answered: bool,
+}
+
+/// A session that the message of a commit names, and that no link of the commit records.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedSession {
+    pub key: SessionKey,
+    /// Whether the ledger has a SessionEntry of it that this version can read.
+    pub has_entry: bool,
 }
 
 /// What the ledger says about a session.
@@ -141,6 +150,30 @@ pub fn commit_sessions(ledger: &Ledger, commit: &CommitId, with_withdrawn: bool)
         sessions: sessions.collect(),
         newer_format: ledger.has_unknown_format_of_commit(commit),
     }
+}
+
+/// The sessions that the message of a commit names and that the commit has no link to that counts, in the order of the
+/// message. Those that a person withdrew from the commit are left out. When the message names more than were read, there
+/// may be more of them.
+pub fn named_sessions(ledger: &Ledger, commit: &CommitId, said: &Said) -> Vec<NamedSession> {
+    // A pair that has records has a link that counts or is withdrawn: when each of its voids is answered, a manual link
+    // answers them, and that one counts.
+    let pairs = ledger.pairs_of_commit(commit);
+    let decided: BTreeSet<&SessionKey> = pairs.iter().map(Pair::session).collect();
+    let keys = said.sessions.iter().filter(|key| !decided.contains(key));
+    let named = keys.map(|key| NamedSession {
+        key: key.clone(),
+        has_entry: has_entry(ledger, key),
+    });
+    named.collect()
+}
+
+fn has_entry(ledger: &Ledger, session: &SessionKey) -> bool {
+    let id = session.id().as_str();
+    let fan_out = id.get(..2).unwrap_or_default();
+    let directory = format!("sessions/{fan_out}/{id}/");
+    let mut records = ledger.records_under(&directory);
+    records.any(|(_, stored)| stored.known().is_some())
 }
 
 /// What the ledger says about a session, which can be one that it does not know.

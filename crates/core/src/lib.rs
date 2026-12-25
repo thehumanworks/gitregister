@@ -15,6 +15,7 @@
 )]
 
 pub mod capture;
+pub mod check;
 pub mod detect;
 pub mod drain;
 pub mod event;
@@ -24,10 +25,12 @@ pub mod json;
 pub mod ledger;
 pub mod link;
 pub mod marker;
+pub mod message;
 pub mod plan;
 pub mod query;
 pub mod record;
 pub mod redaction;
+pub mod resolve;
 pub mod session_tree;
 pub mod sync;
 pub mod tally;

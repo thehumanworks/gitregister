@@ -4,9 +4,10 @@ use std::collections::BTreeSet;
 
 use register_core::ids::{CommitId, RecordId, SessionKey, SnapshotId, Time};
 use register_core::ledger::{Content, Leaf, Ledger, LogicalLink, MODE_FILE};
+use register_core::message;
 use register_core::query::{
-    CommitAnswer, Current, Filter, SessionFacts, SessionRow, Standing, commit_sessions, removed_at,
-    session_facts, session_list, showing, sort_rows,
+    CommitAnswer, Current, Filter, NamedSession, SessionFacts, SessionRow, Standing,
+    commit_sessions, named_sessions, removed_at, session_facts, session_list, showing, sort_rows,
 };
 use register_core::record::{
     Body, Evidence, Link, LinkKind, Manifest, Provider, Record, Scope, SessionBody, SessionEntry,
@@ -560,4 +561,74 @@ fn the_list_by_provider_and_by_commits() {
     assert_eq!(listed(Some("my-agent"), Some(&[1])), []);
     assert_eq!(listed(None, Some(&[3])), []);
     assert_eq!(listed(None, Some(&[])), []);
+}
+
+/// The sessions that a message with these lines names without a link, and whether each has an entry.
+fn named(ledger: &Ledger, of: u8, keys: &[&str]) -> Vec<(String, bool)> {
+    let lines = keys.iter().map(|key| format!("Agent-Session: {key}\n"));
+    let said = message::read(lines.collect::<String>().as_bytes());
+    let sessions = named_sessions(ledger, &commit(of), &said).into_iter();
+    sessions
+        .map(|NamedSession { key, has_entry }| (key.as_str().to_string(), has_entry))
+        .collect()
+}
+
+// REQ-LINEAGE-002
+#[test]
+fn a_session_that_only_the_message_names_is_listed_apart_in_its_order() {
+    let captured = recorded(&entry("codex:captured", 1, 10, 10, &[]));
+    let ledger = ledger(&[
+        &agent(1, "codex:linked", 5),
+        // Another commit has a link to it, which says nothing of this one.
+        &agent(2, "codex:elsewhere", 5),
+        &captured,
+        &tombstone("codex:purged", None, 6),
+    ]);
+    let keys = [
+        "codex:z-unknown",
+        "codex:linked",
+        "codex:captured",
+        "codex:elsewhere",
+        "codex:purged",
+    ];
+    let expected = [
+        ("codex:z-unknown".to_string(), false),
+        ("codex:captured".to_string(), true),
+        ("codex:elsewhere".to_string(), false),
+        ("codex:purged".to_string(), false),
+    ];
+    assert_eq!(named(&ledger, 1, &keys), expected);
+    assert_eq!(named(&ledger, 1, &[]), []);
+    // It is no session of the commit.
+    let answer = commit_sessions(&ledger, &commit(1), true);
+    assert_eq!(answer.sessions.len(), 1);
+}
+
+// REQ-LINEAGE-002, REQ-LINK-009
+#[test]
+fn a_pair_that_a_person_decided_is_not_listed_as_named() {
+    let withdrawn = void(1, "codex:withdrawn", 5);
+    let answered = void(1, "codex:answered", 5);
+    let ledger = ledger(&[
+        &agent(1, "codex:withdrawn", 4),
+        &withdrawn,
+        &void(1, "codex:never-linked", 5),
+        &answered,
+        &answer(1, "codex:answered", &[&answered], 6),
+    ]);
+    let keys = ["codex:withdrawn", "codex:never-linked", "codex:answered"];
+    assert_eq!(named(&ledger, 1, &keys), []);
+    // A withdrawal is about one commit.
+    assert_eq!(named(&ledger, 2, &keys).len(), 3);
+}
+
+// REQ-LINEAGE-002, REQ-NFR-007: an entry that this version cannot read is no entry here (FORMATS section 3.3).
+#[test]
+fn an_entry_of_a_newer_format_is_not_counted_as_one() {
+    let session = key("codex:newer");
+    let text = r#"{"session":"codex:newer","t":"session","v":2}"#;
+    let ledger = with_unknown(&ledger(&[]), &[("sessions", session.id().as_str(), text)]);
+    let expected = [("codex:newer".to_string(), false)];
+    assert_eq!(named(&ledger, 1, &["codex:newer"]), expected);
+    assert!(session_facts(&ledger, &session).newer_format);
 }

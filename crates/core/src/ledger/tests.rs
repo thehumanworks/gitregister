@@ -1,6 +1,8 @@
 //! What only a damaged ledger can show, which no public function builds.
 
 use super::{Ledger, MergeError, Stored};
+use crate::ids::{CommitId, SessionId, SessionKey, Time};
+use crate::record::{Body, Record, Void};
 
 fn damaged(files: &[(&str, &str)]) -> Ledger {
     let stored = |text: &str| Stored::Unknown {
@@ -12,9 +14,7 @@ fn damaged(files: &[(&str, &str)]) -> Ledger {
     let records = files
         .iter()
         .map(|(path, text)| (path.to_string(), stored(text)));
-    Ledger {
-        records: records.collect(),
-    }
+    Ledger::of(records.collect())
 }
 
 // REQ-LEDGER-002
@@ -42,4 +42,35 @@ fn a_merge_error_shows_the_path_without_control_characters() {
     assert!(shown.contains(r"a\u{1b}[2J") && !shown.contains('\u{1b}'));
     assert!(shown.contains("git register verify"), "{shown}");
     assert!(MergeError::Unsorted.to_string().contains("report"));
+}
+
+// REQ-NFR-007: whatever way a ledger was made, it knows what its records of unknown format are about.
+#[test]
+fn the_keys_of_records_of_unknown_format_survive_an_insert_and_a_merge() {
+    let of = |digit: &str| CommitId::new(&digit.repeat(40)).unwrap();
+    let session = SessionId::new(&"cd".repeat(32)).unwrap();
+    let id = "0".repeat(64);
+    let path = |class: &str, key: &str| format!("{class}/{}/{key}/{id}", &key[..2]);
+    let (one, two) = (
+        path("notes", of("a").as_str()),
+        path("links", of("b").as_str()),
+    );
+    let about_session = path("zeta", session.as_str());
+    let ours = damaged(&[(&one, "1")]);
+    let theirs = damaged(&[(&two, "2"), (&about_session, "3")]);
+    let commits = |ledger: &Ledger| {
+        let known = ["a", "b", "c"].map(|digit| ledger.has_unknown_format_of_commit(&of(digit)));
+        (known, ledger.has_unknown_format_of_session(&session))
+    };
+    assert_eq!(commits(&ours), ([true, false, false], false));
+    assert_eq!(commits(&theirs), ([false, true, false], true));
+    let mut both = ours.merge(&theirs).unwrap();
+    assert_eq!(commits(&both), ([true, true, false], true));
+    // A record that this version understands is none of them.
+    let key = SessionKey::new("codex:a").unwrap();
+    let void = Void::new(of("c"), key, Time::new(1).unwrap());
+    assert!(both.insert(Record::new(Body::Void(void)).unwrap()));
+    assert_eq!(commits(&both), ([true, true, false], true));
+    let rebuilt = Ledger::new().merge(&both).unwrap();
+    assert_eq!(rebuilt, both);
 }
