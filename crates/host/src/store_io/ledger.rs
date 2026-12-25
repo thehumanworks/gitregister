@@ -48,6 +48,10 @@ pub(super) fn is_newer(found: &[u8], ours: &[u8]) -> bool {
 /// The directories by path that Git found, each with its entries.
 type Directories = BTreeMap<String, Vec<TreeEntry>>;
 
+/// How many slashes the path of the directory of one commit or session has: `<class>/<two digits>/<id>`. There are at most
+/// 257 directories with fewer in each class.
+const SLASHES_OF_ONE: usize = 2;
+
 impl<H: Host> Store<'_, H> {
     /// The commit of the ledger, or none when nothing was recorded yet. Read everything else from this commit, so that
     /// it fits together whatever another process writes meanwhile.
@@ -195,32 +199,61 @@ impl<H: Host> Store<'_, H> {
         })
     }
 
-    /// The top directory of a ledger under the name "", and those of `paths` that Git finds.
+    /// The top directory of a ledger under the name "", and those of `paths` that Git finds. Every path in `paths` comes
+    /// with those above it.
+    ///
+    /// Git is asked in two rounds. The first is for the directories that many commits and sessions share, which are few
+    /// however many are wanted. The second is for those of one commit or session, and only for what the first ones list:
+    /// one that is not there costs nothing.
     fn read_directories(
         &mut self,
         commit: &CommitId,
         paths: &BTreeSet<&str>,
     ) -> Result<Directories, StoreError> {
+        let is_shared = |path: &&str| path.matches('/').count() < SLASHES_OF_ONE;
+        let (shared, of_one): (BTreeSet<&str>, BTreeSet<&str>) =
+            paths.iter().copied().partition(is_shared);
         let mut names = vec![commit.as_str().to_string(), tree_of(commit)];
-        names.extend(paths.iter().map(|path| at(commit, path)));
+        names.extend(shared.iter().map(|path| at(commit, path)));
         let mut found = self.measure(&names)?.into_iter();
         let (_, top) = check_commit(commit, found.next().flatten(), found.next().flatten())?;
-        let is_tree = |object: &Object| object.kind == ObjectKind::Tree;
-        let below = paths
+        let mut directories = Directories::new();
+        let trees = [(String::new(), top)].into_iter();
+        let trees = trees.chain(trees_among(&shared, found)).collect();
+        let bytes = self.add_directories(commit, trees, 0, &mut directories)?;
+
+        let listed: BTreeSet<&str> = directories
             .iter()
-            .zip(found)
-            .filter_map(|(path, object)| Some((path.to_string(), object.filter(is_tree)?)));
-        let trees: Vec<(String, Object)> =
-            [(String::new(), top)].into_iter().chain(below).collect();
+            .flat_map(|(path, entries)| entries.iter().map(move |entry| (path, entry)))
+            .filter_map(|(path, entry)| listed_in(&of_one, path, entry))
+            .collect();
+        // By path and not by the ID in the list: Git does not find every entry of a tree that is not sorted, and one that
+        // it does not find is damage.
+        let names: Vec<String> = listed.iter().map(|path| at(commit, path)).collect();
+        let found = self.measure(&names)?.into_iter();
+        let trees = trees_among(&listed, found).collect();
+        self.add_directories(commit, trees, bytes, &mut directories)?;
+        Ok(directories)
+    }
+
+    /// Reads these trees, unless they and the `bytes` that were read before are more than a ledger may have. Gives the
+    /// sum.
+    fn add_directories(
+        &mut self,
+        commit: &CommitId,
+        trees: Vec<(String, Object)>,
+        bytes: u64,
+        directories: &mut Directories,
+    ) -> Result<u64, StoreError> {
         let sizes = trees.iter().map(|(_, tree)| tree.size);
-        self.check_bytes(commit, sizes)?;
+        let bytes = sizes.fold(bytes, u64::saturating_add);
+        self.check_bytes(commit, [bytes].into_iter())?;
         let (paths, trees): (Vec<String>, Vec<Object>) = trees.into_iter().unzip();
         let contents = self.load(&trees)?;
-        let mut directories = Directories::new();
         for ((path, tree), content) in paths.into_iter().zip(&trees).zip(&contents) {
             directories.insert(path, read_tree(tree, content)?);
         }
-        Ok(directories)
+        Ok(bytes)
     }
 
     /// The ledger in these files, whose kinds and sizes are known. Only the content of regular files that can be records
@@ -303,6 +336,25 @@ pub(super) fn readable(
 /// The name of a path in the tree of a commit.
 pub(super) fn at(commit: &CommitId, path: &str) -> String {
     format!("{}:{path}", commit.as_str())
+}
+
+/// Those of `paths` that Git found and that are directories.
+fn trees_among(
+    paths: &BTreeSet<&str>,
+    found: impl Iterator<Item = Option<Object>>,
+) -> impl Iterator<Item = (String, Object)> {
+    let found = paths.iter().zip(found);
+    found.filter_map(|(path, object)| {
+        let tree = object.filter(|object| object.kind == ObjectKind::Tree)?;
+        Some((path.to_string(), tree))
+    })
+}
+
+/// The one of `paths` that `entry` of `directory` has, if any. None for an entry of the top directory: a name with a slash
+/// is refused there.
+fn listed_in<'p>(paths: &BTreeSet<&'p str>, directory: &str, entry: &TreeEntry) -> Option<&'p str> {
+    let name = std::str::from_utf8(&entry.name).ok()?;
+    paths.get(format!("{directory}/{name}").as_str()).copied()
 }
 
 /// Checks the top directory of a ledger. True when it has a class that this version does not know.

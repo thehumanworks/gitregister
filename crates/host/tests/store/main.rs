@@ -10,6 +10,7 @@ mod leftovers;
 mod make;
 mod measure;
 mod names;
+mod part;
 mod passing;
 mod plant;
 mod race;

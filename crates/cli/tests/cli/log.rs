@@ -157,7 +157,8 @@ fn a_named_session_is_looked_up_once_or_not_at_all() {
     drop(stdin);
     assert!(import.wait().unwrap().success());
 
-    let looked_up = format!("sessions/{}/{one}", &one[..2]);
+    let there = crate::recorded::key(KEY).id().as_str().to_string();
+    let [looked_up, not_there] = [there, one].map(|id| format!("sessions/{}/{id}", &id[..2]));
     for (arguments, expected) in [
         (&["log", "named"][..], 0),
         (&["log", "named", "--agent-only"], 0),
@@ -169,9 +170,13 @@ fn a_named_session_is_looked_up_once_or_not_at_all() {
         let mut machine = watched(real(&fixture.code));
         let ran = run_on(arguments, &mut machine);
         assert_eq!(ran.status, 0, "{}", ran.err);
-        let given = machine.given.iter().flat_map(|(_, input)| input.lines());
-        let asked = given.filter(|line| line.ends_with(&looked_up)).count();
-        assert_eq!(asked, expected, "{arguments:?}");
+        let asked = |path: &str| {
+            let given = machine.given.iter().flat_map(|(_, input)| input.lines());
+            given.filter(|line| line.ends_with(path)).count()
+        };
+        // The directory above the one that is not there says so.
+        let counts = (asked(&looked_up), asked(&not_there));
+        assert_eq!(counts, (expected, 0), "{arguments:?}");
         if expected == 0 {
             continue;
         }

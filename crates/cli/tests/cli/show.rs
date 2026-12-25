@@ -514,10 +514,10 @@ fn queries_only_read_and_ask_git_little() {
     let (before, footprint) = (fixture.everything(), Footprint::of(&fixture.code));
     let whole = everything(fixture.dir.path().to_str().unwrap());
     for (arguments, most) in [
-        (&["show", "HEAD"][..], 10),
-        (&["show", "HEAD", "--json"], 10),
+        (&["show", "HEAD"][..], 12),
+        (&["show", "HEAD", "--json"], 12),
         (&["sessions"], 7),
-        (&["sessions", "HEAD~1..HEAD", "--path", "file"], 15),
+        (&["sessions", "HEAD~1..HEAD", "--path", "file"], 19),
         (&["transcript", "codex:1"], 9),
         (&["transcript", "codex:1", "--format", "html"], 9),
     ] {
