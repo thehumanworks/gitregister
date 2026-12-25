@@ -1,13 +1,14 @@
 //! What `ls-remote` lists. A pattern also matches the end of a longer name, so a branch `refs/register/ledger` answers to
 //! the name of the ledger, and the exit status says nothing about the ledger. Only whole names count here.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{RemoteRef, at_tab, whole_lines};
 use crate::ids::CommitId;
 
 const SESSIONS: &str = "refs/register/sessions/*";
 const BRANCHES: &str = "refs/heads/*";
+const HEADS: &[u8] = b"refs/heads/";
 const TAGS: &str = "refs/tags/*";
 
 /// What follows the name of an annotated tag in the line with the object that it stands for.
@@ -55,6 +56,8 @@ impl Ask {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Seen {
     refs: BTreeMap<RemoteRef, CommitId>,
+    /// The refs of the register that a branch is called like.
+    like_branches: BTreeSet<RemoteRef>,
     heads: Vec<CommitId>,
 }
 
@@ -63,6 +66,7 @@ impl Seen {
     /// whose name was not asked for is passed over.
     pub fn read(output: &[u8], asked: &[Ask]) -> Seen {
         let mut refs = BTreeMap::new();
+        let mut like_branches = BTreeSet::new();
         let mut heads: BTreeMap<&[u8], CommitId> = BTreeMap::new();
         for line in whole_lines(output) {
             let Some((id, name)) = at_tab(line) else {
@@ -71,6 +75,8 @@ impl Seen {
             let Some(id) = std::str::from_utf8(id).ok().and_then(CommitId::new) else {
                 continue;
             };
+            let branch = name.strip_prefix(HEADS);
+            like_branches.extend(branch.and_then(|branch| register_ref(branch, asked)));
             if let Some(name) = register_ref(name, asked) {
                 refs.insert(name, id);
             } else if asked.contains(&Ask::Heads) && is_head(name) {
@@ -83,6 +89,7 @@ impl Seen {
         }
         Seen {
             refs,
+            like_branches,
             heads: heads.into_values().collect(),
         }
     }
@@ -95,6 +102,12 @@ impl Seen {
     /// The refs of the register that are there.
     pub fn refs(&self) -> &BTreeMap<RemoteRef, CommitId> {
         &self.refs
+    }
+
+    /// Whether the remote has a branch that is called like this whole name, `refs/heads/refs/register/ledger` for the ledger.
+    /// Git takes a push to the ref for one to that branch then, or for neither, and the remote refuses it.
+    pub fn has_branch_like(&self, name: &RemoteRef) -> bool {
+        self.like_branches.contains(name)
     }
 
     /// What each branch and each tag stands for, one for one. For an annotated tag it is what the tag is about. It can be

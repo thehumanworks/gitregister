@@ -3,7 +3,7 @@
 use register_core::ids::CommitId;
 use register_core::sync::transport::{Ask, Command, Offer, READ_SETTINGS, RemoteRef, What};
 use register_host::fake::{Call, FakeHost};
-use register_host::transport::{Fetched, Transport, TransportError, Wanted};
+use register_host::transport::{Fetched, NoAnswer, Transport, TransportError, Wanted, Words};
 use register_host::{
     GitVersion, HostError, Layout, Limits, Locked, ObjectFormat, Output, Repo, StoreError,
 };
@@ -36,6 +36,14 @@ pub fn answer(status: i32, stdout: &str) -> Result<Output, HostError> {
 
 pub fn commit(digit: char) -> CommitId {
     CommitId::new(&digit.to_string().repeat(40)).unwrap()
+}
+
+/// The same with a store that can be written.
+fn machine_with_store() -> FakeHost {
+    let mut host = machine();
+    let packs = format!("{}/objects/pack", layout().store());
+    host.create_dir(&packs).unwrap();
+    host
 }
 
 /// A machine that answers one read of the configuration.
@@ -81,7 +89,7 @@ fn expect_kind(host: &mut FakeHost, one: &CommitId, is_here: bool) {
     );
 }
 
-fn fetch(host: &mut FakeHost, one: &CommitId) -> Result<Fetched, TransportError> {
+pub fn fetch(host: &mut FakeHost, one: &CommitId) -> Result<Fetched, TransportError> {
     fetch_after(host, one, None)
 }
 
@@ -103,7 +111,7 @@ fn fetch_after(
     fetched
 }
 
-fn expect_look(host: &mut FakeHost, seen: Option<&CommitId>) {
+pub fn expect_look(host: &mut FakeHost, seen: Option<&CommitId>) {
     let look = What::Look(vec![Ask::Ref(RemoteRef::ledger())]);
     let line = seen.map_or(String::new(), |id| format!("{}\t{LEDGER}\n", id.as_str()));
     expect(host, look, answer(0, &line));
@@ -125,6 +133,34 @@ fn fetched_in_part(one: &CommitId) -> FakeHost {
     expect_kind(&mut host, one, true);
     expect_store(&mut host, &whole, "", 128, "");
     host
+}
+
+// REQ-SYNC-005, REQ-NFR-006: why there is no answer is read from what Git wrote, before a user name that is a word of it is
+// taken away.
+#[test]
+fn a_user_name_in_the_words_of_git_does_not_change_the_reason() {
+    let mut host = FakeHost::new();
+    let settings = "remote.origin.url\nssh://repository@host/x\0";
+    host.expect(
+        Call::git(Repo::Code, &READ_SETTINGS, b""),
+        answer(0, settings),
+    );
+    let said = "fatal: '/x' does not appear to be a git repository\nrepository@host: closed\n";
+    let looked = Ok(Output {
+        status: 128,
+        stdout: Vec::new(),
+        stderr: said.as_bytes().to_vec(),
+    });
+    let asked = vec![Ask::Ref(RemoteRef::ledger())];
+    expect(&mut host, What::Look(asked.clone()), looked);
+    let layout = layout();
+    let looked = Transport::new(&mut host, &layout).look(&origin(), &asked);
+    let shown = "fatal: '/x' does not appear to be a git \nhost: closed\n".to_string();
+    let expected = TransportError::Unreachable {
+        why: NoAnswer::NoRepository,
+        words: Words::Passed(shown),
+    };
+    assert_eq!(looked, Err(expected));
 }
 
 const LIST: [&str; 7] = [
@@ -242,7 +278,7 @@ fn the_last_fetch_is_judged_by_all_of_the_store() {
             }),
         ),
     ] {
-        let mut host = machine();
+        let mut host = machine_with_store();
         let ledger = RemoteRef::ledger;
         expect(
             &mut host,
@@ -272,6 +308,40 @@ fn the_last_fetch_is_judged_by_all_of_the_store() {
     }
 }
 
+// REQ-SYNC-005: the store can become one that cannot be written between two commands, and it is named then as well.
+#[test]
+fn a_store_that_is_lost_meanwhile_is_named() {
+    let one = commit('a');
+    let ids = format!("{}\n", one.as_str());
+    let directory = format!("{}/objects", layout().store());
+    let expected = Err(TransportError::StoreNotWritten { directory });
+    // What only the code repository has cannot be copied.
+    let mut host = fetched_in_part(&one);
+    expect_store(&mut host, &LIST, &ids, 0, &ids);
+    expect_store(&mut host, &MEASURE, &ids, 0, "commit 200\n");
+    let check = ["cat-file", "--batch-check", "--buffer"];
+    let missing = format!("{} missing\n", one.as_str());
+    expect_store(&mut host, &check, &ids, 0, &missing);
+    expect_store(
+        &mut host,
+        &["pack-objects", "--stdout", "-q"],
+        &ids,
+        0,
+        "PACK",
+    );
+    expect_store(&mut host, &["index-pack", "--stdin"], "PACK", 128, "");
+    assert_eq!(fetch(&mut host, &one), expected);
+    // The last fetch, of everything, fails.
+    let mut host = fetched_in_part(&one);
+    let gap = format!("?{}\n", "c".repeat(40));
+    expect_store(&mut host, &LIST, &ids, 0, &gap);
+    expect_look(&mut host, Some(&one));
+    let everything = What::Fetch(RemoteRef::ledger(), Offer::Alone);
+    expect(&mut host, everything, answer(128, ""));
+    expect_kind(&mut host, &one, false);
+    assert_eq!(fetch(&mut host, &one), expected);
+}
+
 // REQ-SYNC-009: a fetch that Git ended with an error can have sent all of a large ledger. It is not made again here.
 #[test]
 fn a_fetch_that_failed_is_not_made_twice() {
@@ -283,11 +353,11 @@ fn a_fetch_that_failed_is_not_made_twice() {
             Some(&one),
             Err(TransportError::NotFetched {
                 commit: one.clone(),
-                words: String::new(),
+                words: Words::Passed(String::new()),
             }),
         ),
     ] {
-        let mut host = machine();
+        let mut host = machine_with_store();
         let what = What::Fetch(RemoteRef::ledger(), Offer::Nothing);
         expect(&mut host, what, answer(128, ""));
         expect_look(&mut host, seen);

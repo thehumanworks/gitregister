@@ -25,9 +25,9 @@ pub enum Taken {
 #[derive(Clone, PartialEq, Eq)]
 pub enum Answer {
     Taken(Taken),
-    /// Git's own words, for a person, with their URLs as [`shown_url`] has them. They come from the remote in part and can
-    /// hold anything, so they are escaped before they are shown. Nothing is decided by them.
-    NotTaken(String),
+    /// Git's own words, for a person, as [`shown_words`] has them, and none when they are held back. They come from the
+    /// remote in part and can hold anything, so they are escaped before they are shown. Nothing is decided by them.
+    NotTaken(Option<String>),
 }
 
 /// Without the words, which come from outside.
@@ -75,8 +75,9 @@ pub enum Ending {
 
 /// Reads the output of `push --porcelain` for these changes, one block for each URL: `To <url>`, then for each ref
 /// `<flag><tab><from>:<to><tab><summary>`. A line that is not whole, or that is about a ref that nobody asked for, is
-/// passed over. One that says yes to something else than was asked counts as a no.
-pub fn read_push(output: &[u8], changes: &[Change]) -> Vec<At> {
+/// passed over. One that says yes to something else than was asked counts as a no. `urls` are those of the remote, for
+/// [`shown_words`].
+pub fn read_push(output: &[u8], changes: &[Change], urls: &[String]) -> Vec<At> {
     let changes: BTreeMap<&str, &Change> = changes
         .iter()
         .map(|change| (change.name().as_str(), change))
@@ -88,7 +89,7 @@ pub fn read_push(output: &[u8], changes: &[Change]) -> Vec<At> {
                 url: shown_url(&String::from_utf8_lossy(url)),
                 refs: BTreeMap::new(),
             });
-        } else if let Some((name, answer)) = read_line(line, &changes)
+        } else if let Some((name, answer)) = read_line(line, &changes, urls)
             && let Some(at) = all.last_mut()
         {
             // Of two lines about one ref the one that says no counts.
@@ -100,7 +101,11 @@ pub fn read_push(output: &[u8], changes: &[Change]) -> Vec<At> {
     all
 }
 
-fn read_line(line: &[u8], changes: &BTreeMap<&str, &Change>) -> Option<(RemoteRef, Answer)> {
+fn read_line(
+    line: &[u8],
+    changes: &BTreeMap<&str, &Change>,
+    urls: &[String],
+) -> Option<(RemoteRef, Answer)> {
     let (flag, rest) = at_tab(line)?;
     let (refs, summary) = at_tab(rest)?;
     let (from, to) = std::str::from_utf8(refs).ok()?.split_once(':')?;
@@ -115,7 +120,7 @@ fn read_line(line: &[u8], changes: &BTreeMap<&str, &Change>) -> Option<(RemoteRe
         _ => None,
     };
     let taken = taken.filter(|taken| can_be(change, *taken) && from == change.source());
-    let words = || shown_words(&String::from_utf8_lossy(summary), &[]);
+    let words = || shown_words(&String::from_utf8_lossy(summary), urls);
     let answer = taken.map_or_else(|| Answer::NotTaken(words()), Answer::Taken);
     Some((change.name().clone(), answer))
 }

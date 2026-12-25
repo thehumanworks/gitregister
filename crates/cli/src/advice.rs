@@ -101,6 +101,13 @@ pub fn of_link(path: &str) -> String {
     )
 }
 
+/// The words for the state of a remote that belongs to a name with the same letters in another case.
+pub fn of_other_name(path: &str, remote: &str) -> String {
+    format!(
+        "{path:?} belongs to a name that differs from '{remote}' only in the case of its letters, and this file system does not tell the two apart. Nothing was changed. If that name was given to no other remote, rename the directory to '{remote}' when it is the same remote or remove it, then run the command again. If something was fetched under that name, neither is enough, because the store has it under that name too: give the remote that name again instead."
+    )
+}
+
 /// The words for a configuration that cannot be used.
 pub fn of_config(error: &ConfigError, program: &str) -> String {
     match error {

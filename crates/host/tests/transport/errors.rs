@@ -1,6 +1,6 @@
 //! What the errors and results say, to a person and to a developer.
 
-use register_host::transport::{End, NoAnswer, Pushed, TransportError};
+use register_host::transport::{End, NoAnswer, Pushed, TransportError, Words};
 use register_host::{HostError, StoreError};
 
 use crate::answers::commit;
@@ -9,7 +9,7 @@ use crate::session;
 // REQ-NFR-006, REQ-NFR-008: an error says what to do, and leaves the words of the remote to the caller.
 #[test]
 fn an_error_says_what_to_do() {
-    let words = "PLANTED".to_string();
+    let words = Words::Passed("PLANTED".to_string());
     let unreachable = |why| {
         let words = words.clone();
         TransportError::Unreachable { why, words }
@@ -112,10 +112,23 @@ fn an_error_says_what_to_do() {
     }
 }
 
+// REQ-NFR-006, ARCHITECTURE section 5.5: why words are held back is said with what shows them, so the error does not say it a
+// second time. Another reason is told as ever.
+#[test]
+fn an_error_without_words_leaves_what_shows_them_to_the_caller() {
+    let said = |why| {
+        let words = Words::HeldBack { status: 128 };
+        TransportError::Unreachable { why, words }.to_string()
+    };
+    assert_eq!(said(NoAnswer::Other), "The remote gave no answer.");
+    assert!(said(NoAnswer::NoRepository).contains("git remote -v"));
+    assert!(said(NoAnswer::PasswordWanted).contains("credential helper"));
+}
+
 // REQ-NFR-006: what a developer sees of an error has all but the words of the remote.
 #[test]
 fn the_words_of_a_remote_are_in_no_debug_text() {
-    let words = || "PLANTED".to_string();
+    let words = || Words::Passed("PLANTED".to_string());
     let (a, name) = (commit('a'), session('7'));
     let (commit, expected) = (a.clone(), a.clone());
     let why = NoAnswer::Other;

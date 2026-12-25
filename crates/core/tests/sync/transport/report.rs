@@ -16,7 +16,7 @@ fn id(digit: char) -> String {
 /// What is read about the ref of a change in the only block.
 fn read_of(change: &Change, line: &str) -> Option<Answer> {
     let output = format!("To file:///x\n{line}\nDone\n");
-    let read = read_push(output.as_bytes(), std::slice::from_ref(change));
+    let read = read_push(output.as_bytes(), std::slice::from_ref(change), &[]);
     let [at] = &read[..] else {
         panic!("one block");
     };
@@ -42,12 +42,12 @@ fn each_flag_has_its_meaning() {
     let gone = session('7').as_str().to_string();
     let taken = Answer::Taken;
     let summary = "[new reference]".to_string();
-    let no = |words: &str| Answer::NotTaken(words.to_string());
+    let no = |words: &str| Answer::NotTaken(Some(words.to_string()));
     for (line, of_create, of_update) in [
         (
             format!("*\t{new}:{LEDGER}\t[new reference]"),
             taken(Taken::Created),
-            Answer::NotTaken(summary),
+            Answer::NotTaken(Some(summary)),
         ),
         (
             format!(" \t{new}:{LEDGER}\taaaaaaa..bbbbbbb"),
@@ -170,13 +170,13 @@ fn a_line_that_is_not_whole_is_no_result() {
     }
     let whole = format!("To x\n*\t{new}:{LEDGER}\t[new reference]\n");
     for end in 0..whole.len() {
-        let read = read_push(&whole.as_bytes()[..end], &all);
+        let read = read_push(&whole.as_bytes()[..end], &all, &[]);
         assert!(read.iter().all(|at| at.refs.is_empty()), "{end}");
     }
-    assert_eq!(read_push(whole.as_bytes(), &all)[0].refs.len(), 1);
+    assert_eq!(read_push(whole.as_bytes(), &all, &[])[0].refs.len(), 1);
     // Without a URL a line belongs to nothing.
-    assert_eq!(read_push(&whole.as_bytes()[5..], &all), []);
-    assert_eq!(read_push(b"Done\n", &all), []);
+    assert_eq!(read_push(&whole.as_bytes()[5..], &all, &[]), []);
+    assert_eq!(read_push(b"Done\n", &all, &[]), []);
 }
 
 // REQ-SYNC-005: words that are not UTF-8 stay readable.
@@ -184,10 +184,13 @@ fn a_line_that_is_not_whole_is_no_result() {
 fn the_words_of_a_remote_can_be_anything() {
     let mut output = format!("To \x1b\n!\t{}:{LEDGER}\t", id('b')).into_bytes();
     output.extend_from_slice(b"\xff\x1b\n");
-    let at = &read_push(&output, &[ledger(None, 'b')])[0];
+    let at = &read_push(&output, &[ledger(None, 'b')], &[])[0];
     assert_eq!(at.url, "\x1b");
     let words = at.refs.values().next();
-    assert_eq!(words, Some(&Answer::NotTaken("\u{fffd}\x1b".to_string())));
+    assert_eq!(
+        words,
+        Some(&Answer::NotTaken(Some("\u{fffd}\x1b".to_string())))
+    );
 }
 
 fn at(url: &str, answers: &[(&Change, Answer)]) -> At {
@@ -201,7 +204,7 @@ fn at(url: &str, answers: &[(&Change, Answer)]) -> At {
 }
 
 fn no() -> Answer {
-    Answer::NotTaken(String::new())
+    Answer::NotTaken(None)
 }
 
 // REQ-SYNC-005: every URL and every ref has its own result.
@@ -216,7 +219,7 @@ fn each_url_has_its_own_block() {
         ledger(Some('a'), 'b'),
         Change::write(session('7'), commit('a'), None),
     );
-    let read = read_push(output.as_bytes(), &[two.clone(), one.clone()]);
+    let read = read_push(output.as_bytes(), &[two.clone(), one.clone()], &[]);
     let created = Answer::Taken(Taken::Created);
     assert_eq!(
         read,
@@ -231,7 +234,10 @@ fn each_url_has_its_own_block() {
             at(
                 "two",
                 &[
-                    (&one, Answer::NotTaken("[remote rejected] (x)".to_string())),
+                    (
+                        &one,
+                        Answer::NotTaken(Some("[remote rejected] (x)".to_string()))
+                    ),
                     (&two, created)
                 ]
             ),
@@ -281,7 +287,7 @@ fn a_change_is_taken_when_every_url_says_so() {
     ] {
         let [one, two] = flags.map(|flag| format!("{flag}\t{b}^0:{name}\tx\n"));
         let output = format!("To x\n{one}{two}");
-        let read = read_push(output.as_bytes(), std::slice::from_ref(&change));
+        let read = read_push(output.as_bytes(), std::slice::from_ref(&change), &[]);
         assert_eq!(is_taken(&change, &read, 1), expected, "{flags:?}");
     }
 }

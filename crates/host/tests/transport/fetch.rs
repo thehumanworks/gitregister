@@ -171,7 +171,7 @@ fn a_remote_that_gives_no_answer_says_why() {
         let ask = [Ask::Ref(RemoteRef::ledger())];
         let why = |error| match error {
             TransportError::Unreachable { why, words } => {
-                assert!(!words.is_empty());
+                assert!(!crate::passed(&words).is_empty());
                 why
             }
             other => panic!("{other:?}"),
@@ -225,7 +225,7 @@ fn a_remote_that_cannot_send_all_is_an_error() {
                 panic!("{failed:?}");
             };
             assert_eq!(commit, one);
-            assert!(!words.is_empty());
+            assert!(!crate::passed(&words).is_empty());
         }
         assert_same(&before, &b.footprint());
     });

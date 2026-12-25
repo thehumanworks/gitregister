@@ -5,10 +5,13 @@
 //! The transport commands of ARCHITECTURE section 5.5 are the ones that reach a remote. They run in exactly the forms that
 //! the core builds, which write nothing to that repository.
 //!
-//! There is one exception to reading: `init` and `uninstall` set and remove the four hooks of gitregister in the
-//! configuration of the repository (ARCHITECTURE section 5.9), and nothing else in it.
+//! There are two exceptions to reading, both in the configuration of the repository: `init` and `uninstall` set and remove
+//! the four hooks of gitregister (ARCHITECTURE section 5.9), and `share` and `fetch` set what gitregister does with a remote
+//! (section 5.5): the keys `share`, `fetch` and `commits` below `register.<remote>`. Nothing else in it is written.
 
+use register_core::event::RemoteName;
 use register_core::install::git::Hook;
+use register_core::sync::Level;
 use register_core::sync::transport::{Command, Operation};
 
 use crate::{HostError, Repo};
@@ -68,6 +71,25 @@ fn changes_own_hook(args: &[&str]) -> bool {
     }
 }
 
+/// Whether a command sets what gitregister does with a remote: to one of the values that the key can have.
+fn sets_own_remote(args: &[&str]) -> bool {
+    let ["config", "--local", key, value] = args else {
+        return false;
+    };
+    let key = key.strip_prefix("register.");
+    let Some((remote, name)) = key.and_then(|key| key.rsplit_once('.')) else {
+        return false;
+    };
+    let is_value = match name {
+        "share" => Level::parse(value).is_ok(),
+        "fetch" => ["true", "false"].contains(value),
+        // The name of a remote can start like an option.
+        "commits" => RemoteName::new(value).is_some() && !value.starts_with('-'),
+        _ => false,
+    };
+    is_value && RemoteName::new(remote).is_some()
+}
+
 /// Options with which some of those commands run programs that the configuration of the repository names.
 const RUN_PROGRAMS: [&str; 3] = ["--textconv", "--ext-diff", "--filters"];
 
@@ -108,8 +130,8 @@ pub(crate) fn writes(args: &[&str]) -> bool {
     args.iter().any(|arg| STORE_WRITERS.contains(arg))
 }
 
-/// Refuses a command on the user's repository that is not known to read only, but for the hooks of gitregister in its
-/// configuration and for the transport commands. The subcommand comes first: no option of Git itself, such as `-c`, can
+/// Refuses a command on the user's repository that is not known to read only, but for the hooks and the remotes of
+/// gitregister in its configuration and for the transport commands. The subcommand comes first: no option of Git itself, such as `-c`, can
 /// stand before it, unless the whole command is one that is built here or in the core.
 pub(crate) fn check(repo: Repo, args: &[&str]) -> Result<(), HostError> {
     let command = args.first().copied().unwrap_or_default();
@@ -132,6 +154,7 @@ pub(crate) fn check(repo: Repo, args: &[&str]) -> Result<(), HostError> {
     if repo == Repo::Store
         || args == HOOK_PROBE
         || changes_own_hook(args)
+        || sets_own_remote(args)
         || transport(repo, args).is_some()
         || (reads && !args.iter().any(is_refused))
     {

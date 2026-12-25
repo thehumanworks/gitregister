@@ -95,6 +95,18 @@ impl Environment {
         layout: &Layout,
     ) {
         self.for_code(command);
+        // What such a command writes to standard error is shown and stored, and a trace has the headers of a request in it.
+        let traces = self.given.keys().filter(|name| {
+            *name == "GIT_CURL_VERBOSE" || name.as_encoded_bytes().starts_with(b"GIT_TRACE")
+        });
+        for trace in traces {
+            command.env_remove(trace);
+        }
+        // The configuration can ask for these three, and it is read before the arguments. Only a variable wins over it, and
+        // an empty one does not.
+        for trace in ["GIT_TRACE2", "GIT_TRACE2_EVENT", "GIT_TRACE2_PERF"] {
+            command.env(trace, "0");
+        }
         // Why a remote gave no answer is in Git's message.
         command.env("LC_ALL", "C");
         if operation == Operation::Look {

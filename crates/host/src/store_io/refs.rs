@@ -2,9 +2,10 @@
 
 use std::collections::BTreeMap;
 
+use register_core::event::RemoteName;
 use register_core::ids::{CommitId, SessionId};
 use register_core::plan::TempRef;
-use register_kernel::names::{LEDGER_REF, parse_session_ref};
+use register_kernel::names::{LEDGER_REF, parse_session_ref, remote_ledger_ref};
 
 use super::{Damage, ObjectKind, Store, StoreError, failed};
 use crate::{Host, Output};
@@ -138,6 +139,16 @@ impl<H: Host> Store<'_, H> {
             }
             None => Err(unexpected),
         }
+    }
+
+    /// The commit that the store keeps as the ledger of a remote, or none when nothing was accepted from it. Whether the store
+    /// still has that commit was not looked at ([`Store::has_commit`]).
+    pub fn remote_ledger(&mut self, remote: &RemoteName) -> Result<Option<CommitId>, StoreError> {
+        // Every name of a remote gives one.
+        let Some(name) = remote_ledger_ref(remote.as_str()) else {
+            return Ok(None);
+        };
+        Ok(self.find(&[&name])?.refs.remove(&name))
     }
 
     /// Where the refs of all sessions point, read at once. A ref that holds no object ID is not there, and what the ID

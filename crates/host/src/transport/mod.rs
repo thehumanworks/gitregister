@@ -10,7 +10,7 @@ mod error;
 mod fetch;
 
 pub use check::{PARTIAL, is_partial_clone};
-pub use error::{NoAnswer, TransportError};
+pub use error::{NoAnswer, TransportError, Words};
 pub use fetch::{Fetched, Wanted};
 
 use std::fmt;
@@ -55,9 +55,8 @@ pub struct Pushed {
     pub at: Vec<At>,
     /// Why a URL has no report, or why the look after the push had no answer. None when neither is so.
     pub no_answer: Option<NoAnswer>,
-    /// What Git and the remote said besides, for a person, with URLs as they may be shown. It can hold anything, so it is
-    /// escaped before it is shown, and never logged.
-    pub words: String,
+    /// What Git and the remote said besides.
+    pub words: Words,
 }
 
 /// Without the words, which come from outside.
@@ -79,11 +78,15 @@ struct Place<'r> {
 }
 
 impl Place<'_> {
-    /// What Git wrote for people, without what is private in the URLs.
-    fn words(&self, output: &Output) -> String {
+    /// What Git wrote for people.
+    fn words(&self, output: &Output) -> Words {
         let words = String::from_utf8_lossy(&output.stderr);
-        let urls = [self.remote.fetch_urls(), self.remote.push_urls()].concat();
-        shown_words(&words, &urls)
+        match shown_words(&words, &self.remote.all_urls()) {
+            Some(words) => Words::Passed(words),
+            None => Words::HeldBack {
+                status: output.status,
+            },
+        }
     }
 }
 
@@ -141,14 +144,14 @@ impl<'h, H: Host> Transport<'h, H> {
                 ends: Vec::new(),
                 at: Vec::new(),
                 no_answer: None,
-                words: String::new(),
+                words: Words::Passed(String::new()),
             });
         }
         let output = self.check_and_push(&place, &changes, lock)?;
-        let at = read_push(&output.stdout, &changes);
+        let at = read_push(&output.stdout, &changes, &place.remote.all_urls());
         let mut words = place.words(&output);
         let urls = place.remote.push_urls().len();
-        let mut no_answer = (at.len() < urls).then(|| NoAnswer::of(&words));
+        let mut no_answer = (at.len() < urls).then(|| NoAnswer::of(&output));
         let is_done = |change: &Change| is_taken(change, &at, urls);
         let asked = changes.iter().filter(|change| !is_done(change));
         let asked: Vec<Ask> = asked
@@ -165,7 +168,7 @@ impl<'h, H: Host> Transport<'h, H> {
             Err(error) => {
                 let why = match error {
                     TransportError::Unreachable { why, words: more } => {
-                        words.push_str(&more);
+                        words.append(more);
                         why
                     }
                     _ => NoAnswer::Other,
@@ -232,8 +235,7 @@ impl<'h, H: Host> Transport<'h, H> {
     fn look_with(&mut self, place: &Place<'_>, asked: &[Ask]) -> Result<Seen, TransportError> {
         let output = self.run(place, What::Look(asked.to_vec()))?;
         if output.status != 0 {
-            let words = place.words(&output);
-            let why = NoAnswer::of(&words);
+            let (why, words) = (NoAnswer::of(&output), place.words(&output));
             return Err(TransportError::Unreachable { why, words });
         }
         Ok(Seen::read(&output.stdout, asked))

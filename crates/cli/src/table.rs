@@ -22,6 +22,8 @@ pub enum Action {
     Resume,
     Private,
     Allow,
+    Share,
+    Fetch,
     Uninstall,
     Hook,
     Drain,
@@ -323,6 +325,17 @@ pub const NOTHING_RUNNING: Opt = Opt {
     summary: "Also remove what a running program could need",
 };
 
+/// The remote whose commits count as published, for one that holds no code.
+pub const COMMITS: Opt = Opt {
+    name: "--commits",
+    value: Some(Place {
+        name: "remote",
+        kind: Kind::Text,
+    }),
+    repeats: false,
+    summary: "Where the code is, if <remote> has none",
+};
+
 /// The one file that a command reads.
 const FILE: Positional = Positional {
     place: Place {
@@ -350,6 +363,17 @@ const SESSION: Positional = Positional {
     required: true,
     repeats: false,
 };
+
+const fn remote(required: bool) -> Positional {
+    Positional {
+        place: Place {
+            name: "remote",
+            kind: Kind::Text,
+        },
+        required,
+        repeats: false,
+    }
+}
 
 pub const COMMANDS: &[Command] = &[
     Command {
@@ -591,6 +615,43 @@ pub const COMMANDS: &[Command] = &[
         help: &[
             "Lets the session be shared when sharing is on, although it was made private or is held back by itself, because it also worked outside this repository. Nothing is sent by this command.",
             "A session is named by its key, which is the agent, a colon and the agent's own ID (my-agent:run_42), or by at least 8 digits of its session ID.",
+        ],
+    },
+    Command {
+        name: "share",
+        action: Action::Share,
+        summary: "Show or choose what a remote receives",
+        positionals: &[
+            remote(true),
+            Positional {
+                place: Place {
+                    name: "level",
+                    kind: Kind::Text,
+                },
+                required: false,
+                repeats: false,
+            },
+        ],
+        options: &[COMMITS],
+        json: true,
+        help: &[
+            "Shows every URL that the remote stands for, what goes there, and what is known of who can read it. With the level ledger or all it then notes that you agree. Nothing is sent by this command, and nothing is ever sent to a remote without it.",
+            "Levels: none, nothing. ledger, which commit belongs to which session, and no text of a person. all, the redacted transcripts too. Without a level it shows the same for the level that is set, and agrees to it again if the URLs have changed.",
+            "--commits is for a remote that holds records and no code: a commit counts as published when it is on a branch or tag of the remote named there.",
+            "'none' stops sharing and removes nothing from the remote. A remote that cannot be used safely is refused with exit status 2, and the message names the setting.",
+        ],
+    },
+    Command {
+        name: "fetch",
+        action: Action::Fetch,
+        summary: "Get what others shared",
+        positionals: &[remote(false)],
+        options: &[],
+        json: true,
+        help: &[
+            "Takes the links and session records that a remote has and merges them into the register of this clone. It sends nothing, needs no 'share', and changes nothing in your repository but one setting: a remote that was named is fetched from then on without its name too.",
+            "What was recorded here is never replaced. A remote whose shared history was replaced, is gone or is not valid is reported, and nothing of it is taken.",
+            "The exit status is 2 when a remote was not done; the others are.",
         ],
     },
     Command {

@@ -11,19 +11,30 @@ mod cleanup;
 pub mod commits;
 pub mod consent;
 mod file;
+mod one_place;
 mod push;
+pub mod receive;
+mod remote_error;
 mod select;
 mod sharing;
 pub mod transport;
+mod trusted;
 mod view;
+pub mod words;
 
-pub use cleanup::{Arrived, Cleanup, arrived, local_cleanup};
+pub use cleanup::{
+    Arrived, Cleanup, arrived, kept_older, local_cleanup, new_conflicts, removed_by_tombstones,
+    to_look_at,
+};
 pub use file::{FileError, Parsed};
+pub use one_place::{Places, SeveralPushUrls, check_one_push_url};
 pub use push::{Left, Push, SessionPush, Tree, Visit, session_push, sessions_to_visit};
+pub use remote_error::{MAX_WORDS_BYTES, Reason, RemoteError, cut_words};
 pub use select::{
     Held, Input, Item, RecordPath, Selection, Sending, Snapshots, Trees, Why, after, select,
 };
 pub use sharing::{Sharing, State, StateFile, States, effective};
+pub use trusted::Trusted;
 
 use std::fmt;
 

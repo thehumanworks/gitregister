@@ -24,6 +24,9 @@ pub enum Unfit {
     HookName,
     /// The remote has no URL in the configuration.
     NoUrl,
+    /// Another remote has the same name but for the case of its letters. Where a file system does not tell the two apart,
+    /// they would have one consent.
+    SameLetters,
     /// A URL is empty, or it is not UTF-8.
     UnclearUrl,
     /// A URL uses the transport `ext::` or `fd::`.
@@ -66,6 +69,9 @@ impl fmt::Display for Refusal {
                 "is a hook that cannot be turned off for one command, because its name has a `=` or is not UTF-8. Give the hook another name"
             }
             Unfit::NoUrl => "is not set, so there is no such remote. Add it with `git remote add`",
+            Unfit::SameLetters => {
+                "is another remote whose name differs from this one only in the case of its letters, and what is agreed for one of them could count for the other. Give one of them another name with `git remote rename`"
+            }
             Unfit::UnclearUrl => {
                 "is empty in one place or is not UTF-8, so it is not clear where the remote is. Remove that entry"
             }
@@ -104,12 +110,19 @@ struct Setting<'a> {
 /// Where a remote is, and whether it may be pushed to. It has no `Debug`, because a URL can hold a password.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Remote {
+    configured: Vec<String>,
     fetch: Vec<String>,
     push: Vec<String>,
+    push_key: &'static str,
     refused_push: Option<Refusal>,
 }
 
 impl Remote {
+    /// Every URL of it, as it is configured and after every rewrite. What Git says can have any of them.
+    pub fn all_urls(&self) -> Vec<String> {
+        [&self.configured[..], &self.fetch, &self.push].concat()
+    }
+
     /// The URLs for fetching, after every rewrite. Git looks at the first one and fetches from it.
     pub fn fetch_urls(&self) -> &[String] {
         &self.fetch
@@ -118,6 +131,11 @@ impl Remote {
     /// The URLs that a push goes to, all of them, after every rewrite.
     pub fn push_urls(&self) -> &[String] {
         &self.push
+    }
+
+    /// The last part of the key that [`Remote::push_urls`] are from: `pushurl`, or `url` when that is not set.
+    pub fn push_key(&self) -> &'static str {
+        self.push_key
     }
 
     /// Whether anything may be sent there. To look and to fetch does no harm all the same.
@@ -185,6 +203,9 @@ impl<'a> Settings<'a> {
         if urls.is_empty() {
             return Err(refuse("url", Unfit::NoUrl));
         }
+        if let Some(other) = self.with_the_letters_of(remote) {
+            return Err(Refusal::new(format!("remote.{other}"), Unfit::SameLetters));
+        }
         let finish = |name, urls: Vec<Vec<u8>>| {
             if urls.iter().any(|url| scheme(url).is_some_and(is_program)) {
                 return Err(refuse(name, Unfit::Program));
@@ -217,11 +238,24 @@ impl<'a> Settings<'a> {
         } else {
             None
         };
+        let configured = urls.iter().chain(&push_urls);
+        let configured = configured.map(|url| String::from_utf8_lossy(url).into_owned());
         Ok(Remote {
+            configured: configured.collect(),
             fetch: finish("url", fetch)?,
             push: finish(name, push)?,
+            push_key: name,
             refused_push,
         })
+    }
+
+    /// Another remote whose name differs from this one only in the case of its letters. A name has no letters but those of
+    /// ASCII.
+    fn with_the_letters_of(&self, remote: &RemoteName) -> Option<&'a str> {
+        let remotes = self.0.iter().filter(|other| other.section == b"remote");
+        let mut names = remotes.filter_map(|other| std::str::from_utf8(other.of).ok());
+        let this = remote.as_str();
+        names.find(|name| *name != this && name.eq_ignore_ascii_case(this))
     }
 
     fn values(

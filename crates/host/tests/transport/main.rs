@@ -8,6 +8,7 @@ mod cleanup;
 mod environment;
 mod errors;
 mod fetch;
+mod forms;
 mod hooks;
 mod limits;
 mod names;
@@ -22,6 +23,7 @@ mod settings;
 mod stored;
 #[path = "../support/mod.rs"]
 mod support;
+mod unwritten;
 mod whole;
 
 use std::io::Write;
@@ -33,7 +35,7 @@ use std::time::{Duration, Instant};
 use register_core::event::RemoteName;
 use register_core::ids::{CommitId, SessionId};
 use register_core::sync::transport::{Ask, Change, RemoteRef, Seen};
-use register_host::transport::{End, Fetched, Pushed, Transport, TransportError, Wanted};
+use register_host::transport::{End, Fetched, Pushed, Transport, TransportError, Wanted, Words};
 use register_host::{Host, Layout, Limits, Locked, Mode, RealHost, StoreError};
 use support::{Footprint, TempDir, git, make_repository, plain_env};
 
@@ -177,6 +179,14 @@ impl Field {
     /// Puts a hook on the remote.
     fn remote_hook(&self, name: &str, body: &str) {
         script(&format!("{}/hooks/{name}", self.remote), body);
+    }
+}
+
+/// The words of Git that are passed on.
+fn passed(words: &Words) -> &str {
+    match words {
+        Words::Passed(words) => words,
+        Words::HeldBack { status } => panic!("held back, status {status}"),
     }
 }
 

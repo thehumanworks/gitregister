@@ -165,7 +165,7 @@ fn size(text: &str) -> Option<u64> {
 }
 
 /// Whether Git takes a value for true.
-fn is_true(value: &[u8]) -> bool {
+pub fn is_true(value: &[u8]) -> bool {
     let is = |word: &str| value.eq_ignore_ascii_case(word.as_bytes());
     !["", "false", "no", "off", "0"].into_iter().any(is)
 }

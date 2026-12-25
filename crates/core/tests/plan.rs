@@ -5,6 +5,7 @@ mod support;
 
 use std::collections::BTreeSet;
 
+use register_core::event::RemoteName;
 use register_core::ids::{CommitId, SessionId, SessionKey, Time};
 use register_core::json::{self, Json, Limits};
 use register_core::ledger::{Content, Leaf, Ledger, MODE_FILE};
@@ -115,6 +116,7 @@ fn refs(ledger: Option<CommitId>, sessions: &[(&str, CommitId)]) -> Refs {
     let sessions = sessions.map(|(session, commit)| (key(session).id().clone(), commit.clone()));
     Refs {
         ledger,
+        remote: None,
         sessions: sessions.collect(),
     }
 }
@@ -915,4 +917,99 @@ fn no_content_can_change_what_a_stream_means() {
             None => expected.is_empty() && plan.is_empty(),
         }
     });
+}
+
+// REQ-SYNC-006, REQ-STORE-007: the ledger of a remote gets a ref of its own, in the transaction that merges it.
+#[test]
+fn the_ledger_of_a_remote_is_kept_beside_the_merge() {
+    let origin = RemoteName::new("origin").unwrap();
+    let (theirs, path, _) = their_ledger();
+    let with = |old: Option<char>, base: Option<char>| {
+        let mut plan = StorePlan::merge(base.map(id), at(AT), id('2'), &theirs);
+        plan.keep_remote_ledger(&origin, old.map(id), Some(id('2')))
+            .unwrap();
+        plan
+    };
+    const NAME: &str = "refs/register/remotes/origin/ledger";
+    let current = |ledger: Option<char>, remote: Option<char>| Refs {
+        remote: remote.map(id),
+        ..refs(ledger.map(id), &[])
+    };
+    let of = |digit| id(digit).as_str().to_string();
+
+    // The first one, into a store without a ledger.
+    let plan = with(None, None);
+    assert_eq!(plan.remote_ref(), Some(NAME));
+    let (input, moves) = transaction(written(&plan, &[], &[]).decide(&current(None, None)));
+    let expected = format!(
+        "start\ncreate refs/register/ledger {two}\ncreate {NAME} {two}\ncommit\n",
+        two = of('2')
+    );
+    assert_eq!(input, expected);
+    assert_eq!((moves.ledger, moves.remote), (Some(id('2')), true));
+
+    // A later one whose records are here already: only the ref of the remote moves.
+    let plan = with(Some('3'), Some('1'));
+    let all = [link('a', AT).path().to_string(), path];
+    let all: Vec<&str> = all.iter().map(String::as_str).collect();
+    let one = written(&plan, &all, &[]);
+    let (input, moves) = transaction(one.decide(&current(Some('1'), Some('3'))));
+    let expected = format!(
+        "start\nverify refs/register/ledger {}\nupdate {NAME} {} {}\ncommit\n",
+        of('1'),
+        of('2'),
+        of('3')
+    );
+    assert_eq!(input, expected);
+    assert_eq!((moves.ledger, moves.remote), (None, true));
+    // What was done before is not done again, and nothing goes on from another commit than the planned one.
+    let decide = |remote| one.decide(&current(Some('1'), remote));
+    assert_eq!(decide(Some('2')), Decision::Nothing);
+    assert_eq!(decide(Some('4')), Decision::Moved);
+    assert_eq!(decide(None), Decision::Moved);
+    assert_eq!(one.decide(&current(Some('5'), Some('3'))), Decision::Moved);
+
+    // With the ref in place already, the rest is still done.
+    let one = written(&plan, &all[..1], &[id('6')]);
+    let (input, moves) = transaction(one.decide(&current(Some('1'), Some('2'))));
+    assert!(!input.contains(NAME), "{input}");
+    assert_eq!((moves.ledger, moves.remote), (Some(id('6')), false));
+}
+
+// REQ-LEDGER-005, REQ-SYNC-006: also a remote without a record is kept, and one can be forgotten.
+#[test]
+fn a_plan_can_be_about_nothing_but_the_ledger_of_a_remote() {
+    let origin = RemoteName::new("origin").unwrap();
+    let empty = Ledger::new();
+    let mut plan = StorePlan::merge(None, at(AT), id('2'), &empty);
+    assert!(plan.is_empty());
+    assert_eq!(plan.remote_ref(), None);
+    plan.keep_remote_ledger(&origin, None, Some(id('2')))
+        .unwrap();
+    assert!(!plan.is_empty());
+    assert_eq!(stream(&plan, &[]), None);
+    let (input, moves) = transaction(written(&plan, &[], &[]).decide(&Refs::default()));
+    let expected = format!(
+        "start\nverify refs/register/ledger\ncreate refs/register/remotes/origin/ledger {}\ncommit\n",
+        id('2').as_str()
+    );
+    assert_eq!(input, expected);
+    assert_eq!((moves.ledger, moves.remote), (None, true));
+
+    let mut plan = StorePlan::records(None, at(AT), Word::Records, []);
+    plan.keep_remote_ledger(&origin, Some(id('2')), None)
+        .unwrap();
+    let there = Refs {
+        remote: Some(id('2')),
+        ..Refs::default()
+    };
+    let (input, moves) = transaction(written(&plan, &[], &[]).decide(&there));
+    let expected = format!(
+        "start\nverify refs/register/ledger\noption no-deref\ndelete refs/register/remotes/origin/ledger {}\ncommit\n",
+        id('2').as_str()
+    );
+    assert_eq!(input, expected);
+    assert!(moves.remote);
+    let gone = written(&plan, &[], &[]).decide(&Refs::default());
+    assert_eq!(gone, Decision::Nothing);
 }

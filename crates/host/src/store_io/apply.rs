@@ -254,7 +254,12 @@ impl<H: Host> Store<'_, H> {
 /// The names of the refs that a plan is about.
 fn names_of<'p>(plan: &'p StorePlan<'_>) -> Vec<&'p str> {
     let sessions = plan.session_refs().map(|(_, name)| name);
-    [LEDGER_REF].into_iter().chain(sessions).collect()
+    let remote = plan.remote_ref();
+    [LEDGER_REF]
+        .into_iter()
+        .chain(remote)
+        .chain(sessions)
+        .collect()
 }
 
 /// The refs that a plan is about, among those that were found.
@@ -262,6 +267,7 @@ fn refs_of(plan: &StorePlan<'_>, mut found: Found) -> Refs {
     let sessions = plan.session_refs();
     Refs {
         ledger: found.refs.remove(LEDGER_REF),
+        remote: plan.remote_ref().and_then(|name| found.refs.remove(name)),
         sessions: sessions
             .filter_map(|(id, name)| Some((id.clone(), found.refs.remove(name)?)))
             .collect(),

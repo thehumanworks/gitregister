@@ -5,7 +5,7 @@ use std::fmt;
 use register_core::ids::CommitId;
 use register_core::sync::transport::{Refusal, RemoteRef};
 
-use crate::{HostError, StoreError};
+use crate::{HostError, Output, StoreError};
 
 /// Why a remote gave no answer. This is for advice alone: what is done next is the same for all of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,14 +20,36 @@ pub enum NoAnswer {
 
 impl NoAnswer {
     /// What Git's words about its own failure say. They are the same in every version that is supported, and they are not
-    /// the answer of a remote to a push, which nothing here reads.
-    pub(super) fn of(words: &str) -> NoAnswer {
+    /// the answer of a remote to a push, which nothing here reads. They are read as Git wrote them: of the words that may be
+    /// shown, a user name can have taken a part away.
+    pub(super) fn of(output: &Output) -> NoAnswer {
+        let words = String::from_utf8_lossy(&output.stderr);
         if words.contains("terminal prompts disabled") {
             NoAnswer::PasswordWanted
         } else if words.contains("does not appear to be a git repository") {
             NoAnswer::NoRepository
         } else {
             NoAnswer::Other
+        }
+    }
+}
+
+/// What Git and a remote said, for a person. It has no `Debug` of its own, because it comes from outside.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Words {
+    /// This, as [`shown_words`](register_core::sync::transport::shown_words) has it. It can hold anything, so it is escaped
+    /// before it is shown, and never logged.
+    Passed(String),
+    /// Nothing of it is passed on, because a URL of the remote has a password in it, or a name that is not plain. Git ended
+    /// with this status.
+    HeldBack { status: i32 },
+}
+
+impl Words {
+    /// Adds what a later command for the same remote said. Of two that are held back the first one counts.
+    pub(super) fn append(&mut self, more: Words) {
+        if let (Words::Passed(words), Words::Passed(more)) = (self, more) {
+            words.push_str(&more);
         }
     }
 }
@@ -41,11 +63,13 @@ pub enum TransportError {
     Store(StoreError),
     /// Nothing is done with this remote, because of the configuration. No Git that could write was started.
     Refused(Refusal),
-    /// The remote gave no answer. The words are Git's, for a person, with URLs as they may be shown. They can hold
-    /// anything, so they are escaped before they are shown, and never logged.
-    Unreachable { why: NoAnswer, words: String },
-    /// The remote has the commit, and Git could not fetch it. The words are as above.
-    NotFetched { commit: CommitId, words: String },
+    /// The remote gave no answer. The words are Git's.
+    Unreachable { why: NoAnswer, words: Words },
+    /// The remote has the commit, and Git could not fetch it. The words are Git's.
+    NotFetched { commit: CommitId, words: Words },
+    /// Git could not finish a fetch, and nothing can be written to this directory of the store. That is no fault of the
+    /// remote.
+    StoreNotWritten { directory: String },
     /// Something that the commit needs is neither on the remote nor here. The object is the first one that is missing,
     /// when Git can name it.
     Incomplete {
@@ -107,6 +131,10 @@ impl fmt::Debug for TransportError {
                 .debug_struct("NotFetched")
                 .field("commit", commit)
                 .finish_non_exhaustive(),
+            TransportError::StoreNotWritten { directory } => f
+                .debug_struct("StoreNotWritten")
+                .field("directory", directory)
+                .finish(),
             TransportError::Incomplete { commit, missing } => f
                 .debug_struct("Incomplete")
                 .field("commit", commit)
@@ -147,12 +175,16 @@ impl fmt::Display for TransportError {
             TransportError::Host(error) => write!(f, "{error}"),
             TransportError::Store(error) => write!(f, "{error}"),
             TransportError::Refused(refusal) => write!(f, "{refusal}."),
-            TransportError::Unreachable { why, .. } => f.write_str(match why {
+            TransportError::Unreachable { why, words } => f.write_str(match why {
                 NoAnswer::NoRepository => {
                     "There is no Git repository at the address of the remote. Check it with `git remote -v`."
                 }
                 NoAnswer::PasswordWanted => {
                     "The remote asks for a user name or a password, which a command in the background cannot give. Run `git register sync` yourself, or set up a credential helper."
+                }
+                // Whoever says that words are held back says what shows them.
+                NoAnswer::Other if matches!(words, Words::HeldBack { .. }) => {
+                    "The remote gave no answer."
                 }
                 NoAnswer::Other => {
                     "The remote gave no answer. Try `git ls-remote` with its name."
@@ -162,6 +194,10 @@ impl fmt::Display for TransportError {
                 f,
                 "Git could not fetch {} from the remote, although it is there. Run the command again.",
                 commit.as_str()
+            ),
+            TransportError::StoreNotWritten { directory } => write!(
+                f,
+                "The store of this clone cannot be written, so nothing was fetched: no file can be made in {directory:?}. Check that the directory is there, its permissions and the free space on its disk, then run the command again."
             ),
             TransportError::Incomplete { commit, missing } => {
                 write!(f, "The remote did not send all of {}", commit.as_str())?;

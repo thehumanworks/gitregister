@@ -31,7 +31,7 @@ use crate::{Fixture, git, make, real, run_on};
 const OLD_GIT: &str = "GITREGISTER_TEST_OLD_GIT";
 
 /// The Git on the path, and the old one if there is one to test with.
-fn gits() -> Vec<PathBuf> {
+pub fn gits() -> Vec<PathBuf> {
     let path = std::env::var_os("PATH").unwrap();
     let git = std::env::split_paths(&path).map(|dir| dir.join("git"));
     let git = git.into_iter().find(|git| git.is_file()).unwrap();

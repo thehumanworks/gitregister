@@ -95,7 +95,10 @@ fn each_change_of_a_push_ends_by_itself() {
         assert_eq!(names, changes.iter().map(Change::name).collect::<Vec<_>>());
         assert_eq!(field.value(session('9').as_str()), two.as_str());
         assert_eq!(field.value(session('7').as_str()), one.as_str());
-        assert!(pushed.words.contains("no"), "what the hook said is kept");
+        assert!(
+            crate::passed(&pushed.words).contains("no"),
+            "what the hook said is kept"
+        );
         let nothing = a.push(&[]).unwrap();
         assert_eq!(
             (nothing.ends.len(), nothing.at.len(), nothing.no_answer),
@@ -150,7 +153,7 @@ fn a_remote_that_moved_before_the_push_is_told_from_one_that_refuses() {
             let pushed = a.push(&[write(&next, Some(&theirs))]).unwrap();
             assert_eq!(pushed.ends, [(ledger.clone(), End::Refused)], "{hook}");
             assert!(matches!(pushed.at[0].refs[&ledger], Answer::NotTaken(_)));
-            assert!(pushed.words.contains("complaint"));
+            assert!(crate::passed(&pushed.words).contains("complaint"));
             assert_eq!(
                 a.push_one(Change::write(session('8'), next.clone(), None)),
                 End::Refused
@@ -292,7 +295,7 @@ fn a_push_is_told_although_the_look_after_it_fails() {
         assert_eq!(pushed.at.len(), 2);
         assert_eq!(pushed.at[0].refs[&ledger], taken);
         assert_ne!(pushed.at[1].refs[&ledger], taken);
-        assert!(pushed.words.contains("nowhere"));
+        assert!(crate::passed(&pushed.words).contains("nowhere"));
         assert_eq!(field.value(LEDGER), one.as_str());
     });
 }
@@ -351,7 +354,7 @@ fn a_branch_that_is_called_like_the_ledger_is_no_ledger() {
         let change = Change::write(RemoteRef::ledger(), two, Some(one.clone()));
         let pushed = a.push(&[change]).unwrap();
         assert_eq!(pushed.ends[0].1, End::Refused);
-        assert!(!pushed.words.is_empty());
+        assert!(!crate::passed(&pushed.words).is_empty());
         for name in [LEDGER, &branch] {
             assert_eq!(field.value(name), one.as_str());
         }

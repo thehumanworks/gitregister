@@ -626,3 +626,63 @@ fn only_commands_that_read_run_on_the_code_repository() {
     }
     assert_eq!(Footprint::of(&code), before);
 }
+
+// REQ-SYNC-001, REQ-STORE-004: of what gitregister does with a remote, three keys can be written, each to its own values.
+#[test]
+fn the_configuration_takes_what_is_done_with_a_remote() {
+    let (_dir, code) = with_repository();
+    let config = format!("{code}/.git/config");
+    let before = fs::read(&config).unwrap();
+    let mut host = host(&code);
+    let mut fake = FakeHost::new();
+    let set = |key: &'static str, value: &'static str| ["config", "--local", key, value];
+    let refused = [
+        set("register.origin.auto", "true"),
+        set("register.origin.share", "most"),
+        set("register.origin.share", ""),
+        set("register.origin.share", "--unset"),
+        set("register.origin.fetch", "yes"),
+        set("register.origin.commits", "a b"),
+        set("register.origin.commits", "--unset"),
+        set("register.origin.commits", "-x"),
+        set("register.origin.Share", "all"),
+        set("register.share", "all"),
+        set("register..share", "all"),
+        set("register.a b.share", "all"),
+        set("register.a/b.share", "all"),
+        set("register.a\n.share", "all"),
+        set("remote.origin.fetch", "true"),
+        set("registers.origin.share", "all"),
+        ["config", "--global", "register.origin.share", "all"],
+        ["config", "--add", "register.origin.share", "all"],
+        ["config", "--local", "--unset-all", "register.origin.share"],
+    ];
+    let shorter: [&[&str]; 3] = [
+        &["config", "register.origin.share", "all"],
+        &["config", "--local", "register.origin.share"],
+        &["config", "--local", "register.origin.share", "all", "none"],
+    ];
+    let refused = refused.iter().map(<[&str; 4]>::as_slice);
+    for args in refused.chain(shorter) {
+        let command = args[0].to_string();
+        let refusal = Err(HostError::NotReading { command });
+        assert_eq!(host.git(Repo::Code, args, b""), refusal, "{args:?}");
+        assert_eq!(fake.git(Repo::Code, args, b""), refusal, "{args:?}");
+    }
+    assert_eq!(fs::read(&config).unwrap(), before);
+
+    for (key, value) in [
+        ("register.origin.share", "none"),
+        ("register.origin.share", "ledger"),
+        ("register.origin.share", "all"),
+        ("register.origin.fetch", "false"),
+        ("register.origin.fetch", "true"),
+        ("register.origin.commits", "code.v2_x-y"),
+        // The dots belong to the name.
+        ("register.a.share.b.share", "all"),
+    ] {
+        assert_eq!(status(&mut host, Repo::Code, &set(key, value)), 0);
+        let read = ask(&mut host, Repo::Code, &["config", "--get", key], b"");
+        assert_eq!(read, format!("{value}\n"));
+    }
+}

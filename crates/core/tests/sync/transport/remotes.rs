@@ -300,6 +300,48 @@ fn a_remote_that_is_nowhere_is_refused() {
     }
 }
 
+// REQ-SYNC-001: where the case of a letter does not count in a file name, both would have one consent.
+#[test]
+fn two_remotes_that_differ_only_in_the_case_of_letters_are_refused() {
+    let url = "remote.origin.url=/x";
+    for other in ["remote.Origin.url=/y", "remote.ORIGIN.fetch=+a:b"] {
+        let (name, _) = other.rsplit_once('.').unwrap();
+        let expected = Some((name.to_string(), Unfit::SameLetters));
+        assert_eq!(refused(&[url, other]), expected);
+        assert_eq!(refused(&[other, url]), expected);
+        let said = origin(&[url, other]).err().unwrap().to_string();
+        assert!(
+            said.contains("case of its letters") && said.contains("git remote rename"),
+            "{said}"
+        );
+    }
+    for other in [
+        "remote.origin.pushurl=/y",
+        "remote.Origin2.url=/y",
+        "register.Origin.share=all",
+        "url.Origin.insteadof=/z",
+        "remote.Origin=/y",
+    ] {
+        assert_eq!(refused(&[url, other]), None, "{other}");
+    }
+    // It is no remote at all, whatever the other one is.
+    let expected = Some(("remote.origin.url".to_string(), Unfit::NoUrl));
+    assert_eq!(refused(&["remote.Origin.url=/y"]), expected);
+}
+
+// REQ-PRIV-001, ARCHITECTURE section 5.5: what is private can be in a URL as it is configured, and in what Git makes of it.
+#[test]
+fn a_remote_has_its_urls_before_and_after_every_rewrite() {
+    let all = |entries: &[&str]| origin(entries).ok().unwrap().all_urls();
+    let [url, push] = ["remote.origin.url=a:x", "remote.origin.pushurl=a:y"];
+    let [instead, of_push] = ["url.b:.insteadof=a:", "url.c:.pushinsteadof=a:"];
+    assert_eq!(all(&[url]), ["a:x", "a:x", "a:x"]);
+    let rewritten = all(&[url, instead, of_push]);
+    assert_eq!(rewritten, ["a:x", "b:x", "c:x"]);
+    let both = all(&[url, push, instead, of_push]);
+    assert_eq!(both, ["a:x", "a:y", "b:x", "b:y"]);
+}
+
 // REQ-NFR-008: an entry that breaks off is none.
 #[test]
 fn entries_that_are_not_whole_are_passed_over() {

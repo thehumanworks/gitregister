@@ -17,6 +17,7 @@ use std::fmt;
 use register_kernel::names::{self, FORMAT_PATH, SESSION_FORMAT, SessionPath};
 use register_kernel::redact::Redacted;
 
+use crate::event::RemoteName;
 use crate::ids::{CommitId, SessionId, SessionKey, Time};
 use crate::ledger::{Content, Leaf, Ledger, MODE_FILE};
 use crate::record::{Manifest, Record};
@@ -89,6 +90,7 @@ pub struct StorePlan<'a> {
     base: Option<CommitId>,
     at: Time,
     addition: Addition<'a>,
+    remote: Option<RemoteChange>,
     sessions: BTreeMap<SessionId, SessionChange<'a>>,
 }
 
@@ -103,6 +105,17 @@ enum Addition<'a> {
         parent: CommitId,
         theirs: &'a Ledger,
     },
+}
+
+/// What happens to the ref that keeps the ledger of a remote.
+#[derive(Clone)]
+struct RemoteChange {
+    /// The name of the ref.
+    name: String,
+    /// The commit that the change was computed from.
+    old: Option<CommitId>,
+    /// The commit that takes its place, or none when the ref is deleted.
+    new: Option<CommitId>,
 }
 
 /// What happens to the ref of a session.
@@ -150,6 +163,7 @@ impl<'a> StorePlan<'a> {
             base,
             at,
             addition: Addition::Records { word, records },
+            remote: None,
             sessions: BTreeMap::new(),
         }
     }
@@ -166,8 +180,21 @@ impl<'a> StorePlan<'a> {
             base,
             at,
             addition: Addition::Merge { parent, theirs },
+            remote: None,
             sessions: BTreeMap::new(),
         }
+    }
+
+    /// Adds that the store keeps `new` as the ledger of `remote`, where it had `old`. Without `new` it keeps none.
+    pub fn keep_remote_ledger(
+        &mut self,
+        remote: &RemoteName,
+        old: Option<CommitId>,
+        new: Option<CommitId>,
+    ) -> Result<(), PlanError> {
+        let name = names::remote_ledger_ref(remote.as_str()).ok_or(PlanError::NoName)?;
+        self.remote = Some(RemoteChange { name, old, new });
+        Ok(())
     }
 
     /// Adds that `session`, whose ref was at `old`, holds exactly `snapshots`. The error is that they are not a valid
@@ -229,6 +256,11 @@ impl<'a> StorePlan<'a> {
         ledger.files().filter(|(path, _)| *path != FORMAT_PATH)
     }
 
+    /// The ref for the ledger of a remote, when the plan is about one.
+    pub fn remote_ref(&self) -> Option<&str> {
+        self.remote.as_ref().map(|remote| remote.name.as_str())
+    }
+
     /// The refs of the sessions that the plan changes, by session ID.
     pub fn session_refs(&self) -> impl Iterator<Item = (&SessionId, &str)> {
         let changes = self.sessions.iter();
@@ -237,7 +269,7 @@ impl<'a> StorePlan<'a> {
 
     /// True when there is nothing to write.
     pub fn is_empty(&self) -> bool {
-        self.sessions.is_empty() && self.files().next().is_none()
+        self.remote.is_none() && self.sessions.is_empty() && self.files().next().is_none()
     }
 
     /// The word in the message of the ledger commit.

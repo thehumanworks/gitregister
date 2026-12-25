@@ -16,6 +16,7 @@ mod plant;
 mod race;
 mod read;
 mod reader;
+mod remote;
 #[path = "../support/running.rs"]
 mod running;
 mod session;

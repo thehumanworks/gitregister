@@ -52,6 +52,8 @@ pub struct Disturbed {
     pub in_writes: Duration,
     /// How often a lock was asked for.
     pub locked: usize,
+    /// How many commands of Git there were before each time.
+    pub git_before_lock: Vec<usize>,
     /// How often the lock is still found busy.
     pub busy: usize,
     /// Whether the filesystem has no locks.
@@ -106,6 +108,7 @@ impl Disturbed {
             in_git: Duration::ZERO,
             in_writes: Duration::ZERO,
             locked: 0,
+            git_before_lock: Vec::new(),
             busy: 0,
             without_locks: false,
             pauses: 0,
@@ -349,7 +352,9 @@ impl Host for &mut Disturbed {
     }
 
     fn append(&mut self, path: &str, line: &[u8]) -> Result<(), HostError> {
-        assert!(self.drains, "wrote to {path}");
+        // An empty file that is made to see whether the store can be written, and removed at once, needs no sync.
+        let is_probe = path.ends_with("/tmp_gitregister") && line.is_empty();
+        assert!(self.drains || is_probe, "wrote to {path}");
         self.changes.push(self.calls + 1);
         self.whole(|host| host.append(path, line))
     }
@@ -428,6 +433,7 @@ impl Host for &mut Disturbed {
 
     fn try_lock(&mut self, path: &str) -> Result<Locked, HostError> {
         self.locked += 1;
+        self.git_before_lock.push(self.git.len());
         if self.busy > 0 {
             self.busy -= 1;
             return busy(&mut self.host, path);

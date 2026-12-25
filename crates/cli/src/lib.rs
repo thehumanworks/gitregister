@@ -20,6 +20,7 @@ mod config;
 mod content;
 mod doctor;
 pub mod drain;
+mod fetch;
 pub mod help;
 mod hook;
 mod import;
@@ -39,9 +40,11 @@ mod real_paths;
 mod redact;
 mod repair;
 pub mod sessions;
+mod share;
 mod show;
 mod source;
 pub mod status;
+pub mod sync;
 pub mod table;
 mod transcript;
 mod uninstall;
@@ -257,6 +260,19 @@ fn answer<M: Machine>(
         }),
         Action::Allow => with(machine(), program, |machine| {
             private::run(machine, State::Allow, file(request), program)
+        }),
+        Action::Share => with(machine(), program, |machine| {
+            let mut given = texts(request.positionals.iter()).into_iter();
+            let asked = share::Asked {
+                remote: given.next().unwrap_or_default(),
+                level: given.next(),
+                commits: text(request.values(&table::COMMITS).next()),
+            };
+            share::run(machine, &asked, program)
+        }),
+        Action::Fetch => with(machine(), program, |machine| {
+            let remote = text(request.positionals.first());
+            fetch::run(machine, remote, Limits::default(), program)
         }),
         Action::Uninstall => with(machine(), program, |machine| {
             let asked = uninstall::Asked {

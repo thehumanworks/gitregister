@@ -7,6 +7,7 @@
 
 mod command;
 mod listing;
+mod printed;
 mod remote;
 mod report;
 mod url;
@@ -15,6 +16,7 @@ pub use command::{Change, Command, HookName, Offer, Operation, What};
 pub use listing::{Ask, Seen};
 pub use remote::{READ_SETTINGS, Refusal, Remote, Settings, Unfit};
 pub use report::{Answer, At, Ending, Taken, ending, is_taken, moved_or_refused, read_push};
+pub(super) use url::is_shown_url;
 pub use url::{shown_url, shown_words};
 
 use register_kernel::names;

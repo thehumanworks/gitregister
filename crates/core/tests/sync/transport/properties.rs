@@ -129,7 +129,7 @@ fn check_answers(holds: impl Fn(&[u8]) -> bool) {
         let seen = Seen::read(output, &everything());
         listings.set(listings.get() + u64::from(seen.at(&ledger).is_some()));
         let says_yes = |at: &At| matches!(at.refs.get(&ledger), Some(Answer::Taken(_)));
-        yes.set(yes.get() + u64::from(read_push(output, &asked()).iter().any(says_yes)));
+        yes.set(yes.get() + u64::from(read_push(output, &asked(), &[]).iter().any(says_yes)));
         holds(output)
     });
     let (listings, yes) = (listings.get(), yes.get());
@@ -173,7 +173,7 @@ fn what_is_found_stands_in_a_whole_line() {
                 .iter()
                 .any(|line| line.starts_with(&branch) || line.starts_with(&tag))
         });
-        let read = read_push(output, &asked());
+        let read = read_push(output, &asked(), &[]);
         let urls = lines.iter().filter(|line| line.starts_with(b"To "));
         let is_reported = read.iter().flat_map(|at| &at.refs).all(|(name, answer)| {
             let to = format!(":{}\t", name.as_str()).into_bytes();
@@ -226,7 +226,7 @@ fn a_longer_name_never_matches() {
         let pushed = [b"To x\n*\t", id.as_bytes(), b":", name, b"\tx\n"].concat();
         let ledger = RemoteRef::ledger();
         Seen::read(&listed, &everything()).at(&ledger).is_none()
-            && read_push(&pushed, &asked())
+            && read_push(&pushed, &asked(), &[])
                 .iter()
                 .all(|at| at.refs.is_empty())
     });
@@ -313,7 +313,7 @@ fn any_arguments_are_a_command_only_when_it_would_make_them() {
 fn any_report_is_judged_by_its_flags_and_the_look() {
     let judged = [Cell::new(0u64), Cell::new(0u64)];
     check_answers(|output| {
-        let report = read_push(output, &asked());
+        let report = read_push(output, &asked(), &[]);
         let [change, _] = asked();
         // What stands in the blocks, read once more in another way: from each line `To` to the next.
         let text = String::from_utf8_lossy(output);

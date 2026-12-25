@@ -253,7 +253,7 @@ fn a_push_that_git_does_not_start_is_no_success() {
             .push(&[Change::write(RemoteRef::ledger(), one, None)])
             .unwrap();
         assert_eq!(pushed.ends[0].1, End::Refused);
-        assert!(pushed.no_answer.is_some() && !pushed.words.is_empty());
+        assert!(pushed.no_answer.is_some() && !crate::passed(&pushed.words).is_empty());
         assert_eq!(field.value(LEDGER), "");
     });
 }

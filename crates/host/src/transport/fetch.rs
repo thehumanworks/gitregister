@@ -20,6 +20,10 @@ use crate::{Host, Limits, Locked, Repo, Store, StoreError};
 /// from a program.
 const BYTES_AT_ONCE: u64 = 64 * 1024 * 1024;
 
+/// The name of the file that is made to see whether the store can be written. It has this name from the start, so that
+/// `git prune` removes it, as every file here that begins with `tmp_`, when a look at the store was ended in between.
+const PROBE: &str = "tmp_gitregister";
+
 /// The name of a transcript in the tree of its snapshot (FORMATS section 4).
 const TRANSCRIPT: &str = "transcript";
 
@@ -95,6 +99,7 @@ impl<H: Host> Transport<'_, H> {
         let offer = wanted.tip.cloned().map_or(Offer::Nothing, Offer::Tip);
         let output = self.run(&place, What::Fetch(wanted.name.clone(), offer))?;
         if output.status != 0 {
+            self.check_store()?;
             // It can have sent all of a large ledger. The next run of the caller tries again.
             let words = place.words(&output);
             let ended = self.look_for(&place, wanted)?;
@@ -116,12 +121,40 @@ impl<H: Host> Transport<'_, H> {
         // The code repository has a part of it, and Git took that for all of it. Now everything comes from the remote. The
         // status says nothing here; what the store has does.
         let everything = What::Fetch(wanted.name.clone(), Offer::Alone);
-        self.run(&place, everything)?;
+        let output = self.run(&place, everything)?;
         if self.is_whole(wanted.name, wanted.commit, None)? {
             return Ok(Fetched::Whole);
         }
+        if output.status != 0 {
+            self.check_store()?;
+        }
         let ended = self.look_for(&place, wanted)?;
         ended.ok_or(TransportError::Incomplete { commit, missing })
+    }
+
+    /// Whether the store can be written, after a Git that writes to it has failed. That is tried and not read from what Git
+    /// says. A disk that is full can still take an empty file, and is not noticed here.
+    fn check_store(&mut self) -> Result<(), TransportError> {
+        let objects = format!("{}/objects", self.layout.store());
+        let packs = format!("{objects}/pack");
+        for directory in [&objects, &packs] {
+            let probe = format!("{directory}/{PROBE}");
+            // One that was left behind would hide that a new one cannot be made.
+            let removed = self.host.remove_file(&probe);
+            // To append makes the file at once under its name, and no directory for it.
+            match removed.and_then(|()| self.host.append(&probe, b"")) {
+                // One that cannot be removed, or that somebody else has removed, was made all the same.
+                Ok(()) => drop(self.host.remove_file(&probe)),
+                // Git makes the one for packs itself, and a store without the other one is none.
+                Err(error) if directory == &packs && error.is_not_found() => {}
+                Err(_) => {
+                    return Err(TransportError::StoreNotWritten {
+                        directory: directory.clone(),
+                    });
+                }
+            }
+        }
+        Ok(())
     }
 
     /// What became of the ref when the commit did not come, or none when it is still there.
@@ -168,7 +201,10 @@ impl<H: Host> Transport<'_, H> {
             let (now, later) = rest.split_at(how_many(rest));
             let ids: Vec<&str> = now.iter().map(|(id, _)| *id).collect();
             let pack = self.ask("pack-objects", &PACK_FROM_BOTH, &lines(&ids))?;
-            self.ask("index-pack", &["index-pack", "--stdin"], &pack)?;
+            if let Err(error) = self.ask("index-pack", &["index-pack", "--stdin"], &pack) {
+                self.check_store()?;
+                return Err(error);
+            }
             rest = later;
         }
         Ok(Filled::Yes)

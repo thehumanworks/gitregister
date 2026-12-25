@@ -8,7 +8,7 @@ use register_host::transport::{End, NoAnswer, PARTIAL, Pushed, Transport, Transp
 use register_host::{HostError, Locked, Output, Repo};
 
 use crate::answers::{answer, commit, expect, expect_store, layout, machine};
-use crate::{Field, LEDGER, each_git, origin, script, session};
+use crate::{Field, LEDGER, each_git, origin, passed, script, session};
 
 /// The line of a change that was taken, or of one that was not.
 fn line(flag: char, change: &Change, words: &str) -> String {
@@ -215,13 +215,21 @@ fn a_look_that_fails_takes_no_result_away() {
             "Done\n",
         ];
         let pushing = What::Push(changes.clone());
-        expect(&mut host, pushing, answer(1, &report.concat()));
+        let said_by_look = looked
+            .as_ref()
+            .map_or(Vec::new(), |output| output.stderr.clone());
+        let mut reported = answer(1, &report.concat()).unwrap();
+        reported.stderr = b"no hook\n".to_vec();
+        expect(&mut host, pushing, Ok(reported));
         expect(&mut host, What::Look(vec![Ask::Ref(session('8'))]), looked);
         let pushed = push(&mut host, &changes).unwrap();
         let ends = [(session('7'), End::Taken), (session('8'), End::NotKnown)];
         assert_eq!(pushed.ends, ends);
         assert_eq!(pushed.no_answer, Some(why));
         assert_eq!(pushed.at.len(), 1);
+        // What both said is there for a person.
+        let said = [b"no hook\n".to_vec(), said_by_look].concat();
+        assert_eq!(passed(&pushed.words).as_bytes(), said);
     }
     // Where the push reported nothing either, there is nothing to tell.
     let mut host = before();

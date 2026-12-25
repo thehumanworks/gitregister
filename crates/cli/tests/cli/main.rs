@@ -7,6 +7,7 @@ mod disturbed;
 mod doctor;
 mod drain;
 mod excluded;
+mod fetch;
 mod held;
 mod hook;
 mod import;
@@ -32,6 +33,8 @@ mod pause;
 mod plant;
 mod private;
 mod processes;
+#[path = "../../../core/tests/support/mod.rs"]
+mod random;
 mod ranges;
 mod recorded;
 mod redact;
@@ -42,6 +45,7 @@ mod scope;
 mod secrets;
 mod sessions;
 mod shapes;
+mod share;
 mod show;
 mod status;
 #[path = "../../../host/tests/support/mod.rs"]

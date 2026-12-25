@@ -80,6 +80,8 @@ impl TempRef {
 pub struct Refs {
     /// The commit of the ledger.
     pub ledger: Option<CommitId>,
+    /// The commit that the store keeps as the ledger of the remote that the plan is about.
+    pub remote: Option<CommitId>,
     /// The commit of each session that has one. Sessions that the plan does not change are not looked at.
     pub sessions: BTreeMap<SessionId, CommitId>,
 }
@@ -89,6 +91,8 @@ pub struct Refs {
 pub struct Moves {
     /// The new ledger, when it moves.
     pub ledger: Option<CommitId>,
+    /// Whether the ref for the ledger of a remote moves.
+    pub remote: bool,
     /// Each session that changes with its new commit, or none when its ref is deleted.
     pub sessions: BTreeMap<SessionId, Option<CommitId>>,
 }
@@ -134,13 +138,18 @@ impl Written<'_> {
                 }
             })
             .collect();
-        if self.added.is_empty() && sessions.iter().all(|step| step.is_done) {
+        // None too when that ref is as the plan wants it.
+        let remote = self.plan.remote.as_ref();
+        let remote = remote.filter(|change| current.remote != change.new);
+        if self.added.is_empty() && remote.is_none() && sessions.iter().all(|step| step.is_done) {
             return Decision::Nothing;
         }
         let is_as_planned = |step: &Step<'_>| {
             step.is_done || current.sessions.get(step.id) == step.change.old.as_ref()
         };
-        if current.ledger.as_ref() != self.plan.base() || !sessions.iter().all(is_as_planned) {
+        let has_moved = current.ledger.as_ref() != self.plan.base()
+            || remote.is_some_and(|change| current.remote != change.old);
+        if has_moved || !sessions.iter().all(is_as_planned) {
             return Decision::Moved;
         }
 
@@ -153,8 +162,11 @@ impl Written<'_> {
         let mut transaction = Transaction::new();
         match ledger {
             Some(new) => transaction.change(LEDGER_REF, Some(new), self.plan.base()),
-            // The sessions were planned from this ledger, so it must still be there.
+            // The rest was planned from this ledger, so it must still be there.
             None => transaction.verify(LEDGER_REF, self.plan.base()),
+        }
+        if let Some(change) = remote {
+            transaction.change(&change.name, change.new.as_ref(), change.old.as_ref());
         }
         for step in &sessions {
             let name = &step.change.name;
@@ -173,6 +185,7 @@ impl Written<'_> {
             input: transaction.finish(),
             moves: Moves {
                 ledger: ledger.cloned(),
+                remote: remote.is_some(),
                 sessions: moving
                     .map(|step| (step.id.clone(), step.new.cloned()))
                     .collect(),

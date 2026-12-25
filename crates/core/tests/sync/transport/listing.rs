@@ -111,3 +111,32 @@ fn a_line_that_is_not_whole_is_nothing() {
     let found = Seen::read(&output, &everything());
     assert_eq!((found.refs().len(), found.heads().len()), (1, 1));
 }
+
+// REQ-SYNC-009: Git takes a push to the ledger for one to such a branch, so a caller can ask whether there is one.
+#[test]
+fn a_branch_that_is_called_like_a_ref_is_told() {
+    let (ledger, seven) = (RemoteRef::ledger(), session('7'));
+    let s = seven.as_str();
+    let branch = format!("{HEAD}\trefs/heads/{LEDGER}\n");
+    let of_session = format!("{HEAD}\trefs/heads/{s}\n");
+    let only = [Ask::Ref(ledger.clone())];
+    let found = seen(&branch, &only);
+    assert!(found.has_branch_like(&ledger) && !found.has_branch_like(&seven));
+    assert!(found.refs().is_empty() && found.heads().is_empty());
+    // Beside the ledger, and in a look that asks for the heads too.
+    let both = format!("{branch}{HEAD}\t{LEDGER}\n");
+    let found = seen(&both, &everything());
+    assert!(found.has_branch_like(&ledger) && found.at(&ledger).is_some());
+    assert_eq!(found.heads().len(), 1);
+    assert!(seen(&of_session, &[Ask::Sessions]).has_branch_like(&seven));
+    // Only what was asked for, and only a branch with the whole name.
+    assert!(!seen(&of_session, &only).has_branch_like(&seven));
+    for other in [
+        format!("{HEAD}\t{LEDGER}\n"),
+        format!("{HEAD}\trefs/tags/{LEDGER}\n"),
+        format!("{HEAD}\trefs/heads/x/{LEDGER}\n"),
+        format!("{HEAD}\trefs/heads/{LEDGER}/x\n"),
+    ] {
+        assert!(!seen(&other, &everything()).has_branch_like(&ledger));
+    }
+}
