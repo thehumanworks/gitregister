@@ -49,3 +49,5 @@ Must not change: the redaction code (`crates/kernel/src/redact*`, the detectors)
 ## Out of scope
 
 New detectors, scrubbing all sessions at once, the agent's own file.
+
+Added on 2026-12-25 (report of M6-5 round 4): the scope of a session is carried on by its current snapshots (ARCHITECTURE §5.3: a capture of a session that has a current `mixed` snapshot is `mixed`). The entry that `scrub` writes in place of an old one keeps the scope of the one it replaces, and a test shows that a session that was `mixed` before a scrub is `mixed` after it and after the next capture. After a tombstone alone (`purge`) nothing is left to carry it; say in the report what the next capture of such a session gets.
