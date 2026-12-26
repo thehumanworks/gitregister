@@ -73,7 +73,7 @@ fn a_transcript_that_is_refused_is_not_tried_again() {
         ),
         ("no transcript\n".to_string(), None, "other-session"),
         (CODEX.to_string(), None, "other-session"),
-        (String::new(), None, "other-session"),
+        (String::new(), None, "begun"),
     ] {
         let fixture = Fixture::with_store("sha1");
         if let Some(prepare) = prepare {

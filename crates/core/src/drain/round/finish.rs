@@ -362,9 +362,13 @@ impl Applied {
 
     /// Puts in the log what went wrong with transcripts, also where no event fails for it.
     fn note_captures(&self, round: &mut Round) {
+        let told = self.round.batch.sessions.iter();
+        let told: BTreeSet<&SessionKey> = told.map(|queued| &queued.event.session).collect();
         for (main, family) in &self.round.families {
             for (session, looked) in family.members(main) {
                 let kind = match looked {
+                    // Nothing is wrong with it. While a commit waits for more, each round would say it again.
+                    Looked::Refused(Refused::Begun) if !told.contains(main) => continue,
                     Looked::Refused(refused) => Kind::from(*refused),
                     Looked::Failed(fault) => Kind::from(*fault),
                     _ => match self.failed.get(session) {

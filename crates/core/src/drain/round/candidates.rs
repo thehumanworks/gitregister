@@ -110,7 +110,8 @@ impl<'l> Matched<'l> {
             match searched.remove(&session) {
                 Some(Searched::Found { transcript, family }) => match family.main {
                     // The adapter decides from the content whether a file is that of the session.
-                    Looked::Refused(Refused::OtherSession) | Looked::Failed(Fault::Missing) => {
+                    Looked::Refused(Refused::OtherSession | Refused::Begun)
+                    | Looked::Failed(Fault::Missing) => {
                         absent.insert(session);
                     }
                     Looked::Refused(Refused::Outside) => {

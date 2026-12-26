@@ -11,7 +11,8 @@ use register_core::event::{Body, Phase};
 use register_core::ledger::Ledger;
 
 use crate::events::{
-    DAY, HERE, ONE, TWO, bytes, commit, file, key, name, path, session, time, transcript_of,
+    DAY, HERE, ONE, TWO, bytes, commit, commit_id, file, key, name, path, session, time,
+    transcript_of,
 };
 use crate::format::{call, edit, header, moment};
 use crate::round::{a_session, id, kinds, stopped, with_commit};
@@ -360,6 +361,7 @@ fn a_refused_transcript_settles_its_event() {
     let cases = [
         (long, Some(Kind::TooLarge)),
         (header(TWO, None), Some(Kind::OtherSession)),
+        (String::new(), Some(Kind::Begun)),
         (header(ONE, None), None),
     ];
     for (text, kind) in cases {
@@ -387,6 +389,81 @@ fn a_refused_transcript_settles_its_event() {
         world.drain();
         assert!(world.queue.is_empty() && world.trees.is_empty() && world.log.is_empty());
     }
+}
+
+// REQ-LINK-008, REQ-CAPTURE-008 (ARCHITECTURE section 5.1): a transcript that does not say yet of which session it is stops before
+// every commit. While the session is open the commit waits for more, a day at most, and asks nothing until there is news.
+#[test]
+fn a_commit_waits_for_a_transcript_that_is_only_begun() {
+    let whole = header(ONE, None) + &edit(90, "src/a.rs") + &moment(150);
+    let begun = |text: &str| {
+        let mut world = World::new(200);
+        world.write(ONE, text);
+        world.made(&id(), 101, &["src/a.rs"]);
+        world.add(1, stopped(95, ONE));
+        world.add(5, Body::Commit(commit(101, &id(), &[])));
+        world.drain();
+        world
+    };
+    let half = &whole[..whole.find('\n').unwrap()];
+    for text in ["", half] {
+        let mut world = begun(text);
+        assert_eq!(kinds(&world), [(Operation::Capture, Kind::Begun, 0, 0)]);
+        assert!(!world.has_event(1) && world.has_event(5), "{text:?}");
+        assert!(world.links().is_empty() && world.tried().is_decided(&name(5)));
+        let reads = world.reads.len();
+        world.drain();
+        assert_eq!((world.reads.len(), world.log.len()), (reads, 1));
+
+        // The agent has written on.
+        world.write(ONE, &whole);
+        world.add(7, stopped(150, ONE));
+        world.drain();
+        assert_eq!(world.links(), ["claude-code:one assisted files:1"]);
+
+        // It never does.
+        let mut world = begun(text);
+        world.now += 2 * DAY;
+        world.drain();
+        assert!(world.queue.is_empty() && world.links().is_empty());
+
+        // The session has ended, so nothing more comes.
+        let mut world = with_commit(&[]);
+        world.write(ONE, text);
+        world.add(4, Body::Session(session(102, ONE, Phase::End)));
+        world.drain();
+        assert!(world.queue.is_empty(), "{text:?}");
+    }
+    // This is another file, whatever is written to it.
+    assert!(begun(&header(TWO, None)).queue.is_empty());
+}
+
+// REQ-NFR-006, REQ-LINK-008: only a round that settles an event of the session says that its file is begun. One that looks at it again
+// for a commit does not. What is wrong with a file for good is said as before.
+#[test]
+fn a_file_that_is_only_begun_is_said_for_its_own_event() {
+    let looked_again = |one: &str| {
+        let mut world = World::new(200);
+        world.write(ONE, one);
+        world.add(1, stopped(95, ONE));
+        world.drain();
+        let first = kinds(&world);
+        world.log.clear();
+        for n in 0..3 {
+            let made = commit_id('b', n as usize);
+            world.made(&made, 101 + n, &["src/a.rs"]);
+            world.add(5 + n, Body::Commit(commit(101 + n, &made, &[])));
+            world.drain();
+        }
+        (first, kinds(&world))
+    };
+    let line = |kind| (Operation::Capture, kind, 0, 0);
+    assert_eq!(looked_again(""), (vec![line(Kind::Begun)], vec![]));
+    let other = line(Kind::OtherSession);
+    assert_eq!(
+        looked_again(&header(TWO, None)),
+        (vec![other], vec![other; 3])
+    );
 }
 
 // REQ-NFR-007: the state files of a newer version are left as they are, and so are the events that need them.
@@ -536,6 +613,7 @@ fn the_words_of_the_log_are_a_closed_set() {
         (Kind::State, "state"),
         (Kind::TooLarge, "too-large"),
         (Kind::OtherSession, "other-session"),
+        (Kind::Begun, "begun"),
         (Kind::Limit, "limit"),
         (Kind::LeftOut, "left-out"),
         (Kind::Newer, "newer"),

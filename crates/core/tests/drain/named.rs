@@ -75,6 +75,24 @@ fn a_commit_is_decided_when_its_session_arrives() {
     assert_eq!(state.transcript().as_str(), transcript_of(ONE));
 }
 
+// REQ-LINK-008: a file that the marker leads to and that does not say yet of which session it is counts as none.
+#[test]
+fn a_named_session_whose_file_is_only_begun_is_not_there_yet() {
+    let mut world = World::new(102);
+    world.made(&id(), 101, &["src/a.rs"]);
+    world.write(ONE, "");
+    world.add(5, Body::Commit(commit(101, &id(), &[ONE])));
+    world.drain();
+    assert!(world.has_event(5) && world.links().is_empty() && world.log.is_empty());
+    assert_eq!(world.state(&key(ONE)), None);
+    world.now = 160;
+    world.write(ONE, &transcript());
+    world.add(7, stopped(160, ONE));
+    world.drain();
+    assert_eq!(world.links(), [LINK]);
+    assert!(world.queue.is_empty());
+}
+
 // REQ-LINK-008: one last time when the day is over. Then a file is found, or the commit goes without the session.
 #[test]
 fn a_commit_waits_for_a_named_session_for_a_day() {

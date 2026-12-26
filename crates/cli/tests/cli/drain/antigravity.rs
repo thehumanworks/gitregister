@@ -305,10 +305,18 @@ fn a_conversation_with_too_many_entries_has_too_many_lines() {
     }
 }
 
-// REQ-CAPTURE-008: a file that is none of the program is not taken for one, whatever its place says.
+// REQ-CAPTURE-008: a file that is none of the program is not taken for one, whatever its place says. One that can still become one
+// has another word (ARCHITECTURE section 5.1).
 #[test]
 fn another_file_in_the_folder_is_no_conversation() {
-    for text in ["", "PLANTED\n", super::CLAUDE, super::CODEX] {
+    for (text, word) in [
+        ("", "begun"),
+        ("{\"step_index\":0,\"sou", "begun"),
+        ("PLANTED", "other-session"),
+        ("PLANTED\n", "other-session"),
+        (super::CLAUDE, "other-session"),
+        (super::CODEX, "other-session"),
+    ] {
         let fixture = Fixture::with_store("sha1");
         let path = fixture.of_antigravity("antigravity", "transcript.jsonl");
         write(&path, text.as_bytes());
@@ -316,7 +324,7 @@ fn another_file_in_the_folder_is_no_conversation() {
         fixture.drain_all();
         assert_eq!(fixture.refs(), "");
         let id = session().id().as_str().to_string();
-        let expected = format!("drain-capture other-session session={id}");
+        let expected = format!("drain-capture {word} session={id}");
         assert_eq!(fixture.logged(), [expected]);
     }
 }

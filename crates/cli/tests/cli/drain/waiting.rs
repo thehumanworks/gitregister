@@ -4,7 +4,7 @@
 use std::fs;
 
 use register_core::event::Phase;
-use register_core::ids::CommitId;
+use register_core::ids::{CommitId, SessionKey};
 use register_kernel::names::LEDGER_REF;
 
 use super::commits::{BEGIN, Link, commit_in, link, links_in, made};
@@ -135,6 +135,203 @@ fn a_commit_waits_for_the_transcript_that_is_behind() {
         "{}",
         fixture.tried()
     );
+}
+
+/// The start of a text, until the end of so many lines or, with `is_cut`, until the middle of the next one.
+fn start(text: &str, lines: usize, is_cut: bool) -> &str {
+    let whole: usize = text.split_inclusive('\n').take(lines).map(str::len).sum();
+    let next = text[whole..].find('\n').unwrap();
+    &text[..whole + if is_cut { next / 2 } else { 0 }]
+}
+
+// REQ-LINK-008, REQ-CAPTURE-009 (ARCHITECTURE section 5.1): a file with nothing in it, with a part of its first line, or with the
+// lines that Claude Code writes before the first message does not say yet of which session it is. It stops before the commit.
+#[test]
+fn a_commit_waits_for_a_transcript_that_is_only_begun() {
+    let cases = [
+        (codex(CODEX_ID), CODEX, 11, 0, false),
+        (codex(CODEX_ID), CODEX, 11, 0, true),
+        (claude(CLAUDE_ID), CLAUDE, 60, 0, false),
+        (claude(CLAUDE_ID), CLAUDE, 60, 0, true),
+        (claude(CLAUDE_ID), CLAUDE, 60, 2, false),
+        (claude(CLAUDE_ID), CLAUDE, 60, 2, true),
+    ];
+    for (session, text, second, lines, is_cut) in cases {
+        let what = format!("{} {lines} {is_cut}", session.as_str());
+        let fixture = Fixture::with_store("sha1");
+        let commit = fixture.commit(second, &["beds/north.txt"]);
+        let text = fixture.told(text, &commit);
+        let place = if second == 11 {
+            "c/s.jsonl"
+        } else {
+            "p/s.jsonl"
+        };
+        let transcript = fixture.place(place, start(&text, lines, is_cut));
+        let says = |number, at, phase| {
+            let event = spoke(&fixture.code, BEGIN + at, phase, &session, &transcript);
+            fixture.queue(number, event);
+        };
+        says(1, 8, Phase::Start);
+        fixture.queue_commit(2, second, &commit);
+        fixture.drain_with(&mut at(&fixture, 70));
+        assert_eq!(fixture.queued(), [name(2)], "{what}");
+
+        // Nothing is new, so nobody asks.
+        let mut machine = at(&fixture, 80);
+        fixture.drain_with(&mut machine);
+        assert_eq!((machine.git.len(), machine.reads_of(&transcript)), (0, 0));
+
+        fixture.place(place, &text);
+        says(3, 100, Phase::End);
+        fixture.drain_with(&mut at(&fixture, 101));
+        assert_eq!(fixture.queued(), [""; 0], "{what}");
+        assert_eq!(fixture.links(&commit).len(), 1, "{what}");
+    }
+}
+
+/// The queue after a drain that comes when an open session has this file and a commit was made, and the lines of the log.
+fn left_with(session: &SessionKey, bytes: &[u8]) -> (Vec<String>, Vec<String>) {
+    let fixture = Fixture::with_store("sha1");
+    let commit = fixture.commit(60, &["beds/north.txt"]);
+    let is_codex = session.native() == CODEX_ID;
+    let transcript = fixture.place(if is_codex { "c/s.jsonl" } else { "p/s.jsonl" }, bytes);
+    let event = spoke(&fixture.code, BEGIN + 8, Phase::Start, session, &transcript);
+    fixture.queue(1, event);
+    fixture.queue_commit(2, 60, &commit);
+    fixture.drain_with(&mut at(&fixture, 70));
+    let left = (fixture.queued(), fixture.logged());
+    // For this command the day of the commit is over.
+    assert_eq!(fixture.links(&commit), []);
+    left
+}
+
+// REQ-LINK-008, REQ-CAPTURE-009 (ARCHITECTURE section 5.1): more that can be the beginning of the transcript, wherever it is cut.
+#[test]
+fn whatever_can_be_the_beginning_of_a_transcript_is_waited_for() {
+    let (of_claude, of_codex) = (claude(CLAUDE_ID), codex(CODEX_ID));
+    let of_sub = claude(&format!("{CLAUDE_ID}.a1b2c3"));
+    // As long as a first line of Codex with its instructions, and longer than a line that is read.
+    let long = format!("{{\"payload\":{{\"text\":\"{}", "x".repeat(9 << 20));
+    let line = CLAUDE.split_inclusive('\n').next().unwrap();
+    let another = CLAUDE.replace("0c1d2e3f4a5b", "000000000000");
+    for (what, session, bytes) in [
+        ("a brace", &of_codex, b"{".to_vec()),
+        ("in a letter", &of_codex, b"{\"a\":\"\xe2\x82".to_vec()),
+        ("in an escape", &of_codex, b"{\"a\":\"\\u00".to_vec()),
+        ("a long line", &of_codex, long.into_bytes()),
+        // Nobody can tell.
+        ("a line of Claude Code", &of_codex, line.trim_end().into()),
+        ("999 lines", &of_claude, line.repeat(999).into_bytes()),
+        // They have the ID of the session that started it.
+        ("a sub-agent", &of_sub, start(CLAUDE, 2, false).into()),
+        // The part that names the session is not whole.
+        ("a cut line", &of_claude, start(&another, 0, true).into()),
+    ] {
+        let (queued, logged) = left_with(session, &bytes);
+        assert_eq!(queued, [name(2)], "{what}");
+        let line = format!("drain-capture begun session={}", session.id().as_str());
+        assert_eq!(logged, [line], "{what}");
+    }
+}
+
+// REQ-LINK-008, REQ-CAPTURE-008 (ARCHITECTURE section 5.1): a file that can never become the transcript of the session holds up no
+// commit.
+#[test]
+fn a_commit_does_not_wait_for_a_file_that_is_no_beginning() {
+    let (of_claude, of_codex) = (claude(CLAUDE_ID), codex(CODEX_ID));
+    let another = CLAUDE.replace("0c1d2e3f4a5b", "000000000000");
+    let longer = CLAUDE.replace("0c1d2e3f4a5b", "0c1d2e3f4a");
+    let line = CLAUDE.split_inclusive('\n').next().unwrap();
+    let nul_after = [line.as_bytes(), &[0; 64]].concat();
+    for (what, session, bytes) in [
+        ("another session", &of_claude, another.clone().into_bytes()),
+        (
+            "its first lines",
+            &of_claude,
+            start(&another, 2, false).into(),
+        ),
+        (
+            "its first line",
+            &of_claude,
+            start(&another, 1, false).trim_end().into(),
+        ),
+        (
+            "a part of the ID",
+            &of_claude,
+            start(&longer, 2, false).into(),
+        ),
+        ("Codex", &of_claude, CODEX.into()),
+        (
+            "the first line of Codex",
+            &of_claude,
+            start(CODEX, 1, false).into(),
+        ),
+        ("text", &of_claude, b"hello\nworld\n".to_vec()),
+        ("text in a line", &of_claude, b"hello".to_vec()),
+        (
+            "text after a line",
+            &of_claude,
+            format!("{line}hello\n").into_bytes(),
+        ),
+        ("binary", &of_claude, vec![0xff, 0, b'\n', 2, 3, b'\n']),
+        ("NUL bytes", &of_claude, vec![0; 4096]),
+        ("NUL bytes after a line", &of_claude, nul_after),
+        ("1000 lines", &of_claude, line.repeat(1000).into_bytes()),
+        ("1100 lines", &of_claude, line.repeat(1100).into_bytes()),
+        ("compressed", &of_claude, b"\x28\xb5\x2f\xfd".to_vec()),
+        ("Claude Code", &of_codex, CLAUDE.into()),
+        ("text", &of_codex, b"hello".to_vec()),
+        ("text in braces", &of_codex, b"{hello".to_vec()),
+        ("binary", &of_codex, vec![0xff, 0, 1, 2, 3]),
+        ("binary in braces", &of_codex, b"{\"\xff\xfe".to_vec()),
+        ("NUL bytes", &of_codex, vec![0; 4096]),
+        (
+            "NUL bytes after a part",
+            &of_codex,
+            b"{\"type\":\"\0\0\0".to_vec(),
+        ),
+        ("compressed", &of_codex, b"\x28\xb5\x2f\xfd".to_vec()),
+    ] {
+        let (queued, logged) = left_with(session, &bytes);
+        assert_eq!(queued, [""; 0], "{what} for {}", session.as_str());
+        let id = session.id().as_str();
+        let line = format!("drain-capture other-session session={id}");
+        assert_eq!(logged, [line], "{what}");
+    }
+}
+
+// REQ-NFR-006, REQ-LINK-008: the log says once for an event of the session that its file is only begun. Rounds that look at it
+// again for commits that wait say nothing, and `status` has the word.
+#[test]
+fn a_begun_transcript_is_said_once_for_an_event() {
+    let fixture = Fixture::with_store("sha1");
+    let session = claude(CLAUDE_ID);
+    let transcript = fixture.place("p/s.jsonl", "");
+    let says = |number, at, phase| {
+        let event = spoke(&fixture.code, BEGIN + at, phase, &session, &transcript);
+        fixture.queue(number, event);
+    };
+    says(1, 8, Phase::Stop);
+    fixture.drain_with(&mut at(&fixture, 9));
+    let line = format!("drain-capture begun session={}", session.id().as_str());
+    assert_eq!(fixture.logged(), std::slice::from_ref(&line));
+    for n in 0..3 {
+        let commit = fixture.commit(60 + n, &[&format!("f{n}")]);
+        fixture.queue_commit(10 + n, 60 + n, &commit);
+        let mut machine = at(&fixture, 70 + n);
+        fixture.drain_with(&mut machine);
+        assert_eq!(machine.reads_of(&transcript), 1);
+        assert_eq!(fixture.logged().len(), 1, "{n}");
+    }
+    assert_eq!(fixture.queued().len(), 3);
+    let status = run_on(&["status"], &mut at(&fixture, 80)).out;
+    let row = status.lines().find(|row| row.contains("last failure"));
+    assert!(row.unwrap().ends_with("drain-capture: begun"), "{status}");
+
+    says(20, 90, Phase::Stop);
+    fixture.drain_with(&mut at(&fixture, 91));
+    assert_eq!(fixture.logged(), [line.clone(), line]);
+    assert_eq!(fixture.queued().len(), 3);
 }
 
 // REQ-LINK-007, REQ-CAPTURE-009: a session that never ended is waited for a day and no longer.

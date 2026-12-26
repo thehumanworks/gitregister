@@ -644,6 +644,9 @@ impl World {
         }
         self.reads.push(session.clone());
         let is_its = text.starts_with(&format!("{{\"session\":\"{}\"", session.as_str()));
+        if !text.contains('\n') {
+            return Looked::Refused(Refused::Begun);
+        }
         if !is_its {
             return Looked::Refused(Refused::OtherSession);
         }

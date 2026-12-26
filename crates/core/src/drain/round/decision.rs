@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::commits::Case;
 use super::{Fate, Round};
 use crate::drain::{
-    Candidates, Decided, Fault, History, Kind, Looked, Member, Presence, SessionState, decide,
-    paths, to_add,
+    Candidates, Decided, Fault, History, Kind, Looked, Member, Presence, Refused, SessionState,
+    decide, paths, to_add,
 };
 use crate::event::EventName;
 use crate::ids::{CommitId, SessionKey};
@@ -25,8 +25,10 @@ impl Round {
                 // Only an event says that a session is open, and most sub-sessions have none.
                 let state = self.states.get(session);
                 let is_open = state.is_some_and(SessionState::is_open);
-                let is_unread =
-                    looked.failed().is_some() || self.carried.failed.contains_key(session);
+                let is_begun = *looked == Looked::Refused(Refused::Begun);
+                let is_unread = is_begun
+                    || looked.failed().is_some()
+                    || self.carried.failed.contains_key(session);
                 let member = Member {
                     facts: looked.facts(),
                     presence: match (is_open, is_unread) {

@@ -42,6 +42,8 @@ pub enum Kind {
     State,
     TooLarge,
     OtherSession,
+    /// A transcript does not say yet of which session it is.
+    Begun,
     /// A limit of the formats.
     Limit,
     /// A session started more sessions than are taken.
@@ -65,6 +67,7 @@ impl Kind {
             Kind::State => "state",
             Kind::TooLarge => "too-large",
             Kind::OtherSession => "other-session",
+            Kind::Begun => "begun",
             Kind::Limit => "limit",
             Kind::LeftOut => "left-out",
             Kind::Newer => "newer",
@@ -90,6 +93,7 @@ impl From<Refused> for Kind {
         match refused {
             Refused::TooLarge => Kind::TooLarge,
             Refused::OtherSession => Kind::OtherSession,
+            Refused::Begun => Kind::Begun,
             Refused::Limit => Kind::Limit,
             Refused::Newer => Kind::Newer,
             Refused::Outside => Kind::Outside,

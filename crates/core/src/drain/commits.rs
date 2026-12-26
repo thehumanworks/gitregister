@@ -129,7 +129,7 @@ pub enum Presence {
     Closed,
     /// It is open in the worktree.
     Open,
-    /// It is open, and its transcript could not be read this time.
+    /// It is open, and its transcript could not be read this time, or says nothing yet.
     Unread,
 }
 

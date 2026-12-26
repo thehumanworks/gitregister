@@ -27,13 +27,16 @@ pub enum Fault {
     Parts,
 }
 
-/// Why a transcript is not stored, now or at any other try.
+/// Why a transcript is not stored, now or at any other try of the file as it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refused {
     /// It is over the size limit, as a file or once it is redacted.
     TooLarge,
     /// It is of no known format, or of another session.
     OtherSession,
+    /// Nothing in it says yet of which session it is: it is empty, or the agent has only begun to write it (ARCHITECTURE section 5.1).
+    /// The event of the session is done with it, but a commit waits for the lines that an open session still writes.
+    Begun,
     /// It breaks another limit of the formats, or a record cannot say what it says.
     Limit,
     /// What the store has of the session is of a newer format (FORMATS section 4), which this version does not write over.

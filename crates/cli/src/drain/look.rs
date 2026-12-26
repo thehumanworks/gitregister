@@ -1,5 +1,6 @@
 //! Looking at one transcript: as far as `capture::decide`, in the order that `LookAt` gives.
 
+mod begun;
 mod facts;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,6 +16,8 @@ use register_core::event::AbsolutePath;
 use register_core::ids::{CommitId, SessionId, SessionKey};
 use register_core::ledger::{Ledger, SessionState};
 use register_host::SnapshotFiles;
+
+use begun::is_only_begun;
 
 use super::arena::Arena;
 use super::files::{Seen, now, parts, read_parts, seen, there};
@@ -249,6 +252,9 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
             // It counts as one with too many lines. Which files it changed cannot be told either.
             Err(AdapterError::TooManyEntries { .. }) => {
                 return Ok(Looked::Refused(Refused::Limit));
+            }
+            Err(error) if is_only_begun(&bytes, session, &error) => {
+                return Ok(Looked::Refused(Refused::Begun));
             }
             _ => return Ok(Looked::Refused(Refused::OtherSession)),
         }

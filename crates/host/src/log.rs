@@ -71,6 +71,8 @@ pub enum Kind {
     State,
     /// A transcript is not of the session that an event names, or of no format that this version knows.
     OtherSession,
+    /// A transcript does not say yet of which session it is: the agent has only begun to write it.
+    Begun,
     /// A setting is of no use.
     Config,
     /// Something is over a limit of the formats.
@@ -107,6 +109,7 @@ impl Kind {
             Kind::Unreadable => "unreadable",
             Kind::State => "state",
             Kind::OtherSession => "other-session",
+            Kind::Begun => "begun",
             Kind::Config => "config",
             Kind::Limit => "limit",
             Kind::Newer => "newer",
@@ -129,6 +132,7 @@ impl From<drain::Kind> for Kind {
             drain::Kind::State => Kind::State,
             drain::Kind::TooLarge => Kind::TooLarge,
             drain::Kind::OtherSession => Kind::OtherSession,
+            drain::Kind::Begun => Kind::Begun,
             drain::Kind::Limit => Kind::Limit,
             drain::Kind::LeftOut => Kind::LeftOut,
             drain::Kind::Newer => Kind::Newer,

@@ -4,8 +4,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use super::World;
+use super::drained::wait_until;
 use super::rewritten::{EDITED, commit, shown};
 use crate::support::put_program;
 use crate::{TempDir, git};
@@ -13,7 +15,20 @@ use crate::{TempDir, git};
 /// What Git runs on the list of a rebase, so that all commits go into the first one.
 const SQUASH: (&str, &str) = ("GIT_SEQUENCE_EDITOR", "sed -i.old -e '2,$s/^pick/fixup/'");
 
+/// How long a drain waits for the lock before it leaves the queue to whoever has it (ARCHITECTURE section 5.1).
+const LOCK_WAIT: Duration = Duration::from_secs(10);
+
 impl World {
+    /// Runs a drain that gets the lock. On a busy machine the drain of a hook can have it for so long that another one gives up and
+    /// says nothing. One that took less time than that did not give up.
+    pub fn drains(&self) {
+        wait_until("no drain got the lock", || {
+            let start = Instant::now();
+            self.ok(&["drain"]);
+            start.elapsed() < LOCK_WAIT
+        });
+    }
+
     /// Makes one commit of the last ones, where they are or on another base.
     pub fn squashes(&mut self, count: usize, base: Option<&str>) {
         self.env.push((SQUASH.0.to_string(), SQUASH.1.to_string()));
@@ -46,7 +61,7 @@ impl World {
             made.push(commit(self, EDITED.get(n).unwrap_or(&&*other), "text"));
         }
         self.env.clear();
-        self.ok(&["drain"]);
+        self.drains();
         assert_eq!(self.waiting(), count);
         made
     }
@@ -86,7 +101,7 @@ pub fn tells_the_rest(world: &World) {
 /// The same when nothing reaches so many commits and Git named none in their place. They stay for a minute.
 pub fn tells_all_but(world: &World, lost: usize) {
     world.says("Stop");
-    world.ok(&["drain"]);
+    world.drains();
     assert_eq!(world.waiting(), lost);
     if lost > 0 {
         world.drains_later(60);
@@ -121,7 +136,7 @@ fn a_squash_of_waiting_commits_has_their_links_and_no_others() {
             goes_on(&mut world, is_agent);
             world.squashes(count, base.as_deref());
             world.env.clear();
-            world.ok(&["drain"]);
+            world.drains();
             assert!(world.waiting() > 0, "{what}");
             tells_the_rest(&world);
             assert_eq!(world.origins("HEAD"), short(&made), "{what}");
@@ -155,6 +170,32 @@ fn a_commit_that_was_amended_before_a_squash_is_decided() {
         assert_eq!(world.origins("HEAD"), short(&made));
         let links = shown(&world, &before[0]);
         assert!(links[0].contains("(files:1)"), "{links:?}");
+    }
+}
+
+// REQ-LINEAGE-001, REQ-LINK-008 (ARCHITECTURE section 5.1): the drain of the hooks comes when the transcript of the open session is
+// empty for a moment, because it is being written anew. It stops before the commits, so the new ones wait like the old ones.
+#[test]
+fn a_squash_keeps_its_origins_when_the_transcript_is_empty_for_a_moment() {
+    for git in gits() {
+        let (mut world, mut made) = with_waiting(&git, 2);
+        let queue = world.hold_queue();
+        goes_on(&mut world, false);
+        world.git(&["checkout", "-q", "--detach", &made[0]]);
+        world.git(&["commit", "-q", "--amend", "-m", "again"]);
+        let first = world.id("HEAD");
+        world.git(&["cherry-pick", &made[1], "--no-commit"]);
+        world.git(&["commit", "-q", "-m", "the second one"]);
+        made = vec![first, world.id("HEAD")];
+        goes_on(&mut world, true);
+        world.squashes(2, None);
+        world.env.clear();
+        world.git(&["branch", "-q", "-f", "main", "HEAD"]);
+        fs::write(world.transcript(), "").unwrap();
+        drop(queue);
+        world.drains();
+        tells_all_but(&world, 1);
+        assert_eq!(world.origins("HEAD"), short(&made), "{}", git.display());
     }
 }
 
