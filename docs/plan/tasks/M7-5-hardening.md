@@ -94,5 +94,8 @@ Must not change: formats (`docs/spec/FORMATS.md` is the architect's: a format qu
 44. A register that goes between the last look of `sync` or `fetch` and `git config` itself leaves `register.<remote>.fetch` set (join of M4-2c onto M3-11). Without a consent nothing is sent for it. Close it or say in ARCHITECTURE 5.9 that this one moment stays.
 45. The `fetch` test `the_other_remotes_are_not_asked_any_more` in `crates/cli/tests/cli/went/sharing.rs` counts only `ls-remote` and probably passes without its guard (the same test of `sync` did, and was made stricter in the join of M4-2c). Break the guard and see; make it stricter if it survives.
 
+46. A move with `--shared-hooks` that is ended before all four hooks are in the configuration can leave one shared file without its bits while `doctor` says `ok`: it cannot tell that from somebody's own choice (report of M3-17). A mark of the move in `state/` would tell; decide whether it is worth a file.
+47. A line that somebody adds to a hook file between the last look of `init --hooks config` or `uninstall` and the deletion of the file is lost with the file (older than M3-17; named in its report). Close the window (rename, look, delete) or name it in ARCHITECTURE 5.9.
+
 ## Out of scope
 New commands or flags. Performance work (M7-1). Linux (M7-4).

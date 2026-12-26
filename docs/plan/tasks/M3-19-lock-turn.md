@@ -34,3 +34,5 @@ Must not change: `docs/**` other than the report, the formats, the hooks' text, 
 
 ## Out of scope
 The length of the ten seconds; the lock of the hooks files (`hooks.lock`), unless the cause is there.
+
+Added on 2026-12-26 (report of M3-17): with commits in a loop and Git 2.34.8, `uninstall` and `init --hooks config` were refused twice in a row (two waits of 10 s) in three of four cases of one full end-to-end run on the loaded Mac; in slow runs of 3 to 5 s nothing held the lock for long. So this is a fault a person meets, not only a test's. The work is done on top of M3-17 in the same copy (`.work/m317`, over the scratch commit `1a58786`), and the two packets land together, so that dev never has the test with the repeat.
