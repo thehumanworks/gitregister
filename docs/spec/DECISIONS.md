@@ -780,3 +780,25 @@ REQ-SERVE-001 to 003 ask for a local read-only viewer with the features of GitLa
 **What it costs.** One token to create per project, which a pipeline that comments on merge requests needs with every tool.
 
 **Alternatives.** Send the job token and report GitLab's refusal (a pipeline that fails at its last step with a 403 nobody can act on). Take the request's commits from Git (`refs/merge-requests/<n>/head` and the merge base) instead of the API: it would let `forge sync` work with a job token, at the cost of a second way to read a request, and the comment would still need the token.
+
+## D69. The comment on a request is kept by rules that a model checked (2026-12-26)
+
+**Context.** `forge comment` (REQ-FORGE-001, REQ-FORGE-002) was specified as "creates one comment, or replaces the one it made before": one listing and one write. The forge is not ours: it has no lock, and the documentation of neither forge (read 2026-12-26: GitHub's issue comments, GitLab's merge request notes) describes a write that is refused when the comment has changed, or a key that makes a create happen once. The model `verification/models/comment` (report `docs/plan/reports/MODEL-comment.md`) checked the specified text before any code was written. Two of its four promises did not hold: two runs at once leave two comments and no later run removes one (a trace of 9 states); and a run in a clone with an older ledger puts its older text over a newer one, also when the runs do not overlap (10 states), so that a withdrawn or purged session can come back on the page.
+
+**Decision.** ARCHITECTURE §5.11 "The protocol":
+1. *One comment.* A run keeps its own comment with the smallest ID and deletes its others; after a create it lists once more; it creates once at most and lists five times at most (the model's R1).
+2. *The newer text stays.* A second hidden line names the format, a digest of the commit list and the number of ledger records the body was made from; a run leaves a comment made for the same list from more records (R2).
+3. *Pages from the last to the first* when the list has more than one (R3).
+4. *Pipelines:* one job of a request at a time, with the fetch inside it (R4).
+5. *The first line never changes*; the format number is in the second line, and a run leaves a comment of a newer format. A number in the first line would have made every new format a second comment for good.
+6. *The account is asked, not guessed,* and compared by ID. A run that cannot learn it writes nothing.
+7. *The body is a function of the commit list and the ledger.* "Whether its transcript is shared with a remote" is left out of the comment: it is what one clone knows, and two clones with equal ledgers would have replaced each other's text at every run.
+8. *Bodies are compared without carriage returns and white space at line ends,* which GitLab's documentation says it removes; otherwise every run would send a replace.
+
+**What it costs.** A new kind of write, the deletion of a comment (only of its own account's, only one that begins with the first line). One more listing when a comment is created; twice the listing requests for a request with more than 100 comments. About 60 bytes in the body. A copy of the comment that a person posts under the same account is deleted. A comment says less than it could about where a transcript is.
+
+**What stays open,** and is said in §5.11: two runs by hand at the same moment under one account; a late write, a person's change, a list that lags, each until the next run that ends well; diverged ledgers, where the larger number wins. TLC finds no rule that closes these while a comment is replaced in place and the forge has no conditional write.
+
+**Alternatives.** Each run keeps the comment that it created (two runs delete each other's and none is left). Delete only at the first listing (needs a later run, which nothing starts after the last push). The commit ID of the clone's ledger in the body (another clone does not know that commit) or of the remote's (it moves with every request's records, so either every run writes or an old text stays). A short ID for each record instead of their number (exact for diverged ledgers, about 9 bytes a record; the number was taken, the limit is said). Never replace, always create a new comment and delete the older ones (closes the open case, but everybody is notified at every change, and a person's edit at the wrong moment can leave none). Take every comment that begins with the first line for one's own where the forge does not name the token's account (somebody else's comment is replaced). Leave the rare page case out (one more exception to two promises; the rule is small).
+
+**Not confirmed.** That GitHub's GraphQL `viewer` names the account of the Actions workflow token (its REST `GET /user` is not among the endpoints for such tokens, and no page that was read says under which account the token writes), and that a GitLab project access token may ask `GET /user`. Both need a run against the real forges (M7-5 item 62). If the Actions token cannot learn its account, this decision is opened again for point 6.

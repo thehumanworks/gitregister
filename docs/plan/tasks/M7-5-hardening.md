@@ -114,5 +114,7 @@ Must not change: formats (`docs/spec/FORMATS.md` is the architect's: a format qu
 
 61. `forge`: a remote whose host is a name from the ssh configuration (`github.com-work`, a common way to use a second account) cannot be asked, and neither can `ssh.github.com`, `altssh.gitlab.com` or a GitLab under a path of its host. Decide whether the real host is worked out (`ssh -G` is a program run and reads the user's configuration) or a requirement adds a way to name it. Also: `forge sync -- --output=x` and `resolve` with such a range answered "a bug of gitregister" before the M6-2 follow-up; add `forge sync` to the table test of option-like names once both have landed. The small JSON functions that `forge/page.rs` copies from `resolve/page.rs` can be shared.
 
+62. `forge comment`, to be seen on the real forges (D69 "Not confirmed"): whether GitHub's GraphQL `viewer` names the account of the Actions workflow token and whether that account's ID is the `user.id` of its comments; whether a GitLab project access token may ask `GET /user`; what each forge does to a body it stores (line ends, white space, the hidden lines); whether either forge has by now a conditional write for a comment (it would close the open case of two runs at once); a pull request from a fork; the order of note IDs on GitLab against `created_at`.
+
 ## Out of scope
 New commands or flags. Performance work (M7-1). Linux (M7-4).
