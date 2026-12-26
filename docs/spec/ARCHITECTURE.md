@@ -823,6 +823,7 @@ Each protocol has a TLA+ model under `verification/models/<protocol>/`, checked 
 | `store` | §4, §7.1: writers of the store beside each other, what a crash leaves, `repair` | nothing of the user's is lost; a ref never names what is not there; after `repair` every invariant of the store holds |
 | `sharing` | §5.5: ledgers of clones and a remote, `share`, `private` and `allow`, `fetch` and `sync` | clones that sync converge; nothing private and nothing above a remote's level leaves a clone; a withdrawal is never undone by a merge |
 | `purge` | §5.6, D65: tombstone, the `purging` list, removal, a purge that is cut short, refs of somebody else | a session that is purged everywhere is nowhere; no sync brings it back; a purge that was cut short is finished |
+| `comment` | §5.11: the one comment on a request, against a forge that two runs and a person can change in between | one comment of ours in the end; a comment of somebody else is never replaced; a run with nothing new sends no write |
 
 The table grows with the product: a packet that builds a protocol names its model, and adds one where none fits. The order of work is the rule of this section: the specification changes, then the model, then the packet goes out, and the implementer writes property tests that generate the model's steps and assert its invariants (`// model: <Model>.<Invariant>`).
 

@@ -20,6 +20,9 @@ Fixed:
 4. `forge sync` is one transaction as `resolve --write`; the records come from the same core function with the new evidence.
 5. No test and no trial talks to a real forge or uses a real token. Tests put stand-in programs called `gh`, `glab` and `curl` first on the path; they answer from files and write what they were given (arguments, standard input) to a log that the test reads. Every stand-in has an end of its own.
 
+## Model
+`verification/models/store` (in work, 2026-12-26) for the one new write: `forge sync` writes its `derived` links in the same single transaction as `resolve --write`, with no step of its own, so the invariants of that model about a ledger write (no ledger commit is lost; what was reported as written is there after a crash of another program) are the ones this packet keeps, and it adds no property test beyond those `resolve --write` has. Asking the forge is reading only: it happens before the transaction and nothing is written when a question fails (acceptance 3). If you find that `forge sync` needs a second write, a lock held while a question is asked, or a retry that writes twice, stop and report: that is a protocol and needs its model first.
+
 ## Files
 May create or change: `crates/core/src/forge.rs`, `crates/core/src/forge/**`, `crates/core/src/resolve.rs` (the new evidence only), `crates/core/src/lib.rs`, `crates/host/src/forge.rs`, `crates/host/src/host.rs`, `crates/host/src/real.rs`, `crates/host/src/fake.rs`, `crates/host/src/lib.rs`, `crates/cli/src/forge.rs`, `crates/cli/src/forge/**`, `crates/cli/src/config.rs`, `crates/cli/src/table.rs`, `crates/cli/src/help.rs`, `crates/cli/src/lib.rs`, `crates/render/src/**`, tests of these crates, `tests/e2e/tests/forge.rs`, `tests/e2e/src/**` (the stand-ins), `scripts/qa/forbidden.sh` is NOT yours: if the source rules refuse the new program names, report it.
 
@@ -31,4 +34,4 @@ May create or change: `crates/core/src/forge.rs`, `crates/core/src/forge/**`, `c
 5. `verify` passes after a write. `scripts/gate fast` and the e2e package pass.
 
 ## Out of scope
-`forge comment` and the pipeline files (M5-10). Live tests against real forges (the owner's decision, M7).
+`forge comment` (M5-10a) and the pipeline files (M5-10b). Live tests against real forges (the owner's decision, M7).

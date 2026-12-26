@@ -1,5 +1,5 @@
 # M7-2-man-pages: man pages from the command table
-Milestone: M7    Agent: implementer    Depends on: the last packet that adds a command (M4-5b, M5-10, M6-2)
+Milestone: M7    Agent: implementer    Depends on: the last packet that adds a command (M4-5b, M5-10a, M6-2)
 
 ## Goal
 `git register --help` and `git help register` work: Git opens the man page `git-register` and never starts the binary, so the page must exist. Every command has a page made from the same table that the parser and `--help` read, so the three cannot disagree.

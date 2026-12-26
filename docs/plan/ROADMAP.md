@@ -122,4 +122,5 @@ The MUST items first (DECISIONS D52), then the SHOULD items (DECISIONS D53).
 | `M5-7-why` | core, cli: the matcher of writing calls, the block rule, `why` with its three answers | M5-3 |
 | `M5-8-stats-export` | core, cli: `stats`; the patch reader and `export --format agent-trace` (FORMATS 9) | M5-7 |
 | `M5-9-forge-sync` | core, host, cli: which forge, `gh`/`glab`/`curl` with the token on standard input, `forge sync` against stand-in programs | M5-4 |
-| `M5-10-forge-comment-ci` | render, cli: `forge comment` (one comment, no transcript text), the two pipeline files and their test | M5-9, M5-5 |
+| `M5-10a-forge-comment` | render, cli: `forge comment` (one comment, no transcript text); starts from the model `comment`. Split from the pipeline files on 2026-12-26 so that it does not wait for `check` | M5-9 |
+| `M5-10b-forge-ci` | the two pipeline files and their test | M5-10a, M5-5 |

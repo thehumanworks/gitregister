@@ -20,6 +20,9 @@ Fixed:
 5. Text: the answer word first, on a line of its own; then what the table says is shown. The prompt is cut as `show` cuts the first prompt. Everything from a transcript goes through the terminal escape of §7.5.
 6. Status 0 for the three answers; 2 for a line beyond the end of the file, a file that does not exist, and the errors of §7.5.
 
+## Model
+none: `why` reads. It takes the ledger, stored transcripts and one answer of Git and writes nothing, takes no lock and talks to no remote; there are no steps of several programs that must agree. What it promises is carried by the matcher's unit and property tests.
+
 ## Files
 May create or change: `crates/core/src/written.rs`, `crates/core/src/lib.rs`, `crates/cli/src/why.rs`, `crates/cli/src/why/**`, `crates/cli/src/blame/**` (only to share), `crates/cli/src/table.rs`, `crates/cli/src/help.rs`, `crates/cli/src/lib.rs`, `crates/render/src/**`, tests of these crates, `tests/e2e/tests/why.rs`, `docs/plan/reports/M5-7-why.md`.
 

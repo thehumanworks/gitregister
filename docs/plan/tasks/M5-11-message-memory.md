@@ -27,6 +27,9 @@ Fixed (ARCHITECTURE §7.1, "What is kept of a commit's message"; FORMATS §8, `s
 - Nothing that these commands answer changes for messages within the bounds: every example document and every existing test stays as it is.
 The implementer's choice: whether Git cuts (a format that prints only what is kept, if one exists that both Gits have and that does not change the bytes of a short subject) or the reader cuts while it parses; how a commit that is larger than the bound alone is read (its answer may be up to the host's limit; say in the report what the command holds then, and measure it).
 
+## Model
+none: reading commit messages within a bound changes no protocol. No store write, no lock, no queue and no remote is touched; the packet's promise is a bound on memory, which a model of steps does not see and the measurements of the acceptance section do.
+
 ## Files
 May create or change: `crates/cli/src/code.rs`, `crates/cli/src/code/**`, the callers' use of what `told` gives, `crates/render/**` where a subject is printed, their tests, `crates/cli/tests/json/**` for one new example, `tests/e2e/tests/**` for new tests.
 Must not change: `crates/host/src/process.rs` (the host's limit stays), the forms of Git commands other than the one that reads messages, `docs/spec/**`, `scripts/**`.

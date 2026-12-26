@@ -73,3 +73,14 @@ After the three sessions `doctor` had no failure and `verify` passed in structur
 What this run did not look at: Codex's agent hooks (not reviewed, so never run); a sub-agent; a session that is resumed, compacted or runs for hours; an amend or a rebase by an agent; a commit by Codex in a sandbox where `.git` is read-only (Codex's default for `workspace-write`: the commit itself fails there, so there is nothing to record); the IDE and desktop clients; Linux. The Codex session made its file with a shell command, so nothing is known yet about `files:<n>` for a file that Codex writes with its patch tool.
 
 One thing to know when repeating it: on this machine `codex exec` needs `-c daybreak=false`, as `scripts/codex` already passes.
+
+## Sharing against a real GitLab project (2026-12-26)
+
+One run, approved by the owner, with made-up data only (the demo repository `tinycache`, two invented sessions and a sub-session, an invented token in a tool result). A private scratch project was created on gitlab.com with `glab api`, used over https with Git 2.56.1 and the credential helper of `glab`, and removed afterwards (GitLab first only scheduled the removal; a second request with `permanently_remove` removed it, and the project then answered 404). The binary was dev's (`5540efd` product code).
+
+What happened, each command with status 0 unless said:
+- `git push` of `main`; `share <remote> all`; `private <session>` for one session; `sync --dry-run` listed 4 links and 3 session records and 2 transcripts (24.1 KiB, 4 redactions) to send, 2 records held back as unpublished (the commit before an amend, which is not on the remote) and 1 record and 1 session held back as private.
+- `sync` sent exactly that. `git ls-remote` showed `refs/heads/main`, `refs/register/ledger` and two `refs/register/sessions/...` refs: GitLab takes refs under `refs/register/`. No ref of the private session. A second `sync` said unchanged.
+- A second clone made with `git clone` from GitLab, then `init --no-agents` and `sync origin`: "arrived: 4 links, 3 session records"; `log`, `show` and `sessions` showed the same links, evidence and sub-session as the first clone; `transcript` of a shared session was status 2 "not here" (fetching on demand is M4-5a); the private session was "never captured here"; `verify` passed.
+
+What this does not cover: ssh; GitHub; a protected or push-ruled project; a project that others push to at the same time; a merge request; big transcripts; a second run. The transcripts' objects were sent but nobody read them back from GitLab, because no command fetches them yet.
