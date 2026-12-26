@@ -3,24 +3,16 @@
 use register_adapters::Moment;
 use register_core::ids::{SessionKey, SnapshotId, Time};
 use register_core::json::Json;
-use register_core::ledger::LogicalLink;
 use register_core::query::{Current, SessionFacts, Standing};
-use register_core::record::{Evidence, Forge, LinkKind, Provider, Rewrite, SessionBody};
+use register_core::record::{Provider, SessionBody};
+use register_render::shown::{self, NO_SUBJECT, NOT_IN_CLONE, NOT_LOOKED_UP};
+pub use register_render::shown::{NEWER_RECORDS, State, UNKNOWN_CLASSES, reasons};
 
 use crate::code::{Commit, Known};
 use crate::content::Content;
 use crate::named::short;
 use crate::output::{integer, object};
-use crate::words::{digits, duration, minute, things};
-
-/// What stands for records that this version cannot read, beside the commit or the session that they are about.
-pub const NEWER_RECORDS: &str = "also recorded by a newer gitregister: update to see everything";
-
-/// What stands for a class of records that this version does not know. It cannot tell what they are about.
-pub const UNKNOWN_CLASSES: &str = "The register has records of a kind that only a newer gitregister knows, so this may be incomplete: update to see everything.";
-
-/// The largest number of files that evidence states. It also stands for more.
-const MOST_FILES: u32 = 99_999;
+use crate::words::{duration, minute, things};
 
 /// A session with what the store holds of it.
 pub struct Shown<'a> {
@@ -32,70 +24,31 @@ pub struct Shown<'a> {
     pub started: Option<u64>,
 }
 
-/// Whether there is a transcript to read, and if not, why.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum State {
-    Here,
-    NotHere,
-    NeverCaptured,
-    /// A newer version described the session, or wrote its content, and this version cannot read that.
-    Newer,
-    Purged,
-    Scrubbed,
-    Damaged,
-}
-
-impl State {
-    /// The word for it, in every output.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            State::Here => "here",
-            State::NotHere => "not here",
-            State::NeverCaptured => "never captured",
-            State::Newer => "newer format",
-            State::Purged => "purged",
-            State::Scrubbed => "scrubbed",
-            State::Damaged => "damaged",
+impl<'a> Shown<'a> {
+    /// The same for the rules that every reader has.
+    fn shared(&self) -> shown::Shown<'a> {
+        shown::Shown {
+            facts: self.facts,
+            content: self.content.borrowed(),
         }
     }
-}
 
-impl<'a> Shown<'a> {
     pub fn state(&self) -> State {
-        match (&self.facts.standing, self.content) {
-            (Standing::NeverCaptured, _) if self.facts.newer_format => State::Newer,
-            (Standing::NeverCaptured, _) => State::NeverCaptured,
-            (Standing::Purged { .. }, _) => State::Purged,
-            (Standing::NoSnapshot { .. }, _) => State::Scrubbed,
-            (Standing::Current(_), Content::Here(_)) => State::Here,
-            (Standing::Current(_), Content::NotHere) => State::NotHere,
-            (Standing::Current(_), Content::Newer) => State::Newer,
-            (Standing::Current(_), Content::Damaged) => State::Damaged,
-        }
+        self.shared().state()
     }
 
     /// The state in a line, with what follows from it.
     pub fn state_line(&self, program: &str) -> String {
         let state = self.state();
-        let more = match (state, &self.facts.standing) {
-            (State::Purged, Standing::Purged { at }) => {
-                return format!("purged at {}", minute(*at));
-            }
-            (State::NotHere, _) => "this clone does not have it",
-            (State::Newer, _) => "update gitregister to read it",
-            (State::Scrubbed, _) => "no capture of it is left",
-            (State::Damaged, _) => return format!("damaged: run '{program} doctor'"),
-            _ => return state.as_str().to_string(),
-        };
-        format!("{}: {more}", state.as_str())
+        match self.facts.standing {
+            Standing::Purged { at } => format!("{} at {}", state.as_str(), minute(at)),
+            _ => state.in_words(program),
+        }
     }
 
     /// The current snapshots, when there are any.
     pub fn current(&self) -> Option<&'a Current> {
-        match &self.facts.standing {
-            Standing::Current(current) => Some(current),
-            _ => None,
-        }
+        self.shared().current()
     }
 
     /// Whether a record of a newer format touches what is shown of it.
@@ -109,18 +62,12 @@ impl<'a> Shown<'a> {
 
     /// What describes the snapshot that is shown: its manifest, or else its entry in the ledger.
     pub fn body(&self) -> Option<&'a SessionBody> {
-        match self.content {
-            Content::Here(held) => Some(held.manifest.body()),
-            _ => Some(self.current()?.entry()?.body()),
-        }
+        self.shared().body()
     }
 
-    /// The session that started this one. A manifest that is here says it for certain.
+    /// The session that started this one.
     pub fn parent(&self) -> Option<&'a SessionKey> {
-        match self.body() {
-            Some(body) => body.parent(),
-            None => self.facts.parent.as_ref(),
-        }
+        self.shared().parent()
     }
 
     /// Who started it and how many it started, for its own line (REQ-CAPTURE-010). None when it stands alone.
@@ -135,10 +82,7 @@ impl<'a> Shown<'a> {
 
     /// The title, when the transcript is here.
     pub fn title(&self) -> Option<&'a str> {
-        match self.content {
-            Content::Here(held) => held.manifest.title(),
-            _ => None,
-        }
+        self.shared().manifest()?.title()
     }
 
     /// The members of the session in every JSON document.
@@ -251,68 +195,14 @@ pub fn steps_in_time(body: &SessionBody) -> String {
     }
 }
 
-/// Why a link is there: a line for each piece of evidence, with the tag that the record has.
-pub fn reasons(link: &LogicalLink) -> Vec<String> {
-    let from = match link.origin() {
-        Some(origin) => format!(" {}", short(origin.as_str())),
-        None => String::new(),
-    };
-    if link.kind() == LinkKind::Manual {
-        return vec!["linked by hand".to_string()];
-    }
-    let reasons = link.evidence().iter();
-    reasons
-        .map(|one| format!("{} ({})", reason(one, &from), one.tag()))
-        .collect()
-}
-
-/// The words for the tags of FORMATS section 3.1. `from` is the commit that the link was copied from.
-fn reason(evidence: &Evidence, from: &str) -> String {
-    match evidence {
-        Evidence::Env(_) => "the committing process had the agent's marker".to_string(),
-        // What was observed, and no more: `echo git commit` names such a command too (ARCHITECTURE section 5.2).
-        Evidence::ToolCommit => {
-            "heuristic: a shell command of the session ran when the commit was made, and names a committing Git command or printed the ID"
-                .to_string()
-        }
-        Evidence::Files(MOST_FILES) => {
-            format!(
-                "the session edited {} or more files of the commit",
-                digits(MOST_FILES.into())
-            )
-        }
-        Evidence::Files(1) => "the session edited 1 file of the commit".to_string(),
-        Evidence::Files(count) => {
-            format!(
-                "the session edited {} files of the commit",
-                digits((*count).into())
-            )
-        }
-        Evidence::Scan => "found afterwards by a scan".to_string(),
-        Evidence::Trailer => "the commit message names the session".to_string(),
-        Evidence::Rewrite(Rewrite::Amend) => format!("copied from{from}, which was amended"),
-        Evidence::Rewrite(Rewrite::Rebase) => format!("copied from{from}, which was rebased"),
-        Evidence::Forge(Forge::GitHub, number) => {
-            format!("copied from{from} through pull request {number} on GitHub")
-        }
-        Evidence::Forge(Forge::GitLab, number) => {
-            format!("copied from{from} through merge request {number} on GitLab")
-        }
-        Evidence::PatchId => format!("copied from{from}, which has an equal patch"),
-        Evidence::Range => format!("copied from{from}, one of the commits that a person named"),
-    }
-}
-
 /// The first digits of a commit and its subject line, or that it is not here.
 pub fn commit_line(commit: &Commit) -> String {
     let id = short(commit.id.as_str());
     match &commit.known {
-        Known::Here { subject } if subject.is_empty() => format!("{id}  (no subject line)"),
+        Known::Here { subject } if subject.is_empty() => format!("{id}  {NO_SUBJECT}"),
         Known::Here { subject } => format!("{id}  {subject}"),
-        Known::Absent => format!("{id}  (not in this clone)"),
-        Known::NotAsked => {
-            format!("{id}  (not looked up: this Git would fetch it if it is not in this clone)")
-        }
+        Known::Absent => format!("{id}  {NOT_IN_CLONE}"),
+        Known::NotAsked => format!("{id}  {NOT_LOOKED_UP}"),
     }
 }
 
@@ -347,52 +237,4 @@ pub fn time(time: Time) -> Json {
     let moment = Moment::from_seconds(time.seconds());
     // Every time that a record can hold is before the year 9999.
     Json::String(moment.map(Moment::to_rfc3339).unwrap_or_default())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // REQ-LINK-006, REQ-QUERY-001: words for each tag of FORMATS section 3.1.
-    #[test]
-    fn every_tag_has_words() {
-        let cases = [
-            ("env:codex", "the committing process had the agent's marker"),
-            (
-                "tool-commit",
-                "heuristic: a shell command of the session ran when the commit was made, and names a committing Git command or printed the ID",
-            ),
-            ("files:1", "the session edited 1 file of the commit"),
-            (
-                "files:12345",
-                "the session edited 12,345 files of the commit",
-            ),
-            (
-                "files:99999",
-                "the session edited 99,999 or more files of the commit",
-            ),
-            ("scan", "found afterwards by a scan"),
-            ("trailer", "the commit message names the session"),
-            ("rewrite:amend", "copied from abc, which was amended"),
-            ("rewrite:rebase", "copied from abc, which was rebased"),
-            (
-                "forge:github:7",
-                "copied from abc through pull request 7 on GitHub",
-            ),
-            (
-                "forge:gitlab:7",
-                "copied from abc through merge request 7 on GitLab",
-            ),
-            ("patch-id", "copied from abc, which has an equal patch"),
-            (
-                "range",
-                "copied from abc, one of the commits that a person named",
-            ),
-        ];
-        for (tag, words) in cases {
-            let evidence = Evidence::parse(tag).unwrap();
-            assert_eq!(evidence.tag(), tag);
-            assert_eq!(reason(&evidence, " abc"), words);
-        }
-    }
 }

@@ -1,7 +1,7 @@
 //! The `gitregister` command: argument parsing, command dispatch and the wiring of the other crates.
 //!
 //! A command never prints. It gives back an [`Answer`](output::Answer) made of text that is safe for a terminal, and
-//! [`run`] prints it. Only `log` writes before its answer is whole, through [`log::Out`].
+//! [`run`] prints it. Only `log` and `serve` write before they come to an end, through [`log::Out`].
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -42,6 +42,7 @@ mod real_paths;
 mod redact;
 mod repair;
 mod resolve;
+pub mod serve;
 pub mod sessions;
 mod share;
 mod show;
@@ -141,8 +142,9 @@ fn answer<M: Machine>(
     open: impl FnOnce(&[&Path]) -> Result<M, HostError>,
     out: &mut log::Out<'_>,
 ) -> Answer {
+    let is_whole = request.has(&table::EVERY) || request.has(&table::EVERY_SHORT);
     if request.has(&HELP) {
-        return show_help(request.command, program);
+        return show_help(request.command, is_whole, program);
     }
     if request.has(&table::VERSION) {
         let version = Json::String(VERSION.to_string());
@@ -152,11 +154,11 @@ fn answer<M: Machine>(
         };
     }
     let Some(command) = request.command else {
-        return show_help(None, program);
+        return show_help(None, false, program);
     };
     let machine = || open(&directories(request));
     match command.action {
-        Action::Help => explain(request.positionals.first(), program),
+        Action::Help => explain(request.positionals.first(), is_whole, program),
         Action::Init => with(machine(), program, |machine| {
             let asked = init::Asked {
                 mechanism: text(request.values(&table::HOOKS).next()),
@@ -255,6 +257,11 @@ fn answer<M: Machine>(
                     Answer::failed(format!("{problem} Run '{program} help transcript'."))
                 }
             }
+        }),
+        // It serves whatever becomes of the register.
+        Action::Serve => with(machine(), program, |machine| {
+            let port = text(request.values(&table::PORT).next());
+            serve::run(machine, port, out, program)
         }),
         Action::Drain => {
             // Without a machine there is nobody to tell either.
@@ -515,19 +522,25 @@ fn up_to_date<M: Machine>(
 }
 
 /// The answer of `gitregister help`.
-fn explain(topic: Option<&Value>, program: &str) -> Answer {
+fn explain(topic: Option<&Value>, is_whole: bool, program: &str) -> Answer {
     let Some(Value::Text(topic)) = topic else {
-        return show_help(None, program);
+        return show_help(None, is_whole, program);
     };
     match table::find(COMMANDS, topic) {
-        Some(command) => show_help(Some(command), program),
+        Some(command) if is_whole => Answer::failed(format!(
+            "'help --all' lists every command, so it takes no name. Run '{program} help --all' or '{program} help {}'.",
+            command.name
+        )),
+        Some(command) => show_help(Some(command), false, program),
         None => refuse(&UsageError::unknown_command(COMMANDS, topic), program),
     }
 }
 
-fn show_help(command: Option<&'static table::Command>, program: &str) -> Answer {
+/// The help of a command, or a list: `is_whole` asks for that of every command.
+fn show_help(command: Option<&'static table::Command>, is_whole: bool, program: &str) -> Answer {
     let lines = match command {
         Some(command) => help::command(command, program),
+        None if is_whole => help::whole_list(COMMANDS, program),
         None => help::list(COMMANDS, program),
     };
     Answer::done(lines.iter().map(|line| Safe::escape(line)).collect())

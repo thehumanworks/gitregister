@@ -49,6 +49,7 @@ mod resolve;
 mod running;
 mod scope;
 mod secrets;
+mod serve;
 mod sessions;
 mod shapes;
 mod share;

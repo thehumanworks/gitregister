@@ -26,6 +26,18 @@ fn listed(help: &str) -> Vec<&str> {
         .collect()
 }
 
+/// The headings of the whole list, each with its commands.
+fn grouped(help: &str) -> Vec<(&str, Vec<&str>)> {
+    let (_, after) = help.split_once("<command> [<options>]\n\n").unwrap();
+    let (groups, _) = after.split_once("\n\nOptions of every command:\n").unwrap();
+    let group = |group| {
+        let (heading, list) = str::split_once(group, ":\n").unwrap();
+        let names = list.lines().map(|line| line.split_whitespace().next());
+        (heading, names.map(Option::unwrap).collect())
+    };
+    groups.split("\n\n").map(group).collect()
+}
+
 /// The least that a command has to be given: its name and what it requires.
 fn least(command: &Command) -> Vec<&'static str> {
     let positionals = command.positionals.iter();
@@ -46,7 +58,7 @@ fn mistyped(name: &str) -> String {
 /// The exit status of each command when it is given what it requires, outside a repository and with a file that is not
 /// there. `doctor` answers no; `help` needs nothing; `redact` never does what it was asked without `--check`; a hook and
 /// the drain never fail.
-const STATUS_NOWHERE: [(&str, u8); 26] = [
+const STATUS_NOWHERE: [(&str, u8); 27] = [
     ("init", 2),
     ("import", 2),
     ("link", 2),
@@ -56,6 +68,7 @@ const STATUS_NOWHERE: [(&str, u8); 26] = [
     ("resolve", 2),
     ("sessions", 2),
     ("transcript", 2),
+    ("serve", 2),
     ("unlink", 2),
     ("status", 2),
     ("doctor", 1),
@@ -92,6 +105,7 @@ fn a_command_is_known_everywhere_or_nowhere() {
             "resolve",
             "sessions",
             "transcript",
+            "serve",
             "unlink",
             "status",
             "doctor",
@@ -111,8 +125,7 @@ fn a_command_is_known_everywhere_or_nowhere() {
             "help"
         ]
     );
-    let list = explain(&["help"]).out;
-    assert_eq!(listed(&list), names, "the list of commands");
+    let list = explain(&["help", "--all"]).out;
 
     for command in COMMANDS {
         let name = command.name;
@@ -157,6 +170,142 @@ fn a_command_is_known_everywhere_or_nowhere() {
     }
 }
 
+// REQ-INST-005, ARCHITECTURE section 7.5: the short list has the commands that the specification names, and the whole one has
+// each command once, under what it is for.
+#[test]
+fn the_commands_are_listed_in_two_tiers() {
+    let daily = [
+        "init",
+        "status",
+        "show",
+        "log",
+        "blame",
+        "sessions",
+        "transcript",
+        "link",
+        "unlink",
+        "pause",
+        "resume",
+        "private",
+        "share",
+        "sync",
+        "serve",
+        "doctor",
+        "uninstall",
+        "help",
+    ];
+    let short = explain(&[]).out;
+    let mut listed = listed(&short);
+    listed.sort_unstable();
+    let mut expected = daily.to_vec();
+    expected.sort_unstable();
+    assert_eq!(listed, expected);
+
+    let whole = explain(&["help", "--all"]).out;
+    let groups = grouped(&whole);
+    assert_eq!(
+        groups,
+        [
+            ("Setting up", vec!["init", "uninstall", "help"]),
+            (
+                "Reading",
+                vec!["show", "log", "blame", "sessions", "transcript", "serve"]
+            ),
+            (
+                "Recording",
+                vec!["import", "link", "resolve", "unlink", "pause", "resume"]
+            ),
+            (
+                "Sharing",
+                vec!["private", "allow", "share", "fetch", "sync"]
+            ),
+            (
+                "Checking",
+                vec!["status", "doctor", "verify", "repair", "redact"]
+            ),
+            ("Called by hooks only", vec!["hook", "drain"]),
+        ]
+    );
+    let mut every: Vec<&str> = groups.into_iter().flat_map(|(_, names)| names).collect();
+    every.sort_unstable();
+    let mut names: Vec<&str> = COMMANDS.iter().map(|command| command.name).collect();
+    names.sort_unstable();
+    assert_eq!(every, names);
+    assert!(daily.iter().all(|name| every.contains(name)));
+    // Every line of the short list is in the whole one, but for its columns.
+    let words = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
+    let whole: Vec<String> = whole.lines().map(words).collect();
+    let (_, rows) = short.split_once("\nCommands:\n").unwrap();
+    for row in rows.lines().take(daily.len()) {
+        assert!(whole.contains(&words(row)), "{row}");
+    }
+}
+
+// REQ-INST-005: `--all` is an option of `help` and of a `--help` without a command, wherever it stands, and no name.
+#[test]
+fn the_whole_list_can_be_asked_for() {
+    for (program, own) in [
+        ("gitregister", "gitregister"),
+        ("git-register", "git register"),
+    ] {
+        let run = |arguments: &[&str]| {
+            let ran = run_as(
+                program,
+                arguments,
+                Ok(&mut fake(FakeHost::new(), Ok(layout()))),
+            );
+            (ran.status, ran.out, ran.err)
+        };
+        let whole = run(&["help", "--all"]);
+        assert_eq!((whole.0, whole.2.as_str()), (0, ""));
+        assert!(whole.1.contains(&format!("Usage: {own} [-C <dir>]")));
+        let end = format!("\n\nRun '{own} help <command>' to read about one command.\n");
+        assert!(whole.1.ends_with(&end), "{}", whole.1);
+        for arguments in [
+            vec!["help", "-a"],
+            vec!["--all", "help"],
+            vec!["-a", "help"],
+            vec!["--help", "--all"],
+            vec!["--all", "--help"],
+            vec!["-h", "-a"],
+        ] {
+            assert_eq!(run(&arguments), whole, "{arguments:?}");
+        }
+        let short = run(&["help"]).1;
+        assert!(short != whole.1);
+        // A command that is broken over two lines could not be copied.
+        let ends = format!("{end}Run '{own} help --all' to list every command.\n");
+        assert!(short.ends_with(&ends), "{short}");
+
+        // With the name of a command it is not clear what is meant, and without `help` nothing is.
+        let refused = |arguments: &[&str]| {
+            let (status, out, err) = run(arguments);
+            assert_eq!((status, out.as_str()), (2, ""), "{arguments:?}");
+            err
+        };
+        let words = format!(
+            "gitregister: 'help --all' lists every command, so it takes no name. Run '{own} help --all' or '{own} help show'.\n"
+        );
+        for option in ["--all", "-a"] {
+            assert_eq!(refused(&["help", option, "show"]), words);
+            assert_eq!(refused(&["help", "show", option]), words);
+            for arguments in [
+                vec![option],
+                vec![option, "show", "HEAD"],
+                vec![option, "log"],
+            ] {
+                let expected = format!("there is no option '{option}'.");
+                assert!(refused(&arguments).contains(&expected), "{arguments:?}");
+            }
+        }
+        assert!(refused(&["help", "--", "--all"]).contains("there is no command '--all'."));
+        // The help of a command that has the option itself is its own.
+        let of_show = run(&["help", "show"]);
+        assert_eq!(run(&["show", "--all", "--help"]), of_show);
+        assert_eq!(run(&["help", "--all", "--help"]), run(&["help", "help"]));
+    }
+}
+
 // REQ-INST-005: `--json` is accepted, listed and answered by the same commands.
 #[test]
 fn json_is_an_option_of_the_commands_that_say_so() {
@@ -177,6 +326,7 @@ fn json_is_an_option_of_the_commands_that_say_so() {
     assert_eq!(
         without,
         [
+            "serve",
             "pause",
             "resume",
             "private",
@@ -190,7 +340,34 @@ fn json_is_an_option_of_the_commands_that_say_so() {
     assert_eq!(names.len() + without.len(), COMMANDS.len());
 }
 
-// REQ-INST-005: the whole list on one screen, and every help readable on a narrow one.
+// REQ-INST-005: breaking the text into lines loses no word of it.
+#[test]
+fn every_word_of_the_help_is_printed() {
+    let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    for command in COMMANDS {
+        let help = words(&explain(&["help", command.name]).out);
+        for paragraph in command.help {
+            let paragraph = words(&paragraph.replace("{program}", "gitregister"));
+            assert!(help.contains(&paragraph), "{}: {paragraph}", command.name);
+        }
+    }
+    let about = "gitregister records AI coding-agent sessions and links them to the Git commits they produced. Usage: ";
+    assert!(words(&explain(&[]).out).starts_with(about));
+}
+
+// REQ-SERVE-003, REQ-INST-005: where a name can lead to a server of somebody else, the help says to use the address, here and
+// at the far end of a forwarded port. The command for that is on one line, so that it can be copied.
+#[test]
+fn the_help_of_serve_names_the_address() {
+    let help = explain(&["help", "serve"]).out;
+    let text = help.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(text.contains("with 127.0.0.1 and not localhost"), "{help}");
+    assert_eq!(help.matches("localhost").count(), 1, "{help}");
+    let command = "'ssh -L 7788:127.0.0.1:7788 <host>'";
+    assert!(help.lines().any(|line| line.contains(command)), "{help}");
+}
+
+// REQ-INST-005: the short list on one screen, and every help readable on a narrow one.
 #[test]
 fn every_help_fits_on_a_screen() {
     for program in ["gitregister", "git-register"] {
@@ -204,8 +381,11 @@ fn every_help_fits_on_a_screen() {
         };
         let mut helps = vec![run(&[])];
         helps.extend(COMMANDS.iter().map(|command| run(&["help", command.name])));
-        for help in helps {
+        for help in &helps {
             assert!(help.lines().count() < 40, "{help}");
+        }
+        helps.push(run(&["help", "--all"]));
+        for help in helps {
             for line in help.lines() {
                 assert!(line.chars().count() < 80, "{line}");
                 assert_eq!(line.trim_end(), line);
@@ -278,6 +458,7 @@ fn the_usage_line_shows_the_arguments() {
             "Usage: x resolve <commit>... [<options>]",
             "Usage: x sessions [<range>] [<options>]",
             "Usage: x transcript <session> [<options>]",
+            "Usage: x serve [<options>]",
             "Usage: x unlink <commit> <session> [<options>]",
             "Usage: x status [<options>]",
             "Usage: x doctor [<options>]",
@@ -294,7 +475,7 @@ fn the_usage_line_shows_the_arguments() {
             "Usage: x uninstall [<options>]",
             "Usage: x hook <name> [<arg>...]",
             "Usage: x drain",
-            "Usage: x help [<command>]",
+            "Usage: x help [<command>] [<options>]",
         ]
     );
 }

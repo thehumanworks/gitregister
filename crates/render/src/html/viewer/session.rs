@@ -13,11 +13,13 @@ use register_core::record::Manifest;
 use super::super::write_value;
 use super::bound::Bounded;
 use super::search::{MOST_MATCHES, Marks, Place, Survey};
-use super::shown::{Content, Shown};
+use super::shown::{Content, write_state};
 use super::{
-    NEWER_RECORDS, Page, Register, attribute, count, end, end_fact, start, start_fact, start_link,
+    Directories, Page, Register, attribute, count, end, end_fact, parent, start, start_fact,
+    start_link,
 };
-use crate::session::{NO_ENTRIES, Value, WHOLE_SESSION, numbered};
+use crate::session::{NO_ENTRIES, Value, WHOLE_SESSION, links, numbered, sub_sessions};
+use crate::shown::{NEWER_RECORDS, Shown, State};
 use crate::words::Words;
 use crate::{Kinds, Session};
 
@@ -28,6 +30,8 @@ pub struct SessionPage<'a> {
     pub content: Content<'a>,
     /// The commits that the session is linked to.
     pub links: Links<'a>,
+    /// How many sessions it started. None when the register is too large to count them.
+    pub started: Option<u64>,
     /// What to show of the log.
     pub view: &'a View,
     pub register: Register,
@@ -43,7 +47,7 @@ pub fn session_page(
     entries: Option<impl Iterator<Item = Entry> + Clone>,
     out: &mut impl Write,
 ) -> fmt::Result {
-    let mut page = Page::new(out);
+    let mut page = Page::below(Directories::Two, out);
     let shown = Shown {
         facts: session.facts,
         content: session.content,
@@ -63,7 +67,7 @@ pub fn session_page(
         page.ours(NEWER_RECORDS)?;
         page.ours("</p>\n")?;
     }
-    if shown.is_elsewhere() {
+    if shown.state() == State::NotHere {
         page.ours("<p>The transcript is not in this clone. To get it from a remote that has it, run <code>git register transcript --fetch ")?;
         page.text(key.as_str())?;
         page.ours("</code>. The viewer fetches nothing.</p>\n")?;
@@ -105,17 +109,20 @@ fn facts(
         }
         None => {
             let key = &session.facts.key;
-            let (links, unread) = links(session.links);
-            fact("Linked commits", &links, page)?;
-            if let Some(unread) = unread {
-                fact("Unread links", &unread, page)?;
+            for (name, value) in links(session.links) {
+                fact(name, &value, page)?;
             }
             fact("Session", &Value::Text(key.as_str()), page)?;
             fact("Session ID", &Value::Text(key.id().as_str()), page)?;
         }
     }
+    // As below the facts of `transcript`, but with a link.
+    parent(shown, page)?;
+    if let Some((name, value)) = sub_sessions(session.started) {
+        fact(name, &value, page)?;
+    }
     start_fact("Transcript", page)?;
-    shown.write_state(page)?;
+    write_state(shown, page)?;
     end_fact(page)?;
     let (current, scrubbed) = match &session.facts.standing {
         Standing::Current(current) => (Some(current), current.scrubbed.as_slice()),
@@ -127,18 +134,6 @@ fn facts(
         snapshots("Other current snapshots (diverged)", &current.others, page)?;
     }
     snapshots("Scrubbed snapshots", scrubbed, page)
-}
-
-/// What is known of the links of a session that nothing describes, in the words of [`Session::facts`].
-fn links(links: Links<'_>) -> (Value<'_>, Option<Value<'_>>) {
-    let ours = |words| Value::Ours(Words::fixed(words));
-    let newer = "some records of links are of a newer format and may be about this session: update gitregister to read them";
-    match links {
-        Links::Whole(links) => (Value::Commits(links.iter().collect()), None),
-        Links::Part([]) => (ours("none that this version can read"), Some(ours(newer))),
-        Links::Part(links) => (Value::Commits(links.iter().collect()), Some(ours(newer))),
-        Links::NotRead => (ours("not read, because the register is too large"), None),
-    }
 }
 
 fn fact(name: &'static str, value: &Value<'_>, page: &mut Page<'_, impl Write>) -> fmt::Result {
@@ -159,7 +154,7 @@ fn fact(name: &'static str, value: &Value<'_>, page: &mut Page<'_, impl Write>) 
 }
 
 fn commit_link(commit: &CommitId, page: &mut Page<'_, impl Write>) -> fmt::Result {
-    start_link("/view/commit/", &[commit.as_str()], page)?;
+    start_link("view/commit/", &[commit.as_str()], page)?;
     page.line(commit.as_str())?;
     page.ours("</a>")
 }
@@ -231,7 +226,9 @@ fn log(
 
 /// Writes the form that asks for the same session with other kinds or another search.
 fn form(id: &str, view: &View, kinds: Kinds, page: &mut Page<'_, impl Write>) -> fmt::Result {
-    page.ours("<form action=\"/view/session/")?;
+    page.ours("<form action=\"")?;
+    page.root()?;
+    page.ours("view/session/")?;
     page.text(id)?;
     page.ours("#match\">\n")?;
     for (kind, name) in [
@@ -343,5 +340,5 @@ fn view_link(
     anchor: &'static str,
     page: &mut Page<'_, impl Write>,
 ) -> fmt::Result {
-    start_link("/view/session/", &[id, "?", &view.to_query(), anchor], page)
+    start_link("view/session/", &[id, "?", &view.to_query(), anchor], page)
 }

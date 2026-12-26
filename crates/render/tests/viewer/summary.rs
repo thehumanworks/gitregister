@@ -23,6 +23,7 @@ fn page_of(case: &Case, facts: &SessionFacts, content: Content<'_>, links: Links
         facts,
         content,
         links,
+        started: Some(0),
         view: &View::parse("find=made-up").unwrap(),
         register: Register::default(),
     };
@@ -145,7 +146,7 @@ fn a_session_that_was_removed_shows_nothing_of_it() {
         )));
         let newer = "<p>also recorded by a newer gitregister: update to see everything</p>";
         assert_eq!(page.contains(newer), newer_format);
-        assert_eq!(page.matches("<li><a href=\"/view/commit/").count(), 2);
+        assert_eq!(page.matches("<li><a href=\"../../view/commit/").count(), 2);
     }
 }
 
@@ -158,7 +159,7 @@ fn links_that_were_not_read_are_said_to_be_that() {
         standing: Standing::NeverCaptured,
         ..known.clone()
     };
-    let link = |page: &str| page.matches("<li><a href=\"/view/commit/").count();
+    let link = |page: &str| page.matches("<li><a href=\"../../view/commit/").count();
     let part = "<dt>Unread links</dt><dd>some records of links are of a newer format and may be about this session: update gitregister to read them</dd>";
     for facts in [&known, &nothing] {
         let page = |links| page_of(&case, facts, Content::NotHere, links);

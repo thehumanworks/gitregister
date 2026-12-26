@@ -41,6 +41,106 @@ pub enum Route {
     Readiness,
 }
 
+/// Where a path is, which says how a request for it shows the key of the run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// Below a first segment that is the key: what a browser opens.
+    BelowKey,
+    /// At the root, with the key as a bearer token: what a program asks for.
+    Endpoint,
+    /// At the root, for whoever asks. It says nothing of what the register holds.
+    Probe,
+}
+
+/// A row of the table of ARCHITECTURE section 5.12.
+#[derive(Debug, Clone, Copy)]
+pub struct Path {
+    pub place: Place,
+    /// Its segments, below the key when it is there.
+    pub words: &'static [&'static str],
+    /// Whether one more segment follows, which names a commit or a session.
+    pub has_name: bool,
+    pub methods: Methods,
+    /// Makes the route from that name and the query.
+    route: fn(&str, &str) -> Result<Route, Refusal>,
+}
+
+/// All that the viewer answers. A path that is not here is answered to nobody.
+pub const PATHS: [Path; 9] = [
+    Path {
+        place: Place::BelowKey,
+        words: &[""],
+        has_name: false,
+        methods: Methods::Read,
+        route: |_, query| Ok(Route::Commits(List::parse(query)?)),
+    },
+    Path {
+        place: Place::BelowKey,
+        words: &["view", "commit"],
+        has_name: true,
+        methods: Methods::Read,
+        route: |id, _| Ok(Route::Commit(commit(id)?)),
+    },
+    Path {
+        place: Place::BelowKey,
+        words: &["view", "session"],
+        has_name: true,
+        methods: Methods::Read,
+        route: |name, query| {
+            Ok(Route::Session {
+                name: session(name)?,
+                view: View::parse(query)?,
+            })
+        },
+    },
+    Path {
+        place: Place::BelowKey,
+        words: &["-", "assets", "viewer.css"],
+        has_name: false,
+        methods: Methods::Read,
+        route: |_, _| Ok(Route::StyleSheet),
+    },
+    Path {
+        place: Place::Endpoint,
+        words: &["commits", "sessions", "lookup"],
+        has_name: false,
+        methods: Methods::Lookup,
+        route: |_, _| {
+            Ok(Route::Lookup {
+                most: MOST_LOOKED_UP,
+            })
+        },
+    },
+    Path {
+        place: Place::Endpoint,
+        words: &["commits"],
+        has_name: true,
+        methods: Methods::Read,
+        route: |id, _| Ok(Route::CommitSessions(commit(id)?)),
+    },
+    Path {
+        place: Place::Endpoint,
+        words: &["agent_sessions"],
+        has_name: true,
+        methods: Methods::Read,
+        route: |name, _| Ok(Route::AgentSession(session(name)?)),
+    },
+    Path {
+        place: Place::Probe,
+        words: &["-", "liveness"],
+        has_name: false,
+        methods: Methods::Read,
+        route: |_, _| Ok(Route::Liveness),
+    },
+    Path {
+        place: Place::Probe,
+        words: &["-", "readiness"],
+        has_name: false,
+        methods: Methods::Read,
+        route: |_, _| Ok(Route::Readiness),
+    },
+];
+
 /// How a path names a session. It is no proof that there is one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionName {
@@ -62,6 +162,8 @@ pub enum Refusal {
     Origin,
     /// The browser says that a page from elsewhere caused it.
     FetchSite,
+    /// The request does not have the key of the run.
+    NoKey,
     /// The path has other methods, which are these.
     Method(Methods),
     Path,
@@ -76,6 +178,7 @@ impl Refusal {
             Refusal::Malformed => Status::BadRequest,
             Refusal::HeadTooLarge => Status::HeaderFieldsTooLarge,
             Refusal::BodyTooLarge => Status::ContentTooLarge,
+            Refusal::NoKey => Status::Unauthorized,
             Refusal::Host | Refusal::Origin | Refusal::FetchSite => Status::Forbidden,
             Refusal::Method(methods) => Status::MethodNotAllowed(methods),
             Refusal::Path => Status::NotFound,
@@ -89,65 +192,133 @@ impl Refusal {
     }
 }
 
+/// What whoever gets no page can do. Nothing else that is sent leads to the first page, whose address holds the key.
+pub const OPEN_THE_ADDRESS: &str = "Open the address that 'gitregister serve' printed.";
+
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
+        let sentence = match self {
             Refusal::Malformed => "The request is not one that the viewer can read.",
             Refusal::HeadTooLarge => {
                 "The address and the headers of the request are longer than the viewer takes."
             }
             Refusal::BodyTooLarge => "The body of the request is longer than the viewer takes.",
             Refusal::Host => {
-                "Refused: the Host header is not 127.0.0.1 or localhost with the port of the viewer. Open the address that 'git register serve' printed."
+                "Refused: the Host header is not 127.0.0.1 or localhost with the port of the viewer."
             }
             Refusal::Origin => {
-                "Refused: the Origin header names a page that is not of this viewer. Open the address that 'git register serve' printed."
+                "Refused: the Origin header names a page that is not of this viewer."
             }
             Refusal::FetchSite => {
-                "Refused: the Sec-Fetch-Site header says that a page of another site asked for this. Type the address into the browser instead of following a link to it."
+                "Refused: the Sec-Fetch-Site header says that a page of another site asked for this."
+            }
+            Refusal::NoKey => {
+                "The viewer answers only the one who started it: open the address that 'gitregister serve' printed."
             }
             Refusal::Method(_) => {
                 "The viewer is read-only: it takes GET and HEAD, and POST for /commits/sessions/lookup alone."
             }
-            Refusal::Path => "The viewer has no page with this address. Start at '/'.",
+            Refusal::Path => "The viewer has no page with this address.",
             Refusal::Value(rule) => {
-                return write!(f, "A value in the address is not one that the viewer takes: {rule}.");
+                return write!(
+                    f,
+                    "A value in the address is not one that the viewer takes: {rule}."
+                );
             }
-        })
-    }
-}
-
-/// What the request asks for, when the viewer listens on `port`. A request from elsewhere is refused before anything else
-/// of it is looked at, then a path that there is not, then a method that the path does not have, then a value of the query.
-pub fn route(request: &Request<'_>, port: u16) -> Result<Route, Refusal> {
-    refuse_from_elsewhere(request, port)?;
-    let (path, query) = request
-        .target
-        .split_once('?')
-        .unwrap_or((request.target, ""));
-    let segments = segments(path).ok_or(Refusal::Path)?;
-    let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
-    let (methods, found) = match segments.as_slice() {
-        ["commits", "sessions", "lookup"] => {
-            let most = MOST_LOOKED_UP;
-            (Methods::Lookup, Ok(Route::Lookup { most }))
+        };
+        f.write_str(sentence)?;
+        match self {
+            Refusal::Host | Refusal::Origin | Refusal::FetchSite | Refusal::Path => {
+                write!(f, " {OPEN_THE_ADDRESS}")
+            }
+            _ => Ok(()),
         }
-        segments => (Methods::Read, page(segments, query)),
-    };
-    if found == Err(Refusal::Path) {
-        return found;
     }
-    let is_allowed = match methods {
-        Methods::Read => matches!(request.method, "GET" | "HEAD"),
-        Methods::Lookup => request.method == "POST",
-    };
-    if !is_allowed {
-        return Err(Refusal::Method(methods));
-    }
-    found
 }
 
-/// The three refusals that keep a page on another site from reading transcripts through the browser of their owner.
+/// What the request asks for, when the viewer listens on `port` and `is_key` knows the key of the run.
+///
+/// A request with the `Host` or the `Origin` of elsewhere is refused first. Then one without the key is, in the same way
+/// whatever it asks for, so that it does not learn what there is. Only then the path is looked up, then the method, then the
+/// values of the query.
+pub fn route(
+    request: &Request<'_>,
+    port: u16,
+    is_key: impl Fn(&str) -> bool,
+) -> Result<Route, Refusal> {
+    refuse_from_elsewhere(request, port)?;
+    let target = request.target;
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let path = path.strip_prefix('/');
+    let below_key = path.and_then(|path| {
+        let (first, rest) = path.split_once('/').unwrap_or((path, ""));
+        // Where nothing follows the key, not even a slash, there is no page: its links would lead out of the key.
+        is_key(first).then(|| (path != first).then_some(rest))
+    });
+    if let Some(rest) = below_key {
+        // Whoever asks has the key, so the address can be opened from a link in another program or page.
+        let segments = rest.and_then(segments).ok_or(Refusal::Path)?;
+        let found = find(&segments, |place| place == Place::BelowKey);
+        return found.ok_or(Refusal::Path)?.answer(request.method, query);
+    }
+    let segments = path.and_then(segments).ok_or(Refusal::NoKey)?;
+    let found = find(&segments, |place| place != Place::BelowKey).ok_or(Refusal::NoKey)?;
+    if found.path.place != Place::Probe && !token(request).is_some_and(is_key) {
+        return Err(Refusal::NoKey);
+    }
+    // No page has a link to these, so a browser asks for one only when somebody typed it.
+    let is_own = |site| matches!(site, "same-origin" | "none");
+    if !request.sec_fetch_site.is_none_or(is_own) {
+        return Err(Refusal::FetchSite);
+    }
+    found.answer(request.method, query)
+}
+
+/// A path of the table with the name that a request has in it.
+struct Found<'s> {
+    path: &'static Path,
+    name: &'s str,
+}
+
+/// The path of the table that these segments are, among those of some places.
+fn find(segments: &[String], is_there: impl Fn(Place) -> bool) -> Option<Found<'_>> {
+    PATHS.iter().find_map(|path| {
+        let (words, name) = match (path.has_name, segments) {
+            (true, [words @ .., name]) => (words, name.as_str()),
+            (true, []) => return None,
+            (false, words) => (words, ""),
+        };
+        (is_there(path.place) && words == path.words).then_some(Found { path, name })
+    })
+}
+
+impl Found<'_> {
+    fn answer(&self, method: &str, query: &str) -> Result<Route, Refusal> {
+        let route = (self.path.route)(self.name, query);
+        if route == Err(Refusal::Path) {
+            return route;
+        }
+        let is_allowed = match self.path.methods {
+            Methods::Read => matches!(method, "GET" | "HEAD"),
+            Methods::Lookup => method == "POST",
+        };
+        if !is_allowed {
+            return Err(Refusal::Method(self.path.methods));
+        }
+        route
+    }
+}
+
+/// What a request has as a bearer token.
+fn token<'a>(request: &Request<'a>) -> Option<&'a str> {
+    let (scheme, token) = request.authorization?.split_once(' ')?;
+    // The name of a scheme has no case (RFC 9110, section 11.1).
+    let is_bearer = scheme.eq_ignore_ascii_case("Bearer");
+    is_bearer.then(|| token.trim_start_matches(' '))
+}
+
+/// The refusals that keep a page on another site from reading transcripts through the browser of their owner, but for that of
+/// `Sec-Fetch-Site`, which a request with the key in its path is spared.
 fn refuse_from_elsewhere(request: &Request<'_>, port: u16) -> Result<(), Refusal> {
     let is_here = |host: &str| {
         let hosts = ["127.0.0.1", "localhost"];
@@ -163,29 +334,11 @@ fn refuse_from_elsewhere(request: &Request<'_>, port: u16) -> Result<(), Refusal
     if !request.origin.is_none_or(is_own) {
         return Err(Refusal::Origin);
     }
-    let is_own = |site| matches!(site, "same-origin" | "none");
-    if !request.sec_fetch_site.is_none_or(is_own) {
-        return Err(Refusal::FetchSite);
-    }
     Ok(())
 }
 
-fn page(segments: &[&str], query: &str) -> Result<Route, Refusal> {
-    let commit = |id| CommitId::new(id).ok_or(Refusal::Path);
-    Ok(match segments {
-        [""] => Route::Commits(List::parse(query)?),
-        ["view", "commit", id] => Route::Commit(commit(id)?),
-        ["view", "session", name] => Route::Session {
-            name: session(name)?,
-            view: View::parse(query)?,
-        },
-        ["-", "assets", "viewer.css"] => Route::StyleSheet,
-        ["commits", id] => Route::CommitSessions(commit(id)?),
-        ["agent_sessions", name] => Route::AgentSession(session(name)?),
-        ["-", "liveness"] => Route::Liveness,
-        ["-", "readiness"] => Route::Readiness,
-        _ => return Err(Refusal::Path),
-    })
+fn commit(id: &str) -> Result<CommitId, Refusal> {
+    CommitId::new(id).ok_or(Refusal::Path)
 }
 
 fn session(name: &str) -> Result<SessionName, Refusal> {
@@ -195,11 +348,10 @@ fn session(name: &str) -> Result<SessionName, Refusal> {
     id.or_else(key).ok_or(Refusal::Path)
 }
 
-/// The segments of a path, each decoded once, or none when one cannot be. A slash or a control character that was encoded
+/// The segments of a path without its first slash, each decoded once, or none when one cannot be. A slash or a control character that was encoded
 /// stays inside its segment, where no word, ID or key of a route has one.
 fn segments(path: &str) -> Option<Vec<String>> {
-    let segments = path.strip_prefix('/')?.split('/');
-    segments
+    path.split('/')
         .map(|segment| String::from_utf8(decoded(segment)?).ok())
         .collect()
 }

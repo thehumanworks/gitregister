@@ -19,6 +19,7 @@ pub enum Action {
     Resolve,
     Sessions,
     Transcript,
+    Serve,
     Redact,
     Pause,
     Resume,
@@ -30,6 +31,40 @@ pub enum Action {
     Uninstall,
     Hook,
     Drain,
+}
+
+/// What a command is for. The whole list has a heading for each, in this order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    SettingUp,
+    Reading,
+    Recording,
+    Sharing,
+    Checking,
+    /// Only the hooks call it.
+    OfHooks,
+}
+
+impl Purpose {
+    pub const ALL: [Purpose; 6] = [
+        Purpose::SettingUp,
+        Purpose::Reading,
+        Purpose::Recording,
+        Purpose::Sharing,
+        Purpose::Checking,
+        Purpose::OfHooks,
+    ];
+
+    pub fn heading(self) -> &'static str {
+        match self {
+            Purpose::SettingUp => "Setting up",
+            Purpose::Reading => "Reading",
+            Purpose::Recording => "Recording",
+            Purpose::Sharing => "Sharing",
+            Purpose::Checking => "Checking",
+            Purpose::OfHooks => "Called by hooks only",
+        }
+    }
 }
 
 /// What a value given on the command line may be.
@@ -76,7 +111,10 @@ pub struct Positional {
 pub struct Command {
     pub name: &'static str,
     pub action: Action,
-    /// One line for the list of commands.
+    pub purpose: Purpose,
+    /// Whether the short list has it, that of the commands of every day (ARCHITECTURE section 7.5).
+    pub is_daily: bool,
+    /// One line for the lists of commands.
     pub summary: &'static str,
     /// In the order in which they are typed, which is the one that the help shows. Mostly the required ones stand first, as in
     /// `link <commit> <session>`. One that can be left out can also stand before them, as Git has it for
@@ -189,6 +227,22 @@ pub const ALL: Opt = Opt {
     summary: "Show withdrawn links too",
 };
 
+/// Whether `help` lists every command.
+pub const EVERY: Opt = Opt {
+    name: "--all",
+    value: None,
+    repeats: false,
+    summary: "List every command, and not only those of every day",
+};
+
+/// The same in its short form.
+pub const EVERY_SHORT: Opt = Opt {
+    name: "-a",
+    value: None,
+    repeats: false,
+    summary: "The same as --all",
+};
+
 /// How many commits `log` shows, as `git log` takes it.
 pub const COUNT: Opt = Opt {
     name: "-n",
@@ -290,6 +344,17 @@ pub const SNAPSHOT: Opt = Opt {
     }),
     repeats: false,
     summary: "This capture of a session that has diverged",
+};
+
+/// Where `serve` listens.
+pub const PORT: Opt = Opt {
+    name: "--port",
+    value: Some(Place {
+        name: "n",
+        kind: Kind::Text,
+    }),
+    repeats: false,
+    summary: "The port to listen on: 7788 without it, and 0 for a free one",
 };
 
 /// How `init` installs the Git hooks.
@@ -443,6 +508,8 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "init",
         action: Action::Init,
+        purpose: Purpose::SettingUp,
+        is_daily: true,
         summary: "Create the register and install the hooks",
         positionals: &[],
         options: &[HOOKS, SHARED_HOOKS, AGENT, NO_AGENTS, DRY_RUN],
@@ -457,6 +524,8 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "import",
         action: Action::Import,
+        purpose: Purpose::Recording,
+        is_daily: false,
         summary: "Record a session from a transcript file",
         positionals: &[FILE],
         options: &[PROVIDER, FORMAT],
@@ -472,6 +541,8 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "link",
         action: Action::Link,
+        purpose: Purpose::Recording,
+        is_daily: true,
         summary: "Say that a session worked on a commit",
         positionals: &[COMMIT, SESSION],
         options: &[],
@@ -485,6 +556,8 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "show",
         action: Action::Show,
+        purpose: Purpose::Reading,
+        is_daily: true,
         summary: "Show the sessions of a commit and why",
         positionals: &[COMMITS_OR_RANGES],
         options: &[ALL],
@@ -498,6 +571,8 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "log",
         action: Action::Log,
+        purpose: Purpose::Reading,
+        is_daily: true,
         summary: "List commits with their sessions",
         positionals: &[Positional {
             place: Place {
@@ -519,6 +594,8 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "blame",
         action: Action::Blame,
+        purpose: Purpose::Reading,
+        is_daily: true,
         summary: "Show the commit and sessions of each line",
         positionals: &[
             Positional {
@@ -543,6 +620,8 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "resolve",
         action: Action::Resolve,
+        purpose: Purpose::Recording,
+        is_daily: false,
         summary: "Find and record sessions that no hook could link",
         positionals: &[COMMITS_OR_RANGES],
         options: &[FROM, WRITE, ACCEPT_CANDIDATES],
@@ -558,6 +637,8 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "sessions",
         action: Action::Sessions,
+        purpose: Purpose::Reading,
+        is_daily: true,
         summary: "List the recorded sessions",
         positionals: &[Positional {
             place: Place {
@@ -578,6 +659,8 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "transcript",
         action: Action::Transcript,
+        purpose: Purpose::Reading,
+        is_daily: true,
         summary: "Print a session",
         positionals: &[SESSION],
         options: &[FORM, KIND, SNAPSHOT],
@@ -590,8 +673,27 @@ pub const COMMANDS: &[Command] = &[
         ],
     },
     Command {
+        name: "serve",
+        action: Action::Serve,
+        purpose: Purpose::Reading,
+        is_daily: true,
+        summary: "Read commits and sessions in the browser",
+        positionals: &[],
+        options: &[PORT],
+        json: false,
+        help: &[
+            "Serves the commits with their sessions, and each transcript with a filter and a search, as pages for a browser on this machine. It prints the address and runs until it is stopped, with Ctrl-C. The exit status is 2 when the port is taken.",
+            "The address holds the key of this run, which keeps other users of this machine and pages of other sites out. Whoever has it can read everything while the viewer runs, so do not pass it on. The next run has another key.",
+            "Open the address as it is printed, with 127.0.0.1 and not localhost: that name can also lead to a server of another user. To read from another machine, forward the port to 127.0.0.1 too: 'ssh -L 7788:127.0.0.1:7788 <host>'.",
+            "It only reads, and takes no lock. What the hooks have queued is recorded by the other commands, such as '{program} log'; a page says how much waits.",
+            "Programs can ask it for JSON, with the key from the address in the header 'Authorization: Bearer <key>': GET /commits/<commit> and /agent_sessions/<session>, and POST /commits/sessions/lookup with {\"shas\": [...]}.",
+        ],
+    },
+    Command {
         name: "unlink",
         action: Action::Unlink,
+        purpose: Purpose::Recording,
+        is_daily: true,
         summary: "Withdraw the link between a session and a commit",
         positionals: &[COMMIT, SESSION],
         options: &[],
@@ -605,6 +707,8 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "status",
         action: Action::Status,
+        purpose: Purpose::Checking,
+        is_daily: true,
         summary: "Show what is recorded, what waits and what failed",
         positionals: &[],
         options: &[],
@@ -618,6 +722,8 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "doctor",
         action: Action::Doctor,
+        purpose: Purpose::Checking,
+        is_daily: true,
         summary: "Check the installation and the register",
         positionals: &[],
         options: &[],
@@ -631,6 +737,8 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "verify",
         action: Action::Verify,
+        purpose: Purpose::Checking,
+        is_daily: false,
         summary: "Check that what is recorded can be believed",
         positionals: &[],
         options: &[FULL],
@@ -645,6 +753,8 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "repair",
         action: Action::Repair,
+        purpose: Purpose::Checking,
+        is_daily: false,
         summary: "Put the register in order after an interruption",
         positionals: &[],
         options: &[NOTHING_RUNNING],
@@ -658,6 +768,8 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "redact",
         action: Action::Redact,
+        purpose: Purpose::Checking,
+        is_daily: false,
         summary: "Report the secrets in a file, without showing them",
         positionals: &[FILE],
         options: &[CHECK],
@@ -671,6 +783,8 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "pause",
         action: Action::Pause,
+        purpose: Purpose::Recording,
+        is_daily: true,
         summary: "Stop recording in this repository",
         positionals: &[],
         options: &[],
@@ -682,6 +796,8 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "resume",
         action: Action::Resume,
+        purpose: Purpose::Recording,
+        is_daily: true,
         summary: "Record again after 'pause'",
         positionals: &[],
         options: &[],
@@ -691,6 +807,8 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "private",
         action: Action::Private,
+        purpose: Purpose::Sharing,
+        is_daily: true,
         summary: "Never share a session",
         positionals: &[SESSION],
         options: &[],
@@ -704,6 +822,8 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "allow",
         action: Action::Allow,
+        purpose: Purpose::Sharing,
+        is_daily: false,
         summary: "Share a session that is held back",
         positionals: &[SESSION],
         options: &[],
@@ -716,6 +836,8 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "share",
         action: Action::Share,
+        purpose: Purpose::Sharing,
+        is_daily: true,
         summary: "Show or choose what a remote receives",
         positionals: &[
             remote(true),
@@ -740,6 +862,8 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "fetch",
         action: Action::Fetch,
+        purpose: Purpose::Sharing,
+        is_daily: false,
         summary: "Get what others shared",
         positionals: &[remote(false)],
         options: &[],
@@ -753,6 +877,8 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "sync",
         action: Action::Sync,
+        purpose: Purpose::Sharing,
+        is_daily: true,
         summary: "Fetch, and send what a remote may have",
         positionals: &[remote(false)],
         options: &[DRY_RUN, ACCEPT, RESTORE],
@@ -767,6 +893,8 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "uninstall",
         action: Action::Uninstall,
+        purpose: Purpose::SettingUp,
+        is_daily: true,
         summary: "Remove the hooks from this repository",
         positionals: &[],
         options: &[AGENTS, SHARED_HOOKS, DELETE_DATA],
@@ -780,6 +908,8 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "hook",
         action: Action::Hook,
+        purpose: Purpose::OfHooks,
+        is_daily: false,
         summary: "What Git and the agents call; not for people",
         positionals: &[
             Positional {
@@ -810,6 +940,8 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "drain",
         action: Action::Drain,
+        purpose: Purpose::OfHooks,
+        is_daily: false,
         summary: "Record what waits; the hooks start it themselves",
         positionals: &[],
         options: &[],
@@ -822,6 +954,8 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "help",
         action: Action::Help,
+        purpose: Purpose::SettingUp,
+        is_daily: true,
         summary: "Explain a command",
         positionals: &[Positional {
             place: Place {
@@ -831,9 +965,11 @@ pub const COMMANDS: &[Command] = &[
             required: false,
             repeats: false,
         }],
-        options: &[],
+        options: &[EVERY, EVERY_SHORT],
         json: false,
-        help: &["Prints the help of a command, or the list of commands when none is named."],
+        help: &[
+            "Prints the help of a command. Without one it lists the commands of every day, and with --all every command by what it is for.",
+        ],
     },
 ];
 

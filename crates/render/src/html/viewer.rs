@@ -14,14 +14,16 @@ use std::fmt::{self, Write};
 use register_adapters::Moment;
 use register_core::ids::Time;
 
-use super::page::Page;
+use super::page::{Directories, Page};
+use crate::session::STARTED_BY;
+use crate::shown::{Shown, UNKNOWN_CLASSES};
 use crate::words::Words;
 
-pub use commit::{Commit, Commits, Known, Linked, commit_page, commits_page};
+pub use commit::{Author, Commit, Commits, Known, Linked, commit_page, commits_page};
 pub use session::{SessionPage, session_page};
 pub use shown::Content;
 
-/// The style sheet of the pages, which they ask for at `/-/assets/viewer.css`.
+/// The style sheet of the pages, which they ask for at `-/assets/viewer.css` below the first page.
 pub const STYLE: &str = include_str!("viewer/viewer.css");
 
 /// What a page says of the register beside what it is about.
@@ -33,18 +35,16 @@ pub struct Register {
     pub has_unknown_classes: bool,
 }
 
-/// How many digits of an ID stand for it.
-const DIGITS: usize = 12;
-
-/// Stands beside a commit or a session about which a newer version recorded something.
-const NEWER_RECORDS: &str = "also recorded by a newer gitregister: update to see everything";
-
 /// Writes everything up to the content of the page. `title` is untrusted text.
 fn start(title: &str, page: &mut Page<'_, impl Write>) -> fmt::Result {
     page.ours(include_str!("viewer/start.html"))?;
-    page.ours("<title>")?;
+    page.ours("<link rel=\"stylesheet\" href=\"")?;
+    page.root()?;
+    page.ours("-/assets/viewer.css\">\n<title>")?;
     page.text(title)?;
-    page.ours("</title>\n</head>\n<body>\n<nav><a href=\"/\">Commits with sessions</a></nav>\n")
+    page.ours("</title>\n</head>\n<body>\n<nav>")?;
+    start_link("", &[], page)?;
+    page.ours("Commits with sessions</a></nav>\n")
 }
 
 /// Writes what the page says of the register, and its end.
@@ -61,14 +61,18 @@ fn end(register: Register, page: &mut Page<'_, impl Write>) -> fmt::Result {
         page.ours(" of is not on this page, because the viewer only reads. Run 'git register status' to see what waits.</p>\n")?;
     }
     if register.has_unknown_classes {
-        page.ours("<p>The register has records of a kind that only a newer gitregister knows, so this may be incomplete: update to see everything.</p>\n")?;
+        page.ours("<p>")?;
+        page.ours(UNKNOWN_CLASSES)?;
+        page.ours("</p>\n")?;
     }
     page.ours("</footer>\n</body>\n</html>\n")
 }
 
-/// Writes a link to a page of the viewer, up to its text. `parts` of the address follow `path`.
+/// Writes a link to a page of the viewer, up to its text. `path` is below the first page,
+/// and `parts` of the address follow it.
 fn start_link(path: &'static str, parts: &[&str], page: &mut Page<'_, impl Write>) -> fmt::Result {
     page.ours("<a href=\"")?;
+    page.root()?;
     page.ours(path)?;
     for part in parts {
         attribute(part, page)?;
@@ -98,6 +102,18 @@ fn end_fact(page: &mut Page<'_, impl Write>) -> fmt::Result {
     page.ours("</dd></div>\n")
 }
 
+/// Writes which session started one, with a link to its page, when one did (REQ-CAPTURE-010).
+fn parent(shown: &Shown<'_>, page: &mut Page<'_, impl Write>) -> fmt::Result {
+    let Some(parent) = shown.parent() else {
+        return Ok(());
+    };
+    start_fact(STARTED_BY, page)?;
+    start_link("view/session/", &[parent.id().as_str()], page)?;
+    page.line(parent.as_str())?;
+    page.ours("</a>")?;
+    end_fact(page)
+}
+
 /// Writes the time of a record.
 fn time(time: Time, page: &mut Page<'_, impl Write>) -> fmt::Result {
     match Moment::from_seconds(time.seconds()) {
@@ -116,9 +132,4 @@ fn moment(moment: Moment, page: &mut Page<'_, impl Write>) -> fmt::Result {
 
 fn count(number: usize) -> Words {
     Words::count(u64::try_from(number).unwrap_or(u64::MAX))
-}
-
-/// The first digits of an ID.
-fn short(id: &str) -> &str {
-    id.get(..DIGITS).unwrap_or(id)
 }

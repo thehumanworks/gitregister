@@ -11,6 +11,7 @@ use register_core::message::{self, Said};
 pub use register_host::transport::PARTIAL;
 use register_host::transport::is_partial_clone;
 use register_host::{GitVersion, Host, HostError, Layout, ObjectFormat, Repo};
+use register_render::shown;
 
 use crate::advice;
 use crate::words::{digits, repeated};
@@ -38,15 +39,7 @@ pub struct Commit {
 }
 
 /// What the repository says about a commit.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Known {
-    /// It is here, with this subject line.
-    Here { subject: String },
-    /// The repository does not have it, as a shallow clone does not have the older ones.
-    Absent,
-    /// It was not looked up, because Git could have fetched it.
-    NotAsked,
-}
+pub type Known = shown::Known<String>;
 
 /// A commit with what its message says. That is nothing for one that is not here.
 pub struct Told {
@@ -323,7 +316,7 @@ impl<'m, H: Host> Code<'m, H> {
     }
 
     /// The commit that a name stands for, if it stands for one. A whole ID needs no commit to be here.
-    fn find(&mut self, name: &str) -> Result<Option<Told>, String> {
+    pub fn find(&mut self, name: &str) -> Result<Option<Told>, String> {
         let is_whole = match self.layout.object_format {
             ObjectFormat::Sha1 => name.len() == 40,
             ObjectFormat::Sha256 => name.len() == 64,

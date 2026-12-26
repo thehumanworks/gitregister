@@ -3,6 +3,7 @@
 use register_core::json::Json;
 use register_core::ledger::LogicalLink;
 use register_core::query::LinkedSession;
+use register_render::shown::{NAMES_MORE, ONLY_NAMED};
 use register_render::terminal::{Colour, Safe};
 
 use super::{Answers, Found, Read, Sessions};
@@ -86,16 +87,14 @@ fn beside_links(commit: &Commit, sessions: &Sessions, program: &str) -> Vec<Safe
     // The whole ID: a branch can have its first digits for a name.
     let id = commit.id.as_str();
     let named = sessions.named.iter().map(|one| one.key.as_str());
-    let mut lines: Vec<String> = named
-        .map(|key| format!("  {key}  named in the message, not recorded"))
-        .collect();
+    let mut lines: Vec<String> = named.map(|key| format!("  {key}  {ONLY_NAMED}")).collect();
     match lines.len() {
         0 => {}
         1 => lines.push(format!("    '{program} resolve {id} --write' records it")),
         _ => lines.push(format!("    '{program} resolve {id} --write' records them")),
     }
     if sessions.names_more {
-        lines.push("  the message names more sessions than are read".to_string());
+        lines.push(format!("  {NAMES_MORE}"));
     }
     let is_here = matches!(commit.known, Known::Here { .. });
     if is_here && lines.is_empty() && sessions.answer.sessions.is_empty() {

@@ -6,6 +6,7 @@ mod support;
 
 mod bounds;
 mod commits;
+mod family;
 mod inert;
 mod log;
 mod search;
@@ -35,6 +36,7 @@ fn session(case: &Case, query: &str) -> String {
         facts: &facts(&case.manifest),
         content: Content::Here(&case.manifest),
         links: Links::Whole(&case.links),
+        started: Some(0),
         view: &View::parse(query).unwrap(),
         register: Register::default(),
     };
@@ -78,8 +80,8 @@ fn between<'p>(page: &'p str, start: &str, end: &str) -> &'p str {
     rest.split_once(end).unwrap().0
 }
 
-/// The page address of the session of `case`.
+/// The address of the page of the session of `case`, as a page of a session has it.
 fn address(case: &Case) -> String {
     let id = case.manifest.body().session().id();
-    format!("/view/session/{}", id.as_str())
+    format!("../../view/session/{}", id.as_str())
 }

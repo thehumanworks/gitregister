@@ -10,7 +10,8 @@ const STARTS: &[&str] = &[
     "head",
     "meta | charset=utf-8",
     "meta | name=viewport | content=width=device-width, initial-scale=1",
-    "link | rel=stylesheet | href=/-/assets/viewer.css",
+    "link | rel=stylesheet | href=./-/assets/viewer.css",
+    "link | rel=stylesheet | href=../../-/assets/viewer.css",
     "title",
     "body",
     "nav",
@@ -74,7 +75,10 @@ fn stand_in(start: &str) -> Option<String> {
     }
     for prefix in ["a | href=", "form | action="] {
         if let Some(address) = start.strip_prefix(prefix) {
-            let is_own = address.starts_with('/') && !address.starts_with("//");
+            // An address from the root would lead out of the key of the run.
+            let below = address.strip_prefix("../../");
+            let below = below.or_else(|| address.strip_prefix("./"));
+            let is_own = below.is_some_and(|rest| !rest.starts_with(['/', '.']));
             let is_plain = |c: char| c.is_ascii_alphanumeric() || "/-._~%?&=#".contains(c);
             let is_entry = address.strip_prefix("#e").is_some_and(digits);
             let is_ours = is_entry || (is_own && address.chars().all(is_plain));
@@ -151,6 +155,14 @@ fn a_page_that_is_not_inert_is_found() {
         "<a href=\"https://evil.example/\">",
         "<a href=\"//evil.example/\">",
         "<a href=\"javascript:x\">",
+        "<a href=\"/\">",
+        "<a href=\"/view/session/x\">",
+        "<a href=\"../view/session/x\">",
+        "<a href=\"../../../view/session/x\">",
+        "<a href=\"..//evil.example/\">",
+        "<a href=\".//evil.example/\">",
+        "<a href=\"view/session/x\">",
+        "<form action=\"/view/session/x\">",
         "<img src=\"/x\">",
         "<link rel=\"stylesheet\" href=\"/x\">",
         "<article class=\"prompt\" id=\"ex\">",

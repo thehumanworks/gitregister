@@ -5,15 +5,27 @@ mod support;
 use std::num::NonZeroUsize;
 
 use register_core::http::{
-    COMMITS_A_PAGE, List, Methods, Refusal, Request, Route, SessionName, Status, View, route,
+    COMMITS_A_PAGE, List, Methods, OPEN_THE_ADDRESS, PATHS, Place, Refusal, Request, Route,
+    SessionName, Status, View,
 };
 use register_core::ids::{CommitId, SessionId, SessionKey};
 use support::{Rng, check};
 
 const PORT: u16 = 7788;
+const KEY: &str = "0123456789abcdef0123456789abcdef";
 const SHA1: &str = "3f786850e387550fdab836ed7e6dc881de23001b";
 const SHA256: &str = "89e6c98d92887913cadf06b2adb97f26cde4849b89e6c98d92887913cadf06b2";
 
+fn route(request: &Request<'_>, port: u16) -> Result<Route, Refusal> {
+    register_core::http::route(request, port, |given| given == KEY)
+}
+
+/// The address of a page, below the key.
+fn page(rest: &str) -> String {
+    format!("/{KEY}{rest}")
+}
+
+/// A request with the key in its header, which counts at the endpoints alone.
 fn get(target: &str) -> Request<'_> {
     asking("GET", target)
 }
@@ -25,6 +37,7 @@ fn asking<'a>(method: &'a str, target: &'a str) -> Request<'a> {
         host: Some("127.0.0.1:7788"),
         origin: None,
         sec_fetch_site: None,
+        authorization: Some("Bearer 0123456789abcdef0123456789abcdef"),
         content_length: None,
         body: b"",
     }
@@ -53,34 +66,38 @@ fn rows() -> Vec<(&'static str, String, Route)> {
         view: view(query),
     };
     vec![
-        ("GET", "/".into(), Route::Commits(List::default())),
+        ("GET", page("/"), Route::Commits(List::default())),
         (
             "GET",
-            format!("/?rev=main&after={SHA1}&all=1"),
+            page(&format!("/?rev=main&after={SHA1}&all=1")),
             Route::Commits(list(&format!("rev=main&after={SHA1}&all=1"))),
         ),
         (
             "GET",
-            format!("/view/commit/{SHA1}"),
+            page(&format!("/view/commit/{SHA1}")),
             Route::Commit(commit(SHA1)),
         ),
         (
             "GET",
-            format!("/view/commit/{SHA256}?find=x"),
+            page(&format!("/view/commit/{SHA256}?find=x")),
             Route::Commit(commit(SHA256)),
         ),
-        ("GET", format!("/view/session/{SHA256}"), session(&id, "")),
         (
             "GET",
-            "/view/session/claude-code:run_42.a?kind=tool&find=x&at=2".into(),
+            page(&format!("/view/session/{SHA256}")),
+            session(&id, ""),
+        ),
+        (
+            "GET",
+            page("/view/session/claude-code:run_42.a?kind=tool&find=x&at=2"),
             session(&key, "kind=tool&find=x&at=2"),
         ),
         (
             "GET",
-            "/view/session/claude-code%3Arun%5f42.a".into(),
+            page("/view/session/claude-code%3Arun%5f42.a"),
             session(&key, ""),
         ),
-        ("GET", "/-/assets/viewer.css".into(), Route::StyleSheet),
+        ("GET", page("/-/assets/viewer.css"), Route::StyleSheet),
         (
             "POST",
             "/commits/sessions/lookup".into(),
@@ -120,11 +137,27 @@ fn every_row_of_the_table_is_a_route() {
         }
     }
     assert_eq!(COMMITS_A_PAGE, 50);
+    // Each path of the table is among them, below the key or at the root as its place says.
+    for path in &PATHS {
+        let start = format!("/{}", path.words.join("/"));
+        let start = match path.place {
+            Place::BelowKey => page(&start),
+            Place::Endpoint | Place::Probe => start,
+        };
+        let is_it = |target: &str| {
+            let target = target.split('?').next().unwrap();
+            match path.has_name {
+                true => target.rsplit_once('/').unwrap().0 == start,
+                false => target == start,
+            }
+        };
+        assert!(rows().iter().any(|(_, target, _)| is_it(target)), "{start}");
+    }
 }
 
 type Change = fn(&mut Request<'static>);
 
-// REQ-SERVE-003: each refusal alone, on every route, and before the path and the method are looked at.
+// REQ-SERVE-003: each refusal alone, on every route, and those of the two names before the path and the method are looked at.
 #[test]
 fn a_request_from_elsewhere_is_refused() {
     let hosts = [
@@ -172,7 +205,8 @@ fn a_request_from_elsewhere_is_refused() {
     let others = [
         ("GET", "/nothing".to_string()),
         ("PUT", "/".to_string()),
-        ("GET", "/?kind=x".to_string()),
+        ("GET", page("/nothing")),
+        ("PUT", page("/")),
     ];
     let targets = rows()
         .into_iter()
@@ -195,11 +229,83 @@ fn a_request_from_elsewhere_is_refused() {
                 ..good
             };
             let refusal = route(&request, PORT).err();
-            assert!(refusal == Some(Refusal::FetchSite), "{target} {site:?}");
+            // Below the key it changes nothing, because whoever asks has the key, and without the key nothing is judged.
+            let refusal_of_good = route(&good, PORT).err();
+            let expected = match (target.starts_with(&page("/")), &refusal_of_good) {
+                (true, _) | (false, Some(_)) => refusal_of_good,
+                (false, None) => Some(Refusal::FetchSite),
+            };
+            assert!(refusal == expected, "{target} {site:?}");
         }
     }
     for refusal in [Refusal::Host, Refusal::Origin, Refusal::FetchSite] {
         assert_eq!(refusal.status(), Status::Forbidden);
+    }
+}
+
+fn asked(method: &str, target: &str, authorization: Option<&str>) -> Result<Route, Refusal> {
+    let request = Request {
+        authorization,
+        ..asking(method, target)
+    };
+    route(&request, PORT)
+}
+
+// REQ-SERVE-003: the key has one place for each path: before a page, and in the header of an endpoint. Without it there, what
+// is answered is the same whatever is asked for. The two probes alone need none.
+#[test]
+fn the_key_has_one_place_for_each_path() {
+    for (method, target, expected) in rows() {
+        let is_open = matches!(expected, Route::Liveness | Route::Readiness);
+        let is_page = target.starts_with(&page("/"));
+        let alone = asked(method, &target, None);
+        assert_eq!(alone.is_ok(), is_open || is_page, "{target}");
+        for refused in [
+            target.replacen(KEY, "", 1),
+            target.replacen(&format!("/{KEY}"), "", 1),
+            target.replacen(KEY, &KEY[1..], 1),
+            target.replacen(KEY, &format!("%30{}", &KEY[1..]), 1),
+            target.replacen(KEY, &format!("{KEY}%2F"), 1),
+        ] {
+            if is_page {
+                let bearer = format!("Bearer {KEY}");
+                for authorization in [None, Some(bearer.as_str())] {
+                    let found = asked(method, &refused, authorization);
+                    assert_eq!(found, Err(Refusal::NoKey), "{refused}");
+                }
+            }
+        }
+        if !is_page {
+            // Below the key there are only the pages.
+            assert_eq!(
+                asked(method, &page(&target), None),
+                Err(Refusal::Path),
+                "{target}"
+            );
+        }
+        for (value, has_key) in [
+            (format!("Bearer {KEY}"), true),
+            (format!("bearer   {KEY}"), true),
+            (KEY.to_string(), false),
+            (format!("Basic {KEY}"), false),
+            (format!("Bearer{KEY}"), false),
+            (format!("Bearer {KEY} {KEY}"), false),
+            (format!("Bearer {}", &KEY[1..]), false),
+            ("Bearer ".to_string(), false),
+            ("Bearer".to_string(), false),
+            (String::new(), false),
+        ] {
+            let found = asked(method, &target, Some(&value));
+            if is_page || is_open || has_key {
+                assert!(found == Ok(expected.clone()), "{target} {value}");
+            } else {
+                assert_eq!(found, Err(Refusal::NoKey), "{target} {value}");
+            }
+        }
+    }
+    // The key alone is no page, because the links of one would lead to a place without it.
+    for target in [format!("/{KEY}"), format!("/{KEY}?all=1")] {
+        assert_eq!(route(&get(&target), PORT), Err(Refusal::Path), "{target}");
     }
 }
 
@@ -219,14 +325,15 @@ fn a_request_from_here_is_answered() {
         },
     ];
     for change in changes {
-        let mut request = get("/");
+        let mut request = get("/commits/3f786850e387550fdab836ed7e6dc881de23001b");
         change(&mut request);
         assert_eq!(code(&request), None);
     }
+    let first = page("/");
     let on_port_1 = Request {
         host: Some("localhost:1"),
         origin: Some("http://localhost:1"),
-        ..get("/")
+        ..get(&first)
     };
     assert!(route(&on_port_1, 1).is_ok());
 }
@@ -240,7 +347,7 @@ const OTHER_METHODS: [&str; 9] = [
 fn other_methods_are_refused() {
     let mut targets: Vec<String> = rows().into_iter().map(|(_, target, _)| target).collect();
     // The method is looked at before what the query says.
-    targets.extend(["/?all=x", "/view/session/a:b?at=0", "/?after=x"].map(str::to_string));
+    targets.extend(["/?all=x", "/view/session/a:b?at=0", "/?after=x"].map(page));
     for target in &targets {
         let (methods, wrong) = if target == "/commits/sessions/lookup" {
             (Methods::Lookup, &["GET", "HEAD"][..])
@@ -262,6 +369,7 @@ fn other_methods_are_refused() {
 // REQ-SERVE-003: a browser leaves the port out when it is 80, and only then does a name alone count.
 #[test]
 fn on_port_80_the_names_count_without_a_port() {
+    let first = page("/");
     let names = ["127.0.0.1", "localhost", "127.0.0.1:80", "localhost:80"];
     for (port, is_open) in [
         (80, true),
@@ -274,13 +382,13 @@ fn on_port_80_the_names_count_without_a_port() {
             let origin = format!("http://{name}");
             let from_name = Request {
                 host: Some(name),
-                ..get("/")
+                ..get(&first)
             };
             let here = format!("localhost:{port}");
             let from_origin = Request {
                 host: Some(&here),
                 origin: Some(&origin),
-                ..get("/")
+                ..get(&first)
             };
             let refusals = [from_name, from_origin].map(|request| route(&request, port).err());
             let expected = if is_open {
@@ -302,20 +410,20 @@ fn on_port_80_the_names_count_without_a_port() {
         let origin = format!("http://{host}");
         let named = Request {
             host: Some(host),
-            ..get("/")
+            ..get(&first)
         };
         assert_eq!(route(&named, 80).err(), Some(Refusal::Host), "{host}");
         let named = Request {
             host: Some("localhost"),
             origin: Some(&origin),
-            ..get("/")
+            ..get(&first)
         };
         assert_eq!(route(&named, 80).err(), Some(Refusal::Origin), "{host}");
     }
     let secure = Request {
         host: Some("localhost"),
         origin: Some("https://localhost"),
-        ..get("/")
+        ..get(&first)
     };
     assert_eq!(route(&secure, 80).err(), Some(Refusal::Origin));
 }
@@ -401,8 +509,21 @@ fn a_path_that_is_not_in_the_table_is_not_found() {
     // Whatever the method is.
     for method in OTHER_METHODS.iter().chain(&["GET", "HEAD", "POST"]) {
         for path in &paths {
+            // At the root only what has the form of an endpoint is looked up at all.
+            let is_endpoint = |start: &str| {
+                let name = path.strip_prefix(start);
+                name.is_some_and(|name| !name.contains('/'))
+            };
+            let expected = match is_endpoint("/commits/") || is_endpoint("/agent_sessions/") {
+                true => Refusal::Path,
+                false => Refusal::NoKey,
+            };
             let refusal = route(&asking(method, path), PORT).err();
-            assert!(refusal == Some(Refusal::Path), "{method} {path}");
+            assert!(refusal == Some(expected), "{method} {path}");
+            if path.starts_with('/') {
+                let refusal = route(&asking(method, &page(path)), PORT).err();
+                assert!(refusal == Some(Refusal::Path), "{method} {path}");
+            }
         }
     }
     assert_eq!(Refusal::Path.status(), Status::NotFound);
@@ -489,7 +610,7 @@ fn a_value_that_the_viewer_does_not_take_is_refused() {
         "page=2&page=3".to_string(),
     ];
     for query in &bad {
-        let target = format!("/view/session/claude-code:x?{query}");
+        let target = page(&format!("/view/session/claude-code:x?{query}"));
         assert_eq!(code(&get(&target)), Some(400), "{query}");
     }
     let bad = [
@@ -504,7 +625,11 @@ fn a_value_that_the_viewer_does_not_take_is_refused() {
         "all=1&all=1".to_string(),
     ];
     for query in &bad {
-        assert_eq!(code(&get(&format!("/?{query}"))), Some(400), "{query}");
+        assert_eq!(
+            code(&get(&page(&format!("/?{query}")))),
+            Some(400),
+            "{query}"
+        );
     }
 }
 
@@ -637,32 +762,37 @@ fn a_refusal_says_why() {
         (
             refused(&Request {
                 sec_fetch_site: Some("made-up"),
-                ..get("/")
+                ..get("/-/liveness")
             }),
             403,
             "Sec-Fetch-Site",
         ),
-        (refused(&asking("MADE-UP", "/")), 405, "read-only"),
-        (refused(&get("/made-up")), 404, "no page"),
+        (Refusal::NoKey, 401, "that 'gitregister serve' printed."),
+        (refused(&asking("MADE-UP", &page("/"))), 405, "read-only"),
+        (refused(&get(&page("/made-up"))), 404, "no page"),
         (
-            refused(&get("/view/session/a:b?kind=made-up")),
+            refused(&get(&page("/view/session/a:b?kind=made-up"))),
             400,
             "prompt, tool or response",
         ),
-        (refused(&get("/?all=made-up")), 400, "'all' "),
-        (refused(&get("/?rev=made-up%00")), 400, "'rev' "),
-        (refused(&get("/?after=made-up")), 400, "'after' "),
+        (refused(&get(&page("/?all=made-up"))), 400, "'all' "),
+        (refused(&get(&page("/?rev=made-up%00"))), 400, "'rev' "),
+        (refused(&get(&page("/?after=made-up"))), 400, "'after' "),
         (
-            refused(&get(&format!(
+            refused(&get(&page(&format!(
                 "/view/session/a:b?find={}",
                 "made-up".repeat(30)
-            ))),
+            )))),
             400,
             "200 characters",
         ),
-        (refused(&get("/view/session/a:b?at=made-up")), 400, "'at' "),
         (
-            refused(&get("/view/session/a:b?page=made-up")),
+            refused(&get(&page("/view/session/a:b?at=made-up"))),
+            400,
+            "'at' ",
+        ),
+        (
+            refused(&get(&page("/view/session/a:b?page=made-up"))),
             400,
             "'page' ",
         ),
@@ -671,6 +801,10 @@ fn a_refusal_says_why() {
         let text = refusal.to_string();
         assert_eq!(refusal.status().code(), code, "{text}");
         assert!(text.contains(word), "{text}");
+        // Nothing but the address that was printed leads to the first page.
+        let is_led = matches!(code, 401 | 403 | 404);
+        let last = OPEN_THE_ADDRESS.split_once(' ').unwrap().1;
+        assert_eq!(text.ends_with(last), is_led, "{text}");
         assert!(
             !text.contains("made-up") && !text.contains("MADE-UP"),
             "{text}"

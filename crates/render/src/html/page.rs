@@ -10,14 +10,39 @@ use std::fmt::{self, Write};
 use crate::visible::{EMPTY, Piece, blank_word, pieces};
 use crate::words::Words;
 
+/// How deep a page of the viewer lies.
+#[derive(Clone, Copy)]
+pub(super) enum Directories {
+    None,
+    Two,
+}
+
 /// An HTML page that is being written.
 pub(super) struct Page<'o, W> {
     out: &'o mut W,
+    /// The address of the first page of the viewer, seen from this page. A page that is a file has none.
+    root: &'static str,
 }
 
 impl<'o, W: Write> Page<'o, W> {
     pub(super) fn new(out: &'o mut W) -> Page<'o, W> {
-        Page { out }
+        Page { out, root: "" }
+    }
+
+    /// A page of the viewer that is this many directories below its first page. Its links are relative, so that they stay
+    /// below the key of the run, which no page knows. They begin with a dot, because a colon in a first segment would end the
+    /// name of a scheme.
+    pub(super) fn below(directories: Directories, out: &'o mut W) -> Page<'o, W> {
+        let root = match directories {
+            Directories::None => "./",
+            Directories::Two => "../../",
+        };
+        Page { out, root }
+    }
+
+    /// Writes the start of an address of the viewer.
+    pub(super) fn root(&mut self) -> fmt::Result {
+        self.out.write_str(self.root)
     }
 
     /// Writes markup of ours.

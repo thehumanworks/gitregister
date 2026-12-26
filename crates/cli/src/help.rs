@@ -1,7 +1,7 @@
 //! The help, made from the table.
 
 use crate::parse::options_of;
-use crate::table::{Command, GLOBAL, HELP, HELP_SHORT, Opt, Positional};
+use crate::table::{Command, GLOBAL, HELP, HELP_SHORT, Opt, Positional, Purpose};
 
 /// The longest line.
 const WIDTH: usize = 79;
@@ -9,26 +9,46 @@ const WIDTH: usize = 79;
 const ABOUT: &str =
     "gitregister records AI coding-agent sessions and links them to the Git commits they produced.";
 
-/// The list of commands, for a program that was called by the name `program`.
+/// The commands of every day, for a program that was called by the name `program`. It fits on a screen.
 pub fn list(table: &[Command], program: &str) -> Vec<String> {
+    let daily = table.iter().filter(|command| command.is_daily).collect();
+    let mut lines = page(vec![("Commands", daily)], program);
+    lines.push(format!("Run '{program} help --all' to list every command."));
+    lines
+}
+
+/// Every command, by what it is for.
+pub fn whole_list(table: &[Command], program: &str) -> Vec<String> {
+    let groups = Purpose::ALL.map(|purpose| {
+        let of_it = table.iter().filter(|command| command.purpose == purpose);
+        (purpose.heading(), of_it.collect())
+    });
+    page(groups.to_vec(), program)
+}
+
+/// A list of commands under headings.
+fn page(groups: Vec<(&str, Vec<&Command>)>, program: &str) -> Vec<String> {
     let mut lines = wrap(ABOUT);
     lines.push(String::new());
     lines.push(format!("Usage: {program} [-C <dir>] <command> [<options>]"));
     lines.push(String::new());
-    lines.push("Commands:".to_string());
-    let commands = table
-        .iter()
-        .map(|command| (name_of(command), command.summary));
-    lines.extend(columns(commands.collect()));
-    lines.push(String::new());
+    let commands = groups.iter().flat_map(|(_, commands)| commands);
+    let rows = commands.map(|command| (name_of(command), command.summary));
+    // The columns are the same under every heading.
+    let mut rows = columns(rows.collect()).into_iter();
+    for (heading, commands) in &groups {
+        lines.push(format!("{heading}:"));
+        lines.extend(rows.by_ref().take(commands.len()));
+        lines.push(String::new());
+    }
     lines.push("Options of every command:".to_string());
     lines.extend(columns(
         GLOBAL.iter().map(|option| described(option)).collect(),
     ));
     lines.push(String::new());
-    lines.extend(wrap(&format!(
+    lines.push(format!(
         "Run '{program} help <command>' to read about one command."
-    )));
+    ));
     lines
 }
 

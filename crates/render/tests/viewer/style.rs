@@ -26,7 +26,7 @@ fn the_style_sheet_loads_nothing() {
     }
     let page = session(&prompts(&["x"]), "");
     assert_eq!(page.matches("<link ").count(), 1);
-    assert!(page.contains("<link rel=\"stylesheet\" href=\"/-/assets/viewer.css\">\n"));
+    assert!(page.contains("<link rel=\"stylesheet\" href=\"../../-/assets/viewer.css\">\n"));
     assert!(!page.contains("<style"));
 }
 

@@ -66,6 +66,8 @@ pub struct Disturbed {
     pub busy: usize,
     /// Whether another host of the test can have the lock, so that the command hears the true answer.
     pub contends: bool,
+    /// Whether the system gives no random bytes.
+    pub has_no_random_source: bool,
     /// Whether the filesystem has no locks.
     pub without_locks: bool,
     pub pauses: usize,
@@ -142,6 +144,7 @@ impl Disturbed {
             git_before_lock: Vec::new(),
             busy: 0,
             contends: false,
+            has_no_random_source: false,
             without_locks: false,
             pauses: 0,
             instead_of_pause: None,
@@ -307,6 +310,15 @@ impl Machine for &mut Disturbed {
 
     fn own_path(&self) -> Option<String> {
         self.host.own_path()
+    }
+
+    fn random_bytes(&mut self) -> Result<[u8; 16], HostError> {
+        match self.has_no_random_source {
+            true => Err(HostError::ProgramNotFound {
+                program: "random".to_string(),
+            }),
+            false => self.host.random_bytes(),
+        }
     }
 
     /// It takes no time, because what this machine says does not change with it.

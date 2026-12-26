@@ -46,11 +46,12 @@ pub struct Request<'a> {
     pub host: Option<&'a str>,
     pub origin: Option<&'a str>,
     pub sec_fetch_site: Option<&'a str>,
+    pub authorization: Option<&'a str>,
     pub content_length: Option<usize>,
     pub body: &'a [u8],
 }
 
-/// The lengths of what a request holds. A search in a transcript is as private as the transcript.
+/// The lengths of what a request holds. A search in a transcript is as private as the transcript, and so is the key.
 impl fmt::Debug for Request<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Request")
@@ -59,6 +60,7 @@ impl fmt::Debug for Request<'_> {
             .field("host", &self.host.map(str::len))
             .field("origin", &self.origin.map(str::len))
             .field("sec_fetch_site", &self.sec_fetch_site.map(str::len))
+            .field("authorization", &self.authorization.map(str::len))
             .field("content_length", &self.content_length)
             .field("body", &self.body.len())
             .finish()
@@ -117,6 +119,7 @@ fn read<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Option<Request<'a>>, Ref
         host: headers.host,
         origin: headers.origin,
         sec_fetch_site: headers.sec_fetch_site,
+        authorization: headers.authorization,
         content_length: headers.content_length,
         body,
     }))
@@ -158,6 +161,7 @@ struct Headers<'a> {
     host: Option<&'a str>,
     origin: Option<&'a str>,
     sec_fetch_site: Option<&'a str>,
+    authorization: Option<&'a str>,
     content_length: Option<usize>,
 }
 
@@ -174,6 +178,7 @@ impl<'a> Headers<'a> {
             "host" => once(&mut self.host, value),
             "origin" => once(&mut self.origin, value),
             "sec-fetch-site" => once(&mut self.sec_fetch_site, value),
+            "authorization" => once(&mut self.authorization, value),
             "content-length" => once(&mut self.content_length, decimal(value)?),
             "transfer-encoding" => None,
             _ => Some(()),

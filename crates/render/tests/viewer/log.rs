@@ -53,8 +53,9 @@ fn a_page_has_the_metadata_block() {
     )));
     for commit in &case.links {
         let id = commit.as_str();
-        let link =
-            format!("<li><a href=\"/view/commit/{id}\"><code dir=\"auto\">{id}</code></a></li>");
+        let link = format!(
+            "<li><a href=\"../../view/commit/{id}\"><code dir=\"auto\">{id}</code></a></li>"
+        );
         assert!(block.contains(&link), "{block}");
     }
     assert!(page.contains("<title>A title</title>"));

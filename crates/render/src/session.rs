@@ -1,6 +1,7 @@
 //! What the pages of both formats show of a session, in which order and under which names.
 
 use std::collections::BTreeSet;
+use std::iter;
 
 use register_adapters::{Entry, Kind, Links, Moment, active_millis};
 use register_core::ids::{CommitId, Time};
@@ -137,34 +138,15 @@ impl<'a> Session<'a> {
             ),
             ("Steps", Some(Value::Ours(steps))),
             ("Tokens", stats.tokens().map(Words::count).map(Value::Ours)),
-            (
-                "Linked commits",
-                Some(match self.links {
-                    Links::Part([]) => Value::Ours(Words::fixed("none that this version can read")),
-                    Links::Whole(links) | Links::Part(links) => {
-                        Value::Commits(links.iter().collect())
-                    }
-                    Links::NotRead => {
-                        Value::Ours(Words::fixed("not read, because the register is too large"))
-                    }
-                }),
-            ),
-            (
-                "Unread links",
-                matches!(self.links, Links::Part(_))
-                    .then(|| Value::Ours(Words::fixed(NEWER_LINKS))),
-            ),
-            ("Transcript", Some(Value::Ours(Words::fixed(transcript)))),
-            ("Session", Some(Value::Text(body.session().as_str()))),
-            (
-                "Session ID",
-                Some(Value::Text(body.session().id().as_str())),
-            ),
         ];
-        facts
-            .into_iter()
-            .filter_map(|(name, value)| Some((name, value?)))
-            .collect()
+        let after_links = [
+            ("Transcript", Value::Ours(Words::fixed(transcript))),
+            ("Session", Value::Text(body.session().as_str())),
+            ("Session ID", Value::Text(body.session().id().as_str())),
+        ];
+        let facts = facts.into_iter();
+        let facts = facts.filter_map(|(name, value)| Some((name, value?)));
+        facts.chain(links(self.links)).chain(after_links).collect()
     }
 
     /// Who started the session and how many it started, by name, for the place below the facts: a session that belongs to
@@ -172,17 +154,35 @@ impl<'a> Session<'a> {
     /// count them.
     pub(crate) fn family(&self, started: Option<u64>) -> Vec<(&'static str, Value<'a>)> {
         let parent = self.manifest.body().parent();
-        let parent = parent.map(|key| ("Started by", Value::Text(key.as_str())));
-        let started = match started {
-            Some(0) => None,
-            Some(count) => Some(Words::started(count)),
-            None => Some(Words::fixed(
-                "not counted, because the register is too large",
-            )),
-        };
-        let started = started.map(|words| ("Sub-sessions", Value::Ours(words)));
-        parent.into_iter().chain(started).collect()
+        let parent = parent.map(|key| (STARTED_BY, Value::Text(key.as_str())));
+        parent.into_iter().chain(sub_sessions(started)).collect()
     }
+}
+
+/// The name of the fact that says which session started one.
+pub(crate) const STARTED_BY: &str = "Started by";
+
+/// The fact that says how many sessions one started, by name, unless it started none. `started` is as in
+/// [`Session::family`].
+pub(crate) fn sub_sessions(started: Option<u64>) -> Option<(&'static str, Value<'static>)> {
+    let words = match started {
+        Some(0) => return None,
+        Some(count) => Words::started(count),
+        None => Words::fixed("not counted, because the register is too large"),
+    };
+    Some(("Sub-sessions", Value::Ours(words)))
+}
+
+/// The facts about the links of a session, by name.
+pub(crate) fn links(links: Links<'_>) -> impl Iterator<Item = (&'static str, Value<'_>)> {
+    let ours = |words| Value::Ours(Words::fixed(words));
+    let linked = match links {
+        Links::Part([]) => ours("none that this version can read"),
+        Links::Whole(links) | Links::Part(links) => Value::Commits(links.iter().collect()),
+        Links::NotRead => ours("not read, because the register is too large"),
+    };
+    let unread = matches!(links, Links::Part(_)).then(|| ("Unread links", ours(NEWER_LINKS)));
+    iter::once(("Linked commits", linked)).chain(unread)
 }
 
 /// The entries of `kinds`, each with its place in the whole transcript, from 1. So an entry has the same number

@@ -82,10 +82,12 @@ fn every_command_has_help() {
             "{args:?}"
         );
     }
+    let list = sandbox.env.register(&dir, &["help", "--all"]);
+    list.ok();
     for (command, options) in COMMANDS {
         assert!(
-            program.out().contains(command),
-            "the program's help does not name {command}"
+            list.out().contains(command),
+            "the list of every command does not name {command}"
         );
         let help = sandbox.env.register(&dir, &[command, "--help"]);
         help.ok();
@@ -104,6 +106,25 @@ fn every_command_has_help() {
                 "{args:?}"
             );
         }
+    }
+}
+
+// REQ-INST-005: a person who starts would not find the first commands, or would find those that only hooks call.
+#[test]
+fn the_short_list_is_for_people() {
+    let sandbox = Sandbox::new();
+    let help = sandbox.env.register(&sandbox.path("home"), &["--help"]);
+    let list = help.ok().out();
+    // A command stands at the start of its line, two spaces in.
+    let names: Vec<&str> = list
+        .lines()
+        .filter_map(|line| line.strip_prefix("  ")?.split(' ').next())
+        .collect();
+    for command in ["init", "show", "serve"] {
+        assert!(names.contains(&command), "no {command}\n{list}");
+    }
+    for command in ["hook", "drain"] {
+        assert!(!names.contains(&command), "{command}\n{list}");
     }
 }
 

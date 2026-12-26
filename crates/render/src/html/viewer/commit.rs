@@ -5,48 +5,50 @@ use std::fmt::{self, Write};
 use register_adapters::Moment;
 use register_core::http::List;
 use register_core::ids::CommitId;
-use register_core::query::LinkedSession;
+use register_core::query::{LinkedSession, NamedSession};
 use register_core::record::{SessionBody, derive_title};
 
-use super::shown::{Content, Shown, reasons};
+use super::shown::{Content, write_state};
 use super::{
-    NEWER_RECORDS, Page, Register, count, end, end_fact, moment, short, start, start_fact,
+    Directories, Page, Register, count, end, end_fact, moment, parent, start, start_fact,
     start_link, time,
+};
+use crate::shown::{
+    self, NAMES_MORE, NEWER_RECORDS, NO_SUBJECT, NOT_IN_CLONE, NOT_LOOKED_UP, ONLY_NAMED, Shown,
+    reasons, short, start_of,
 };
 use crate::visible::blank_word;
 use crate::words::Words;
-
-/// The most of a prompt that is shown, as in `show`.
-const PROMPT_LINES: usize = 3;
-const PROMPT_BYTES: usize = 240;
 
 /// A commit with its sessions.
 #[derive(Clone)]
 pub struct Commit<'a> {
     pub id: &'a CommitId,
     pub known: Known<'a>,
+    /// None when the repository does not have it, or was not asked.
+    pub author: Option<Author<'a>>,
     /// Those with a link that counts, and the withdrawn ones when they were asked for.
     pub sessions: Vec<Linked<'a>>,
     /// How many sessions somebody withdrew from it, whether they are among `sessions` or not.
     pub withdrawn: usize,
+    /// The sessions that its message names and that no link records.
+    pub named: &'a [NamedSession],
+    /// Whether its message names more sessions than were read.
+    pub names_more: bool,
     /// Whether a record about the commit is of a format that this version does not know.
     pub newer_format: bool,
 }
 
 /// What the repository says about a commit.
+pub type Known<'a> = shown::Known<&'a str>;
+
+/// Who made a commit, and when.
 #[derive(Clone, Copy)]
-pub enum Known<'a> {
-    /// It is here. The texts are untrusted.
-    Here {
-        subject: &'a str,
-        author: &'a str,
-        /// When the author made it, unless that is before 1970 or after 9999.
-        at: Option<Moment>,
-    },
-    /// The repository does not have it.
-    Absent,
-    /// It was not looked up, because Git could have fetched it.
-    NotAsked,
+pub struct Author<'a> {
+    /// Untrusted text.
+    pub name: &'a str,
+    /// None before 1970 and after 9999.
+    pub at: Option<Moment>,
 }
 
 /// A session of a commit, with what this clone holds of it.
@@ -74,7 +76,7 @@ pub fn commits_page(
     register: Register,
     out: &mut impl Write,
 ) -> fmt::Result {
-    let mut page = Page::new(out);
+    let mut page = Page::below(Directories::None, out);
     let list = commits.list;
     let heading = if list.all() {
         "Commits"
@@ -100,7 +102,7 @@ pub fn commits_page(
     page.ours("</a></p>\n</header>\n<main>\n")?;
     for commit in commits.commits {
         page.ours("<article class=\"commit\">\n<h2>")?;
-        start_link("/view/commit/", &[commit.id.as_str()], &mut page)?;
+        start_link("view/commit/", &[commit.id.as_str()], &mut page)?;
         page.text(short(commit.id.as_str()))?;
         page.ours("</a> ")?;
         subject(commit, &mut page)?;
@@ -139,10 +141,10 @@ pub fn commits_page(
 
 /// Writes the page of one commit.
 pub fn commit_page(commit: &Commit<'_>, register: Register, out: &mut impl Write) -> fmt::Result {
-    let mut page = Page::new(out);
+    let mut page = Page::below(Directories::Two, out);
     let id = commit.id.as_str();
     match commit.known {
-        Known::Here { subject, .. } if blank_word(subject).is_none() => start(subject, &mut page)?,
+        Known::Here { subject } if blank_word(subject).is_none() => start(subject, &mut page)?,
         _ => start(id, &mut page)?,
     }
     page.ours("<header>\n<h1>")?;
@@ -151,9 +153,9 @@ pub fn commit_page(commit: &Commit<'_>, register: Register, out: &mut impl Write
     start_fact("Commit", &mut page)?;
     page.line(id)?;
     end_fact(&mut page)?;
-    if let Known::Here { author, at, .. } = commit.known {
+    if let Some(Author { name, at }) = commit.author {
         start_fact("Author", &mut page)?;
-        page.line(author)?;
+        page.line(name)?;
         end_fact(&mut page)?;
         if let Some(at) = at {
             start_fact("Date", &mut page)?;
@@ -169,27 +171,23 @@ pub fn commit_page(commit: &Commit<'_>, register: Register, out: &mut impl Write
 
 fn list_link(list: &List, page: &mut Page<'_, impl Write>) -> fmt::Result {
     match list.to_query().as_str() {
-        "" => start_link("/", &[], page),
-        query => start_link("/?", &[query], page),
+        "" => start_link("", &[], page),
+        query => start_link("?", &[query], page),
     }
 }
 
 /// Writes the subject line of a commit, or why there is none.
 fn subject(commit: &Commit<'_>, page: &mut Page<'_, impl Write>) -> fmt::Result {
     match commit.known {
-        Known::Here { subject, .. } if blank_word(subject).is_some() => {
-            page.ours("(no subject line)")
-        }
-        Known::Here { subject, .. } => {
+        Known::Here { subject } if blank_word(subject).is_some() => page.ours(NO_SUBJECT),
+        Known::Here { subject } => {
             // The element keeps text that runs from right to left from moving what stands beside it.
             page.ours("<bdi>")?;
             page.text(subject)?;
             page.ours("</bdi>")
         }
-        Known::Absent => page.ours("(not in this clone)"),
-        Known::NotAsked => {
-            page.ours("(not looked up: this Git would fetch it if it is not in this clone)")
-        }
+        Known::Absent => page.ours(NOT_IN_CLONE),
+        Known::NotAsked => page.ours(NOT_LOOKED_UP),
     }
 }
 
@@ -211,8 +209,41 @@ fn about(commit: &Commit<'_>, page: &mut Page<'_, impl Write>) -> fmt::Result {
         }
         page.ours("</p>\n")?;
     }
+    named(commit, page)?;
     if commit.newer_format {
         newer_records(page)?;
+    }
+    Ok(())
+}
+
+/// Writes the sessions that only the message of a commit names, and which command records them.
+fn named(commit: &Commit<'_>, page: &mut Page<'_, impl Write>) -> fmt::Result {
+    for one in commit.named {
+        page.ours("<p>")?;
+        // There is no page of one without an entry.
+        if one.has_entry {
+            start_link("view/session/", &[one.key.id().as_str()], page)?;
+        }
+        page.text(one.key.as_str())?;
+        if one.has_entry {
+            page.ours("</a>")?;
+        }
+        page.ours(": ")?;
+        page.ours(ONLY_NAMED)?;
+        page.ours("</p>\n")?;
+    }
+    if !commit.named.is_empty() {
+        page.ours("<p>'git register resolve ")?;
+        page.text(commit.id.as_str())?;
+        page.ours(match commit.named {
+            [_] => " --write' records it</p>\n",
+            _ => " --write' records them</p>\n",
+        })?;
+    }
+    if commit.names_more {
+        page.ours("<p>")?;
+        page.ours(NAMES_MORE)?;
+        page.ours("</p>\n")?;
     }
     Ok(())
 }
@@ -231,13 +262,14 @@ fn session(linked: &Linked<'_>, page: &mut Page<'_, impl Write>) -> fmt::Result 
     };
     let key = &session.facts.key;
     page.ours("<section>\n<h3>")?;
-    start_link("/view/session/", &[key.id().as_str()], page)?;
+    start_link("view/session/", &[key.id().as_str()], page)?;
     page.text(key.as_str())?;
     page.ours("</a></h3>\n")?;
     if let Some(body) = shown.body() {
         agent_and_steps(body, page)?;
     }
     page.ours("<dl>\n")?;
+    parent(&shown, page)?;
     for one in session.withdrawals.iter().filter(|one| !one.answered) {
         start_fact("Link", page)?;
         page.ours("withdrawn at ")?;
@@ -261,7 +293,7 @@ fn session(linked: &Linked<'_>, page: &mut Page<'_, impl Write>) -> fmt::Result 
         end_fact(page)?;
     }
     start_fact("Transcript", page)?;
-    shown.write_state(page)?;
+    write_state(&shown, page)?;
     end_fact(page)?;
     if let Some(current) = shown.current().filter(|current| current.diverged()) {
         start_fact("Diverged", page)?;
@@ -283,14 +315,12 @@ fn session(linked: &Linked<'_>, page: &mut Page<'_, impl Write>) -> fmt::Result 
             end_fact(page)?;
         }
         if let Some(prompt) = prompt {
-            let text = start_of(prompt.start());
+            let start = start_of(prompt);
             start_fact("Prompt", page)?;
-            page.block(text)?;
-            let text = u64::try_from(text.len()).unwrap_or(u64::MAX);
-            let left_out = prompt.bytes().saturating_sub(text);
-            if left_out > 0 {
+            page.block(&start.text)?;
+            if start.left_out > 0 {
                 page.words(&Words::left_out(
-                    usize::try_from(left_out).unwrap_or(usize::MAX),
+                    usize::try_from(start.left_out).unwrap_or(usize::MAX),
                 ))?;
             }
             end_fact(page)?;
@@ -326,13 +356,4 @@ fn agent_and_steps(body: &SessionBody, page: &mut Page<'_, impl Write>) -> fmt::
         page.words(&Words::duration(seconds.saturating_mul(1000)))?;
     }
     page.ours("</p>\n")
-}
-
-/// The start of a prompt: whole characters, without the spaces at the end.
-fn start_of(prompt: &str) -> &str {
-    let mut lines = prompt.char_indices().filter(|(_, c)| *c == '\n');
-    let end = lines.nth(PROMPT_LINES.saturating_sub(1));
-    let end = end.map_or(prompt.len(), |(end, _)| end);
-    let end = prompt.floor_char_boundary(end.min(PROMPT_BYTES));
-    prompt.get(..end).unwrap_or(prompt).trim_end()
 }

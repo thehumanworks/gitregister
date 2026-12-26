@@ -9,8 +9,9 @@ use register_core::ledger::Ledger;
 use register_core::query::{
     CommitAnswer, NamedSession, SessionFacts, commit_sessions, named_sessions,
 };
-use register_core::record::{Prompt, derive_title};
+use register_core::record::derive_title;
 use register_host::{Host, Layout, StoreError};
+use register_render::shown::{Start, start_of};
 
 use crate::advice;
 use crate::code::{Code, Told};
@@ -26,10 +27,6 @@ const MAX_COMMITS: usize = 1_000;
 /// How often the store is read again when somebody wrote meanwhile.
 const MAX_RESTARTS: usize = 3;
 
-/// The most of a prompt that is shown.
-const PROMPT_LINES: usize = 3;
-const PROMPT_BYTES: usize = 240;
-
 /// The arguments.
 pub struct Asked<'a> {
     /// The commits and ranges.
@@ -42,28 +39,21 @@ pub struct Asked<'a> {
 
 /// What the store holds of a session, and how it began.
 pub struct Read {
-    content: Content,
+    pub content: Content,
     prompt: Option<Start>,
     /// Whether the title is the first prompt once more.
     is_title_of_prompt: bool,
-}
-
-/// The start of a prompt.
-struct Start {
-    text: String,
-    /// How many bytes of the prompt are not in the text.
-    left_out: u64,
 }
 
 /// What is known of a commit's sessions.
 pub struct Sessions {
     pub answer: CommitAnswer,
     /// How many sessions somebody withdrew from it, whether they are in the answer or not.
-    withdrawn: usize,
+    pub withdrawn: usize,
     /// The sessions that its message names and no link records.
     pub named: Vec<NamedSession>,
     /// Whether its message names more sessions than are read.
-    names_more: bool,
+    pub names_more: bool,
 }
 
 impl Sessions {
@@ -264,7 +254,7 @@ impl Read {
     /// What the manifest says of the beginning. No transcript is opened for it.
     fn of(content: Content) -> Read {
         let (prompt, title) = match &content {
-            Content::Here(held) => (held.manifest.prompt(), held.manifest.title()),
+            Content::Here(manifest) => (manifest.prompt(), manifest.title()),
             _ => (None, None),
         };
         let title_of_prompt = prompt.and_then(|prompt| derive_title(prompt.start()));
@@ -273,25 +263,6 @@ impl Read {
             prompt: prompt.map(start_of),
             content,
         }
-    }
-}
-
-/// The start of a prompt that is not longer than what is shown of one.
-fn start_of(prompt: &Prompt) -> Start {
-    let start = prompt.start();
-    let mut lines = 0;
-    let mut end = start.len();
-    for (at, c) in start.char_indices() {
-        lines += usize::from(c == '\n');
-        if lines == PROMPT_LINES || at + c.len_utf8() > PROMPT_BYTES {
-            end = at;
-            break;
-        }
-    }
-    let text = start.get(..end).unwrap_or_default().trim_end();
-    Start {
-        text: text.to_string(),
-        left_out: prompt.bytes().saturating_sub(text.len() as u64),
     }
 }
 

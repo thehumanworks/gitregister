@@ -3,12 +3,14 @@
 use register_adapters::Moment;
 use register_core::http::List;
 use register_core::ids::{CommitId, SessionId, SessionKey, Time};
-use register_core::query::{CommitAnswer, commit_sessions};
+use register_core::query::{CommitAnswer, NamedSession, commit_sessions};
 use register_core::record::{
     Evidence, Link, LinkKind, Provider, SessionBody, SessionParts, Stats, StatsParts, Void,
     derive_prompt, derive_title,
 };
-use register_render::html::viewer::{Commit, Commits, Known, Linked, commit_page, commits_page};
+use register_render::html::viewer::{
+    Author, Commit, Commits, Known, Linked, commit_page, commits_page,
+};
 
 use super::support::{adapters, visible};
 use super::*;
@@ -89,11 +91,7 @@ fn answer(bodies: Vec<Body>) -> CommitAnswer {
 }
 
 fn here(subject: &str) -> Known<'_> {
-    Known::Here {
-        subject,
-        author: "A Person <a@b.example>",
-        at: Moment::from_seconds(AT),
-    }
+    Known::Here { subject }
 }
 
 fn commit<'a>(answer: &'a CommitAnswer, known: Known<'a>, content: Content<'a>) -> Commit<'a> {
@@ -101,10 +99,16 @@ fn commit<'a>(answer: &'a CommitAnswer, known: Known<'a>, content: Content<'a>) 
     Commit {
         id: &answer.commit,
         known,
+        author: matches!(known, Known::Here { .. }).then(|| Author {
+            name: "A Person <a@b.example>",
+            at: Moment::from_seconds(AT),
+        }),
         sessions: sessions
             .map(|session| Linked { session, content })
             .collect(),
         withdrawn: 0,
+        named: &[],
+        names_more: false,
         newer_format: answer.newer_format,
     }
 }
@@ -162,7 +166,7 @@ fn a_commit_has_its_sessions() {
     }
     let session = [
         format!(
-            "<section>\n<h3><a href=\"/view/session/{}\">{KEY}</a></h3>\n",
+            "<section>\n<h3><a href=\"../../view/session/{}\">{KEY}</a></h3>\n",
             key(KEY).id().as_str()
         ),
         format!(
@@ -182,9 +186,14 @@ fn a_commit_has_its_sessions() {
     assert!(page.contains(&session), "{page}\n\n{session}");
     // The list says the same, below a link to the commit.
     let commits = list("", &[commit], false);
+    let session = session.replace("href=\"../../", "href=\"./");
     assert!(commits.contains(session.trim_end_matches("</main>\n")));
+    // Every address of the list starts at the first page, which is the list itself.
+    assert_eq!(commits.matches("=\"./").count(), 5, "{commits}");
+    assert!(!commits.contains("=\"../") && !commits.contains("=\"/"));
+    assert!(commits.contains("<link rel=\"stylesheet\" href=\"./-/assets/viewer.css\">\n"));
     let heading = format!(
-        "<article class=\"commit\">\n<h2><a href=\"/view/commit/{}\">{}</a> <bdi>Fix a &lt; b</bdi></h2>\n",
+        "<article class=\"commit\">\n<h2><a href=\"./view/commit/{}\">{}</a> <bdi>Fix a &lt; b</bdi></h2>\n",
         "1".repeat(40),
         "1".repeat(12)
     );
@@ -481,6 +490,48 @@ fn withdrawals_are_said() {
     assert!(!one(&commit, Register::default()).contains("withdrawn"));
 }
 
+// REQ-SERVE-001, REQ-QUERY-001: the sessions that only the message names, as `show` says them. One that is recorded has a page.
+#[test]
+fn sessions_that_only_the_message_names() {
+    let nothing = answer(Vec::new());
+    let keys = [KEY, "codex:other"].map(|key| SessionKey::new(key).unwrap());
+    let [recorded, unknown] = keys.map(|key| NamedSession {
+        has_entry: key.as_str() == KEY,
+        key,
+    });
+    let first = format!(
+        "<p><a href=\"../../view/session/{}\">{KEY}</a>: named in the message, not recorded</p>\n",
+        recorded.key.id().as_str()
+    );
+    let second = "<p>codex:other: named in the message, not recorded</p>\n".to_string();
+    let command = format!(
+        "<p>'git register resolve {} --write' records",
+        "1".repeat(40)
+    );
+    let more = "<p>the message names more sessions than are read</p>\n";
+    let both = [recorded, unknown];
+    for (named, names_more, expected) in [
+        (&both[..0], false, String::new()),
+        (&both[..1], false, format!("{first}{command} it</p>\n")),
+        (
+            &both[..],
+            true,
+            format!("{first}{second}{command} them</p>\n{more}"),
+        ),
+    ] {
+        let commit = Commit {
+            named,
+            names_more,
+            ..commit(&nothing, here("x"), Content::NotHere)
+        };
+        let page = one(&commit, Register::default());
+        let whole = format!("<p>no sessions linked</p>\n{expected}</main>");
+        assert!(page.contains(&whole), "{page}");
+        let expected = expected.replace("href=\"../../", "href=\"./");
+        assert!(list("", &[commit], false).contains(&expected));
+    }
+}
+
 // REQ-SERVE-001: a commit that a link names and this clone lacks has a page all the same.
 #[test]
 fn a_commit_that_is_not_here_is_said_to_be_that() {
@@ -505,15 +556,11 @@ fn a_commit_that_is_not_here_is_said_to_be_that() {
         assert_eq!(page.contains("<dt>Author</dt>"), is_here);
         assert_eq!(page.contains("<dt>Date</dt>"), is_here);
     }
-    let undated = Known::Here {
-        subject: "x",
-        author: "",
-        at: None,
+    let undated = Commit {
+        author: Some(Author { name: "", at: None }),
+        ..commit(&answer, here("x"), Content::NotHere)
     };
-    let page = one(
-        &commit(&answer, undated, Content::NotHere),
-        Register::default(),
-    );
+    let page = one(&undated, Register::default());
     assert!(page.contains(&fact("Author", "(empty)")));
     assert!(!page.contains("<dt>Date</dt>"));
 }
@@ -531,30 +578,30 @@ fn the_list_of_commits_has_links() {
     let after = "3".repeat(40);
     let cases = [
         // The query, whether there is more; the link of the head, the newest and the older commits.
-        (String::new(), false, "/?all=1", more, None, None),
+        (String::new(), false, "./?all=1", more, None, None),
         (
             String::new(),
             true,
-            "/?all=1",
+            "./?all=1",
             more,
             None,
-            Some(format!("/?after={last}")),
+            Some(format!("./?after={last}")),
         ),
-        ("all=1".to_string(), false, "/", fewer, None, None),
+        ("all=1".to_string(), false, "./", fewer, None, None),
         (
             format!("rev=a%22b&all=1&after={after}"),
             true,
-            "/?rev=a%22b",
+            "./?rev=a%22b",
             fewer,
-            Some("/?rev=a%22b&amp;all=1"),
-            Some(format!("/?rev=a%22b&amp;after={last}&amp;all=1")),
+            Some("./?rev=a%22b&amp;all=1"),
+            Some(format!("./?rev=a%22b&amp;after={last}&amp;all=1")),
         ),
         (
             format!("after={after}"),
             false,
-            "/?all=1",
+            "./?all=1",
             more,
-            Some("/"),
+            Some("./"),
             None,
         ),
     ];
@@ -634,6 +681,7 @@ fn a_page_says_what_it_lacks() {
             facts: &facts(&case.manifest),
             content: Content::NotHere,
             links: Links::NotRead,
+            started: Some(0),
             view: &View::default(),
             register,
         };
@@ -680,12 +728,13 @@ fn a_hostile_commit_is_text() {
         link("a:..-", LinkKind::Agent, &["tool-commit"], None),
         Body::Session(first.entry().clone()),
     ]);
-    let known = Known::Here {
-        subject: hostile,
-        author: hostile,
-        at: None,
+    let commit = Commit {
+        author: Some(Author {
+            name: hostile,
+            at: None,
+        }),
+        ..commit(&answer, here(hostile), Content::Here(&first))
     };
-    let commit = commit(&answer, known, Content::Here(&first));
     let page = one(&commit, Register::default());
     let commits = list("", &[commit], false);
     let shown = format!("text {}", visible(hostile));
@@ -752,6 +801,7 @@ fn an_error_of_the_output_ends_the_writing() {
         facts: &known,
         content: Content::Here(&case.manifest),
         links: Links::Whole(&case.links),
+        started: Some(2),
         view: &view,
         register,
     };

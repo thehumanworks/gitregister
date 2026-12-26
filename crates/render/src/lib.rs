@@ -16,6 +16,7 @@
 pub mod html;
 pub mod markdown;
 mod session;
+pub mod shown;
 pub mod terminal;
 mod visible;
 mod words;

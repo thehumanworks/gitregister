@@ -14,6 +14,7 @@ pub enum Methods {
 pub enum Status {
     Ok,
     BadRequest,
+    Unauthorized,
     Forbidden,
     NotFound,
     /// With the methods that the path has, which the answer has to say (RFC 9110, section 15.5.6).
@@ -34,6 +35,7 @@ impl Status {
         match self {
             Status::Ok => (200, "OK"),
             Status::BadRequest => (400, "Bad Request"),
+            Status::Unauthorized => (401, "Unauthorized"),
             Status::Forbidden => (403, "Forbidden"),
             Status::NotFound => (404, "Not Found"),
             Status::MethodNotAllowed(_) => (405, "Method Not Allowed"),
@@ -47,6 +49,8 @@ impl Status {
     /// The header that this status alone has, if there is one.
     fn header(self) -> &'static str {
         match self {
+            // How to ask instead (RFC 9110, section 15.5.2).
+            Status::Unauthorized => "WWW-Authenticate: Bearer\r\n",
             Status::MethodNotAllowed(Methods::Read) => "Allow: GET, HEAD\r\n",
             Status::MethodNotAllowed(Methods::Lookup) => "Allow: POST\r\n",
             _ => "",
@@ -86,8 +90,7 @@ const FIXED: &str = "Content-Security-Policy: default-src 'none'; style-src 'sel
 /// The status line and the headers of an answer, with the empty line after them. `length` is that of the body in bytes.
 pub fn response_head(status: Status, content_type: ContentType, length: u64) -> Vec<u8> {
     let (code, reason) = status.words();
-    let content_type = content_type.as_str();
-    let header = status.header();
+    let (content_type, header) = (content_type.as_str(), status.header());
     format!(
         "HTTP/1.1 {code} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {length}\r\n{header}{FIXED}"
     )

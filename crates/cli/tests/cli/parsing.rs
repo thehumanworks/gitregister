@@ -5,7 +5,8 @@ use std::os::unix::ffi::OsStringExt;
 
 use register_cli::parse::{Refused, Request, UsageError, Value, parse};
 use register_cli::table::{
-    Action, COMMANDS, Command, DIRECTORY, HELP, JSON, Kind, Opt, Place, Positional, VERSION,
+    Action, COMMANDS, Command, DIRECTORY, HELP, JSON, Kind, Opt, Place, Positional, Purpose,
+    VERSION,
 };
 
 const fn text(name: &'static str) -> Place {
@@ -50,6 +51,8 @@ const fn command(
     Command {
         name,
         action: Action::Help,
+        purpose: Purpose::Reading,
+        is_daily: true,
         summary: "",
         positionals,
         options,

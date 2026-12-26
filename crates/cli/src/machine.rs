@@ -3,7 +3,7 @@
 use std::io::{Read, stdin};
 use std::time::Duration;
 
-use register_host::{HookPlace, Host, HostError, Layout, RealHost};
+use register_host::{HookPlace, Host, HostError, Layout, RealHost, random_bytes};
 
 /// A host that can also find the repository and create the store. The real host has these two beside the trait `Host`;
 /// a test with a host in memory gives the answers itself.
@@ -34,6 +34,10 @@ pub trait Machine: Host + Sized {
     /// Does nothing for a while.
     fn pause(&mut self, time: Duration) {
         std::thread::sleep(time);
+    }
+    /// Bytes from the random source of the system, for a key.
+    fn random_bytes(&mut self) -> Result<[u8; 16], HostError> {
+        random_bytes()
     }
     /// What the program is given on its standard input. It is not read before somebody reads from this.
     fn input(&mut self) -> Box<dyn Read> {

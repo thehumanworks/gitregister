@@ -9,27 +9,13 @@ use register_core::ledger::{Ledger, Stored};
 use register_core::query::{Current, SessionFacts, Standing};
 use register_core::record::{EnvelopeKey, Manifest};
 use register_host::{HeldSnapshot, Host, Layout, StoreError};
+use register_render::shown;
 
 use crate::place::open;
 
-/// What the store holds of the snapshot that a reader shows.
-#[derive(Clone)]
-pub enum Content {
-    /// The manifest is here, and so is the transcript.
-    Here(Box<Held>),
-    /// The snapshot is not in this clone.
-    NotHere,
-    /// A newer version wrote the session tree, and this version cannot read it.
-    Newer,
-    /// What is there is not what the ledger or its own manifest describes.
-    Damaged,
-}
-
-/// A snapshot whose content is here. Its transcript has the size that the manifest states; its bytes were not read.
-#[derive(Clone)]
-pub struct Held {
-    pub manifest: Manifest,
-}
+/// What the store holds of the snapshot that a reader shows. The transcript of one that is here has the size that its manifest
+/// states; its bytes were not read.
+pub type Content = shown::Content<Box<Manifest>>;
 
 /// Looks for the snapshots that are shown of these sessions, and gives an answer for each. A session of which nothing is
 /// shown has no content here.
@@ -57,8 +43,7 @@ pub fn contents<H: Host>(
     for ((place, _, current), held) in current.into_iter().zip(held) {
         found[place] = match held {
             HeldSnapshot::Here(manifest) if current.is_described_by(&manifest) => {
-                let manifest = *manifest;
-                Content::Here(Box::new(Held { manifest }))
+                Content::Here(manifest)
             }
             HeldSnapshot::Here(_) | HeldSnapshot::Damaged => Content::Damaged,
             HeldSnapshot::NotHere => Content::NotHere,

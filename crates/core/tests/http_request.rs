@@ -40,6 +40,8 @@ fn a_request_has_the_parts_that_the_viewer_looks_at() {
         hOsT:127.0.0.1:7788\r\n\
         ORIGIN: \t http://localhost:7788 \t\r\n\
         Sec-Fetch-Site: same-origin\r\n\
+        cookie: a=b; c=d \r\n\
+        AUTHORIZATION: Bearer  x\r\n\
         User-Agent: caf\u{e9} : x\r\n\
         X-Empty:\r\n\
         Content-length: 5\r\n\
@@ -51,6 +53,7 @@ fn a_request_has_the_parts_that_the_viewer_looks_at() {
         host: Some("127.0.0.1:7788"),
         origin: Some("http://localhost:7788"),
         sec_fetch_site: Some("same-origin"),
+        authorization: Some("Bearer  x"),
         content_length: Some(5),
         body: "ab\0\u{e9}".as_bytes(),
     };
@@ -63,6 +66,7 @@ fn a_request_has_the_parts_that_the_viewer_looks_at() {
         host: None,
         origin: None,
         sec_fetch_site: None,
+        authorization: None,
         content_length: None,
         body: b"",
     };
@@ -311,7 +315,7 @@ fn an_answer_does_not_change_when_more_bytes_come() {
 #[test]
 fn a_request_does_not_show_itself() {
     let bytes = "POST /view?find=made-up HTTP/1.1\r\nHost: made-up\r\nOrigin: made-up\r\n\
-        Sec-Fetch-Site: made-up\r\nContent-Length: 7\r\n\r\nmade-up";
+        Sec-Fetch-Site: made-up\r\nCookie: made-up\r\nAuthorization: made-up\r\nContent-Length: 7\r\n\r\nmade-up";
     let shown = format!("{:?}", read(bytes.as_bytes()));
     assert!(!shown.contains("made-up"), "{shown}");
     assert!(shown.contains("body: 7"), "{shown}");
@@ -323,6 +327,7 @@ fn every_answer_has_the_same_headers() {
     let statuses = [
         (Status::Ok, "200 OK"),
         (Status::BadRequest, "400 Bad Request"),
+        (Status::Unauthorized, "401 Unauthorized"),
         (Status::Forbidden, "403 Forbidden"),
         (Status::NotFound, "404 Not Found"),
         (
@@ -350,6 +355,7 @@ fn every_answer_has_the_same_headers() {
     for (status, line) in statuses {
         // The one header that one answer alone has.
         let allow = match status {
+            Status::Unauthorized => "WWW-Authenticate: Bearer\r\n",
             Status::MethodNotAllowed(Methods::Read) => "Allow: GET, HEAD\r\n",
             Status::MethodNotAllowed(Methods::Lookup) => "Allow: POST\r\n",
             _ => "",

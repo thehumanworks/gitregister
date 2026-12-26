@@ -5,7 +5,9 @@ use std::fmt;
 use std::os::unix::ffi::OsStrExt;
 
 use crate::nearest::nearest;
-use crate::table::{Command, GLOBAL, HELP, HELP_SHORT, JSON, Kind, Opt, Place, VERSION, find};
+use crate::table::{
+    Command, EVERY, EVERY_SHORT, GLOBAL, HELP, HELP_SHORT, JSON, Kind, Opt, Place, VERSION, find,
+};
 use crate::words::repeated;
 
 /// A value from the command line.
@@ -190,7 +192,15 @@ pub fn parse(
         };
         first_error = first_error.or(taken.err());
     }
-    match first_error.or_else(|| incomplete(&request)) {
+    let first_error = first_error.or_else(|| incomplete(&request));
+    // With `--help` it is not refused, and it is no option of the command either.
+    if let Some(command) = request.command {
+        let is_of_other = |option: &Opt| {
+            [&EVERY, &EVERY_SHORT].contains(&option) && !command.options.contains(option)
+        };
+        request.options.retain(|(option, _)| !is_of_other(option));
+    }
+    match first_error {
         Some(error) if !request.has(&HELP) => Err(Box::new(Refused { error, request })),
         _ => Ok(request),
     }
@@ -208,6 +218,12 @@ fn incomplete(request: &Request<'static>) -> Option<UsageError> {
                 return Some(unknown_option(JSON.name, Some(command)));
             }
             _ => {}
+        }
+    }
+    for option in [&EVERY, &EVERY_SHORT] {
+        let has_it = |command: &Command| command.options.contains(option);
+        if request.has(option) && !request.command.is_some_and(has_it) {
+            return Some(unknown_option(option.name, None));
         }
     }
     let is_answered_without = GLOBAL
@@ -259,8 +275,10 @@ fn take_option<'a>(
         Some(&HELP)
     } else {
         // A command without a JSON form is refused with a document all the same, so the option is taken here and
-        // refused at the end.
-        let mut options = options_of(request.command).chain([&JSON]);
+        // refused at the end. So is what only `help` has, before it is known whether `--help` stands somewhere.
+        let of_help = request.command.is_none().then_some([&EVERY, &EVERY_SHORT]);
+        let options = options_of(request.command).chain([&JSON]);
+        let mut options = options.chain(of_help.into_iter().flatten());
         options.find(|option| name == option.name)
     };
     let option = option.ok_or_else(|| unknown_option(&name.to_string_lossy(), request.command))?;
