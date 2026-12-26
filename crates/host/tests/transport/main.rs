@@ -27,7 +27,6 @@ mod unwritten;
 mod whole;
 
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -37,7 +36,7 @@ use register_core::ids::{CommitId, SessionId};
 use register_core::sync::transport::{Ask, Change, RemoteRef, Seen};
 use register_host::transport::{End, Fetched, Pushed, Transport, TransportError, Wanted, Words};
 use register_host::{Host, Layout, Limits, Locked, Mode, RealHost, StoreError};
-use support::{Footprint, TempDir, git, make_repository, plain_env};
+use support::{Footprint, TempDir, git, make_repository, plain_env, put_program};
 
 const LEDGER: &str = "refs/register/ledger";
 
@@ -402,19 +401,9 @@ fn make_commit(repository: &str, files: &[(&str, &str)], parents: &[&CommitId]) 
     CommitId::new(&feed(repository, &args, "register\n")).unwrap()
 }
 
-/// Writes a program. A second process does it: Linux does not start a file that is open for writing, and a child of
-/// another test thread could still have it open.
+/// Writes a program.
 fn script(path: &str, body: &str) {
-    std::fs::create_dir_all(Path::new(path).parent().unwrap()).unwrap();
-    let write = "printf '%s' \"$1\" > \"$2\" && chmod +x \"$2\"";
-    let body = format!("#!/bin/sh\n{body}\n");
-    let done = Command::new("/bin/sh")
-        .envs([support::ceiling()])
-        .args(["-c", write, "sh", &body, path])
-        .status();
-    assert!(done.unwrap().success());
-    let mode = std::fs::metadata(path).unwrap().permissions().mode();
-    assert_ne!(mode & 0o100, 0);
+    put_program(path, format!("#!/bin/sh\n{body}\n"), 0o755);
 }
 
 /// Waits until `is_so`. Only a test that fails waits for all of this time.

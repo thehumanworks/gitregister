@@ -3,7 +3,6 @@
 
 use std::fs;
 use std::io::Read;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::thread::sleep;
@@ -23,8 +22,8 @@ use crate::drain::{CLAUDE, CLAUDE_ID, claude};
 use crate::held::Held;
 use crate::make::{adding, entry, link, redacted, session};
 use crate::recorded::linked;
-use crate::running::Running;
-use crate::support::plain_env;
+use crate::running::{Running, wait_until_gone};
+use crate::support::{plain_env, put_program};
 use crate::{Fixture, git, make, real, run_on};
 
 /// The variable that names a second `git` program. Every count is then made with that one too.
@@ -60,16 +59,7 @@ impl Counted {
             "#!/bin/sh\necho \"$$ $*\" >> '{log}'\n{first}\nexec '{}' \"$@\"\n",
             git.display()
         );
-        // A second process writes it: Linux does not start a file that is open for writing, and a child of another test
-        // could still have it open.
-        let write = "mkdir -p \"$2\" && printf '%s' \"$1\" > \"$2/git\" && chmod +x \"$2/git\"";
-        let done = Command::new("/bin/sh")
-            .envs([crate::support::ceiling()])
-            .args(["-c", write, "sh", &script, &bin])
-            .status();
-        assert!(done.unwrap().success());
-        let mode = fs::metadata(format!("{bin}/git")).unwrap().permissions();
-        assert_ne!(mode.mode() & 0o111, 0);
+        put_program(format!("{bin}/git"), script, 0o755);
         Counted {
             path: format!("{bin}:{}", std::env::var("PATH").unwrap()),
             log,
@@ -552,7 +542,7 @@ fn a_killed_program_leaves_no_git() {
             // The Git that waits is let go. Then it finds that nobody is there.
             held.release();
             let all = [readers, counted.numbers(word)].concat();
-            until("every Git ends", || !all.iter().any(|one| is_running(one)));
+            wait_until_gone("every Git ends", "0", &all);
         }
 
         let counted = Counted::new(&fixture, &git);

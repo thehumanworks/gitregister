@@ -31,6 +31,7 @@ use std::time::{Duration, Instant};
 use register_core::event::{Body, EventName, Parsed, parse};
 
 use crate::running::Running;
+use crate::support::put_program;
 use crate::{Ran, TempDir, everything, git, in_the_end};
 
 /// The hooks, in the order in which they are printed.
@@ -135,8 +136,7 @@ impl World {
         for name in ["home", "bin", "home/.claude", "home/.codex"] {
             fs::create_dir(world.dir.at(name)).unwrap();
         }
-        // A copy, because a test takes it away. Another process makes it: Linux does not start a file that a child of
-        // another test still has open for writing.
+        // A copy, because a test takes it away. Another process makes it, for the reason that `put_program` has.
         let copied = Command::new("cp")
             .envs([crate::support::ceiling()])
             .args(["-p", crate::binary::PROGRAM, &world.program()])
@@ -257,18 +257,9 @@ impl World {
             .to_string()
     }
 
-    /// Puts something at a path of this world, by another process as above, and makes it executable or not.
+    /// Puts something at a path of this world, and makes it executable or not.
     pub fn put(&self, path: &str, text: &[u8], mode: u32) {
-        let from = self.dir.at("text");
-        fs::write(&from, text).unwrap();
-        let script = "mkdir -p \"${2%/*}\" && cat \"$1\" > \"$2\"";
-        let done = Command::new("/bin/sh")
-            .envs([crate::support::ceiling()])
-            .args(["-c", script, "sh", &from, path])
-            .status();
-        assert!(done.unwrap().success());
-        fs::remove_file(&from).unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+        put_program(path, text, mode);
     }
 
     /// Keeps the queue as it is: whoever wants to process it needs this lock.

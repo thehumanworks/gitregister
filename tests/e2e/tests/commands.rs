@@ -1,9 +1,8 @@
 //! ARCHITECTURE §7.5: the commands as a person or a script meets them.
 
-use std::path::Path;
-
 use e2e::{
-    Format, Json, Repo, Sandbox, Started, Transcript, link_record, sha256, text, void_record,
+    Format, Json, Repo, Sandbox, Started, Transcript, link_record, put_program, sha256, text,
+    void_record,
 };
 
 /// The commands that exist, with the options that the specification or the program's own help gives them.
@@ -703,9 +702,7 @@ fn git_that_is_missing_or_too_old() {
     let empty = sandbox.path("no-programs");
     std::fs::create_dir_all(&empty).unwrap();
     let old = sandbox.path("old-programs");
-    std::fs::create_dir_all(&old).unwrap();
-    std::fs::write(old.join("git"), "#!/bin/sh\necho 'git version 2.33.8'\n").unwrap();
-    make_executable(&old.join("git"));
+    put_program(&old.join("git"), "#!/bin/sh\necho 'git version 2.33.8'\n");
     for (dir, version) in [(&empty, None), (&old, Some("2.33"))] {
         let run = |args: &[&str]| {
             repo.env
@@ -731,12 +728,6 @@ fn git_that_is_missing_or_too_old() {
         }
     }
     before.assert_same(&repo.store().picture());
-}
-
-#[cfg(unix)]
-fn make_executable(path: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 // REQ-INST-003: `doctor` would end with "fine" although it was asked something else.

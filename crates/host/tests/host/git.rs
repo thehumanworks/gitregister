@@ -1,7 +1,6 @@
 //! The rules for running Git (ARCHITECTURE section 7.1, DECISIONS D27), each by its effect.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
@@ -11,7 +10,7 @@ use register_host::{
     CODE_COMMANDS, CONFIG_READS, HOOK_PROBE, Host, HostError, LOCAL_ENV_VARS, Mode, RealHost, Repo,
 };
 
-use crate::support::{Footprint, TempDir, git, make_repository, plain_env};
+use crate::support::{Footprint, TempDir, git, make_repository, plain_env, put_program};
 use crate::{fake_git, host, host_with, real_git, with_repository};
 
 /// The output of a Git command that has to succeed.
@@ -42,9 +41,8 @@ fn print_env(dir: &TempDir) -> String {
 /// Puts a hook at `path` that leaves a mark, and gives the path of the mark.
 fn put_hook(path: &str) -> String {
     let mark = format!("{path}.ran");
-    fs::create_dir_all(Path::new(path).parent().unwrap()).unwrap();
-    fs::write(path, format!("#!/bin/sh\necho ran >> '{mark}'\n")).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    let hook = format!("#!/bin/sh\necho ran >> '{mark}'\n");
+    put_program(path, hook, 0o755);
     mark
 }
 
@@ -709,12 +707,8 @@ fn no_configuration_changes_what_log_does() {
     let made = host("/").run("mkfifo", &[&pipe], b"").unwrap();
     assert_eq!(made.status, 0);
     let program = dir.at("program");
-    fs::write(
-        &program,
-        format!("#!/bin/sh\necho \"$0 $*\" >>'{ran}'\ncat\n"),
-    )
-    .unwrap();
-    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    let body = format!("#!/bin/sh\necho \"$0 $*\" >>'{ran}'\ncat\n");
+    put_program(&program, body, 0o755);
     let programs = [
         "gpg.program",
         "gpg.ssh.program",

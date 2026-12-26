@@ -14,7 +14,8 @@ use register_kernel::redact::Redacted;
 
 use crate::apply::{check_history, leftovers};
 use crate::make::{adding, entry, link, redacted, session, snapshot};
-use crate::running::{Running, signal};
+use crate::running::{Running, signal, wait_until_gone};
+use crate::support::put_program;
 use crate::{Fixture, PATIENCE, hold, host, moves, session_head, wait_until};
 
 const PLACE: &str = "GITREGISTER_TEST_PLACE";
@@ -44,7 +45,7 @@ fn write_after(killed: u32, host: &mut RealHost, round: u64) {
     let path = layout.lock();
     let mut since = Instant::now();
     while host.try_lock(&path).unwrap() != Locked::Held {
-        if signal_group("0", killed) {
+        if signal("0", &format!("-{killed}")) {
             since = Instant::now();
         }
         assert!(since.elapsed() < PATIENCE, "nobody can have the lock");
@@ -97,11 +98,6 @@ fn start(place: &str, round: u64, stand_in: Option<&StandIn>) -> Running {
     child
 }
 
-/// Sends a signal to all processes of a group. False when there is none.
-fn signal_group(name: &str, group: u32) -> bool {
-    signal(name, &format!("-{group}"))
-}
-
 /// Ends the child at once, like `kill -9`, and then the Git that it started, or not. Gives the group of both. The child
 /// goes first, while that Git still waits: a signal needs its time, and a child that heard of the end of its Git before its
 /// own would start another one.
@@ -111,7 +107,7 @@ fn kill(mut child: Running, with_git: bool) -> u32 {
     child.wait().unwrap();
     if with_git {
         // A signal can miss a process that is just being started. That one would keep the lock.
-        wait_until("the group ends", || !signal_group("KILL", group));
+        wait_until_gone("the group ends", "KILL", &[format!("-{group}")]);
     }
     group
 }
@@ -161,15 +157,7 @@ impl StandIn {
             {stop}
             "
         );
-        // A second process writes it: Linux does not start a file that is open for writing, and a child of another
-        // test could still have it open.
-        let write = "mkdir -p \"$2\" && printf '%s' \"$1\" > \"$2/git\" && chmod +x \"$2/git\"";
-        let bin = format!("{at}/bin");
-        let done = Command::new("/bin/sh")
-            .envs([crate::support::ceiling()])
-            .args(["-c", write, "sh", &script, &bin])
-            .status();
-        assert!(done.unwrap().success());
+        put_program(format!("{at}/bin/git"), script, 0o755);
         StandIn { at }
     }
 

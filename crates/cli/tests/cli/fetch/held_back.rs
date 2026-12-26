@@ -9,7 +9,7 @@ use super::words::script;
 use super::*;
 use crate::processes::gits;
 use crate::random::{Rng, check};
-use crate::support::plain_env;
+use crate::support::{plain_env, put_program};
 
 /// In everything that the stand-in for the connection says.
 const SAID: &str = "sTaNdIn";
@@ -157,7 +157,8 @@ fn what_is_remembered_says_that_words_were_held_back() {
         let asked = Asked::new(&git, 1);
         // Every run but the second has an answer.
         let content = fs::read_to_string(&asked.program).unwrap();
-        fs::write(&asked.program, content.replacen("-le 1", "-ne 2", 1)).unwrap();
+        let content = content.replacen("-le 1", "-ne 2", 1);
+        put_program(&asked.program, content, 0o755);
         let told = asked.to("ssh://ada:Zq7Zq7%2Fxyzzy1@host.example/x");
         told.has_none_of(&["Zq7Zq7", "xyzzy1", "ada"]);
         assert!(told.texts[0].starts_with("origin  incomplete\n"));

@@ -108,8 +108,8 @@ impl Program {
     /// - The writer is not a child of the script, whose `wait` would wait for it.
     ///
     /// Known reliance: POSIX leaves open what happens when a named pipe is opened for reading and writing. Linux
-    /// (fifo(7)) and macOS open it without waiting. macOS is tested here; Linux in milestone M7. A system that waits or
-    /// refuses would do so only after the copy of the input broke off.
+    /// (fifo(7)) and macOS open it without waiting, and the tests of `cli` run on both. A system that waits or refuses
+    /// would do so only after the copy of the input broke off.
     ///
     /// `exec` is followed by `|| :`, because in `zsh` it has the status of the last command substitution. `printf` is
     /// without `command`, which in `zsh` would start a program with the input as an argument, and the length of an

@@ -1,7 +1,7 @@
 //! ARCHITECTURE §9.1, "Footprint": whatever gitregister does, the user's repository stays as it was, and nothing of
 //! the register is seen or sent by ordinary Git commands.
 
-use e2e::{Format, Repo, Sandbox, Transcript, fake, text};
+use e2e::{Format, Repo, Sandbox, Transcript, fake, put_program, text};
 
 /// What a person sees of the repository through ordinary Git commands.
 fn seen_by_git(repo: &Repo) -> String {
@@ -202,16 +202,13 @@ fn a_command_inside_a_git_hook_leaves_the_commit_alone() {
         .prompt("Hello")
         .save(&sandbox.path("t.jsonl"));
     let hooks = repo.git_dir().join("hooks");
-    std::fs::create_dir_all(&hooks).unwrap();
     for hook in ["pre-commit", "post-commit"] {
         let script = format!(
             "#!/bin/sh\n'{}' import '{file}' >>'{}' 2>&1\n",
             text(&e2e::binary()),
             text(&sandbox.path("hook.log"))
         );
-        let path = hooks.join(hook);
-        std::fs::write(&path, script).unwrap();
-        make_executable(&path);
+        put_program(&hooks.join(hook), script);
     }
     for repo in [&plain, &repo] {
         repo.write("a file.txt", "new\n");
@@ -236,12 +233,6 @@ fn a_command_inside_a_git_hook_leaves_the_commit_alone() {
     repo.store().assert_sound();
 }
 
-#[cfg(unix)]
-fn make_executable(path: &std::path::Path) {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
-}
-
 // REQ-STORE-001, REQ-STORE-004: a user's own Git settings or a variable that Git sets for hooks would redirect what is
 // written, or run a program of the user inside the store.
 #[test]
@@ -253,15 +244,10 @@ fn the_callers_git_settings_do_not_reach_the_store() {
         .prompt("Hello")
         .save(&sandbox.path("t.jsonl"));
     let hooks = sandbox.path("hooks");
-    std::fs::create_dir_all(&hooks).unwrap();
     let ran = sandbox.path("a-hook-ran");
     for hook in ["reference-transaction", "post-commit", "pre-auto-gc"] {
-        std::fs::write(
-            hooks.join(hook),
-            format!("#!/bin/sh\necho {hook} >>'{}'\n", text(&ran)),
-        )
-        .unwrap();
-        make_executable(&hooks.join(hook));
+        let script = format!("#!/bin/sh\necho {hook} >>'{}'\n", text(&ran));
+        put_program(&hooks.join(hook), script);
     }
     let config = sandbox.file(
         "gitconfig",

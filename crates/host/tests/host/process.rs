@@ -1,10 +1,12 @@
 //! Programs: no shell, no deadlock, no inherited environment, no endless output.
 
 use std::fs;
+use std::process::Command;
 
 use register_host::{Host, HostError, MAX_OUTPUT_BYTES, Repo};
 
-use crate::support::{TempDir, git};
+use crate::running::{Running, not_reaped, wait_until_gone};
+use crate::support::{TempDir, ceiling, git, put_program};
 use crate::{child, host, host_with, wait_until, with_repository};
 
 /// Waits until the detached process has written `path`, and gives its lines.
@@ -170,4 +172,54 @@ fn a_detached_process_finds_the_same_repository() {
         .unwrap();
     assert_eq!(lines_of(&dir.at("two"))[0], bare);
     assert!(in_bare.git(Repo::Code, &["rev-parse"], b"").is_ok());
+}
+
+// Not about the product. Linux does not start a program that any process has open for writing. Each thread here starts what
+// was just written for it, while the others start programs too, whose children have every file that is open here until they
+// run.
+#[test]
+fn a_program_that_was_just_put_can_be_started() {
+    let dir = TempDir::new();
+    std::thread::scope(|scope| {
+        for thread in 0..8 {
+            let dir = &dir;
+            scope.spawn(move || {
+                for round in 0..40 {
+                    let program = dir.at(&format!("{thread}/{round}"));
+                    put_program(&program, "#!/bin/sh\nexit 7\n", 0o755);
+                    let status = Command::new(&program).envs([ceiling()]).status();
+                    let status = status.unwrap_or_else(|why| panic!("round {round}: {why}"));
+                    assert_eq!(status.code(), Some(7), "round {round}");
+                }
+            });
+        }
+    });
+}
+
+// Not about the product. A process that has ended is there until its parent takes its status. A test that waits for its end
+// says so.
+#[test]
+fn a_process_that_only_waits_for_its_parent_is_named() {
+    let mut child = Running::start(
+        Command::new("/bin/sh")
+            .envs([ceiling()])
+            .args(["-c", "exit 0"]),
+    );
+    let number = child.id().to_string();
+    let group = format!("-{number}");
+    let is_linux = cfg!(target_os = "linux");
+    if is_linux {
+        wait_until("its end", || !not_reaped(&[&number]).is_empty());
+    }
+    for name in [&number, &group] {
+        let words = not_reaped(&[name]);
+        let says = format!("process {number} has ended and is a zombie");
+        assert_eq!(words.contains(&says), is_linux, "{words}");
+        let parent = format!("its parent, process {},", std::process::id());
+        assert_eq!(words.contains(&parent), is_linux, "{words}");
+    }
+    assert_eq!(not_reaped(&[std::process::id().to_string()]), "");
+    child.wait().unwrap();
+    assert_eq!(not_reaped(&[&number, &group]), "");
+    wait_until_gone("the process", "0", &[number, group]);
 }

@@ -1,7 +1,12 @@
 //! The harness checked against the reference vectors and against damage made by hand. A harness that cannot see a
 //! difference would make every other test pass. These tests are about the harness, so they name no requirement.
 
-use e2e::{Change, Format, Json, Sandbox, Transcript, fake, session_id, sha256};
+use std::process::Command;
+
+use e2e::{
+    Change, Format, Json, Sandbox, Transcript, ceiling, copy_program, fake, put_program,
+    session_id, sha256,
+};
 
 fn vector(name: &str) -> String {
     let path = format!(
@@ -106,6 +111,32 @@ fn a_picture_shows_every_kind_of_change() {
             "{name} is not in {lines:?}"
         );
     }
+}
+
+// Linux does not start a program that any process has open for writing. Each thread here starts what it just wrote, while
+// the others start programs too, whose children have every file that is open here until they run.
+#[test]
+fn a_program_that_was_just_written_can_be_started() {
+    let sandbox = Sandbox::new();
+    let first = sandbox.path("first/program");
+    put_program(&first, "#!/bin/sh\nexit 7\n");
+    std::thread::scope(|scope| {
+        for thread in 0..8 {
+            let (sandbox, first) = (&sandbox, &first);
+            scope.spawn(move || {
+                for round in 0..40 {
+                    let program = sandbox.path(&format!("{thread}/{round}/program"));
+                    match round % 2 {
+                        0 => put_program(&program, "#!/bin/sh\nexit 7\n"),
+                        _ => copy_program(first, &program),
+                    }
+                    let status = Command::new(&program).envs([ceiling()]).status();
+                    let status = status.unwrap_or_else(|why| panic!("round {round}: {why}"));
+                    assert_eq!(status.code(), Some(7), "round {round}");
+                }
+            });
+        }
+    });
 }
 
 #[test]

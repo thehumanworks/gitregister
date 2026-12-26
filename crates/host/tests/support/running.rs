@@ -1,6 +1,7 @@
 //! Programs that a test starts and does not wait for at once. It uses nothing of this crate but `support`, so that the
 //! tests of another crate can include it with `#[path]`.
 
+use std::fs;
 use std::ops::{Deref, DerefMut};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command};
@@ -60,6 +61,50 @@ pub fn signal(name: &str, process: &str) -> bool {
     command.envs([crate::support::ceiling()]);
     let sent = command.args(["-c", script, "sh", name, process]).status();
     sent.is_ok_and(|status| status.success())
+}
+
+/// Sends a signal to processes and groups until each of them is gone, for longer than any machine needs. When one is still
+/// there, the test fails and says whether it is only a process that has ended.
+pub fn wait_until_gone<S: AsRef<str>>(what: &str, name: &str, processes: &[S]) {
+    let start = Instant::now();
+    while processes.iter().any(|one| signal(name, one.as_ref())) {
+        let is_late = start.elapsed() > Duration::from_secs(120);
+        assert!(!is_late, "waited for: {what}{}", not_reaped(processes));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// For the message of a test that finds a process which had to be gone: which of these processes and groups have ended and
+/// are there only because nobody took their status. Nothing when there is none, and where there is no `/proc`.
+///
+/// The parent has to take the status, or the first process of the machine for a process whose parent is gone. In a container
+/// the first process can be a program that does not. Then this is no fault of what is tested.
+pub fn not_reaped<S: AsRef<str>>(processes: &[S]) -> String {
+    let mut words = String::new();
+    for entry in fs::read_dir("/proc").into_iter().flatten().flatten() {
+        let stat = fs::read(entry.path().join("stat")).unwrap_or_default();
+        let stat = String::from_utf8_lossy(&stat);
+        // `<number> (<name>) <state> <parent> <group> ...`, where the name can have anything in it.
+        let Some((start, end)) = stat.rsplit_once(") ") else {
+            continue;
+        };
+        let number = start.split(' ').next().unwrap_or_default();
+        let mut end = end.split(' ');
+        let [state, parent, group] = [(); 3].map(|()| end.next().unwrap_or_default());
+        let group = format!("-{group}");
+        let is_meant = |one: &S| [number, &group].contains(&one.as_ref());
+        if state == "Z" && processes.iter().any(is_meant) {
+            words.push_str(&format!(
+                "; process {number} has ended and is a zombie, because its parent, process {parent}, did not take its status"
+            ));
+        }
+    }
+    if !words.is_empty() {
+        words.push_str(
+            " (when the parent is process 1 of a container, start the container with one that does: `docker run --init`)",
+        );
+    }
+    words
 }
 
 /// Waits until a process or a group is gone, but not for ever.

@@ -13,9 +13,9 @@ use register_host::{Host, HostError, Layout, Limits, Locked, Mode, Output, RealH
 
 use crate::make::{adding, link, redacted, session, snapshot};
 use crate::plant::{self, git_with};
-use crate::running::Running;
-use crate::support::plain_env;
-use crate::{FORMATS, Fixture, moves, wait_until};
+use crate::running::{Running, wait_until_gone};
+use crate::support::{plain_env, put_program};
+use crate::{FORMATS, Fixture, moves};
 
 /// The variable that names a second `git` program.
 const OLD_GIT: &str = "GITREGISTER_TEST_OLD_GIT";
@@ -60,14 +60,7 @@ impl Noted {
             ",
             git.display()
         );
-        // A second process writes it: Linux does not start a file that is open for writing, and a child of another test
-        // could still have it open.
-        let write = "mkdir -p \"$2\" && printf '%s' \"$1\" > \"$2/git\" && chmod +x \"$2/git\"";
-        let done = Command::new("/bin/sh")
-            .envs([crate::support::ceiling()])
-            .args(["-c", write, "sh", &script, &bin])
-            .status();
-        assert!(done.unwrap().success());
+        put_program(format!("{bin}/git"), script, 0o755);
         Noted {
             path: format!("{bin}:{}", std::env::var("PATH").unwrap()),
             fixture,
@@ -243,7 +236,7 @@ fn a_question_and_its_answer_can_be_larger_than_a_pipe() {
         let ended = noted.readers();
         let of_content = |args: &str| args != "--batch-check";
         let ended = ended.iter().find(|(_, args)| of_content(args)).unwrap();
-        wait_until("the reader ends", || !is_running(&ended.0));
+        wait_until_gone("the reader ends", "0", &[&ended.0]);
     }
 }
 
@@ -391,12 +384,7 @@ fn an_idle_reader_is_not_killed() {
             "#!/bin/sh\n'{}' \"$@\"\necho \"$? $*\" >> '{ended}'\n",
             git.display()
         );
-        let write = "printf '%s' \"$1\" > \"$2/git\"";
-        let done = Command::new("/bin/sh")
-            .envs([crate::support::ceiling()])
-            .args(["-c", write, "sh", &script, bin])
-            .status();
-        assert!(done.unwrap().success());
+        put_program(format!("{bin}/git"), script, 0o755);
         let mut host = noted.host();
         let blob = noted.blob("x");
         answer(&mut host, FACTS, &blob);
@@ -477,12 +465,7 @@ fn a_reader_that_lost_its_input_is_followed_by_another() {
             ",
             git.display()
         );
-        let write = "printf '%s' \"$1\" > \"$2/git\"";
-        let done = Command::new("/bin/sh")
-            .envs([crate::support::ceiling()])
-            .args(["-c", write, "sh", &script, bin])
-            .status();
-        assert!(done.unwrap().success());
+        put_program(format!("{bin}/git"), script, 0o755);
         let mut host = noted.host();
         let facts = answer(&mut host, FACTS, &format!("{blob}\n").repeat(COUNT));
         assert_eq!(facts, format!("{line}\n").repeat(COUNT));
@@ -577,12 +560,11 @@ fn a_killed_process_leaves_no_reader() {
             child.kill().unwrap();
             child.wait().unwrap();
             let readers = noted.readers();
-            let numbers: BTreeSet<&String> = readers.iter().map(|(number, _)| number).collect();
+            let numbers = readers.iter().map(|(number, _)| number);
+            let numbers = Vec::from_iter(BTreeSet::from_iter(numbers));
             let count = if noted.has_one_reader { 1 } else { 2 };
             assert_eq!(numbers.len(), count * (round + 1));
-            wait_until("the readers end", || {
-                !numbers.iter().any(|number| is_running(number))
-            });
+            wait_until_gone("the readers end", "0", &numbers);
         }
     }
 }

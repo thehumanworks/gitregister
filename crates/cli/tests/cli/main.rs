@@ -144,18 +144,34 @@ const TEN_SECONDS: Duration = Duration::from_millis(199 * 50);
 
 /// What a command says in the end that was run at `since` and gave `first`. While others are at work with the lock for
 /// longer than it waits, it is run again as it says, which is always safe. A machine that does much else can take that long
-/// for the work of a moment. The command has to wait its time before it says so, and has to have the lock in the end.
+/// for the work of a moment. The command has to wait its time before it says so, and has to have the lock in the end. Until
+/// then it has done nothing, so it printed nothing, or what `init` finds before it waits.
 fn in_the_end(mut since: Instant, first: Ran, mut again: impl FnMut() -> Ran) -> Ran {
     let start = Instant::now();
     let mut ran = first;
     while ran.err == REFUSED {
         assert!(since.elapsed() >= TEN_SECONDS, "it did not wait");
-        assert_eq!((ran.status, ran.out.as_str()), (2, ""));
+        assert_eq!(ran.status, 2);
+        assert!(
+            ran.out.is_empty() || says_only_the_store(&ran.out),
+            "{ran:?}"
+        );
         assert!(start.elapsed() < PATIENCE, "nobody can have the lock");
         since = Instant::now();
         ran = again();
     }
     ran
+}
+
+/// Whether an output is what `init` says about a store that was there already, and nothing about a hook.
+fn says_only_the_store(out: &str) -> bool {
+    let lines: Vec<&str> = out.lines().collect();
+    let [first, path, format] = lines[..] else {
+        return false;
+    };
+    first == "This repository has a register already."
+        && path.starts_with("  path  ")
+        && format.starts_with("  object format  ")
 }
 
 /// Takes the lock at `path`, which nobody keeps. A lock that was given back can still be found busy for a moment, because a

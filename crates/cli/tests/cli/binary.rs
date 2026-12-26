@@ -4,6 +4,7 @@ use std::os::unix::fs::symlink;
 use std::process::{Command, Output, Stdio};
 
 use crate::import::{EXAMPLE, word};
+use crate::support::put_program;
 use crate::{Fixture, Footprint, TempDir, assert_is_plain, git};
 
 pub const PROGRAM: &str = env!("CARGO_BIN_EXE_gitregister");
@@ -193,10 +194,13 @@ fn git_answers_its_own_help_option_without_us() {
     let fixture = Fixture::with_store("sha1");
     let bin = TempDir::new();
     symlink(PROGRAM, bin.at("git-register")).unwrap();
+    // The manual of the machine can say anything, also nothing with success, so this one stands in its place.
+    let man = "#!/bin/sh\necho \"asked for $*\"\nexit 16\n";
+    put_program(bin.at("man"), man, 0o755);
     let path = format!("{}:{}", bin.path().display(), path());
     let output = shell("git register --help", &fixture.code, &path);
     assert!(!output.status.success());
-    assert!(!text(&output.stdout).contains("Usage: git register"));
+    assert_eq!(text(&output.stdout), "asked for git-register\n");
     // The messages that point at the help therefore name `help <command>`.
     let output = shell("git register statsu", &fixture.code, &path);
     assert!(text(&output.stderr).ends_with("Run 'git register help'.\n"));

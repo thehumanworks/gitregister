@@ -2,12 +2,12 @@
 
 use std::fs;
 use std::process::Child;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::machine::hold_git;
 use super::{HOOKS, World};
 use crate::disturbed::Disturbed;
-use crate::{Fixture, git, run_on};
+use crate::{Fixture, Ran, TEN_SECONDS, git, in_the_end, run_on};
 
 /// Whether a program ends within a while in which it does when nothing holds it up.
 fn ends(child: &mut Child) -> bool {
@@ -116,6 +116,14 @@ fn a_lock_that_cannot_be_had_ends_the_command() {
             ran.err
         );
         assert!(machine.pauses > 100);
+        // The other tests run a command again to which this happened on a busy machine.
+        let done = Ran {
+            status: 0,
+            out: "done".to_string(),
+            err: String::new(),
+        };
+        let since = Instant::now() - TEN_SECONDS;
+        assert_eq!(in_the_end(since, ran, || done.clone()), done);
     }
     assert_eq!(fixture.everything(), before);
 }

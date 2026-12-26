@@ -2,12 +2,12 @@
 //! (ARCHITECTURE section 5.5).
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 
 use register_core::sync::MAX_WORDS_BYTES;
 
 use super::*;
 use crate::make::link;
+use crate::support::put_program;
 
 /// As long as a token that is used as the name.
 const USER: &str = "TOKENasNAME";
@@ -15,8 +15,7 @@ const USER: &str = "TOKENasNAME";
 /// Puts a script beside the repository, and gives its path.
 pub fn script(pair: &Pair, name: &str, content: &str) -> String {
     let path = pair.here.dir.at(name);
-    fs::write(&path, format!("#!/bin/sh\n{content}")).unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    put_program(&path, format!("#!/bin/sh\n{content}"), 0o755);
     path
 }
 

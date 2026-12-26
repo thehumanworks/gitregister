@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use e2e::{
-    Agent, Format, Json, Program, Repo, Sandbox, Started, eventually, hook_commands, next_second,
-    text,
+    Agent, Format, Json, Program, Repo, Sandbox, Started, copy_program, eventually, hook_commands,
+    next_second, put_program, text,
 };
 
 /// The hooks that `init` installs (REQ-INST-001).
@@ -127,15 +127,12 @@ echo "{hook} speaks"
             self.repo.git(&["config", "core.hooksPath", text(&dir)]);
         }
         for hook in HOOKS {
-            executable(
-                &dir.join(hook),
-                &format!("#!/bin/sh\n{}", self.script(hook)),
-            );
+            put_program(&dir.join(hook), format!("#!/bin/sh\n{}", self.script(hook)));
         }
         // A hook that gitregister has nothing to do with.
-        executable(
+        put_program(
             &dir.join("commit-msg"),
-            &format!("#!/bin/sh\n{}", self.script("commit-msg")),
+            format!("#!/bin/sh\n{}", self.script("commit-msg")),
         );
     }
 
@@ -268,11 +265,6 @@ fn assert_same_bytes(is: &Bytes, was: &Bytes, when: &str) {
     }
 }
 
-fn executable(path: &Path, content: &str) {
-    std::fs::write(path, content).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
-}
-
 /// Checks that gitregister's own part of the hooks works: an agent commits, and the commit is linked.
 #[track_caller]
 fn assert_an_agents_commit_is_linked(sandbox: &Sandbox, repo: &Repo, n: u32) {
@@ -322,11 +314,11 @@ fn hooks_of_the_project_run_as_before(way: Way) {
         let dir = with.hooks_dir(way);
         for hook in HOOKS {
             let own = std::fs::read_to_string(dir.join(hook)).unwrap();
-            executable(&dir.join(hook), &format!("{own}{}", with.script(hook)));
+            put_program(&dir.join(hook), format!("{own}{}", with.script(hook)));
         }
-        executable(
+        put_program(
             &dir.join("commit-msg"),
-            &format!("#!/bin/sh\n{}", with.script("commit-msg")),
+            format!("#!/bin/sh\n{}", with.script("commit-msg")),
         );
     }
     let (seen, expected) = (with.work(true), without.work(true));
@@ -420,11 +412,11 @@ fn a_hook_that_is_no_shell_script_is_not_changed() {
     let place = Place::new(&sandbox, "with");
     let dir = place.hooks_dir(Way::Lines);
     std::fs::create_dir_all(&dir).unwrap();
-    executable(
+    put_program(
         &dir.join("post-commit"),
         "#!/usr/bin/env python3\nprint('hi')\n",
     );
-    executable(&dir.join("real pre-push"), "#!/bin/sh\nexit 0\n");
+    put_program(&dir.join("real pre-push"), "#!/bin/sh\nexit 0\n");
     std::os::unix::fs::symlink("real pre-push", dir.join("pre-push")).unwrap();
     std::fs::write(dir.join("post-rewrite"), "#!/bin/sh\nexit 0\n").unwrap();
     let before = place.installed(Way::Lines);
@@ -545,8 +537,7 @@ fn the_program_is_gone(way: Way) {
     }
     // `init` writes the path of the program that runs it.
     let program = sandbox.path("app/gitregister");
-    std::fs::create_dir_all(program.parent().unwrap()).unwrap();
-    std::fs::copy(e2e::binary(), &program).unwrap();
+    copy_program(&e2e::binary(), &program);
     let mut init = with.repo.env.command(&program, &with.repo.dir);
     init.args(way.init());
     let done = Started::new(init, b"").wait().ok().json();
@@ -816,8 +807,7 @@ fn a_hook_that_outlives_the_deletion_leaves_nothing() {
         let repo = sandbox.repo("code");
         // `init` writes the path of the program that runs it.
         let program = sandbox.path("app/gitregister");
-        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
-        std::fs::copy(e2e::binary(), &program).unwrap();
+        copy_program(&e2e::binary(), &program);
         let mut init = repo.env.command(&program, &repo.dir);
         init.args(["init", "--hooks", "files"]);
         Started::new(init, b"").wait().ok();
@@ -841,9 +831,9 @@ fn a_hook_that_outlives_the_deletion_leaves_nothing() {
             ),
         };
         std::fs::remove_file(&program).unwrap();
-        executable(
+        put_program(
             &program,
-            &format!(
+            format!(
                 "#!/bin/sh\n[ \"$2\" = {hook} ] || exec '{}' \"$@\"\n{run}\necho $? >'{}'\n",
                 text(&real),
                 text(&ended)

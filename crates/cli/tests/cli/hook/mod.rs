@@ -17,6 +17,7 @@ use register_core::event::{Body, Event, EventName, Parsed, parse};
 
 use register_host::{Host, Locked, RealHost};
 
+use crate::support::put_program;
 use crate::{Fixture, TempDir, git, processes, real};
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_gitregister");
@@ -177,8 +178,7 @@ fn timeless(events: &[Event]) -> Vec<String> {
     events.iter().map(timeless).collect()
 }
 
-/// Puts two lines that call the program into each hook of a repository. A second process writes them: Linux does not
-/// start a file that is open for writing, and a child of another test could still have it open.
+/// Puts two lines that call the program into each hook of a repository.
 fn wire(code: &str) {
     for name in HOOKS {
         let hook = format!("#!/bin/sh\nexec '{PROGRAM}' hook {name} \"$@\"\n");
@@ -187,12 +187,7 @@ fn wire(code: &str) {
 }
 
 fn write_program(path: &str, text: &str) {
-    let script = "mkdir -p \"${1%/*}\" && printf '%s' \"$2\" > \"$1\" && chmod +x \"$1\"";
-    let done = Command::new("/bin/sh")
-        .envs([crate::support::ceiling()])
-        .args(["-c", script, "sh", path, text])
-        .status();
-    assert!(done.unwrap().success());
+    put_program(path, text, 0o755);
 }
 
 /// A command with the environment of a user without configuration.

@@ -2,12 +2,12 @@
 //! by way of temporary ones, which nobody ever sees and which are no origin of it.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::World;
 use super::rewritten::{EDITED, commit, shown};
+use crate::support::put_program;
 use crate::{TempDir, git};
 
 /// What Git runs on the list of a rebase, so that all commits go into the first one.
@@ -203,8 +203,7 @@ fn reported(git: &Path, count: usize, is_elsewhere: bool) -> Vec<String> {
         ("post-rewrite", "sed \"s/^/$1 /\""),
     ] {
         let path = format!("{code}/.git/hooks/{hook}");
-        crate::write(&path, format!("#!/bin/sh\n{script} >>'{log}'\n").as_bytes());
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        put_program(&path, format!("#!/bin/sh\n{script} >>'{log}'\n"), 0o755);
     }
     run(
         git,

@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 pub use crate::store::{LEDGER, LEDGER_FORMAT};
-use crate::{Format, Repo, Run, Sandbox, Started, text};
+use crate::{Format, Repo, Run, Sandbox, Started, put_program, text};
 
 /// The variable that names a second `git` program. Every test then runs with that one too.
 pub const OLD_GIT: &str = "GITREGISTER_TEST_OLD_GIT";
@@ -322,13 +322,7 @@ pub fn refusal(run: &Run) -> String {
 
 /// Writes a shell script that can be run.
 pub fn script(path: &Path, body: &str) {
-    std::fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
-    std::fs::write(path, format!("#!/bin/sh\n{body}")).expect("a script");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).expect("a mode");
-    }
+    put_program(path, format!("#!/bin/sh\n{body}"));
 }
 
 /// Puts hooks into `hooks` that each add to `log`: a line with the hook's name and its arguments, then what it reads on

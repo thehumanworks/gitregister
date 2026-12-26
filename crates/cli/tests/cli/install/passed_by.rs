@@ -106,6 +106,7 @@ fn uninstall_leaves_the_files_to_a_git_that_found_them() {
                 let shell = Command::new("/bin/sh")
                     .arg(format!("{place}/{name}"))
                     .env_clear()
+                    .envs([crate::support::ceiling()])
                     .stdin(std::process::Stdio::null())
                     .output();
                 assert!(shell.unwrap().status.success(), "{name}");

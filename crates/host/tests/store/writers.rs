@@ -14,7 +14,7 @@ use register_kernel::names::LEDGER_REF;
 
 use crate::plant::{self, git_with};
 use crate::reader::{CONTENT, FACTS, Noted, answer, gits, host_with};
-use crate::support::{Footprint, git};
+use crate::support::{Footprint, git, put_program};
 use crate::{FORMATS, Fixture, wait_until};
 
 const HOW: &str = "GITREGISTER_TEST_HOW";
@@ -306,12 +306,7 @@ fn whoever_is_killed_after_its_reader_has_written_nothing() {
             ",
             git.display()
         );
-        let write = "mkdir -p \"$2\" && printf '%s' \"$1\" > \"$2/git\" && chmod +x \"$2/git\"";
-        let done = Command::new("/bin/sh")
-            .envs([crate::support::ceiling()])
-            .args(["-c", write, "sh", &script, &dir])
-            .status();
-        assert!(done.unwrap().success());
+        put_program(format!("{dir}/git"), script, 0o755);
         let input = format!("{dir}/input");
         let before = git_with(&site.noted.store(), &["count-objects", "-v"], b"");
         for writer in &site.writers {

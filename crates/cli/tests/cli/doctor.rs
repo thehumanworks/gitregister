@@ -13,6 +13,7 @@ use register_kernel::names::LEDGER_REF;
 use crate::machines::{fake, layout, printed, watched};
 use crate::make::{link, session};
 use crate::plant::{self, file, ledger_format};
+use crate::support::put_program;
 use crate::{Fixture, Ran, TempDir, git, make_repository, plain_env, real, run_on, take, write};
 
 const NAMES: [&str; 14] = [
@@ -747,15 +748,9 @@ fn many_loose_objects_are_a_warning() {
     }
 }
 
-/// Puts a program into a directory. A second process writes it: Linux does not start a file that is open for writing,
-/// and a child of another test could still have it open.
+/// Puts a program into a directory.
 fn script(at: &str, body: &str) {
-    let write = "printf '%s' \"$1\" > \"$2\" && chmod +x \"$2\"";
-    let done = std::process::Command::new("/bin/sh")
-        .envs([crate::support::ceiling()])
-        .args(["-c", write, "sh", &format!("#!/bin/sh\n{body}\n"), at])
-        .status();
-    assert!(done.unwrap().success());
+    put_program(at, format!("#!/bin/sh\n{body}\n"), 0o755);
 }
 
 // REQ-INST-003, REQ-INST-005

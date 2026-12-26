@@ -2,11 +2,10 @@
 //! that has none of it.
 
 use std::fs::{self, File};
-use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::support::{TempDir, git, make_repository};
+use crate::support::{TempDir, git, make_repository, put_program};
 use crate::{BOUND, PERSON, PROGRAM, STRICT, TIMES, milliseconds, percentile, turn};
 
 /// How often each is measured when the times do not count: enough to see that it works.
@@ -53,9 +52,7 @@ impl Repository {
         if has_hooks {
             for hook in HOOKS {
                 let path = format!("{code}/.git/hooks/{hook}");
-                fs::create_dir_all(format!("{code}/.git/hooks")).unwrap();
-                fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
-                fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+                put_program(&path, "#!/bin/sh\nexit 0\n", 0o755);
             }
         }
         let repository = Repository {

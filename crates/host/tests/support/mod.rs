@@ -5,9 +5,9 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
-use std::io::{Error, ErrorKind};
+use std::io::{Error, ErrorKind, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -93,6 +93,27 @@ pub fn git(dir: impl AsRef<Path>, args: &[&str]) -> String {
     let errors = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "git {args:?}: {errors}");
     String::from_utf8(output.stdout).unwrap()
+}
+
+/// Writes a program, or any file that is started: a hook, a stand-in for Git. Its directory is made when it is not there.
+/// This is the one way in which a test of `host` or `cli` does that.
+///
+/// A second process writes it. Linux does not start a file that is open for writing in any process ("Text file busy"),
+/// and a child that another test thread starts has a copy of every open file of this process until it runs its own
+/// program. A file that this process never opens cannot be held by it.
+pub fn put_program(path: impl AsRef<Path>, content: impl AsRef<[u8]>, mode: u32) {
+    let script = "mkdir -p \"${1%/*}\" && cat > \"$1\" && chmod \"$2\" \"$1\"";
+    let mut child = Command::new("/bin/sh")
+        .envs([ceiling()])
+        .args(["-c", script, "sh"])
+        .arg(path.as_ref())
+        .arg(format!("{mode:o}"))
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let written = child.stdin.take().unwrap().write_all(content.as_ref());
+    assert!(child.wait().unwrap().success());
+    written.unwrap();
 }
 
 /// Makes a repository at `path` that has something of everything: two commits, a branch, a tag, a note,

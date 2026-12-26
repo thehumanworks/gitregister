@@ -23,7 +23,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use register_host::{Host, Locked, Mode, RealHost};
-use support::{TempDir, make_repository, plain_env};
+use support::{TempDir, make_repository, plain_env, put_program};
 
 /// A host in `cwd` of a user without configuration, with extra variables.
 fn host_with(cwd: impl AsRef<Path>, extra: &[(&str, &str)]) -> RealHost {
@@ -68,16 +68,9 @@ fn take(host: &mut (impl Host + ?Sized), lock: &str) {
 }
 
 /// Puts a program `git` with this shell script as its body into `bin` below `dir`, and gives the `PATH`
-/// for it. The file is written by a second process: Linux does not start a file that is open for writing,
-/// and a child of another test thread could still have it open.
+/// for it.
 fn fake_git(dir: &TempDir, body: &str) -> String {
-    let write = "mkdir -p bin && printf '%s' \"$1\" > bin/git && chmod +x bin/git";
-    let done = std::process::Command::new("/bin/sh")
-        .envs([support::ceiling()])
-        .args(["-c", write, "sh", &format!("#!/bin/sh\n{body}\n")])
-        .current_dir(dir.path())
-        .status();
-    assert!(done.unwrap().success());
+    put_program(dir.at("bin/git"), format!("#!/bin/sh\n{body}\n"), 0o755);
     dir.at("bin")
 }
 

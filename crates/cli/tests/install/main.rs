@@ -3,6 +3,9 @@
 
 mod by_git;
 mod by_shells;
+#[path = "../../../host/tests/support/running.rs"]
+#[allow(dead_code)] // allow: shared with the tests of the host, which use more of it
+mod running;
 #[path = "../../../host/tests/support/mod.rs"]
 #[allow(dead_code)] // allow: shared with the tests of the host, which use more of it
 mod support;
@@ -19,7 +22,8 @@ use std::time::{Duration, Instant};
 use register_core::install::Change;
 use register_core::install::Program;
 use register_core::install::git::{Hook, add};
-use support::TempDir;
+use running::not_reaped;
+use support::{TempDir, put_program};
 
 /// Names of directories that a shell reads in its own way when they are not quoted.
 const DIRECTORIES: [&str; 7] = [
@@ -32,18 +36,9 @@ const DIRECTORIES: [&str; 7] = [
     "-n * ~ # é;&",
 ];
 
-/// Writes an executable script. A child writes it: a file that this process has open for writing cannot be run while
-/// another test starts a program.
+/// Writes an executable script.
 fn write_script(path: &Path, text: &[u8]) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let mut command = Command::new("/bin/sh");
-    command.envs([support::ceiling()]);
-    command
-        .args(["-c", "cat >\"$1\" && chmod 755 \"$1\"", "sh"])
-        .arg(path);
-    let what = path.display().to_string();
-    let output = output(&mut command, text, &what);
-    assert!(output.status.success(), "{output:?}");
+    put_program(path, text, 0o755);
 }
 
 /// How long a command may take. The longest ones take about a second, but on a machine that runs several gates at once a
@@ -89,8 +84,9 @@ fn output(command: &mut Command, input: &[u8], what: &str) -> Output {
     };
     let is_gone = wait_until(LONGEST / 4, || (!signal(group, "0")).then_some(()));
     if is_gone.is_none() {
+        let not_reaped = not_reaped(&[format!("-{group}")]);
         signal(group, "KILL");
-        panic!("ended and left a process behind: {what}");
+        panic!("ended and left a process behind: {what}{not_reaped}");
     }
     output
 }
@@ -230,13 +226,16 @@ fn program_at(path: &Path) -> Program {
     Program::at(path.to_str().unwrap()).unwrap()
 }
 
-/// A command with nothing of the environment of the test but a `PATH`.
+/// A command with nothing of the environment of the test but a `PATH`. The other variable is one that every session on NixOS
+/// has: without it each `zsh` there reads the settings of the system first (`/etc/zshenv`), which put another `PATH` in the
+/// place of this one.
 fn bare(program: impl AsRef<OsStr>, path: &OsStr, temporary: &Path) -> Command {
     let mut command = Command::new(program);
     command
         .env_clear()
         .envs([support::ceiling()])
         .env("PATH", path)
+        .env("__NIXOS_SET_ENVIRONMENT_DONE", "1")
         .env("TMPDIR", temporary)
         .env("HOME", "/dev/null");
     command

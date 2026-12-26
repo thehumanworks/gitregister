@@ -12,7 +12,7 @@ use crate::TempDir;
 use crate::install::World;
 use crate::install::drained::wait_until;
 use crate::install::machine::hold_git;
-use crate::running::{Running, signal, wait_for_end};
+use crate::running::{Running, not_reaped, signal, wait_for_end};
 
 /// How often a script looks for its file, 50 milliseconds apart: for the two minutes that a test waits for something, and
 /// longer on a busy machine.
@@ -107,7 +107,8 @@ fn leaves_nothing(pattern: &str, start: fn(&World) -> Option<Running>) {
         let _look = AtEnd(move || {
             let known = known.borrow().concat();
             let left = known.iter().filter(|process| signal("0", process));
-            let _ = sender.send((known.len(), left.count(), dir.is_dir()));
+            let seen = (known.len(), left.count(), dir.is_dir());
+            let _ = sender.send((seen, not_reaped(&known)));
         });
         let held = hold_git(&mut world, "$*", pattern);
         let _running = start(&world);
@@ -119,7 +120,8 @@ fn leaves_nothing(pattern: &str, start: fn(&World) -> Option<Running>) {
     });
     let message = *ended.unwrap_err().downcast::<&str>().unwrap();
     assert_eq!(message, "before the release");
-    assert_eq!(receiver.recv().unwrap(), (2, 0, true));
+    let (seen, not_reaped) = receiver.recv().unwrap();
+    assert_eq!(seen, (2, 0, true), "left behind{not_reaped}");
 }
 
 // REQ-CAPTURE-009: a program that a test started, and a drain in the background that a hook started.

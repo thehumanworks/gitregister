@@ -92,7 +92,8 @@ const LINES_AND_CALL: &str =
 // REQ-INST-001, REQ-INST-003: a call that came after the lines of `init`, in the same file. The call stays.
 #[test]
 fn init_takes_its_lines_away_beside_a_call_that_was_added_by_hand() {
-    for theirs in ["", "#!/bin/bash\ntrue\n"] {
+    // Git runs this hook, and a system need not have `/bin/bash`.
+    for theirs in ["", "#!/usr/bin/env bash\ntrue\n"] {
         for (way, set) in [
             (&["--hooks", "files"][..], 0),
             (&["--hooks", "config"], 3),
