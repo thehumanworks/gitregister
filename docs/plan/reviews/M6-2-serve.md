@@ -28,3 +28,20 @@
 ## Not verified by the audit
 
 Any real browser (the architect looked at the pages in Chrome the same day: `docs/plan/STATUS.md`); Linux; the whole gate and the end-to-end tests; the implementer's `cargo mutants` numbers.
+
+## Round 3, second look (2026-12-26)
+
+The same auditor, `b201f40` against `ced5e58`, own clone `.work/audit-m62r3`, scratch `.work/_scratch/audit-m62r3/`. **ACCEPT: finding 1 is closed, no BLOCK or MAJOR, nothing new opened.**
+
+- Finding 1 (ran): after three pages the cookie jar was empty and the second server on another port received nothing of the key. No answer (the crawl and 200, 400, 401, 403, 404, 405, 408, 413, 431) had `Set-Cookie`, `Location`, `Refresh`, `Link` or a CORS header; all had the six fixed headers. No error body repeats the path.
+- Without the key (ran): 2,336 requests (8 methods, 15 kinds of first segment with 14 paths each, 15 odd targets) gave the same 401 bytes. A commit or session that exists and one that does not took the same time (median 0.09 ms, against 12 ms for a real answer).
+- Links (ran): 963 addresses crawled, 177,498 links and forms resolved, none outside `/<key>/`. Dots in a session key and a list of more than 50 commits only read in `links.rs`.
+- The comparison (read): always its own 32 digits, the length in the same result.
+- Tests (ran): 13 hand breaks, 13 caught, none hung.
+
+MINOR, both for the specification and written into 5.12:
+1. `localhost` can lead to somebody else's server on `::1`, and the key is in every path (not new: the enter path had it). On the Mac `localhost` gave `127.0.0.1` first. → a sentence in 5.12 and `help serve`; M7-5 item 56.
+2. Two sentences of 5.12 no longer fitted the order as built. → corrected.
+
+Not verified: a real browser, Linux, the whole gate and the end-to-end tests, the `cargo mutants` numbers.
+
