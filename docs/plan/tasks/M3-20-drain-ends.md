@@ -35,5 +35,18 @@ Must not change: the specification, `crates/cli/src/place.rs`, the hooks' instal
 7. An idle start still asks nothing (the existing tests) and the number of rounds of an ordinary queue is unchanged (name the test that shows it).
 8. `scripts/gate fast` passes; the whole e2e passes; hand mutations of each rule (remove rule 1, remove rule 2, drop `known`, count a second store as settled) are each caught, and a hand trial with the built binary of the two shapes of the audit, with times.
 
+## Model
+`verification/models/drain/Drain.tla` (report `docs/plan/reports/MODEL-drain.md`, DECISIONS D73). The property tests carry its invariants, each with `// model: Drain.<name>`: `NoEventIsLost`, `NothingIsWrittenTwice`, `NoLinkWithoutItsSession`, `OnlyFailuresCount`, `AHookNeverWaits`, `AnAnswerSaysWhatItLacks`, `QuietQueueIsDecided`, `ADrainIsBounded`; the rows of `verification/models/README.md` for `drain` name the tests. Scenarios as tests by name: `BetweenSecrets`, `LateStarts`, `Silent`, `FullBatch`, `Recreated`. If the code needs a step the model does not have, stop and report.
+
+## Round 3 (2026-12-26, after the model)
+On top of round 2 (`.work/m320`), ARCHITECTURE §5.1 as it is now:
+1. Secrets are compared in memory between two turns (`outlasts` becomes an equality over rules, secrets, limits, excludes and worktrees); the question for new events (`has_new`) and its list of names go.
+2. A reader's rounds take only the events of its first look (the set is there: `First`), and the command says that the others wait.
+3. A session without a `captured/` file counts as changed, also when the write of `captured/` or `facts/` failed.
+4. `for_next_turn` carries what waited in a full batch.
+5. `every_event_is_decided_by_some_drain` asks whether an event has told of a transcript that reaches past the commit; a commit in `tried.decided` is not by that alone kept on purpose.
+6. Two tests to write: generated queues with the bound on rounds as the assertion while transcripts grow between the rounds; a hook that returns in time while the test holds `lock`.
+"What it learned of the store" and "the register made anew" stay as round 2 has them.
+
 ## Out of scope
 Memory of a round (0.35 to 1.5 GB resident was seen: a note for M7-1). `scan`. The room of a round. Linux.

@@ -27,7 +27,10 @@ run_tlc() {
   local dir name
   dir="$(dirname "$1")"; name="$(basename "$1")"
   rm -rf "$work/meta"
-  ( cd "$dir" && timeout "$3" tlc -workers "${TLA_WORKERS:-2}" -metadir "$work/meta" -config "$2" "$name" ) > "$4" 2>&1
+  # TLC unpacks its standard modules into Java's temporary directory; one of its own for each run, so that two runs on a
+  # machine cannot take each other's files (a run failed at parsing for that, 2026-12-26).
+  mkdir -p "$work/tmp"
+  ( cd "$dir" && JAVA_TOOL_OPTIONS="-Djava.io.tmpdir=$work/tmp" timeout "$3" tlc -workers "${TLA_WORKERS:-2}" -metadir "$work/meta" -config "$2" "$name" ) > "$4" 2>&1
 }
 
 if [ "$mode" = one ]; then

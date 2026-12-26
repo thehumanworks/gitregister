@@ -849,3 +849,19 @@ Not decided here, written down as known: without locks an `init` beside an `unin
 **What it costs.** One `index-pack` after a gc that was killed at one instant. After a killed gc, packing can wait up to 12 hours when its process number lives again or the machine has another name. One more `git update-ref` in each write that has a session ref and the ledger (a drain's round, an `import`). Two keys in the store's `config`, also for a store that exists. Without locks, what nothing reaches stays until `repair --nothing-running`.
 
 **Alternatives.** An age for the pack and for `gc.pid` (every age that was modelled loses the store, awake or after the machine slept). Hands off while a young `gc.pid` is there (the same). One transaction that names the session refs first (held in 13 of 13 kills, but Git does not promise the order). Telling people not to run Git in the store and nothing else (a `git gc` there is what somebody who finds the directory would type; three commands are named that stay forbidden, because no rule of ours can make them safe).
+
+## D73. The drain's rules after its model (2026-12-26) — refines the rules of M3-20, D39
+
+**Context.** The model `verification/models/drain` (report `docs/plan/reports/MODEL-drain.md`; 26 scenarios, among them every queue of three events out of five kinds) checked the three rules of ARCHITECTURE §5.1 "A drain ends" and the sentence that round 2 of M3-20 proposed for what one turn of a drain may keep for the next. The rules hold in the 15 scenarios of the audit's kind. Five faults lie outside them: a reading command that does not end while sessions keep beginning; with secrets named, a family of sessions that needs two rounds and is never done while every round gives way; a link to a session that the store lost between two turns; a session without hooks that is not looked at again after a kill between `tried` and `captured/`; and a decided commit that stays in the queue after a power cut. Round 2's own rule for secrets (what was learned outlasts the turn when the queue has no new event) closed the second fault with two gaps: a queue of 100,000 files never becomes quiet, and an event can be taken as done by a capture that is older than a secret which was named between two turns.
+
+**Decision.** ARCHITECTURE §5.1:
+1. A reader's rounds take only the events that its first look had.
+2. What a turn learned is kept unless the secrets changed, and the drain compares them in memory. The question for new events and its limit go.
+3. What a turn learned of the store counts only while the store has it; a register that was made anew begins the drain anew.
+4. A missing `captured/` counts as changed.
+5. After a power cut a decided commit can stay in the queue for its day; §5.1 says so. No flush is added.
+The words of rules 2 and 3 follow the program where the model found both right: a drain stalls only when the round that settled nothing left work without room, and while a family of sessions waits for room the due commits wait with it.
+
+**What it costs.** One more read of a transcript after a kill at one instant. Events that come while a command reads wait for the next drain. Nothing is written or kept that was not before.
+
+**Alternatives.** Round 2's rule with the question asked in every round (closes the second gap, checked with 424,223 states; the first stays and needs a limit). A digest of the secrets on the disk (lets somebody guess a short secret). A flush of `tried` before `captured/` in a round that decides a waiting commit (about 5 ms; only the event stays without it). A family's event done "in some round that had listed it" (closes the second fault too, and changes when an event leaves the queue; not needed).
