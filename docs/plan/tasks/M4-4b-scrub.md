@@ -28,6 +28,9 @@ Added on 2026-12-24 (tester, M4-6b round 3; ARCHITECTURE §5.6): a clone that fe
 
 Added on 2026-12-24 (report of M4-2b round 2; ARCHITECTURE §5.6): a scrub that changes or removes a snapshot also writes a tombstone for every snapshot of the session that the ledger names as replaced and that has none, in the same ledger commit, and they are published with the others. Tests: a second clone that kept an older state of the session (its local snapshot was replaced by a fetched entry) no longer has that content in its store after its next `fetch`; a scrub that leaves every snapshot unchanged writes no tombstone.
 
+## Model
+`verification/models/purge/Scrub.tla` (DECISIONS D71; ARCHITECTURE §5.6 `scrub`): the order of the writes is the model's (the file; the session ref with the new snapshots beside the old; the ledger commit; the session ref without the old; the objects; the remotes), and the rules 3 to 7 of D70 hold as for a purge. Property tests in `crates/cli/tests/cli/scrub/steps.rs`, a kill at every write, with `// model: Scrub.<name>`: `NeverNowhere` (the redacted transcript is in this clone or on a remote at every moment after the first write), `FinishedHereIsGoneHere`, `WhatStaysThereIsSaid`. One file a session (a purge takes a scrub's over; a scrub refuses a purge's); a `sync` that finds a scrub's file without its tombstones says to run `scrub` again.
+
 ## Files
 
 May create or change: `crates/core/src/sync/scrub.rs` and tests (what to do with each snapshot as a function of values; the selection for a remote), `crates/cli/src/scrub.rs`, `scrub/**` (new), `crates/cli/src/{lib,parse,help}.rs`, `crates/cli/src/purge/**` and `sync/**` only to share M4-4a's functions, `crates/cli/tests/cli/scrub/**`, `crates/host/src/fake.rs`.
