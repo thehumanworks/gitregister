@@ -811,6 +811,23 @@ What the harnesses show, and what they leave to tests (the comment above each ha
 - **K7 (limits).** `bounded_add` is right for every value of its three numbers. Limits that compare numbers directly (canonical codec, names, JSON reader) are covered by tests, not by a harness.
 - **All.** `usize` has 64 bits; allocation is assumed to succeed; the harnesses ran on macOS (Apple silicon) only. Kani builds the kernel with its own Rust toolchain and std, which are newer than the ones that build the product; a difference between the two is not covered. Where a harness runs with a stand-in for a std function, that Kani puts it in the right place is trusted, and so is the stand-in beyond the bound to which it was compared (§8.2). The whole run of the 82 harnesses takes one to two hours on the first machine, depending on what else it does (63 minutes for 72 harnesses, 114 minutes for 82 beside four agents at work), and is part of the milestone gate only. A harness has ten minutes; one of K5 came within 15 seconds of that under load and takes 205 seconds on a quiet machine.
 
+### 8.5 Protocol models
+
+The kernel proofs of §8.3 are about code: a function, every input within a bound. The faults that cost the most were of another kind: steps that are each right and together wrong (a drain whose rounds leave work to each other without end, §5.1; a list of what a purge has left that the store cannot answer for, §5.6). Those are faults of design, and a design can be checked before there is code (REQ-VER-007, DECISIONS D66).
+
+Each protocol has a TLA+ model under `verification/models/<protocol>/`, checked with TLC. A model states the protocol a second time, in the steps of this document: one action for one step, an action for each thing that can happen in between (a crash between two writes that are not atomic, a second hook or drain, the user's own Git, a remote that moved), the promises as invariants and, where a promise is that something happens at last, as temporal properties with the fairness that the product really has. `verification/models/README.md` is the index: which sections a model covers, each invariant, and the property test in the code that carries it.
+
+| Model | Covers | Promises |
+|---|---|---|
+| `drain` | §5.1: the queue, rounds, turns, the lock, what a round settles | a drain ends; every event is decided by some drain; no event is decided twice or lost; a hook never waits |
+| `store` | §4, §7.1: writers of the store beside each other, what a crash leaves, `repair` | nothing of the user's is lost; a ref never names what is not there; after `repair` every invariant of the store holds |
+| `sharing` | §5.5: ledgers of clones and a remote, `share`, `private` and `allow`, `fetch` and `sync` | clones that sync converge; nothing private and nothing above a remote's level leaves a clone; a withdrawal is never undone by a merge |
+| `purge` | §5.6, D65: tombstone, the `purging` list, removal, a purge that is cut short, refs of somebody else | a session that is purged everywhere is nowhere; no sync brings it back; a purge that was cut short is finished |
+
+The table grows with the product: a packet that builds a protocol names its model, and adds one where none fits. The order of work is the rule of this section: the specification changes, then the model, then the packet goes out, and the implementer writes property tests that generate the model's steps and assert its invariants (`// model: <Model>.<Invariant>`).
+
+What a model does not show. It is bounded (two clones, a few events): it says nothing certain about more. It checks the design, not the code: nothing proves that the code takes only the model's steps, and the tie is the property tests and the auditor's comparison of the model's actions with the code. It knows order, not time, and nothing of bytes or of how Git itself behaves beyond what its header assumes.
+
 ## 9. Testing strategy
 
 | Layer | What | Where |

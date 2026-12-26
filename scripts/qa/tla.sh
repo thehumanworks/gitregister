@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# REQ-VER-007: check the TLA+ models of the protocols with TLC. The models are the files under
+# verification/models; the product knows nothing about them.
+#
+#   scripts/qa/tla.sh fast                 every line of verification/models.txt that is marked `fast`
+#   scripts/qa/tla.sh full                 every line
+#   scripts/qa/tla.sh one <tla> <cfg>      one model with one configuration, while working on it; prints all of TLC
+#
+# A line of verification/models.txt:
+#   <fast|full> <path of the .tla file> <name of the .cfg file beside it> <least number of distinct states> <property>...
+# A line passes when TLC finds no error, reaches at least that many distinct states (so a configuration cannot be made
+# small until it passes) and the configuration names every listed invariant and property. Every .cfg under
+# verification/models must have a line, and no configuration may switch the deadlock check off: a model says where
+# it ends with an action of its own.
+#
+# TLC comes from the dev shell (flake.nix). Exit 77: not available.
+. "$(dirname "$0")/../lib/devshell.sh"
+set -u
+cd "$(dirname "$0")/../.." || exit 2
+mode="${1:-fast}"
+command -v tlc >/dev/null 2>&1 || { echo "tlc is not available (it comes from the Nix dev shell)"; exit 77; }
+work="$(mktemp -d)" || exit 2
+trap 'rm -rf "$work"' EXIT
+
+# run_tlc <tla> <cfg> <seconds> <log>
+run_tlc() {
+  local dir name
+  dir="$(dirname "$1")"; name="$(basename "$1")"
+  rm -rf "$work/meta"
+  ( cd "$dir" && timeout "$3" tlc -workers "${TLA_WORKERS:-2}" -metadir "$work/meta" -config "$2" "$name" ) > "$4" 2>&1
+}
+
+if [ "$mode" = one ]; then
+  [ "$#" -eq 3 ] || { echo "usage: scripts/qa/tla.sh one <tla> <cfg>" >&2; exit 2; }
+  run_tlc "$2" "$3" "${TLA_TIMEOUT:-1800}" "$work/log"; rc=$?
+  cat "$work/log"
+  exit "$rc"
+fi
+case "$mode" in fast|full) ;; *) echo "usage: scripts/qa/tla.sh fast|full|one <tla> <cfg>" >&2; exit 2 ;; esac
+
+list=verification/models.txt
+[ -f "$list" ] || { echo "$list is missing"; exit 1; }
+fail=0
+
+# Every configuration has a line.
+listed="$(grep -vE '^[[:space:]]*(#|$)' "$list" | awk '{ n = split($2, p, "/"); d = $2; sub("/" p[n] "$", "", d); print d "/" $3 }' | sort -u)"
+found="$(find verification/models -type f -name '*.cfg' 2>/dev/null | sort -u)"
+unlisted="$(comm -13 <(printf '%s\n' "$listed") <(printf '%s\n' "$found") | grep -v '^$')"
+if [ -n "$unlisted" ]; then
+  echo "configurations without a line in $list (the architect adds it):"
+  printf '  %s\n' $unlisted
+  fail=1
+fi
+
+while read -r when tla cfg least props; do
+  case "$when" in ''|'#'*) continue ;; esac
+  [ "$mode" = full ] || [ "$when" = fast ] || continue
+  dir="$(dirname "$tla")"
+  if [ ! -f "$tla" ] || [ ! -f "$dir/$cfg" ]; then echo "FAIL $tla $cfg: the file is missing"; fail=1; continue; fi
+  # What the configuration says, without its comments.
+  said="$(sed -e 's/\\\*.*$//' "$dir/$cfg")"
+  if grep -qE 'CHECK_DEADLOCK[[:space:]]+FALSE' <<<"$said"; then
+    echo "FAIL $tla $cfg: the deadlock check is switched off"; fail=1; continue
+  fi
+  missing=""
+  for prop in $props; do
+    grep -qE "(^|[^A-Za-z0-9_])${prop}([^A-Za-z0-9_]|\$)" <<<"$said" || missing="$missing $prop"
+  done
+  if [ -n "$missing" ]; then echo "FAIL $tla $cfg: the configuration does not check:$missing"; fail=1; continue; fi
+  if [ "$when" = fast ]; then limit="${TLA_FAST_TIMEOUT:-180}"; else limit="${TLA_TIMEOUT:-3600}"; fi
+  log="$work/log"
+  start="$(date +%s)"
+  run_tlc "$tla" "$cfg" "$limit" "$log"; rc=$?
+  took="$(( $(date +%s) - start ))"
+  states="$(sed -nE 's/.* ([0-9]+) distinct states found.*/\1/p' "$log" | tail -1)"
+  if [ "$rc" -eq 124 ]; then
+    echo "FAIL $tla $cfg: not finished after ${limit}s (make the configuration smaller with a reason, or mark it full)"; fail=1
+  elif ! grep -q 'Model checking completed. No error has been found.' "$log"; then
+    echo "FAIL $tla $cfg: TLC found an error or did not run"; tail -n 40 "$log"; fail=1
+  elif [ -z "$states" ] || [ "$states" -lt "$least" ]; then
+    echo "FAIL $tla $cfg: ${states:-no} distinct states, the list asks for at least $least"; fail=1
+  else
+    echo "ok   $tla $cfg: $states distinct states, ${took}s"
+  fi
+done < "$list"
+exit "$fail"

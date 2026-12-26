@@ -13,18 +13,20 @@ The owner's bar: complete, impressively implemented, and above all practical and
 | `docs/spec/DETECTORS.md` | The grammar of every secret detector | architect |
 | `docs/spec/FORMATS.md`, `docs/spec/vectors/` | Byte-level formats and reference vectors. Tests read the vectors; nobody edits them to fit the code | architect |
 | `docs/spec/DECISIONS.md` | Why: decisions with alternatives | architect |
+| `verification/models/`, `verification/models.txt` | TLA+ models of the protocols (queue and drain, merge and sharing, deletion, locks and crashes), checked with TLC before a protocol is implemented; the list of what the gate runs | the `modeler` agent; the list: architect |
 | `docs/plan/ROADMAP.md`, `docs/plan/STATUS.md` | Milestones and where we are | architect |
 | `docs/plan/tasks/<id>.md` | Task packets: one unit of work each | architect |
 | `docs/plan/reports/`, `docs/plan/reviews/` | Agent reports and review results | anyone |
 | `docs/research/` | What is known about GitLab GitRegister and similar tools, with sources | architect |
 | `README.md` | What somebody who found the repository reads first: what works today and what is planned | the `readme-keeper` agent (`scripts/ci/readme-agent.sh`), after pushes; nobody by hand |
 
-Skills (in `.claude/skills/`, also plain Markdown for agents that are not Claude): `gitregister-dev` (how to work a packet; required), `verifiable-rust` (how to write the pure crates and proof harnesses; required for them), `codex-review`, `orchestrate` (architect only).
+Skills (in `.claude/skills/`, also plain Markdown for agents that are not Claude): `gitregister-dev` (how to work a packet; required), `verifiable-rust` (how to write the pure crates and proof harnesses; required for them), `protocol-models` (how a protocol is modelled in TLA+ before it is built, and how its invariants become property tests; required when a packet has a Model section), `codex-review`, `orchestrate` (architect only).
 
 ## Roles
 
 - **Architect**: the orchestrating session. Plans, writes packets, reviews, decides. Writes no product code.
 - **Implementer / verifier / acceptance-tester**: work exactly one packet and report. Definitions in `.claude/agents/`.
+- **Modeler**: writes and checks the TLA+ model of a protocol before its packet is implemented, and reports faults of design. Changes no product code.
 - **Spec-auditor**, **codex reviewer** (`scripts/codex`, gpt-6.3-astra): read-only checks.
 
 ## Layout
@@ -38,11 +40,11 @@ crates/host      shell         the only crate that runs git, reads files, the cl
 crates/cli       shell         argument parsing and command wiring. Binary `gitregister` (also `git-register`)
 crates/serve     shell         optional local HTTP viewer with GitRegister-compatible endpoints
 tests/e2e                      black-box tests against the built binary and real git
-verification/                  perimeter.toml (levels), proofs/ (Kani harnesses, separate from the product), accepted mutants
+verification/                  perimeter.toml (levels), proofs/ (Kani harnesses, separate from the product), models/ (TLA+ models of the protocols), accepted mutants
 flake.nix                      every tool, pinned
 ```
 
-The product is ordinary Rust with no third-party crates. Formal verification is a separate layer (`verification/proofs`) that checks the product's code without changing it. The layout fills in as packets land; `docs/plan/STATUS.md` says what exists today.
+The product is ordinary Rust with no third-party crates. Formal verification is a separate layer that changes no product code: `verification/proofs` checks the kernel's code with Kani, and `verification/models` checks the design of the protocols with TLA+ before they are built. The layout fills in as packets land; `docs/plan/STATUS.md` says what exists today.
 
 ## Tools
 
@@ -50,7 +52,8 @@ Every tool comes from the Nix dev shell (`flake.nix`, pinned by `flake.lock`). T
 
 | Command | Use |
 |---|---|
-| `scripts/gate fast` | Before every report: dependencies, source rules, perimeter, traceability, shell lint, format, clippy, unit and property tests |
+| `scripts/gate fast` | Before every report: dependencies, source rules, perimeter, traceability, shell lint, the small protocol models, format, clippy, unit and property tests |
+| `scripts/qa/tla.sh fast\|full\|one <tla> <cfg>` | TLC on the protocol models: those of the fast gate, all, or one while working on it |
 | `scripts/gate full` | Milestone gate: adds end-to-end tests, due-requirement coverage, model checking, mutation testing |
 | `scripts/qa/req-trace.sh --report` | Which requirements have tests |
 | `nix build` / `nix flake check` | The packaged binary; the fast gate in the sandbox |
@@ -69,6 +72,7 @@ Every tool comes from the Nix dev shell (`flake.nix`, pinned by `flake.lock`). T
 
 ## Rules that need judgment
 
+- Design first: a packet that builds or changes a protocol starts from its TLA+ model, and its property tests carry the model's invariants (DECISIONS D66, the `protocol-models` skill). If the code needs a step the model does not have, stop and report.
 - Scope: build what the requirement says. New commands, flags, config keys or formats need a requirement first.
 - Never weaken a test, proof harness or check to make it pass. Report instead.
 - Verification stays separate: no verifier attribute, feature or dependency in a product crate.

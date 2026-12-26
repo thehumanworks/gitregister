@@ -167,6 +167,7 @@ The product is ordinary Rust. Formal verification is a separate layer on top of 
 - **REQ-VER-004** (MUST) Mutation testing of `kernel` and `core` leaves no surviving mutant, apart from a reviewed list of equivalent mutants in `verification/mutants-accepted.txt`.
 - **REQ-VER-005** (MUST) The verified perimeter never shrinks: a crate does not leave the pure set, a harness is not deleted and a bound is not lowered without an entry in `docs/spec/DECISIONS.md` written by the architect.
 - **REQ-VER-006** (SHOULD, stretch) Unbounded proofs of the codec round-trip (K2) and the ledger merge laws (K3) with a deductive verifier, again in a separate crate.
+- **REQ-VER-007** (MUST) Every protocol of the product (the queue and the drain, what hooks and commands do beside each other and after a crash, the merge of ledgers and what is sent to a remote, deletion everywhere, fetching on demand) has a TLA+ model under `verification/models` that a model checker (TLC) checks in the quality gate, with its promises stated as invariants and temporal properties. A packet that builds or changes a protocol starts from its model: the model is reviewed, changed or added before the code, and the code's property tests carry the model's invariants. The models are bounded and check the design, not the code; both limits are stated with each model.
 
 ### Tooling (TOOL)
 

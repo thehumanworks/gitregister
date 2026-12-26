@@ -35,6 +35,7 @@
           pkgs.rustfmt
           pkgs.rust-analyzer
           pkgs.cargo-mutants
+          pkgs.tlaplus # DECISIONS D66: TLC checks the models of the protocols in verification/models (scripts/qa/tla.sh)
           pkgs.git
           pkgs.glab
           pkgs.jq

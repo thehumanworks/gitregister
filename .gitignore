@@ -6,3 +6,7 @@
 mutants.out*/
 *.orig
 /.work/
+# What TLC leaves beside a model
+/verification/models/**/states/
+/verification/models/**/*_TTrace_*
+/verification/models/**/*.out

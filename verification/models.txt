@@ -1,0 +1,7 @@
+# What scripts/qa/tla.sh runs (REQ-VER-007, DECISIONS D66). Only the architect changes this file.
+#
+#   <fast|full> <path of the .tla file> <name of the .cfg file beside it> <least number of distinct states> <property>...
+#
+# fast: in every gate, under a minute each. full: in the full gate only.
+# The least number of states is what the accepted configuration reached, rounded down: a configuration that is made
+# smaller to get a pass falls below it. The properties are those the configuration must name.

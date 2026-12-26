@@ -15,6 +15,7 @@ Start of a session: read `docs/plan/STATUS.md`, `docs/plan/ROADMAP.md`, the late
 |---|---|---|---|
 | Implement a packet | `implementer` | Opus 5.6, high | Default for all product code |
 | Verification layer (Kani harnesses, mutation survivors) | `verifier` | Opus 5.6, max | Works beside the product in `verification/proofs`; careful, slow work where a wrong bound gives a false sense of safety |
+| Model of a protocol in TLA+, before its packet is implemented | `modeler` | Opus 5.6, max | A fault of design is cheapest before the code exists; the drain that never ended and the `here` list of purge were found after |
 | Black-box tests from the specification | `acceptance-tester` | Opus 5.6, high | Writes end-to-end tests without reading the implementation, so tests and code do not share one misunderstanding |
 | Check a diff against its requirements | `spec-auditor` | Opus 5.6, high, read-only | Cheap, fast scope check before the expensive review |
 | Independent review; hard problems | `scripts/codex` | gpt-6.3-astra, high | A different model finds different bugs; escalation when Opus fails twice |
@@ -40,6 +41,9 @@ Milestone: M2    Agent: implementer    Depends on: <ids or none>
 ## Design
 <the ARCHITECTURE sections that apply, the types and function signatures to create, the decisions already made. Say what is fixed and what is the implementer's choice.>
 
+## Model
+<the TLA+ model in verification/models that covers this packet's protocol, the invariants and properties the code must keep, and the property tests that are to carry them (`// model: <Model>.<Invariant>`); or "none: <reason>" for work with no protocol, such as rendering or parsing>
+
 ## Files
 May create or change: <paths or globs>
 Must not change: <anything nearby that is tempting>
@@ -57,6 +61,7 @@ A good packet states the purpose, fixes interfaces across packet boundaries, and
 
 1. Note the commit the milestone starts from (`git tag -f <M>-start` is fine; tags stay local). Add the milestone's requirement IDs to `docs/plan/required.txt`.
 2. Write the packets. Order them so interfaces land first.
+2a. Model first (DECISIONS D66, the owner's rule of 2026-12-26). For every packet with a protocol, give the sections of ARCHITECTURE and the packet to the `modeler` before the implementer starts: it reviews the model that covers them, changes it or writes a new one, and checks it with TLC. A counterexample is a decision for you: change the rule in ARCHITECTURE (with a DECISIONS entry), then the model, then the packet. Add the model's line to `verification/models.txt` yourself. Only then does the packet go out, with its `## Model` section filled in. A packet whose Model section says "none" needs a reason that an auditor would accept.
 3. For each packet: spawn the agent with the packet path. When it reports, read the report, read the diff yourself (`git status`, `git diff`), run `scripts/gate fast`. A report is a claim, not evidence.
 4. Send the diff to `spec-auditor`. Fix what it finds through a follow-up to the same implementer (SendMessage keeps its context).
 5. When behaviour is user-visible, give the requirement IDs (not the code) to `acceptance-tester`.
@@ -70,7 +75,8 @@ A good packet states the purpose, fixes interfaces across packet boundaries, and
 - Check the mutation line in each report; spot-check one yourself.
 - A requirement is met when a test that names it would fail without the behaviour. `scripts/qa/req-trace.sh --report` shows what is uncovered.
 - Scope creep: new public commands, flags, config keys, file formats or dependencies that no requirement names. Remove or raise to the owner.
-- Signs of a bent rule: a changed test expectation in the same diff as the code it tests, a loosened lint, a new `allow`, a harness bound that got smaller, a new `kani::assume`.
+- Signs of a bent rule: a changed test expectation in the same diff as the code it tests, a loosened lint, a new `allow`, a harness bound that got smaller, a new `kani::assume`, a model whose invariant got weaker or whose constants got smaller, a property test that names a model's invariant and asserts less.
+- The model and the code agree: the auditor compares the model's actions with the steps of the code, and the index in `verification/models/README.md` names a property test for every invariant of a landed protocol.
 
 ## Failure handling
 
