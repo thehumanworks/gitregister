@@ -134,9 +134,14 @@ impl SessionFacts {
             let cwd = call.cwd;
             is_partial |= cwd.as_ref().is_some_and(|cwd| cwd.len() > MAX_PATH_BYTES);
             let words = call.words.unwrap_or_default();
-            is_partial |= words.is_cut() || words.count() > room;
+            let has_room = words.count() <= room;
+            is_partial |= words.is_cut() || !has_room;
+            // The ID of a commit can be among the words that have no room.
+            let names_commits = words.names_commits() && has_room;
             // Made again, because whether an output was cut is said once for the whole file.
-            let words = HexWords::from_words(words.iter().take(room)).unwrap_or_default();
+            let words = HexWords::from_words(words.iter().take(room));
+            let words = words.and_then(|words| with_commits(words, names_commits));
+            let words = words.unwrap_or_default();
             room = room.saturating_sub(words.count());
             calls.push(Call {
                 start: call.start,
@@ -241,6 +246,10 @@ impl State for SessionFacts {
                 ("cwd", call.cwd.as_deref().map(text)),
                 ("commits", Some(Value::Bool(call.commits))),
                 (
+                    "made",
+                    call.words.names_commits().then_some(Value::Bool(true)),
+                ),
+                (
                     "words",
                     Some(Value::Array(call.words.iter().map(text).collect())),
                 ),
@@ -289,6 +298,14 @@ impl State for SessionFacts {
     }
 }
 
+/// The words, said to name the commits that the call made when they do. None when they cannot, because there are none.
+fn with_commits(words: HexWords, names_commits: bool) -> Option<HexWords> {
+    match names_commits {
+        true => words.naming_commits(),
+        false => Some(words),
+    }
+}
+
 fn read_edit(value: &Value) -> Result<Edit, StateError> {
     let path = field(value, "path", |path| {
         path.as_str().filter(|path| is_place(path))
@@ -307,6 +324,9 @@ fn read_call(value: &Value) -> Result<Call, StateError> {
         let words: Option<Vec<&str>> = words.as_array()?.iter().map(Value::as_str).collect();
         HexWords::from_words(words?)
     })?;
+    // Absent when it is not true, and in the files of earlier versions.
+    let made = optional(value, "made", |made| made.as_bool().filter(|made| *made))?;
+    let words = with_commits(words, made.is_some()).ok_or(StateError::BadField("made"))?;
     Ok(Call {
         start: time(value, "start")?,
         end: time(value, "end")?,

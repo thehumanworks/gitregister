@@ -4,13 +4,15 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 /// The words of an output that can be the start of a commit ID, in small letters, sorted and each once: the longest runs
-/// of ASCII hexadecimal digits that have 7 to 64 of them. Nothing else of the output is kept.
+/// of ASCII hexadecimal digits that have 7 to 64 of them. Of the rest of the output only [`HexWords::names_commits`] is
+/// kept.
 #[derive(Clone, PartialEq, Eq, Default)]
 pub struct HexWords {
     /// One text for all of them, each with a space after it, so that it is about as long as the output at most.
     words: String,
     count: usize,
     is_cut: bool,
+    names_commits: bool,
 }
 
 impl HexWords {
@@ -37,6 +39,9 @@ impl HexWords {
             }
             found.insert(word);
         }
+        let mut made = output.lines().filter_map(new_commit).peekable();
+        let names_commits =
+            made.peek().is_some() && made.all(|id| found.contains(&id.to_ascii_lowercase()));
         HexWords {
             count: found.len(),
             words: found
@@ -44,6 +49,7 @@ impl HexWords {
                 .flat_map(|word| [word, " ".to_string()])
                 .collect(),
             is_cut,
+            names_commits,
         }
     }
 
@@ -80,10 +86,43 @@ impl HexWords {
         self.words.split_ascii_whitespace()
     }
 
+    /// These words as those of an output that says which commits its call made: see [`HexWords::names_commits`]. None when
+    /// there is no word, because then no ID is among them.
+    pub fn naming_commits(self) -> Option<HexWords> {
+        (self.count > 0).then_some(HexWords {
+            names_commits: true,
+            ..self
+        })
+    }
+
+    /// Whether the output has a line that Git prints for a new commit, and the ID of every such line is among the words.
+    pub fn names_commits(&self) -> bool {
+        self.names_commits
+    }
+
     /// Whether the output has other words than these.
     pub fn is_cut(&self) -> bool {
         self.is_cut
     }
+}
+
+/// The ID in the line that Git prints for a new commit: `[`, the branch or `detached HEAD`, one pair of round brackets with
+/// words when there is something to say, a space, the ID, `]`. Then comes the subject, which can have any text.
+fn new_commit(line: &str) -> Option<&str> {
+    let line = line.strip_prefix('[')?;
+    let rest = match line.strip_prefix("detached HEAD ") {
+        Some(rest) => rest,
+        // The name of a branch has no space, but it can have a square or a round bracket.
+        None => line.split_once(' ').filter(|(at, _)| !at.is_empty())?.1,
+    };
+    let rest = match rest.strip_prefix('(') {
+        Some(rest) => rest.split_once(") ")?.1,
+        None => rest,
+    };
+    let digits = rest.bytes().take_while(u8::is_ascii_hexdigit).count();
+    let (id, rest) = rest.split_at_checked(digits)?;
+    let is_id = (HexWords::SHORTEST..=HexWords::LONGEST).contains(&digits);
+    (is_id && rest.starts_with(']')).then_some(id)
 }
 
 /// The number of words, which are text of a transcript.

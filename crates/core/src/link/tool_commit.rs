@@ -1,5 +1,6 @@
 //! The evidence `tool-commit`: a shell call of the session was running in the worktree when the commit was made, and it
-//! names a Git command that commits, or shows the ID of the commit.
+//! names a Git command that commits, or shows the ID of the commit. A call that says which commits it made is evidence for
+//! no other.
 
 use std::collections::BTreeMap;
 
@@ -62,10 +63,14 @@ fn claim(commit: &Commit<'_>, place: &Place<'_>, call: &Call<'_>, last: Option<T
         return Err(NoToolCommit::NotRunning);
     }
     let has_id = call.output.is_some_and(|output| shows(output, &commit.id));
-    if has_id || call.commits {
-        Ok(has_id)
-    } else {
+    if has_id {
+        Ok(true)
+    } else if !call.commits {
         Err(NoToolCommit::NotGit)
+    } else if call.output.is_some_and(HexWords::names_commits) {
+        Err(NoToolCommit::OtherCommit)
+    } else {
+        Ok(false)
     }
 }
 

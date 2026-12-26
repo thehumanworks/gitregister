@@ -284,6 +284,39 @@ fn a_persons_commit_during_a_long_command_has_no_link() {
     }
 }
 
+// Beside scenario 4. REQ-LINK-006, REQ-LINK-007: a person who commits in the very second in which the agent's `git commit` runs
+// would be shown as the agent, although the call's output names the other commit (ARCHITECTURE §5.2, row `tool-commit`).
+#[test]
+fn a_persons_commit_in_the_second_of_an_agents_commit_has_no_link() {
+    let sandbox = Sandbox::with_agents();
+    let repo = registered(&sandbox);
+    for (n, program) in [(1, Program::ClaudeCode), (2, Program::Codex)] {
+        let mut agent = started(&sandbox, program, &repo.dir, n);
+        let call = agent.open_call(&repo.dir, "git commit -m 'The work of the session'");
+        // The time that the call has for its start, so that it runs at the time of both commits.
+        let at = format!("{} +0000", e2e::now_ms() / 1000);
+        let commit = |marker: &[(&'static str, String)], file: &str, message: &str| {
+            let mut variables = marker.to_vec();
+            variables.push(("GIT_COMMITTER_DATE", at.clone()));
+            repo.write(file, &format!("new in part {n}\n"));
+            repo.git(&["add", file]);
+            let run = repo.git_as(&variables, &["commit", "-m", message]);
+            run.ok();
+            (repo.head(), run.out())
+        };
+        let (by_hand, _) = commit(&[], "mine.txt", "My own work");
+        let (by_agent, output) = commit(
+            &agent.variables(),
+            "generated.txt",
+            "The work of the session",
+        );
+        agent.close_call(call, &output);
+        agent.end();
+        repo.assert_links(&by_agent, &[agent_link(&agent, " tool-commit")]);
+        repo.assert_links(&by_hand, &[]);
+    }
+}
+
 // Scenario 5. REQ-LINK-007, REQ-LINK-006: a person who commits what a session wrote would lose where it came from, or be
 // told a wrong number of files.
 #[test]

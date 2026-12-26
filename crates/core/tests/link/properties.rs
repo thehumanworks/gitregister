@@ -1,5 +1,6 @@
 //! Laws of the decision over generated sessions, some of which are garbage.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use register_core::ids::{CommitId, SessionKey, Time};
@@ -9,7 +10,7 @@ use register_core::link::{
 use register_core::record::{Body, Link, Parsed, Record, parse};
 use register_kernel::limits::MAX_TIME;
 
-use crate::case::{Decided, ID, SHOWN, tags, time, words};
+use crate::case::{Case, Decided, ID, SHOWN, call, tags, time, words};
 use crate::support::{Rng, check};
 
 const KEYS: [&str; 9] = [
@@ -20,7 +21,7 @@ const AWAY: [&str; 6] = ["/w2", "/w/in", "/w/in/src", "", "w", "/w/.."];
 const FILES_HERE: [&str; 4] = ["/w/x", "/w/y", "/w/./z", "/w/unchanged"];
 const FILES_AWAY: [&str; 6] = ["/w2/x", "/w/in/x", "x", "", "/", "/w/../w/x"];
 const COMMANDS: [&str; 5] = ["git commit", "make", "", "git log", "a;git pull"];
-const OUTPUTS: [&str; 3] = [SHOWN, "ok", ""];
+const OUTPUTS: [&str; 4] = [SHOWN, "ok", "", "[main 1234567] y"];
 
 #[derive(Debug, Clone)]
 struct World {
@@ -258,6 +259,52 @@ fn sessions_elsewhere_change_nothing() {
         }
         before == after
     });
+}
+
+// REQ-LINK-007: a line for another commit in the output of a call never adds `tool-commit` for this one, and never takes it
+// away when the output names this one. (Outputs with more words than are kept are in `words.rs`.)
+#[test]
+fn a_line_for_another_commit_adds_no_evidence() {
+    const PARTS: [&str; 7] = [
+        SHOWN,
+        "[main (root-commit) 3f786850e387] x",
+        "[main 1234567] y",
+        "3f78685",
+        "[main 3f78684",
+        "ok",
+        "",
+    ];
+    const LINES: [&str; 4] = [
+        "[main 1234567] y",
+        "[detached HEAD 3f78684] y",
+        "[a/b (root-commit) 3f786850e388] [main 1234567]",
+        "[main ABCDEF0123]",
+    ];
+    let case = |rng: &mut Rng, size| {
+        let count = rng.below(size + 1);
+        let mut lines: Vec<&str> = (0..count).map(|_| *rng.pick(&PARTS)).collect();
+        let before = lines.join("\n");
+        let place = rng.below(count + 1);
+        lines.insert(place, *rng.pick(&LINES));
+        (before, lines.join("\n"), *rng.pick(&COMMANDS))
+    };
+    let lost = Cell::new(0);
+    check(3000, 6, case, |(before, after, command)| {
+        let has = |output: &str| {
+            let call = Call {
+                output: Some(words(output)),
+                ..call(90, 110, command)
+            };
+            let case = Case::new().session("a:1", &[], &[call]);
+            case.of("a:1") == "agent tool-commit"
+        };
+        let (was, is) = (has(before), has(after));
+        lost.set(lost.get() + u32::from(was && !is));
+        let names_this = before.contains("3f78685") || before.contains("3f786850e387");
+        is == names_this && (was || !is)
+    });
+    // The rule was at work.
+    assert!(lost.get() > 100, "{}", lost.get());
 }
 
 // REQ-LINK-008: (d) the order of the edits and of the calls says nothing. The sessions come as a map, which has one order.

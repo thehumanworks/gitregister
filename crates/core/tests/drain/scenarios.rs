@@ -4,10 +4,11 @@
 use register_core::drain::{Fault, Standing};
 use register_core::event::{Body, Phase};
 use register_core::ids::CommitId;
+use register_core::record;
 
 use crate::events::{DAY, ONE, TWO, commit, commit_id, key, name, session};
 use crate::format::{call, edit, header, moment};
-use crate::world::World;
+use crate::world::{World, say};
 
 fn id() -> CommitId {
     commit_id('a', 1)
@@ -75,6 +76,155 @@ fn a_finished_call_adds_the_tool_commit_and_the_event_goes() {
     assert_eq!(world.links(), [MADE, FILES]);
     assert!(world.queue.is_empty());
     assert!(world.log.is_empty());
+}
+
+/// What the ledger says of one commit.
+fn links_of(world: &World, commit: &CommitId) -> Vec<String> {
+    let mut links = Vec::new();
+    for (_, bytes) in world.ledger.files() {
+        if let Ok(record::Parsed::Known(record)) = record::parse(bytes)
+            && let record::Body::Link(link) = record.body()
+            && link.commit() == commit
+        {
+            links.push(say(link));
+        }
+    }
+    links.sort();
+    links
+}
+
+/// The commit of a person, which no session has to do with.
+fn by_hand() -> CommitId {
+    commit_id('b', 1)
+}
+
+/// In the second 100 a session starts `git commit`, a person commits a file of their own, and the call makes its commit,
+/// whose process carries `markers`. The call is still open.
+fn one_second(session: &str, markers: &[&str], lines: &str) -> World {
+    let mut world = World::new(102);
+    world.add(
+        1,
+        Body::Session(crate::events::session(50, session, Phase::Start)),
+    );
+    world.write(
+        session,
+        &(lines.to_string() + &call(100, None, "git commit -m x")),
+    );
+    world.made(&by_hand(), 100, &["mine.rs"]);
+    world.add(4, Body::Commit(commit(100, &by_hand(), &[])));
+    world.made(&id(), 100, &["src/a.rs"]);
+    world.add(5, Body::Commit(commit(100, &id(), markers)));
+    world
+}
+
+// REQ-LINK-006, REQ-LINK-007, REQ-LINK-008 (ARCHITECTURE section 5.2, "Decided again"): while the call is open nobody knows which
+// commit it makes, so its words give nothing yet. With its end each commit has what the output leaves, and nothing that was
+// recorded before says too much.
+#[test]
+fn the_words_of_an_open_call_wait_for_its_output() {
+    const CODEX: &str = "codex:one";
+    let named = "claude-code:one agent env:claude-code files:1";
+    let all_named = "claude-code:one agent env:claude-code files:1 tool-commit";
+    let shown = shown();
+    // The session, the marker, whether it edited the file, the output; then the links of the agent's commit before and
+    // after, and those of the person's.
+    type Row<'a> = (
+        &'a str,
+        &'a [&'a str],
+        bool,
+        &'a str,
+        &'a [&'a str],
+        &'a [&'a str],
+        &'a [&'a str],
+    );
+    let rows: [Row<'_>; 5] = [
+        (ONE, &[], true, &shown, &[FILES], &[MADE, FILES], &[]),
+        // An output without a line, as of most rebases, says nothing, and the words count for both.
+        (
+            ONE,
+            &[],
+            true,
+            "Successfully rebased",
+            &[FILES],
+            &[MADE, FILES],
+            &["claude-code:one agent tool-commit"],
+        ),
+        // A marker that names the session does not wait.
+        (
+            ONE,
+            &[ONE],
+            true,
+            &shown,
+            &[named],
+            &[named, all_named],
+            &[],
+        ),
+        // One without a name goes where the call goes.
+        (
+            CODEX,
+            &["codex"],
+            true,
+            &shown,
+            &["codex:one assisted files:1"],
+            &[
+                "codex:one agent env:codex files:1 tool-commit",
+                "codex:one assisted files:1",
+            ],
+            &[],
+        ),
+        (
+            CODEX,
+            &["codex"],
+            false,
+            &shown,
+            &[],
+            &["codex:one agent env:codex tool-commit"],
+            &[],
+        ),
+    ];
+    for (session, markers, has_edit, output, first, then, of_hand) in rows {
+        let note = format!("{session} {markers:?} {has_edit} {output}");
+        let edited = if has_edit {
+            edit(90, "src/a.rs")
+        } else {
+            moment(90)
+        };
+        let lines = header(session, None) + &edited;
+        let mut world = one_second(session, markers, &lines);
+        world.drain();
+        assert_eq!(links_of(&world, &id()), first, "{note}");
+        assert_eq!(links_of(&world, &by_hand()), [""; 0], "{note}");
+        assert!(world.has_event(4) && world.has_event(5), "{note}");
+        // The call ends in the same second, and the answer after it is later.
+        let ended = call(100, Some((100, output)), "git commit -m x") + &moment(103);
+        world.write(session, &(lines + &ended));
+        world.now = 110;
+        world.add(
+            6,
+            Body::Session(crate::events::session(104, session, Phase::Stop)),
+        );
+        world.drain();
+        assert_eq!(links_of(&world, &id()), then, "{note}");
+        assert_eq!(links_of(&world, &by_hand()), of_hand, "{note}");
+        assert!(world.queue.is_empty() && world.log.is_empty(), "{note}");
+    }
+}
+
+// REQ-LINK-008: the call never ends in the transcript. When the day is over its words count as the table gives them.
+#[test]
+fn after_a_day_the_words_of_an_open_call_count() {
+    let lines = header(ONE, None) + &edit(90, "src/a.rs");
+    let mut world = one_second(ONE, &[], &lines);
+    world.drain();
+    world.now = 100 + DAY;
+    world.drain();
+    assert_eq!(world.links(), [FILES]);
+    world.now += 1;
+    world.drain();
+    assert_eq!(links_of(&world, &id()), [MADE, FILES]);
+    let of_hand = ["claude-code:one agent tool-commit"];
+    assert_eq!(links_of(&world, &by_hand()), of_hand);
+    assert!(world.queue.is_empty());
 }
 
 /// A commit that a person made while a session is open in the worktree and idle. No session has to do with it.

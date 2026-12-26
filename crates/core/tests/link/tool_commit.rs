@@ -12,6 +12,7 @@ const TWO: &str = "codex:two";
 const YES: &str = "agent tool-commit";
 const NOT_RUNNING: &str = "NotRunning NoMarker NoEdit";
 const NOT_GIT: &str = "NotGit NoMarker NoEdit";
+const OTHER_COMMIT: &str = "OtherCommit NoMarker NoEdit";
 const SEVERAL: &str = "SeveralSessions NoMarker NoEdit";
 
 fn of(calls: &[Call<'_>]) -> String {
@@ -192,6 +193,76 @@ fn the_output_has_the_commit_id() {
     let mut case = Case::new().session(ONE, &[], &[made]);
     case.commit.id = CommitId::new(&"abcdef01".repeat(8)).unwrap();
     assert_eq!(case.of(ONE), YES);
+}
+
+// REQ-LINK-006, REQ-LINK-007, REQ-LINK-008: the output of a call says which commits it made, and then the words of its
+// command are no evidence for another commit of the same second. Without such a line they count.
+#[test]
+fn a_call_that_names_its_commits_is_no_evidence_for_another() {
+    const OTHER: &str = "9b2d4c61e387550fdab836ed7e6dc881de23001b";
+    let both = "[main 3f78685] a\n 1 file changed\n[main 9b2d4c6] b\n";
+    let two = "git commit -m a && git commit -m b";
+    let cases = [
+        ("git commit -m a", Some(SHOWN), [YES, OTHER_COMMIT]),
+        ("git commit", Some("[main 9b2d4c6] b"), [OTHER_COMMIT, YES]),
+        // Cut to nothing, or still open.
+        ("git commit -m a", Some(""), [YES, YES]),
+        ("git commit -m a", None, [YES, YES]),
+        // An ID outside such a line says nothing about what the call made.
+        ("git rebase main", Some("Updating 1234567"), [YES, YES]),
+        ("git commit", Some("see [main 1234567] x"), [YES, YES]),
+        (two, Some(both), [YES, YES]),
+        // The ID of the commit counts anywhere in the output, also beside a line that names another one.
+        (two, Some("[main 3f78685] a\n9b2d4c6 b"), [YES, YES]),
+        // The output alone, for a command without the words.
+        ("./release.sh", Some(SHOWN), [YES, NOT_GIT]),
+        // Intended (ARCHITECTURE section 5.2, row `tool-commit`): nothing tells a line of this shape that is not Git's, or
+        // that is about another repository, from Git's own line here. The call counts as one that names its commits.
+        (
+            "git commit -q -m a",
+            Some("[worker 1234567] started"),
+            [OTHER_COMMIT, OTHER_COMMIT],
+        ),
+        (
+            "git -C ../other commit -m c; git commit -q -m a",
+            Some("[main 7654321] c"),
+            [OTHER_COMMIT, OTHER_COMMIT],
+        ),
+        // Git's line for the commit counts beside it.
+        (
+            "git commit -m a",
+            Some("[worker 1234567] started\n[main 3f78685] a"),
+            [YES, OTHER_COMMIT],
+        ),
+    ];
+    for (command, output, expected) in cases {
+        let call = Call {
+            output: output.map(words),
+            ..call(90, 110, command)
+        };
+        let decided = [ID, OTHER].map(|id| {
+            let mut case = Case::new().session(ONE, &[], &[call]);
+            case.commit.id = CommitId::new(id).unwrap();
+            case.of(ONE)
+        });
+        assert_eq!(decided, expected, "{command} {output:?}");
+    }
+}
+
+// REQ-LINK-008: a call that made another commit is no rival of the session that made this one, and takes nothing from the
+// other calls of its own session.
+#[test]
+fn a_call_that_names_another_commit_leaves_the_evidence_to_others() {
+    let plain = call(90, 110, "git commit");
+    let named = shows(plain, "[main 9b2d4c6] b");
+    let case = Case::new()
+        .session(ONE, &[], &[named])
+        .session(TWO, &[], &[plain]);
+    assert_eq!([ONE, TWO].map(|name| case.of(name)), [OTHER_COMMIT, YES]);
+    assert_eq!(of(&[named, plain]), YES);
+    let test = call(90, 110, "cargo test");
+    assert_eq!(of(&[named, test]), OTHER_COMMIT);
+    assert_eq!(of(&[test, named]), OTHER_COMMIT);
 }
 
 // REQ-LINK-007: a person commits while the agent's tests run.

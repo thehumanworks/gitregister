@@ -351,13 +351,61 @@ fn the_words_of_a_command_wait_for_the_transcripts_that_are_behind() {
     for (note, case, link, is_early) in cases {
         assert_eq!(case.decide(), (vec![link.to_string()], is_early), "{note}");
     }
-    // Its own transcript is no other one: the call that is still open is the reason that it is behind.
+    // Its own transcript is waited for like any other: the call is still open, and its output may name other commits.
     let open = [
         edit(90, "src/a.rs"),
         call(95, None, "git commit"),
         moment(100),
     ];
-    assert_eq!(one(&open).decide(), (vec![made.to_string()], true));
+    assert_eq!(one(&open).decide(), (vec![files.to_string()], true));
+}
+
+// REQ-LINK-007, REQ-LINK-008 (ARCHITECTURE section 5.2, "Decided again"): the words of a call count when the transcript of its
+// own session reaches past the commit, when the session has ended and when the day is over. The commit ID counts at once.
+#[test]
+fn the_words_of_a_call_wait_for_the_rest_of_its_own_transcript() {
+    use Presence::{Closed, Open};
+    let files = "claude-code:one assisted files:1";
+    let made = "claude-code:one agent files:1 tool-commit";
+    let then = |end| vec![edit(90, "src/a.rs"), call(100, end, "git commit")];
+    let with = |mut lines: Vec<String>, at| {
+        lines.push(moment(at));
+        lines
+    };
+    let other = "[main 1234567] x";
+    let cases = [
+        ("open", then(None), Open, files, true),
+        ("open, and ended", then(None), Closed, made, false),
+        // A call that ends in the second of the commit does not reach past it. The next entry does.
+        ("no ID", then(Some((100, "ok"))), Open, files, true),
+        ("an ID", then(Some((100, &shown()))), Open, made, true),
+        (
+            "an entry in that second",
+            with(then(Some((100, "ok"))), 100),
+            Open,
+            files,
+            true,
+        ),
+        (
+            "an entry after it",
+            with(then(Some((100, "ok"))), 101),
+            Open,
+            made,
+            false,
+        ),
+        ("over", then(Some((101, "ok"))), Open, made, false),
+        ("another ID", then(Some((101, other))), Open, files, false),
+    ];
+    for (note, lines, presence, link, is_early) in cases {
+        let case = Case::new(&[]).with(ONE, &lines, presence);
+        assert_eq!(case.decide(), (vec![link.to_string()], is_early), "{note}");
+        let last = if note == "another ID" { files } else { made };
+        assert_eq!(
+            case.decide_at(106 + DAY),
+            (vec![last.to_string()], false),
+            "{note}"
+        );
+    }
 }
 
 // REQ-LINK-008: a marker without a name goes where `tool-commit` goes, so it waits as well. One with a name does not.

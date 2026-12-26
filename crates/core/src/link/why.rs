@@ -20,6 +20,8 @@ pub enum NoToolCommit {
     NotRunning,
     /// Those that were running name no Git command that commits, and their output does not have the commit ID.
     NotGit,
+    /// Those that name one say which commits they made, and this one is not among them.
+    OtherCommit,
     /// A call qualifies, but so does one of another session, and the commit ID does not single out this one.
     SeveralSessions,
 }

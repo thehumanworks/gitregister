@@ -211,14 +211,12 @@ pub fn decide(
     let mut links: Vec<Link> = links.collect();
 
     let is_last = is_over(commit.at, now);
-    let behind = members
-        .iter()
-        .filter(|(_, member)| !is_last && member.is_behind(history.time));
-    let behind: Vec<&SessionKey> = behind.map(|(key, _)| key).collect();
+    let is_early = !is_last && members.values().any(|one| one.is_behind(history.time));
     let maker = links.iter().find(|link| is_maker(link)).map(Link::session);
     if let Some(maker) = maker.cloned()
-        && behind.iter().any(|session| **session != maker)
+        && is_early
     {
+        // The output of another session can still show the commit ID, and that of the call itself can name other commits.
         // Without the words of the commands only an output with the commit ID is left.
         for session in sessions.values_mut() {
             for call in &mut session.calls {
@@ -235,10 +233,7 @@ pub fn decide(
                 .collect::<Result<_, _>>()?;
         }
     }
-    Ok(Decided {
-        links,
-        is_early: !behind.is_empty(),
-    })
+    Ok(Decided { links, is_early })
 }
 
 /// Whether the link says that a shell call of the session made the commit.

@@ -1,14 +1,15 @@
 //! What is kept of a transcript for the link decision.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use register_core::capture::Given;
 use register_core::detect::Custom;
 use register_core::drain::{Parsed, SessionFacts, StateError, Stated, StatedCall, StatedEdit};
-use register_core::ids::SnapshotId;
+use register_core::ids::{CommitId, SnapshotId};
 use register_core::json;
-use register_core::link::{Call, Edit, HexWords, Session};
+use register_core::link::{Call, Commit, Edit, HexWords, Observer, Session, decide};
 use register_core::redaction::{Options, redact_transcript};
 use register_kernel::redact::Redacted;
 
@@ -91,7 +92,7 @@ fn the_facts_are_those_that_the_link_decision_takes() {
         read_facts,
     )
     .unwrap();
-    let kept = HexWords::of("3f78685 abcdef0");
+    let kept = HexWords::of("[main 3f78685] abcdef0");
     let none = HexWords::default();
     let expected = Session {
         parent: Some(key("claude-code:one")),
@@ -292,6 +293,87 @@ fn the_number_of_words_has_a_limit() {
     );
 }
 
+// REQ-LINK-007, REQ-NFR-008 (FORMATS section 6): where the words of a call are cut an ID can be missing, so the call no longer
+// says which commits it made.
+#[test]
+fn a_call_whose_words_were_cut_names_no_commits() {
+    let output = |text: String| StatedCall {
+        words: Some(HexWords::of(&text)),
+        ..StatedCall::default()
+    };
+    let filled = |count: usize| -> String { (0..count).map(|n| format!("{n:07x} ")).collect() };
+    let line = "[main fffffff] x\n".to_string();
+    let with = |first: usize| {
+        let mut calls = vec![output(line.clone() + &filled(first))];
+        calls.extend((0..15).map(|_| output(line.clone() + &filled(4095))));
+        calls.extend([output(filled(10)), output(line.clone())]);
+        facts(Stated {
+            calls,
+            ..Stated::default()
+        })
+    };
+    let names = |facts: &SessionFacts| -> Vec<bool> {
+        let calls = facts.session().calls.into_iter();
+        calls
+            .map(|call| call.output.unwrap().names_commits())
+            .collect()
+    };
+    // The later calls have 15 times 4,096 words, 10 and 1. That leaves 4,085 for the first, and its line has one.
+    let whole = with(4084);
+    let mut expected = [true; 18];
+    expected[16] = false;
+    assert_eq!(
+        (names(&whole), whole.is_partial()),
+        (expected.into(), false)
+    );
+    round_trip(&whole);
+    let cut = with(4085);
+    expected[0] = false;
+    assert_eq!((names(&cut), cut.is_partial()), (expected.into(), true));
+    round_trip(&cut);
+}
+
+// REQ-LINK-007, REQ-LINK-008 (FORMATS section 6): a file from before the key `made` does not say which commits a call made, so
+// the words of its command count for every commit of its time. The next snapshot is read from the transcript, and then
+// only the commit that the output names is left.
+#[test]
+fn a_file_without_the_key_counts_as_before() {
+    let text = header("claude-code:one", None)
+        + &call(20, Some((21, "[main 3f78685] x")), "git commit -m x");
+    let session = key("claude-code:one");
+    let read = |snapshot| {
+        let (given, text) = (given(&session), redacted(&text));
+        SessionFacts::read(snapshot, "any", given, &text, read_facts).unwrap()
+    };
+    let file = String::from_utf8(read(snapshot()).encode().unwrap()).unwrap();
+    assert!(
+        file.contains("\"end\":21,\"made\":true,\"start\":20"),
+        "{file}"
+    );
+    let old = file.replace("\"made\":true,", "");
+    let Ok(Parsed::Known(old)) = SessionFacts::parse(old.as_bytes()) else {
+        panic!("a file of an earlier version is valid");
+    };
+    round_trip(&old);
+    let linked = |facts: &SessionFacts| {
+        ["3f786850", "9b2d4c61"].map(|start| {
+            let commit = Commit {
+                id: CommitId::new(&start.repeat(5)).unwrap(),
+                time: time(20),
+                worktree: HERE,
+                others: Vec::new(),
+                changed: BTreeMap::new(),
+            };
+            let sessions = BTreeMap::from([(session.clone(), facts.session())]);
+            let decided = decide(&commit, &sessions, &Observer::Scan, time(30)).unwrap();
+            decided[&session].is_ok()
+        })
+    };
+    assert_eq!(linked(&old), [true, true]);
+    let next = read(SnapshotId::new(&"9b".repeat(32)).unwrap());
+    assert_eq!(linked(&next), [true, false]);
+}
+
 // REQ-NFR-008: facts that fit in no file are used and not kept.
 #[test]
 fn facts_that_are_too_large_have_no_file() {
@@ -328,7 +410,7 @@ fn a_file_that_breaks_a_rule_is_refused() {
         calls: vec![StatedCall {
             start: Some(time(6)),
             cwd: Some(Arc::from("/c")),
-            words: Some(HexWords::of("abcdef0")),
+            words: Some(HexWords::of("[main abcdef0] x")),
             ..StatedCall::default()
         }],
         ..Stated::default()
@@ -343,6 +425,11 @@ fn a_file_that_breaks_a_rule_is_refused() {
         ("\"/c\"", "\"c\"", "cwd"),
         ("[\"abcdef0\"]", "[1]", "words"),
         ("\"commits\":false,", "", "commits"),
+        // The key is absent when it is not true, and there is no commit to name without a word.
+        ("\"made\":true", "\"made\":false", "made"),
+        ("\"made\":true", "\"made\":1", "made"),
+        ("\"made\":true", "\"made\":\"true\"", "made"),
+        ("[\"abcdef0\"]", "[]", "made"),
         ("\"partial\":false", "\"partial\":0", "partial"),
         ("\"edits\":[", "\"edits\":[1,", "path"),
         ("\"9a9a", "\"9A9a", "snapshot"),
@@ -394,7 +481,11 @@ fn every_facts_value_reads_back() {
                 end: a_time(rng),
                 cwd: (rng.below(4) > 0).then(|| Arc::from(*rng.pick(&paths))),
                 command: (rng.below(4) > 0).then(|| rng.pick(&["git commit", "ls"]).to_string()),
-                words: (rng.below(3) > 0).then(|| words(count).unwrap()),
+                words: match rng.below(4) {
+                    0 => None,
+                    1 => Some(HexWords::of("[main 3f78685] x")),
+                    _ => words(count),
+                },
             });
         }
         let first = rng.below(20) as u64;
