@@ -758,3 +758,23 @@ REQ-SERVE-001 to 003 ask for a local read-only viewer with the features of GitLa
 **What it costs.** A day or two of modelling for what is already built, and some hours before each later packet with a protocol. A Java runtime in the dev shell. A second statement of the design that must be kept true: a model that has drifted from ARCHITECTURE is worse than none, so the specification, the model and the packet change in that order, and the auditor compares the model's actions with the code.
 
 **Alternatives.** Property tests alone, with generated interleavings (they are there and stay; they found neither fault, because the generator did not know the shape to look for, and a model checker does not need to know). Kani on the core's drain (it checks code within a bound on data, not interleavings of programs and crashes across a store and a remote). PlusCal (easier to write; the text that is checked is then a translation, not what is read). Apalache or a proof in TLAPS (unbounded where they succeed; much slower to write, and the faults so far were found within two clones and three events). Models only for new work (the protocols with the known faults are the old ones).
+
+## D67. No host is taken for a forge by its name (2026-12-26) — changes §5.11
+
+**Context.** §5.11 took a host whose first label is `github` or `gitlab` for that forge. The implementer of `forge sync` pointed out what follows: a remote at `github.evil.example` is asked with the user's token. With `curl` gitregister hands over the token itself. With `gh`, a host that is not `github.com` gets `GH_ENTERPRISE_TOKEN` from the environment (its manual); `glab` sends an environment token only to hosts it already trusts.
+
+**Decision.** `github.com` and `gitlab.com` are known. Any other host is asked only when a person set `register.forge`, or when the pipeline's own environment names that host as its server (`CI_SERVER_HOST`, the host of `GITHUB_SERVER_URL`): the environment that brings the token also says whose it is. With `curl` the token variables and their hosts are those of `gh`, and `curl` follows no redirect.
+
+**What it costs.** A person with a company forge sets `register.forge` once in each clone. A pipeline there needs nothing.
+
+**Alternatives.** Keep the guess and send no token to a guessed host (then nothing works there, and the refusal is harder to explain than "say which forge this is"). A list of trusted hosts as a new configuration key (one more key for what `register.forge` already says).
+
+## D68. A GitLab job token is not used (2026-12-26) — changes §5.11 and REQ-FORGE-002
+
+**Context.** §5.11 and REQ-FORGE-002 named `CI_JOB_TOKEN` as the fallback in a GitLab pipeline. GitLab's list of what a job token may reach (https://docs.gitlab.com/ci/jobs/ci_job_token/, read 2026-12-26) has the merge requests of a commit and a single merge request, but neither the commits of a merge request, which `forge sync` and `forge comment` both need, nor the creation or change of a note, which `forge comment` is.
+
+**Decision.** GitLab is reached with `glab` or with `GITLAB_TOKEN`. With only a job token the forge commands end with status 2 and say that `GITLAB_TOKEN` is needed. `docs/ci/gitlab-ci.yml` says how: a project access token (role Reporter and scope `api` for the comment, `read_api` for `forge sync` alone) as a masked variable.
+
+**What it costs.** One token to create per project, which a pipeline that comments on merge requests needs with every tool.
+
+**Alternatives.** Send the job token and report GitLab's refusal (a pipeline that fails at its last step with a 403 nobody can act on). Take the request's commits from Git (`refs/merge-requests/<n>/head` and the merge base) instead of the API: it would let `forge sync` work with a job token, at the cost of a second way to read a request, and the comment would still need the token.

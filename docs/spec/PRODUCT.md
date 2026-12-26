@@ -117,7 +117,7 @@ Commits get new names when they are amended, rebased, cherry-picked or squashed.
 ### Forge integration (FORGE)
 
 - **REQ-FORGE-001** (SHOULD) GitHub: `git register forge comment` creates or updates one pull request comment that lists, per commit, the linked sessions and how to open them. It sends link metadata only, never transcript text. Uses `gh` when present, otherwise the REST API with `GITHUB_TOKEN`.
-- **REQ-FORGE-002** (SHOULD) GitLab: the same for merge requests, with `glab` or `GITLAB_TOKEN`/`CI_JOB_TOKEN`.
+- **REQ-FORGE-002** (SHOULD) GitLab: the same for merge requests, with `glab` or `GITLAB_TOKEN` (a job token cannot write a comment; DECISIONS D68).
 - **REQ-FORGE-003** (MUST) `git register check --policy <name> <range>` enforces a policy. Exit 0: the policy holds. Exit 1: it is violated. Exit 2: it could not be checked (missing history, ledger or transcripts). Policies: `linked` (every commit in the range that carries an agent marker, which is an `Agent-Session` line in its message or the address of a known agent as its author, committer or co-author, has a direct, rewritten or derived link that is not void), `transcripts` (the sessions linked to the commits of the range have a retrievable transcript that matches its ledger entry), `signed` (the published ledger commits are signed by accepted signers). The output says what each policy does not establish; in particular, an agent commit with no marker is not detected by `linked`.
 - **REQ-FORGE-004** (SHOULD) Ready-to-copy CI definitions for GitHub Actions and GitLab CI that run `verify`, `check` and `forge comment`.
 - **REQ-FORGE-005** (SHOULD) The forge is detected from the remote URL and can be set with `register.forge`. Self-managed GitLab and GitHub Enterprise hosts work.
