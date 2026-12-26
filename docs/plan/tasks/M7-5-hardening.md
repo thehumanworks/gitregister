@@ -91,5 +91,8 @@ Must not change: formats (`docs/spec/FORMATS.md` is the architect's: a format qu
 
 43. A call that is still open while its session's transcript already reaches past the commit (several calls at once, where the result of another call came first) still counts by the words of its command at once, and its output can no longer take the link from a person's commit of that second (packet M3-10 holds the words back only while the transcript stops before the commit). Either wait for the call itself while its session is open, or say why not.
 
+44. A register that goes between the last look of `sync` or `fetch` and `git config` itself leaves `register.<remote>.fetch` set (join of M4-2c onto M3-11). Without a consent nothing is sent for it. Close it or say in ARCHITECTURE 5.9 that this one moment stays.
+45. The `fetch` test `the_other_remotes_are_not_asked_any_more` in `crates/cli/tests/cli/went/sharing.rs` counts only `ls-remote` and probably passes without its guard (the same test of `sync` did, and was made stricter in the join of M4-2c). Break the guard and see; make it stricter if it survives.
+
 ## Out of scope
 New commands or flags. Performance work (M7-1). Linux (M7-4).
