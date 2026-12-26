@@ -16,7 +16,8 @@ Where: `crates/core/src/link/tool_commit.rs`. The reader of the lines is a pure 
 
 ## Files
 May create or change: `crates/core/src/link/**`, `crates/core/tests/link/**` (or where the tests of the link decision are), `tests/e2e/tests/attribution.rs` (one test added, none changed), `docs/plan/reports/M3-10-tool-commit-output.md`
-Must not change: the drain, the adapters, the evidence grammar (FORMATS 3).
+Also (added 2026-12-26, because the decision gets only the hex words of an output and `SessionFacts::read` rebuilds them for every caller): `crates/core/src/link/words.rs` carries one bit, set by `HexWords::of`, and `crates/core/src/drain/facts.rs` with `crates/core/tests/drain/facts.rs` carries it through the cache as the optional key `made` (FORMATS 6, row `facts`).
+Must not change: the rest of the drain, the adapters, the evidence grammar (FORMATS 3).
 
 ## Acceptance
 1. Unit tests of the line reader: `[main 3f78685] x`, `[main (root-commit) 3f78685] x`, `[detached HEAD 3f78685] x`, `[feature/a-b 3f78685abc] x`, a branch name with a space is not possible but one with `]` inside the message is (`[main 3f78685] fix [x]`); no line: `[main] x`, `[main 3f7868] x` (6 digits), `[main 3f7868g] x`, a line that only has the form later in it.
