@@ -529,11 +529,11 @@ The forge commands are the only ones that talk to something other than a Git rem
 
 ### 5.12 Viewer
 
-`git register serve [--port <n>]` (REQ-SERVE-001 to 003, DECISIONS D59) answers HTTP on `127.0.0.1` and on no other address, until it is stopped. The default port is 7788, the address GitLab's viewer prototype looked for its GitRegister at; `--port 0` takes a free one. It prints one line with the URL and that it is read-only, and ends with status 2 and the name of the option when the port is taken.
+`git register serve [--port <n>]` (REQ-SERVE-001 to 003, DECISIONS D59) answers HTTP on `127.0.0.1` and on no other address, until it is stopped. The default port is 7788, the address GitLab's viewer prototype looked for its GitRegister at; `--port 0` takes a free one. It prints one line with the address to open, which holds the key of this run (below), and that it is read-only, and ends with status 2 and the name of the option when the port is taken.
 
 **Read-only, in every sense.** The server writes nothing: it does not drain, takes no lock, fetches nothing and starts no Git that writes. It answers from the store as `show`, `sessions` and `transcript` do when they could not drain, and says on the page how many events wait. Every request reads again, so a commit made while it runs is there at the next reload.
 
-**One request at a time.** A loop accepts a connection, reads one request, answers and closes it (`Connection: close`, no keep-alive, no upgrade). One user on one machine needs no more, and nothing is shared between requests. The limits: request line and headers 16 KiB, a body 64 KiB (500 commit IDs fit), 5 s to send the request, 30 s to take the answer, 100 header lines. Past a limit the answer is 400, 408, 413 or 431 and the connection is closed.
+**One request at a time.** A loop accepts a connection, reads one request, answers and closes it (`Connection: close`, no keep-alive, no upgrade). One user on one machine needs no more, and nothing is shared between requests. The limits: request line and headers 16 KiB, a body 64 KiB (500 commit IDs fit), 5 s to send the request, 30 s to take the answer, 100 header lines. Past a limit the answer is 400, 408, 413 or 431 and the connection is closed. A connection that has sent no byte 0.5 s after it was accepted is closed without an answer: a browser opens connections ahead that it may never use, and each would hold the next request for the whole 5 s (DECISIONS D62). The 5 s count from the accept.
 
 **What is refused** (REQ-SERVE-003), before a path is looked at, with 403 and a body that says why:
 
@@ -543,6 +543,13 @@ The forge commands are the only ones that talk to something other than a Git rem
 
 Methods are `GET` and `HEAD`, and `POST` for the one lookup. After the three refusals the path is looked up first: a path that is not in the table below is 404 whatever the method, and so is a target in absolute form or `*` (RFC 9112 asks a server to accept the absolute form; this one serves a browser on the same machine, which never sends it). Another method on a path of the table is 405, and that answer alone has one more header, `Allow`, with the methods of its path (RFC 9110). An answer that refuses is `text/plain` with one sentence. A value of a known key that cannot be used (`at=0`, an unknown kind, a `find` over its limit, a key twice other than `kind`) is 400 and the sentence names the key; an unknown key is ignored and an empty value counts as absent; an `at` or a `page` past the end shows the last one, and `at` wins over `page`. No answer has a CORS header.
 
+**The key of a run** (REQ-SERVE-003, DECISIONS D62). Another user of the same machine can connect to `127.0.0.1` as well as the one who started the viewer, and the refusals above do not tell the two apart. So `serve` takes 16 bytes from the system's random source when it starts (it does not start without them: status 2), and the 32 hexadecimal digits are the key of this run. It is held in memory only and never written, logged or put on a page.
+
+- The line that `serve` prints is `http://127.0.0.1:<port>/-/enter/<key>`. `GET /-/enter/<key>` with the right key answers 200 with a page that holds one link to `/` and a refresh to it, and sets the cookie `gitregister-<port>=<key>; Path=/; HttpOnly; SameSite=Strict` (the port is in the name because cookies do not tell ports apart, so two viewers do not take each other's). This one path is not refused for its `Sec-Fetch-Site`, so that the address can be opened from a link in another program or page; `Host` and `Origin` are checked as for every path. With a wrong key it is 403.
+- Every other path except the two probes needs the key: in that cookie, or as `Authorization: Bearer <key>` for a program that asks the JSON endpoints. Without it the answer is 401 with `WWW-Authenticate: Bearer` and one sentence that says to open the address that `gitregister serve` printed. The key is looked at after the three refusals and before the path, so a request without it learns nothing about what exists.
+- The key is compared in a time that does not depend on where the two differ.
+- The address with the key stays in the browser's history; it is worth nothing once `serve` has stopped, since the next run has another key. `Referrer-Policy: no-referrer` keeps it from every other site.
+
 **No script.** The pages hold no script and load nothing but one style sheet from the server itself. Every answer has `Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy: same-origin` and `Cache-Control: no-store`. A transcript is text that somebody else may have written; with no script allowed, text that gets past the escaping still cannot run. The filter and the search are therefore done by the server, from the query, and are tested as ordinary functions.
 
 | Path | Answer |
@@ -551,13 +558,14 @@ Methods are `GET` and `HEAD`, and `POST` for the one lookup. After the three ref
 | `GET /view/commit/<commit ID>` | The commit: subject, author, date, and each session with link kind, evidence in the words of §7.5, and whether its transcript is here |
 | `GET /view/session/<session ID or key>` | The session: the metadata block (key, provider, model, first and last time, entries, the token counts the transcript states, snapshots, the commits it is linked to), then the log |
 | `GET /-/assets/viewer.css` | The style sheet, a constant of the binary |
+| `GET /-/enter/<key>` | Sets the cookie with the key of the run and leads to `/` (above) |
 | `POST /commits/sessions/lookup` | Body `{"shas": [...]}`, at most 500 full commit IDs. `{"commits": [{"sha": "...", "sessions": [{"client_ref": "<session key>"}]}]}`, one element for each ID asked that has a link that counts, in the order asked |
 | `GET /commits/<commit ID>` | `{"sessionIds": [...]}`: the session IDs with a link that counts |
 | `GET /agent_sessions/<session ID or key>` | The AgentSession v1 document, as `transcript --json` writes it; 404 with `{"error": ...}` when the register does not know the session |
 | `GET /-/liveness` | 200 `ok` |
 | `GET /-/readiness` | 200 `ok` when the store can be opened and its ledger read, else 503 |
 
-The last five are the read endpoints that are publicly known of GitRegister, in the shapes of `docs/research/gitlab-gitregister.md` §5 (REQ-SERVE-002). They take no token: the address is local and the refusals above stand in for it. There is no write endpoint, no `/metrics` and no `/blobs`.
+The last five are the read endpoints that are publicly known of GitRegister, in the shapes of `docs/research/gitlab-gitregister.md` §5 (REQ-SERVE-002). They take the key of the run as every path does (GitRegister's own take a token of the forge); the two probes take none and say nothing about the content. There is no write endpoint, no `/metrics` and no `/blobs`.
 
 **The log of a session.** Entries are shown at most 200 a page (`?page=<n>`; the bound in bytes is below). `?kind=prompt`, `tool`, `response` (several allowed) keeps those kinds, as `transcript --kind` does. `?find=<text>` (at most 200 characters, compared without case for ASCII, as text and never as a pattern; the text is searched as it is shown, so a `find` with a character that §7.5 shows as an escape can match nothing and is refused with 400 and a sentence that says to type the escape as it is shown; the field has `maxlength="200"`, which a browser counts in UTF-16 units and so never allows more than the viewer takes) marks every match in the entries that the kinds leave; `?at=<n>` chooses the active match, which is marked more strongly, and the page shown is the one that holds it. Above the log: the search field, `<n> of <m>`, and links to the match before and after. The count stops at 10,000 matches and says so. Only those first 10,000 are matches: they are counted, marked and reached by `at`, and a later occurrence is marked on no page, so that a page never shows marks under a count that says none; every page of such a search says that there are more and that the search should be narrowed (found by the audit of M6-1: a page after the cut said "none on this page" above marks). A transcript that is not here gives the metadata block and the sentence that `transcript --fetch` gets it; the server never fetches.
 
@@ -639,7 +647,7 @@ Rules for running Git:
 | Remote names, ref names, commit IDs from input | Kernel validators (K6); never an option; always after `--` where Git allows |
 | Ref names that Git lists in the store | Read as bytes, name by name. A name that is not one of the register's (Git allows bytes that are not UTF-8, and anybody with access to `.git` can make such a ref) is skipped and counted; it never makes the listing fail, so it cannot stop writes or `status`. A ref that a command asks for by name is still checked strictly |
 | Text shown to people | Escaped for the medium: terminal control characters removed, Markdown and HTML escaped, JSON encoded. A transcript marked redacted is still untrusted text |
-| HTTP requests to `serve` | Local `Host` and `Origin` only, method and path allow-list, size and time limits, no write endpoints, no script in any page (§5.12) |
+| HTTP requests to `serve` | Local `Host` and `Origin` only, the key of the run for everything but the probes, method and path allow-list, size and time limits, no write endpoints, no script in any page (§5.12) |
 | Forge responses | Parsed with the tolerant reader under the same limits; only IDs and numbers are used |
 
 ### 7.3 Incomplete repositories
@@ -667,6 +675,8 @@ There is no other network use (REQ-PRIV-001).
 ### 7.5 Commands, output and exit status
 
 The binary is `gitregister`; `git-register` is the same file under a second name, so that `git register …` finds it. Both names take the same arguments and behave alike, and `--help` shows the name it was called by.
+
+**The list of commands** (DECISIONS D63). Without a command, and for `help` or `--help` without one, the program prints the commands of every day with one line each, on fewer than 40 lines: `init`, `status`, `show`, `log`, `blame`, `sessions`, `transcript`, `link`, `unlink`, `pause`, `resume`, `private`, `share`, `sync`, `serve`, `doctor`, `uninstall`, `help`. Its last lines name `help <command>` and `help --all`. `help --all` (also `help -a`) prints every command with one line each, under headings by what they are for, in this order: setting up, reading, recording, sharing, checking, and the two that only hooks call; it may be longer than a screen. Every line of every help is shorter than 80 characters. A new command is in the full list, and in the short one only when this paragraph names it.
 
 | Exit | Meaning |
 |---|---|

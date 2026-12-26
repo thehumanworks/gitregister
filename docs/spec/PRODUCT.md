@@ -126,7 +126,7 @@ Commits get new names when they are amended, rebased, cherry-picked or squashed.
 
 - **REQ-SERVE-001** (SHOULD) `git register serve` starts a local, read-only web viewer bound to 127.0.0.1: commits with sessions, a session page with the metadata block, a kind filter and find-in-log (the features of GitLab's viewer design).
 - **REQ-SERVE-002** (SHOULD) The same server answers the read endpoints that are publicly known of GitRegister, in the same shape: `POST /commits/sessions/lookup` (up to 500 SHAs), `GET /commits/<sha>`, `GET /agent_sessions/<id>`, plus `/-/liveness` and `/-/readiness`. There are no write endpoints.
-- **REQ-SERVE-003** (SHOULD) The server refuses requests whose `Host` or `Origin` is not local, has request size and time limits, and sends a content security policy that allows no script or resource from elsewhere.
+- **REQ-SERVE-003** (SHOULD) The server refuses requests whose `Host` or `Origin` is not local, answers only a request that carries the key of its run (which the address that it prints holds), so that another user of the machine reads nothing, has request size and time limits, and sends a content security policy that allows no script or resource from elsewhere.
 
 ### Privacy and deletion (PRIV)
 

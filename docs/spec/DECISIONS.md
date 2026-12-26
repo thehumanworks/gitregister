@@ -708,3 +708,23 @@ REQ-SERVE-001 to 003 ask for a local read-only viewer with the features of GitLa
 **Decision.** `resolve` is not among them. Without a register it ends with status 2 and the sentence that names `init`, with or without `--write`, and a register that goes while it works is not made again. `link` stays as it is: there a person names one session and one commit and means to record them here.
 
 **Alternatives.** Keeping `resolve --write` beside `link` (one more command that makes a register as a side effect of a search, in a repository whose owner may have just removed it; the links that it would record there are found again by the same command after `init`).
+
+## D62. The viewer asks for the key of its run, and does not wait for a connection that says nothing (2026-12-26) — changes D59 point 6 and REQ-SERVE-003
+
+**Context.** D59 said "No token: there is no reader but the local user". That is false on a machine with more than one user (a shared development host, which is also where people forward a port to their own browser): every user there can connect to `127.0.0.1:<port>` and read every transcript while the viewer runs, though the store's files are the owner's alone. The implementer of M6-2 raised it. The same report measured that a connection which sends nothing held the next request for the whole 5 s of the request limit, and browsers open such connections ahead.
+
+**Decision.**
+
+1. **A key for each run**: 16 random bytes, in the address that `serve` prints (`/-/enter/<key>`), then in a cookie for the browser, or in `Authorization: Bearer` for a program. Everything but the two probes needs it (ARCHITECTURE §5.12). The key is not stored: a new run has a new one.
+2. **The enter path is the only one that another site's link may open**, because the key itself proves who asks. It answers with a page of our own and not a redirect, so that the request for `/` that follows comes from our own page and carries the cookie (`SameSite=Strict`).
+3. **0.5 s for the first byte** of a request, then the 5 s for all of it. A connection that says nothing is closed without an answer.
+
+**Alternatives.** Leaving it and saying so in the help (the product treats every byte of a transcript as sensitive; a sentence in a help does not keep another user out). Asking the system who the peer is (not possible with the standard library alone and no `unsafe`). A Unix socket in place of TCP (no browser opens one). A key that stays between runs (it would have to be stored, and a stored key is one more secret). Looking at several connections in one thread, for the waiting (more code than one shorter limit, for one user).
+
+## D63. The list of commands comes in two tiers (2026-12-26)
+
+**Context.** The list that `gitregister` prints without a command had 39 lines with 26 commands, and the test of REQ-INST-005 holds every help under 40 lines. `serve` and `sync` together are one too many, and nine more commands are planned. REQ-INST-005 asks that every command has `--help`; "the list fits on a screen" was the test's reading of it, and a good one for what a person sees first.
+
+**Decision.** The short list has the commands of every day, named one by one in ARCHITECTURE §7.5, and stays under 40 lines; `help --all` has every command under headings and may be longer. The test keeps its limit of 40 lines for the short list and for the help of each command, and its limit of 80 columns for all three.
+
+**Alternatives.** Shortening the text above the list by a line each time (it ends with the next command). Several names on a line without their sentence (a list that explains nothing). Raising the limit to 50 (the same question again at 50, and a first screen that scrolls).
