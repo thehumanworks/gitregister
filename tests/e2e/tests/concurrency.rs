@@ -7,10 +7,10 @@
 //! that it falls into another step.
 
 use std::fs::File;
-use std::path::Path;
 use std::time::{Duration, Instant};
 
-use e2e::{Json, Repo, Sandbox, Started, Store, Transcript, session_id, text};
+use e2e::killing::{Step, killing_git};
+use e2e::{Json, Repo, Sandbox, Started, Store, Transcript, session_id};
 
 fn transcript(repo: &Repo, session: &str) -> Transcript {
     Transcript::new("my-agent", session)
@@ -287,48 +287,6 @@ fn a_growing_session_survives_twenty_kills() {
         );
     }
     assert_sound_after_a_write(&sandbox, &repo, "after");
-}
-
-/// What the stand-in for Git does at the call at which the writer is to die.
-#[derive(Clone, Copy, Debug)]
-enum Step {
-    /// The writer dies, and this Git never runs.
-    Before,
-    /// The writer dies, and this Git runs all the same, with what it was given so far.
-    While,
-    /// This Git runs to its end, and then the writer dies.
-    After,
-}
-
-/// Puts a `git` in front of the real one that kills the program which called it at the call number `at`.
-fn killing_git(sandbox: &Sandbox, at: usize, step: Step) -> String {
-    let dir = sandbox.path("killing");
-    std::fs::create_dir_all(&dir).unwrap();
-    let caller = std::env::var_os("PATH").expect("the caller has a PATH");
-    let real = std::env::split_paths(&caller)
-        .map(|dir| dir.join("git"))
-        .find(|path| path.is_file())
-        .expect("Git is on PATH");
-    let calls = dir.join("calls");
-    std::fs::write(&calls, "").unwrap();
-    let (real, calls) = (text(&real), text(&calls));
-    let at_the_call = match step {
-        Step::Before => "kill -KILL $PPID; exit 1".to_string(),
-        Step::While => format!("kill -KILL $PPID; exec '{real}' \"$@\""),
-        Step::After => format!("'{real}' \"$@\"; kill -KILL $PPID; exit 1"),
-    };
-    let script = format!(
-        "#!/bin/sh\necho x >>'{calls}'\nn=0\nwhile read -r _; do n=$((n+1)); done <'{calls}'\nif [ $n -eq {at} ]; then {at_the_call}; fi\nexec '{real}' \"$@\"\n"
-    );
-    std::fs::write(dir.join("git"), script).unwrap();
-    make_executable(&dir.join("git"));
-    let paths = [dir].into_iter().chain(std::env::split_paths(&caller));
-    std::env::join_paths(paths).unwrap().into_string().unwrap()
-}
-
-fn make_executable(path: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 /// Kills an import at its first call of Git, then one at its second, and so on until one gets through, and checks

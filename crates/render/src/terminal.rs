@@ -9,6 +9,8 @@
 //! assert_eq!(Safe::escape("a\u{1b}[2Jb").as_str(), "a\\u{1b}[2Jb");
 //! ```
 //!
+//! [`Safe::line`] is asked for by its name where a tab has to stay: in a line of somebody's file.
+//!
 //! Its field is private, and no text turns into one by itself:
 //!
 //! ```compile_fail,E0423
@@ -61,6 +63,18 @@ impl Safe {
             } else {
                 safe.push(c);
             }
+        }
+        Safe(safe)
+    }
+
+    /// The same for a line of a file, whose tabs stay as they are.
+    pub fn line(text: &str) -> Safe {
+        let mut safe = String::with_capacity(text.len());
+        for (at, part) in text.split('\t').enumerate() {
+            if at > 0 {
+                safe.push('\t');
+            }
+            safe.push_str(Safe::escape(part).as_str());
         }
         Safe(safe)
     }

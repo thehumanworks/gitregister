@@ -3,6 +3,7 @@
 mod antigravity;
 mod apart;
 mod binary;
+mod blame;
 mod counting;
 mod disturbed;
 mod doctor;
@@ -42,6 +43,7 @@ mod ranges;
 mod recorded;
 mod redact;
 mod repair;
+mod resolve;
 #[path = "../../../host/tests/support/running.rs"]
 mod running;
 mod scope;

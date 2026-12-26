@@ -83,7 +83,8 @@ pub fn lines(found: &Found, has_colour: bool, program: &str) -> Vec<Safe> {
 
 /// The sessions that only the message names, and which command records them or looks for others.
 fn beside_links(commit: &Commit, sessions: &Sessions, program: &str) -> Vec<Safe> {
-    let id = short(commit.id.as_str());
+    // The whole ID: a branch can have its first digits for a name.
+    let id = commit.id.as_str();
     let named = sessions.named.iter().map(|one| one.key.as_str());
     let mut lines: Vec<String> = named
         .map(|key| format!("  {key}  named in the message, not recorded"))
@@ -99,7 +100,7 @@ fn beside_links(commit: &Commit, sessions: &Sessions, program: &str) -> Vec<Safe
     let is_here = matches!(commit.known, Known::Here { .. });
     if is_here && lines.is_empty() && sessions.answer.sessions.is_empty() {
         lines.push(format!(
-            "  '{program} resolve {id}' looks for commits that make the same change"
+            "  '{program} resolve {id}' looks for commits with an equal patch"
         ));
     }
     lines.iter().map(|line| Safe::escape(line)).collect()

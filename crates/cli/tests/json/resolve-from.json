@@ -1,0 +1,89 @@
+{
+  "commits": [
+    {
+      "id": "f11e771498f817cb3b968debf1afbd124e5419f9",
+      "subject": "three",
+      "named": [
+        {
+          "key": "codex:picked",
+          "id": "5b4c48df01a3300431b656ec646c31b11b308113a1c5144e2fd310ea8a4de805",
+          "hasEntry": false
+        },
+        {
+          "key": "my-agent:run_42",
+          "id": "1359cf0ba013b68bd74f3887b7a5ff2eea5ff8aa9e24e0605afef766eb9c54c5",
+          "hasEntry": true
+        }
+      ],
+      "candidates": [],
+      "from": [
+        {
+          "origin": "ec992d18c3dea0d2a08ccbaf66ec022b4cc07fd3",
+          "sessions": [
+            {
+              "key": "codex:gone",
+              "id": "e60c7265a159fb450bf7c31402b84e4e954c6fcdcd3eb21e43bd484093ba93b1"
+            },
+            {
+              "key": "codex:purged",
+              "id": "881a9da746a2f1e6b89503ce9637396dcdd25abff9f50e5222fd557e8ed0175e"
+            },
+            {
+              "key": "my-agent:run_42",
+              "id": "1359cf0ba013b68bd74f3887b7a5ff2eea5ff8aa9e24e0605afef766eb9c54c5"
+            }
+          ]
+        }
+      ],
+      "written": [
+        {
+          "session": {
+            "key": "codex:gone",
+            "id": "e60c7265a159fb450bf7c31402b84e4e954c6fcdcd3eb21e43bd484093ba93b1"
+          },
+          "evidence": "range",
+          "origin": "ec992d18c3dea0d2a08ccbaf66ec022b4cc07fd3"
+        },
+        {
+          "session": {
+            "key": "codex:purged",
+            "id": "881a9da746a2f1e6b89503ce9637396dcdd25abff9f50e5222fd557e8ed0175e"
+          },
+          "evidence": "range",
+          "origin": "ec992d18c3dea0d2a08ccbaf66ec022b4cc07fd3"
+        },
+        {
+          "session": {
+            "key": "my-agent:run_42",
+            "id": "1359cf0ba013b68bd74f3887b7a5ff2eea5ff8aa9e24e0605afef766eb9c54c5"
+          },
+          "evidence": "range",
+          "origin": "ec992d18c3dea0d2a08ccbaf66ec022b4cc07fd3"
+        }
+      ],
+      "leftOut": [
+        {
+          "session": {
+            "key": "codex:picked",
+            "id": "5b4c48df01a3300431b656ec646c31b11b308113a1c5144e2fd310ea8a4de805"
+          },
+          "evidence": "trailer",
+          "reason": "not stated"
+        },
+        {
+          "session": {
+            "key": "my-agent:run_42",
+            "id": "1359cf0ba013b68bd74f3887b7a5ff2eea5ff8aa9e24e0605afef766eb9c54c5"
+          },
+          "evidence": "trailer",
+          "reason": "not stated"
+        }
+      ],
+      "mayBeIncomplete": false
+    }
+  ],
+  "rangeIsCut": false,
+  "isWritten": false,
+  "candidatesNotSearched": false,
+  "queueNotRead": false
+}

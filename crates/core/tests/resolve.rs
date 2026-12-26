@@ -1,14 +1,17 @@
 //! What `resolve` records and what it leaves out (ARCHITECTURE section 5.7, FORMATS section 8).
 
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use register_core::ids::{CommitId, SessionKey, Time};
-use register_core::ledger::{Content, Leaf, Ledger, LogicalLink, MODE_FILE};
+use register_core::ledger::{Content, Leaf, Ledger, LogicalLink, MODE_FILE, Pair};
 use register_core::message::{self, Said};
 use register_core::record::{
     Body, Evidence, Link, LinkKind, Parsed, Record, RecordError, Rewrite, Void, parse,
 };
-use register_core::resolve::{LeftOut, Origin, Reason, Resolution, Statement, resolve};
+use register_core::resolve::{
+    LeftOut, Origin, Reason, Resolution, Statement, gives_candidate, resolve,
+};
 use register_kernel::sha256::hex_digest;
 
 const A: &str = "codex:a";
@@ -141,6 +144,12 @@ fn origins(list: &[Origin]) -> Vec<(CommitId, Vec<&str>)> {
     origins
 }
 
+/// The sessions that more commits could give, with the number of those.
+fn others(resolution: &Resolution) -> Vec<(&str, usize)> {
+    let others = resolution.others.iter();
+    others.map(|(key, count)| (key.as_str(), *count)).collect()
+}
+
 /// The ledger with what a resolution writes.
 fn after(ledger: &Ledger, resolution: &Resolution) -> Ledger {
     let mut ledger = ledger.clone();
@@ -170,20 +179,19 @@ fn the_sessions_that_the_message_names_are_written() {
     assert!(!resolution.may_be_incomplete);
 }
 
-// REQ-LINEAGE-003, REQ-LINEAGE-005: the second row. Each session of each candidate has its own record.
+// REQ-LINEAGE-003, REQ-LINEAGE-005: the second row. Each session has its own record.
 #[test]
 fn accepted_candidates_are_written_with_their_origins() {
     let ledger = ledger(&[agent(2, B), agent(2, A), agent(3, A)]);
-    let resolution = message_says(&ledger, &[A], &[3, 2], true);
+    let resolution = message_says(&ledger, &[C], &[3, 2], true);
     let expected = [
-        line(A, "trailer", None),
+        line(C, "trailer", None),
         line(A, "patch-id", Some(3)),
-        line(A, "patch-id", Some(2)),
         line(B, "patch-id", Some(2)),
     ];
     assert_eq!(written(&resolution), expected);
     assert_eq!(left_out(&resolution), []);
-    let candidates = [(commit(3), vec![A]), (commit(2), vec![A, B])];
+    let candidates = [(commit(3), vec![A]), (commit(2), vec![B])];
     assert_eq!(origins(&resolution.candidates), candidates);
 }
 
@@ -195,6 +203,253 @@ fn a_candidate_has_a_link_that_counts() {
     assert_eq!(origins(&resolution.candidates), [(commit(4), vec![B])]);
     assert_eq!(written(&resolution), [line(B, "patch-id", Some(4))]);
     assert_eq!(left_out(&resolution), []);
+}
+
+// REQ-LINEAGE-003, ARCHITECTURE section 5.7: the copies of one commit would become each other's origin at the second run.
+#[test]
+fn a_session_that_came_by_an_equal_patch_gives_no_candidate() {
+    let copy = |of: u8| derived(of, A, Evidence::PatchId, Some(9));
+    let other = |evidence| derived(3, A, evidence, Some(9));
+    let withdrawn = void(3, A);
+    let forge = Evidence::parse("forge:github:7").unwrap();
+    let amended = Evidence::Rewrite(Rewrite::Amend);
+    let cases: [(&[Record], &[&str]); 9] = [
+        (&[], &[]),
+        // From two origins it is still nothing else.
+        (&[derived(3, A, Evidence::PatchId, Some(8))], &[]),
+        (&[agent(3, B)], &[B]),
+        (&[agent(3, A)], &[A]),
+        (&[other(Evidence::Range)], &[A]),
+        (&[other(forge)], &[A]),
+        (&[derived(3, A, Evidence::Trailer, None)], &[A]),
+        (
+            &[link(3, A, LinkKind::Rewritten, &[amended], Some(8))],
+            &[A],
+        ),
+        // A person said so.
+        (&[answer(3, A, &withdrawn), withdrawn.clone()], &[A]),
+    ];
+    for (more, sessions) in cases {
+        let ledger = ledger(&[&[agent(2, A), copy(3)], more].concat());
+        let resolution = message_says(&ledger, &[], &[3, 2], true);
+        // The third commit has the smaller ID, so it is the candidate when both can be.
+        let is_from_third = sessions.contains(&A);
+        let mut expected = vec![(commit(3), sessions.to_vec())];
+        let mut lines = Vec::from_iter(sessions.iter().map(|key| line(key, "patch-id", Some(3))));
+        if !is_from_third {
+            expected.push((commit(2), vec![A]));
+            lines.push(line(A, "patch-id", Some(2)));
+        }
+        expected.retain(|(_, sessions)| !sessions.is_empty());
+        assert_eq!(origins(&resolution.candidates), expected, "{more:?}");
+        assert_eq!(
+            others(&resolution),
+            if is_from_third { vec![(A, 1)] } else { vec![] }
+        );
+        assert_eq!(written(&resolution), lines, "{more:?}");
+        // A person names the commit here, so whatever it has counts.
+        let mut all = BTreeSet::from_iter(sessions.iter().copied());
+        all.insert(A);
+        let resolution = made_from(&ledger, &[], &[3]);
+        let all = Vec::from_iter(all);
+        assert_eq!(origins(&resolution.from), [(commit(3), all.clone())]);
+        assert_eq!(resolution.written.len(), all.len(), "{more:?}");
+    }
+}
+
+// REQ-LINEAGE-003, REQ-LINK-004: thirty commits with one patch would get 29 links, then 812 more.
+#[test]
+fn a_second_run_over_copies_writes_nothing() {
+    let all = commits(&Vec::from_iter(1..=30));
+    let mut ledger = ledger(&[agent(1, A)]);
+    let run = |ledger: &Ledger| {
+        let statement = Statement::Message {
+            candidates: &all,
+            accept: true,
+        };
+        let of = |id| resolve(ledger, id, &said(&[]), statement, at(NOW)).unwrap();
+        let found = all.iter().flat_map(|id| of(id).written);
+        Vec::from_iter(found.map(|one| one.record))
+    };
+    let first = run(&ledger);
+    assert_eq!(first.len(), 29);
+    for record in first {
+        assert!(ledger.insert(record));
+    }
+    assert_eq!(run(&ledger).len(), 0);
+    let pairs = ledger.pairs();
+    let giving = pairs.iter().filter(|pair| gives_candidate(pair));
+    assert_eq!(Vec::from_iter(giving.map(Pair::commit)), [&commit(1)]);
+}
+
+// REQ-LINEAGE-003, REQ-LINK-004, ARCHITECTURE section 5.7: a candidate would add links that say nothing new.
+#[test]
+fn a_commit_gets_no_candidate_for_a_session_that_it_has() {
+    let withdrawn = void(HERE, A);
+    let derived = |evidence, origin| derived(HERE, A, evidence, origin);
+    let forge = Evidence::parse("forge:github:7").unwrap();
+    let amended = [Evidence::Rewrite(Rewrite::Amend)];
+    let has: [&[Record]; 9] = [
+        &[agent(HERE, A)],
+        &[link(
+            HERE,
+            A,
+            LinkKind::Assisted,
+            &[Evidence::Files(1)],
+            None,
+        )],
+        &[link(HERE, A, LinkKind::Rewritten, &amended, Some(8))],
+        &[link(HERE, A, LinkKind::Manual, &[], None)],
+        &[derived(Evidence::Trailer, None)],
+        &[derived(forge, Some(8))],
+        &[derived(Evidence::Range, Some(8))],
+        // From this candidate or from another commit.
+        &[derived(Evidence::PatchId, Some(8))],
+        &[withdrawn.clone(), answer(HERE, A, &withdrawn)],
+    ];
+    let others = [agent(2, A), agent(2, B), agent(3, A)];
+    for records in has {
+        let ledger = ledger(&[records, &others].concat());
+        let resolution = message_says(&ledger, &[], &[3, 2], true);
+        let expected = [(commit(2), vec![B])];
+        assert_eq!(origins(&resolution.candidates), expected, "{records:?}");
+        assert_eq!(written(&resolution), [line(B, "patch-id", Some(2))]);
+        assert_eq!(left_out(&resolution), [], "{records:?}");
+        // A person who names the commits says something of them.
+        let from = made_from(&ledger, &[], &[3, 2]).from;
+        assert_eq!(
+            origins(&from),
+            [(commit(3), vec![A]), (commit(2), vec![A, B])]
+        );
+    }
+
+    // It gets the session from its message in this run.
+    let ledger = ledger(&others);
+    for accept in [false, true] {
+        let resolution = message_says(&ledger, &[A], &[3, 2], accept);
+        assert_eq!(origins(&resolution.candidates), [(commit(2), vec![B])]);
+        assert_eq!(written(&resolution)[0], line(A, "trailer", None));
+        let numbers = (resolution.written.len(), resolution.left_out.len());
+        assert_eq!(numbers, if accept { (2, 0) } else { (1, 1) });
+    }
+
+    // A withdrawn link is no link, and the line in the message then gives none.
+    let hook = agent(HERE, A);
+    for records in [vec![withdrawn.clone()], vec![hook, withdrawn]] {
+        let ledger = self::ledger(&[&records[..], &others].concat());
+        let resolution = message_says(&ledger, &[A], &[3], true);
+        assert_eq!(origins(&resolution.candidates), [(commit(3), vec![A])]);
+        assert_eq!(written(&resolution), []);
+        let left = [line(A, "trailer", None), line(A, "patch-id", Some(3))];
+        assert_eq!(left_out(&resolution), left.map(|line| (line, "withdrawn")));
+    }
+}
+
+// REQ-LINEAGE-003, REQ-LINK-004: three copies whose message kept the line would get 6 links, then 6 more. A fourth, whose
+// message lost it, has its session from a commit that a trailer alone links.
+#[test]
+fn copies_that_name_their_session_are_no_origins_of_each_other() {
+    let copies = commits(&[1, 2, 3]);
+    let all = commits(&[1, 2, 3, 4, 9]);
+    let mut ledger = ledger(&[agent(9, A)]);
+    let statement = Statement::Message {
+        candidates: &all,
+        accept: true,
+    };
+    let run = |ledger: &Ledger, copy: &CommitId, keys: &[&str]| {
+        resolve(ledger, copy, &said(keys), statement, at(NOW)).unwrap()
+    };
+    for expected in [3, 0] {
+        let found = copies
+            .iter()
+            .flat_map(|copy| run(&ledger, copy, &[A]).written);
+        let found = Vec::from_iter(found);
+        assert_eq!(found.len(), expected);
+        for one in found {
+            assert_eq!(one.evidence, Evidence::Trailer);
+            assert!(ledger.insert(one.record));
+        }
+    }
+
+    // The links of the original were never shared.
+    let ledger = self::ledger(&[derived(1, A, Evidence::Trailer, None)]);
+    let resolution = run(&ledger, &commit(4), &[]);
+    assert_eq!(origins(&resolution.candidates), [(commit(1), vec![A])]);
+    assert_eq!(resolution.written.len(), 1);
+}
+
+// REQ-LINEAGE-003, REQ-LINK-004, ARCHITECTURE section 5.7: of many linked copies each would be an origin, and two clones would
+// choose two.
+#[test]
+fn a_commit_gets_one_candidate_for_each_session() {
+    let mut numbers = [2, 3, 4, 5];
+    numbers.sort_by_key(|number| commit(*number));
+    let [first, second, third, last] = numbers;
+    let ledger = ledger(&[
+        agent(first, C),
+        agent(second, A),
+        agent(second, B),
+        agent(third, A),
+        agent(third, C),
+        agent(last, A),
+        // Only an equal patch says it of this one, so it is no candidate and none of the others.
+        derived(first, A, Evidence::PatchId, Some(last)),
+    ]);
+    for order in [
+        [first, second, third, last],
+        [last, third, second, first],
+        [third, first, last, second],
+    ] {
+        for accept in [false, true] {
+            let resolution = message_says(&ledger, &[], &order, accept);
+            let mut candidates = origins(&resolution.candidates);
+            candidates.sort();
+            let expected = [(commit(first), vec![C]), (commit(second), vec![A, B])];
+            assert_eq!(candidates, expected, "{order:?}");
+            assert_eq!(others(&resolution), [(A, 2), (C, 1)]);
+            let numbers = (resolution.written.len(), resolution.left_out.len());
+            assert_eq!(numbers, if accept { (3, 0) } else { (0, 3) });
+        }
+        // A person who names the commits takes each of them.
+        let resolution = made_from(&ledger, &[], &order);
+        assert_eq!(resolution.from.len(), 4);
+        assert_eq!(resolution.written.len(), 8 - 1);
+        assert_eq!(others(&resolution), []);
+    }
+
+    // What the message gives, or a link that counts, needs no candidate and has no others.
+    let resolution = message_says(&ledger, &[A], &numbers, true);
+    assert_eq!(others(&resolution), [(C, 1)]);
+}
+
+// REQ-LINK-004, REQ-NFR-005: thirty copies that a trailer links and thirty without the line would get 435 links.
+#[test]
+fn copies_of_many_linked_commits_get_one_link_each() {
+    let named = commits(&Vec::from_iter(1..=30));
+    let all = commits(&Vec::from_iter(1..=60));
+    let mut ledger = Ledger::new();
+    for expected in [30, 30, 0] {
+        let statement = Statement::Message {
+            candidates: &all,
+            accept: true,
+        };
+        let of = |id: &CommitId| {
+            let keys: &[&str] = if named.contains(id) { &[A] } else { &[] };
+            resolve(&ledger, id, &said(keys), statement, at(NOW)).unwrap()
+        };
+        let found = Vec::from_iter(all.iter().flat_map(|id| of(id).written));
+        assert_eq!(found.len(), expected);
+        for one in found {
+            assert!(ledger.insert(one.record));
+        }
+    }
+    // Every clone chooses the same.
+    let origin = named.iter().min();
+    for id in all.iter().filter(|id| !named.contains(id)) {
+        let pair = ledger.pair(id, &key(A));
+        assert_eq!(pair.links().len(), 1);
+        assert_eq!(pair.links()[0].origin(), origin);
+    }
 }
 
 // REQ-LINEAGE-005: the third row. The range says nothing of what the message names.
@@ -282,12 +537,13 @@ fn nothing_is_written_for_a_pair_that_was_withdrawn() {
         let resolution = message_says(&ledger, &[A, B], &[2], accept);
         let left = left_out(&resolution);
         assert_eq!(left[..2], withdrawn("trailer", None));
-        assert_eq!(left[2..4], withdrawn("patch-id", Some(2)));
+        // The commit has the other session, by the word of a person.
+        assert_eq!(left[2..3], withdrawn("patch-id", Some(2))[..1]);
         let of_c = line(C, "patch-id", Some(2));
         if accept {
-            assert_eq!((written(&resolution), left.len()), (vec![of_c], 4));
+            assert_eq!((written(&resolution), left.len()), (vec![of_c], 3));
         } else {
-            assert_eq!(left[4..], [(of_c, "candidate not accepted")]);
+            assert_eq!(left[3..], [(of_c, "candidate not accepted")]);
             assert_eq!(written(&resolution), []);
         }
         assert_eq!(resolution.named, []);
@@ -307,12 +563,14 @@ fn a_second_run_writes_nothing_and_says_so() {
     let expected = [line(A, "trailer", None), line(B, "patch-id", Some(2))];
     assert_eq!(written(&first), expected);
     let ledger = after(&ledger, &first);
-    let recorded = expected.map(|line| (line, "already recorded"));
-    // What is recorded is said to be, also when it would not be written for another reason.
+    let [trailer, _] = expected;
+    let recorded = [(trailer, "already recorded")];
     for accept in [false, true] {
         let second = message_says(&ledger, &[A], &[2], accept);
         assert_eq!(written(&second), []);
+        // The commit has the other session now, so the other commit is no candidate any more.
         assert_eq!(left_out(&second), recorded);
+        assert_eq!(second.candidates, []);
     }
 
     let first = made_from(&ledger, &[], &[2]);
@@ -360,7 +618,6 @@ fn nothing_is_written_beside_a_link_by_a_hook_or_a_person() {
     ];
     let already = |line: &Line| (line.clone(), "already linked");
     let trailer = line(A, "trailer", None);
-    let patch = line(A, "patch-id", Some(2));
     let range = line(A, "range", Some(2));
     for direct in direct {
         // Also when the observation is recorded already.
@@ -370,13 +627,10 @@ fn nothing_is_written_beside_a_link_by_a_hook_or_a_person() {
             for accept in [false, true] {
                 let resolution = message_says(&ledger, &[A], &[2], accept);
                 let left = left_out(&resolution);
-                assert_eq!(
-                    left[..2],
-                    [already(&trailer), already(&patch)],
-                    "{direct:?}"
-                );
+                assert_eq!(left[..1], [already(&trailer)], "{direct:?}");
+                assert_eq!(origins(&resolution.candidates), [(commit(2), vec![B])]);
                 let numbers = (resolution.written.len(), left.len());
-                assert_eq!(numbers, if accept { (1, 2) } else { (0, 3) });
+                assert_eq!(numbers, if accept { (1, 1) } else { (0, 2) });
             }
             let resolution = made_from(&ledger, &[A], &[2]);
             let expected = [already(&trailer), already(&range)];

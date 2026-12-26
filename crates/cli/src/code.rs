@@ -97,6 +97,21 @@ impl<'m, H: Host> Code<'m, H> {
         self.machine
     }
 
+    /// The name that the program was called by.
+    pub fn program(&self) -> &'m str {
+        self.program
+    }
+
+    /// Why something needs a Git that can be told not to fetch, if this one cannot and could fetch something.
+    pub fn would_fetch(&self, what: &str) -> Option<String> {
+        self.can_fetch.then(|| {
+            format!(
+                "{what}: this is a partial clone, and Git {} would fetch what it lacks. Install Git {NEVER_FETCHES} or later",
+                self.layout.git_version
+            )
+        })
+    }
+
     /// The one commit that `name` names.
     pub fn one(&mut self, name: &str) -> Result<Commit, String> {
         let found = self.find(name)?.ok_or_else(|| no_commit(name))?;
@@ -139,7 +154,7 @@ impl<'m, H: Host> Code<'m, H> {
     }
 
     /// The first of these commits, up to one that is not here.
-    fn told(&mut self, ids: &[CommitId]) -> Result<Vec<Told>, String> {
+    pub fn told(&mut self, ids: &[CommitId]) -> Result<Vec<Told>, String> {
         let asked: String = ids.iter().map(|id| format!("{}\n", id.as_str())).collect();
         let args = [
             "rev-list",
@@ -198,11 +213,9 @@ impl<'m, H: Host> Code<'m, H> {
         paths: &[&str],
         limit: usize,
     ) -> Result<Result<Vec<Commit>, u64>, String> {
-        if self.can_fetch && !paths.is_empty() {
-            return Err(format!(
-                "the commits that change a path cannot be looked for here: this is a partial clone, and Git {} would fetch what it lacks. Install Git {NEVER_FETCHES} or later, or leave out --path.",
-                self.layout.git_version
-            ));
+        let what = "the commits that change a path cannot be looked for here";
+        if let Some(problem) = self.would_fetch(what).filter(|_| !paths.is_empty()) {
+            return Err(format!("{problem}, or leave out --path."));
         }
         let mut names = Vec::new();
         for path in paths {
@@ -232,7 +245,7 @@ impl<'m, H: Host> Code<'m, H> {
     }
 
     /// The ID of each of these objects, or none for one that is not here or does not lead to what its name asks for.
-    fn objects(
+    pub fn objects(
         &mut self,
         names: impl Iterator<Item = String>,
     ) -> Result<Vec<Option<CommitId>>, String> {
@@ -347,7 +360,7 @@ impl<'m, H: Host> Code<'m, H> {
     }
 
     /// What a command printed that has to succeed. Whatever one that failed printed is no answer.
-    fn answer(
+    pub fn answer(
         &mut self,
         operation: &'static str,
         args: &[&str],
@@ -364,7 +377,7 @@ impl<'m, H: Host> Code<'m, H> {
     }
 
     /// The exit status of a command and what it printed.
-    fn ask(&mut self, args: &[&str], stdin: &[u8]) -> Result<(i32, Vec<u8>), String> {
+    pub fn ask(&mut self, args: &[&str], stdin: &[u8]) -> Result<(i32, Vec<u8>), String> {
         let output = self.machine.git(Repo::Code, args, stdin);
         let output = output.map_err(|error| advice::of_host(&error, self.program))?;
         Ok((output.status, output.stdout))
@@ -410,7 +423,7 @@ fn no_commit(name: &str) -> String {
     )
 }
 
-fn not_understood(operation: &str) -> String {
+pub fn not_understood(operation: &str) -> String {
     format!(
         "'git {operation}' gave an answer that gitregister does not understand. Check that 'git version' is a released version."
     )

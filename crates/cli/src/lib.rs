@@ -16,6 +16,7 @@
 
 mod advice;
 mod antigravity;
+mod blame;
 mod code;
 mod config;
 mod content;
@@ -40,6 +41,7 @@ mod private;
 mod real_paths;
 mod redact;
 mod repair;
+mod resolve;
 pub mod sessions;
 mod share;
 mod show;
@@ -217,6 +219,22 @@ fn answer<M: Machine>(
                 log::run(machine, &asked, out, program)
             })
         }),
+        Action::Blame => with_register(machine(), program, |machine| {
+            match blame_asked(request, has_colour(start.is_terminal, machine)) {
+                Ok(asked) => up_to_date(machine, program, true, |machine, _| {
+                    blame::run(machine, &asked, program)
+                }),
+                Err(problem) => Answer::failed(format!("{problem} Run '{program} help blame'.")),
+            }
+        }),
+        Action::Resolve => {
+            with_register(machine(), program, |machine| match resolve_asked(request) {
+                Ok(asked) => up_to_date(machine, program, true, |machine, _| {
+                    resolve::run(machine, &asked, program)
+                }),
+                Err(problem) => Answer::failed(format!("{problem} Run '{program} help resolve'.")),
+            })
+        }
         Action::Sessions => with_register(machine(), program, |machine| {
             let asked = sessions::Asked {
                 provider: text(request.values(&table::OF_PROVIDER).next()),
@@ -338,6 +356,46 @@ fn log_asked<'r>(request: &'r Request<'_>, has_colour: bool) -> Result<log::Aske
         has_colour,
         is_queue_read: false,
     })
+}
+
+fn blame_asked<'r>(request: &'r Request<'_>, has_colour: bool) -> Result<blame::Asked<'r>, String> {
+    let lines = texts(request.values(&table::LINES));
+    if let Some(wrong) = lines.iter().find(|lines| !blame::is_range(lines)) {
+        return Err(format!(
+            "'{}' names no lines: -L takes the numbers of the first and the last one, such as 10,20.",
+            repeated(wrong)
+        ));
+    }
+    let names = texts(request.positionals.iter());
+    // The commit is the one that can be missing, and stands before the file.
+    let (rev, file) = match names[..] {
+        [rev, file] => (Some(rev), file),
+        _ => (None, file(request)),
+    };
+    Ok(blame::Asked {
+        rev,
+        file,
+        lines,
+        as_json: request.has(&JSON),
+        has_colour,
+    })
+}
+
+fn resolve_asked<'r>(request: &'r Request<'_>) -> Result<resolve::Asked<'r>, String> {
+    let asked = resolve::Asked {
+        names: texts(request.positionals.iter()),
+        from: text(request.values(&table::FROM).next()),
+        write: request.has(&table::WRITE),
+        accept: request.has(&table::ACCEPT_CANDIDATES),
+    };
+    let problem = if asked.accept && asked.from.is_some() {
+        "--accept-candidates and --from were both given: with --from no candidate is looked for."
+    } else if asked.accept && !asked.write {
+        "--accept-candidates says what --write records, and --write was not given."
+    } else {
+        return Ok(asked);
+    };
+    Err(problem.to_string())
 }
 
 fn transcript_asked<'r>(

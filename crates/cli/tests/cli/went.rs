@@ -1,5 +1,6 @@
 //! What a command says whose register somebody deletes while it works (ARCHITECTURE section 5.9).
 
+mod history;
 mod sharing;
 
 use std::cell::Cell;
@@ -31,6 +32,10 @@ impl Recorded {
         // The session goes on, so that there is something to import.
         let more = [CLAUDE, &another_prompt("Thank you.")].concat();
         let transcript = fixture.place("p/s.jsonl", &more);
+        Recorded::of(fixture, transcript)
+    }
+
+    fn of(fixture: Fixture, transcript: String) -> Recorded {
         let register = fixture.register();
         fs::create_dir_all(format!("{register}/state")).unwrap();
         let start = fixture.dir.at("start");
@@ -153,7 +158,8 @@ fn try_every_moment(recorded: &Recorded, arguments: &[&str]) {
     let (_, calls) = recorded.run(arguments, usize::MAX, false);
     let mut said = 0;
     // One moment of a command that only reads is much like the next, so the two kinds of deletion take turns there.
-    let has_lock = ["repair", "pause", "import", "link", "unlink"].contains(&arguments[0]);
+    let has_lock = ["repair", "pause", "import", "link", "unlink"].contains(&arguments[0])
+        || arguments.contains(&"--write");
     let moments = (1..=calls).flat_map(|at| [(at, false), (at, true)]);
     for (at, git_goes_on) in moments.filter(|(at, late)| has_lock || (at % 2 == 0) == *late) {
         let (ran, _) = recorded.run(arguments, at, git_goes_on);

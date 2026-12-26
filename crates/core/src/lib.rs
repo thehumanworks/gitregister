@@ -14,6 +14,7 @@
     )
 )]
 
+pub mod blame;
 pub mod capture;
 pub mod check;
 pub mod detect;

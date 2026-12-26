@@ -348,7 +348,7 @@ fn the_monitor_of_the_user_does_not_run() {
             &["diff-tree", "-r", "HEAD"][..],
             &["cat-file", "-e", ":staged"],
             &["rev-parse", ":staged"],
-            &["rev-list", "--indexed-objects", "--objects"],
+            &["rev-list", "--indexed-objects", "HEAD"],
         ] {
             assert_eq!(host.git(Repo::Code, args, b"").unwrap().status, 0);
             assert!(!ran(), "{args:?}");

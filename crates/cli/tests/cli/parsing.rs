@@ -128,6 +128,54 @@ fn accepted(arguments: &[&str]) -> Read {
     )
 }
 
+const fn one(name: &'static str, required: bool) -> Positional {
+    Positional {
+        place: text(name),
+        required,
+        repeats: false,
+    }
+}
+
+/// Commands with an argument that can be left out, behind the one that cannot and before it.
+const ORDERS: &[Command] = &[
+    command(
+        "share",
+        &[one("remote", true), one("level", false)],
+        &[],
+        false,
+    ),
+    command("blame", &[one("rev", false), one("file", true)], &[], false),
+];
+
+// REQ-INST-005: the help would show an order that is refused when it is typed. The table alone says which one it is.
+#[test]
+fn arguments_stand_in_the_order_of_the_table() {
+    let usage = |at: usize| register_cli::help::command(&ORDERS[at], "x").remove(0);
+    assert_eq!(usage(0), "Usage: x share <remote> [<level>]");
+    assert_eq!(usage(1), "Usage: x blame [<rev>] <file>");
+    let list = register_cli::help::list(ORDERS, "x").join("\n");
+    assert!(list.contains("\n  share <remote> [<level>]  "), "{list}");
+    assert!(list.contains("\n  blame [<rev>] <file>      "), "{list}");
+    let read = |arguments: &[&str]| {
+        let read = parse(ORDERS, &os(arguments));
+        let read = read.map(|request| request.positionals);
+        read.map_err(|refused| refused.error)
+    };
+    for (command, required) in [("share", "remote"), ("blame", "file")] {
+        let name = required;
+        assert_eq!(
+            read(&[command]),
+            Err(UsageError::MissingArgument { name }),
+            "{command}"
+        );
+        assert_eq!(read(&[command, "a"]), Ok(vec![txt("a")]));
+        assert_eq!(read(&[command, "a", "b"]), Ok(vec![txt("a"), txt("b")]));
+        let given = "c".to_string();
+        let too_many = Err(UsageError::TooMany { given });
+        assert_eq!(read(&[command, "a", "b", "c"]), too_many);
+    }
+}
+
 // REQ-INST-005
 #[test]
 fn options_and_arguments_are_read_by_the_table() {

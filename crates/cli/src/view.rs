@@ -270,7 +270,7 @@ fn reason(evidence: &Evidence, from: &str) -> String {
         Evidence::Forge(Forge::GitLab, number) => {
             format!("copied from{from} through merge request {number} on GitLab")
         }
-        Evidence::PatchId => format!("copied from{from}, which makes the same change"),
+        Evidence::PatchId => format!("copied from{from}, which has an equal patch"),
         Evidence::Range => format!("copied from{from}, one of the commits that a person named"),
     }
 }
@@ -355,7 +355,7 @@ mod tests {
                 "forge:gitlab:7",
                 "copied from abc through merge request 7 on GitLab",
             ),
-            ("patch-id", "copied from abc, which makes the same change"),
+            ("patch-id", "copied from abc, which has an equal patch"),
             (
                 "range",
                 "copied from abc, one of the commits that a person named",

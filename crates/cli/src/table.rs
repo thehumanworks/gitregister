@@ -15,6 +15,8 @@ pub enum Action {
     Unlink,
     Show,
     Log,
+    Blame,
+    Resolve,
     Sessions,
     Transcript,
     Redact,
@@ -75,6 +77,9 @@ pub struct Command {
     pub action: Action,
     /// One line for the list of commands.
     pub summary: &'static str,
+    /// In the order in which they are typed, which is the one that the help shows. Mostly the required ones stand first, as in
+    /// `link <commit> <session>`. One that can be left out can also stand before them, as Git has it for
+    /// `blame [<rev>] <file>`. It is then of the same kind as they are, because a value is read by its place.
     pub positionals: &'static [Positional],
     /// Its own options. Those in `GLOBAL` and `JSON` are not among them.
     pub options: &'static [Opt],
@@ -202,6 +207,17 @@ pub const MAX_COUNT: Opt = Opt {
     summary: "The same as -n",
 };
 
+/// Which lines `blame` shows.
+pub const LINES: Opt = Opt {
+    name: "-L",
+    value: Some(Place {
+        name: "start,end",
+        kind: Kind::Text,
+    }),
+    repeats: true,
+    summary: "Only the lines from the first number to the second",
+};
+
 /// Which commits `log` shows.
 pub const AGENT_ONLY: Opt = Opt {
     name: "--agent-only",
@@ -215,6 +231,31 @@ pub const NO_AGENT: Opt = Opt {
     value: None,
     repeats: false,
     summary: "Only commits without a session",
+};
+
+/// The commits that a commit was made from, as a person says.
+pub const FROM: Opt = Opt {
+    name: "--from",
+    value: Some(Place {
+        name: "range",
+        kind: Kind::Text,
+    }),
+    repeats: false,
+    summary: "The commits that the one <commit> was made from",
+};
+
+pub const WRITE: Opt = Opt {
+    name: "--write",
+    value: None,
+    repeats: false,
+    summary: "Record the links, and not only show them",
+};
+
+pub const ACCEPT_CANDIDATES: Opt = Opt {
+    name: "--accept-candidates",
+    value: None,
+    repeats: false,
+    summary: "With --write: record every candidate too",
 };
 
 /// The form in which a transcript is printed.
@@ -355,6 +396,12 @@ const COMMIT: Positional = Positional {
     repeats: false,
 };
 
+/// Commits and ranges.
+const COMMITS_OR_RANGES: Positional = Positional {
+    repeats: true,
+    ..COMMIT
+};
+
 const SESSION: Positional = Positional {
     place: Place {
         name: "session",
@@ -422,14 +469,7 @@ pub const COMMANDS: &[Command] = &[
         name: "show",
         action: Action::Show,
         summary: "Show the sessions of a commit and why",
-        positionals: &[Positional {
-            place: Place {
-                name: "commit",
-                kind: Kind::Text,
-            },
-            required: true,
-            repeats: true,
-        }],
+        positionals: &[COMMITS_OR_RANGES],
         options: &[ALL],
         json: true,
         help: &[
@@ -457,6 +497,45 @@ pub const COMMANDS: &[Command] = &[
             "The sessions are the number of those that are linked, with their agents; then a ~ with the number of those that only the commit's message names; or - for none. '{program} show <commit>' says more.",
             "A long history is written while it is read, so '{program} log | head' does not wait for the whole.",
             "It first records what the hooks have queued, for which it waits a moment when another gitregister command is at work. Beside that it only reads.",
+        ],
+    },
+    Command {
+        name: "blame",
+        action: Action::Blame,
+        summary: "Show the commit and sessions of each line",
+        positionals: &[
+            Positional {
+                place: Place {
+                    name: "rev",
+                    kind: Kind::Text,
+                },
+                required: false,
+                repeats: false,
+            },
+            FILE,
+        ],
+        options: &[LINES],
+        json: true,
+        help: &[
+            "Prints each line of a file with the commit that 'git blame' names for it, and the sessions of that commit: how many are linked, with their agents; then a ~ with the number of those that only its message names; or - for none. '{program} show <commit>' says more.",
+            "Without <rev> it is the file as it is in the working tree, where a line can be 'not committed'. With it, it is the file as that commit has it. A bare repository needs one.",
+            "Git does the work with your settings of blame.*, such as blame.ignoreRevsFile, as your configuration files have them: a setting for one call ('git -c …') does not count. It makes no text conversion, and it does not follow objects that 'git replace' replaced. --json has the numbers of the lines and not their text.",
+            "It first records what the hooks have queued, for which it waits a moment when another gitregister command is at work. Beside that it only reads.",
+        ],
+    },
+    Command {
+        name: "resolve",
+        action: Action::Resolve,
+        summary: "Find and record sessions that no hook could link",
+        positionals: &[COMMITS_OR_RANGES],
+        options: &[FROM, WRITE, ACCEPT_CANDIDATES],
+        json: true,
+        help: &[
+            "For commits that no hook saw being made, as after a cherry-pick or a rebase elsewhere. For each commit it shows the sessions that its message names, and as candidates the linked commits in this clone that have an equal patch, with those of their sessions that it does not have. Of several commits with the same session it is the one with the smallest ID. Equal patches do not prove that one commit was made from the other. A name can also be a range, such as main..HEAD, of at most 1,000 commits.",
+            "With --write it records the sessions that the messages name, and with --accept-candidates also those of every candidate. Without --write it only shows them.",
+            "--from says what one commit was made from, such as the branch of a squash: '{program} resolve HEAD --from main..topic --write' records the sessions of the commits of that range, and nothing else.",
+            "A pair that 'unlink' withdrew is left out, and so is one that a hook or a person linked. Each has its reason in the output. '{program} unlink' takes a link back.",
+            "It first records what the hooks have queued, for which it waits a moment when another gitregister command is at work.",
         ],
     },
     Command {

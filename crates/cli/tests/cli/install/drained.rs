@@ -295,6 +295,7 @@ fn no_command_brings_a_deleted_register_back_with_its_lock() {
             ("init", 2, "somebody deleted the register at this moment"),
             ("uninstall", 0, ""),
             ("pause", 2, "this repository has no register yet"),
+            ("resolve", 2, "this repository has no register yet"),
         ] {
             let fixture = Fixture::with_store("sha1");
             let transcript = fixture.place("p/s.jsonl", CLAUDE);
@@ -302,6 +303,7 @@ fn no_command_brings_a_deleted_register_back_with_its_lock() {
                 "import" => vec![command, transcript.as_str()],
                 "link" | "unlink" => vec![command, "HEAD", session.as_str()],
                 "init" => vec![command, "--no-agents"],
+                "resolve" => vec![command, "HEAD", "--write"],
                 _ => vec![command],
             };
             let mut machine = Disturbed::new(&fixture.code);

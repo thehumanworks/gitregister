@@ -1,6 +1,7 @@
 //! The two machines of the tests: one in memory, and the real one with every call written down.
 
 use std::cell::Cell;
+use std::collections::BTreeSet;
 use std::io::{ErrorKind, Read, empty};
 
 use register_cli::Machine;
@@ -33,6 +34,11 @@ pub struct With<H> {
     pub instead: Vec<(&'static str, Output)>,
     /// Of how many commits Git can print the messages at once before that is too much.
     pub most_messages: usize,
+    /// A command of Git, by what stands in it, and how many lines it can be given at once before its answer is too much.
+    pub too_large: Option<(&'static str, usize)>,
+    /// A command of Git, by what stands in it, and the lines of its input that make it fail. As `diff-tree` it has answered
+    /// for the lines before the first of them then, and has printed the ID of that one if it makes patches.
+    pub broken: Option<(&'static str, BTreeSet<String>)>,
     /// What becomes of what a hook writes.
     pub writes: Writes,
     /// The standard input.
@@ -83,6 +89,8 @@ pub fn fake(host: FakeHost, layout: Result<Layout, HostError>) -> With<FakeHost>
         before_write: None,
         instead: Vec::new(),
         most_messages: usize::MAX,
+        too_large: None,
+        broken: None,
         writes: Writes::Never,
         input: Box::new(empty()),
         ticks: (0, Cell::new(0)),
@@ -103,6 +111,8 @@ pub fn watched(mut host: RealHost) -> With<RealHost> {
         before_write: None,
         instead: Vec::new(),
         most_messages: usize::MAX,
+        too_large: None,
+        broken: None,
         writes: Writes::Never,
         input: Box::new(empty()),
         ticks: (0, Cell::new(0)),
@@ -226,11 +236,37 @@ impl<H: Host> Host for &mut With<H> {
             return Ok(answer.clone());
         }
         let input = String::from_utf8_lossy(stdin).into_owned();
-        if command.contains("%B") && input.lines().count() > self.most_messages {
+        let lines = input.lines().count();
+        let is_too_large = |(part, most): (&str, usize)| command.contains(part) && lines > most;
+        if (command.contains("%B") && lines > self.most_messages)
+            || self.too_large.is_some_and(is_too_large)
+        {
             self.calls.push(command);
             return Err(HostError::OutputTooLarge {
                 program: "git".to_string(),
                 limit: 1,
+            });
+        }
+        let broken = self
+            .broken
+            .as_ref()
+            .filter(|(part, _)| command.contains(part));
+        let place = broken.and_then(|(_, on)| input.lines().position(|line| on.contains(line)));
+        if let Some(place) = place {
+            self.calls.push(command);
+            let before: String = input.split_inclusive('\n').take(place).collect();
+            let mut stdout = Vec::new();
+            if place > 0 {
+                stdout = self.host.git(repo, args, before.as_bytes())?.stdout;
+            }
+            if args.contains(&"-p") {
+                let id = input.split_inclusive('\n').nth(place).unwrap_or_default();
+                stdout.extend_from_slice(id.as_bytes());
+            }
+            return Ok(Output {
+                status: 128,
+                stdout,
+                stderr: b"fatal: a secret\n".to_vec(),
             });
         }
         self.given.push((command.clone(), input));

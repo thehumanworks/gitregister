@@ -73,6 +73,13 @@ fn the_documents_are_those_of_the_examples() {
         0,
     );
     is_like("log", &run(&["log", "-n", "2", "named"]), 0);
+    is_like("blame", &run(&["blame", "HEAD", "file"]), 0);
+    is_like("resolve", &run(&["resolve", "named", "HEAD~1"]), 0);
+    is_like(
+        "resolve-from",
+        &run(&["resolve", "named", "--from", "HEAD~1..HEAD"]),
+        0,
+    );
     is_like("sessions", &run(&["sessions"]), 0);
     is_like(
         "sessions-range",

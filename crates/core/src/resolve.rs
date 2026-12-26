@@ -24,7 +24,7 @@ pub enum Statement<'a> {
     Range(&'a [CommitId]),
 }
 
-/// A commit with the sessions that it has a link to that counts, by session key.
+/// A commit with sessions that it has a link to that counts, by session key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Origin {
     pub commit: CommitId,
@@ -89,8 +89,12 @@ impl Reason {
 pub struct Resolution {
     /// The sessions that the message names and no link records.
     pub named: Vec<NamedSession>,
-    /// The commits with an equal patch that have a session, each once, in the order given. Empty with a range.
+    /// The commits with an equal patch, each once, in the order given, with those of their sessions that did not come to them
+    /// by an equal patch and that the commit does not have. Of several commits with one session, the one with the smallest ID
+    /// has it. Without such a session a commit is not among them. Empty with a range.
     pub candidates: Vec<Origin>,
+    /// The sessions of the candidates that more commits with an equal patch could give, and how many more.
+    pub others: BTreeMap<SessionKey, usize>,
     /// The commits of the range that have a session, each once, in the order given. Empty without a range.
     pub from: Vec<Origin>,
     pub written: Vec<Written>,
@@ -120,7 +124,29 @@ pub fn resolve(
     let is_range = matches!(statement, Statement::Range(_));
     // A commit is no candidate for itself. A range that has it says something that cannot be recorded.
     let is_origin = |origin: &&CommitId| is_range || *origin != commit;
-    let origins = origins(ledger, commits.iter().filter(is_origin));
+    let pairs = ledger.pairs_of_commit(commit);
+    let records = pairs
+        .iter()
+        .map(|pair| (pair.session(), Recorded::of(pair)));
+    let records: BTreeMap<&SessionKey, Recorded<'_>> = records.collect();
+    // The sessions that the commit has by a link that counts, or gets from its message now.
+    let linked = pairs.iter().filter(|pair| is_linked(pair));
+    let mut had: BTreeSet<&SessionKey> = linked.map(Pair::session).collect();
+    let is_withdrawn = |key: &&SessionKey| matches!(records.get(*key), Some(Recorded::Withdrawn));
+    had.extend(said.sessions.iter().filter(|key| !is_withdrawn(key)));
+    let mut origins = origins(ledger, commits.iter().filter(is_origin), |pair| {
+        // Where a person names the commit, every session of it counts.
+        if is_range {
+            is_linked(pair)
+        } else {
+            gives_candidate(pair) && !had.contains(pair.session())
+        }
+    });
+    let others = if is_range {
+        BTreeMap::new()
+    } else {
+        choose_one(&mut origins)
+    };
 
     let trailers = said.sessions.iter().map(|session| Observation {
         session,
@@ -138,11 +164,6 @@ pub fn resolve(
         .map(|one| (one, message_refused))
         .chain(copies.map(|one| (one, refused)));
 
-    let pairs = ledger.pairs_of_commit(commit);
-    let records = pairs
-        .iter()
-        .map(|pair| (pair.session(), Recorded::of(pair)));
-    let records: BTreeMap<&SessionKey, Recorded<'_>> = records.collect();
     let (mut written, mut left_out) = (Vec::new(), Vec::new());
     for (observation, refused) in observations {
         let recorded = records.get(observation.session);
@@ -184,6 +205,7 @@ pub fn resolve(
     Ok(Resolution {
         named: named_sessions(ledger, commit, said),
         candidates,
+        others,
         from,
         written,
         left_out,
@@ -198,19 +220,66 @@ struct Observation<'a> {
     origin: Option<&'a CommitId>,
 }
 
-/// Those of the commits that have a session, each once.
-fn origins<'a>(ledger: &Ledger, commits: impl Iterator<Item = &'a CommitId>) -> Vec<Origin> {
+/// Whether the session of a pair makes its commit a candidate for one with an equal patch. One that came by an equal patch
+/// itself does not: the copies of a commit would become each other's origin.
+pub fn gives_candidate(pair: &Pair) -> bool {
+    let mut links = pair.links().iter();
+    links.any(|link| link.evidence() != [Evidence::PatchId])
+}
+
+/// Whether a pair has a link that counts.
+fn is_linked(pair: &Pair) -> bool {
+    !pair.links().is_empty()
+}
+
+/// Those of the commits that have a session of a pair that `counts`, each once.
+fn origins<'a>(
+    ledger: &Ledger,
+    commits: impl Iterator<Item = &'a CommitId>,
+    counts: impl Fn(&Pair) -> bool,
+) -> Vec<Origin> {
     let mut seen = BTreeSet::new();
     let each_once = commits.filter(|commit| seen.insert(*commit));
     let all = each_once.map(|commit| {
         let pairs = ledger.pairs_of_commit(commit);
-        let linked = pairs.iter().filter(|pair| !pair.links().is_empty());
+        let linked = pairs.iter().filter(|pair| counts(pair));
         Origin {
             commit: commit.clone(),
             sessions: linked.map(|pair| pair.session().clone()).collect(),
         }
     });
     all.filter(|origin| !origin.sessions.is_empty()).collect()
+}
+
+/// Leaves each session to the one of the commits with the smallest ID, whatever order they have, so that two clones choose the
+/// same, and gives the sessions that others had too, with the number of those.
+fn choose_one(origins: &mut Vec<Origin>) -> BTreeMap<SessionKey, usize> {
+    let mut chosen: BTreeMap<SessionKey, (CommitId, usize)> = BTreeMap::new();
+    for Origin { commit, sessions } in &*origins {
+        for session in sessions {
+            match chosen.get_mut(session) {
+                Some((first, others)) => {
+                    *others = others.saturating_add(1);
+                    let smallest = commit.min(&*first).clone();
+                    *first = smallest;
+                }
+                None => {
+                    chosen.insert(session.clone(), (commit.clone(), 0));
+                }
+            }
+        }
+    }
+    for Origin { commit, sessions } in &mut *origins {
+        sessions.retain(|session| {
+            let first = chosen.get(session);
+            first.is_some_and(|(first, _)| first == commit)
+        });
+    }
+    origins.retain(|origin| !origin.sessions.is_empty());
+    let others = chosen
+        .into_iter()
+        .map(|(session, (_, count))| (session, count));
+    others.filter(|(_, count)| *count > 0).collect()
 }
 
 /// What the ledger says of the commit and a session, as far as it stands in the way of an observation. It is made once for

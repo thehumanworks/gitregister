@@ -53,6 +53,21 @@ fn every_character_is_shown_as_it_is_or_as_its_number() {
     assert_eq!(escaped, 32 + 33 + 2 + 3 + 5 + 4 + 3 + 5 + 1 + 3 + 128);
 }
 
+// REQ-QUERY-003, REQ-NFR-008: a line of a file keeps its tabs, and nothing else of what the list has.
+#[test]
+fn a_line_of_a_file_keeps_its_tabs_and_no_other_control() {
+    let shown = Safe::line("\t\tif x {\t// \u{1b}[31m\r");
+    assert_eq!(shown.as_str(), "\t\tif x {\t// \\u{1b}[31m\\u{d}");
+    for c in every_character() {
+        let text = format!("a{c}b");
+        let expected = match c {
+            '\t' => text.clone(),
+            _ => Safe::escape(&text).to_string(),
+        };
+        assert_eq!(Safe::line(&text).as_str(), expected);
+    }
+}
+
 // REQ-NFR-008: every byte, as the text that a tolerant reader makes of it.
 #[test]
 fn no_byte_reaches_a_terminal_as_a_control() {

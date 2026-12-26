@@ -133,8 +133,8 @@ fn nothing_linked_and_withdrawn_links() {
     let fixture = Fixture::with_store("sha256");
     let head = fixture.id("HEAD");
     let hint = format!(
-        "  'gitregister resolve {}' looks for commits that make the same change\n",
-        &head[..12]
+        "  'gitregister resolve {}' looks for commits with an equal patch\n",
+        head
     );
     let nothing = format!("{}  two\n  no sessions linked\n{hint}", &head[..12]);
     assert_eq!(fixture.ok(&["show", "HEAD"]), nothing);
@@ -407,7 +407,7 @@ fn records_of_a_newer_version_are_mentioned() {
     assert_eq!(
         out,
         format!(
-            "{0}  two\n  no sessions linked\n  'gitregister resolve {0}' looks for commits that make the same change\n  {says}\n",
+            "{0}  two\n  no sessions linked\n  'gitregister resolve {one}' looks for commits with an equal patch\n  {says}\n",
             &one[..12]
         )
     );

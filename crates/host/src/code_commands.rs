@@ -7,11 +7,15 @@
 //!
 //! `log` reads too, and is not on the list: it runs in the one form that prints a reflog.
 //!
+//! `blame` is no plumbing command and runs in one form alone, which is built to write nothing (section 5.7). `diff-tree`
+//! for `resolve` runs in two forms.
+//!
 //! There are two exceptions to reading, both in the configuration of the repository: `init` and `uninstall` set and remove
 //! the four hooks of gitregister (ARCHITECTURE section 5.9), and `share` and `fetch` set what gitregister does with a remote
 //! (section 5.5): the keys `share`, `fetch` and `commits` below `register.<remote>`. Nothing else in it is written.
 
 use register_core::event::RemoteName;
+use register_core::ids::CommitId;
 use register_core::install::git::Hook;
 use register_core::sync::Level;
 use register_core::sync::transport::{Command, Operation};
@@ -135,6 +139,92 @@ fn sets_own_remote(args: &[&str]) -> bool {
     is_value && RemoteName::new(remote).is_some()
 }
 
+/// How a blame starts (ARCHITECTURE section 5.7). It is no plumbing command: without these settings it can start the
+/// file-system daemon or a program that the configuration names, wait for a pipe, and write objects and a ref.
+const BLAME: [&str; 9] = [
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "mailmap.file=",
+    "-c",
+    "mailmap.blob=",
+    "blame",
+    "--porcelain",
+    "--no-textconv",
+];
+
+/// Whether a command is a blame of one file, of which only the lines, the commit and the path are free.
+fn is_blame(args: &[&str]) -> bool {
+    let Some(mut rest) = args.strip_prefix(&BLAME[..]) else {
+        return false;
+    };
+    while let ["-L", lines, after @ ..] = rest {
+        let is_number = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+        let ends = lines.split_once(',');
+        if !ends.is_some_and(|(start, end)| is_number(start) && is_number(end)) {
+            return false;
+        }
+        rest = after;
+    }
+    match rest {
+        ["--", _] => true,
+        [commit, "--", _] => CommitId::new(commit).is_some(),
+        _ => false,
+    }
+}
+
+/// Whether a command lists the objects of a path in the history of a commit, with those that are not here. It says what a
+/// blame in a partial clone lacks, and nothing else lists the objects of the user's repository.
+fn lists_missing(args: &[&str]) -> bool {
+    match args {
+        ["rev-list", "--objects", "--missing=print", commit, "--", _] => {
+            CommitId::new(commit).is_some()
+        }
+        _ => false,
+    }
+}
+
+/// How the files that each commit on standard input changes are listed for `resolve` (ARCHITECTURE sections 5.7 and 7.1).
+/// `diff-tree` reads the index, and with it the program or the daemon that `core.fsmonitor` asks for.
+const CHANGED_FILES: [&str; 9] = [
+    "-c",
+    "core.fsmonitor=false",
+    "diff-tree",
+    "--stdin",
+    "--root",
+    "-r",
+    "-z",
+    "--no-renames",
+    "--ignore-submodules=none",
+];
+
+/// How the patches of the commits on standard input are made for `patch-id`. `patch-id` counts the lines of a change by
+/// their first character, which `diff.suppressBlankEmpty` takes from an empty one.
+const PATCHES: [&str; 14] = [
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "diff.suppressBlankEmpty=false",
+    "diff-tree",
+    "--stdin",
+    "--root",
+    "-r",
+    "-p",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-renames",
+    "--full-index",
+    "--ignore-submodules=none",
+];
+
+/// Whether a command is one of those two without the settings that belong to it, or makes the patches of many commits in
+/// another way.
+fn compares_without_settings(args: &[&str]) -> bool {
+    let has = |option| args.contains(&option);
+    let makes_patches = args.first() == Some(&"diff-tree") && has("--stdin") && has("-p");
+    makes_patches || CHANGED_FILES.ends_with(args)
+}
+
 /// Options with which some of those commands run programs that the configuration of the repository names.
 const RUN_PROGRAMS: [&str; 3] = ["--textconv", "--ext-diff", "--filters"];
 
@@ -195,14 +285,19 @@ pub(crate) fn check(repo: Repo, args: &[&str]) -> Result<(), HostError> {
         let is_named = |option: &str| name == option || (is_short && option.starts_with(name));
         RUN_PROGRAMS.into_iter().any(is_named)
     };
-    let is_refused = |arg: &&str| writes_a_file(arg) || runs_a_program(arg);
+    let lists_objects = |arg: &&str| command == "rev-list" && arg.starts_with("--objects");
+    let is_refused = |arg: &&str| writes_a_file(arg) || runs_a_program(arg) || lists_objects(arg);
     if repo == Repo::Store
         || args == HOOK_PROBE
         || reads_reflog(args)
         || changes_own_hook(args)
         || sets_own_remote(args)
+        || is_blame(args)
+        || lists_missing(args)
+        || args == CHANGED_FILES
+        || args == PATCHES
         || transport(repo, args).is_some()
-        || (reads && !args.iter().any(is_refused))
+        || (reads && !args.iter().any(is_refused) && !compares_without_settings(args))
     {
         return Ok(());
     }

@@ -1,0 +1,91 @@
+//! Asks Git about many commits at once, some of which it cannot compare, for [`super::compare`] (ARCHITECTURE section 5.7).
+
+use register_core::ids::CommitId;
+use register_host::{Host, HostError, Repo};
+
+use super::compare::Obstacle;
+use super::printed::Reached;
+use crate::advice;
+use crate::code::Code;
+
+/// One of the two commands, and what its answer says when Git fails.
+pub struct Ask<'a> {
+    pub command: &'a [&'a str],
+    pub reached: fn(&[u8], &[CommitId]) -> Reached,
+    /// How often Git can fail. Then nothing is known of the commits that are left.
+    pub most_failures: usize,
+}
+
+/// What is done with an answer about some commits: what Git printed, or why there is nothing.
+pub type Take<'t, H> =
+    dyn FnMut(&mut Code<'_, H>, &[CommitId], Result<&[u8], Obstacle>) -> Result<(), String> + 't;
+
+impl Ask<'_> {
+    /// Runs the command for these commits and gives `take` its answers, each commit once. Git ends at a commit on which it
+    /// fails, and is started again for those after it. An answer that is too large is asked for in parts.
+    pub fn each<H: Host>(
+        &self,
+        code: &mut Code<'_, H>,
+        ids: &[CommitId],
+        take: &mut Take<'_, H>,
+    ) -> Result<(), String> {
+        let mut left = ids;
+        let mut failures = 0;
+        // How many commits an answer has room for, as far as is known.
+        let mut room = ids.len();
+        // How many to ask about while the commit is looked for on which Git failed without a word about it.
+        let mut looking = None;
+        while !left.is_empty() {
+            if failures == self.most_failures {
+                return take(code, left, Err(Obstacle::NotReached));
+            }
+            let count = looking.unwrap_or(room).clamp(1, left.len());
+            let (part, after) = left.split_at(count);
+            let output = code.machine().git(Repo::Code, self.command, &lines(part));
+            let printed = match output {
+                Ok(output) if output.status == 0 => {
+                    take(code, part, Ok(&output.stdout))?;
+                    left = after;
+                    // Those were commits that change nothing.
+                    looking = looking.map(|_| count.saturating_mul(2));
+                    if looking.is_none() {
+                        room = room.saturating_mul(2);
+                    }
+                    continue;
+                }
+                Ok(output) => output.stdout,
+                Err(HostError::OutputTooLarge { .. }) => {
+                    looking = None;
+                    room = count / 2;
+                    if count == 1 {
+                        take(code, part, Err(Obstacle::TooLarge))?;
+                        left = after;
+                        room = 1;
+                    }
+                    continue;
+                }
+                Err(error) => return Err(advice::of_host(&error, code.program())),
+            };
+            failures += 1;
+            let reached = (self.reached)(&printed, part);
+            let (done, rest) = part.split_at(reached.done);
+            if !done.is_empty() {
+                take(code, done, Ok(&printed[..reached.bytes]))?;
+            }
+            left = &left[reached.done..];
+            looking = Some(1);
+            if reached.is_next && !rest.is_empty() {
+                take(code, &rest[..1], Err(Obstacle::NoPatch))?;
+                left = &left[1..];
+                looking = None;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A line for each commit, as the commands take them.
+pub fn lines(ids: &[CommitId]) -> Vec<u8> {
+    let lines = ids.iter().flat_map(|id| [id.as_str(), "\n"]);
+    lines.collect::<String>().into_bytes()
+}

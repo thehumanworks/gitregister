@@ -5,7 +5,7 @@ use register_core::json::Json;
 use register_core::ledger::Ledger;
 use register_core::plan::{StorePlan, Word};
 use register_core::query::{Standing, session_facts};
-use register_core::record::RecordError;
+use register_core::record::{Record, RecordError};
 use register_host::{Applied, HostError, Layout, LedgerPart, Locked};
 use register_render::terminal::Safe;
 
@@ -39,6 +39,9 @@ struct Done {
     is_purged: bool,
     may_be_incomplete: bool,
 }
+
+/// What stands behind a session that is recorded although there is nothing to read of it.
+pub const PURGED: &str = "  (the content of the session was purged)";
 
 /// The answer of `gitregister link` and of `gitregister unlink`.
 pub fn run(
@@ -79,10 +82,7 @@ fn record(
         // Only now, when there is something to write (ARCHITECTURE section 4.1).
         machine.ensure_store().map_err(of_host)?;
     }
-    let lock = take_lock(machine, &layout, program)?;
-    let written = write(machine, &layout, wish, &commit.id, &session, lock, program);
-    // The system releases it when this program ends, if this fails.
-    let _ = machine.unlock(&layout.lock());
+    let written = write(machine, &layout, wish, &commit.id, &session, program);
     // `place::with_register` does not know of a register that this has made.
     if let Some(problem) = no_register(machine, program) {
         return Err(problem);
@@ -91,28 +91,21 @@ fn record(
     Ok((commit, session, done))
 }
 
-/// Records what the person says of the session that `name` names, unless the ledger says it already. `lock` is held from
-/// before this reads the store.
+/// Records what the person says of the session that `name` names, unless the ledger says it already.
 fn write(
     machine: &mut impl Machine,
     layout: &Layout,
     wish: Wish,
     commit: &CommitId,
     name: &Name,
-    lock: Locked,
     program: &str,
 ) -> Result<(SessionKey, Done), String> {
-    let now = Time::new(machine.now() / 1_000_000_000)
-        .ok_or("the clock of this machine is wrong, and a record needs the time. Set it right.")?;
-    let of_store = |error| advice::of_store(&error, program);
-    for _ in 0..TRIES {
-        let head = open(machine, layout).ledger_head().map_err(of_store)?;
-        let session = &named(machine, layout, head.as_ref(), name, program)?;
-        let mut store = open(machine, layout);
-        let part = match &head {
-            Some(head) => store
+    transaction(machine, layout, program, |machine, head, now| {
+        let session = &named(machine, layout, head, name, program)?;
+        let part = match head {
+            Some(head) => open(machine, layout)
                 .read_ledger_part(head, std::slice::from_ref(commit), &[session.id().clone()])
-                .map_err(of_store)?,
+                .map_err(|error| advice::of_store(&error, program))?,
             None => LedgerPart {
                 ledger: Ledger::new(),
                 has_unknown_classes: false,
@@ -136,12 +129,53 @@ fn write(
             is_purged: matches!(facts.standing, Standing::Purged { .. }),
             may_be_incomplete: part.has_unknown_classes || ledger.unknown_format() > 0,
         };
+        Ok((records, (session.clone(), done)))
+    })
+}
+
+/// The time that a record gets now.
+pub fn now(machine: &impl Machine) -> Result<Time, String> {
+    let now = Time::new(machine.now() / 1_000_000_000);
+    now.ok_or_else(|| {
+        "the clock of this machine is wrong, and a record needs the time. Set it right.".to_string()
+    })
+}
+
+/// Adds records to the ledger in one commit, under the lock of the store. `plan` gets the ledger as it is then, by its commit,
+/// and gives the records and the answer. It is asked again when somebody without a lock came between. Without a record
+/// nothing is written.
+pub fn transaction<M: Machine, T>(
+    machine: &mut M,
+    layout: &Layout,
+    program: &str,
+    mut plan: impl FnMut(&mut M, Option<&CommitId>, Time) -> Result<(Vec<Record>, T), String>,
+) -> Result<T, String> {
+    let lock = take_lock(machine, layout, program)?;
+    let done = with_lock(machine, layout, lock, program, &mut plan);
+    // The system releases it when this program ends, if this fails.
+    let _ = machine.unlock(&layout.lock());
+    done
+}
+
+/// The same with the lock, which is held from before this reads the store.
+fn with_lock<M: Machine, T>(
+    machine: &mut M,
+    layout: &Layout,
+    lock: Locked,
+    program: &str,
+    plan: &mut impl FnMut(&mut M, Option<&CommitId>, Time) -> Result<(Vec<Record>, T), String>,
+) -> Result<T, String> {
+    let now = now(machine)?;
+    let of_store = |error| advice::of_store(&error, program);
+    for _ in 0..TRIES {
+        let head = open(machine, layout).ledger_head().map_err(of_store)?;
+        let (records, done) = plan(machine, head.as_ref(), now)?;
         if records.is_empty() {
-            return Ok((session.clone(), done));
+            return Ok(done);
         }
         let plan = StorePlan::records(head, now, Word::Records, records);
-        match store.apply(&plan, lock).map_err(of_store)? {
-            Applied::Done(_) => return Ok((session.clone(), done)),
+        match open(machine, layout).apply(&plan, lock).map_err(of_store)? {
+            Applied::Done(_) => return Ok(done),
             Applied::Moved => {}
         }
     }
@@ -194,7 +228,7 @@ fn answer(wish: Wish, commit: &Commit, session: &SessionKey, done: &Done) -> Ans
         );
     }
     if done.is_purged {
-        line.push_str("  (the content of the session was purged)");
+        line.push_str(PURGED);
     }
     let mut lines = vec![line];
     if done.may_be_incomplete {

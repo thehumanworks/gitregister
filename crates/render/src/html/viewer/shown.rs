@@ -124,7 +124,7 @@ fn reason(evidence: &Evidence, from: &str) -> String {
         Evidence::Forge(Forge::GitLab, number) => {
             format!("{from} through merge request {number} on GitLab")
         }
-        Evidence::PatchId => format!("{from}, which makes the same change"),
+        Evidence::PatchId => format!("{from}, which has an equal patch"),
         Evidence::Range => format!("{from}, one of the commits that a person named"),
     }
 }

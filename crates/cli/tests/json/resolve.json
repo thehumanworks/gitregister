@@ -1,0 +1,54 @@
+{
+  "commits": [
+    {
+      "id": "f11e771498f817cb3b968debf1afbd124e5419f9",
+      "subject": "three",
+      "named": [
+        {
+          "key": "codex:picked",
+          "id": "5b4c48df01a3300431b656ec646c31b11b308113a1c5144e2fd310ea8a4de805",
+          "hasEntry": false
+        },
+        {
+          "key": "my-agent:run_42",
+          "id": "1359cf0ba013b68bd74f3887b7a5ff2eea5ff8aa9e24e0605afef766eb9c54c5",
+          "hasEntry": true
+        }
+      ],
+      "candidates": [],
+      "from": [],
+      "written": [
+        {
+          "session": {
+            "key": "codex:picked",
+            "id": "5b4c48df01a3300431b656ec646c31b11b308113a1c5144e2fd310ea8a4de805"
+          },
+          "evidence": "trailer"
+        },
+        {
+          "session": {
+            "key": "my-agent:run_42",
+            "id": "1359cf0ba013b68bd74f3887b7a5ff2eea5ff8aa9e24e0605afef766eb9c54c5"
+          },
+          "evidence": "trailer"
+        }
+      ],
+      "leftOut": [],
+      "mayBeIncomplete": false
+    },
+    {
+      "id": "2d803824fdb27cc18249512a7e7c64be1eedb787",
+      "subject": "one",
+      "named": [],
+      "candidates": [],
+      "from": [],
+      "written": [],
+      "leftOut": [],
+      "mayBeIncomplete": false
+    }
+  ],
+  "rangeIsCut": false,
+  "isWritten": false,
+  "candidatesNotSearched": false,
+  "queueNotRead": false
+}

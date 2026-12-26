@@ -216,9 +216,10 @@ fn incomplete(request: &Request<'static>) -> Option<UsageError> {
     let expected = request
         .command
         .map_or(&[][..], |command| command.positionals);
-    let next = expected.get(request.positionals.len())?;
-    let name = next.place.name;
-    (next.required && !is_answered_without).then_some(UsageError::MissingArgument { name })
+    // One that can be left out can stand before one that cannot, so they are counted.
+    let mut required = expected.iter().filter(|one| one.required);
+    let name = required.nth(request.positionals.len())?.place.name;
+    (!is_answered_without).then_some(UsageError::MissingArgument { name })
 }
 
 /// Takes an argument that is no option: the command, or what the command works on.

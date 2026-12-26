@@ -222,15 +222,14 @@ fn the_log_of_a_history() {
         let short = |id: &str| id[..12].to_string();
         let run = repo.register(&["show", &tidy, &port]);
         let expected = format!(
-            "{0}  Tidy\n  no sessions linked\n  'gitregister resolve {0}' looks for commits that make the same change\n\n{1}  Port it\n  no sessions linked\n  {CODEX}  named in the message, not recorded\n  {RUN_7}  named in the message, not recorded\n    'gitregister resolve {1} --write' records them\n",
+            "{0}  Tidy\n  no sessions linked\n  'gitregister resolve {tidy}' looks for commits with an equal patch\n\n{1}  Port it\n  no sessions linked\n  {CODEX}  named in the message, not recorded\n  {RUN_7}  named in the message, not recorded\n    'gitregister resolve {port} --write' records them\n",
             short(&tidy),
             short(&port)
         );
         assert_eq!(run.ok().out(), expected);
         let run = repo.register(&["show", &both]);
         let ends = format!(
-            "  {CLAUDE}  named in the message, not recorded\n    'gitregister resolve {} --write' records it\n",
-            short(&both)
+            "  {CLAUDE}  named in the message, not recorded\n    'gitregister resolve {both} --write' records it\n"
         );
         assert!(run.ok().out().ends_with(&ends), "{}", run.describe());
         run.hides("no sessions linked").hides("looks for commits");
@@ -281,8 +280,7 @@ fn a_cherry_picked_commit_names_its_session() {
         .ok()
         .says("  no sessions linked\n")
         .says(&format!(
-            "  {RUN_1}  named in the message, not recorded\n    'gitregister resolve {} --write' records it\n",
-            &copy[..12]
+            "  {RUN_1}  named in the message, not recorded\n    'gitregister resolve {copy} --write' records it\n"
         ));
 
     // The user says that it has nothing to do with this commit.

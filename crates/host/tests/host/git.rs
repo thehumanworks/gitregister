@@ -972,3 +972,281 @@ fn the_configuration_takes_what_is_done_with_a_remote() {
         assert_eq!(read, format!("{value}\n"));
     }
 }
+
+/// The form of `blame` that runs, up to what is free in it.
+const BLAME: [&str; 9] = [
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "mailmap.file=",
+    "-c",
+    "mailmap.blob=",
+    "blame",
+    "--porcelain",
+    "--no-textconv",
+];
+
+// REQ-STORE-004, ARCHITECTURE section 7.1: `blame` runs in one form, and the list of missing objects in another. Any other
+// one could write, start a program, or wait.
+#[test]
+fn a_blame_and_the_list_of_what_it_lacks_run_in_one_form() {
+    for format in ["sha1", "sha256"] {
+        let dir = TempDir::new();
+        let code = dir.at("code");
+        make_repository(&code, format);
+        let before = Footprint::of(&code);
+        let (mut host, mut fake) = (host(&code), FakeHost::new());
+        let head = git(&code, &["rev-parse", "HEAD"]);
+        let head = head.trim();
+        let accepted: [&[&str]; 6] = [
+            &["--", "file"],
+            &["-L", "1,1", "--", "file"],
+            &["-L", "1,1", "-L", "1,2", "--", "file"],
+            &[head, "--", "file"],
+            &["-L", "1,1", head, "--", "file"],
+            &[head, "--", "--output=x"],
+        ];
+        for rest in accepted {
+            let args = [&BLAME[..], rest].concat();
+            let status = status(&mut host, Repo::Code, &args);
+            let is_there = rest.last() == Some(&"file");
+            assert_eq!(status == 0, is_there, "{args:?} {status}");
+            // The fake one has no answer for it, and takes it.
+            let answer = fake.git(Repo::Code, &args, b"");
+            assert!(!matches!(answer, Err(HostError::NotReading { .. })));
+        }
+        let list = ["rev-list", "--objects", "--missing=print", head, "--"];
+        let list = [&list[..], &["file"]].concat();
+        let listed = ask(&mut host, Repo::Code, &list, b"");
+        assert!(listed.starts_with(head) && listed.contains(" file\n"));
+
+        let (short, large) = (&head[..12], head.to_ascii_uppercase());
+        let mut refused: Vec<Vec<&str>> = Vec::new();
+        for rest in [
+            &["file"][..],
+            &["--"],
+            &["--", "file", "staged"],
+            &["HEAD", "--", "file"],
+            &[short, "--", "file"],
+            &[&large, "--", "file"],
+            &["--all", "--", "file"],
+            &["^", head, "--", "file"],
+            &[head, head, "--", "file"],
+            &["--", "file", head],
+            &[head, "-L", "1,1", "--", "file"],
+            &["-L", "--", "file"],
+            &["-L", "1", "--", "file"],
+            &["-L", "1,", "--", "file"],
+            &["-L", ",1", "--", "file"],
+            &["-L", "1,1,1", "--", "file"],
+            &["-L", "1,+1", "--", "file"],
+            &["-L", "/x/,1", "--", "file"],
+            &["-L", ":main:file", "--", "file"],
+            &["-L", "1,\u{661}", "--", "file"],
+            &["-L1,1", "--", "file"],
+            &["--textconv", "--", "file"],
+            &["--contents", "file", "--", "file"],
+            &["--contents=file", "--", "file"],
+            &["-S", "file", "--", "file"],
+            &["--ignore-revs-file=x", "--", "file"],
+            &["-w", "--", "file"],
+        ] {
+            refused.push([&BLAME[..], rest].concat());
+        }
+        // Without one of its fixed words, with another value, or in another order.
+        for at in 0..BLAME.len() {
+            let mut args = [&BLAME[..], &["--", "file"]].concat();
+            args.remove(at);
+            refused.push(args);
+        }
+        for (at, word) in [
+            (1, "core.fsmonitor=true"),
+            (1, "alias.blame=!touch x"),
+            (3, "mailmap.file=x"),
+            (5, "mailmap.blob=x"),
+            (6, "annotate"),
+            (7, "--line-porcelain"),
+            (8, "--textconv"),
+        ] {
+            let mut args = [&BLAME[..], &["--", "file"]].concat();
+            args[at] = word;
+            refused.push(args);
+        }
+        let more = ["-c", "core.pager=x"];
+        refused.push([&more, &BLAME[..], &["--", "file"]].concat());
+        refused.push(vec!["blame", "--porcelain", "--no-textconv", "--", "file"]);
+        refused.push(vec!["blame", "file"]);
+        for list in [
+            &["rev-list", "--objects", head][..],
+            &["rev-list", "--objects", "--missing=print", head],
+            &["rev-list", "--objects", "--missing=print", head, "--"],
+            &[
+                "rev-list",
+                "--objects",
+                "--missing=print",
+                "HEAD",
+                "--",
+                "file",
+            ],
+            &[
+                "rev-list",
+                "--objects",
+                "--missing=print",
+                short,
+                "--",
+                "file",
+            ],
+            &[
+                "rev-list",
+                "--missing=print",
+                "--objects",
+                head,
+                "--",
+                "file",
+            ],
+            &[
+                "rev-list",
+                "--objects",
+                "--missing=allow-any",
+                head,
+                "--",
+                "file",
+            ],
+            &[
+                "rev-list",
+                "--objects",
+                "--missing=print",
+                head,
+                "--",
+                "file",
+                "x",
+            ],
+            &[
+                "rev-list",
+                "--objects",
+                "--missing=print",
+                "--all",
+                "--",
+                "file",
+            ],
+            &[
+                "rev-list",
+                "--objects-edge",
+                "--missing=print",
+                head,
+                "--",
+                "file",
+            ],
+            &["rev-list", "--objects-edge-aggressive", head],
+            &["rev-list", "--stdin", "--objects"],
+        ] {
+            refused.push(list.to_vec());
+        }
+        for args in refused {
+            let command = args[0].to_string();
+            let refusal = Err(HostError::NotReading { command });
+            assert_eq!(host.git(Repo::Code, &args, b""), refusal, "{args:?}");
+            assert_eq!(fake.git(Repo::Code, &args, b""), refusal, "{args:?}");
+        }
+        assert_eq!(Footprint::of(&code), before);
+    }
+}
+
+/// Which files each commit on standard input changes.
+const CHANGED_FILES: [&str; 9] = [
+    "-c",
+    "core.fsmonitor=false",
+    "diff-tree",
+    "--stdin",
+    "--root",
+    "-r",
+    "-z",
+    "--no-renames",
+    "--ignore-submodules=none",
+];
+
+/// The patch of each of them.
+const PATCHES: [&str; 14] = [
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "diff.suppressBlankEmpty=false",
+    "diff-tree",
+    "--stdin",
+    "--root",
+    "-r",
+    "-p",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-renames",
+    "--full-index",
+    "--ignore-submodules=none",
+];
+
+// REQ-STORE-004, REQ-LINEAGE-003, ARCHITECTURE section 7.1: the two calls that `resolve` compares commits with run as they
+// are written there. Any other could start a program, or give patches that depend on the settings of the user.
+#[test]
+fn the_changes_of_many_commits_are_listed_in_two_forms() {
+    for format in ["sha1", "sha256"] {
+        let dir = TempDir::new();
+        let code = dir.at("code");
+        make_repository(&code, format);
+        // Programs that Git would run for a change, for the index, and for the text of a file.
+        let program = dir.at("program");
+        let ran = put_hook(&program);
+        git(&code, &["config", "core.fsmonitor", &program]);
+        git(&code, &["config", "diff.external", &program]);
+        git(&code, &["config", "diff.x.textconv", &program]);
+        fs::write(format!("{code}/.git/info/attributes"), "* diff=x\n").unwrap();
+        let head = git(&code, &["rev-parse", "HEAD"]);
+        let before = Footprint::of(&code);
+        let (mut host, mut fake) = (host(&code), FakeHost::new());
+        // The commands of the test ran it.
+        let _ = fs::remove_file(&ran);
+        let files = ask(&mut host, Repo::Code, &CHANGED_FILES, head.as_bytes());
+        assert!(files.starts_with(&format!("{}\0:", head.trim())), "{files}");
+        let patches = ask(&mut host, Repo::Code, &PATCHES, head.as_bytes());
+        assert!(patches.starts_with(&head) && patches.contains("\ndiff --git a/"));
+        assert!(!Path::new(&ran).exists(), "a program ran");
+        for form in [&CHANGED_FILES[..], &PATCHES] {
+            // The fake one has no answer for it, and takes it.
+            let answer = fake.git(Repo::Code, form, b"");
+            assert!(!matches!(answer, Err(HostError::NotReading { .. })));
+        }
+
+        let mut refused: Vec<Vec<&str>> = Vec::new();
+        for form in [&CHANGED_FILES[..], &PATCHES] {
+            // Without one of its words, with one more, with another value, or in another order.
+            for at in 0..form.len() {
+                let mut args = form.to_vec();
+                args.remove(at);
+                refused.push(args);
+            }
+            for more in ["HEAD", "--", "--textconv", "--ext-diff", "--output=x", "-m"] {
+                refused.push([form, &[more]].concat());
+            }
+            refused.push([&["-c", "diff.external=x"], form].concat());
+            let mut on = form.to_vec();
+            on[1] = "core.fsmonitor=true";
+            refused.push(on);
+            let mut other = form.to_vec();
+            other.swap(form.len() - 1, form.len() - 2);
+            refused.push(other);
+            let mut hidden = form.to_vec();
+            hidden[form.len() - 1] = "--ignore-submodules=all";
+            refused.push(hidden);
+        }
+        // Without its settings.
+        refused.push(CHANGED_FILES[2..].to_vec());
+        refused.push(PATCHES[2..].to_vec());
+        refused.push(PATCHES[4..].to_vec());
+        refused.push(vec!["diff-tree", "--stdin", "-p"]);
+        for args in refused {
+            let command = args.first().copied().unwrap_or_default().to_string();
+            let refusal = Err(HostError::NotReading { command });
+            assert_eq!(host.git(Repo::Code, &args, b""), refusal, "{args:?}");
+            assert_eq!(fake.git(Repo::Code, &args, b""), refusal, "{args:?}");
+        }
+        assert_eq!(Footprint::of(&code), before);
+    }
+}

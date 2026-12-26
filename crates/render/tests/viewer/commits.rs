@@ -305,7 +305,7 @@ fn every_tag_has_the_words_of_show() {
         (
             Derived,
             "patch-id",
-            "derived: copied from 222222222222, which makes the same change",
+            "derived: copied from 222222222222, which has an equal patch",
         ),
         (
             Derived,
