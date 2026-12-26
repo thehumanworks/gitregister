@@ -16,7 +16,7 @@ Where: `crates/core/src/link/tool_commit.rs`. The reader of the lines is a pure 
 
 ## Files
 May create or change: `crates/core/src/link/**`, `crates/core/tests/link/**` (or where the tests of the link decision are), `tests/e2e/tests/attribution.rs` (one test added, none changed), `docs/plan/reports/M3-10-tool-commit-output.md`
-Also (added 2026-12-26, because the decision gets only the hex words of an output and `SessionFacts::read` rebuilds them for every caller): `crates/core/src/link/words.rs` carries one bit, set by `HexWords::of`, and `crates/core/src/drain/facts.rs` with `crates/core/tests/drain/facts.rs` carries it through the cache as the optional key `made` (FORMATS 6, row `facts`).
+Also (added 2026-12-26, because the decision gets only the hex words of an output and `SessionFacts::read` rebuilds them for every caller): `crates/core/src/link/words.rs` carries one bit, set by `HexWords::of`, and `crates/core/src/drain/facts.rs` with `crates/core/tests/drain/facts.rs` carries it through the cache as the optional key `made` (FORMATS 6, row `facts`). And `decide` in `crates/core/src/drain/commits.rs` with its tests: the words of a command are set aside while any open session is behind, the maker included (ARCHITECTURE 5.2, Decided again), because a drain that a person's `post-commit` starts sees the agent's call still open.
 Must not change: the rest of the drain, the adapters, the evidence grammar (FORMATS 3).
 
 ## Acceptance

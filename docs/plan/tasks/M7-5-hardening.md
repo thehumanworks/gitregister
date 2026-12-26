@@ -89,5 +89,7 @@ Must not change: formats (`docs/spec/FORMATS.md` is the architect's: a format qu
 41. A commit that waits for a transcript that is only begun (packet M3-18) costs more Git in each round that looks at it: 33 processes where the round took 22 before, and one read of the silent file (audit of M3-18). Find what the 11 are and whether a round that learns nothing new can do without them.
 42. A session that was captured before, whose last event is a start and whose transcript is now empty or shorter than the capture, makes every start of the drain work (21 Git processes, one lock, one read, measured four times in a row) for as long as a commit with its marker waits, up to a day: `has_changed` in `crates/cli/src/drain/news.rs` stays true while the file differs from the capture (audit of M3-18; the same before that packet). This breaks "costs nothing until there is news" (REQ-NFR-004): remember what was looked at, not only what was captured.
 
+43. A call that is still open while its session's transcript already reaches past the commit (several calls at once, where the result of another call came first) still counts by the words of its command at once, and its output can no longer take the link from a person's commit of that second (packet M3-10 holds the words back only while the transcript stops before the commit). Either wait for the call itself while its session is open, or say why not.
+
 ## Out of scope
 New commands or flags. Performance work (M7-1). Linux (M7-4).
