@@ -19,7 +19,7 @@ use crate::import::EXAMPLE;
 use crate::make::{at, commit, entry, link, manifest, session};
 use crate::plant::{self, file, git_with, record_path, session_commit, session_files};
 use crate::verify::{Planted, TRANSCRIPT, of, results};
-use crate::{Fixture, Ran, copy, everything, git, run_on, write};
+use crate::{Fixture, Ran, copy, differences, everything, git, run_on, write};
 
 /// What `repair` says when it finds nothing.
 const NOTHING: &str = "leftovers   none to remove\n\
@@ -47,10 +47,12 @@ fn repairs(fixture: &Fixture, arguments: &[&str]) -> Ran {
     let ran = fixture.run(arguments);
     assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{}", ran.out);
     let before = fixture.everything();
+    fixture.wait_for_lock();
     let again = fixture.run(arguments);
     assert_eq!((again.status, again.err.as_str()), (0, ""));
     assert_eq!(again.out, NOTHING);
-    assert!(fixture.everything() == before, "the second one wrote");
+    let left = differences(&before, &fixture.everything());
+    assert!(left.is_empty(), "the second one wrote:\n{left}");
     ran
 }
 
@@ -235,9 +237,11 @@ fn a_session_that_is_not_valid_is_named_and_left() {
         assert_eq!(now, refs);
         // Nothing more to do, and it is said again.
         let before = planted.fixture.everything();
+        planted.fixture.wait_for_lock();
         let again = planted.fixture.run(&["repair"]);
         assert_eq!(again.status, 2);
-        assert!(planted.fixture.everything() == before);
+        let left = differences(&before, &planted.fixture.everything());
+        assert!(left.is_empty(), "the second one wrote:\n{left}");
     }
 }
 
@@ -1400,13 +1404,22 @@ fn a_pause_is_no_failure() {
     let fixture = &planted.fixture;
     assert_eq!(planted.verify().status, 0);
     assert_eq!(fixture.run(&["repair"]).status, 0);
+    fixture.wait_for_lock();
     let healthy = fixture.run(&["doctor"]);
     for arguments in [&["pause"][..], &["private", session(1).as_str()]] {
         assert_eq!(fixture.run(arguments).status, 0, "{arguments:?}");
     }
     let state = everything(&format!("{}/state", fixture.register()));
+    fixture.wait_for_lock();
     let paused = fixture.run(&["doctor"]);
-    assert_eq!((paused.status, paused.out), (healthy.status, healthy.out));
+    assert!(
+        (paused.status, &paused.out) == (healthy.status, &healthy.out),
+        "before: {}\n{}\nafter: {}\n{}",
+        healthy.status,
+        healthy.out,
+        paused.status,
+        paused.out
+    );
     let ran = fixture.run(&["repair"]);
     assert_eq!((ran.status, ran.out.as_str()), (0, NOTHING));
     assert_eq!(fixture.run(&["verify"]).status, 0);

@@ -16,7 +16,7 @@ use register_host::{Host, Locked, RealHost};
 use super::{CLAUDE, CLAUDE_ID, another_prompt, claude, name};
 use crate::disturbed::Disturbed;
 use crate::install::drained::wait_until;
-use crate::{Fixture, real, run_on, take};
+use crate::{Fixture, is_free, real, run_on, take};
 
 /// How many rounds the stand-in of a stream of commits brings an event in, so that a drain that never gives way ends too.
 const STREAM: u64 = 30;
@@ -446,7 +446,8 @@ fn a_sign_that_is_no_file_is_not_used() {
     let sign = sign_of(&fixture);
     let (nothing, theirs) = (fixture.dir.at("nothing"), fixture.dir.at("theirs"));
     fs::write(&theirs, "theirs").unwrap();
-    let mut other = real(&fixture.code);
+    // It is let go of by word, so that no program that another test starts keeps it.
+    let other = fs::File::open(&theirs).unwrap();
     for target in [Some(&nothing), Some(&theirs), None] {
         match target {
             Some(target) => symlink(target, &sign).unwrap(),
@@ -460,23 +461,20 @@ fn a_sign_that_is_no_file_is_not_used() {
         );
         let mut machine = Disturbed::new(&fixture.code);
         machine.busy = 3;
-        let (code, at) = (fixture.code.clone(), theirs.clone());
+        let at = theirs.clone();
         machine.instead_of_pause = Some(Box::new(move || {
-            assert_eq!(real(&code).probe_lock(&at), Ok(Some(Locked::Held)));
+            assert!(is_free(&at), "the lock behind the sign was taken");
         }));
         let ran = run_on(&["import", &file], &mut machine);
         assert_eq!((ran.status, ran.err.as_str()), (0, ""));
         assert_eq!(machine.pauses, 3);
 
-        take(&mut other, &theirs);
+        other.try_lock().unwrap();
         fixture.stop(1, &claude(CLAUDE_ID), &file);
         let mut machine = Disturbed::new(&fixture.code);
         fixture.drain_with(&mut machine);
         assert_eq!((machine.pauses, fixture.queued().len()), (0, 0));
-        other.unlock(&theirs).unwrap();
-        // A moment later nobody has it, whatever another test starts.
-        take(&mut other, &theirs);
-        other.unlock(&theirs).unwrap();
+        other.unlock().unwrap();
 
         assert!(!fs::exists(&nothing).unwrap());
         assert_eq!(fs::read_to_string(&theirs).unwrap(), "theirs");

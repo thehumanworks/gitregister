@@ -63,7 +63,7 @@ mod transcript;
 mod verify;
 mod went;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -187,6 +187,17 @@ fn take(host: &mut RealHost, path: &str) {
     }
 }
 
+/// Whether nobody has the lock of this file now. This look lets go of the lock by word and not by closing the file, so it
+/// leaves nothing to the programs that other tests start, as [`take`] says.
+fn is_free(path: &str) -> bool {
+    let file = fs::File::open(path).unwrap();
+    let is_free = file.try_lock().is_ok();
+    if is_free {
+        file.unlock().unwrap();
+    }
+    is_free
+}
+
 /// The first and the last of each range of characters that no output has, copied from ARCHITECTURE section 7.6 and not
 /// from the code. The line feed is one of them inside a line.
 const HIDDEN: [(u32, u32); 17] = [
@@ -269,12 +280,40 @@ impl Fixture {
         files.insert(format!("{}/lock.wait", self.register()).into(), Vec::new());
         files
     }
+
+    /// Waits until the lock of the store is free, which a command before has given back. A program that another test starts
+    /// has every open file of this process until it runs, so for a moment the lock can still be held: `doctor` says so, and
+    /// a `repair` waits and leaves `lock.wait`.
+    fn wait_for_lock(&self) {
+        let lock = self.layout().lock();
+        let start = Instant::now();
+        while !is_free(&lock) {
+            assert!(start.elapsed() < PATIENCE, "it was not let go of");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
 }
 
 fn everything(path: &str) -> BTreeMap<PathBuf, Vec<u8>> {
     let mut files = BTreeMap::new();
     collect(Path::new(path), Path::new("/nothing/left/out"), &mut files);
     files
+}
+
+/// The names of the files that two looks at a directory do not have in common, with what became of each. Never what is in
+/// them: that can be a transcript.
+fn differences(before: &BTreeMap<PathBuf, Vec<u8>>, after: &BTreeMap<PathBuf, Vec<u8>>) -> String {
+    let names: BTreeSet<_> = before.keys().chain(after.keys()).collect();
+    let lines = names.into_iter().filter_map(|name| {
+        let what = match (before.get(name), after.get(name)) {
+            (None, _) => "is new",
+            (_, None) => "is gone",
+            (was, is) if was != is => "has other content",
+            _ => return None,
+        };
+        Some(format!("{} {what}", name.display()))
+    });
+    lines.collect::<Vec<_>>().join("\n")
 }
 
 /// The row of an output that starts with a name, without the name.
