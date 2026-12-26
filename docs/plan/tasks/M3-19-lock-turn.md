@@ -36,3 +36,21 @@ Must not change: `docs/**` other than the report, the formats, the hooks' text, 
 The length of the ten seconds; the lock of the hooks files (`hooks.lock`), unless the cause is there.
 
 Added on 2026-12-26 (report of M3-17): with commits in a loop and Git 2.34.8, `uninstall` and `init --hooks config` were refused twice in a row (two waits of 10 s) in three of four cases of one full end-to-end run on the loaded Mac; in slow runs of 3 to 5 s nothing held the lock for long. So this is a fault a person meets, not only a test's. The work is done on top of M3-17 in the same copy (`.work/m317`, over the scratch commit `1a58786`), and the two packets land together, so that dev never has the test with the repeat.
+
+## Decided on 2026-12-26, after the cause was found
+
+The cause (traced by the implementer, 480 lock requests in six rounds of the end-to-end test, load 24 to 64): in 14 of 26 refused waits one drain alone held `lock` for the whole wait, in 4 two drains, in 8 the drains took turns. A drain looks at the queue after each round and starts again for each commit that arrived (`rounds` in `crates/cli/src/drain.rs`); seen: 51 to 62 rounds of about 0.4 s, the lock held for up to 27.3 s. Both Gits.
+
+The cure, two parts:
+
+1. **A waiting command is seen.** A command that a person runs and that finds `lock` busy holds a lock of the operating system on the empty file `register/lock.wait` until it has `lock` or gives up. The file stays, like `lock`. A drain that a hook started asks, before it takes `lock` and after each round, whether anybody holds it, and if so gives `lock` back. The system frees the signal when the waiting command dies: no age, no clock, no process number. Several commands can wait at once, and every one of them stays within the one bound of 10 s in all (ARCHITECTURE 5.1). The idle start of a drain stays at no Git process, no lock and no read; a drain with work asks once per round.
+   - What the drain had not done is not left without a drain when the waiting command is served and no further commit comes: it takes `lock` again after the waiter within the wait that a hook's drain has anyway, or another way that the report names; a test holds it.
+   - "Deleted stays deleted" holds for `lock.wait`: a waiting command never makes `register/` again, and a look never creates the file.
+   - `lock.wait` joins the names of the register's own files (ARCHITECTURE 7.2's row, written by the architect from the report; `crates/cli/src/repair/leftovers.rs`), is never reached through a symbolic link, and `uninstall` and `repair` treat it as they treat `lock`.
+2. **A person's own drain ends.** The drain that a command runs before it answers (`show`, `sessions`, `transcript`, `log`, `blame`, `resolve`, a typed `drain`, and every other command that drains first) works what was in the queue at its first look, to the end of that (the rounds that `more` asks for included), and does not start a round for events that were queued after it. Those are left to the drains of their own hooks. When such events wait at the end, a command that answers from the store says so as for every drain that did not come to its end (the one line on standard error, `queueNotRead`): its answer may be asked about a commit that was made meanwhile.
+
+Files, added: `crates/cli/src/drain.rs`, `crates/cli/src/repair/leftovers.rs`, the code of the commands that drain first where the bound needs it, their tests.
+
+Acceptance, added: a test without load in which a stand-in queues an event during each round: a hook's drain gives way to a waiting command within one round, and a person's command comes to its answer after the rounds of its first look; the number of file-system calls of an idle drain start is unchanged (the counters that exist); what a typed `drain` prints when it leaves events.
+
+Open after this, named in 5.1 by the architect: one round that is itself long (a very large transcript) is still waited for, up to the 10 s.
