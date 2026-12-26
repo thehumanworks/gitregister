@@ -3,7 +3,7 @@
 use register_core::json::Json;
 use register_host::{GitVersion, Output};
 
-use crate::machines::watched;
+use crate::machines::{Writes, watched};
 use crate::{Fixture, git, real, run_on};
 
 const KEY: &str = "my-agent:run_42";
@@ -50,6 +50,74 @@ fn a_range_with_an_end_that_is_no_commit_is_refused() {
             assert!(err.contains(&format!("the commits of '{name}'")), "{err}");
         }
     }
+}
+
+// REQ-NFR-008, REQ-QUERY-001, REQ-INST-005: a name that could be an option for Git names nothing, for every command that takes
+// one. Git is not given such a name, and nobody is told of a fault of the program.
+#[test]
+fn a_name_that_looks_like_an_option_names_nothing() {
+    let fixture = with_link();
+    let before = fixture.everything();
+    for name in [
+        "-",
+        "--",
+        "-n1",
+        "-o",
+        "-ox",
+        "--all",
+        "--stdin",
+        "--output",
+        "--output=x",
+        "--exec=x",
+        "--textconv",
+        "--objects",
+        "--end-of-options",
+        "--output=x..HEAD",
+        "--output=x...HEAD",
+        "-..HEAD",
+        "HEAD..--output=x",
+        "HEAD...--output=x",
+        "..--output=x",
+        "^--output=x",
+        "HEAD^--output=x",
+    ] {
+        let is_option = name.starts_with('-');
+        for arguments in [
+            &["show", "--", name][..],
+            &["show", "--", "HEAD", name],
+            &["log", "--", name],
+            &["log", "--agent-only", "--", name],
+            &["sessions", "--", name],
+            &["sessions", "--path", "file", "--", name],
+            &["blame", "--", name, "file"],
+            &["resolve", "--", name],
+            &["resolve", "--write", "--", "HEAD", name],
+            &["resolve", "--from", name, "HEAD"],
+            &["link", "--", name, KEY],
+            &["unlink", "--", name, KEY],
+        ] {
+            let mut machine = watched(real(&fixture.code));
+            machine.writes = Writes::Never;
+            let ran = run_on(arguments, &mut machine);
+            assert_eq!((ran.status, ran.out.as_str()), (2, ""), "{arguments:?}");
+            let expected = [
+                format!(
+                    "gitregister: '{name}' names no commit of this repository. Look for it with 'git log --all --oneline'.\n"
+                ),
+                format!("gitregister: Git cannot list the commits of '{name}'. "),
+            ];
+            let is_said =
+                ran.err == expected[0] || (!is_option && ran.err.starts_with(&expected[1]));
+            assert!(is_said, "{arguments:?}: {}", ran.err);
+            // The others stand in calls of its own, such as `--all`.
+            let given = machine.calls.iter().find(|call| call.contains(name));
+            assert!(
+                !is_option || !name.contains('=') || given.is_none(),
+                "{given:?}"
+            );
+        }
+    }
+    assert!(fixture.everything() == before, "something was written");
 }
 
 // REQ-QUERY-001, REQ-QUERY-005: the forms that a range may have. Each is one argument.

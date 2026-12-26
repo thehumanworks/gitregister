@@ -1,7 +1,10 @@
 //! The endpoints for programs (REQ-SERVE-002).
 
+use register_kernel::names::SESSION_FORMAT;
+
 use super::*;
 use crate::import::EXAMPLE;
+use crate::plant::file;
 use crate::recorded::{key, linked, tombstone};
 use crate::write;
 
@@ -91,23 +94,16 @@ fn a_lookup_that_is_none() {
     }
 }
 
-// REQ-SERVE-002: the document of a session is that of `transcript --json`, to the byte, with a transcript and without.
+// REQ-SERVE-002: the document of a session is that of `transcript --json`, to the byte.
 #[test]
 fn the_document_of_a_session() {
     let fixture = Fixture::with_store("sha1");
     fixture.imported(EXAMPLE);
     fixture.ok(&["link", "HEAD", KEY]);
-    for session in ["codex:gone", "codex:purged"] {
-        fixture.record(session, "A prompt", 1);
-    }
-    fixture.forget("codex:gone");
-    fixture.add(vec![
-        linked(&fixture.id("HEAD"), "codex:never", &["files:1"], None),
-        tombstone("codex:purged", None),
-    ]);
+    fixture.record("codex:one", "A prompt", 1);
     let mut machine = real(&fixture.code);
     let mut site = Site::new(&mut machine);
-    for session in [KEY, "codex:gone", "codex:purged", "codex:never"] {
+    for session in [KEY, "codex:one"] {
         let printed = fixture.run(&["transcript", session, "--json"]).out;
         assert!(printed.len() > 100);
         assert_eq!(
@@ -129,6 +125,76 @@ fn the_document_of_a_session() {
             "{sentence}"
         );
     }
+}
+
+/// What the document of a session without a transcript says. What only its entry in the ledger tells is `null` without one.
+fn summary(session: &str, commit: Option<&str>, has_entry: bool, redacted: &str) -> String {
+    let link = |id| format!("{{\"type\":\"commit\",\"ref\":\"{id}\",\"title\":null,\"url\":null}}");
+    let known = |value: &str| if has_entry { value } else { "null" }.to_string();
+    let (id, native) = (key(session).id().as_str().to_string(), &session[6..]);
+    let links = commit.map(link).unwrap_or_default();
+    let model = known("\"m-1\"");
+    let (started, ended) = (
+        known("\"2026-09-28T12:53:20Z\""),
+        known("\"2026-09-28T12:54:20Z\""),
+    );
+    let steps = known("2");
+    format!(
+        "{{\"contractVersion\":1,\"id\":\"{id}\",\"title\":null,\"status\":\"finished\",\"statusLabel\":\"Finished\",\
+        \"provider\":{{\"kind\":\"codex\",\"label\":\"codex\",\"agent\":null,\"model\":{model},\"client\":null,\"version\":null}},\
+        \"actor\":null,\"startedAt\":{started},\"endedAt\":{ended},\"summary\":null,\"links\":[{links}],\
+        \"metrics\":{{\"steps\":{steps},\"tokens\":null,\"costUsd\":null,\"activeDurationMs\":null}},\"transcript\":[],\
+        \"access\":{{\"level\":\"summary\",\"reason\":\"not-local\",\"transcriptAvailable\":false,\"redacted\":[{redacted}]}},\
+        \"origin\":{{\"adapter\":\"gitregister\",\"nativeId\":\"{native}\",\"url\":null}}}}\n"
+    )
+}
+
+// REQ-SERVE-002: every session that the register knows has a document of the contract. Without a transcript to print it is the
+// summary (FORMATS section 5.2), with what the ledger knows, whatever the reason is.
+#[test]
+fn a_session_without_a_transcript_has_a_summary() {
+    let fixture = Fixture::with_store("sha1");
+    let head = fixture.id("HEAD");
+    for session in ["gone", "damaged", "newer", "scrubbed", "purged"] {
+        fixture.record(&format!("codex:{session}"), "A secret prompt", 1);
+    }
+    let scrubbed = fixture.snapshots("codex:scrubbed");
+    fixture.add(vec![
+        linked(&head, "codex:gone", &["files:1"], None),
+        linked(&head, "codex:never", &["files:1"], None),
+        tombstone("codex:scrubbed", Some(&scrubbed[0])),
+        tombstone("codex:purged", None),
+    ]);
+    fixture.forget("codex:gone");
+    fixture.replace_content("codex:damaged", &[file("format", SESSION_FORMAT)]);
+    fixture.replace_content("codex:newer", &[file("format", "gitregister-session 2\n")]);
+    let mut machine = real(&fixture.code);
+    let mut site = Site::new(&mut machine);
+    let not_here = "\"transcript\"";
+    for (session, commit, has_entry) in [
+        ("codex:gone", Some(head.as_str()), true),
+        ("codex:damaged", None, true),
+        ("codex:newer", None, true),
+        ("codex:scrubbed", None, false),
+        ("codex:purged", None, false),
+        ("codex:never", Some(&head), false),
+    ] {
+        let expected = summary(session, commit, has_entry, not_here);
+        for name in [session, key(session).id().as_str()] {
+            let answer = site.get(&format!("/agent_sessions/{name}"));
+            assert_eq!(answer.of(200, JSON), expected);
+        }
+        // The command goes on saying which case it is.
+        let printed = fixture.run(&["transcript", session, "--json"]);
+        assert_eq!(printed.status, 2);
+        assert!(printed.json().get("error").is_some());
+    }
+    // A link that only a newer version can read could be one of this session.
+    let newer = format!("{{\"commit\":\"{head}\",\"t\":\"link\",\"v\":2}}");
+    fixture.plant(&[(&format!("links/{head}"), &newer)]);
+    let expected = summary("codex:damaged", None, true, "\"transcript\",\"links\"");
+    let answer = site.get("/agent_sessions/codex:damaged");
+    assert_eq!(answer.of(200, JSON), expected);
 }
 
 // REQ-SERVE-002: the server lives while the register is damaged, and is not ready.

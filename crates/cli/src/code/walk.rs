@@ -7,7 +7,7 @@ use std::vec::IntoIter;
 use register_core::ids::CommitId;
 use register_host::Host;
 
-use super::{Code, NO_FETCH, Told, cannot_list, no_commit, not_understood};
+use super::{Code, NO_FETCH, Told, cannot_list, is_never_asked, no_commit, not_understood};
 
 /// How many commits the first piece of a walk has, and how many are described at once.
 const PIECE: usize = 1_000;
@@ -46,6 +46,9 @@ impl<H: Host> Code<'_, H> {
     /// Turns a range into the IDs that every piece of its walk starts from. It is one argument, of the forms that
     /// [`Code::range`] takes.
     pub fn walk(&mut self, range: &str) -> Result<Walk, String> {
+        if is_never_asked(range) {
+            return Err(no_commit(range));
+        }
         // `rev-parse` has no option that keeps an old Git from fetching a commit that a name leads through.
         if self.can_fetch {
             self.first(range)?;

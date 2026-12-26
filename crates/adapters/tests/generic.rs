@@ -9,7 +9,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use register_adapters::{
-    AdapterError, Entry, Facts, Format, Kind, Limits, detect, entries, facts, write_view,
+    AdapterError, Entry, Facts, Format, Kind, Limits, Links, detect, entries, facts, write_summary,
+    write_view,
 };
 use register_core::json::{Json, JsonError, write};
 use register_core::record::{derive_prompt, derive_title};
@@ -125,6 +126,33 @@ fn without_a_transcript_the_view_is_a_summary() {
     .unwrap();
     let expected = expected("example.summary.json");
     assert_same("example.summary.json", &parse_json(&got), &expected);
+}
+
+// REQ-SERVE-002: from the ledger alone it is the same summary without the title. Without an entry there is only the key.
+#[test]
+fn the_ledger_alone_gives_a_summary() {
+    let manifest = manifest(&facts_of(&read("example.jsonl")));
+    let session = manifest.body().session();
+    let of = |body, links: Links<'_>| {
+        let mut got = String::new();
+        write_summary(session, body, links, &mut got).unwrap();
+        got
+    };
+    let links = links();
+    let expected = write(&expected("example.summary.json"));
+    let untitled = expected.replacen("\"title\":\"Pick up issue 1.\"", "\"title\":null", 1);
+    assert_ne!(untitled, expected);
+    assert_eq!(of(Some(manifest.body()), Links::Whole(&links)), untitled);
+    let unknown = of(None, Links::NotRead);
+    for part in [
+        "\"provider\":{\"kind\":\"my-agent\",\"label\":\"my-agent\",\"agent\":null,\"model\":null,\"client\":null,\"version\":null}",
+        "\"startedAt\":null,\"endedAt\":null",
+        "\"links\":[],\"metrics\":{\"steps\":null,\"tokens\":null,\"costUsd\":null,\"activeDurationMs\":null}",
+        "\"redacted\":[\"transcript\",\"links\"]",
+        "\"nativeId\":\"run_42\"",
+    ] {
+        assert!(unknown.contains(part), "{part}: {unknown}");
+    }
 }
 
 /// The form of an error in the files `*.refused.json`.

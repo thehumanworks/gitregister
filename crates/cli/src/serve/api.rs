@@ -12,7 +12,7 @@ use register_render::Kinds;
 use register_render::terminal::Safe;
 
 use super::Problem;
-use super::session::find;
+use super::session::{find, summary};
 use crate::advice;
 use crate::machine::Machine;
 use crate::named::whole_ledger;
@@ -94,14 +94,16 @@ pub fn sessions_of(
     Ok(document(&object([("sessionIds", Json::Array(ids))])))
 }
 
-/// What `transcript --json` prints of a session, also when there is no transcript to print.
+/// What `transcript --json` prints of a session. When it has no transcript to print, this is the summary, which has the form of
+/// the document all the same.
 pub fn session(
     machine: &mut impl Machine,
     name: &SessionName,
     program: &str,
 ) -> Result<Vec<u8>, Problem> {
     let layout = enter_store(machine, program)?;
-    let (_, key) = find(machine, &layout, name, program)?;
+    let found = find(machine, &layout, name, program)?;
+    let (_, key) = &found;
     let asked = transcript::Asked {
         session: key.as_str(),
         form: Form::Json,
@@ -113,10 +115,12 @@ pub fn session(
     if let (None, true, Some(problem)) = (&answer.page, answer.json.is_empty(), &answer.problem) {
         return Err(Problem::Unavailable(problem.clone()));
     }
-    let is_page = answer.page.is_some();
+    if answer.page.is_none() {
+        return summary(machine, &layout, &found, program);
+    }
     let mut body = Vec::new();
     let status = print(answer, true, &mut body, &mut sink());
-    if is_page && status != Status::Done as u8 {
+    if status != Status::Done as u8 {
         let sentence = format!("The transcript cannot be read. Run '{program} doctor'.");
         return Err(Problem::Unavailable(sentence));
     }

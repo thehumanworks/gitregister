@@ -271,7 +271,12 @@ fn the_key_has_one_place_for_each_path() {
                 let bearer = format!("Bearer {KEY}");
                 for authorization in [None, Some(bearer.as_str())] {
                     let found = asked(method, &refused, authorization);
-                    assert_eq!(found, Err(Refusal::NoKey), "{refused}");
+                    // A program with the key is told that its path is wrong, and not that its key is.
+                    let expected = match authorization {
+                        Some(_) => Refusal::Path,
+                        None => Refusal::NoKey,
+                    };
+                    assert_eq!(found, Err(expected), "{refused}");
                 }
             }
         }
@@ -357,6 +362,17 @@ fn other_methods_are_refused() {
         for method in OTHER_METHODS.iter().chain(wrong) {
             let refusal = route(&asking(method, target), PORT).err();
             assert_eq!(refusal, Some(Refusal::Method(methods)), "{method} {target}");
+            // Who asks counts before the method, where it counts.
+            let from_elsewhere = Request {
+                sec_fetch_site: Some("cross-site"),
+                ..asking(method, target)
+            };
+            let expected = match target.starts_with(&page("/")) {
+                true => Refusal::Method(methods),
+                false => Refusal::FetchSite,
+            };
+            let refusal = route(&from_elsewhere, PORT).err();
+            assert_eq!(refusal, Some(expected), "{method} {target}");
         }
     }
     for methods in [Methods::Read, Methods::Lookup] {
@@ -509,17 +525,21 @@ fn a_path_that_is_not_in_the_table_is_not_found() {
     // Whatever the method is.
     for method in OTHER_METHODS.iter().chain(&["GET", "HEAD", "POST"]) {
         for path in &paths {
-            // At the root only what has the form of an endpoint is looked up at all.
-            let is_endpoint = |start: &str| {
-                let name = path.strip_prefix(start);
-                name.is_some_and(|name| !name.contains('/'))
-            };
-            let expected = match is_endpoint("/commits/") || is_endpoint("/agent_sessions/") {
-                true => Refusal::Path,
-                false => Refusal::NoKey,
-            };
-            let refusal = route(&asking(method, path), PORT).err();
-            assert!(refusal == Some(expected), "{method} {path}");
+            // Also when a page of another site asks: there is nothing that it could be kept from.
+            for sec_fetch_site in [None, Some("cross-site")] {
+                let asks = Request {
+                    sec_fetch_site,
+                    ..asking(method, path)
+                };
+                let refusal = route(&asks, PORT).err();
+                assert!(refusal == Some(Refusal::Path), "{method} {path}");
+                let without_key = Request {
+                    authorization: None,
+                    ..asks
+                };
+                let refusal = route(&without_key, PORT).err();
+                assert!(refusal == Some(Refusal::NoKey), "{method} {path}");
+            }
             if path.starts_with('/') {
                 let refusal = route(&asking(method, &page(path)), PORT).err();
                 assert!(refusal == Some(Refusal::Path), "{method} {path}");
@@ -618,7 +638,6 @@ fn a_value_that_the_viewer_does_not_take_is_refused() {
         format!("after={}", &SHA1[1..]),
         format!("after={SHA1}&after={SHA1}"),
         "rev=a&rev=b".to_string(),
-        "rev=a%00b".to_string(),
         "rev=%".to_string(),
         "all=0".to_string(),
         "all=true".to_string(),
@@ -669,6 +688,8 @@ fn the_list_of_commits_comes_from_the_query() {
     let all = list(&format!("rev=%ff-x+y&after={SHA1}&all=1"));
     // A name is bytes: Git has names that are not UTF-8.
     assert_eq!(all.rev(), Some(&b"\xff-x y"[..]));
+    // One that no commit can have is still a name, which is then not found.
+    assert_eq!(list("rev=--all%00%01").rev(), Some(&b"--all\0\x01"[..]));
     assert_eq!(all.after().map(CommitId::as_str), Some(SHA1));
     assert!(all.all());
 
@@ -776,7 +797,7 @@ fn a_refusal_says_why() {
             "prompt, tool or response",
         ),
         (refused(&get(&page("/?all=made-up"))), 400, "'all' "),
-        (refused(&get(&page("/?rev=made-up%00"))), 400, "'rev' "),
+        (refused(&get(&page("/?rev=made-up%0"))), 400, "'rev' "),
         (refused(&get(&page("/?after=made-up"))), 400, "'after' "),
         (
             refused(&get(&page(&format!(

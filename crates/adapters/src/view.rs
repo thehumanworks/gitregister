@@ -2,10 +2,11 @@
 
 use std::collections::BTreeSet;
 use std::fmt::{self, Write};
+use std::iter::Empty;
 
-use register_core::ids::{CommitId, Time};
+use register_core::ids::{CommitId, SessionKey, Time};
 use register_core::json::{self, Json};
-use register_core::record::Manifest;
+use register_core::record::{Manifest, Provider, SessionBody, Stats};
 
 use crate::{Entry, Moment, Tool};
 
@@ -57,12 +58,57 @@ where
     I: Iterator<Item = Entry> + Clone,
 {
     let body = manifest.body();
-    let provider = body.provider();
-    let stats = body.stats();
-    let steps = stats
-        .prompts()
-        .saturating_add(stats.responses())
-        .saturating_add(stats.tools());
+    let known = Known {
+        session: body.session(),
+        body: Some(body),
+        title: manifest.title(),
+    };
+    write_known(&known, links, entries, is_shown, out)
+}
+
+/// Writes the view of a session of which no transcript is local. `body` is that of its entry in the ledger. A session that
+/// was only linked, or was purged, has none, and what only an entry says is not known then.
+pub fn write_summary(
+    session: &SessionKey,
+    body: Option<&SessionBody>,
+    links: Links<'_>,
+    out: &mut impl Write,
+) -> fmt::Result {
+    let known = Known {
+        session,
+        body,
+        // The ledger has no title.
+        title: None,
+    };
+    write_known(&known, links, None::<Empty<Entry>>, |_| true, out)
+}
+
+/// What there is to say of a session beside its transcript.
+struct Known<'a> {
+    session: &'a SessionKey,
+    body: Option<&'a SessionBody>,
+    title: Option<&'a str>,
+}
+
+fn write_known<I>(
+    known: &Known<'_>,
+    links: Links<'_>,
+    entries: Option<I>,
+    is_shown: impl Fn(&Entry) -> bool,
+    out: &mut impl Write,
+) -> fmt::Result
+where
+    I: Iterator<Item = Entry> + Clone,
+{
+    let body = known.body;
+    let provider = body.map(SessionBody::provider);
+    let kind = provider.map_or(known.session.provider(), Provider::kind);
+    let agent = provider.and_then(Provider::agent);
+    let stats = body.map(SessionBody::stats);
+    let steps = stats.map(|stats| {
+        let steps = stats.prompts().saturating_add(stats.responses());
+        steps.saturating_add(stats.tools())
+    });
     let is_local = entries.is_some();
     let active = entries.clone().and_then(active_millis);
     let (links, are_links_whole) = match links {
@@ -75,31 +121,43 @@ where
     out.write_char('{')?;
     for (key, value) in [
         ("contractVersion", number(1)),
-        ("id", text(body.session().id().as_str())),
-        ("title", text_or_null(manifest.title())),
+        ("id", text(known.session.id().as_str())),
+        ("title", text_or_null(known.title)),
         ("status", text("finished")),
         ("statusLabel", text("Finished")),
         (
             "provider",
             object([
-                ("kind", text(provider.kind())),
-                ("label", text(provider.agent().unwrap_or(provider.kind()))),
-                ("agent", text_or_null(provider.agent())),
-                ("model", text_or_null(provider.model())),
-                ("client", text_or_null(provider.client())),
-                ("version", text_or_null(provider.version())),
+                ("kind", text(kind)),
+                ("label", text(agent.unwrap_or(kind))),
+                ("agent", text_or_null(agent)),
+                ("model", text_or_null(provider.and_then(Provider::model))),
+                ("client", text_or_null(provider.and_then(Provider::client))),
+                (
+                    "version",
+                    text_or_null(provider.and_then(Provider::version)),
+                ),
             ]),
         ),
         ("actor", Json::Null),
-        ("startedAt", body.started().map_or(Json::Null, time)),
-        ("endedAt", time(body.ended())),
+        (
+            "startedAt",
+            body.and_then(SessionBody::started).map_or(Json::Null, time),
+        ),
+        (
+            "endedAt",
+            body.map_or(Json::Null, |body| time(body.ended())),
+        ),
         ("summary", Json::Null),
         ("links", Json::Array(links.into_iter().map(link).collect())),
         (
             "metrics",
             object([
-                ("steps", number(steps)),
-                ("tokens", stats.tokens().map_or(Json::Null, number)),
+                ("steps", steps.map_or(Json::Null, number)),
+                (
+                    "tokens",
+                    stats.and_then(Stats::tokens).map_or(Json::Null, number),
+                ),
                 ("costUsd", Json::Null),
                 ("activeDurationMs", active.map_or(Json::Null, number)),
             ]),
@@ -137,7 +195,7 @@ where
     out.write_char(',')?;
     let origin = object([
         ("adapter", text("gitregister")),
-        ("nativeId", text(body.session().native())),
+        ("nativeId", text(known.session.native())),
         ("url", Json::Null),
     ]);
     write_member("origin", &origin, out)?;

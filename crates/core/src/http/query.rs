@@ -136,10 +136,7 @@ impl List {
         let mut all = None;
         for (key, value) in pairs(query) {
             let taken = match key.as_slice() {
-                // No argument of a program can have a NUL.
-                b"rev" => value
-                    .filter(|rev| !rev.contains(&0))
-                    .and_then(|rev| once(&mut list.rev, rev)),
+                b"rev" => value.and_then(|rev| once(&mut list.rev, rev)),
                 b"after" => commit(value).and_then(|after| once(&mut list.after, after)),
                 b"all" => value
                     .filter(|value| value == b"1")

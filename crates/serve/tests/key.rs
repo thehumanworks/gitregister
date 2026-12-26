@@ -85,7 +85,12 @@ fn a_page_is_below_the_key() {
             "Cookie: gitregister-7788=KEY\r\n",
         ] {
             let found = asked(&format!("GET {path}"), headers);
-            assert_eq!(found, Err(Refusal::NoKey), "{path} {headers}");
+            // A program with the key in its place learns that there is no such path.
+            let expected = match headers.starts_with("Authorization") {
+                true => Refusal::Path,
+                false => Refusal::NoKey,
+            };
+            assert_eq!(found, Err(expected), "{path} {headers}");
         }
     }
 }

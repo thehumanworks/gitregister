@@ -214,6 +214,9 @@ impl<'m, H: Host> Code<'m, H> {
         for path in paths {
             names.push(self.pathspec(path)?);
         }
+        if is_never_asked(range) {
+            return Err(no_commit(range));
+        }
         let refused = || cannot_list(range, !names.is_empty());
         let most = format!("--max-count={}", limit.saturating_add(1));
         let commits = self.described(&[&most, WITHOUT_MESSAGE], range, &names)?;
@@ -317,6 +320,9 @@ impl<'m, H: Host> Code<'m, H> {
 
     /// The commit that a name stands for, if it stands for one. A whole ID needs no commit to be here.
     pub fn find(&mut self, name: &str) -> Result<Option<Told>, String> {
+        if is_never_asked(name) {
+            return Ok(None);
+        }
         let is_whole = match self.layout.object_format {
             ObjectFormat::Sha1 => name.len() == 40,
             ObjectFormat::Sha256 => name.len() == 64,
@@ -396,6 +402,12 @@ fn told(printed: &[u8]) -> Option<Vec<Told>> {
         rest = after.strip_prefix(b"\n")?;
     }
     Some(found)
+}
+
+/// Whether a name or a range from input is one that Git is never asked for, because Git knows nothing of such a name and what
+/// begins with a dash could be taken for an option (ARCHITECTURE section 7.2). No argument of a program can have a NUL.
+fn is_never_asked(name: &str) -> bool {
+    name.starts_with('-') || name.contains('\0')
 }
 
 fn cannot_list(range: &str, has_paths: bool) -> String {

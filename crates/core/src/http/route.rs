@@ -239,8 +239,8 @@ impl fmt::Display for Refusal {
 /// What the request asks for, when the viewer listens on `port` and `is_key` knows the key of the run.
 ///
 /// A request with the `Host` or the `Origin` of elsewhere is refused first. Then one without the key is, in the same way
-/// whatever it asks for, so that it does not learn what there is. Only then the path is looked up, then the method, then the
-/// values of the query.
+/// whatever it asks for, so that it does not learn what there is. Only then the path is looked up, then who asks at the root,
+/// then the method, then the values of the query.
 pub fn route(
     request: &Request<'_>,
     port: u16,
@@ -256,22 +256,19 @@ pub fn route(
         is_key(first).then(|| (path != first).then_some(rest))
     });
     if let Some(rest) = below_key {
-        // Whoever asks has the key, so the address can be opened from a link in another program or page.
         let segments = rest.and_then(segments).ok_or(Refusal::Path)?;
         let found = find(&segments, |place| place == Place::BelowKey);
-        return found.ok_or(Refusal::Path)?.answer(request.method, query);
+        return found.ok_or(Refusal::Path)?.answer(request, query);
     }
-    let segments = path.and_then(segments).ok_or(Refusal::NoKey)?;
-    let found = find(&segments, |place| place != Place::BelowKey).ok_or(Refusal::NoKey)?;
-    if found.path.place != Place::Probe && !token(request).is_some_and(is_key) {
+    let segments = path.and_then(segments).unwrap_or_default();
+    let found = find(&segments, |place| place != Place::BelowKey);
+    let is_probe = found
+        .as_ref()
+        .is_some_and(|found| found.path.place == Place::Probe);
+    if !is_probe && !token(request).is_some_and(is_key) {
         return Err(Refusal::NoKey);
     }
-    // No page has a link to these, so a browser asks for one only when somebody typed it.
-    let is_own = |site| matches!(site, "same-origin" | "none");
-    if !request.sec_fetch_site.is_none_or(is_own) {
-        return Err(Refusal::FetchSite);
-    }
-    found.answer(request.method, query)
+    found.ok_or(Refusal::Path)?.answer(request, query)
 }
 
 /// A path of the table with the name that a request has in it.
@@ -293,14 +290,20 @@ fn find(segments: &[String], is_there: impl Fn(Place) -> bool) -> Option<Found<'
 }
 
 impl Found<'_> {
-    fn answer(&self, method: &str, query: &str) -> Result<Route, Refusal> {
+    fn answer(&self, request: &Request<'_>, query: &str) -> Result<Route, Refusal> {
         let route = (self.path.route)(self.name, query);
         if route == Err(Refusal::Path) {
             return route;
         }
+        // Whoever asks for a page has the key, so the address can be opened from a link in another program or page. No page
+        // has a link to the others, so a browser asks for one only when somebody typed it.
+        let is_own = |site| matches!(site, "same-origin" | "none");
+        if self.path.place != Place::BelowKey && !request.sec_fetch_site.is_none_or(is_own) {
+            return Err(Refusal::FetchSite);
+        }
         let is_allowed = match self.path.methods {
-            Methods::Read => matches!(method, "GET" | "HEAD"),
-            Methods::Lookup => method == "POST",
+            Methods::Read => matches!(request.method, "GET" | "HEAD"),
+            Methods::Lookup => request.method == "POST",
         };
         if !is_allowed {
             return Err(Refusal::Method(self.path.methods));

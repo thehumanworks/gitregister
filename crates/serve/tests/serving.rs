@@ -211,11 +211,26 @@ fn other_methods_and_paths_are_refused() {
         ("PUT /KEY/blobs/1", "404 Not Found", ""),
         ("GET /KEY/view/commit/main", "404 Not Found", ""),
         ("GET /KEY/?all=2", "400 Bad Request", ""),
+        (
+            "PUT /-/liveness",
+            "405 Method Not Allowed",
+            "Allow: GET, HEAD\r\n",
+        ),
+        // With the key in the header, too, there is nothing beside the table.
+        ("GET /", "404 Not Found", ""),
+        ("GET /metrics", "404 Not Found", ""),
+        ("PUT /commits", "404 Not Found", ""),
+        ("GET /commits/HEX/sessions", "404 Not Found", ""),
+        ("OPTIONS *", "404 Not Found", ""),
+        ("GET http://127.0.0.1/-/liveness", "404 Not Found", ""),
+        ("GET http://127.0.0.1/commits/HEX", "404 Not Found", ""),
     ] {
         let first = first.replace("HEX", &"a".repeat(40));
         let answer = answered(&format!("{first} HTTP/1.1\r\nHOST\r\n"));
         assert!(
-            answer.starts_with(&format!("HTTP/1.1 {status}\r\n")),
+            answer.starts_with(&format!(
+                "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\n"
+            )),
             "{answer}"
         );
         assert!(

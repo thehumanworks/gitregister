@@ -46,4 +46,4 @@ pub use home::{own_directories, own_directory, transcript_folders};
 pub use known::Known;
 pub use moment::Moment;
 pub use sub_sessions::{sub_session, sub_sessions};
-pub use view::{Links, active_millis, write_filtered_view, write_view};
+pub use view::{Links, active_millis, write_filtered_view, write_summary, write_view};

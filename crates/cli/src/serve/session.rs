@@ -1,13 +1,17 @@
 //! The page of a session, and which session a request names.
 
-use register_adapters::{AdapterError, Entry, Links};
+use std::fmt::Write;
+
+use register_adapters::{AdapterError, Entry, Links, write_summary};
 use register_core::http::{OPEN_THE_ADDRESS, SessionName, View};
 use register_core::ids::{CommitId, SessionKey, SnapshotId};
 use register_core::ledger::Ledger;
 use register_core::query::{SessionFacts, Standing, session_facts, started_sessions};
+use register_core::record::SessionEntry;
 use register_core::session_tree::SessionTreeProblem;
 use register_host::{Host, Layout, SessionContent, StoreError};
 use register_render::html::viewer::{Register, SessionPage, session_page};
+use register_render::terminal::JsonText;
 
 use super::commits::written;
 use super::{Problem, waiting};
@@ -67,11 +71,7 @@ pub fn page(
     let page = SessionPage {
         facts: &known.facts,
         content: content.borrowed(),
-        links: match &known.links {
-            Some(links) if known.has_newer_links => Links::Part(links),
-            Some(links) => Links::Whole(links),
-            None => Links::NotRead,
-        },
+        links: known.links(),
         started: known.started,
         view,
         register: Register {
@@ -80,6 +80,25 @@ pub fn page(
         },
     };
     written(|out| session_page(&page, entries(&content, held.as_ref()), out))
+}
+
+/// The document of a session without a transcript to print: what the ledger with this commit has of it (FORMATS section 5.2).
+pub fn summary(
+    machine: &mut impl Machine,
+    layout: &Layout,
+    (head, key): &(CommitId, SessionKey),
+    program: &str,
+) -> Result<Vec<u8>, Problem> {
+    let known = known(machine, layout, head, key);
+    let known = known.map_err(|error| advice::of_store(&error, program))?;
+    let body = match &known.facts.standing {
+        Standing::Current(current) => current.entry().map(SessionEntry::body),
+        _ => None,
+    };
+    written(|out| {
+        write_summary(key, body, known.links(), &mut JsonText::new(out))?;
+        out.write_char('\n')
+    })
 }
 
 /// What the ledger has of a session.
@@ -93,6 +112,16 @@ struct Known {
     has_newer_links: bool,
     /// Whether a record of a newer format can be about the session, or about one that it started.
     may_be_incomplete: bool,
+}
+
+impl Known {
+    fn links(&self) -> Links<'_> {
+        match &self.links {
+            Some(links) if self.has_newer_links => Links::Part(links),
+            Some(links) => Links::Whole(links),
+            None => Links::NotRead,
+        }
+    }
 }
 
 /// As `transcript` reads it.
