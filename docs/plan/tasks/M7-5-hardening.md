@@ -116,5 +116,8 @@ Must not change: formats (`docs/spec/FORMATS.md` is the architect's: a format qu
 
 62. `forge comment`, to be seen on the real forges (D69 "Not confirmed"): whether GitHub's GraphQL `viewer` names the account of the Actions workflow token and whether that account's ID is the `user.id` of its comments; whether a GitLab project access token may ask `GET /user`; what each forge does to a body it stores (line ends, white space, the hidden lines); whether either forge has by now a conditional write for a comment (it would close the open case of two runs at once); a pull request from a fork; the order of note IDs on GitLab against `created_at`.
 
+63. **The drain packs over a young pack** (ARCHITECTURE §5.6, 2026-12-26; found by the hand trial of `M4-4a` round 3). `crates/cli/src/drain.rs` runs `gc --auto` without looking for a pack without its index that is younger than the hour; with enough packs Git 2.34 then deletes it, and it may be the one a `git gc` of the user is writing. The drain asks the store first, as `Store::pack` does since that round, and packs nothing while there is one. A test with the older Git and `gc.autoPackLimit=1`.
+64. **The time limits of the end-to-end harness** (`tests/e2e/src/run.rs`, `agent.rs`: two minutes a command and a wait; reported by `M3-20` round 2). At a load of 80 and more a correct binary can pass them, and a test then fails for the machine. Decide between a limit that scales with a measured unit of work at the start of the run and counting rounds instead of time where a test can (as `drain/ends.rs` now does); no test gets a longer fixed limit without a count beside it.
+
 ## Out of scope
 New commands or flags. Performance work (M7-1). Linux (M7-4).
