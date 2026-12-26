@@ -728,3 +728,14 @@ REQ-SERVE-001 to 003 ask for a local read-only viewer with the features of GitLa
 **Decision.** The short list has the commands of every day, named one by one in ARCHITECTURE §7.5, and stays under 40 lines; `help --all` has every command under headings and may be longer. The test keeps its limit of 40 lines for the short list and for the help of each command, and its limit of 80 columns for all three.
 
 **Alternatives.** Shortening the text above the list by a line each time (it ends with the next command). Several names on a line without their sentence (a list that explains nothing). Raising the limit to 50 (the same question again at 50, and a first screen that scrolls).
+
+## D64. The key of the viewer's run is in the path of its pages, and in no cookie (2026-12-26) — changes D62
+
+**Context.** D62 put the key into a cookie that a page to enter by sets. The security audit of M6-2 showed what that costs: a browser does not tell the ports of a host apart for cookies, so the cookie is sent to every other server on `127.0.0.1`. `HttpOnly` does not stop it, and `SameSite=Strict` does not either, because another port is the same site. The auditor entered the viewer, asked a second server on another port, and that server received the key and read a session with it. The one who gains is the user that D62 wants to keep out: he listens on a port of his own and needs the owner's browser to load one page of it. A development server of the owner that logs its request headers would write the key into its log.
+
+**Decision.** The address that `serve` prints is `http://127.0.0.1:<port>/<key>/`, every page is under that segment, and the pages use relative links, so that no page holds the key. No cookie, no page to enter by, no refresh. The JSON endpoints stay at the root with `Authorization: Bearer <key>`. A request under the right key is not refused for its `Sec-Fetch-Site`. ARCHITECTURE §5.12 has the rules.
+
+**What it costs.** The key shows in the address bar for as long as a page is open, and every page's address is in the history (with D62 only the first). Whoever sees the screen sees it; he also sees the transcript that is on it, and he must be on the same machine while the viewer runs to use it.
+
+**Alternatives.** A cookie with a `Path` that is a second random value, with the pages under that path (the auditor's proposal: a picture of the window then shows only the path; two secrets, a cookie, a page to enter by and an exemption for it, for a gain against somebody who sees the screen and is on the machine). A `__Host-` cookie (it needs `Secure`, which not every browser accepts on plain `http://127.0.0.1`, and it does not tell ports apart either). Asking the system who is at the other end of the connection (no portable way without a third-party crate). Accepting it and saying so in the help (the viewer shows other people's text and possibly secrets; D62 was made for exactly this reader).
+
