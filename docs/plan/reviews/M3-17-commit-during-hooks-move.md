@@ -26,3 +26,21 @@ Notes: after the move a Git 2.34.8 runs no hook (150 of 189 and 267 of 327 commi
 ## Not verified by the audit
 
 `scripts/gate`, the complete end-to-end package, Linux, a really full disk, a quiet machine, `init --hooks files` under commits, the lock (packet M3-19).
+
+## Round 2 (2026-12-26, in `30e9d13`, joined with M3-19 onto dev with M3-9)
+
+**ACCEPT. 0 BLOCK, 0 MAJOR, 3 MINOR (new).** All seven findings are closed. macOS only; "round 1" is the program of `1a58786`.
+
+- The lost event: with commits in a loop over the whole move (Git 2.56.1, load 16 to 77), round 1 lost 3 links of 2,512 commits in 90 runs, round 2 none of 1,281 in 90 runs; a commit that began before the move and needs 0.6 s kept its link in 6 of 6 tries. Round 1 was refused the lock in 20 of 45 random-start runs, round 2 (with M3-19) never.
+- Times, one run each: the move 2.43 s (1.29 s before); an `init` that changes nothing 0.11 to 0.12 s; the move back 0.20 s; `uninstall` 1.36 s. A move killed in the second wait and run again waits once, one killed in the first wait waits twice.
+- Failed commits, one commit per move, both programs in random order: 3 of 710 with round 1 and 3 of 710 with round 2 (Git 2.56.1 and 2.34.8, random start and common start), all six `cannot exec '.git/hooks/prepare-commit-msg': Permission denied`: the known window of ARCHITECTURE 5.9, not wider. The implementer's 9 in 140 was not reproduced, and its explanation (the common start) was not confirmed either (0 of 220 for both programs).
+- `command` in place of `byHand`, the message that names the option, `doctor`'s words for a move in part, the `warn` for a user's line that Git does not run (the fix `gitregister init --hooks config && chmod +x '<path>'` is right: with `chmod` alone `doctor` says "installed twice"), the printed line pasted into `/bin/sh` for paths with a space, both quotes, `$(…)`, backticks, `;`, `#`, a leading dash and a backslash: closed. Eight hand breaks of round 2's lines were all caught; 212 tests of `install`, `doctor`, `init` pass.
+
+New findings and what was decided:
+
+1. MINOR: when all four hook files have somebody's own lines, the move does not wait (`install/git_hooks.rs`, `is_known` counts only files that are ours alone), and a commit that began before the move and needs 0.6 s lost its link in 6 of 6 tries. Decided: the first wait happens also then (ARCHITECTURE 5.9); round 3.
+2. MINOR, specification: a move ended in the first wait shows as "installed twice" for `post-commit` and `post-rewrite`, and 5.9 did not name the new `warn`. Written.
+3. MINOR, wording: the fix is always `gitregister init …` without `--no-agents`. M7-5 item 54.
+
+Not verified by this look: `scripts/gate`, the end-to-end package, Linux, a quiet machine, a long `rebase -x` over the move, the lock (M3-19).
+
