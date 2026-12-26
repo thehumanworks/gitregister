@@ -29,8 +29,11 @@ pub struct Options {
 /// `entries` are those of the stored transcript, or `None` when it is not local; then the page is a summary. They
 /// are read twice, because the active time stands before them, and each is written before the next is read. Every text of
 /// the session stands inside code.
+///
+/// `started` is how many sessions this one started, or `None` when the register is too large to count them.
 pub fn write_session(
     session: &Session<'_>,
+    started: Option<u64>,
     entries: Option<impl Iterator<Item = Entry> + Clone>,
     options: Options,
     out: &mut impl Write,
@@ -39,7 +42,9 @@ pub fn write_session(
     page.ours("# ")?;
     page.span(session.title())?;
     page.ours("\n\n")?;
-    for (name, value) in session.facts(entries.clone()) {
+    let mut facts = session.facts(entries.clone());
+    facts.extend(session.family(started));
+    for (name, value) in facts {
         page.ours("- ")?;
         page.ours(name)?;
         page.ours(": ")?;

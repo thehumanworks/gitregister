@@ -57,6 +57,8 @@ pub struct NamedSession {
 pub struct SessionFacts {
     pub key: SessionKey,
     pub standing: Standing,
+    /// The session that started this one, when its entries name one: [`SessionState::parent`].
+    pub parent: Option<SessionKey>,
     /// Whether a record about the session is of a format that this version does not know.
     pub newer_format: bool,
 }
@@ -127,6 +129,8 @@ pub struct SessionRow {
     pub facts: SessionFacts,
     /// How many commits it is linked to, by links that count.
     pub commits: usize,
+    /// How many sessions it started, by [`started_sessions`] of the whole ledger given.
+    pub started: u64,
 }
 
 /// What the ledger says about a commit. `with_withdrawn` adds the sessions that somebody withdrew from it.
@@ -176,6 +180,21 @@ fn has_entry(ledger: &Ledger, session: &SessionKey) -> bool {
     records.any(|(_, stored)| stored.known().is_some())
 }
 
+/// How many sessions each session started (REQ-CAPTURE-010): each session is counted once, for its [`SessionState::parent`]. One
+/// that started none is not there.
+pub fn started_sessions(ledger: &Ledger) -> BTreeMap<SessionKey, u64> {
+    count_started(&ledger.sessions())
+}
+
+fn count_started(states: &[SessionState]) -> BTreeMap<SessionKey, u64> {
+    let mut started: BTreeMap<SessionKey, u64> = BTreeMap::new();
+    for parent in states.iter().filter_map(SessionState::parent) {
+        let count = started.entry(parent.clone()).or_default();
+        *count = count.saturating_add(1);
+    }
+    started
+}
+
 /// What the ledger says about a session, which can be one that it does not know.
 pub fn session_facts(ledger: &Ledger, session: &SessionKey) -> SessionFacts {
     facts_of(ledger, session, ledger.session(session))
@@ -204,7 +223,9 @@ pub fn session_list(ledger: &Ledger, filter: &Filter<'_>) -> Vec<SessionRow> {
             *commits = commits.saturating_add(1);
         }
     }
-    for state in ledger.sessions() {
+    let states = ledger.sessions();
+    let started = count_started(&states);
+    for state in states {
         let key = state.session().clone();
         found.entry(key).or_default().0 = Some(state);
     }
@@ -222,6 +243,7 @@ pub fn session_list(ledger: &Ledger, filter: &Filter<'_>) -> Vec<SessionRow> {
         .filter(|(key, _)| filter.provider.is_none_or(|name| name == key.provider()))
         .filter(|(_, (_, commits))| filter.commits.is_none() || *commits > 0)
         .map(|(key, (state, commits))| SessionRow {
+            started: started.get(&key).copied().unwrap_or_default(),
             facts: facts_of(ledger, &key, state),
             commits,
         })
@@ -263,6 +285,7 @@ pub fn removed_at(
 fn facts_of(ledger: &Ledger, session: &SessionKey, state: Option<SessionState>) -> SessionFacts {
     SessionFacts {
         key: session.clone(),
+        parent: state.as_ref().and_then(SessionState::parent).cloned(),
         standing: standing(ledger, session, state),
         newer_format: ledger.has_unknown_format_of_session(session.id()),
     }

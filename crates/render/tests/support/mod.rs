@@ -62,14 +62,14 @@ impl Case {
     pub fn markdown(&self, options: markdown::Options) -> String {
         let mut out = String::new();
         let entries = self.entries.clone().map(Vec::into_iter);
-        markdown::write_session(&self.session(), entries, options, &mut out).unwrap();
+        markdown::write_session(&self.session(), Some(0), entries, options, &mut out).unwrap();
         out
     }
 
     pub fn html(&self, kinds: Kinds) -> String {
         let mut out = String::new();
         let entries = self.entries.clone().map(Vec::into_iter);
-        html::write_session(&self.session(), entries, kinds, &mut out).unwrap();
+        html::write_session(&self.session(), Some(0), entries, kinds, &mut out).unwrap();
         out
     }
 }
@@ -664,8 +664,39 @@ pub enum Said {
     Commits(Vec<String>),
 }
 
+/// Facts of a page by name, in their order.
+pub type Facts = Vec<(&'static str, Said)>;
+
+/// The parent of a session, with every kind of character that a native ID can have.
+pub const PARENT: &str = "a:-p_1_.x-";
+
+/// Every way in which a session belongs to others, and the facts that a page has to show of it below `Session ID`: who started
+/// it, and how many it started (`None` is not counted).
+pub fn families() -> Vec<(Case, Option<u64>, Facts)> {
+    let native = PARENT.trim_start_matches("a:");
+    let with_parent = format!("\"parent\":\"{native}\",\"session\"");
+    let with_parent = adapters::HEADER.replace("\"session\"", &with_parent);
+    let mut all = Vec::new();
+    for (header, parent) in [(adapters::HEADER, None), (&*with_parent, Some(PARENT))] {
+        for (started, words) in [
+            (Some(0), None),
+            (Some(1), Some("started 1 session")),
+            (Some(1_234), Some("started 1,234 sessions")),
+            (None, Some("not counted, because the register is too large")),
+        ] {
+            let header = facts(Format::GenericJsonl, header.as_bytes(), Limits::TRANSCRIPT);
+            let mut one = case(Some(vec![entry(Kind::Prompt)]));
+            one.manifest = adapters::manifest(&header.unwrap());
+            let parent = parent.map(|key| ("Started by", Said::Text(key.to_string())));
+            let words = words.map(|words| ("Sub-sessions", Said::Ours(words.to_string())));
+            all.push((one, started, parent.into_iter().chain(words).collect()));
+        }
+    }
+    all
+}
+
 /// The facts that a page has to show, read from the AgentSession view of the session, so that the two agree.
-pub fn expected_facts(case: &Case) -> Vec<(&'static str, Said)> {
+pub fn expected_facts(case: &Case) -> Facts {
     let view = case.view();
     let text = |value: &Json| value.as_str().map(|text| Said::Text(text.to_string()));
     let at = |path: &[&str]| {

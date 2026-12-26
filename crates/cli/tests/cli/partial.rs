@@ -209,7 +209,7 @@ fn a_register_over_the_limits_says_that_its_links_are_not_read() {
     let last = out.lines().last().unwrap();
     assert_eq!(
         last,
-        "The register is too large for its links to be read, so commits are not counted and sessions that only a link names are not listed. 'gitregister sessions <range>' answers for the commits of a range."
+        "The register is too large for its links to be read, so commits are not counted and sessions that only a link names are not listed. How many sessions one started is not counted either. 'gitregister sessions <range>' answers for the commits of a range."
     );
     assert!(out.contains(KEY) && !out.contains(LINKED), "{out}");
     let json = fixture.run(&["sessions", "--json"]).json();

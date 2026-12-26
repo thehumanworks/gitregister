@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use register_kernel::names::{self, LedgerPath};
 
+use super::family::stated;
 use super::{Ledger, Stored};
 use crate::ids::{SessionId, SessionKey, SnapshotId};
 use crate::record::{Body, Record, SessionEntry};
@@ -71,6 +72,18 @@ impl SessionState {
     /// has none.
     pub fn entries(&self, snapshot: &SnapshotId) -> &[SessionEntry] {
         self.entries.get(snapshot).map_or(&[], Vec::as_slice)
+    }
+
+    /// The session that started this one, by what the entries of the shown snapshot state, or all entries when none is
+    /// shown. Entries that disagree are settled as for the family of a session, so there is one answer (FORMATS sections 3.3
+    /// and 8).
+    pub fn parent(&self) -> Option<&SessionKey> {
+        let shown = self.shown();
+        let snapshots = self.entries.iter();
+        let counted = snapshots.filter(|(id, _)| shown.is_none_or(|shown| shown == *id));
+        let entries = counted.flat_map(|(_, entries)| entries);
+        // All of them are of this session, so there is one at most.
+        stated(entries).pop_first().and_then(|(_, parent)| parent)
     }
 }
 

@@ -547,6 +547,83 @@ fn a_commit_of_a_sub_agent() {
     );
 }
 
+// The output of scenario 11. REQ-CAPTURE-010, REQ-QUERY-001, REQ-QUERY-005, REQ-QUERY-006: "every output that shows one of the
+// two shows that they belong together" (FORMATS §8, `parent` and `started`, which only the whole list and the head of a
+// transcript have). A person would take the work of two sub-agents for that of three sessions which have nothing to do with
+// each other.
+#[test]
+fn sessions_that_belong_together_are_shown_together() {
+    let sandbox = Sandbox::with_agents();
+    let repo = registered(&sandbox);
+    let mut main = started(&sandbox, Program::ClaudeCode, &repo.dir, 1);
+    main.edit(&repo.dir.join("main.txt"), "by the session\n");
+    let subs = ["a1b2c3d4e5f60718", "b1b2c3d4e5f60718"].map(|id| {
+        let mut sub = main.sub_agent(id);
+        sub.prompt("Write a part");
+        sub.edit(&repo.dir.join(format!("{id}.txt")), "by the sub-agent\n");
+        sub.response("Written.");
+        sub.event("SubagentStop");
+        sub
+    });
+    main.end();
+    let commit = repo.commit_by_hand(&["."], "What the three wrote");
+    let [one, two] = &subs;
+    repo.assert_links(
+        &commit,
+        &[assisted(&main, 1), assisted(one, 1), assisted(two, 1)],
+    );
+
+    let id = session_id(&main.key());
+    let by = format!("started by {}", main.key());
+    let list = repo.register(&["sessions", "--json"]).ok().json();
+    let shown = repo.register(&["show", &commit, "--json"]).ok().json();
+    for (sessions, is_whole) in [
+        (list.at("sessions"), true),
+        (shown.at("commits").items()[0].at("sessions"), false),
+    ] {
+        assert_eq!(sessions.items().len(), 3);
+        for session in sessions.items() {
+            let is_main = session.at("key").text() == main.key();
+            let started = session.get("started").map(|count| count.number());
+            let count = if is_main { 2 } else { 0 };
+            assert_eq!(started, is_whole.then_some(count));
+            match session.get("parent") {
+                None => assert!(is_main),
+                Some(parent) => {
+                    assert!(!is_main);
+                    assert_eq!(parent.at("key").text(), main.key());
+                    assert_eq!(parent.at("id").text(), id);
+                }
+            }
+        }
+    }
+    for (command, is_whole) in [(&["sessions"][..], true), (&["show", &commit], false)] {
+        let out = repo.register(command).ok().out();
+        let of = |agent: &Agent| {
+            let is_its = |line: &&str| line.split_whitespace().next() == Some(&*agent.key());
+            out.lines().find(is_its).unwrap().to_string()
+        };
+        assert_eq!(of(&main).contains("started 2 sessions"), is_whole, "{out}");
+        assert!(!of(&main).contains("started by"), "{out}");
+        for sub in &subs {
+            assert!(of(sub).contains(&by), "{out}");
+            assert!(!of(sub).contains("sessions"), "{out}");
+        }
+    }
+    for form in ["text", "markdown", "html"] {
+        let of = |agent: &Agent| repo.register(&["transcript", &agent.key(), "--format", form]);
+        of(&main)
+            .ok()
+            .says("started 2 sessions")
+            .hides("Started by");
+        of(one)
+            .ok()
+            .says("Started by")
+            .says(&main.key())
+            .hides("Sub-sessions");
+    }
+}
+
 // ---- what is stored ----
 
 // Scenario 12. REQ-CAPTURE-001, REQ-CAPTURE-002, REQ-REDACT-001: a secret that a person pasted into a prompt, or that a

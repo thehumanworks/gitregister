@@ -3,6 +3,7 @@
 
 use register_core::json::{Json, Limits, parse};
 
+use crate::family::started_by;
 use crate::import::{EXAMPLE, MORE};
 use crate::recorded::{key, linked, tombstone};
 use crate::{Fixture, Ran, git};
@@ -15,7 +16,7 @@ fn fixture() -> Fixture {
     let [head, before] = ["HEAD", "HEAD~1"].map(|name| fixture.id(name));
     fixture.imported(&[EXAMPLE, MORE].concat());
     fixture.imported(&EXAMPLE.replace("Pick up", "Leave"));
-    fixture.record("codex:gone", "Not here", 2);
+    fixture.imported(&started_by("codex:purged", "codex:gone", "Not here", 2));
     fixture.forget("codex:gone");
     fixture.add(vec![
         linked(&head, KEY, &["env:my-agent", "tool-commit"], None),

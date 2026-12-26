@@ -10,13 +10,22 @@ use register_render::Kinds;
 use register_render::terminal::{JsonText, Safe, write_session};
 use support::{
     Case, HIDDEN, Known, Said, case, check_errors, check_hostile, check_lazy, edges, entry,
-    expected_facts, kind_word, parse_json, readable_time, visible, visible_json, word_for,
+    expected_facts, families, kind_word, parse_json, readable_time, visible, visible_json,
+    word_for,
 };
 
 fn text(case: &Case, kinds: Kinds, has_colour: bool) -> String {
     let mut out = String::new();
     let entries = case.entries.clone().map(Vec::into_iter);
-    write_session(&case.session(), entries, kinds, has_colour, &mut out).unwrap();
+    write_session(
+        &case.session(),
+        Some(0),
+        entries,
+        kinds,
+        has_colour,
+        &mut out,
+    )
+    .unwrap();
     out
 }
 
@@ -265,6 +274,26 @@ fn without_a_transcript_there_is_a_summary() {
     assert!(empty.ends_with("\n\nNo entries to show.\n"), "{empty}");
 }
 
+// REQ-CAPTURE-010, REQ-QUERY-005, FORMATS section 8: who started the session and how many it started stand under the facts, and
+// a session that stands alone has neither line.
+#[test]
+fn a_session_shows_who_started_it_and_how_many_it_started() {
+    for (case, started, said) in families() {
+        let lines = said.iter().map(|(name, said)| match said {
+            Said::Ours(text) | Said::Text(text) => format!("  {name:14}  {text}\n"),
+            Said::Commits(_) => unreachable!(),
+        });
+        let lines: String = lines.collect();
+        let id = case.manifest.body().session().id().as_str();
+        let mut page = String::new();
+        let entries = case.entries.clone().map(Vec::into_iter);
+        let session = case.session();
+        write_session(&session, started, entries, Kinds::ALL, false, &mut page).unwrap();
+        let expected = format!("  Session ID      {id}\n{lines}\n1. Prompt");
+        assert!(page.contains(&expected), "{page}");
+    }
+}
+
 // REQ-NFR-008: whatever a text says, it stays in its place and nothing of it acts on the terminal.
 #[test]
 fn no_text_gets_out_of_its_place() {
@@ -342,11 +371,18 @@ fn the_edges_of_the_list() {
 #[test]
 fn it_is_written_piece_by_piece() {
     check_lazy(|case, entries, out| {
-        write_session(&case.session(), Some(entries), Kinds::ALL, false, out)
+        write_session(
+            &case.session(),
+            Some(0),
+            Some(entries),
+            Kinds::ALL,
+            false,
+            out,
+        )
     });
     check_errors(|case, out| {
         let entries = case.entries.clone().map(Vec::into_iter);
-        write_session(&case.session(), entries, Kinds::ALL, true, out)
+        write_session(&case.session(), Some(0), entries, Kinds::ALL, true, out)
     });
 }
 

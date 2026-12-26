@@ -84,6 +84,13 @@ impl Words {
         )))
     }
 
+    /// How many sessions a session started: `started 2 sessions`.
+    pub(crate) fn started(sessions: u64) -> Words {
+        let noun = if sessions == 1 { "session" } else { "sessions" };
+        let count = Words::count(sessions);
+        Words(Cow::Owned(format!("started {} {noun}", count.as_str())))
+    }
+
     /// How much of a text is not shown: `(1,234 bytes left out)`.
     pub(crate) fn left_out(bytes: usize) -> Words {
         let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);

@@ -9,8 +9,8 @@ use register_core::json::write;
 use register_render::{Kinds, html};
 use support::{
     CWD_MARK, Case, Known, Said, argument_pairs, by_case, case, check_hostile, difference, entry,
-    expected_facts, html_events, json_problems, kind_word, readable_time, visible, visible_json,
-    word_for,
+    expected_facts, families, html_events, json_problems, kind_word, readable_time, visible,
+    visible_json, word_for,
 };
 
 fn style_sheet() -> String {
@@ -455,11 +455,34 @@ fn the_colours_have_enough_contrast() {
     }
 }
 
+// REQ-CAPTURE-010, REQ-QUERY-005, FORMATS section 8: who started the session and how many it started stand under the facts, and
+// a session that stands alone has neither line.
+#[test]
+fn a_session_shows_who_started_it_and_how_many_it_started() {
+    for (case, started, said) in families() {
+        let lines = said.iter().map(|(name, said)| {
+            let said = match said {
+                Said::Ours(words) => words.clone(),
+                Said::Text(text) => format!("<code dir=\"auto\">{text}</code>"),
+                Said::Commits(_) => unreachable!(),
+            };
+            format!("<div><dt>{name}</dt><dd>{said}</dd></div>\n")
+        });
+        let lines: String = lines.collect();
+        let id = case.manifest.body().session().id().as_str();
+        let mut page = String::new();
+        let entries = case.entries.clone().map(Vec::into_iter);
+        html::write_session(&case.session(), started, entries, Kinds::ALL, &mut page).unwrap();
+        let expected = format!("{id}</code></dd></div>\n{lines}</dl>\n</header>\n");
+        assert!(page.contains(&expected), "{page}");
+    }
+}
+
 #[test]
 fn an_error_of_the_output_ends_the_writing() {
     support::check_errors(|case, out| {
         let entries = case.entries.clone().map(Vec::into_iter);
-        html::write_session(&case.session(), entries, Kinds::ALL, out)
+        html::write_session(&case.session(), Some(0), entries, Kinds::ALL, out)
     });
 }
 
@@ -467,6 +490,6 @@ fn an_error_of_the_output_ends_the_writing() {
 #[test]
 fn entries_are_written_one_by_one() {
     support::check_lazy(|case, entries, out| {
-        html::write_session(&case.session(), Some(entries), Kinds::ALL, out)
+        html::write_session(&case.session(), Some(0), Some(entries), Kinds::ALL, out)
     });
 }

@@ -30,6 +30,7 @@
         "scrubbedSnapshots": []
       },
       "diverged": true,
+      "started": 0,
       "mayBeIncomplete": false,
       "commits": 1
     },
@@ -49,13 +50,18 @@
       },
       "transcript": {
         "state": "not here",
-        "snapshot": "6d3bb16860c6ce71bd8bb137e12200fba1a6051816f11dbe90d6d40e76a6310d",
-        "bytes": 188,
+        "snapshot": "7affc293769a7afd822afa075110eb547c964a21a9ae66fb85797323b580d999",
+        "bytes": 206,
         "format": "generic-jsonl",
         "otherSnapshots": [],
         "scrubbedSnapshots": []
       },
       "diverged": false,
+      "parent": {
+        "key": "codex:purged",
+        "id": "881a9da746a2f1e6b89503ce9637396dcdd25abff9f50e5222fd557e8ed0175e"
+      },
+      "started": 0,
       "mayBeIncomplete": false,
       "commits": 1
     },
@@ -72,6 +78,7 @@
         "removedAt": "2026-11-18T11:06:40Z"
       },
       "diverged": false,
+      "started": 1,
       "mayBeIncomplete": false,
       "commits": 1
     }

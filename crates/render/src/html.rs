@@ -19,8 +19,11 @@ use page::Page;
 /// are read twice, because the active time stands before them, and each is written before the next is read. Every text of
 /// the session is text content, never markup. Entries of other kinds than `kinds` are left out; the facts at the top are
 /// those of the whole session.
+///
+/// `started` is how many sessions this one started, or `None` when the register is too large to count them.
 pub fn write_session(
     session: &Session<'_>,
+    started: Option<u64>,
     entries: Option<impl Iterator<Item = Entry> + Clone>,
     kinds: Kinds,
     out: &mut impl Write,
@@ -35,7 +38,9 @@ pub fn write_session(
     page.ours("</style>\n</head>\n<body>\n<header>\n<h1 dir=\"auto\">")?;
     page.text(session.title())?;
     page.ours("</h1>\n<dl>\n")?;
-    for (name, value) in session.facts(entries.clone()) {
+    let mut facts = session.facts(entries.clone());
+    facts.extend(session.family(started));
+    for (name, value) in facts {
         page.ours("<div><dt>")?;
         page.ours(name)?;
         page.ours("</dt><dd>")?;

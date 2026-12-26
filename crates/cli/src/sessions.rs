@@ -58,11 +58,13 @@ struct Row {
 }
 
 impl Row {
-    fn shown(&self) -> Shown<'_> {
+    fn shown(&self, counted: Counted) -> Shown<'_> {
         Shown {
             facts: &self.row.facts,
             content: &self.content,
             is_touched: self.is_touched,
+            // Of a part of the ledger it would be the count of that part.
+            started: (counted == Counted::All).then_some(self.row.started),
         }
     }
 }
@@ -151,7 +153,7 @@ fn find(
                 content,
             });
         let rows: Vec<Row> = rows.collect();
-        let mut shown = rows.iter().map(Row::shown);
+        let mut shown = rows.iter().map(|row| row.shown(listed.counted));
         return Ok(Found {
             may_be_incomplete: listed.has_newer || shown.any(|one| one.may_be_incomplete()),
             rows,
@@ -290,7 +292,7 @@ fn lines(found: &Found, asked: &Asked<'_>, program: &str) -> Vec<Safe> {
     }
     if found.counted == Counted::Nothing {
         lines.push(format!(
-            "The register is too large for its links to be read, so commits are not counted and sessions that only a link names are not listed. '{program} sessions <range>' answers for the commits of a range."
+            "The register is too large for its links to be read, so commits are not counted and sessions that only a link names are not listed. How many sessions one started is not counted either. '{program} sessions <range>' answers for the commits of a range."
         ));
     }
     if found.is_cut {
@@ -307,7 +309,7 @@ fn lines(found: &Found, asked: &Asked<'_>, program: &str) -> Vec<Safe> {
 
 /// The cells of a row, as they are shown: the widths of the columns come from them.
 fn cells(one: &Row, found: &Found) -> Vec<String> {
-    let (row, shown) = (&one.row, one.shown());
+    let (row, shown) = (&one.row, one.shown(found.counted));
     let body = shown.body();
     let commits = things(row.commits as u64, "commit");
     let mut state = shown.state().as_str().to_string();
@@ -328,6 +330,7 @@ fn cells(one: &Row, found: &Found) -> Vec<String> {
             Counted::Nothing => String::new(),
         },
         state,
+        shown.family().unwrap_or_default(),
         shown.title().map(start_of).unwrap_or_default(),
     ];
     let safe = cells.iter().map(|cell| Safe::escape(cell).to_string());
@@ -344,7 +347,7 @@ fn start_of(title: &str) -> String {
 
 fn json(found: &Found) -> Vec<(String, Json)> {
     let sessions = found.rows.iter().map(|one| {
-        let mut members = one.shown().json();
+        let mut members = one.shown(found.counted).json();
         let commits = integer(one.row.commits as u64);
         let name = match found.counted {
             Counted::All => Some("commits"),

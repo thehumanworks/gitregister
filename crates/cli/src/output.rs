@@ -124,28 +124,30 @@ pub struct Sheet<'o>(Pieces<'o>);
 
 impl Sheet<'_> {
     /// Writes a session. `entries` are those of the whole stored transcript, whatever `kinds` says: those of other kinds
-    /// are left out here, and the numbers of the session stay those of all.
+    /// are left out here, and the numbers of the session stay those of all. `started` is how many sessions this one started,
+    /// if that is known; the JSON form does not say it.
     pub fn session(
         &mut self,
         form: Form,
         session: &Session<'_>,
         entries: impl Iterator<Item = Entry> + Clone,
         kinds: Kinds,
+        started: Option<u64>,
     ) -> fmt::Result {
         let out = &mut self.0;
         let entries = Some(entries);
         match form {
             Form::Text { has_colour } => {
-                terminal::write_session(session, entries, kinds, has_colour, out)
+                terminal::write_session(session, started, entries, kinds, has_colour, out)
             }
             Form::Markdown => {
                 let options = markdown::Options {
                     kinds,
                     max_text: None,
                 };
-                markdown::write_session(session, entries, options, out)
+                markdown::write_session(session, started, entries, options, out)
             }
-            Form::Html => html::write_session(session, entries, kinds, out),
+            Form::Html => html::write_session(session, started, entries, kinds, out),
             Form::Json => {
                 write_filtered_view(
                     session.manifest,

@@ -8,7 +8,9 @@ mod missing;
 use register_adapters::{AdapterError, Links};
 use register_core::ids::{CommitId, SessionKey, SnapshotId};
 use register_core::ledger::Ledger;
-use register_core::query::{Current, Standing, removed_at, session_facts, showing};
+use register_core::query::{
+    Current, Standing, removed_at, session_facts, showing, started_sessions,
+};
 use register_core::record::Manifest;
 use register_core::session_tree::SessionTreeProblem;
 use register_host::{Host, Layout, SessionContent, StoreError};
@@ -267,12 +269,27 @@ fn page(
             others.join(" or ")
         ));
     }
-    if known.may_be_incomplete {
-        notes.push(UNKNOWN_CLASSES.to_string());
-    }
     let links = known.links.clone();
     let is_part = known.has_newer_links;
-    let page = written(manifest, links, is_part, content, asked.form, asked.kinds);
+    // Without the links the ledger was not read whole. The JSON form does not say it, and it takes a look at every session.
+    let is_counted = links.is_some() && !matches!(asked.form, Form::Json);
+    let started = is_counted.then(|| {
+        let started = started_sessions(&known.ledger);
+        started.get(session).copied().unwrap_or_default()
+    });
+    // Any session can be one that this one started, so a record of a newer format about any can change the count.
+    if known.may_be_incomplete || (is_counted && known.ledger.unknown_format() > 0) {
+        notes.push(UNKNOWN_CLASSES.to_string());
+    }
+    let page = written(
+        manifest,
+        links,
+        is_part,
+        content,
+        asked.form,
+        asked.kinds,
+        started,
+    );
     Ok(Answer {
         page: Some(page),
         notes,
@@ -280,7 +297,7 @@ fn page(
     })
 }
 
-/// The page. `is_part` says that `links` may not be all.
+/// The page. `is_part` says that `links` may not be all, and `started` how many sessions this one started, if that is known.
 fn written(
     manifest: Manifest,
     links: Option<Vec<CommitId>>,
@@ -288,6 +305,7 @@ fn written(
     content: SessionContent,
     form: Form,
     kinds: Kinds,
+    started: Option<u64>,
 ) -> Page {
     Box::new(move |sheet| {
         let session = Session {
@@ -301,6 +319,6 @@ fn written(
         // The same bytes were read before, to know that they can be.
         let entries = read(&manifest, content.transcript().unwrap_or_default());
         let entries = entries.map_err(|_| std::fmt::Error)?;
-        sheet.session(form, &session, entries, kinds)
+        sheet.session(form, &session, entries, kinds, started)
     })
 }

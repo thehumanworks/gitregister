@@ -21,8 +21,11 @@ const COMMIT_DIGITS: usize = 12;
 /// `entries` are those of the stored transcript, or `None` when it is not local; then this is a summary. They are read
 /// twice, because the active time stands before them, and each is written before the next is read. Entries of other kinds
 /// than `kinds` are left out; the facts at the top are those of the whole session.
+///
+/// `started` is how many sessions this one started, or `None` when the register is too large to count them.
 pub fn write_session(
     session: &Session<'_>,
+    started: Option<u64>,
     entries: Option<impl Iterator<Item = Entry> + Clone>,
     kinds: Kinds,
     has_colour: bool,
@@ -31,7 +34,9 @@ pub fn write_session(
     let mut page = Page { out, has_colour };
     page.line(session.title())?;
     page.ours("\n")?;
-    for (name, value) in session.facts(entries.clone()) {
+    let mut facts = session.facts(entries.clone());
+    facts.extend(session.family(started));
+    for (name, value) in facts {
         write!(page.out, "  {name:14}  ")?;
         write_value(&value, &mut page)?;
     }

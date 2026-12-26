@@ -8,8 +8,8 @@ use register_render::markdown::Options;
 use register_render::{Kinds, markdown};
 use support::{
     CWD_MARK, Case, EVERYTHING, Known, Said, argument_pairs, by_case, case, check_hostile,
-    difference, entry, expected_facts, json_problems, kind_word, markdown_events, readable_time,
-    visible, visible_json, word_for,
+    difference, entry, expected_facts, families, json_problems, kind_word, markdown_events,
+    readable_time, visible, visible_json, word_for,
 };
 
 /// The part of each run of backticks after the 79th, written as cmark-gfm needs it.
@@ -543,11 +543,37 @@ fn a_character_that_shows_nothing_is_written_as_its_number() {
     }
 }
 
+// REQ-CAPTURE-010, REQ-QUERY-005, FORMATS section 8: who started the session and how many it started stand under the facts, and
+// a session that stands alone has neither line.
+#[test]
+fn a_session_shows_who_started_it_and_how_many_it_started() {
+    for (case, started, said) in families() {
+        let lines = said.iter().map(|(name, said)| match said {
+            Said::Ours(words) => format!("- {name}: {words}\n"),
+            Said::Text(text) => format!("- {name}: `{text}`\n"),
+            Said::Commits(_) => unreachable!(),
+        });
+        let lines: String = lines.collect();
+        let id = case.manifest.body().session().id().as_str();
+        let mut page = String::new();
+        let entries = case.entries.clone().map(Vec::into_iter);
+        markdown::write_session(&case.session(), started, entries, EVERYTHING, &mut page).unwrap();
+        let expected = format!("- Session ID: `{id}`\n{lines}\n## 1. Prompt");
+        assert!(page.contains(&expected), "{page}");
+        let read = |name: &str| format!("text {name}: ");
+        let events = markdown_events(&page);
+        for (name, _) in &said {
+            let is_its = |event: &&String| event.starts_with(&read(name));
+            assert_eq!(events.iter().filter(is_its).count(), 1, "{events:?}");
+        }
+    }
+}
+
 #[test]
 fn an_error_of_the_output_ends_the_writing() {
     support::check_errors(|case, out| {
         let entries = case.entries.clone().map(Vec::into_iter);
-        markdown::write_session(&case.session(), entries, EVERYTHING, out)
+        markdown::write_session(&case.session(), Some(0), entries, EVERYTHING, out)
     });
 }
 
@@ -555,6 +581,6 @@ fn an_error_of_the_output_ends_the_writing() {
 #[test]
 fn entries_are_written_one_by_one() {
     support::check_lazy(|case, entries, out| {
-        markdown::write_session(&case.session(), Some(entries), EVERYTHING, out)
+        markdown::write_session(&case.session(), Some(0), Some(entries), EVERYTHING, out)
     });
 }

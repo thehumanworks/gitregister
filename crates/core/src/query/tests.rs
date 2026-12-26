@@ -5,7 +5,9 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::ids::RecordId;
-use crate::record::{Link, LinkKind};
+use crate::record::{
+    Link, LinkKind, Provider, Scope, SessionBody, SessionParts, Stats, StatsParts, TranscriptInfo,
+};
 
 /// The commit that everything here is about.
 fn commit() -> CommitId {
@@ -90,4 +92,59 @@ fn the_withdrawals_of_a_commit_are_read_once() {
         let open = if is_first { 20 } else { 10 };
         assert_eq!(session.withdrawn, Time::new(open + number));
     }
+}
+
+/// An entry of a session that `parent` started.
+fn started_by(session: &SessionKey, parent: &SessionKey) -> Record {
+    let digest = register_kernel::sha256::hex_digest(session.as_str().as_bytes());
+    let counts = StatsParts {
+        prompts: 1,
+        responses: 1,
+        tools: 0,
+        redactions: 0,
+        tokens: None,
+    };
+    let body = SessionBody::new(SessionParts {
+        session: session.clone(),
+        parent: Some(parent.clone()),
+        provider: Provider::new(session.provider(), None, None, None, None).unwrap(),
+        started: None,
+        ended: Time::new(1).unwrap(),
+        stats: Stats::new(counts).unwrap(),
+        transcript: TranscriptInfo::new(1, "generic-jsonl", &digest).unwrap(),
+        replaces: vec![],
+        scope: Scope::Repo,
+    });
+    let snapshot = SnapshotId::new(&digest).unwrap();
+    let entry = SessionEntry::new(snapshot, body.unwrap()).unwrap();
+    Record::new(Body::Session(entry)).unwrap()
+}
+
+// REQ-CAPTURE-010, REQ-NFR-005: how many sessions each of 2,000 started, every one by the one before it, is counted once for the
+// list, and not once for each row. How often the list looks at a session cannot be counted from outside, so the time guards it.
+#[test]
+fn those_that_a_session_started_are_counted_in_one_pass() {
+    const SESSIONS: u64 = 2_000;
+    let mut ledger = Ledger::new();
+    let keys = (0..=SESSIONS).map(|number| SessionKey::new(&format!("codex:{number}")).unwrap());
+    let keys: Vec<SessionKey> = keys.collect();
+    for pair in keys.windows(2) {
+        ledger.insert(started_by(&pair[1], &pair[0]));
+    }
+    let started = started_sessions(&ledger);
+    assert_eq!(started.len() as u64, SESSIONS);
+    assert!(started.values().all(|count| *count == 1));
+    assert!(!started.contains_key(&keys[keys.len() - 1]));
+    // This guards against work for each row that goes through all sessions. The list is held against one bare scan for each
+    // session. Right code took 0.2 to 0.35 of the scans, also under load. A list that does such a scan for each row does all
+    // that work and its own: 1.3 times the scans when it only scans, 2.6 when it compares the parents, and 50 and more when it
+    // counts anew. So the limit is the scans themselves, and a larger factor would let the first two through.
+    let scans = quickest(|| {
+        let looks = keys
+            .iter()
+            .map(|_| ledger.records_under("sessions/").count());
+        assert_eq!(looks.sum::<usize>(), (keys.len() - 1) * keys.len());
+    });
+    let whole = quickest(|| drop(session_list(&ledger, &Filter::default())));
+    assert!(whole < scans, "{whole:?}, and the scans {scans:?}");
 }

@@ -111,6 +111,8 @@ fn shown<'a>(session: &'a LinkedSession, read: &'a Read, is_touched: bool) -> Sh
         facts: &session.facts,
         content: &read.content,
         is_touched,
+        // The entries of the commits asked about are read, and not of every session.
+        started: None,
     }
 }
 
@@ -127,6 +129,9 @@ fn about(
     if let Some(body) = shown.body() {
         let (ended, steps) = (minute(body.ended()), steps_in_time(body));
         first.push_str(&format!("  {}  {ended}  {steps}", agent(body)));
+    }
+    if let Some(family) = shown.family() {
+        first.push_str(&format!("  {family}"));
     }
     let mut lines = vec![Safe::escape(&first)];
     let labelled = |label: &str, text: &Safe| {

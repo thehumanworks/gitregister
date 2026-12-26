@@ -44,15 +44,15 @@ fn rendered(fixture: &Fixture, form: &str, kinds: Kinds) -> String {
     };
     let mut out = String::new();
     let written = match form {
-        "text" => terminal::write_session(&session, read(), kinds, false, &mut out),
+        "text" => terminal::write_session(&session, Some(0), read(), kinds, false, &mut out),
         "markdown" => {
             let options = markdown::Options {
                 kinds,
                 max_text: None,
             };
-            markdown::write_session(&session, read(), options, &mut out)
+            markdown::write_session(&session, Some(0), read(), options, &mut out)
         }
-        "html" => html::write_session(&session, read(), kinds, &mut out),
+        "html" => html::write_session(&session, Some(0), read(), kinds, &mut out),
         _ => {
             let is_shown = |entry: &Entry| kinds.contains(entry.kind);
             write_filtered_view(manifest, Links::Whole(&links), read(), is_shown, &mut out)

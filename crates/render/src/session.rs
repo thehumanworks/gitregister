@@ -166,6 +166,23 @@ impl<'a> Session<'a> {
             .filter_map(|(name, value)| Some((name, value?)))
             .collect()
     }
+
+    /// Who started the session and how many it started, by name, for the place below the facts: a session that belongs to
+    /// others is not shown as if it stood alone (REQ-CAPTURE-010). `started` is `None` when the register is too large to
+    /// count them.
+    pub(crate) fn family(&self, started: Option<u64>) -> Vec<(&'static str, Value<'a>)> {
+        let parent = self.manifest.body().parent();
+        let parent = parent.map(|key| ("Started by", Value::Text(key.as_str())));
+        let started = match started {
+            Some(0) => None,
+            Some(count) => Some(Words::started(count)),
+            None => Some(Words::fixed(
+                "not counted, because the register is too large",
+            )),
+        };
+        let started = started.map(|words| ("Sub-sessions", Value::Ours(words)));
+        parent.into_iter().chain(started).collect()
+    }
 }
 
 /// The entries of `kinds`, each with its place in the whole transcript, from 1. So an entry has the same number

@@ -8,6 +8,7 @@ use register_core::message;
 use register_core::query::{
     CommitAnswer, Current, Filter, NamedSession, SessionFacts, SessionRow, Standing,
     commit_sessions, named_sessions, removed_at, session_facts, session_list, showing, sort_rows,
+    started_sessions,
 };
 use register_core::record::{
     Body, Evidence, Link, LinkKind, Manifest, Provider, Record, Scope, SessionBody, SessionEntry,
@@ -67,6 +68,17 @@ fn tombstone(of: &str, which: Option<SnapshotId>, time: u64) -> Record {
 
 /// What a snapshot is about: its end, its bytes, and what it replaces.
 fn body(of: &str, ended: u64, bytes: u64, replaces: &[SnapshotId]) -> SessionBody {
+    body_by(of, None, ended, bytes, replaces)
+}
+
+/// The same for a session that `parent` started, if one did.
+fn body_by(
+    of: &str,
+    parent: Option<&str>,
+    ended: u64,
+    bytes: u64,
+    replaces: &[SnapshotId],
+) -> SessionBody {
     let key = key(of);
     let counts = StatsParts {
         prompts: 1,
@@ -76,7 +88,7 @@ fn body(of: &str, ended: u64, bytes: u64, replaces: &[SnapshotId]) -> SessionBod
         tokens: None,
     };
     let body = SessionBody::new(SessionParts {
-        parent: None,
+        parent: parent.map(self::key),
         provider: Provider::new(key.provider(), None, None, None, None).unwrap(),
         session: key,
         started: None,
@@ -92,6 +104,13 @@ fn body(of: &str, ended: u64, bytes: u64, replaces: &[SnapshotId]) -> SessionBod
 fn entry(of: &str, number: u8, ended: u64, bytes: u64, replaces: &[u8]) -> SessionEntry {
     let replaces: Vec<SnapshotId> = replaces.iter().map(|number| snapshot(*number)).collect();
     SessionEntry::new(snapshot(number), body(of, ended, bytes, &replaces)).unwrap()
+}
+
+/// An entry of a snapshot that says who started the session.
+fn entry_by(of: &str, parent: Option<&str>, number: u8, bytes: u64, replaces: &[u8]) -> Record {
+    let replaces: Vec<SnapshotId> = replaces.iter().map(|number| snapshot(*number)).collect();
+    let body = body_by(of, parent, 10, bytes, &replaces);
+    recorded(&SessionEntry::new(snapshot(number), body).unwrap())
 }
 
 fn recorded(entry: &SessionEntry) -> Record {
@@ -173,6 +192,7 @@ fn one_link_without_an_entry() {
         SessionFacts {
             key: key(A),
             standing: Standing::NeverCaptured,
+            parent: None,
             newer_format: false,
         }
     );
@@ -631,4 +651,158 @@ fn an_entry_of_a_newer_format_is_not_counted_as_one() {
     let expected = [("codex:newer".to_string(), false)];
     assert_eq!(named(&ledger, 1, &["codex:newer"]), expected);
     assert!(session_facts(&ledger, &session).newer_format);
+}
+
+/// Of each session of the list, by key: who started it, and how many it started.
+fn family(ledger: &Ledger) -> Vec<(String, Option<String>, u64)> {
+    let rows = session_list(ledger, &Filter::default()).into_iter();
+    let mut rows: Vec<_> = rows
+        .map(|row| {
+            let parent = row.facts.parent.map(|key| key.as_str().to_string());
+            (row.facts.key.as_str().to_string(), parent, row.started)
+        })
+        .collect();
+    rows.sort();
+    rows
+}
+
+fn member(key: &str, parent: Option<&str>, started: u64) -> (String, Option<String>, u64) {
+    (key.to_string(), parent.map(str::to_string), started)
+}
+
+// REQ-CAPTURE-010, REQ-QUERY-005, FORMATS section 8: a session with two sub-sessions, one of which started a third. The list
+// and the facts of each say the same.
+#[test]
+fn a_session_and_those_that_it_started() {
+    let records = [
+        entry_by("codex:main", None, 1, 100, &[]),
+        entry_by("codex:one", Some("codex:main"), 2, 100, &[]),
+        entry_by("codex:two", Some("codex:main"), 3, 100, &[]),
+        entry_by("codex:three", Some("codex:one"), 4, 100, &[]),
+        // One of whose parent there is only a link, and one of whose parent there is nothing.
+        entry_by("codex:x", Some("codex:linked"), 5, 100, &[]),
+        entry_by("codex:y", Some("codex:nowhere"), 6, 100, &[]),
+        agent(1, "codex:linked", 1),
+        // The same name of another agent is another session.
+        entry_by("other:main", None, 7, 100, &[]),
+    ];
+    let ledger = ledger(&records.each_ref());
+    let expected = [
+        member("codex:linked", None, 1),
+        member("codex:main", None, 2),
+        member("codex:one", Some("codex:main"), 1),
+        member("codex:three", Some("codex:one"), 0),
+        member("codex:two", Some("codex:main"), 0),
+        member("codex:x", Some("codex:linked"), 0),
+        member("codex:y", Some("codex:nowhere"), 0),
+        member("other:main", None, 0),
+    ];
+    assert_eq!(family(&ledger), expected);
+    let started = started_sessions(&ledger);
+    for (name, parent, count) in &expected {
+        let facts = session_facts(&ledger, &key(name));
+        assert_eq!(facts.parent, parent.as_deref().map(key), "{name}");
+        assert_eq!(started.get(&key(name)).copied().unwrap_or(0), *count);
+    }
+    assert_eq!(started.get(&key("codex:nowhere")), Some(&1));
+}
+
+// REQ-CAPTURE-010, FORMATS section 8: "the entries of the current snapshot count, and of different entries of that snapshot the
+// one with the smaller record ID". A session is counted once, for that parent.
+#[test]
+fn entries_that_disagree_about_the_parent() {
+    let (p, q) = (Some("codex:p"), Some("codex:q"));
+    let first = entry_by(A, p, 1, 100, &[]);
+    let shown = |records: &[&Record]| {
+        let ledger = ledger(records);
+        let count = |name| {
+            let started = started_sessions(&ledger);
+            started.get(&key(name)).copied().unwrap_or(0)
+        };
+        let parent = session_facts(&ledger, &key(A)).parent;
+        let parent = parent.map(|key| key.as_str().to_string());
+        (parent, count("codex:p"), count("codex:q"))
+    };
+    let by = |name: Option<&str>, p, q| (name.map(str::to_string), p, q);
+    assert_eq!(shown(&[&first]), by(p, 1, 0));
+    // A later capture says another one, or none.
+    assert_eq!(shown(&[&first, &entry_by(A, q, 2, 50, &[1])]), by(q, 0, 1));
+    assert_eq!(
+        shown(&[&first, &entry_by(A, None, 2, 50, &[1])]),
+        by(None, 0, 0)
+    );
+    // The session diverged: the one with more bytes is shown.
+    assert_eq!(shown(&[&first, &entry_by(A, q, 2, 99, &[])]), by(p, 1, 0));
+    assert_eq!(shown(&[&first, &entry_by(A, q, 2, 101, &[])]), by(q, 0, 1));
+    // Two entries of the snapshot that is shown, one of them false. The bytes change the record IDs, so that each is the
+    // smaller one for some. One that names nobody is an answer like any other.
+    let mut seen = BTreeSet::new();
+    for (name, answer) in [(q, by(q, 0, 1)), (None, by(None, 0, 0))] {
+        for bytes in 100..116 {
+            let other = entry_by(A, name, 1, bytes, &[]);
+            let is_first = first.id() < other.id();
+            let expected = if is_first {
+                by(p, 1, 0)
+            } else {
+                answer.clone()
+            };
+            assert_eq!(shown(&[&first, &other]), expected);
+            assert_eq!(shown(&[&other, &first]), expected);
+            seen.insert((name, is_first));
+        }
+    }
+    assert_eq!(seen.len(), 4, "both orders of the record IDs occur");
+    // They can agree about the parent and disagree about something else.
+    assert_eq!(shown(&[&first, &entry_by(A, p, 1, 101, &[])]), by(p, 1, 0));
+}
+
+// REQ-CAPTURE-010, FORMATS sections 3.3 and 8: a session of which no snapshot is left has entries all the same, and "is settled
+// as section 3.3 settles it for the family": the smallest snapshot ID, then the smallest record ID. So its parent is the one
+// that the family has, and it is counted once, for that one.
+#[test]
+fn a_session_without_a_snapshot_still_has_a_parent() {
+    let names = [None, Some("codex:p"), Some("codex:q")];
+    let parents = ["codex:p", "codex:q"].map(|name| entry_by(name, None, 9, 100, &[]));
+    let numbers = if snapshot(1) < snapshot(2) {
+        [1, 2]
+    } else {
+        [2, 1]
+    };
+    let [small, large] = numbers;
+    let mut seen = BTreeSet::new();
+    // Each way in which two entries of one snapshot and one of a later snapshot can name a parent or none.
+    for number in 0..27 {
+        let [one, two, three] = [number % 3, number / 3 % 3, number / 9].map(|place| names[place]);
+        for (early, late) in [(small, large), (large, small)] {
+            let first = entry_by(A, one, early, 100, &[]);
+            let second = entry_by(A, two, early, 101, &[]);
+            let later = entry_by(A, three, late, 100, &[early]);
+            let is_first = first.id() < second.id();
+            let expected = match (early == small, is_first) {
+                (false, _) => three,
+                (true, true) => one,
+                (true, false) => two,
+            };
+            let expected = expected.map(key);
+            for (removal, is_purge) in [
+                (tombstone(A, None, 40), true),
+                (tombstone(A, Some(snapshot(late)), 40), false),
+            ] {
+                let records = [&first, &second, &later, &parents[0], &parents[1], &removal];
+                let ledger = ledger(&records);
+                let facts = session_facts(&ledger, &key(A));
+                let is_purged = matches!(facts.standing, Standing::Purged { .. });
+                assert_eq!((&facts.parent, is_purged), (&expected, is_purge));
+                assert_eq!(
+                    ledger.ancestors(&key(A)).first().copied(),
+                    expected.as_ref()
+                );
+                let counted = expected.iter().map(|parent| (parent.clone(), 1));
+                let started = started_sessions(&ledger);
+                assert_eq!(Vec::from_iter(started), Vec::from_iter(counted));
+            }
+            seen.insert(is_first);
+        }
+    }
+    assert_eq!(seen.len(), 2, "both orders of the record IDs occur");
 }

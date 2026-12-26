@@ -18,8 +18,9 @@ type Stated<'a> = Option<&'a SessionKey>;
 /// What each session that has an entry states, by session. Entries of one session that disagree are settled by the
 /// one with the smallest snapshot ID, and different entries of that snapshot by the smallest record ID.
 ///
-/// The entries of a session come in the order of their record IDs, as the paths of a ledger have them.
-fn stated<'a>(
+/// The entries of a session, or at least those of each snapshot, come in the order of their record IDs, as the paths of a ledger
+/// have them.
+pub(super) fn stated<'a>(
     entries: impl Iterator<Item = &'a SessionEntry>,
 ) -> BTreeMap<&'a SessionKey, Stated<'a>> {
     let mut settling: BTreeMap<&SessionKey, &SessionEntry> = BTreeMap::new();

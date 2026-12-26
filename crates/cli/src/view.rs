@@ -1,7 +1,7 @@
 //! What the commands say of a session, in words and as JSON, in one place, so that they agree.
 
 use register_adapters::Moment;
-use register_core::ids::{SnapshotId, Time};
+use register_core::ids::{SessionKey, SnapshotId, Time};
 use register_core::json::Json;
 use register_core::ledger::LogicalLink;
 use register_core::query::{Current, SessionFacts, Standing};
@@ -28,6 +28,8 @@ pub struct Shown<'a> {
     pub content: &'a Content,
     /// Whether a link or a withdrawal of a newer format is about a commit that the session is shown for.
     pub is_touched: bool,
+    /// How many sessions it started. None when not every session of the ledger was read, so that a count would be too low.
+    pub started: Option<u64>,
 }
 
 /// Whether there is a transcript to read, and if not, why.
@@ -113,6 +115,24 @@ impl<'a> Shown<'a> {
         }
     }
 
+    /// The session that started this one. A manifest that is here says it for certain.
+    pub fn parent(&self) -> Option<&'a SessionKey> {
+        match self.body() {
+            Some(body) => body.parent(),
+            None => self.facts.parent.as_ref(),
+        }
+    }
+
+    /// Who started it and how many it started, for its own line (REQ-CAPTURE-010). None when it stands alone.
+    pub fn family(&self) -> Option<String> {
+        let parent = self.parent();
+        let parent = parent.map(|key| format!("started by {}", key.as_str()));
+        let started = self.started.filter(|count| *count > 0);
+        let started = started.map(|count| format!("started {}", things(count, "session")));
+        let words = Vec::from_iter(parent.into_iter().chain(started));
+        (!words.is_empty()).then(|| words.join(", "))
+    }
+
     /// The title, when the transcript is here.
     pub fn title(&self) -> Option<&'a str> {
         match self.content {
@@ -142,6 +162,12 @@ impl<'a> Shown<'a> {
                 ("responses", integer(stats.responses())),
             ])
         });
+        let parent = self.parent().map(|parent| {
+            object([
+                ("key", text(parent.as_str())),
+                ("id", text(parent.id().as_str())),
+            ])
+        });
         present([
             ("key", Some(text(key.as_str()))),
             ("id", Some(text(key.id().as_str()))),
@@ -156,6 +182,8 @@ impl<'a> Shown<'a> {
             ("title", self.title().map(text)),
             ("transcript", Some(self.transcript())),
             ("diverged", Some(Json::Bool(self.is_diverged()))),
+            ("parent", parent),
+            ("started", self.started.map(integer)),
             (
                 "mayBeIncomplete",
                 Some(Json::Bool(self.may_be_incomplete())),
