@@ -87,8 +87,12 @@ fn a_commit_waits_for_the_transcript_that_is_behind() {
     let mut machine = at(&fixture, 30);
     fixture.drain_with(&mut machine);
     assert_eq!(
-        (machine.git.len(), machine.locked),
-        (0, 0),
+        (
+            machine.git.len(),
+            machine.locked,
+            machine.looked_for_waiting
+        ),
+        (0, 0, 0),
         "{:?}",
         machine.git
     );

@@ -45,16 +45,17 @@ fn uninstall(machine: &mut impl Machine, asked: &Asked, program: &str) -> Result
         state = State::look(machine, &layout).map_err(of_host)?;
     }
 
-    let mut command = format!("{program} uninstall");
+    let mut options = String::new();
     for (is_asked, option) in [
         (asked.agents, " --agents"),
         (asked.shared_hooks, " --shared-hooks"),
     ] {
-        command.push_str(if is_asked { option } else { "" });
+        options.push_str(if is_asked { option } else { "" });
     }
     let manner = Manner {
         is_plan: false,
-        command: &command,
+        command: &format!("{program} uninstall"),
+        options: &options,
     };
     let why_left = format!(
         "it has lines of gitregister that other repositories may use too; '{program} uninstall --shared-hooks' removes them"

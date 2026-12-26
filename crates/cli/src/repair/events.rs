@@ -9,7 +9,7 @@ use register_host::{EntryKind, Host, HostError, MAX_DIR_ENTRIES};
 use super::{Place, Remaining, Step};
 use crate::advice;
 use crate::config;
-use crate::drain::{self, Packing, Stopped};
+use crate::drain::{self, Purpose, Stopped};
 use crate::machine::Machine;
 use crate::place::there;
 use crate::words::things;
@@ -76,7 +76,7 @@ pub fn settle(machine: &mut impl Machine, place: &Place<'_>, back: Back) -> Step
     step.remaining = back.remaining;
     if !back.moved.is_empty() {
         let what = "the events that failed cannot be tried again";
-        if let Err(stopped) = drain::drain(machine, place.layout, Packing::Never) {
+        if let Err(stopped) = drain::drain(machine, place.layout, Purpose::Answer) {
             let why = of_drain(machine, &stopped, place);
             let failed = Remaining::new(format!("{what}: {why}"), "then run this again");
             step.remaining.push(failed);

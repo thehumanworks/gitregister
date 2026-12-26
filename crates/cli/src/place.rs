@@ -12,6 +12,16 @@ use crate::output::Answer;
 const LOCK_TRIES: usize = 200;
 const LOCK_PAUSE: Duration = Duration::from_millis(50);
 
+/// Who waits for the lock of the store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Waiting {
+    /// A command that somebody waits for: every one but `drain`. It says that it waits as soon as it finds the lock busy.
+    Command,
+    /// The command `drain`, which the hooks start. It lets the others go first, and does not say that it waits: otherwise
+    /// drains would make each other give way after every round.
+    Drain,
+}
+
 /// Whether there is a store.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StoreState {
@@ -109,7 +119,8 @@ pub fn take_lock(
 
 /// The answer of a lock in a register that may have no store, or none when somebody else still has it after a while.
 pub fn wait_for_lock(machine: &mut impl Machine, path: &str) -> Result<Option<Locked>, HostError> {
-    wait_while(machine, path, |_| Ok(()))
+    let sign = format!("{path}{WAIT}");
+    wait_while(machine, path, &sign, Waiting::Command, |_| Ok(()))
 }
 
 /// The same for whoever needs a store. Asking for a lock creates its file, so it asks only while there is a store. The error
@@ -118,11 +129,56 @@ pub fn wait_for_lock_of_store<M: Machine>(
     machine: &mut M,
     layout: &Layout,
 ) -> Result<Option<Locked>, HostError> {
+    wait_for_store(machine, layout, Waiting::Command)
+}
+
+/// The same for the command `drain`: while another command waits, it does not ask before the last time.
+pub fn wait_for_turn<M: Machine>(
+    machine: &mut M,
+    layout: &Layout,
+) -> Result<Option<Locked>, HostError> {
+    wait_for_store(machine, layout, Waiting::Drain)
+}
+
+/// Whether another command than `drain` waits for the lock of the store (ARCHITECTURE section 5.1). It creates nothing and follows
+/// no link. Where nobody can tell, nobody waits. The question of another drain can look like a command for an instant.
+pub fn is_waited_for(host: &mut impl Host, layout: &Layout) -> bool {
+    is_signed(host, &sign(layout))
+}
+
+/// What is added to the path of a lock for the file that says that somebody waits for it.
+const WAIT: &str = ".wait";
+
+/// The empty file on which such a command has a lock of the system as long as it waits for the lock of the store. So
+/// nothing is left of the sign when the command is killed. The file stays.
+fn sign(layout: &Layout) -> String {
+    format!("{}{WAIT}", layout.lock())
+}
+
+fn is_signed(host: &mut impl Host, sign: &str) -> bool {
+    host.probe_lock(sign) == Ok(Some(Locked::Busy))
+}
+
+/// Says that a command waits. False when that did not work now, as when another one says it, or a drain asks at this moment.
+fn give_sign(host: &mut impl Host, sign: &str) -> bool {
+    // A link there would lead the lock elsewhere.
+    let is_ours = match host.metadata(sign) {
+        Ok(found) => found.kind == EntryKind::File,
+        Err(error) => error.is_not_found(),
+    };
+    is_ours && host.try_lock(sign) == Ok(Locked::Held)
+}
+
+fn wait_for_store<M: Machine>(
+    machine: &mut M,
+    layout: &Layout,
+    waiting: Waiting,
+) -> Result<Option<Locked>, HostError> {
     let is_there = |machine: &mut M| match machine.has_no_store(layout)? {
         true => Err(HostError::NoStore),
         false => Ok(()),
     };
-    let locked = match wait_while(machine, &layout.lock(), is_there) {
+    let locked = match wait_while(machine, &layout.lock(), &sign(layout), waiting, is_there) {
         // The directory of the file went after the look.
         Err(error) if error.is_not_found() => return Err(HostError::NoStore),
         locked => locked?,
@@ -135,18 +191,46 @@ pub fn wait_for_lock_of_store<M: Machine>(
     Ok(locked)
 }
 
-/// Asks for a lock as often as `may_ask` lets it.
+/// Asks for a lock as often as `may_ask` lets it. The file `sign` says to others that somebody waits.
 fn wait_while<M: Machine>(
     machine: &mut M,
     path: &str,
+    sign: &str,
+    waiting: Waiting,
+    may_ask: impl FnMut(&mut M) -> Result<(), HostError>,
+) -> Result<Option<Locked>, HostError> {
+    let mut has_signed = false;
+    let locked = ask(machine, path, sign, waiting, may_ask, &mut has_signed);
+    if has_signed {
+        // The system takes it away when this program ends, if this fails.
+        let _ = machine.unlock(sign);
+    }
+    locked
+}
+
+fn ask<M: Machine>(
+    machine: &mut M,
+    path: &str,
+    sign: &str,
+    waiting: Waiting,
     mut may_ask: impl FnMut(&mut M) -> Result<(), HostError>,
+    has_signed: &mut bool,
 ) -> Result<Option<Locked>, HostError> {
     for attempt in 0..LOCK_TRIES {
         if attempt > 0 {
             machine.pause(LOCK_PAUSE);
         }
         may_ask(machine)?;
+        // A command that is stopped and not killed keeps its sign, and may not keep every drain away with it. One that is well
+        // has the lock by the last time, or finds it busy as this one does.
+        let is_last = attempt + 1 == LOCK_TRIES;
+        if waiting == Waiting::Drain && !is_last && is_signed(machine, sign) {
+            continue;
+        }
         match machine.try_lock(path)? {
+            Locked::Busy if waiting == Waiting::Command && !*has_signed => {
+                *has_signed = give_sign(machine, sign);
+            }
             Locked::Busy => {}
             lock => return Ok(Some(lock)),
         }

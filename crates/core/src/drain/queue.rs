@@ -6,7 +6,7 @@ use super::Kind;
 use super::chains::Replacements;
 use super::round::Chains;
 use crate::event::{self, Body, EventName, Parsed};
-use crate::ids::{SessionKey, SnapshotId};
+use crate::ids::{CommitId, SessionKey, SnapshotId};
 
 /// The most events that one round takes.
 pub const MAX_EVENTS: usize = 10_000;
@@ -43,8 +43,10 @@ pub struct Carried {
     /// The sessions with an event that failed, and why. The event is not looked at again in this drain, and no commit that
     /// the session can have made is decided without it.
     pub(super) failed: BTreeMap<SessionKey, Kind>,
-    /// Whether the state file of a session with an event could not be read, so that nobody knows where it works.
-    pub(super) has_unread_state: bool,
+    /// The events of sessions whose state file could not be read, so that nobody knows where these work.
+    pub(super) unread_states: BTreeSet<EventName>,
+    /// The events that failed, with what a later turn of this drain has to know of them.
+    pub(super) failures: BTreeMap<EventName, Failed>,
     /// The snapshots that were news for the commits that wait. Each is news once, also when nothing can be written down about
     /// the transcript and every round reads it again.
     pub(super) told: BTreeSet<(SessionKey, SnapshotId)>,
@@ -54,7 +56,48 @@ pub struct Carried {
     pub(super) chains: Chains,
 }
 
+/// An event that failed in this drain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Failed {
+    /// It is of this session, and failed for this reason.
+    Session(SessionKey, Kind),
+    /// It is of this commit.
+    Commit(CommitId),
+    Rewrite(event::Rewrite),
+}
+
 impl Carried {
+    /// What a drain says to its next turn, when it gave its lock back in between. Other commands can have changed anything
+    /// meanwhile, so that turn begins as a new drain does. But it is still the same drain: what failed is not tried again,
+    /// nothing is decided without it, and no snapshot is news twice, so that the drain ends.
+    ///
+    /// `is_there` says of an event that it is still in the queue: what another command has done or set aside holds nothing up.
+    pub fn for_next_turn(&self, is_there: impl Fn(&EventName) -> bool) -> Carried {
+        let mut next = Carried {
+            told: self.told.clone(),
+            ..Carried::default()
+        };
+        let failures = self.failures.iter().filter(|(name, _)| is_there(name));
+        for (name, failed) in failures {
+            next.done.insert(*name);
+            next.failures.insert(*name, failed.clone());
+            match failed {
+                Failed::Session(session, kind) => {
+                    next.failed.insert(session.clone(), *kind);
+                    if self.unread_states.contains(name) {
+                        next.unread_states.insert(*name);
+                    }
+                }
+                Failed::Commit(commit) => next.chains.open_at(commit),
+                Failed::Rewrite(event) => next.chains.hold(&Queued {
+                    name: *name,
+                    event: event.clone(),
+                }),
+            }
+        }
+        next
+    }
+
     /// Whether an earlier round has left the event in the queue, so that no other round of this drain takes it.
     pub fn is_done(&self, event: &EventName) -> bool {
         self.done.contains(event) || self.chains.has(event)

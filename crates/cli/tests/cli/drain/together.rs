@@ -5,7 +5,7 @@ use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
 use std::time::Duration;
 
-use register_cli::drain::{Packing, Stopped, drain};
+use register_cli::drain::{Purpose, Stopped, drain};
 
 use super::{CLAUDE, CLAUDE_ID, CODEX, CODEX_ID, claude, codex, name};
 use crate::Fixture;
@@ -73,7 +73,7 @@ fn a_drain_that_finds_the_lock_busy_ends_quietly() {
     assert_eq!(fixture.everything(), before);
 
     let layout = fixture.layout();
-    let stopped = drain(&mut &mut machine, &layout, Packing::Never);
+    let stopped = drain(&mut &mut machine, &layout, Purpose::Answer);
     assert!(matches!(stopped, Err(Stopped::Busy)));
 }
 

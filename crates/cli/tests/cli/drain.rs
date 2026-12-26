@@ -17,6 +17,7 @@ mod refused;
 pub mod rewrites;
 mod stale;
 mod together;
+mod turns;
 mod unlocked;
 mod waiting;
 mod withheld;
@@ -152,7 +153,9 @@ impl Fixture {
     /// Runs the command on a machine of the tests.
     pub fn drain_with(&self, machine: &mut Disturbed) {
         machine.drains = true;
-        let ran = run_on(&["drain"], machine);
+        let ran = run_on(&["drain"], &mut *machine);
+        // One that finds nothing to do does not ask either whether somebody waits for the lock (REQ-NFR-004).
+        assert!(machine.locked > 0 || machine.looked_for_waiting == 0);
         assert_eq!(
             (ran.status, ran.out, ran.err),
             (0, String::new(), String::new())

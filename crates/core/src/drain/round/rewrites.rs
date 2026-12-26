@@ -10,6 +10,7 @@ use super::commits::Case;
 use super::decision::{Asked, Draft};
 use super::{Fate, Round};
 use crate::drain::chains::{Around, Ways, is_recent, news, resting};
+use crate::drain::queue::Failed;
 use crate::drain::{
     Fault, Kind, Operation, Queued, Replaced, Replacements, Sessions, Standing,
     copy_links as copied_links, rewrites::needed, to_add,
@@ -46,6 +47,17 @@ impl Chains {
     /// The rewrites that gave links to commits that are not there.
     pub fn passing(&self) -> impl Iterator<Item = EventName> {
         self.passing.keys().copied()
+    }
+
+    /// Notes a commit whose links are not all known.
+    pub fn open_at(&mut self, commit: &CommitId) {
+        self.open.insert(commit.clone());
+    }
+
+    /// Notes a rewrite that failed or could not be handled, and that no other round of the drain takes.
+    pub fn hold(&mut self, queued: &Queued<event::Rewrite>) {
+        self.open.extend(news(&queued.event).cloned());
+        self.past.insert(queued.name, queued.clone());
     }
 
     /// Forgets those of them that are done.
@@ -271,19 +283,24 @@ impl Round {
     pub(super) fn note_chains(&mut self) {
         let stays =
             |event: &EventName| matches!(self.fates.get(event), Some(Fate::Kept | Fate::Failed));
-        let chains = &mut self.carried.chains;
-        let commits = self.commits.iter().filter(|(event, _)| stays(event));
-        chains
-            .open
-            .extend(commits.map(|(_, commit)| commit.clone()));
+        let has_failed = |event: &EventName| self.fates.get(event) == Some(&Fate::Failed);
+        let (chains, failures) = (&mut self.carried.chains, &mut self.carried.failures);
+        for (event, commit) in self.commits.iter().filter(|(event, _)| stays(event)) {
+            chains.open_at(commit);
+            if has_failed(event) {
+                failures.insert(*event, Failed::Commit(commit.clone()));
+            }
+        }
         for queued in &self.batch.rewrites {
             if stays(&queued.name) {
-                chains.open.extend(news(&queued.event).cloned());
                 // What it gave to commits that are not there is given again with it.
                 chains.passing.remove(&queued.name);
-            }
-            if stays(&queued.name) || chains.has(&queued.name) {
+                chains.hold(queued);
+            } else if chains.has(&queued.name) {
                 chains.past.insert(queued.name, queued.clone());
+            }
+            if has_failed(&queued.name) {
+                failures.insert(queued.name, Failed::Rewrite(queued.event.clone()));
             }
             chains.replaced.add(&queued.event);
         }

@@ -65,7 +65,7 @@ impl Begun {
                     let about = Some(About::Session(session.id().clone()));
                     let failure = (Operation::Capture, Kind::State, about);
                     round.fail_session(queued.name, session, failure);
-                    round.carried.has_unread_state = true;
+                    round.carried.unread_states.insert(queued.name);
                 } else {
                     round.holds_commits |= unreadable.contains(session.id());
                     round.fates.insert(queued.name, Fate::Kept);

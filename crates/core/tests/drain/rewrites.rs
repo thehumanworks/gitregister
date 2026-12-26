@@ -1485,6 +1485,41 @@ fn a_rewrite_that_comes_later_waits_for_what_an_earlier_round_left() {
     }
 }
 
+// REQ-LINEAGE-001, REQ-CAPTURE-008 (ARCHITECTURE section 5.1): the same when the drain gave its lock back in between, for a commit
+// and for a rewrite that failed. Each is tried once, though nothing is wrong any more.
+#[test]
+fn a_rewrite_waits_in_the_next_turn_for_what_failed_in_an_earlier_one() {
+    let next = |world: &World, carried: &Carried| {
+        carried.for_next_turn(|event| world.queue.contains_key(&event.to_string()))
+    };
+    let mut world = replaced_before_decided("a");
+    world.made(&id('A'), 102, &[]);
+    tell_the_rest(&mut world);
+    stands(&mut world, 'a', Standing::Failed(Fault::Git));
+    let first = world.round(Carried::default());
+    stands(&mut world, 'a', Standing::Unreached);
+    world.add(20, rewrite(102, AMEND, &[('a', 'A')]));
+    world.round(next(&world, &first.carried));
+    assert!(world.has_event(11) && world.has_event(20));
+    assert_eq!(world.tries(&name(11)), 1);
+    world.drain();
+    assert_eq!(links(&world, 'A'), ["one rewritten a"]);
+    assert!(world.queue.is_empty());
+
+    let mut world = self::world(&["a one agent"], "BC");
+    world.add(1, rewrite(150, AMEND, &[('a', 'B')]));
+    stands(&mut world, 'B', Standing::Failed(Fault::Git));
+    let first = world.round(Carried::default());
+    stands(&mut world, 'B', Standing::Here);
+    world.add(2, rewrite(151, AMEND, &[('B', 'C')]));
+    world.round(next(&world, &first.carried));
+    assert!(world.has_event(1) && world.has_event(2));
+    assert_eq!(world.tries(&name(1)), 1);
+    world.drain();
+    assert_eq!(links(&world, 'C'), ["one rewritten B"]);
+    assert!(world.queue.is_empty());
+}
+
 // REQ-LINEAGE-001 (ARCHITECTURE section 5.4, DECISIONS D56): an agent commits and amends twice. That the last commit has a
 // link of its own is no reason to leave out where its content comes from.
 #[test]

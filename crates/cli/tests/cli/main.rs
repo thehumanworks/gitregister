@@ -261,6 +261,13 @@ impl Fixture {
     fn everything(&self) -> BTreeMap<PathBuf, Vec<u8>> {
         everything(&self.code)
     }
+
+    /// The same after a command has waited for the lock: the empty file with which it said so is left, and nothing else.
+    fn and_the_sign(&self, before: &BTreeMap<PathBuf, Vec<u8>>) -> BTreeMap<PathBuf, Vec<u8>> {
+        let mut files = before.clone();
+        files.insert(format!("{}/lock.wait", self.register()).into(), Vec::new());
+        files
+    }
 }
 
 fn everything(path: &str) -> BTreeMap<PathBuf, Vec<u8>> {

@@ -57,6 +57,50 @@ pub struct Queue {
     has_unnamed: bool,
     /// Whether they could not be moved.
     keeps_unnamed: bool,
+    /// What was there at the first look, for a drain that does only that.
+    first: Option<First>,
+}
+
+/// The files that were there at the first look.
+#[derive(Default)]
+struct First {
+    names: BTreeSet<String>,
+    /// The last of them, when there were too many to remember. Names begin with their time.
+    last: Option<String>,
+    is_seen: bool,
+}
+
+impl First {
+    fn has(&self, name: &str) -> bool {
+        self.names.contains(name) || self.last.as_deref().is_some_and(|last| name <= last)
+    }
+
+    fn see(&mut self, name: &str) {
+        if self.names.len() < MAX_REMEMBERED {
+            self.names.insert(name.to_string());
+        } else {
+            self.last = self.last.take().max(Some(name.to_string()));
+        }
+    }
+}
+
+/// What a look at the queue found for the next round.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Found {
+    /// Whether there is a file that no round was given.
+    pub is_new: bool,
+    /// Whether there is one among those that were there at the first look.
+    pub is_first_new: bool,
+    /// Whether one of these had no place in a round, or a round was given it and has not done with it.
+    pub is_first_left: bool,
+}
+
+impl Found {
+    /// Whether another round has something to do for what was there at the first look. `has_more` is whether the last round
+    /// left something that the next one can take: without that, what a round was given and has not done with stays.
+    pub fn has_first(self, has_more: bool) -> bool {
+        self.is_first_new || (has_more && self.is_first_left)
+    }
 }
 
 /// What a look at the queue has kept so far.
@@ -69,8 +113,7 @@ struct Kept {
     /// Whether there is one rewrite more than a round takes.
     has_more_rewrites: bool,
     bad: usize,
-    /// Whether there is one that no round was given.
-    is_new: bool,
+    found: Found,
 }
 
 impl Queue {
@@ -90,18 +133,27 @@ impl Queue {
             staying: BTreeSet::new(),
             has_unnamed: false,
             keeps_unnamed: false,
+            first: None,
+        }
+    }
+
+    /// The same for a drain that does what is there at its first look, and does not begin a round for what comes later.
+    pub fn of_first_look(layout: &Layout) -> Queue {
+        Queue {
+            first: Some(First::default()),
+            ..Queue::new(layout)
         }
     }
 
     /// Looks at the whole directory, and keeps what the next round can take: the oldest events of sessions and the oldest
     /// commits and rewrites, one more of each than a round takes, the ones that wait beside them, and files that are no
-    /// events. True when that has one that no round was given.
+    /// events.
     pub fn list(
         &mut self,
         host: &mut impl Host,
         tried: &Tried,
         carried: &Carried,
-    ) -> Result<bool, HostError> {
+    ) -> Result<Found, HostError> {
         let mut before = std::mem::take(&mut self.files);
         self.others.clear();
         let given = std::mem::take(&mut self.given);
@@ -115,6 +167,9 @@ impl Queue {
                 if name == FAILED || self.staying.contains(&name) {
                     continue;
                 }
+                if let Some(first) = self.first.as_mut().filter(|first| !first.is_seen) {
+                    first.see(&name);
+                }
                 if given.contains(&name) {
                     self.given.insert(name.clone());
                 }
@@ -122,7 +177,10 @@ impl Queue {
                 self.keep(host, name, content, tried, carried, &mut kept);
             }
             if is_last {
-                return Ok(kept.is_new);
+                if let Some(first) = &mut self.first {
+                    first.is_seen = true;
+                }
+                return Ok(kept.found);
             }
         }
     }
@@ -187,6 +245,7 @@ impl Queue {
         if self.classes.len() < MAX_REMEMBERED {
             self.classes.insert(name.clone(), class);
         }
+        let is_first = self.first.as_ref().is_some_and(|first| first.has(&name));
         let event = EventName::parse(&name);
         let is_waiting = event.is_some_and(|event| carried.is_waiting(&event));
         let is_done = event.is_some_and(|event| carried.is_done(&event));
@@ -201,6 +260,7 @@ impl Queue {
             Class::Bad => has_place(&mut kept.bad),
         };
         if !has_place {
+            kept.found.is_first_left |= is_first && !is_done && class != Class::Left;
             let is_told = |event: &EventName| is_done || tried.names(event);
             self.others.extend(event.filter(is_told));
             // It is not opened again before there is a place for it.
@@ -213,7 +273,10 @@ impl Queue {
         let Some(content) = content.or_else(|| self.read(host, &name)) else {
             return;
         };
-        kept.is_new |= !self.given.contains(&name);
+        let is_new = !self.given.contains(&name);
+        kept.found.is_new |= is_new;
+        kept.found.is_first_new |= is_first && is_new;
+        kept.found.is_first_left |= is_first && !is_new && !is_waiting;
         self.files.insert(name, content);
     }
 
@@ -225,6 +288,11 @@ impl Queue {
             Err(error) if error.is_not_found() => None,
             Err(_) => Some(Content::Unreadable),
         }
+    }
+
+    /// Whether an event is there and not among the files for the next round, as far as the last look was told of it.
+    pub fn has_beside(&self, event: &EventName) -> bool {
+        self.others.contains(event)
     }
 
     /// Whether nothing at all was found that a round can take.
@@ -467,7 +535,7 @@ mod tests {
 
     fn look(queue: &mut Queue, host: &mut FakeHost) -> bool {
         let looked = queue.list(host, &Tried::new(), &Carried::default());
-        looked.unwrap()
+        looked.unwrap().is_new
     }
 
     fn names(queue: &Queue) -> Vec<String> {
@@ -873,5 +941,72 @@ mod tests {
         assert!(!queue.is_empty() && has_work(&queue));
         assert_eq!(queue.set_unnamed_aside(&mut host), 1);
         assert!(queue.is_empty() && !has_work(&queue));
+    }
+
+    // REQ-CAPTURE-009: a drain for an answer tells what was there when it began from what came later, also when that has an
+    // earlier time and takes the place of the others, and when there are too many names to remember.
+    #[test]
+    fn what_was_there_at_the_first_look_is_known() {
+        let (tried, carried) = (Tried::new(), Carried::default());
+        let mut queue = Queue {
+            first: Some(First::default()),
+            ..Queue::at("/e".to_string(), PIECE)
+        };
+        let mut host = host([(20_000, session()), (20_001, commit("/w"))]);
+        let found = |is_new, is_first_new, is_first_left| Found {
+            is_new,
+            is_first_new,
+            is_first_left,
+        };
+        let look =
+            |queue: &mut Queue, host: &mut FakeHost| queue.list(host, &tried, &carried).unwrap();
+        assert_eq!(look(&mut queue, &mut host), found(true, true, false));
+        queue.give();
+        assert_eq!(look(&mut queue, &mut host), found(false, false, true));
+        let write = |host: &mut FakeHost, number: usize| {
+            let path = format!("/e/{}", name(number));
+            host.write_file_atomic(&path, &session()).unwrap();
+        };
+        write(&mut host, 20_002);
+        assert_eq!(look(&mut queue, &mut host), found(true, false, true));
+        for number in 0..=MAX_EVENTS {
+            write(&mut host, number);
+        }
+        host.remove_file(&format!("/e/{}", name(20_001))).unwrap();
+        assert_eq!(look(&mut queue, &mut host), found(true, false, true));
+        host.remove_file(&format!("/e/{}", name(20_000))).unwrap();
+        assert_eq!(look(&mut queue, &mut host), found(true, false, false));
+
+        // What failed, waits for a transcript or is for another command keeps no drain going.
+        let carried = self::carried(1, 2);
+        let mut queue = Queue {
+            first: Some(First::default()),
+            ..Queue::at("/e".to_string(), PIECE)
+        };
+        let mut host = self::host([(1, session()), (2, commit("/v")), (3, pushed())]);
+        let looked = queue.list(&mut host, &tried, &Carried::default());
+        assert_eq!(looked.unwrap(), found(true, true, false));
+        queue.give();
+        let looked = queue.list(&mut host, &tried, &carried);
+        assert_eq!(looked.unwrap(), found(false, false, false));
+
+        // Files that are no events can be left without a round that says so.
+        for (is_first_new, is_first_left, has_more, has_first) in [
+            (true, false, false, true),
+            (false, true, true, true),
+            (false, true, false, false),
+            (false, false, true, false),
+        ] {
+            let found = found(true, is_first_new, is_first_left);
+            assert_eq!(found.has_first(has_more), has_first);
+        }
+
+        let mut first = First::default();
+        for number in 0..MAX_REMEMBERED + 2 {
+            first.see(&name(number));
+        }
+        assert_eq!(first.names.len(), MAX_REMEMBERED);
+        assert!(first.has(&name(0)) && first.has(&name(MAX_REMEMBERED + 1)));
+        assert!(!first.has(&name(MAX_REMEMBERED + 2)));
     }
 }

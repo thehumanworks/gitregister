@@ -189,6 +189,14 @@ impl World {
         }
     }
 
+    /// How often an event failed. There is no file as long as nothing was noted.
+    pub fn tries(&self, event: &EventName) -> u64 {
+        match self.tried.is_empty() {
+            true => 0,
+            false => self.tried().count(event),
+        }
+    }
+
     /// Rounds until there is no more to do.
     pub fn drain(&mut self) -> Vec<Ended> {
         let mut rounds: Vec<Ended> = Vec::new();
@@ -202,6 +210,20 @@ impl World {
             }
             assert!(rounds.len() < 100, "the drain does not end");
         }
+    }
+
+    /// The same for a drain that gives its lock back after every round.
+    pub fn drain_in_turns(&mut self) {
+        let mut carried = Carried::default();
+        for _ in 0..100 {
+            let ended = self.round(carried);
+            if !ended.more {
+                return;
+            }
+            let is_there = |event: &EventName| self.queue.contains_key(&event.to_string());
+            carried = ended.carried.for_next_turn(is_there);
+        }
+        panic!("the drain does not end");
     }
 
     /// Whether the process still lives to write something. A write is one change of the store, or one file.

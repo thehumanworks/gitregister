@@ -31,7 +31,7 @@ mod sessions;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::log::Lines;
-use super::queue::{Batch, Carried, File, batch};
+use super::queue::{Batch, Carried, Failed, File, batch};
 use super::{
     About, Family, Fault, Kind, Operation, Parsed, Queued, Replacements, SessionState, StateError,
     Tried,
@@ -255,6 +255,8 @@ impl Round {
     /// Counts a failure of an event of a session, which holds up the commits that the session can have made.
     fn fail_session(&mut self, event: EventName, session: &SessionKey, failure: Failure) {
         self.carried.failed.insert(session.clone(), failure.1);
+        let failed = Failed::Session(session.clone(), failure.1);
+        self.carried.failures.insert(event, failed);
         self.fail(event, failure);
     }
 

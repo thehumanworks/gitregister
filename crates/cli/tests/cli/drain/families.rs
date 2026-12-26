@@ -1,6 +1,6 @@
 //! Sessions with the sessions that they started (REQ-CAPTURE-010).
 
-use register_cli::drain::{Packing, drain};
+use register_cli::drain::{Purpose, drain};
 use register_core::ids::SessionKey;
 
 use super::{
@@ -150,7 +150,7 @@ fn large_transcripts_are_taken_in_several_rounds() {
     }
     let mut machine = Disturbed::new(&fixture.code);
     machine.drains = true;
-    let done = drain(&mut &mut machine, &fixture.layout(), Packing::Never).unwrap();
+    let done = drain(&mut &mut machine, &fixture.layout(), Purpose::Answer).unwrap();
     assert_eq!(done.rounds, 3);
     assert!((68 * MIB..70 * MIB).contains(&done.most_held), "{done:?}");
     assert_eq!(fixture.ledger().sessions().len(), 3);

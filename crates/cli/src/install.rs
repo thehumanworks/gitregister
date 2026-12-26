@@ -76,8 +76,10 @@ pub fn look(host: &mut impl Host, path: &str, limit: u64) -> File {
 pub struct Manner<'a> {
     /// Whether it only says what it would do.
     pub is_plan: bool,
-    /// The command, to run it again.
+    /// The program and the name of the command.
     pub command: &'a str,
+    /// The options that a person has to give again to get the same hooks, each with a space before it.
+    pub options: &'a str,
 }
 
 /// What a file becomes.
@@ -89,6 +91,12 @@ pub struct Edit<'a> {
 }
 
 impl Manner<'_> {
+    /// The name of the command, without the program.
+    fn name(&self) -> &str {
+        let name = self.command.rsplit(' ').next();
+        name.unwrap_or(self.command)
+    }
+
     /// Writes a file beside its place and puts it there, and gives `done` when that went well.
     pub fn write(&self, host: &mut impl Host, path: &str, edit: &Edit<'_>, done: Done) -> Done {
         if self.is_plan {
@@ -151,8 +159,8 @@ impl Manner<'_> {
 
     fn changed(&self) -> Done {
         Done::NotPossible(format!(
-            "somebody else changed it at this moment, so it was left alone; run '{}' again",
-            self.command
+            "somebody else changed it at this moment, so it was left alone; run '{}{}' again",
+            self.command, self.options
         ))
     }
 }

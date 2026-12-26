@@ -36,6 +36,8 @@ pub struct Disturbed {
     pub calls: usize,
     /// What another program does just before this call, from 1 on.
     pub before_call: Option<(usize, Box<dyn FnMut()>)>,
+    /// What looks on before each call.
+    pub before_each: Option<Box<dyn FnMut()>>,
     /// Whether the command may start a drain. It is not started.
     pub starts: bool,
     /// Which of the calls can have changed something on the disk.
@@ -56,10 +58,14 @@ pub struct Disturbed {
     pub in_writes: Duration,
     /// How often a lock was asked for.
     pub locked: usize,
+    /// How often it was asked whether somebody waits for the lock.
+    pub looked_for_waiting: usize,
     /// How many commands of Git there were before each time.
     pub git_before_lock: Vec<usize>,
     /// How often the lock is still found busy.
     pub busy: usize,
+    /// Whether another host of the test can have the lock, so that the command hears the true answer.
+    pub contends: bool,
     /// Whether the filesystem has no locks.
     pub without_locks: bool,
     pub pauses: usize,
@@ -88,6 +94,10 @@ pub struct Disturbed {
     pub drains: bool,
     /// A word of a command of Git that is always refused.
     pub refuses: Option<&'static str>,
+    /// What another program does before the first of them.
+    pub before_refusal: Option<Box<dyn FnOnce()>>,
+    /// A program that a command may ask for and that is not there.
+    pub lacks: Option<&'static str>,
     /// A part of the path of files that cannot be removed or renamed.
     pub keeps: Option<&'static str>,
     /// The end of the path of a directory that cannot be listed: for a failure, or because it has too many entries.
@@ -117,6 +127,7 @@ impl Disturbed {
             fault: None,
             calls: 0,
             before_call: None,
+            before_each: None,
             starts: false,
             changes: Vec::new(),
             failed_git: false,
@@ -127,8 +138,10 @@ impl Disturbed {
             in_git: Duration::ZERO,
             in_writes: Duration::ZERO,
             locked: 0,
+            looked_for_waiting: 0,
             git_before_lock: Vec::new(),
             busy: 0,
+            contends: false,
             without_locks: false,
             pauses: 0,
             instead_of_pause: None,
@@ -143,6 +156,8 @@ impl Disturbed {
             after_read: None,
             drains: false,
             refuses: None,
+            before_refusal: None,
+            lacks: None,
             keeps: None,
             unlisted: None,
             unwritten: None,
@@ -164,6 +179,9 @@ impl Disturbed {
         call: impl FnOnce(&mut RealHost, bool) -> Result<T, HostError>,
     ) -> Result<T, HostError> {
         self.calls += 1;
+        if let Some(before_each) = &mut self.before_each {
+            before_each();
+        }
         if let Some((at, before_call)) = &mut self.before_call
             && *at == self.calls
         {
@@ -306,6 +324,9 @@ impl Host for &mut Disturbed {
         let is_refused = self.refuses.is_some_and(|word| command.contains(word));
         self.git.push(command);
         if is_refused {
+            if let Some(before) = self.before_refusal.take() {
+                before();
+            }
             return Err(HostError::Killed {
                 program: "git".to_string(),
                 signal: 9,
@@ -347,7 +368,8 @@ impl Host for &mut Disturbed {
     }
 
     fn run(&mut self, program: &str, _: &[&str], _: &[u8]) -> Result<Output, HostError> {
-        panic!("ran {program}")
+        assert_eq!(self.lacks, Some(program), "ran {program}");
+        failed("run", program)
     }
 
     fn spawn_detached(&mut self, args: &[&str]) -> Result<(), HostError> {
@@ -517,10 +539,15 @@ impl Host for &mut Disturbed {
     }
 
     fn probe_lock(&mut self, path: &str) -> Result<Option<Locked>, HostError> {
+        self.looked_for_waiting += usize::from(path.ends_with(".wait"));
         self.whole(|host| host.probe_lock(path))
     }
 
     fn try_lock(&mut self, path: &str) -> Result<Locked, HostError> {
+        if path.ends_with(".wait") {
+            // It is no lock of the store, but says that a command waits for that one. It can be busy.
+            return self.whole(|host| host.try_lock(path));
+        }
         self.locked += 1;
         self.git_before_lock.push(self.git.len());
         if self.busy > 0 {
@@ -533,7 +560,10 @@ impl Host for &mut Disturbed {
         if self.without_locks {
             return unsupported(&mut self.host, path);
         }
-        self.whole(|host| free(host, path))
+        match self.contends {
+            true => self.whole(|host| host.try_lock(path)),
+            false => self.whole(|host| free(host, path)),
+        }
     }
 
     fn unlock(&mut self, path: &str) -> Result<(), HostError> {

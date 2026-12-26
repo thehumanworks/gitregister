@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use register_cli::drain::{Packing, drain};
+use register_cli::drain::{Purpose, drain};
 use register_kernel::sha256::hex_digest;
 
 use super::{CLAUDE, CLAUDE_ID, another_prompt, claude};
@@ -45,6 +45,7 @@ fn what_a_killed_writer_left_is_gone_after_a_drain_that_writes() {
     let mut machine = Disturbed::new(&fixture.code);
     fixture.drain_with(&mut machine);
     assert_eq!((machine.locked, writes(&machine)), (0, 0));
+    assert_eq!(machine.looked_for_waiting, 0);
     assert_eq!(fixture.everything(), before);
 
     fixture.place("p/s.jsonl", [CLAUDE, &another_prompt("x")].concat());
@@ -66,6 +67,32 @@ fn plant_many(fixture: &Fixture) {
     }
 }
 
+// REQ-STORE-007, REQ-CAPTURE-008: packing takes its time, so a drain leaves it to the next one when a command waits.
+#[test]
+fn a_store_is_not_packed_while_a_command_waits() {
+    let session = claude(CLAUDE_ID);
+    let fixture = Fixture::with_store("sha256");
+    plant_many(&fixture);
+    let transcript = fixture.place("p/s.jsonl", CLAUDE);
+    fixture.stop(1, &session, &transcript);
+    let sign = format!("{}/lock.wait", fixture.register());
+    let mut command = crate::real(&fixture.code);
+    let mut machine = Disturbed::new(&fixture.code);
+    machine.meanwhile = Some(Box::new(move || crate::take(&mut command, &sign)));
+    // This one fails and stays, and that is no reason to wait for another turn.
+    let gone = claude("gone");
+    fixture.stop(2, &gone, &fixture.of_agent("p/gone"));
+    fixture.drain_with(&mut machine);
+    assert_eq!((machine.pauses, packs(&fixture)), (0, 0));
+    assert_eq!(fixture.queued(), [crate::drain::name(2)]);
+    drop(machine);
+
+    fixture.place("p/s.jsonl", [CLAUDE, &another_prompt("x")].concat());
+    fixture.stop(3, &session, &transcript);
+    fixture.drain();
+    assert!(packs(&fixture) > 0);
+}
+
 // REQ-STORE-007, DECISIONS D30: the detached drain packs a store that has many loose objects, after it has written. A
 // drain that a command waits for does not.
 #[test]
@@ -81,7 +108,7 @@ fn a_store_with_many_loose_objects_is_packed() {
         let layout = fixture.layout();
         let mut machine = Disturbed::new(&fixture.code);
         machine.drains = true;
-        let done = drain(&mut &mut machine, &layout, Packing::Never);
+        let done = drain(&mut &mut machine, &layout, Purpose::Answer);
         assert!(done.is_ok());
         assert!(!machine.git.iter().any(|command| command.contains(" gc ")));
         assert_eq!(packs(&fixture), 0);

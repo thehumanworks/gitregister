@@ -197,9 +197,59 @@ impl Hooks {
             };
             return fail(twice.join("; "), fix);
         }
+        // Git runs the hooks, and beside them it finds what a move to the configuration did not come to delete. In a directory
+        // that others use, a single file without its bits can be their choice, and to delete it is no advice.
+        let is_moved = hooks.iter().all(|(_, (is, _))| is.by_setting.is_some());
+        let may_name = state.hooks_path.is_none() || is_moved;
+        let is_named = |at: usize| {
+            let hook = hooks.get(at);
+            may_name && hook.is_some_and(|(_, (is, _))| is.by_setting.is_some())
+        };
+        let left = state.passed_by().into_iter().enumerate();
+        let left = left.filter(|(at, _)| is_named(*at));
+        let left: Vec<String> = left.filter_map(|(_, path)| path).collect();
+        let others = state.others_passed_by().into_iter().enumerate();
+        let others = others.filter(|(at, _)| is_named(*at));
+        let others: Vec<(String, String)> = others.filter_map(|(_, other)| other).collect();
         // Here each is there in one way.
         let by_file = hooks.iter().filter(|(_, (is, _))| is.by_setting.is_none());
         let directory = state.in_use().map_or("", |directory| &directory.path);
+        if !left.is_empty() || !others.is_empty() {
+            let moved = names(&|is| is.by_setting.is_some());
+            let mut found = match (is_moved, &moved[..]) {
+                (true, _) => format!("the hooks are in effect in {}", state.config),
+                (false, [one]) => format!(
+                    "{one} is in effect in {}, and the others in {directory}",
+                    state.config
+                ),
+                (false, some) => format!(
+                    "{} are in effect in {}, and the others in {directory}",
+                    some.join(" and "),
+                    state.config
+                ),
+            };
+            if !left.is_empty() {
+                found.push_str(&format!(
+                    ", and files that a move to there left are not deleted yet: {}; Git prints a hint about each that it passes by, because they are not executable",
+                    left.join(", ")
+                ));
+            }
+            let (paths, commands): (Vec<String>, Vec<String>) = others.into_iter().unzip();
+            if !paths.is_empty() {
+                found.push_str(&format!(
+                    "; Git does not run the lines that are not of gitregister in {}, because the file is not executable",
+                    paths.join(", nor in ")
+                ));
+            }
+            let shared = match state.hooks_path {
+                Some(_) => " --shared-hooks",
+                None => "",
+            };
+            // First the lines of `init` go, so that a file that runs again does not note everything a second time.
+            let mut fix = vec![format!("{init} --hooks config{shared}")];
+            fix.extend(commands);
+            return warn(found, fix.join(" && "));
+        }
         match by_file.count() {
             0 => ok(format!(
                 "all 4 in {}; a Git client older than 2.54 does not run them",

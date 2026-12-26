@@ -16,69 +16,79 @@ use crate::{Fixture, Ran, git, run_on};
 const TAKEN: &str = "; uninstall took its executable bits before, so Git does not run it";
 
 /// A machine whose commands may change hooks.
-fn machine(fixture: &Fixture) -> Disturbed {
+pub fn machine(fixture: &Fixture) -> Disturbed {
     let mut machine = Disturbed::new(&fixture.code);
     machine.installs = true;
     machine
 }
 
-fn init(fixture: &Fixture, options: &[&str]) -> Ran {
+pub fn init(fixture: &Fixture, options: &[&str]) -> Ran {
     let arguments = [&["init", "--no-agents"], options].concat();
     let ran = run_on(&arguments, &mut machine(fixture));
     assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{}", ran.out);
     ran
 }
 
-fn with_hooks(options: &[&str]) -> Fixture {
+pub fn with_hooks(options: &[&str]) -> Fixture {
     let fixture = Fixture::new("sha1");
     init(&fixture, options);
     fixture
 }
 
 /// What is at a path, and whether it can be run.
-type Found = Option<(Vec<u8>, bool)>;
+pub type Found = Option<(Vec<u8>, bool)>;
 
-fn found(path: &str) -> Found {
+pub fn found(path: &str) -> Found {
     let bytes = fs::read(path).ok()?;
     let mode = fs::metadata(path).unwrap().permissions().mode();
     Some((bytes, mode & 0o111 != 0))
 }
 
-fn hooks(directory: &str) -> [Found; 4] {
+pub fn hooks(directory: &str) -> [Found; 4] {
     HOOKS.map(|name| found(&format!("{directory}/{name}")))
 }
 
-fn set_mode(path: &str, mode: u32) {
+pub fn set_mode(path: &str, mode: u32) {
     fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
 }
 
 /// Adds a line that a person could have in a hook.
-fn add_line(path: &str) {
+pub fn add_line(path: &str) {
     let text = [&fs::read(path).unwrap()[..], b"echo mine\n"].concat();
     fs::write(path, text).unwrap();
 }
 
 /// The same hooks when Git passes them by.
-fn passed_by(hooks: &[Found; 4]) -> [Found; 4] {
+pub fn passed_by(hooks: &[Found; 4]) -> [Found; 4] {
     hooks
         .clone()
         .map(|hook| hook.map(|(bytes, _)| (bytes, false)))
 }
 
 /// Runs a command, and does something in its only pause.
-fn run_and_meanwhile(
+pub fn run_and_meanwhile(
     machine: &mut Disturbed,
     arguments: &[&str],
     mut meanwhile: impl FnMut() + 'static,
+) -> Ran {
+    run_and_in_each(machine, arguments, 1, move |_| meanwhile())
+}
+
+/// Runs a command that waits so many times, and does something in each pause, given its number from 1 on.
+pub fn run_and_in_each(
+    machine: &mut Disturbed,
+    arguments: &[&str],
+    pauses: usize,
+    mut meanwhile: impl FnMut(usize) + 'static,
 ) -> Ran {
     let count = Rc::new(Cell::new(0));
     let seen = Rc::clone(&count);
     machine.instead_of_pause = Some(Box::new(move || {
         seen.set(seen.get() + 1);
-        meanwhile();
+        meanwhile(seen.get());
     }));
     let ran = run_on(arguments, machine);
-    assert_eq!(count.get(), 1, "it waits once: {ran:?}");
+    assert_eq!(count.get(), pauses, "so often it waits: {ran:?}");
     ran
 }
 
@@ -408,4 +418,21 @@ fn an_uninstall_that_is_interrupted_is_named_and_mended() {
         expect(&doctor, "git hooks", "ok", "all 4 in ", None);
     }
     assert!(in_the_wait > 0);
+}
+
+// REQ-INST-004: a person adds a line to a file that an interrupted `uninstall` left without its bits. The next one leaves
+// their line, which Git does not run, and says so and what to do.
+#[test]
+fn whoever_adds_a_line_after_an_interruption_is_told() {
+    for (is_run, bits) in [(false, 0o644), (true, 0o755)] {
+        let fixture = with_hooks(&[]);
+        let path = format!("{}/.git/hooks/post-commit", fixture.code);
+        add_line(&path);
+        set_mode(&path, bits);
+        let ran = run_and_meanwhile(&mut machine(&fixture), &["uninstall"], || ());
+        assert_eq!(ran.status, 0, "{ran:?}");
+        assert_eq!(lines(&ran.out, "removed from"), [path.as_str()], "{ran:?}");
+        let said = format!("    chmod +x '{path}'\n");
+        assert_eq!(ran.out.contains(&said), !is_run, "{}", ran.out);
+    }
 }

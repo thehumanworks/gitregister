@@ -122,7 +122,7 @@ fn a_file_that_changes_meanwhile_is_left_alone() {
     assert_eq!(ran.status, 1);
     let failed = lines(&ran.out, "not possible");
     assert!(
-        failed.len() == 1 && failed[0].contains("run 'gitregister init' again"),
+        failed.len() == 1 && failed[0].contains("run 'gitregister init --hooks files' again"),
         "{}",
         ran.out
     );

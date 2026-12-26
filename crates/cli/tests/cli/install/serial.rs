@@ -125,7 +125,7 @@ fn a_lock_that_cannot_be_had_ends_the_command() {
         let since = Instant::now() - TEN_SECONDS;
         assert_eq!(in_the_end(since, ran, || done.clone()), done);
     }
-    assert_eq!(fixture.everything(), before);
+    assert_eq!(fixture.everything(), fixture.and_the_sign(&before));
 }
 
 // REQ-INST-004: without a register there is nobody to wait for, and nothing is created to wait with.

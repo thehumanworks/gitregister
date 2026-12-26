@@ -6,7 +6,7 @@ use register_core::install::git::{
 use register_core::install::{Change, Program};
 use register_host::{EntryKind, Host};
 
-use crate::install::step::{ByHand, Done, Step};
+use crate::install::step::{ByHand, Done, RunAgain, Step};
 use crate::install::{Edit, File, Manner, look};
 
 /// The most that is read of a hook file. Nothing larger is written either: nobody could take the lines out again.
@@ -40,9 +40,9 @@ fn has_call_by_hand(file: &File, hook: Hook) -> bool {
     })
 }
 
-/// What became of the files that a removal deletes, when Git was to pass them by first, in the order of `Hook::ALL`: the
-/// permission bits that such a file has now, or what went wrong. None for a file that is not deleted.
-pub(super) type PassedBy = [Option<Result<u32, Done>>; 4];
+/// What became of a file that a removal deletes, when Git was to pass it by first: the permission bits that it has now, or
+/// what went wrong. None for a file that is not deleted.
+pub(super) type PassedBy = Option<Result<u32, Done>>;
 
 impl Directory {
     pub fn path_of(&self, hook: Hook) -> String {
@@ -141,31 +141,71 @@ impl Directory {
         self.step(hook, manner.write(host, &path, &edit, done))
     }
 
-    /// Makes the files that a removal deletes not executable, so that Git passes them by from now on. A Git that found one
-    /// before still has to start it, and its shell has to open it by its name, so the file stays for that (ARCHITECTURE
-    /// section 5.9).
-    pub(super) fn pass_by(&self, host: &mut impl Host, manner: &Manner<'_>) -> PassedBy {
-        let mut passed = PassedBy::default();
-        for ((passed, file), hook) in passed.iter_mut().zip(&self.files).zip(Hook::ALL) {
-            let File::Regular { bytes, mode } = file else {
-                continue;
-            };
-            if holds(Some(bytes)) != Holds::OnlyOurs {
-                continue;
-            }
-            let path = self.path_of(hook);
-            let without = mode & !EXECUTABLE;
-            let done = manner.set_mode(host, &path, (bytes, without), Done::Updated);
-            *passed = Some(match done {
-                // There are file systems that know no such bits, so they are looked at.
-                Done::Updated => match look(host, &path, MOST_READ) {
-                    File::Regular { mode, .. } => Ok(mode),
-                    _ => Ok(without),
-                },
-                failed => Err(failed),
-            });
+    /// Makes the file of a hook that a removal deletes not executable, so that Git passes it by from now on. A Git that found
+    /// it before still has to start it, and its shell has to open it by its name, so the file stays for that (ARCHITECTURE
+    /// section 5.9). None for a file that is not deleted.
+    pub(super) fn pass_by(
+        &self,
+        host: &mut impl Host,
+        at: usize,
+        hook: Hook,
+        manner: &Manner<'_>,
+    ) -> PassedBy {
+        let File::Regular { bytes, mode } = self.files.get(at)? else {
+            return None;
+        };
+        if holds(Some(bytes)) != Holds::OnlyOurs {
+            return None;
         }
-        passed
+        let path = self.path_of(hook);
+        let without = mode & !EXECUTABLE;
+        let done = manner.set_mode(host, &path, (bytes, without), Done::Updated);
+        Some(match done {
+            // There are file systems that know no such bits, so they are looked at.
+            Done::Updated => match look(host, &path, MOST_READ) {
+                File::Regular { mode, .. } => Ok(mode),
+                _ => Ok(without),
+            },
+            failed => Err(failed),
+        })
+    }
+
+    /// Whether the file of a hook has whole lines of `init` and lines of somebody else.
+    pub(super) fn is_mixed(&self, at: usize) -> bool {
+        let bytes = self.files.get(at).and_then(File::bytes);
+        bytes.is_some_and(|bytes| matches!(remove(bytes), Ok(Removal::Write(_))))
+    }
+
+    /// Whether Git runs the program because of lines in the file of a hook that [`Directory::take`] can take out, and only
+    /// because of them.
+    pub(super) fn is_run_by_lines(&self, at: usize, hook: Hook) -> bool {
+        let Some(File::Regular { bytes, .. }) = self.files.get(at) else {
+            return false;
+        };
+        let can_go = matches!(remove(bytes), Ok(Removal::Write(_) | Removal::Delete));
+        can_go && self.is_run(at) && !self.is_by_hand(at, hook)
+    }
+
+    /// Gives the file of a hook that [`Directory::pass_by`] changed the bits that it had. None when that went well, and
+    /// otherwise what is wrong with the file now.
+    pub(super) fn give_back(
+        &self,
+        host: &mut impl Host,
+        at: usize,
+        hook: Hook,
+        manner: &Manner<'_>,
+    ) -> Option<Step> {
+        let File::Regular { bytes, mode } = self.files.get(at)? else {
+            return None;
+        };
+        let path = self.path_of(hook);
+        match manner.set_mode(host, &path, (bytes, *mode), Done::Updated) {
+            Done::Updated => None,
+            failed => {
+                let failed = say_that_bits_went(host, &path, failed, manner);
+                Some(self.step(hook, failed))
+            }
+        }
     }
 
     /// Takes the lines out of the file of a hook, or removes the file when it has nothing else. None when there are none.
@@ -180,6 +220,7 @@ impl Directory {
     ) -> Option<Step> {
         let file = self.files.get(at).filter(|file| has_lines(file))?;
         let path = self.path_of(hook);
+        let mut again = None;
         let done = match file {
             File::Nothing => return None,
             File::Other { why, .. } => Done::NotPossible(format!(
@@ -191,7 +232,7 @@ impl Directory {
                     None => manner.delete(host, &path, (bytes, *mode), Done::Deleted),
                     Some(Ok(mode)) => {
                         let done = manner.delete(host, &path, (bytes, *mode), Done::Deleted);
-                        say_that_bits_went(host, &path, done)
+                        say_that_bits_went(host, &path, done, manner)
                     }
                     Some(Err(failed)) => failed.clone(),
                 },
@@ -201,24 +242,44 @@ impl Directory {
                         new: &new,
                         mode: *mode,
                     };
+                    again = (!self.is_run(at)).then(|| run_again(&path));
                     manner.write(host, &path, &edit, Done::Removed)
                 }
                 Err(reason) => Done::NotPossible(reason.to_string()),
             },
         };
-        Some(self.step(hook, done))
+        let run_again = again.filter(|_| done == Done::Removed);
+        Some(Step {
+            run_again,
+            ..self.step(hook, done)
+        })
     }
 }
 
+/// What a person can do about a file that keeps lines of theirs and that Git does not run. It can have been a file of ours
+/// alone to which they added the lines after a command had taken its bits ([`Directory::pass_by`]) and was interrupted.
+fn run_again(path: &str) -> RunAgain {
+    RunAgain {
+        why: "it stays because it has lines that are not of gitregister, and it is not executable, so Git does not run them, perhaps because an earlier init or uninstall was interrupted".to_string(),
+        command: make_executable(path),
+    }
+}
+
+/// The command that gives a file its executable bits, for a POSIX shell, whatever is in its path.
+pub(super) fn make_executable(path: &str) -> String {
+    format!("chmod +x '{}'", path.replace('\'', "'\\''"))
+}
+
 /// Says of a file that stays after [`Directory::pass_by`] why Git does not run it, if it is still without its bits.
-fn say_that_bits_went(host: &mut impl Host, path: &str, done: Done) -> Done {
+fn say_that_bits_went(host: &mut impl Host, path: &str, done: Done, manner: &Manner<'_>) -> Done {
     let Done::NotPossible(why) = done else {
         return done;
     };
     Done::NotPossible(match look(host, path, MOST_READ) {
         File::Regular { mode, .. } if mode & EXECUTABLE == 0 => format!(
-            "{}; uninstall took its executable bits before, so Git does not run it",
-            why.trim_end_matches('.')
+            "{}; {} took its executable bits before, so Git does not run it",
+            why.trim_end_matches('.'),
+            manner.name()
         ),
         _ => why,
     })

@@ -20,6 +20,7 @@ mod sessions;
 #[path = "../support/mod.rs"]
 mod support;
 mod tried;
+mod turns;
 mod unreached;
 mod vectors;
 mod world;

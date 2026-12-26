@@ -1087,7 +1087,7 @@ fn a_busy_lock_is_waited_for_and_not_for_ever() {
             .contains("another gitregister command is running; try again.")
     );
     assert_eq!(machine.pauses, 199);
-    assert_eq!(fixture.everything(), before);
+    assert_eq!(fixture.everything(), fixture.and_the_sign(&before));
 
     let mut machine = Disturbed::new(&fixture.code);
     machine.busy = 3;

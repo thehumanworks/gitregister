@@ -4,7 +4,7 @@
 
 use std::time::Instant;
 
-use register_cli::drain::{Packing, drain};
+use register_cli::drain::{Purpose, drain};
 use register_core::event::Phase;
 use register_core::ids::SessionKey;
 use register_core::record::Rewrite;
@@ -24,7 +24,7 @@ fn run(name: &str, fixture: &Fixture) {
     let mut machine = Disturbed::new(&fixture.code);
     machine.drains = true;
     let start = Instant::now();
-    let done = drain(&mut &mut machine, &layout, Packing::Auto);
+    let done = drain(&mut &mut machine, &layout, Purpose::Queue);
     let took = start.elapsed().as_secs_f64() * 1000.0;
     let done = done.unwrap_or_else(|_| panic!("the drain stopped"));
     println!(

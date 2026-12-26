@@ -10,6 +10,7 @@ mod detached;
 mod doctor;
 pub mod drained;
 pub mod machine;
+mod moved;
 mod news;
 mod passed_by;
 mod rewritten;

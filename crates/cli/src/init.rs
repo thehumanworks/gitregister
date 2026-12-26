@@ -261,10 +261,10 @@ fn in_bare(
     };
     let own = own_program(machine);
     report.program(&own);
-    let command = format!("{program} init");
     let manner = Manner {
         is_plan,
-        command: &command,
+        command: &format!("{program} init"),
+        options: &again(&wishes.choice),
     };
     agents(
         machine,
@@ -275,6 +275,21 @@ fn in_bare(
         report,
         program,
     );
+}
+
+/// The options that say which way the hooks take. Without them another run can move the hooks to another way.
+fn again(choice: &Choice) -> String {
+    let way = match choice.mechanism {
+        None => "",
+        Some(Mechanism::Files) => " --hooks files",
+        Some(Mechanism::Configuration) => " --hooks config",
+    };
+    let shared = if choice.shared_hooks {
+        " --shared-hooks"
+    } else {
+        ""
+    };
+    format!("{way}{shared}")
 }
 
 /// Puts the hooks in place. From the first look at what is there to the last change the caller has the lock.
@@ -296,10 +311,10 @@ fn hooks(
         ));
     }
     let own = own_program(machine);
-    let command = format!("{program} init");
     let manner = Manner {
         is_plan,
-        command: &command,
+        command: &format!("{program} init"),
+        options: &again(&wishes.choice),
     };
     let steps = state.install(machine, way, &own, wishes.choice.shared_hooks, &manner);
     // Where the lines in a directory of somebody else serve this repository too, they stay its way.

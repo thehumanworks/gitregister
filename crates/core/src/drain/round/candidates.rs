@@ -215,7 +215,7 @@ impl Round {
     /// of the drain, and is looked at once more for its own event. Without this the link would be lost, because nobody decides again about a commit whose event is gone. An
     /// open session is waited for in any case, and one without an event may never be readable again.
     fn missing(&self, case: &Case) -> Option<Kind> {
-        if self.carried.has_unread_state {
+        if !self.carried.unread_states.is_empty() {
             return Some(Kind::State);
         }
         let is_last = is_over(case.event.at, self.now);

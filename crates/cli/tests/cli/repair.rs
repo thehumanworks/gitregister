@@ -634,7 +634,7 @@ fn a_busy_register_is_left_alone() {
     );
     assert_eq!((machine.locked, machine.pauses), (200, 199));
     drop(machine);
-    assert!(planted.fixture.everything() == before);
+    assert!(planted.fixture.everything() == planted.fixture.and_the_sign(&before));
 
     // One that ends in time.
     let mut machine = Disturbed::new(&planted.fixture.code);

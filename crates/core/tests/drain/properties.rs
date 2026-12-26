@@ -1,9 +1,9 @@
 //! What holds for every queue, whatever is in it and whatever fails.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use register_core::drain::{Fault, Standing};
-use register_core::event::{Body, Pairs, Phase, Pushed, RemoteName, Rewrite};
+use register_core::event::{Body, EventName, Pairs, Phase, Pushed, RemoteName, Rewrite};
 use register_core::ids::{CommitId, SessionKey};
 use register_core::record::{self, LinkKind};
 
@@ -215,6 +215,64 @@ fn assert_captured(world: &World, session: &SessionKey) {
     let mut stored = world.trees[session].values();
     assert!(stored.any(|(_, transcript)| transcript == text.as_bytes()));
     assert!(world.ledger.session(session).is_some());
+}
+
+/// How often each event that waits failed.
+fn failed(world: &World) -> BTreeMap<&String, u64> {
+    let names = world.queue.keys();
+    let failed = names.filter_map(|name| Some((name, world.tries(&EventName::parse(name)?))));
+    failed.filter(|(_, tries)| *tries > 0).collect()
+}
+
+/// The snapshots that a drain recorded, and what it set aside.
+fn left(world: &World) -> impl PartialEq + std::fmt::Debug + use<> {
+    let mut set_aside = world.set_aside.clone();
+    set_aside.sort();
+    let trees = world.trees.iter();
+    let trees = trees.map(|(session, tree)| (session.clone(), tree.keys().cloned().collect()));
+    let trees: Vec<(SessionKey, Vec<_>)> = trees.collect();
+    (set_aside, trees)
+}
+
+// REQ-CAPTURE-008, REQ-CAPTURE-009 (ARCHITECTURE section 5.1): a drain that gives its lock back between its rounds, and to
+// which nobody does anything then, records what one records that keeps it, and counts no event twice. What failed in the one
+// fails in the other. What only waited is looked at again in the next turn, as in the next drain: it can fail there, and
+// rewrites that lead in a circle can give one more link. An event that fails for the third time holds nothing up in the next
+// turn, as in the next drain, so there is none here.
+#[test]
+fn a_drain_in_turns_leaves_what_one_drain_leaves() {
+    let case = |rng: &mut Rng, size| (rng.next(), size);
+    check(3000, 40, case, |(seed, size)| {
+        let mut rng = Rng::new(*seed);
+        let mut world = World::new(200);
+        for (n, (id, at)) in commits().iter().enumerate() {
+            world.made(id, *at, &FILES[..n % 4]);
+        }
+        for n in 0..*size as u64 {
+            step(&mut rng, &mut world, n + 1);
+        }
+        let before = world.clone();
+        let tries = failed(&before);
+        if tries.values().any(|tries| *tries > 1) {
+            return true;
+        }
+        world.room = Some(1);
+        let mut in_turns = world.clone();
+        world.drain();
+        in_turns.drain_in_turns();
+        for name in before.queue.keys() {
+            if !in_turns.queue.contains_key(name) && !in_turns.set_aside.contains(name) {
+                assert_done(&before, &in_turns, name);
+            }
+        }
+        let (one, turns) = (failed(&world), failed(&in_turns));
+        let is_once = |(name, now): (&&String, &u64)| *now <= tries.get(*name).unwrap_or(&0) + 1;
+        assert!(turns.iter().all(is_once), "{turns:?}");
+        assert!(one.iter().all(|(name, now)| turns.get(name) == Some(now)));
+        let links = in_turns.links();
+        assert!(world.links().iter().all(|link| links.contains(link)));
+        left(&world) == left(&in_turns)
+    });
 }
 
 // REQ-CAPTURE-008, REQ-CAPTURE-009: every event ends in exactly one place, and nothing is settled that the store does

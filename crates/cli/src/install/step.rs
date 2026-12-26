@@ -59,6 +59,8 @@ pub struct Step {
     pub done: Done,
     /// What a person can put there instead.
     pub by_hand: Option<ByHand>,
+    /// What a person can do about a file that stays and that Git does not run.
+    pub run_again: Option<RunAgain>,
 }
 
 /// What a person can add to a file that is not changed.
@@ -70,6 +72,15 @@ pub struct ByHand {
     pub text: String,
 }
 
+/// A file that keeps lines of a person and that Git does not run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunAgain {
+    /// Why the file stayed, and why Git does not run it.
+    pub why: String,
+    /// The command that lets Git run it.
+    pub command: String,
+}
+
 impl Step {
     pub fn new(of: &'static str, path: &str, done: Done) -> Step {
         Step {
@@ -78,6 +89,7 @@ impl Step {
             setting: None,
             done,
             by_hand: None,
+            run_again: None,
         }
     }
 
@@ -110,6 +122,10 @@ impl Step {
             lines.push(format!("    {}:", by_hand.how));
             lines.push(format!("    {}", by_hand.text));
         }
+        if let Some(run_again) = &self.run_again {
+            lines.push(format!("    {}; to have it run:", run_again.why));
+            lines.push(format!("    {}", run_again.command));
+        }
         lines
     }
 
@@ -129,6 +145,10 @@ impl Step {
         }
         if let Some(by_hand) = &self.by_hand {
             members.push(("byHand".to_string(), text(&by_hand.text)));
+        }
+        if let Some(run_again) = &self.run_again {
+            members.push(("reason".to_string(), text(&run_again.why)));
+            members.push(("command".to_string(), text(&run_again.command)));
         }
         Json::Object(members)
     }

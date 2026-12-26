@@ -280,7 +280,7 @@ fn a_busy_store_is_waited_for() {
         ran.err
             .ends_with("another gitregister command is running; try again.\n")
     );
-    assert_eq!(fixture.everything(), before);
+    assert_eq!(fixture.everything(), fixture.and_the_sign(&before));
     let mut machine = Disturbed::new(&fixture.code);
     machine.busy = 3;
     assert_eq!(run_on(&["link", "HEAD", KEY], &mut machine).status, 0);

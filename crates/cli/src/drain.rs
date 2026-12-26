@@ -32,12 +32,14 @@ use register_host::{Host, HostError, Layout, Locked, Mode, RealHost, Repo};
 
 use crate::config::{self, ConfigError};
 use crate::machine::Machine;
-use crate::place::{StoreState, open, store_state, there, wait_for_lock_of_store};
+use crate::place::{
+    StoreState, is_waited_for, open, store_state, there, wait_for_lock_of_store, wait_for_turn,
+};
 use crate::real_paths::RealPaths;
 use crate::worktrees;
 pub use announce::{announced, directory as announcements, running};
 use news::news;
-use queue::Queue;
+use queue::{Found, Queue};
 use round::{Around, Given};
 use standing::{is_busy, wait_for_ends};
 
@@ -56,15 +58,19 @@ const DRAIN: &str = "drain";
 /// The repository that this process drains, for [`note_panic`].
 static AT: OnceLock<Layout> = OnceLock::new();
 
-/// Whether a drain packs the store when it has written to it (DECISIONS D30).
+/// What a drain is for (ARCHITECTURE section 5.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Packing {
-    /// When Git finds that it is time. For a drain that nobody waits for.
-    Auto,
-    Never,
+pub enum Purpose {
+    /// The queue itself: the command `drain`, which the hooks start and nobody waits for. It does whatever comes until
+    /// nothing is left, packs the store when Git finds that it is time (DECISIONS D30), and gives the lock back when
+    /// another command waits for it.
+    Queue,
+    /// The answer of another command. It does what the queue has at its first look, does not begin a round for what comes
+    /// later, and never packs.
+    Answer,
 }
 
-/// What a drain did.
+/// What a drain did, or its last turn if it gave way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Done {
     /// None when nothing was waiting.
@@ -76,6 +82,8 @@ pub struct Done {
     /// Whether an event waits because of a failure, so that the store lacks what it says. One that waits on purpose, as for
     /// the end of a pause or for a transcript, does not count.
     pub is_unread: bool,
+    /// Whether it gave the lock back to another command, with events left.
+    gave_way: bool,
 }
 
 /// Why a drain did not begin, or did not come to its end. The events that are left wait for the next one.
@@ -118,7 +126,7 @@ pub fn run(machine: &mut impl Machine) {
     let Ok(layout) = machine.discover() else {
         return;
     };
-    if let Err(stopped) = drain(machine, &layout, Packing::Auto)
+    if let Err(stopped) = drain(machine, &layout, Purpose::Queue)
         && let Some(entry) = stopped.entry()
     {
         note(machine, &layout, &entry);
@@ -137,7 +145,7 @@ pub fn before_reading(machine: &mut impl Machine) -> bool {
         // The command says itself why there is no repository for it.
         Err(_) => return true,
     };
-    match drain(machine, &layout, Packing::Never) {
+    match drain(machine, &layout, Purpose::Answer) {
         Ok(done) => !done.is_unread,
         // The command says this itself too.
         Err(Stopped::Link(_) | Stopped::Broken) => true,
@@ -150,11 +158,29 @@ pub fn before_reading(machine: &mut impl Machine) -> bool {
     }
 }
 
-/// Runs a whole drain: rounds until nothing is left to do.
+/// Runs a whole drain: rounds until nothing is left to do. One that gave way begins again as soon as it gets the lock, in
+/// the time that every wait for it has, because no other drain may come for what it left. It is still one drain, so what
+/// failed in one turn is not tried again in the next.
 pub fn drain(
     machine: &mut impl Machine,
     layout: &Layout,
-    packing: Packing,
+    purpose: Purpose,
+) -> Result<Done, Stopped> {
+    let mut failures = Carried::default();
+    loop {
+        let done = turn(machine, layout, purpose, &mut failures)?;
+        if !done.gave_way {
+            return Ok(done);
+        }
+    }
+}
+
+/// What a drain does while it has the lock once. `failures` is what failed in the turns before, and then in this one too.
+fn turn(
+    machine: &mut impl Machine,
+    layout: &Layout,
+    purpose: Purpose,
+    failures: &mut Carried,
 ) -> Result<Done, Stopped> {
     let of_queue = |error| Stopped::Host(QUEUE, error);
     if let Some(link) = machine.link_in_register(layout).map_err(of_queue)? {
@@ -170,11 +196,14 @@ pub fn drain(
         StoreState::Broken => return Err(Stopped::Broken),
     }
     let _ = AT.set(layout.clone());
-    let mut queue = Queue::new(layout);
+    let mut queue = match purpose {
+        Purpose::Queue => Queue::new(layout),
+        Purpose::Answer => Queue::of_first_look(layout),
+    };
     // All that this asks is the file system, because a command that reads the store asks it every time.
     let listed = queue.list(machine, &Tried::new(), &Carried::default());
     listed.map_err(of_queue)?;
-    if packing == Packing::Auto {
+    if purpose == Purpose::Queue {
         // Nobody waits for this drain.
         let now = machine.now() / 1_000_000_000;
         wait_for_ends(machine, layout, &queue.just_rebased(now));
@@ -185,7 +214,11 @@ pub fn drain(
     let mut around = around(machine, layout)?;
     let path = layout.lock();
     let of_lock = |error| Stopped::Host(WRITE, error);
-    let lock = match wait_for_lock_of_store(machine, layout) {
+    let lock = match purpose {
+        Purpose::Queue => wait_for_turn(machine, layout),
+        Purpose::Answer => wait_for_lock_of_store(machine, layout),
+    };
+    let lock = match lock {
         // Somebody deleted the register, and nothing is to be there again, a line in the log neither.
         Err(HostError::NoStore) => return Ok(Done::default()),
         lock => lock.map_err(of_lock)?.ok_or(Stopped::Busy)?,
@@ -194,12 +227,12 @@ pub fn drain(
         // Nobody else can be kept away, so a drain that seems to run already is left alone.
         let announced = announce::announce(machine, layout).map_err(of_lock)?;
         let announced = announced.ok_or(Stopped::Busy)?;
-        let done = rounds(machine, &mut around, &mut queue, lock, packing);
+        let done = rounds(machine, &mut around, &mut queue, lock, purpose, failures);
         // After an hour it counts for nothing, if this fails.
         let _ = machine.remove_file(&announced);
         return done;
     }
-    let done = rounds(machine, &mut around, &mut queue, lock, packing);
+    let done = rounds(machine, &mut around, &mut queue, lock, purpose, failures);
     // The system releases it when this program ends, if this fails.
     let _ = machine.unlock(&path);
     done
@@ -267,21 +300,22 @@ fn around<'l>(machine: &mut impl Machine, layout: &'l Layout) -> Result<Around<'
     })
 }
 
-/// The rounds. The lock is held.
+/// The rounds. The lock is held. `failures` is as in [`turn`].
 fn rounds(
     machine: &mut impl Machine,
     around: &mut Around<'_>,
     queue: &mut Queue,
     lock: Locked,
-    packing: Packing,
+    purpose: Purpose,
+    failures: &mut Carried,
 ) -> Result<Done, Stopped> {
     let of_queue = |error| Stopped::Host(QUEUE, error);
     let layout = around.layout;
     let mut done = Done::default();
     let mut tried = tried(machine, layout);
-    let mut carried = Carried::default();
-    let mut is_packed = packing == Packing::Never;
-    look(machine, layout, queue, &tried, &carried)?;
+    let mut is_packed = false;
+    look(machine, layout, queue, &tried, failures)?;
+    let mut carried = failures.for_next_turn(|event| queue.has_beside(event));
     loop {
         let news = news(machine, layout, queue).map_err(of_queue)?;
         let (files, others, replaced) = queue.give();
@@ -322,14 +356,30 @@ fn rounds(
         }
         carried = ended.carried;
 
-        // A hook that finds the lock busy leaves its event to whoever has it, so the queue is looked at once more.
-        if look(machine, layout, queue, &tried, &carried)? || ended.more {
+        // What came during the round: a hook started a drain for it, which waits for the lock and gives up after a while.
+        let found = look(machine, layout, queue, &tried, &carried)?;
+        if purpose == Purpose::Answer {
+            if found.has_first(ended.more) {
+                continue;
+            }
+            // They came later. The drain of a hook does them if it still waits, and otherwise the next one that comes.
+            done.is_unread |= found.is_new || ended.more;
+            return Ok(done);
+        }
+        let goes_on = found.is_new || ended.more;
+        // Packing takes its time too, and the next drain that writes can do it.
+        if is_waited_for(machine, layout) {
+            done.gave_way = goes_on;
+            *failures = carried.for_next_turn(|_| true);
+            return Ok(done);
+        }
+        if goes_on {
             continue;
         }
         if !is_packed && done.has_written {
             is_packed = true;
             pack(machine, layout);
-            if look(machine, layout, queue, &tried, &carried)? {
+            if look(machine, layout, queue, &tried, &carried)?.is_new {
                 continue;
             }
         }
@@ -337,22 +387,22 @@ fn rounds(
     }
 }
 
-/// Looks at the queue for the next round. True when it has something that no round was given.
+/// Looks at the queue for the next round.
 fn look(
     machine: &mut impl Machine,
     layout: &Layout,
     queue: &mut Queue,
     tried: &Result<Parsed<Tried>, StateError>,
     carried: &Carried,
-) -> Result<bool, Stopped> {
-    let is_new = queue.list(machine, &known(tried.clone()), carried);
-    let is_new = is_new.map_err(|error| Stopped::Host(QUEUE, error))?;
+) -> Result<Found, Stopped> {
+    let found = queue.list(machine, &known(tried.clone()), carried);
+    let found = found.map_err(|error| Stopped::Host(QUEUE, error))?;
     let moved = queue.set_unnamed_aside(machine);
     if moved > 0 {
         let entry = Entry::new(QUEUE, Kind::Damaged).with_number("events", moved as u64);
         note(machine, layout, &entry);
     }
-    Ok(is_new)
+    Ok(found)
 }
 
 /// What `state/tried` says.
