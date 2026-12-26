@@ -84,5 +84,7 @@ Must not change: formats (`docs/spec/FORMATS.md` is the architect's: a format qu
 
 39. `private` and `allow` for a session that only a record of a newer format names end with status 2 and say to update gitregister (sync round 4). So a user cannot decide about such a session until then, and when no other session is `never`, `sync --restore` puts the record back to a remote that had it. Left as it is for now: no released version writes such a record, and the message says what to do. Before a second record format exists, decide whether `private <key>` may be recorded for a key that this version cannot read anything about.
 
+40. `sync --restore` that stops only because of a record of a newer format says "which can be about a session that is not shared" and `'gitregister allow <session>' shares such a session`, without naming the sessions that are `never` here (third audit of M4-2c; `crates/cli/src/sync/restore.rs`, `kept_back` names only sessions with a readable record in the lost ledger). ARCHITECTURE 5.5 says the run names the sessions: name every session that is `never` here in that case.
+
 ## Out of scope
 New commands or flags. Performance work (M7-1). Linux (M7-4).
