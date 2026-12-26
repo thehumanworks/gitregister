@@ -185,7 +185,7 @@ impl<H: Host> Store<'_, H> {
     }
 
     /// Creates the objects of a stream, and gives what Git printed.
-    fn fast_import(&mut self, stream: &[u8]) -> Result<Vec<u8>, StoreError> {
+    pub(super) fn fast_import(&mut self, stream: &[u8]) -> Result<Vec<u8>, StoreError> {
         // Git by default does not wait until single objects are on the disk, but does so for refs. After a power cut a
         // ref could then name an object that is not there.
         let args = ["-c", "core.fsync=loose-object", FAST_IMPORT, "--quiet"];
@@ -220,7 +220,7 @@ impl<H: Host> Store<'_, H> {
 
     /// Checks on the objects themselves that `new` has every file of `parent` as it was, and more files at paths that
     /// `is_planned` accepts. So whatever the ledger was, a record cannot get lost here (REQ-LEDGER-001).
-    fn check_addition(
+    pub(super) fn check_addition(
         &mut self,
         parent: &CommitId,
         new: &CommitId,
@@ -244,7 +244,7 @@ impl<H: Host> Store<'_, H> {
         }
     }
 
-    fn new_run(&self) -> Run {
+    pub(super) fn new_run(&self) -> Run {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         Run::new(self.host.now(), std::process::id(), number)
@@ -258,6 +258,7 @@ fn names_of<'p>(plan: &'p StorePlan<'_>) -> Vec<&'p str> {
     [LEDGER_REF]
         .into_iter()
         .chain(remote)
+        .chain(plan.remote_session_refs())
         .chain(sessions)
         .collect()
 }
@@ -268,6 +269,10 @@ fn refs_of(plan: &StorePlan<'_>, mut found: Found) -> Refs {
     Refs {
         ledger: found.refs.remove(LEDGER_REF),
         remote: plan.remote_ref().and_then(|name| found.refs.remove(name)),
+        remote_sessions: plan
+            .remote_session_refs()
+            .filter_map(|name| Some((name.to_string(), found.refs.remove(name)?)))
+            .collect(),
         sessions: sessions
             .filter_map(|(id, name)| Some((id.clone(), found.refs.remove(name)?)))
             .collect(),

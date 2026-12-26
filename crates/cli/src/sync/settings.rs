@@ -9,6 +9,8 @@ use register_host::{Host, HostError, Repo};
 
 use crate::advice;
 use crate::config::is_true;
+use crate::machine::Machine;
+use crate::place::still_there;
 
 /// The one read. Of a remote itself only the names of its keys are used, because a URL can hold a password.
 const READ: [&str; 4] = [
@@ -117,6 +119,21 @@ impl Settings {
     }
 }
 
+impl Settings {
+    /// The remotes that `sync` goes to without a name: those to fetch from, and those that something may be shared with. A
+    /// level that cannot be read is one that somebody set.
+    pub fn synced(&self) -> Vec<RemoteName> {
+        let is_shared = |remote: &OfRemote| remote.level != Ok(Level::None);
+        let synced = self
+            .0
+            .iter()
+            .filter(|(_, remote)| remote.fetch || is_shared(remote));
+        synced
+            .filter_map(|(name, _)| RemoteName::new(name))
+            .collect()
+    }
+}
+
 /// The names of the three settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Key {
@@ -147,13 +164,38 @@ pub fn is_none_here(host: &mut impl Host, remote: &RemoteName) -> Result<bool, H
     Ok(values.peek().is_some() && values.all(|value| Level::parse(value) == Ok(Level::None)))
 }
 
-/// What the configuration gives for the level of a remote when that shares something, and the file that Git has it from.
-pub fn shared_by(
-    host: &mut impl Host,
-    remote: &RemoteName,
-) -> Result<Option<(Level, String)>, HostError> {
+/// A level that shares something and that the configuration still gives.
+pub struct Left {
+    pub level: Level,
+    /// The file that Git has it from.
+    pub file: String,
+    /// Whether this worktree reads another value, from its own `config.worktree`.
+    pub is_hidden_here: bool,
+}
+
+/// The level that the configuration gives for a remote when that shares something. When it gives none in this worktree, it is
+/// read once more as every other worktree reads it: from the file of the repository and what that includes.
+pub fn shared_by(host: &mut impl Host, remote: &RemoteName) -> Result<Option<Left>, HostError> {
     let key = Key::Share.of(remote);
-    let read = ["config", "--get-all", "--show-origin", "-z", &key];
+    if let Some((level, file)) = shared_in(host, &["--show-origin", "-z", &key])? {
+        return Ok(Some(Left {
+            level,
+            file,
+            is_hidden_here: false,
+        }));
+    }
+    let of_repository = ["--show-origin", "--local", "--includes", "-z", &key];
+    let left = shared_in(host, &of_repository)?;
+    Ok(left.map(|(level, file)| Left {
+        level,
+        file,
+        is_hidden_here: true,
+    }))
+}
+
+/// The level and its file as `git config --get-all` gives them with these options, when the level shares something.
+fn shared_in(host: &mut impl Host, options: &[&str]) -> Result<Option<(Level, String)>, HostError> {
+    let read = [&["config", "--get-all"], options].concat();
     let output = host.git(Repo::Code, &read, b"")?;
     // 1 is for no such key.
     if !matches!(output.status, 0 | 1) {
@@ -174,15 +216,48 @@ pub fn shared_by(
     Ok(level.map(|level| (level, file.to_string())))
 }
 
-/// Sets a key in the configuration of this repository. The error says what to do.
+/// Sets a key in the configuration of this repository, unless it has the value there: the file is the user's, and other
+/// programs look at its time. The error says what to do.
 pub fn set(
-    host: &mut impl Host,
+    machine: &mut impl Machine,
     remote: &RemoteName,
     key: Key,
     value: &str,
     program: &str,
 ) -> Result<(), String> {
+    set_if(machine, remote, key, value, program, |_| Ok(()))
+}
+
+/// The same for a key that enables something. For a register that went nothing is enabled (ARCHITECTURE section 5.9), and it
+/// is looked for as late as that is possible.
+pub fn enable(
+    machine: &mut impl Machine,
+    remote: &RemoteName,
+    key: Key,
+    value: &str,
+    program: &str,
+) -> Result<(), String> {
+    let still_there = |machine: &mut _| still_there(machine, program);
+    set_if(machine, remote, key, value, program, still_there)
+}
+
+fn set_if<M: Machine>(
+    host: &mut M,
+    remote: &RemoteName,
+    key: Key,
+    value: &str,
+    program: &str,
+    may_set: impl FnOnce(&mut M) -> Result<(), String>,
+) -> Result<(), String> {
     let key = key.of(remote);
+    let read = ["config", "--get-all", "--local", "-z", &key];
+    let there = host.git(Repo::Code, &read, b"");
+    let there = there.map_err(|error| advice::of_host(&error, program))?;
+    // One value, with the end that Git writes after each.
+    if there.status == 0 && there.stdout.strip_suffix(b"\0") == Some(value.as_bytes()) {
+        return Ok(());
+    }
+    may_set(host)?;
     let output = host
         .git(Repo::Code, &["config", "--local", &key, value], b"")
         .map_err(|error| advice::of_host(&error, program))?;

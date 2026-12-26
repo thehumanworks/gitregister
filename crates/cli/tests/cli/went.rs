@@ -94,7 +94,7 @@ fn run_while(
 }
 
 /// What a command says without a register.
-fn none_is_there() -> Ran {
+pub fn none_is_there() -> Ran {
     Ran {
         status: 2,
         out: String::new(),
@@ -102,7 +102,7 @@ fn none_is_there() -> Ran {
     }
 }
 
-const NONE: &str = "this repository has no register yet. Run 'gitregister init'.";
+pub const NONE: &str = "this repository has no register yet. Run 'gitregister init'.";
 
 // REQ-INST-004, REQ-INST-005: at whatever moment of a command the register goes, the command says that there is none, with
 // status 2, and nothing is there again. Before its first look at the register it says what it says where there never was one.

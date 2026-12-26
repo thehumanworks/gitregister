@@ -302,6 +302,19 @@ fn answer<M: Machine>(
             let remote = text(request.positionals.first());
             fetch::run(machine, remote, Limits::default(), program)
         }),
+        Action::Sync => with_register(machine(), program, |machine| {
+            let asked = sync::command::Asked {
+                // Before the drain, which can take a while in which the register goes.
+                had_register: place::no_register(machine, program).is_none(),
+                remote: text(request.positionals.first()),
+                is_dry: request.has(&table::DRY_RUN),
+                accept: request.has(&table::ACCEPT),
+                restore: request.has(&table::RESTORE),
+            };
+            up_to_date(machine, program, false, |machine, _| {
+                sync::command::run(machine, &asked, Limits::default(), program)
+            })
+        }),
         Action::Uninstall => with(machine(), program, |machine| {
             let asked = uninstall::Asked {
                 agents: request.has(&table::AGENTS),

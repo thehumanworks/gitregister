@@ -46,7 +46,7 @@ fn mistyped(name: &str) -> String {
 /// The exit status of each command when it is given what it requires, outside a repository and with a file that is not
 /// there. `doctor` answers no; `help` needs nothing; `redact` never does what it was asked without `--check`; a hook and
 /// the drain never fail.
-const STATUS_NOWHERE: [(&str, u8); 25] = [
+const STATUS_NOWHERE: [(&str, u8); 26] = [
     ("init", 2),
     ("import", 2),
     ("link", 2),
@@ -68,6 +68,7 @@ const STATUS_NOWHERE: [(&str, u8); 25] = [
     ("allow", 2),
     ("share", 2),
     ("fetch", 2),
+    ("sync", 2),
     ("uninstall", 2),
     ("hook", 0),
     ("drain", 0),
@@ -103,6 +104,7 @@ fn a_command_is_known_everywhere_or_nowhere() {
             "allow",
             "share",
             "fetch",
+            "sync",
             "uninstall",
             "hook",
             "drain",
@@ -288,6 +290,7 @@ fn the_usage_line_shows_the_arguments() {
             "Usage: x allow <session>",
             "Usage: x share <remote> [<level>] [<options>]",
             "Usage: x fetch [<remote>] [<options>]",
+            "Usage: x sync [<remote>] [<options>]",
             "Usage: x uninstall [<options>]",
             "Usage: x hook <name> [<arg>...]",
             "Usage: x drain",

@@ -178,3 +178,24 @@ fn a_reason_that_is_wrong_is_refused() {
     let odd = r#"{"at":5,"kind":"refused","t":"remote-error","v":1,"words":[]}"#;
     assert_eq!(RemoteError::parse(odd.as_bytes()), bad("words"));
 }
+
+// REQ-SYNC-005: the automatic sync goes to a remote that nothing is remembered about, and to one that this clone could not
+// take everything from, which can pass by itself. Every other reason waits for somebody, and so does a file that says
+// nothing to this version.
+#[test]
+fn what_is_remembered_stops_the_automatic_sync() {
+    let at = time(5);
+    assert!(RemoteError::is_tried_again(None));
+    for reason in Reason::ALL {
+        let bytes = RemoteError::new(at, reason).encode().unwrap();
+        let is_tried = RemoteError::is_tried_again(Some(&bytes));
+        assert_eq!(is_tried, reason == Reason::Incomplete, "{reason:?}");
+        let newer = String::from_utf8(bytes)
+            .unwrap()
+            .replacen("\"v\":1", "\"v\":2", 1);
+        assert!(!RemoteError::is_tried_again(Some(newer.as_bytes())));
+    }
+    for damaged in [&b""[..], b"{}\n", b"\xff\x00"] {
+        assert!(!RemoteError::is_tried_again(Some(damaged)));
+    }
+}

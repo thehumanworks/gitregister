@@ -109,6 +109,9 @@ fn an_error_says_what_to_do() {
             "{text}"
         );
         assert!(text.ends_with('.'), "{text}");
+        // A run that ends with it can have pushed something else before.
+        let text = text.to_lowercase();
+        assert!(!text.contains("nothing was pushed"), "{text}");
     }
 }
 

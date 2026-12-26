@@ -26,6 +26,7 @@ pub enum Action {
     Allow,
     Share,
     Fetch,
+    Sync,
     Uninstall,
     Hook,
     Drain,
@@ -333,6 +334,22 @@ pub const DRY_RUN: Opt = Opt {
     value: None,
     repeats: false,
     summary: "Say what would be changed, and change nothing",
+};
+
+/// Whether `sync` takes a replaced or missing history as the new start.
+pub const ACCEPT: Opt = Opt {
+    name: "--accept",
+    value: None,
+    repeats: false,
+    summary: "Take a replaced or missing history of the remote as the new start",
+};
+
+/// Whether `sync` publishes what was accepted last to a remote that lost it.
+pub const RESTORE: Opt = Opt {
+    name: "--restore",
+    value: None,
+    repeats: false,
+    summary: "Publish again what the remote lost",
 };
 
 /// Whether `uninstall` changes the files of the agents.
@@ -730,6 +747,20 @@ pub const COMMANDS: &[Command] = &[
         help: &[
             "Takes the links and session records that a remote has and merges them into the register of this clone. It sends nothing, needs no 'share', and changes nothing in your repository but one setting: a remote that was named is fetched from then on without its name too.",
             "What was recorded here is never replaced. A remote whose shared history was replaced, is gone or is not valid is reported, and nothing of it is taken.",
+            "The exit status is 2 when a remote was not done; the others are.",
+        ],
+    },
+    Command {
+        name: "sync",
+        action: Action::Sync,
+        summary: "Fetch, and send what a remote may have",
+        positionals: &[remote(false)],
+        options: &[DRY_RUN, ACCEPT, RESTORE],
+        json: true,
+        help: &[
+            "Gets what others shared, as 'fetch' does, and then sends what is recorded here and the remote lacks, as far as 'share' allows it. Without a name it does this for every remote that is fetched from or shared with. What is held back is listed with the reason.",
+            "Records go after the commits that they are about: push those first. --dry-run says exactly what would be sent, and sends nothing.",
+            "A remote whose shared history was replaced or is gone is left alone until you decide: --accept takes what is there now, and --restore publishes what was there. Both need the name of the remote.",
             "The exit status is 2 when a remote was not done; the others are.",
         ],
     },

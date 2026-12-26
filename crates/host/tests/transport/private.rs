@@ -6,11 +6,13 @@ use register_host::transport::{End, TransportError, Words};
 use crate::support::git;
 use crate::{Field, each_git, script, session};
 
-/// The first one has a password before the host, so that no words are passed on.
-const URLS: [&str; 2] = [
+/// The first ones have a password before the host or behind it, so that no words are passed on.
+const URLS: [&str; 3] = [
     "secret::https://USER:SECRET@host/x?SECRET#SECRET",
     "secret::https://host/x?SECRET#SECRET",
+    PLAIN,
 ];
+const PLAIN: &str = "secret::https://host/x";
 
 /// Fails when a text has something of the URL that is private.
 fn assert_clean(text: &str) {
@@ -22,11 +24,11 @@ fn assert_clean(text: &str) {
 fn assert_clean_words(words: &Words, url: &str) {
     match words {
         Words::Passed(words) => {
-            assert_eq!(url, URLS[1]);
+            assert_eq!(url, PLAIN);
             assert!(words.contains("going to https://host/x"), "{words}");
             assert_clean(words);
         }
-        Words::HeldBack { status } => assert!(url == URLS[0] && *status != 0),
+        Words::HeldBack { status } => assert!(url != PLAIN && *status != 0),
     }
 }
 
@@ -82,7 +84,7 @@ esac; done"#,
     let Answer::NotTaken(refusal) = &pushed.at[0].refs[&session('8')] else {
         panic!("refused");
     };
-    assert_eq!(refusal.is_some(), url == URLS[1]);
+    assert_eq!(refusal.is_some(), url == PLAIN);
     assert_clean(refusal.as_deref().unwrap_or_default());
     assert_clean_words(&pushed.words, url);
     let debug = format!("{pushed:?} {pushed:#?}");

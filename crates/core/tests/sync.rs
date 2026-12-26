@@ -18,6 +18,8 @@ mod properties;
 mod push;
 #[path = "sync/receive.rs"]
 mod receive;
+#[path = "sync/restore.rs"]
+mod restore;
 #[path = "sync/review.rs"]
 mod review;
 #[path = "sync/scenarios.rs"]

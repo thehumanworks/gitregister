@@ -121,7 +121,7 @@ fn passed(words: &str, urls: &[&str]) -> Option<String> {
 // REQ-PRIV-001, REQ-NFR-006: also in what Git says, however it writes the URL.
 #[test]
 fn words_are_shown_without_what_is_private() {
-    let urls = ["helper::https://host/x?t=p w'x", "user@host:x"];
+    let urls = ["helper::https://host/x", "user@host:x"];
     for (words, shown) in [
         ("", ""),
         ("nothing here @ all?", "nothing here @ all?"),
@@ -131,12 +131,7 @@ fn words_are_shown_without_what_is_private() {
         ),
         ("helper::https://user:pw@host/x", "helper::https://host/x"),
         ("(<https://user:pw@host>)", "(<https://host>)"),
-        // As the configuration has it, whole and as the helper gets it.
-        (
-            "to 'helper::https://host/x?t=p w'x'",
-            "to 'helper::https://host/x'",
-        ),
-        ("to 'https://host/x?t=p w'x'", "to 'https://host/x'"),
+        // As the configuration has it.
         ("at user@host:x.", "at host:x."),
         (
             "https://a@host/x or what? See b@c",
@@ -186,7 +181,7 @@ fn a_name_leaves_the_words_in_every_shape() {
         ("TOKENofMANYbytes@host:x", "no TOKENofMANYbytes!", "no !"),
         (&of_token, &says_token, "no , host"),
         ("longname@host:x", "longname@host: no", "host: no"),
-        ("https://SECRETKEY@host/x?a", "bad SECRETKEY.", "bad ."),
+        ("https://SECRETKEY@host/x", "bad SECRETKEY.", "bad ."),
         // A short one goes only where it is seen to be one.
         ("ssh://ada@host/x", denied, denied),
         ("ada@host:x", denied, denied),
@@ -247,7 +242,8 @@ fn words_are_held_back_unless_every_url_is_plain() {
         "https://acmecorp@dev.azure.com/acmecorp/My%20Project/_git/app",
         "https://account-name@bitbucket.org/account-name/repository.git",
         "https://@host/x",
-        "helper::https://host/x?SECRET",
+        "helper::https://host/x",
+        "https://host:80/x",
         // Git takes neither for a name, and shows the whole path.
         "ada@host/x",
         "C:\\x",
@@ -288,6 +284,14 @@ fn words_are_held_back_unless_every_url_is_plain() {
         "https://host/@other/x",
         "/a/b@c",
         "https://host/x?a@b",
+        // `share` hides more of these than a plain name: a query, a fragment, and what most likely is a password.
+        "ssh://host.example/x?token=SECRET",
+        "https://ada@host/x?SECRET",
+        "https://host/x#SECRET",
+        "helper::https://host/x?SECRET",
+        "ssh://ada:SECRET/x",
+        "ssh://ada:SECRET%2540host.example/x",
+        "https://acmecorp@host:a/acmecorp",
     ];
     let words = "fatal: no";
     for url in plain {
@@ -317,8 +321,6 @@ fn an_account_that_the_path_shows_stays_in_the_words() {
         ("https://AcmeCorp@host/acmecorp/app", "acmecorp", ""),
         ("https://acmecorp@host/app", "acmecorp", ""),
         ("acmecorp@host:acmecorp/app", "acmecorp", "acmecorp"),
-        // Nobody can use this one, and what comes behind the host is not shown.
-        ("https://acmecorp@host:a/acmecorp", "acmecorp", ""),
     ];
     for (url, words, shown) in rows {
         assert_eq!(
@@ -329,6 +331,38 @@ fn an_account_that_the_path_shows_stays_in_the_words() {
     }
     let other = "https://acmecorp@host/app";
     assert_eq!(passed("acmecorp", &[azure, other]).as_deref(), Some(""));
+}
+
+/// Whether the shown form is the URL, or the URL without one name of plain characters and the `@` behind it.
+fn hides_a_plain_name_at_most(url: &str, shown: &str) -> bool {
+    let is_plain = |char: char| char.is_ascii_alphanumeric() || "._-".contains(char);
+    let is_without = |(at, _): (usize, &str)| {
+        let before = &url[..at];
+        let start = before.trim_end_matches(is_plain).len();
+        let mut starts = start..=at;
+        starts.any(|start| [&url[..start], &url[at + 1..]].concat() == shown)
+    };
+    shown == url || url.match_indices('@').any(is_without)
+}
+
+// REQ-PRIV-001, REQ-NFR-006, ARCHITECTURE section 5.5: what `share` hides and what the words of Git may show never part ways.
+#[test]
+fn words_are_passed_on_only_when_the_url_is_shown_but_for_a_plain_name() {
+    let any = |rng: &mut Rng, size: usize| {
+        let pieces = [
+            "ssh://", "https://", "a::", "://", ":", "@", "/", "?", "#", "%40", "%2540", "ada",
+            "host", "80", "[", "]", ".", "-", " ", "\u{e9}",
+        ];
+        (0..size).map(|_| *rng.pick(&pieces)).collect::<String>()
+    };
+    check(20_000, 9, any, |url| {
+        let words = passed("no", &[url]);
+        words.is_none() || hides_a_plain_name_at_most(url, &shown_url(url))
+    });
+    // The property has something to say on both sides.
+    assert!(hides_a_plain_name_at_most("ssh://ada@h/x", "ssh://h/x"));
+    assert!(!hides_a_plain_name_at_most("ssh://a:b@h/x", "ssh://h/x"));
+    assert!(!hides_a_plain_name_at_most("ssh://h/x?y", "ssh://h/x"));
 }
 
 /// Words with these parts and what Git and other programs have around them.

@@ -8,7 +8,8 @@ use super::*;
 use crate::copy;
 use crate::disturbed::Fault;
 use crate::install::drained::wait_until;
-use crate::make::tombstone;
+use crate::make::{session, tombstone};
+use crate::processes::{Counted, gits};
 
 /// The tree of the ledger, whose commits differ with the time.
 fn content(pair: &Pair) -> (String, Vec<Option<Vec<u8>>>, Option<CommitId>) {
@@ -316,46 +317,120 @@ fn a_session_without_a_snapshot_is_removed() {
     );
 }
 
-// REQ-SYNC-001: the state of a remote is not the only thing that has its name. Where the file system takes two names for one,
-// the message does not promise more than is true: with a ledger fetched only the old name helps today.
+// REQ-SYNC-001, REQ-SYNC-006: a remote whose name got other letters, where the file system takes the two names for one. Each
+// of the two things that the message says to do is enough, also after a fetch: what the store has goes with the directory.
 #[test]
-fn a_remote_with_a_ledger_that_got_other_letters_needs_its_old_name() {
-    let pair = Pair::new("sha1");
-    pair.share(None, &[link(1, 1, 0)]);
-    pair.fetch(0);
-    let code = &pair.here.code;
-    git(
-        code,
-        &[
+fn a_remote_that_got_other_letters_works_again_as_the_message_says() {
+    for git_path in gits() {
+        for renames in [true, false] {
+            let pair = Pair::new("sha1");
+            let first = pair.share(None, &[link(1, 1, 0)]);
+            pair.fetch(0);
+            // As if a session of the remote had been seen too.
+            let of = session(1).id().as_str().to_string();
+            let below = format!("sessions/{}/{of}", &of[..2]);
+            let kept = |remote: &str| format!("refs/register/remotes/{remote}/{below}");
+            plant::point(&pair.here.store(), &kept("origin"), first.as_str());
+            let section = [
+                "config",
+                "--rename-section",
+                "remote.origin",
+                "remote.Origin",
+            ];
+            git(&pair.here.code, &section);
+            let states = format!("{}/state/remotes", pair.here.register());
+            let run =
+                |arguments: &[&str]| run_on(arguments, Counted::new(&pair.here, &git_path).host());
+            if !fs::exists(format!("{states}/Origin")).unwrap() {
+                assert_eq!(run(&["fetch", "Origin"]).status, 0);
+                return;
+            }
+            let before = pair.here.everything();
+            for arguments in [["fetch", "Origin"], ["share", "Origin"]] {
+                let ran = run(&arguments);
+                assert_eq!(ran.status, 2);
+                let advice = "Rename the directory to 'Origin' when it is the same remote, or remove it when it is not, then run the command again: what the store has under that name goes with it.";
+                assert!(ran.err.contains(advice), "{}", ran.err);
+                assert!(
+                    !ran.err.contains("give the remote that name"),
+                    "{}",
+                    ran.err
+                );
+            }
+            assert_eq!(pair.here.everything(), before);
+
+            let old = format!("{states}/origin");
+            match renames {
+                true => fs::rename(&old, format!("{states}/Origin")).unwrap(),
+                false => fs::remove_dir_all(&old).unwrap(),
+            }
+            let ran = run(&["fetch", "Origin"]);
+            assert_eq!(ran.status, 0, "{}", ran.err);
+            // The same remote goes on where it was; another one begins.
+            let expected = if renames {
+                "Origin  unchanged"
+            } else {
+                "Origin  merged"
+            };
+            assert!(ran.out.starts_with(expected), "{}", ran.out);
+            let names = [
+                "for-each-ref",
+                "--format=%(refname)",
+                "refs/register/remotes",
+            ];
+            let ledger = "refs/register/remotes/Origin/ledger\n".to_string();
+            let sessions = if renames {
+                format!("{}\n", kept("Origin"))
+            } else {
+                String::new()
+            };
+            assert_eq!(git(pair.here.store(), &names), ledger + &sessions);
+            // The history is still followed.
+            let next = pair.share(Some(&first), &[link(1, 1, 0), link(2, 1, 0)]);
+            let ran = run(&["fetch", "Origin"]);
+            assert!(
+                ran.out.starts_with("Origin  merged"),
+                "{}{}",
+                ran.out,
+                ran.err
+            );
+            assert!(git(pair.here.store(), &["for-each-ref"]).contains(next.as_str()));
+        }
+    }
+}
+
+// REQ-SYNC-006, REQ-NFR-006: the refs of two remotes whose names differ only in their letters are two where the file system
+// has both, and a removal between the two transactions of a move is healed by the next fetch.
+#[test]
+fn a_move_that_was_interrupted_is_completed() {
+    let states_of = |pair: &Pair| format!("{}/state/remotes", pair.here.register());
+    let prepared = || {
+        let pair = Pair::new("sha1");
+        pair.share(None, &[link(1, 1, 0)]);
+        pair.fetch(0);
+        let section = [
             "config",
             "--rename-section",
             "remote.origin",
             "remote.Origin",
-        ],
-    );
-    let states = format!("{}/state/remotes", pair.here.register());
-    if !fs::exists(format!("{states}/Origin")).unwrap() {
-        pair.here.ok(&["fetch", "Origin"]);
-        return;
+        ];
+        git(&pair.here.code, &section);
+        let states = states_of(&pair);
+        let _ = fs::rename(format!("{states}/origin"), format!("{states}/Origin"));
+        pair
+    };
+    let pair = prepared();
+    let mut whole = Disturbed::new(&pair.here.code);
+    assert_eq!(run_on(&["fetch", "Origin"], &mut whole).status, 0);
+    let expected = git(pair.here.store(), &["for-each-ref"]);
+    for at in 1..=whole.calls {
+        let pair = prepared();
+        let mut machine = Disturbed::new(&pair.here.code);
+        machine.fault = Some((at, Fault::EndsAfter));
+        run_on(&["fetch", "Origin"], &mut machine);
+        drop(machine);
+        let again = run_on(&["fetch", "Origin"], &mut Disturbed::new(&pair.here.code));
+        assert_eq!(again.status, 0, "{at}: {}", again.err);
+        assert_eq!(git(pair.here.store(), &["for-each-ref"]), expected, "{at}");
     }
-    for arguments in [["fetch", "Origin"], ["share", "Origin"]] {
-        let ran = pair.here.run(&arguments);
-        assert_eq!(ran.status, 2);
-        let clause = "If something was fetched under that name, neither is enough, because the store has it under that name too: give the remote that name again instead.";
-        assert!(ran.err.contains(clause), "{}", ran.err);
-    }
-    // Neither is enough. Whoever lifts that takes the clause away with it.
-    fs::rename(format!("{states}/origin"), format!("{states}/Origin")).unwrap();
-    assert_eq!(pair.here.run(&["fetch", "Origin"]).status, 2);
-    fs::rename(format!("{states}/Origin"), format!("{states}/origin")).unwrap();
-    git(
-        code,
-        &[
-            "config",
-            "--rename-section",
-            "remote.Origin",
-            "remote.origin",
-        ],
-    );
-    pair.fetch(0);
 }

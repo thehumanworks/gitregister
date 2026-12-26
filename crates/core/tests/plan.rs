@@ -3,15 +3,15 @@
 
 mod support;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use register_core::event::RemoteName;
 use register_core::ids::{CommitId, SessionId, SessionKey, Time};
 use register_core::json::{self, Json, Limits};
 use register_core::ledger::{Content, Leaf, Ledger, MODE_FILE};
 use register_core::plan::{
-    BlobId, Decision, Moves, PlanError, Refs, Run, Snapshot, StorePlan, TempRef, Transcript, Word,
-    Written, delete_temporary,
+    BlobId, Decision, Draft, Moves, PlanError, Refs, Run, Snapshot, StorePlan, TempRef, Transcript,
+    Word, Written, delete_temporary,
 };
 use register_core::record::{
     Body, Evidence, Link, LinkKind, Manifest, Provider, Record, Scope, SessionBody, SessionParts,
@@ -116,8 +116,8 @@ fn refs(ledger: Option<CommitId>, sessions: &[(&str, CommitId)]) -> Refs {
     let sessions = sessions.map(|(session, commit)| (key(session).id().clone(), commit.clone()));
     Refs {
         ledger,
-        remote: None,
         sessions: sessions.collect(),
+        ..Refs::default()
     }
 }
 
@@ -1013,3 +1013,119 @@ fn a_plan_can_be_about_nothing_but_the_ledger_of_a_remote() {
     let gone = written(&plan, &[], &[]).decide(&Refs::default());
     assert_eq!(gone, Decision::Nothing);
 }
+
+/// The name of the ref that the store keeps for a session of a remote.
+fn kept_name(remote: &str, session: &str) -> String {
+    let id = key(session).id().as_str().to_string();
+    format!("refs/register/remotes/{remote}/sessions/{}/{id}", &id[..2])
+}
+
+// REQ-SYNC-006, REQ-STORE-007: what the store keeps of the sessions of remotes moves in the transaction of the merge.
+#[test]
+fn the_sessions_of_remotes_are_kept_or_dropped_beside_the_ledger() {
+    let [origin, other] = ["origin", "other"].map(|name| RemoteName::new(name).unwrap());
+    let one = kept_name("origin", "codex:a");
+    let two = kept_name("other", "codex:b");
+    let mut plan = StorePlan::records(Some(id('1')), at(AT), Word::Records, []);
+    assert!(plan.is_empty());
+    let (a, b) = (key("codex:a"), key("codex:b"));
+    plan.keep_remote_session(&origin, a.id(), None, Some(id('5')))
+        .unwrap();
+    plan.keep_remote_session(&other, b.id(), Some(id('6')), None)
+        .unwrap();
+    let twice = plan.keep_remote_session(&origin, a.id(), None, None);
+    assert_eq!(twice, Err(PlanError::SessionTwice));
+    assert!(!plan.is_empty());
+    let names: Vec<&str> = plan.remote_session_refs().collect();
+    assert_eq!(names, [one.as_str(), two.as_str()]);
+    assert_eq!(stream(&plan, &[]), None);
+
+    let now = |ledger, kept: &[(&str, char)]| Refs {
+        remote_sessions: kept
+            .iter()
+            .map(|(name, commit)| (name.to_string(), id(*commit)))
+            .collect(),
+        ..refs(Some(id(ledger)), &[])
+    };
+    let written = written(&plan, &[], &[]);
+    let of = |digit| id(digit).as_str().to_string();
+    let (input, moves) = transaction(written.decide(&now('1', &[(&two, '6')])));
+    let expected = format!(
+        "start\nverify refs/register/ledger {}\ncreate {one} {}\noption no-deref\ndelete {two} {}\ncommit\n",
+        of('1'),
+        of('5'),
+        of('6')
+    );
+    assert_eq!(input, expected);
+    assert_eq!((moves.remote_sessions, moves.ledger), (2, None));
+    // The half that was done is not done again.
+    let (input, moves) = transaction(written.decide(&now('1', &[(&one, '5'), (&two, '6')])));
+    assert!(!input.contains(&one), "{input}");
+    assert_eq!(moves.remote_sessions, 1);
+    let decide = |ledger, kept: &[(&str, char)]| written.decide(&now(ledger, kept));
+    assert_eq!(decide('1', &[(&one, '5')]), Decision::Nothing);
+    // Nothing goes on from another commit than the planned one.
+    assert_eq!(decide('1', &[(&one, '7'), (&two, '6')]), Decision::Moved);
+    assert_eq!(decide('1', &[(&two, '7')]), Decision::Moved);
+    assert_eq!(decide('2', &[(&two, '6')]), Decision::Moved);
+}
+
+// REQ-SYNC-003, REQ-LEDGER-001, FORMATS section 3, "The commit": what is made for a remote stands on the ledger of the
+// remote, has a word of its own, and moves no ref of the store.
+#[test]
+fn what_goes_to_a_remote_is_drafted_on_its_ledger() {
+    let record = link('a', AT);
+    let draft = Draft::ledger(Some(id('2')), at(AT + 1), [record.clone()]);
+    assert_eq!(draft.parent(), Some(&id('2')));
+    let import = draft.import(run());
+    let text = String::from_utf8(import.stream().unwrap().to_vec()).unwrap();
+    let start = format!(
+        "feature done\ncommit refs/register/tmp/12-34-5/ledger\nmark :1\nauthor {WHO} {seconds} +0000\ncommitter {WHO} {seconds} +0000\ndata 8\npublish\n\nfrom {two}\nM 100644 inline {path}\n",
+        seconds = AT + 1,
+        two = id('2').as_str(),
+        path = record.path(),
+    );
+    assert!(text.starts_with(&start), "{text}");
+    assert!(!text.contains("M 100644 inline format\n"));
+    let written = import
+        .written(format!("{}\n", id('9').as_str()).as_bytes())
+        .unwrap();
+    assert_eq!(written.ledger_commit(), Some(&id('9')));
+    assert_eq!(written.session_commits().count(), 0);
+    let discard = String::from_utf8(written.discard().unwrap()).unwrap();
+    let temporary = "refs/register/tmp/12-34-5/ledger";
+    let nine = id('9').as_str().to_string();
+    let expected = format!("start\noption no-deref\ndelete {temporary} {nine}\ncommit\n");
+    assert_eq!(discard, expected);
+
+    // The first ledger of a remote has the format file, and no parent.
+    let draft = Draft::ledger(None, at(AT), [record]);
+    let import = draft.import(run());
+    let text = String::from_utf8(import.stream().unwrap().to_vec()).unwrap();
+    assert!(text.contains("M 100644 inline format\n") && !text.contains("\nfrom "));
+
+    // Sessions have commits of the fixed form, which name no parent.
+    let transcript = redacted("text\n");
+    let mut draft = Draft::sessions(at(AT));
+    for session in ["codex:a", "codex:b"] {
+        let snapshot = new_snapshot(session, AT, &transcript);
+        draft.add_session(&key(session), vec![snapshot]).unwrap();
+    }
+    assert_eq!(
+        draft.add_session(&key("codex:c"), Vec::new()),
+        Err(PlanError::NoSnapshot)
+    );
+    let import = draft.import(run());
+    let printed = format!("{}\n{}\n", id('3').as_str(), id('4').as_str());
+    let written = import.written(printed.as_bytes()).unwrap();
+    assert_eq!(written.ledger_commit(), None);
+    let commits: BTreeMap<_, _> = written.session_commits().collect();
+    let mut ids = [key("codex:a"), key("codex:b")].map(|key| key.id().clone());
+    ids.sort();
+    let expected = [(&ids[0], &id('3')), (&ids[1], &id('4'))];
+    assert_eq!(commits, BTreeMap::from(expected));
+
+    assert_eq!(Draft::sessions(at(AT)).import(run()).stream(), None);
+}
+
+const WHO: &str = "gitregister <gitregister@localhost>";

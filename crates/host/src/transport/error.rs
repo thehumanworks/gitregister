@@ -40,8 +40,7 @@ pub enum Words {
     /// This, as [`shown_words`](register_core::sync::transport::shown_words) has it. It can hold anything, so it is escaped
     /// before it is shown, and never logged.
     Passed(String),
-    /// Nothing of it is passed on, because a URL of the remote has a password in it, or a name that is not plain. Git ended
-    /// with this status.
+    /// Nothing of it is passed on, because a URL of the remote may hold a password. Git ended with this status.
     HeldBack { status: i32 },
 }
 
@@ -234,11 +233,11 @@ impl fmt::Display for TransportError {
                 if let Some(missing) = missing {
                     write!(f, ": the object {} is missing", missing.escape_debug())?;
                 }
-                write!(f, ". Nothing was pushed. Run `git register repair`.")
+                write!(f, ". This push was not made. Run `git register repair`.")
             }
             TransportError::NotInStore { name, expected } => write!(
                 f,
-                "{} is at {} on the remote, which is not here yet, so nothing was pushed. Run `git register fetch` first.",
+                "{} is at {} on the remote, which is not here yet, so this push was not made. Run `git register fetch` first.",
                 name.as_str(),
                 expected.as_str()
             ),

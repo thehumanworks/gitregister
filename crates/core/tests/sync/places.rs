@@ -104,7 +104,8 @@ fn the_sentences_of_share_say_what_goes_and_who_can_read_it() {
     assert!(apart.contains("not the same") && apart.contains("one repository"));
     let unseen = words::of_places(Places::Unseen).unwrap();
     assert!(!unseen.contains("not the same") && unseen.contains("one repository"));
-    assert!(unseen.contains("name or password") && unseen.contains("not shown"));
+    // Which part that is cannot be said: it can also be the name of a repository with an `@` in it.
+    assert!(unseen.contains("differ only in a part that is not shown"));
 }
 
 // REQ-NFR-006, ARCHITECTURE section 5.5: whoever does not see Git's words reads why, and what shows them.
@@ -114,7 +115,7 @@ fn the_sentence_in_the_place_of_words_says_what_shows_them() {
     for part in [
         "status 128",
         "held back",
-        "password",
+        "because a URL of this remote may hold a password",
         "'git ls-remote backup'",
     ] {
         assert!(said.contains(part), "{said}");

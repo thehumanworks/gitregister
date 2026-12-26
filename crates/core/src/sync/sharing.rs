@@ -79,6 +79,13 @@ pub enum Sharing {
     Default { shared: bool },
 }
 
+impl Sharing {
+    /// Whether nothing of the session may be sent: it is kept private, or of mixed scope and not allowed.
+    pub fn is_held(self) -> bool {
+        matches!(self, Sharing::Never | Sharing::Default { shared: false })
+    }
+}
+
 /// Whether `session` may be shared, by its own state, or else by that of the nearest session above it that has one, or
 /// else by the scope that its entries and those of the sessions above it state.
 ///

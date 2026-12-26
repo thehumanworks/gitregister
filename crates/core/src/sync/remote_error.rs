@@ -153,6 +153,15 @@ impl RemoteError {
         Ok(Parsed::Known(error))
     }
 
+    /// Whether the automatic sync goes to a remote whose state file has these bytes, or to one without a file. Every reason
+    /// but [`Reason::Incomplete`] stays until somebody acts, and what this version cannot read counts as a refusal.
+    pub fn is_tried_again(file: Option<&[u8]>) -> bool {
+        file.is_none_or(|bytes| {
+            let error = RemoteError::parse(bytes).ok().and_then(Parsed::known);
+            error.is_some_and(|error| error.reason == Reason::Incomplete)
+        })
+    }
+
     /// The bytes of the state file.
     pub fn encode(&self) -> Result<Vec<u8>, FileError> {
         let kind = Some(("kind", text(self.reason.as_str())));

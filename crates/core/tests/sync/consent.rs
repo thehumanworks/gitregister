@@ -9,6 +9,15 @@ use crate::world::time;
 const ONE: &str = "https://example.org/one.git";
 const TWO: &str = "git@example.org:two.git";
 
+/// What changed: the URLs, the level and the remote with the commits.
+const fn with(urls: bool, level: bool, commits: bool) -> Changed {
+    Changed {
+        urls,
+        level,
+        commits,
+    }
+}
+
 fn urls(urls: &[&str]) -> Vec<String> {
     urls.iter().map(|url| url.to_string()).collect()
 }
@@ -29,6 +38,9 @@ fn a_consent_stands_only_for_what_was_agreed_to() {
     use Level::{All, Ledger, None as Off};
     use Standing::{Good, Never};
     let changed = Standing::Changed;
+    const URLS: Changed = with(true, false, false);
+    const LEVEL: Changed = with(false, true, false);
+    const COMMITS: Changed = with(false, false, true);
     let both: &[&str] = &[ONE, TWO];
     let stored = agreed(Ledger, both, both, Some("code"));
     let full = agreed(All, both, both, None);
@@ -44,7 +56,8 @@ fn a_consent_stands_only_for_what_was_agreed_to() {
         Standing,
     );
     let rows: &[Row<'_>] = &[
-        ("no file", None, All, both, both, code, Never),
+        // The configuration says that something is shared, and nobody agreed to it here.
+        ("no file", None, All, both, both, code, changed(LEVEL)),
         ("no file, level none", None, Off, both, both, code, Never),
         ("level none", Some(&stored), Off, both, both, code, Never),
         (
@@ -99,7 +112,7 @@ fn a_consent_stands_only_for_what_was_agreed_to() {
             &[ONE],
             both,
             code,
-            changed(Changed::Urls),
+            changed(URLS),
         ),
         (
             "push added",
@@ -108,7 +121,7 @@ fn a_consent_stands_only_for_what_was_agreed_to() {
             both,
             &[ONE, TWO, "x"],
             code,
-            changed(Changed::Urls),
+            changed(URLS),
         ),
         (
             "push removed",
@@ -117,7 +130,7 @@ fn a_consent_stands_only_for_what_was_agreed_to() {
             both,
             &[TWO],
             code,
-            changed(Changed::Urls),
+            changed(URLS),
         ),
         (
             "no push URL",
@@ -126,7 +139,7 @@ fn a_consent_stands_only_for_what_was_agreed_to() {
             both,
             &[],
             code,
-            changed(Changed::Urls),
+            changed(URLS),
         ),
         (
             "level raised",
@@ -135,7 +148,7 @@ fn a_consent_stands_only_for_what_was_agreed_to() {
             both,
             both,
             code,
-            changed(Changed::Level),
+            changed(LEVEL),
         ),
         (
             "level lowered",
@@ -153,7 +166,7 @@ fn a_consent_stands_only_for_what_was_agreed_to() {
             both,
             both,
             code,
-            changed(Changed::Commits),
+            changed(COMMITS),
         ),
         (
             "commits removed",
@@ -162,7 +175,7 @@ fn a_consent_stands_only_for_what_was_agreed_to() {
             both,
             both,
             None,
-            changed(Changed::Commits),
+            changed(COMMITS),
         ),
         (
             "commits changed",
@@ -171,7 +184,25 @@ fn a_consent_stands_only_for_what_was_agreed_to() {
             both,
             both,
             Some("x"),
-            changed(Changed::Commits),
+            changed(COMMITS),
+        ),
+        (
+            "everything at once",
+            Some(&stored),
+            All,
+            &[ONE],
+            both,
+            None,
+            changed(with(true, true, true)),
+        ),
+        (
+            "the first and the last",
+            Some(&stored),
+            Ledger,
+            both,
+            &[ONE],
+            None,
+            changed(with(true, false, true)),
         ),
     ];
     for (name, stored, level, fetch, push, commits, expected) in rows {
@@ -200,7 +231,23 @@ fn a_file_of_a_newer_version_is_no_consent() {
             commits: None,
         };
         let stored = parsed.known();
-        assert_eq!(standing(stored.as_ref(), Level::All, now), Standing::Never);
+        let changed = Standing::Changed(with(false, true, false));
+        assert_eq!(standing(stored.as_ref(), Level::All, now), changed);
+        assert_eq!(standing(stored.as_ref(), Level::None, now), Standing::Never);
+    }
+}
+
+// REQ-SYNC-001, FORMATS section 8, `sync`: the words for what changed, always in this order.
+#[test]
+fn what_changed_has_names() {
+    let rows: [(Changed, &[&str]); 4] = [
+        (with(true, true, true), &["urls", "level", "commits"]),
+        (with(false, true, true), &["level", "commits"]),
+        (with(true, false, false), &["urls"]),
+        (with(false, false, false), &[]),
+    ];
+    for (changed, names) in rows {
+        assert_eq!(changed.names(), names);
     }
 }
 
@@ -344,80 +391,21 @@ fn a_consent_that_no_file_can_hold_is_refused() {
     assert_eq!(new(Level::All, &one, &many), Err(FileError::TooLarge));
 }
 
-// REQ-SYNC-001
+// REQ-SYNC-001, REQ-NFR-008: what is shown of a URL is what `shown_url` gives, and a consent has no text of its own.
 #[test]
-fn no_text_for_people_has_the_password_of_a_url() {
-    let rows = [
-        (
-            "https://user:password@example.org/a.git",
-            "https://example.org/a.git",
-        ),
-        (
-            "https://token@example.org/a.git",
-            "https://example.org/a.git",
-        ),
-        (
-            "https://user:p@ss@example.org:8443/a.git",
-            "https://example.org:8443/a.git",
-        ),
-        ("https://user:password@example.org", "https://example.org"),
-        (
-            "https://example.org/@scope/a.git",
-            "https://example.org/@scope/a.git",
-        ),
-        (
-            "https://user:password@example.org/@scope/a.git",
-            "https://example.org/@scope/a.git",
-        ),
-        (
-            "https://user:password@example.org?a=@b",
-            "https://example.org?…",
-        ),
-        (
-            "https://user:password@example.org#@b",
-            "https://example.org#…",
-        ),
-        (
-            "https://example.org/a.git?access_token=password",
-            "https://example.org/a.git?…",
-        ),
-        (
-            "https://example.org/a.git#password?password",
-            "https://example.org/a.git#…",
-        ),
-        (
-            "https://example.org/a.git?x=https://user:password@example.org/",
-            "https://example.org/a.git?…",
-        ),
-        ("https://example.org/a.git?", "https://example.org/a.git?…"),
-        ("https://example.org/a.git", "https://example.org/a.git"),
-        ("git@example.org:a?b#c.git", "git@example.org:a?b#c.git"),
-        ("/srv/git/a?b#c.git", "/srv/git/a?b#c.git"),
-        (
-            "proxy::https://user:password@example.org/a",
-            "proxy::https://example.org/a",
-        ),
-        (
-            "https://proxy.org/https://user:password@example.org/a",
-            "https://proxy.org/https://example.org/a",
-        ),
-        ("ssh://example.org/a.git", "ssh://example.org/a.git"),
-        ("git@example.org:two.git", "git@example.org:two.git"),
-        ("/srv/git/user@host/a.git", "/srv/git/user@host/a.git"),
-        ("://", "://"),
-    ];
-    for (url, shown) in rows {
-        let consent = agreed(Level::All, &[url], &[ONE, url], None);
-        assert_eq!(consent.shown().fetch, [shown], "{url}");
-        let mut push = vec![ONE.to_string(), shown.to_string()];
-        push.sort();
-        let mut seen = consent.shown().push;
-        seen.sort();
-        assert_eq!(seen, push, "{url}");
-        let debug = format!("{consent:?}");
-        assert!(!debug.contains("example.org"), "{debug}");
-        assert!(debug.contains("All"), "{debug}");
-    }
+fn a_consent_that_is_printed_has_no_url() {
+    let consent = agreed(
+        Level::All,
+        &[ONE],
+        &["https://user:password@example.org/a"],
+        None,
+    );
+    let debug = format!("{consent:?}");
+    assert!(
+        !debug.contains("example.org") && !debug.contains("password"),
+        "{debug}"
+    );
+    assert!(debug.contains("All"), "{debug}");
 }
 
 // REQ-SYNC-001, REQ-SYNC-002

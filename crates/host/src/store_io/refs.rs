@@ -22,6 +22,9 @@ pub(super) const TEMP_REFS: &str = "refs/register/tmp";
 /// Where the refs of the sessions are.
 const SESSION_REFS: &str = "refs/register/sessions";
 
+/// Where the refs that keep the ledgers and the sessions of remotes are.
+pub(super) const REMOTE_REFS: &str = "refs/register/remotes";
+
 /// Where all refs of the register are.
 pub(super) const REFS: &str = "refs/register";
 
@@ -205,7 +208,7 @@ impl<H: Host> Store<'_, H> {
             }
             // Git complains about some ref. It matters only when it is one of these.
             for name in names.iter().filter(|name| !found.refs.contains_key(**name)) {
-                if ![TEMP_REFS, SESSION_REFS].contains(name) {
+                if ![TEMP_REFS, SESSION_REFS, REMOTE_REFS].contains(name) {
                     let alone = self.find_some(&[&exactly(name)])?;
                     check_absent(name, &alone)?;
                 }

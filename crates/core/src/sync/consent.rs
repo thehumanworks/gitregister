@@ -19,8 +19,8 @@ const MAX_URL_BYTES: usize = 4096;
 
 /// What the user agreed to: a level, for the URLs that the name of the remote stood for.
 ///
-/// A URL can hold a password. So this has no `Debug` that prints one, and only [`Consent::shown`] is for people:
-/// [`Consent::encode`] is the content of the file and nothing else.
+/// A URL can hold a password. So this has no `Debug` that prints one, and [`Consent::encode`] is the content of the file and
+/// nothing else.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Consent {
     at: Time,
@@ -29,13 +29,6 @@ pub struct Consent {
     push: BTreeSet<String>,
     commits: Option<RemoteName>,
     bytes: Vec<u8>,
-}
-
-/// The URLs of a consent as a person may see them, sorted as the consent has them.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Shown {
-    pub fetch: Vec<String>,
-    pub push: Vec<String>,
 }
 
 /// What the configuration says now. It has no `Debug`, because a URL can hold a password.
@@ -52,7 +45,7 @@ pub struct Resolved<'a> {
 /// Whether anything may be sent to a remote.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Standing {
-    /// Sharing was never enabled, or is switched off. Nothing is sent.
+    /// The configuration shares nothing. Nothing is sent.
     Never,
     /// Something is not as the user agreed to it. Nothing is sent until `share` is run again.
     Changed(Changed),
@@ -61,34 +54,54 @@ pub enum Standing {
 }
 
 /// What is not as the user agreed to it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Changed {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Changed {
     /// The URLs that the name of the remote stands for.
-    Urls,
-    /// The level, which is greater now.
-    Level,
+    pub urls: bool,
+    /// The level, which is greater now. Without a consent every level is.
+    pub level: bool,
     /// The remote whose commits count as published.
-    Commits,
+    pub commits: bool,
+}
+
+impl Changed {
+    /// The words for it (FORMATS section 8, `sync`), in their order.
+    pub fn names(self) -> Vec<&'static str> {
+        let all = [
+            (self.urls, "urls"),
+            (self.level, "level"),
+            (self.commits, "commits"),
+        ];
+        let changed = all.into_iter().filter(|(has_changed, _)| *has_changed);
+        changed.map(|(_, name)| name).collect()
+    }
 }
 
 /// Whether what the user agreed to still holds, given the level in the configuration and what the remote stands for now.
-/// A file that is damaged or of a newer version is no consent.
+/// A file that is damaged or of a newer version is no consent. A level without a consent was set by hand, or came with a
+/// configuration that somebody copied: nobody has agreed to it here.
 pub fn standing(stored: Option<&Consent>, level: Level, now: Resolved<'_>) -> Standing {
-    let Some(stored) = stored.filter(|_| level != Level::None) else {
+    if level == Level::None {
         return Standing::Never;
+    }
+    let Some(stored) = stored else {
+        return Standing::Changed(Changed {
+            level: true,
+            ..Changed::default()
+        });
     };
     // Neither the order nor a repeat changes where something goes.
     let is_same = |agreed: &BTreeSet<String>, now: &[String]| {
         agreed.iter().eq(now.iter().collect::<BTreeSet<_>>())
     };
-    if !is_same(&stored.fetch, now.fetch) || !is_same(&stored.push, now.push) {
-        Standing::Changed(Changed::Urls)
-    } else if level > stored.level {
-        Standing::Changed(Changed::Level)
-    } else if stored.commits.as_ref() != now.commits {
-        Standing::Changed(Changed::Commits)
-    } else {
-        Standing::Good(level)
+    let changed = Changed {
+        urls: !is_same(&stored.fetch, now.fetch) || !is_same(&stored.push, now.push),
+        level: level > stored.level,
+        commits: stored.commits.as_ref() != now.commits,
+    };
+    match changed == Changed::default() {
+        true => Standing::Good(level),
+        false => Standing::Changed(changed),
     }
 }
 
@@ -175,16 +188,6 @@ impl Consent {
     pub fn commits(&self) -> Option<&RemoteName> {
         self.commits.as_ref()
     }
-
-    /// The URLs for people: each without the part between `://` and `@`, and cut after the `?` or `#` of a query or a
-    /// fragment.
-    pub fn shown(&self) -> Shown {
-        let all = |urls: &BTreeSet<String>| urls.iter().map(|url| for_people(url)).collect();
-        Shown {
-            fetch: all(&self.fetch),
-            push: all(&self.push),
-        }
-    }
 }
 
 impl fmt::Debug for Consent {
@@ -203,33 +206,4 @@ fn urls(urls: &[String]) -> Option<BTreeSet<String>> {
     urls.iter()
         .all(is_valid)
         .then(|| urls.iter().cloned().collect())
-}
-
-/// `url` as a person may see it. The user and the password go: they are before the last `@` of the host part, which ends at
-/// the first `/`, `?` or `#` after the scheme. A query or a fragment can hold a token, so only its first character stays.
-/// A URL inside a URL is treated in the same way.
-///
-/// Without `://` it is a path, or `user@host:path`, which has no place for a password, and stays as it is.
-fn for_people(url: &str) -> String {
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return url.to_string();
-    };
-    let query = rest
-        .find(['?', '#'])
-        .and_then(|at| rest.split_at_checked(at));
-    let (address, cut) = match query {
-        Some((address, query)) if query.starts_with('?') => (address, "?…"),
-        Some((address, _)) => (address, "#…"),
-        None => (rest, ""),
-    };
-    let parts = address.split("://").map(|part| {
-        let (host, path) = match part.find('/').and_then(|at| part.split_at_checked(at)) {
-            Some(parts) => parts,
-            None => (part, ""),
-        };
-        let host = host.rsplit_once('@').map_or(host, |(_, host)| host);
-        ["://", host, path].concat()
-    });
-    let parts: String = parts.collect();
-    [scheme, &parts, cut].concat()
 }

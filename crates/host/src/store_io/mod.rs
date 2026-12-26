@@ -13,6 +13,7 @@ mod leftovers;
 mod objects;
 mod pack;
 mod refs;
+mod remotes;
 mod session;
 mod sessions;
 mod walk;
@@ -25,6 +26,7 @@ pub use ledger::LedgerPart;
 pub use leftovers::{InTheWay, Leftover, Leftovers, Tidied};
 pub use objects::Object;
 pub use pack::Packed;
+pub use remotes::{Drafted, OfRemote};
 pub use session::{SessionContent, SessionManifests, SnapshotFiles};
 pub use sessions::ReadSession;
 

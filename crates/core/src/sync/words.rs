@@ -15,8 +15,9 @@ pub const READERS: [&str; 3] = [
 pub fn of_places(places: Places) -> Option<&'static str> {
     match places {
         Places::One => None,
+        // Which part that is cannot be told: `a@v2.git` can be the name of a repository.
         Places::Unseen => Some(
-            "The two URLs differ only in the name or password, which is not shown, and both have to name one repository: gitregister sends to the one and looks at the other.",
+            "The two URLs differ only in a part that is not shown, and both have to name one repository: gitregister sends to the one and looks at the other.",
         ),
         Places::Apart => Some(
             "The two URLs are not the same, and both have to name one repository: gitregister sends to the one and looks at the other.",
@@ -41,7 +42,7 @@ pub fn what_goes(level: Level) -> &'static str {
 /// `status` is the one that Git ended with.
 pub fn held_back(remote: &RemoteName, status: i32) -> String {
     format!(
-        "Git failed with status {status}, and its words are held back, because a URL of this remote has a password in it, or a name that is not plain. 'git ls-remote {}' shows them.",
+        "Git failed with status {status}, and its words are held back, because a URL of this remote may hold a password. 'git ls-remote {}' shows them.",
         remote.as_str()
     )
 }

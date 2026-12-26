@@ -268,10 +268,71 @@ fn urls_that_differ_in_what_is_not_shown_are_said_to() {
     let shown = "https://git.example.com/code.git\n";
     assert_eq!(out.matches(shown).count(), 2, "{out}");
     assert_eq!(out.matches("one repository").count(), 1, "{out}");
-    let says = "\nThe two URLs differ only in the name or password, which is not shown, ";
+    let says = "\nThe two URLs differ only in a part that is not shown, ";
     assert!(out.contains(says), "{out}");
     assert!(
         !out.contains("not the same") && !out.contains("eve:"),
         "{out}"
     );
+    // Two repositories directly under a host look the same too, when each has an `@` in its name.
+    for (key, url) in [
+        ("url", "git@host:a@v2.git"),
+        ("pushurl", "git@host:b@v2.git"),
+    ] {
+        git(
+            &fixture.code,
+            &["config", &format!("remote.origin.{key}"), url],
+        );
+    }
+    let out = fixture.ok(&["share", "origin", "ledger"]);
+    assert_eq!(out.matches("host:v2.git\n").count(), 2, "{out}");
+    assert!(out.contains(says) && !out.contains("password"), "{out}");
+}
+
+// REQ-SYNC-001: `none` in the configuration of one worktree hides a level that every other worktree still reads (fifth audit
+// of M4-2b).
+#[test]
+fn a_level_that_only_other_worktrees_read_is_named() {
+    let key = "register.origin.share";
+    let fixture = fixture();
+    fixture.ok(&["share", "origin", "ledger"]);
+    let linked = fixture.dir.at("linked");
+    git(
+        &fixture.code,
+        &["worktree", "add", "-q", "--detach", &linked],
+    );
+    git(
+        &fixture.code,
+        &["config", "extensions.worktreeConfig", "true"],
+    );
+    git(&fixture.code, &["config", "--worktree", key, "none"]);
+    let more = format!("{}/.git/more config", fixture.code);
+    git(&fixture.code, &["config", "--file", &more, key, "ledger"]);
+    git(&fixture.code, &["config", "include.path", &more]);
+    for start in [
+        "nothing is shared with origin any more: what was agreed to is removed. But ",
+        "nothing is shared with origin: nothing is agreed to. But ",
+    ] {
+        assert_eq!(git(&linked, &["config", key]), "ledger\n");
+        let ran = fixture.run(&["share", "origin", "none", "--json"]);
+        assert_eq!(ran.status, 2, "{}", ran.out);
+        assert!(consent(&fixture, "origin").is_none());
+        let said = member(&ran.json(), "error").unwrap();
+        assert!(said.starts_with(start), "{said}");
+        for part in [
+            key,
+            "'ledger'",
+            &format!("{more:?}"),
+            "every other worktree",
+        ] {
+            assert!(said.contains(part), "{part}: {said}");
+        }
+    }
+    // As the sentence says.
+    git(
+        &fixture.code,
+        &["config", "--file", &more, "--unset-all", key],
+    );
+    fixture.ok(&["share", "origin", "none"]);
+    assert_eq!(git(&linked, &["config", key]), "none\n");
 }

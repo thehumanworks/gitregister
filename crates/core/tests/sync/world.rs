@@ -178,6 +178,15 @@ pub fn newer_entry(session: &str) -> Newer {
     (path.unwrap(), text.into_bytes())
 }
 
+/// A session entry of a newer version that also names the session above.
+pub fn newer_entry_under(session: &str, parent: &str) -> Newer {
+    let text = format!(r#"{{"parent":"{parent}","session":"{session}","t":"session","v":2}}"#);
+    let (record, session) = (&hex_digest(text.as_bytes()), key(session));
+    let session = session.id().as_str();
+    let path = ledger_path(LedgerPath::Session { session, record });
+    (path.unwrap(), text.into_bytes())
+}
+
 /// A tombstone of a newer version.
 pub fn newer_tombstone(session: &str) -> Newer {
     let text = format!(r#"{{"session":"{session}","t":"tombstone","v":2}}"#);

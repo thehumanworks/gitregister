@@ -55,6 +55,7 @@ mod show;
 mod status;
 #[path = "../../../host/tests/support/mod.rs"]
 mod support;
+mod sync;
 mod table;
 mod transcript;
 mod verify;

@@ -1,0 +1,281 @@
+//! The refs of sessions on a remote: what they hold before the selection, and step 7 of ARCHITECTURE section 5.5.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use register_core::ids::{CommitId, SessionKey, SnapshotId};
+use register_core::ledger::Ledger;
+use register_core::plan::Draft;
+use register_core::sync::transport::{Ask, Change, RemoteRef};
+use register_core::sync::{
+    Held, Item, Left, Push, Selection, Sending, SessionPush, Tree, Visit, Why, session_push,
+    sessions_to_visit,
+};
+use register_host::transport::{End, Transport};
+
+use super::gate::Basis;
+use super::pushed::Refused;
+use super::receive::{Outcome, Run};
+use super::sent::{Action, Sent};
+use super::stop::Stop;
+use super::synced::{Base, Ended, Published, Synced};
+use super::there::{Own, There};
+use crate::machine::Machine;
+
+/// The most refs in one push. Each takes about one KiB of a command line.
+pub(super) const REFS_AT_ONCE: usize = 200;
+
+/// What happens to the ref of a session on the remote.
+struct Decided {
+    session: SessionKey,
+    push: Push,
+}
+
+impl Run<'_> {
+    /// Step 7. `next` is the ledger that the remote has now, and `commit` the one that it is in.
+    #[allow(clippy::too_many_arguments)] // allow: each is a result of a step before
+    pub(super) fn publish_sessions<M: Machine>(
+        &self,
+        machine: &mut M,
+        basis: &Basis,
+        base: &Base,
+        selection: &Selection,
+        next: &Ledger,
+        commit: Option<CommitId>,
+        mut there: There,
+        own: &Own,
+        done: &mut Synced,
+    ) -> Result<(), Ended> {
+        let refs = base.sessions.keys().map(|id| {
+            let held = match there.trees.get(id) {
+                Some(Tree::Holds(held)) => Some(held.clone()),
+                _ => None,
+            };
+            (id.clone(), held)
+        });
+        let visits = sessions_to_visit(&Visit {
+            ledger: next,
+            known: &base.merged,
+            selection,
+            refs: &refs.collect(),
+        });
+        let wanted = visits.iter().map(|session| session.id().clone()).collect();
+        self.add_sessions(machine, base, &wanted, &mut there)?;
+        let mut decided = decide(&visits, base, selection, next, &there, false);
+        if decided.iter().any(|one| one.push == Push::LookAgain) {
+            // A tree has a snapshot that the ledger does not describe. Either the ledger was read too early, or somebody
+            // pushed a transcript without its record.
+            let looked = Transport::new(machine, self.layout)
+                .look(self.remote, &[Ask::Ref(RemoteRef::ledger())]);
+            let seen = looked
+                .map_err(|error| Ended::Stop(Published::Unreachable, self.of_transport(error)))?;
+            // In a dry run the ledger was not written.
+            let expected = if self.asked.is_dry {
+                &base.commit
+            } else {
+                &commit
+            };
+            if seen.at(&RemoteRef::ledger()) != expected.as_ref() {
+                return Err(Ended::Moved);
+            }
+            for one in decided.iter().filter(|one| one.push == Push::LookAgain) {
+                done.notes.push(format!(
+                    "the remote had a transcript of {} that no record describes.",
+                    one.session.as_str()
+                ));
+            }
+            decided = decide(&visits, base, selection, next, &there, true);
+        }
+        for one in &decided {
+            note(one, done);
+        }
+        decided.retain(|one| matches!(one.push, Push::Write { .. } | Push::Delete));
+        if self.asked.is_dry {
+            for one in &decided {
+                done.sent.add(sent_by(one, selection));
+            }
+            return Ok(());
+        }
+        let mut has_moved = false;
+        for some in decided.chunks(REFS_AT_ONCE) {
+            has_moved |=
+                self.push_sessions(machine, basis, some, base, selection, &there, own, done)?;
+        }
+        match has_moved {
+            true => Err(Ended::Moved),
+            false => Ok(()),
+        }
+    }
+
+    /// Changes the refs of some sessions on the remote. True when one of them had moved.
+    #[allow(clippy::too_many_arguments)] // allow: each is a result of a step before
+    fn push_sessions<M: Machine>(
+        &self,
+        machine: &mut M,
+        basis: &Basis,
+        decided: &[Decided],
+        base: &Base,
+        selection: &Selection,
+        there: &There,
+        own: &Own,
+        done: &mut Synced,
+    ) -> Result<bool, Ended> {
+        let here = Ended::here;
+        let mut draft = Draft::sessions(self.now(machine).map_err(here)?);
+        for one in decided {
+            let Push::Write { snapshots, .. } = &one.push else {
+                continue;
+            };
+            let id = one.session.id();
+            let held = match there.trees.get(id) {
+                Some(Tree::Holds(held)) => Some(held),
+                _ => None,
+            };
+            let content = snapshots.iter().map(|snapshot| {
+                // What the remote holds stays as it is there.
+                let place = match held.is_some_and(|held| held.contains(snapshot)) {
+                    true => &there.manifests,
+                    false => &own.manifests,
+                };
+                place.get(id)?.kept(snapshot)
+            });
+            let content: Option<Vec<_>> = content.collect();
+            let content = content.ok_or_else(|| here(self.not_made()))?;
+            draft
+                .add_session(&one.session, content)
+                .map_err(|error| here(Stop::for_now(Outcome::Incomplete, error.to_string())))?;
+        }
+        let made = self.make(machine, &draft).map_err(here)?.sessions;
+        let mut changes = Vec::new();
+        for one in decided {
+            let id = one.session.id();
+            let old = base.sessions.get(id).cloned();
+            let name = RemoteRef::session(id).ok_or_else(|| here(self.not_made()))?;
+            let change = match (&one.push, old) {
+                (Push::Write { .. }, old) => {
+                    let commit = made.get(id).ok_or_else(|| here(self.not_made()))?;
+                    Some(Change::write(name.clone(), commit.clone(), old))
+                }
+                (_, Some(old)) => Change::delete(name.clone(), old),
+                (_, None) => None,
+            };
+            let Some(change) = change else {
+                continue;
+            };
+            changes.push(change);
+        }
+        if changes.is_empty() {
+            return Ok(false);
+        }
+        let ends = self.push(machine, &changes, basis)?;
+        let mut now = BTreeMap::new();
+        let (mut has_moved, mut is_unclear) = (false, false);
+        let mut refused = None;
+        for one in decided {
+            let id = one.session.id();
+            let Some(name) = RemoteRef::session(id) else {
+                continue;
+            };
+            match ends.ends.get(&name) {
+                Some(End::Taken) => {
+                    now.insert(id.clone(), made.get(id).cloned());
+                    done.sent.add(sent_by(one, selection));
+                }
+                Some(End::Moved) => has_moved = true,
+                Some(End::Refused) => refused = refused.or(Some((name, &one.session))),
+                Some(End::NotKnown) => is_unclear = true,
+                None => {}
+            }
+        }
+        self.keep_sessions(machine, &now).map_err(here)?;
+        if let Some((name, session)) = refused {
+            let what = format!("the transcripts of {}", session.as_str());
+            let refused = Refused {
+                name: &name,
+                what,
+                has_branch_like: false,
+            };
+            return Err(self.refused(refused, ends));
+        }
+        if is_unclear {
+            return Err(self.no_answer(ends));
+        }
+        Ok(has_moved)
+    }
+}
+
+fn decide(
+    visits: &[SessionKey],
+    base: &Base,
+    selection: &Selection,
+    next: &Ledger,
+    there: &There,
+    not_moved: bool,
+) -> Vec<Decided> {
+    let mut selected: BTreeMap<&SessionKey, BTreeSet<SnapshotId>> = BTreeMap::new();
+    for one in &selection.snapshots {
+        let of_session = selected.entry(&one.session).or_default();
+        of_session.insert(one.snapshot.clone());
+    }
+    let nothing = BTreeSet::new();
+    let decide = |session: &SessionKey| Decided {
+        session: session.clone(),
+        push: session_push(&SessionPush {
+            session,
+            ledger: next,
+            known: &base.merged,
+            tree: there.trees.get(session.id()).unwrap_or(&Tree::Absent),
+            selected: selected.get(session).unwrap_or(&nothing),
+            not_moved,
+        }),
+    };
+    visits.iter().map(decide).collect()
+}
+
+/// What the remote gets when it takes the change of a session.
+fn sent_by(one: &Decided, selection: &Selection) -> Sent {
+    let mut sent = Sent::default();
+    match &one.push {
+        Push::Write { new, .. } if !new.is_empty() => {
+            let of_session = selection.snapshots.iter();
+            let of_session = of_session.filter(|sending| sending.session == one.session);
+            let is_new = |sending: &&Sending| new.contains(&sending.snapshot);
+            sent.transcripts.extend(of_session.filter(is_new).cloned());
+        }
+        Push::Write { .. } => drop(sent.refs.insert(one.session.clone(), Action::Rewritten)),
+        Push::Delete => drop(sent.refs.insert(one.session.clone(), Action::Deleted)),
+        Push::Nothing | Push::LookAgain | Push::Leave(_) => {}
+    }
+    sent
+}
+
+/// Says what a person should know about the decision for a session.
+fn note(one: &Decided, done: &mut Synced) {
+    let session = &one.session;
+    match &one.push {
+        Push::Write {
+            over_invalid: true, ..
+        } => done.notes.push(format!(
+            "what the remote had as the transcripts of {} was not valid, and is replaced.",
+            session.as_str()
+        )),
+        Push::Leave(left) => {
+            let is_of_session = |held: &Held| match &held.what {
+                Item::Record(_) => false,
+                Item::Session(held) | Item::Snapshot(held, _) | Item::Ref(held) => held == session,
+            };
+            // Each thing has one item, and nearly always the selection has it already.
+            if !done.held.iter().any(is_of_session) {
+                done.held.push(Held {
+                    what: Item::Ref(session.clone()),
+                    why: match left {
+                        Left::UnknownFormat => Why::UnknownFormat,
+                        Left::NewerTree => Why::NewerTree,
+                        Left::InvalidTree => Why::InvalidTree,
+                        Left::Conflict => Why::Conflict,
+                    },
+                });
+            }
+        }
+        _ => {}
+    }
+}

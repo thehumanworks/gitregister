@@ -16,7 +16,7 @@ pub fn members(received: &Received) -> Vec<(String, Json)> {
         ("remote", text(received.remote.as_str())),
         ("fetched", text(received.outcome.as_str())),
     ];
-    if let Some(ledger) = received.ledger() {
+    if let Some(ledger) = received.ledger_now() {
         members.push(("ledger", text(ledger.as_str())));
     }
     if let Some(merge) = &received.merge {
@@ -42,7 +42,9 @@ pub fn members(received: &Received) -> Vec<(String, Json)> {
 
 /// The lines about it in the text form. They are not escaped yet.
 pub fn lines(received: &Received, program: &str) -> Vec<String> {
-    let commit = received.ledger().filter(|_| received.is_done());
+    // What stopped after a push has that commit all the same.
+    let is_said = received.is_done() || received.pushed.is_some();
+    let commit = received.ledger_now().filter(|_| is_said);
     let commit = commit.map_or(String::new(), |id| {
         let id = id.as_str();
         format!("  ({})", id.get(..10).unwrap_or(id))
@@ -128,6 +130,7 @@ mod tests {
         Merge {
             theirs: Ledger::new(),
             merged: Ledger::new(),
+            head: None,
             arrived,
             removed_here: 0,
             kept_older: 0,

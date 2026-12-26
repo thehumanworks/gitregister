@@ -4,7 +4,7 @@
 use register_core::event::RemoteName;
 use register_core::ids::Time;
 use register_core::json::Json;
-use register_core::sync::consent::{Changed, Consent, Resolved, Standing, standing};
+use register_core::sync::consent::{Consent, Resolved, Standing, standing};
 use register_core::sync::transport::{Remote, shown_url};
 use register_core::sync::{Level, Places, check_one_push_url, words};
 use register_host::transport::{Transport, TransportError};
@@ -15,7 +15,7 @@ use crate::advice;
 use crate::fetch::known;
 use crate::machine::Machine;
 use crate::output::{Answer, object};
-use crate::place::{StoreState, enter, no_register, store_state};
+use crate::place::{StoreState, enter, store_state};
 use crate::sync::settings::{self, Key, OfRemote, Settings};
 use crate::sync::state::{Files, Name};
 use crate::view::text;
@@ -127,7 +127,8 @@ fn share(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Result
         // worktree or an older Git can read the file of the repository without the place that says so now. If the file cannot
         // be read, it cannot be set either, and that is said.
         let is_new = set.level != Ok(Level::None)
-            || !settings::is_none_here(machine, &remote).unwrap_or(false);
+            || !settings::is_none_here(machine, &remote).unwrap_or(false)
+            || !matches!(settings::shared_by(machine, &remote), Ok(None));
         if is_new {
             stop(machine, &remote, program).map_err(|problem| {
                 let name = remote.as_str();
@@ -215,12 +216,17 @@ fn share(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Result
 fn stop(machine: &mut impl Machine, remote: &RemoteName, program: &str) -> Result<(), String> {
     settings::set(machine, remote, Key::Share, "none", program)?;
     let left = settings::shared_by(machine, remote);
-    let Some((level, file)) = left.map_err(|error| advice::of_host(&error, program))? else {
+    let Some(left) = left.map_err(|error| advice::of_host(&error, program))? else {
         return Ok(());
     };
-    let (key, name, level) = (Key::Share.of(remote), remote.as_str(), level.as_str());
+    let (key, name, level) = (Key::Share.of(remote), remote.as_str(), left.level.as_str());
+    let whose = match left.is_hidden_here {
+        true => "which every other worktree reads",
+        false => "which Git reads after the configuration of this repository",
+    };
     Err(format!(
-        "{key} is still '{level}' in {file:?}, which Git reads after the configuration of this repository, and '{program} share {name}' would take that level again. Remove the key there, then run the command again."
+        "{key} is still '{level}' in {:?}, {whose}, and '{program} share {name}' would take that level again. Remove the key there, then run the command again.",
+        left.file
     ))
 }
 
@@ -308,16 +314,13 @@ impl Agreed<'_> {
             keys.push((Key::Commits, commits.as_str()));
         }
         for (key, value) in keys {
-            // For a register that went nothing is enabled.
-            if let Some(problem) = no_register(machine, program) {
-                return Err(problem);
-            }
-            settings::set(machine, self.remote, key, value, program)?;
+            settings::enable(machine, self.remote, key, value, program)?;
         }
         files
             .write(machine, Name::Consent, consent.encode())
             .map_err(of_host)?;
-        Ok((Outcome::Shared, stands == Standing::Changed(Changed::Urls)))
+        let has_moved = matches!(stands, Standing::Changed(changed) if changed.urls);
+        Ok((Outcome::Shared, has_moved))
     }
 }
 

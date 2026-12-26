@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use register_kernel::names::{self, LEDGER_REF};
 
-use super::{SessionChange, Written};
+use super::{RemoteChange, SessionChange, Written};
 use crate::ids::{CommitId, SessionId};
 
 /// One attempt to write to the store. It names the temporary refs, so no two attempts may be equal.
@@ -82,6 +82,9 @@ pub struct Refs {
     pub ledger: Option<CommitId>,
     /// The commit that the store keeps as the ledger of the remote that the plan is about.
     pub remote: Option<CommitId>,
+    /// The commits that the store keeps for the sessions of remotes, by the name of the ref. Those that the plan is not about
+    /// are not looked at.
+    pub remote_sessions: BTreeMap<String, CommitId>,
     /// The commit of each session that has one. Sessions that the plan does not change are not looked at.
     pub sessions: BTreeMap<SessionId, CommitId>,
 }
@@ -93,6 +96,8 @@ pub struct Moves {
     pub ledger: Option<CommitId>,
     /// Whether the ref for the ledger of a remote moves.
     pub remote: bool,
+    /// How many refs for the sessions of remotes move.
+    pub remote_sessions: usize,
     /// Each session that changes with its new commit, or none when its ref is deleted.
     pub sessions: BTreeMap<SessionId, Option<CommitId>>,
 }
@@ -121,10 +126,7 @@ struct Step<'a> {
 impl Written<'_> {
     /// What to do with the refs, given how they are now.
     pub fn decide(&self, current: &Refs) -> Decision {
-        let commits = self.commits.iter();
-        let of_sessions: BTreeMap<&SessionId, &CommitId> = commits
-            .filter_map(|(place, id)| Some((place.session.as_ref()?, id)))
-            .collect();
+        let of_sessions: BTreeMap<&SessionId, &CommitId> = self.session_commits().collect();
         let sessions = self.plan.sessions.iter();
         let sessions: Vec<Step<'_>> = sessions
             .map(|(id, change)| {
@@ -141,14 +143,24 @@ impl Written<'_> {
         // None too when that ref is as the plan wants it.
         let remote = self.plan.remote.as_ref();
         let remote = remote.filter(|change| current.remote != change.new);
-        if self.added.is_empty() && remote.is_none() && sessions.iter().all(|step| step.is_done) {
+        let kept: Vec<&RemoteChange> = self
+            .plan
+            .remote_sessions
+            .values()
+            .filter(|change| current.remote_sessions.get(&change.name) != change.new.as_ref())
+            .collect();
+        let has_remote = remote.is_some() || !kept.is_empty();
+        if self.added.is_empty() && !has_remote && sessions.iter().all(|step| step.is_done) {
             return Decision::Nothing;
         }
         let is_as_planned = |step: &Step<'_>| {
             step.is_done || current.sessions.get(step.id) == step.change.old.as_ref()
         };
         let has_moved = current.ledger.as_ref() != self.plan.base()
-            || remote.is_some_and(|change| current.remote != change.old);
+            || remote.is_some_and(|change| current.remote != change.old)
+            || kept
+                .iter()
+                .any(|change| current.remote_sessions.get(&change.name) != change.old.as_ref());
         if has_moved || !sessions.iter().all(is_as_planned) {
             return Decision::Moved;
         }
@@ -165,7 +177,7 @@ impl Written<'_> {
             // The rest was planned from this ledger, so it must still be there.
             None => transaction.verify(LEDGER_REF, self.plan.base()),
         }
-        if let Some(change) = remote {
+        for change in remote.into_iter().chain(kept.iter().copied()) {
             transaction.change(&change.name, change.new.as_ref(), change.old.as_ref());
         }
         for step in &sessions {
@@ -186,11 +198,18 @@ impl Written<'_> {
             moves: Moves {
                 ledger: ledger.cloned(),
                 remote: remote.is_some(),
+                remote_sessions: kept.len(),
                 sessions: moving
                     .map(|step| (step.id.clone(), step.new.cloned()))
                     .collect(),
             },
         }
+    }
+
+    /// The new commit of each session that got one.
+    pub fn session_commits(&self) -> impl Iterator<Item = (&SessionId, &CommitId)> {
+        let commits = self.commits.iter();
+        commits.filter_map(|(place, id)| Some((place.session.as_ref()?, id)))
     }
 
     /// The input of `git update-ref --stdin` that deletes the temporary refs and does nothing else, or none when there

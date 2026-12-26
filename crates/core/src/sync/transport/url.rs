@@ -38,21 +38,19 @@ const MIN_SECRET_NAME_BYTES: usize = 8;
 /// Words of Git or of a remote as they may be passed on, or None when they are held back (ARCHITECTURE section 5.5).
 ///
 /// `urls` are all of the remote, as they are configured and as Git rewrites them. A program can print a part of one in more
-/// forms than anybody thinks of, but for a name in which nothing is quoted, escaped or cut. So there are words only when no
-/// URL has more than such a name in it. Then every URL in them is as it may be shown, a bare `<user>:<password>@` is gone,
-/// and so is the name, wherever it stands and also as a program prints it, when it is long enough to be a secret and the URL
-/// does not show it anyway.
+/// forms than anybody thinks of, but for a name in which nothing is quoted, escaped or cut. So there are words only when
+/// [`shown_url`] hides nothing but such a name of each URL. Then every URL in them is as it may be shown, a bare
+/// `<user>:<password>@` is gone, and so is the name, wherever it stands and also as a program prints it, when it is long
+/// enough to be a secret and the URL does not show it anyway.
 pub fn shown_words(words: &str, urls: &[String]) -> Option<String> {
     let names: Option<Vec<&str>> = urls.iter().map(|url| plain_name(url)).collect();
     let names = names?;
     let mut shown = words.to_string();
     for url in urls {
-        // They are found also where a space or a quote in them hides their end. A helper gets the address alone.
-        for private in [url, at_address(url).1] {
-            let without_it = shown_url(private);
-            if without_it != private {
-                shown = shown.replace(private, &without_it);
-            }
+        // They are found also where a space or a quote in them hides their end.
+        let without_it = shown_url(url);
+        if without_it != *url {
+            shown = shown.replace(url, &without_it);
         }
     }
     shown = with_shown_urls(&shown);
@@ -75,18 +73,22 @@ pub fn shown_words(words: &str, urls: &[String]) -> Option<String> {
 }
 
 /// The name before the host in a URL that has nothing else before an `@`, or an empty one in a URL without an `@`. None for
-/// every other URL: it can have a password, or a name that a program prints in another way.
+/// every other URL: it can have a password, or a name that a program prints in another way. None also when [`shown_url`]
+/// leaves out anything but this name, whatever that is, so that the words never have what is not shown.
 fn plain_name(url: &str) -> Option<&str> {
     let address = scheme_of(url).map_or(url, |(_, address)| address);
     // Git reads an encoded one in some URLs.
     if address.contains("%40") {
         return None;
     }
+    let shown = shown_url(url);
     let Some((name, rest)) = address.split_once('@') else {
-        return Some("");
+        return (shown == url).then_some("");
     };
     let is_plain = |char: char| char.is_ascii_alphanumeric() || "._-".contains(char);
-    (!rest.contains('@') && name.chars().all(is_plain)).then_some(name)
+    let scheme = url.strip_suffix(address).unwrap_or_default();
+    let is_only_hidden = shown == url || shown == [scheme, rest].concat();
+    (is_only_hidden && !rest.contains('@') && name.chars().all(is_plain)).then_some(name)
 }
 
 /// The words with everything that has a `://` as it may be shown.

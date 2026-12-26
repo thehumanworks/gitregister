@@ -106,7 +106,8 @@ impl Told {
     }
 }
 
-const HELD: &str = " and its words are held back, because a URL of this remote has a password in it, or a name that is not plain.";
+const HELD: &str =
+    " and its words are held back, because a URL of this remote may hold a password.";
 const SHOWS: &str = "'git ls-remote origin' shows them.";
 
 // REQ-PRIV-001, REQ-NFR-006: the forms that the fourth audit found, and those of the audits before it.
@@ -132,6 +133,12 @@ fn words_about_a_url_with_a_password_are_held_back() {
         // Git itself prints these, and no program is started.
         "git://ada:Zq7Zq7%2Fxyzzy1@127.0.0.1:1/x".to_string(),
         "ada:Zq7Zq7://xyzzy1@host.example:x".to_string(),
+        // `share` hides what can be a password or a token in these too: the host was forgotten, the `@` is encoded twice, and
+        // what follows a `?` (fifth audit of M4-2b).
+        "ssh://ada:Zq7Zq7xyzzy1/x".to_string(),
+        "ssh://ada:Zq7Zq7xyzzy1%2540host.example/x".to_string(),
+        "ssh://host.example/x?token=Zq7Zq7xyzzy1".to_string(),
+        "ssh://git@host.example/x#Zq7Zq7xyzzy1".to_string(),
     ];
     for git in gits() {
         let asked = Asked::new(&git, 0);
@@ -176,7 +183,12 @@ fn what_is_remembered_says_that_words_were_held_back() {
 // REQ-PRIV-001: the URL that the configuration has counts, and the one that Git makes of it.
 #[test]
 fn a_password_of_a_rewritten_url_counts_too() {
-    let git = &gits()[0];
+    for git in gits() {
+        a_password_of_a_rewritten_url_counts(&git);
+    }
+}
+
+fn a_password_of_a_rewritten_url_counts(git: &Path) {
     let asked = Asked::new(git, 0);
     let code = &asked.pair.here.code;
     let base = "url.ssh://ada:Zq7Zq7xyzzy1@host.example/.insteadOf";
@@ -191,6 +203,15 @@ fn a_password_of_a_rewritten_url_counts_too() {
     // Also one that only a push goes to.
     let push = "https://ada:Zq7Zq7xyzzy1@push.example/x";
     crate::git(code, &["config", "remote.origin.pushurl", push]);
+    asked
+        .to("ssh://git@host.example/x")
+        .has_none_of(&["Zq7Zq7", "xyzzy1"]);
+    crate::git(code, &["config", "--unset", "remote.origin.pushurl"]);
+    let told = asked.to("ssh://git@host.example/x");
+    assert!(told.texts[0].contains(SAID), "{}", told.texts[0]);
+    // And one that Git makes only for a push.
+    let base = "url.https://ada:Zq7Zq7xyzzy1@push.example/.pushInsteadOf";
+    crate::git(code, &["config", base, "ssh://git@host.example/"]);
     asked
         .to("ssh://git@host.example/x")
         .has_none_of(&["Zq7Zq7", "xyzzy1"]);

@@ -5,9 +5,11 @@
 //! A plan cannot say that something in the ledger goes away or changes, and new transcript bytes get into one
 //! only as `&Redacted`.
 
+mod draft;
 mod refs;
 mod stream;
 
+pub use draft::Draft;
 pub use refs::{Decision, Moves, Refs, Run, TempRef, delete_temporary};
 pub use stream::{Import, Written};
 
@@ -26,7 +28,7 @@ use crate::session_tree::{MAX_SNAPSHOTS, SessionTree, SessionTreeError};
 /// Why records are added: the message of the ledger commit (FORMATS section 3, "The commit").
 ///
 /// A merge has its own word, which follows from its second parent. `publish` is not here, because that commit is
-/// made for a remote and never for the ledger of the store.
+/// made for a remote and never for the ledger of the store ([`Draft`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Word {
     /// A drain, a `link`, an `unlink` or an import.
@@ -91,6 +93,8 @@ pub struct StorePlan<'a> {
     at: Time,
     addition: Addition<'a>,
     remote: Option<RemoteChange>,
+    /// What happens to the refs that keep the sessions of remotes, by the name of the ref.
+    remote_sessions: BTreeMap<String, RemoteChange>,
     sessions: BTreeMap<SessionId, SessionChange<'a>>,
 }
 
@@ -98,7 +102,8 @@ pub struct StorePlan<'a> {
 #[derive(Clone)]
 enum Addition<'a> {
     Records {
-        word: Word,
+        /// The message of the commit.
+        word: &'static str,
         records: Ledger,
     },
     Merge {
@@ -107,7 +112,7 @@ enum Addition<'a> {
     },
 }
 
-/// What happens to the ref that keeps the ledger of a remote.
+/// What happens to a ref that keeps the ledger or a session of a remote.
 #[derive(Clone)]
 struct RemoteChange {
     /// The name of the ref.
@@ -154,6 +159,15 @@ impl<'a> StorePlan<'a> {
         word: Word,
         records: impl IntoIterator<Item = Record>,
     ) -> StorePlan<'a> {
+        StorePlan::adding(base, at, word.as_str(), records)
+    }
+
+    fn adding(
+        base: Option<CommitId>,
+        at: Time,
+        word: &'static str,
+        records: impl IntoIterator<Item = Record>,
+    ) -> StorePlan<'a> {
         let mut ledger = Ledger::new();
         for record in records {
             ledger.insert(record);
@@ -164,6 +178,7 @@ impl<'a> StorePlan<'a> {
             at,
             addition: Addition::Records { word, records },
             remote: None,
+            remote_sessions: BTreeMap::new(),
             sessions: BTreeMap::new(),
         }
     }
@@ -181,6 +196,7 @@ impl<'a> StorePlan<'a> {
             at,
             addition: Addition::Merge { parent, theirs },
             remote: None,
+            remote_sessions: BTreeMap::new(),
             sessions: BTreeMap::new(),
         }
     }
@@ -194,6 +210,29 @@ impl<'a> StorePlan<'a> {
     ) -> Result<(), PlanError> {
         let name = names::remote_ledger_ref(remote.as_str()).ok_or(PlanError::NoName)?;
         self.remote = Some(RemoteChange { name, old, new });
+        Ok(())
+    }
+
+    /// Adds that the store keeps `new` as the ref of `session` on `remote`, where it had `old`. Without `new` it keeps
+    /// none.
+    pub fn keep_remote_session(
+        &mut self,
+        remote: &RemoteName,
+        session: &SessionId,
+        old: Option<CommitId>,
+        new: Option<CommitId>,
+    ) -> Result<(), PlanError> {
+        let name = names::remote_session_ref(remote.as_str(), session.as_str());
+        let name = name.ok_or(PlanError::NoName)?;
+        if self.remote_sessions.contains_key(&name) {
+            return Err(PlanError::SessionTwice);
+        }
+        let change = RemoteChange {
+            name: name.clone(),
+            old,
+            new,
+        };
+        self.remote_sessions.insert(name, change);
         Ok(())
     }
 
@@ -261,6 +300,11 @@ impl<'a> StorePlan<'a> {
         self.remote.as_ref().map(|remote| remote.name.as_str())
     }
 
+    /// The refs for the sessions of remotes that the plan is about, sorted.
+    pub fn remote_session_refs(&self) -> impl Iterator<Item = &str> {
+        self.remote_sessions.keys().map(String::as_str)
+    }
+
     /// The refs of the sessions that the plan changes, by session ID.
     pub fn session_refs(&self) -> impl Iterator<Item = (&SessionId, &str)> {
         let changes = self.sessions.iter();
@@ -269,13 +313,16 @@ impl<'a> StorePlan<'a> {
 
     /// True when there is nothing to write.
     pub fn is_empty(&self) -> bool {
-        self.remote.is_none() && self.sessions.is_empty() && self.files().next().is_none()
+        self.remote.is_none()
+            && self.remote_sessions.is_empty()
+            && self.sessions.is_empty()
+            && self.files().next().is_none()
     }
 
     /// The word in the message of the ledger commit.
     fn word(&self) -> &'static str {
         match &self.addition {
-            Addition::Records { word, .. } => word.as_str(),
+            Addition::Records { word, .. } => word,
             Addition::Merge { .. } => "merge",
         }
     }

@@ -233,6 +233,8 @@ fn accept(pair: &Pair) -> Received {
     let asked = Asked {
         accept: true,
         with_heads: true,
+        with_sessions: false,
+        is_dry: false,
         limits: Limits::default(),
         program: "gitregister",
     };

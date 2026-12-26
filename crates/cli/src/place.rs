@@ -89,6 +89,11 @@ pub fn no_register(machine: &mut impl Machine, program: &str) -> Option<String> 
     (has_none == Some(true)).then(|| advice::of_host(&HostError::NoStore, program))
 }
 
+/// Stops a command whose register went, with the words of [`no_register`].
+pub fn still_there(machine: &mut impl Machine, program: &str) -> Result<(), String> {
+    no_register(machine, program).map_or(Ok(()), Err)
+}
+
 /// Takes the lock of the store, or gives up after a while with words for a person.
 pub fn take_lock(
     machine: &mut impl Machine,

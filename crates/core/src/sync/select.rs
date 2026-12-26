@@ -187,7 +187,7 @@ fn may_go<'a>(
 }
 
 /// The session that a record is about, when the record says it.
-fn session_of(stored: &Stored) -> Option<&SessionKey> {
+pub(super) fn session_of(stored: &Stored) -> Option<&SessionKey> {
     match stored {
         Stored::Known(record) => Some(match record.body() {
             Body::Link(link) => link.session(),

@@ -92,7 +92,7 @@ fn a_ledger_that_is_gone_is_missing() {
     git(&pair.here.code, &set);
     let said = stays(&pair, "missing", Some("missing"));
     let cause = format!(
-        " The URLs for fetch and for push are both shown as {shown} and differ in the name or password, which is not shown: if they are not one repository, "
+        " The URLs for fetch and for push are both shown as {shown} and differ only in a part that is not shown: if they are not one repository, "
     );
     assert!(said.contains(&cause) && !said.contains("hunter2"), "{said}");
     // The same when only the ref in the store or only the file knows of it.
@@ -268,6 +268,8 @@ fn a_ledger_over_the_limits_is_invalid() {
         let asked = Asked {
             accept: false,
             with_heads: false,
+            with_sessions: false,
+            is_dry: false,
             limits,
             program: "gitregister",
         };

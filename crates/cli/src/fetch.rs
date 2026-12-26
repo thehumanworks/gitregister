@@ -9,7 +9,7 @@ use register_render::terminal::Safe;
 use crate::advice;
 use crate::machine::Machine;
 use crate::output::{Answer, Status};
-use crate::place::{StoreState, enter, no_register, store_state};
+use crate::place::{StoreState, enter, still_there, store_state};
 use crate::sync::receive::{Asked, Received, receive};
 use crate::sync::settings::{self, Key, Settings};
 use crate::sync::view;
@@ -57,27 +57,28 @@ fn fetch(
     let asked = Asked {
         accept: false,
         with_heads: false,
+        with_sessions: false,
+        is_dry: false,
         limits,
         program,
     };
-    // This command can have made the register itself, and then `with_register` does not know that it went.
-    let still_there = |machine: &mut _| no_register(machine, program).map_or(Ok(()), Err);
     let mut received: Vec<Received> = Vec::new();
     for remote in &remotes {
         received.push(receive(machine, &layout, remote, &asked));
-        // No other remote is asked for a register that went, and nothing is enabled for it.
-        still_there(machine)?;
+        // No other remote is asked for a register that went, and nothing is enabled for it. When this command made it,
+        // `with_register` does not know that it went.
+        still_there(machine, program)?;
     }
     let mut answer = answer(&received, program);
     // The next `fetch` without a name takes it too.
     if let (Some(remote), Some(one)) = (&named, received.first())
         && one.merge.is_some()
         && !settings.of(remote).fetch
-        && let Err(problem) = settings::set(machine, remote, Key::Fetch, "true", program)
+        && let Err(problem) = settings::enable(machine, remote, Key::Fetch, "true", program)
     {
         fail(&mut answer, vec![problem.clone()], problem);
     }
-    still_there(machine)?;
+    still_there(machine, program)?;
     Ok(answer)
 }
 
@@ -115,7 +116,13 @@ fn answer(received: &[Received], program: &str) -> Answer {
         json: vec![("remotes".to_string(), Json::Array(remotes.collect()))],
         ..Answer::done(lines)
     };
-    let failed = received.iter().filter_map(|one| {
+    fail_of(&mut answer, received.iter());
+    answer
+}
+
+/// Adds what is not done with each remote, and one sentence about all of them.
+pub fn fail_of<'a>(answer: &mut Answer, received: impl Iterator<Item = &'a Received>) {
+    let failed = received.filter_map(|one| {
         let problem = one.problem.as_ref()?;
         Some((one.remote.as_str(), problem))
     });
@@ -125,7 +132,7 @@ fn answer(received: &[Received], program: &str) -> Answer {
         .map(|(remote, problem)| format!("{remote}: {problem}"))
         .collect();
     let all = match sentences.as_slice() {
-        [] => return answer,
+        [] => return,
         [one] => one.clone(),
         _ => {
             let names: Vec<&str> = failed.iter().map(|(remote, _)| *remote).collect();
@@ -135,13 +142,12 @@ fn answer(received: &[Received], program: &str) -> Answer {
             )
         }
     };
-    fail(&mut answer, sentences, all);
-    answer
+    fail(answer, sentences, all);
 }
 
 /// Adds what went wrong: a sentence for each thing on standard error, and one for all of them in the document. It is not
 /// [`Answer::problem`], which would be a line on standard error too.
-fn fail(answer: &mut Answer, sentences: Vec<String>, all: String) {
+pub fn fail(answer: &mut Answer, sentences: Vec<String>, all: String) {
     answer.notes.extend(sentences);
     answer.json.push(("error".to_string(), text(&all)));
     answer.status = Status::Failed;
