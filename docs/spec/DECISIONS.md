@@ -769,6 +769,8 @@ REQ-SERVE-001 to 003 ask for a local read-only viewer with the features of GitLa
 
 **Alternatives.** Keep the guess and send no token to a guessed host (then nothing works there, and the refusal is harder to explain than "say which forge this is"). A list of trusted hosts as a new configuration key (one more key for what `register.forge` already says).
 
+**Added after the audit of `forge sync` the same day.** With `register.forge` set, every remote's host was given that forge's token, also the other forge's public host, and a value in the user's own configuration did so in every clone. So the two public hosts are what they are whatever the setting says (only `none` counts there), and for another host the setting counts only from the repository's own configuration. A host with a port, and the name an ssh configuration gives a host, are other hosts.
+
 ## D68. A GitLab job token is not used (2026-12-26) — changes §5.11 and REQ-FORGE-002
 
 **Context.** §5.11 and REQ-FORGE-002 named `CI_JOB_TOKEN` as the fallback in a GitLab pipeline. GitLab's list of what a job token may reach (https://docs.gitlab.com/ci/jobs/ci_job_token/, read 2026-12-26) has the merge requests of a commit and a single merge request, but neither the commits of a merge request, which `forge sync` and `forge comment` both need, nor the creation or change of a note, which `forge comment` is.
