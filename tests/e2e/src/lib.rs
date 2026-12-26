@@ -22,6 +22,7 @@ use std::path::PathBuf;
 
 mod agent;
 pub mod fake;
+pub mod html;
 pub mod json;
 pub mod killing;
 mod picture;
@@ -34,6 +35,7 @@ mod sound;
 mod store;
 mod transcript;
 pub mod transport;
+pub mod viewer;
 mod watch;
 
 pub use agent::{Agent, Call, Program, eventually, hook_commands, next_second, now_ms, rfc3339};
@@ -45,6 +47,7 @@ pub use run::{Run, Started};
 pub use sandbox::{Env, Sandbox, ceiling};
 pub use store::{Change, Files, LEDGER, Snapshot, Store, link_record, session_id, void_record};
 pub use transcript::Transcript;
+pub use viewer::Viewer;
 
 /// The `gitregister` that `cargo build --workspace` made, in the same profile as the running test.
 ///

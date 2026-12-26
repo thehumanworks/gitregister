@@ -257,6 +257,12 @@ impl Store {
         Picture::take(&[("store", self.path.clone())], &refs, "")
     }
 
+    /// Every file of the register with its content: the store, the state, the queue, the lock and the log.
+    pub fn whole_picture(&self) -> Picture {
+        let refs = self.git(&["for-each-ref", "--format=%(refname) %(objectname)"]);
+        Picture::take(&[("register", self.register.clone())], &refs, "")
+    }
+
     /// What a writer that was killed can leave and the next writer removes (ARCHITECTURE §5.1, "Leftovers").
     /// A `.keep` file counts only with the content that `git fast-import` gives it.
     pub fn leftovers(&self) -> Vec<String> {
