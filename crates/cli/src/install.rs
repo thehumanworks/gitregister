@@ -101,13 +101,45 @@ impl Manner<'_> {
         }
     }
 
-    /// Removes a file that holds `old`, and gives `done` when that went well.
-    pub fn delete(&self, host: &mut impl Host, path: &str, old: &[u8], done: Done) -> Done {
+    /// Gives a file that holds `bytes` another mode, and gives `done` when that went well. A copy takes its place, as with
+    /// every change of such a file. Where there is no room for one, the file itself is changed.
+    pub fn set_mode(
+        &self,
+        host: &mut impl Host,
+        path: &str,
+        (bytes, mode): (&[u8], u32),
+        done: Done,
+    ) -> Done {
+        if self.is_plan {
+            return done;
+        }
+        match host.exchange(path, Some(bytes), bytes, mode) {
+            Ok(true) => done,
+            Ok(false) => self.changed(),
+            // Who may not put a file into the directory may not delete one there either, so the hook stays in effect.
+            Err(error) if is_refused(&error) => Done::NotPossible(error.to_string()),
+            Err(error) => match host.set_mode(path, bytes, mode) {
+                Ok(true) => done,
+                Ok(false) | Err(_) => Done::NotPossible(error.to_string()),
+            },
+        }
+    }
+
+    /// Removes a file that holds `old` and has these permission bits, and gives `done` when that went well.
+    pub fn delete(
+        &self,
+        host: &mut impl Host,
+        path: &str,
+        (old, old_mode): (&[u8], u32),
+        done: Done,
+    ) -> Done {
         if self.is_plan {
             return done;
         }
         // As late as possible, as `exchange` does it.
-        let is_same = matches!(look(host, path, old.len() as u64), File::Regular { bytes, .. } if bytes == old);
+        let found = look(host, path, old.len() as u64);
+        let is_same =
+            matches!(found, File::Regular { bytes, mode } if bytes == old && mode == old_mode);
         if !is_same {
             return self.changed();
         }
@@ -123,6 +155,17 @@ impl Manner<'_> {
             self.command
         ))
     }
+}
+
+/// Whether the system does not allow it.
+fn is_refused(error: &HostError) -> bool {
+    matches!(
+        error,
+        HostError::Io {
+            kind: ErrorKind::PermissionDenied,
+            ..
+        }
+    )
 }
 
 /// Whether nothing is at a path. A home that is `/dev/null` has nothing below it either.

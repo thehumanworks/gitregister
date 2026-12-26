@@ -216,6 +216,32 @@ fn a_file_is_exchanged_only_for_the_content_that_was_read() {
     });
 }
 
+// REQ-INST-004, REQ-CAPTURE-008: the bits of a file change where it is, and only while it is what was read before.
+#[test]
+fn the_mode_of_a_file_is_set_only_for_the_content_that_was_read() {
+    on_both_with_links(|host, root| {
+        let path = format!("{root}/deep/file");
+        assert_eq!(host.set_mode(&path, b"", 0o644), Ok(false));
+        assert!(host.metadata(&path).unwrap_err().is_not_found());
+        assert_eq!(host.exchange(&path, None, b"one", 0o755), Ok(true));
+        for old in [&b"two"[..], b"on", b"one!", b""] {
+            assert_eq!(host.set_mode(&path, old, 0o644), Ok(false));
+        }
+        assert_eq!(host.metadata(&path).unwrap().mode, 0o755);
+        assert_eq!(host.set_mode(&path, b"one", 0o644), Ok(true));
+        assert_eq!(host.metadata(&path).unwrap().mode, 0o644);
+        assert_eq!(host.read_file(&path, 9).unwrap(), b"one");
+
+        assert_eq!(
+            host.set_mode(&format!("{root}/deep"), b"", 0o600),
+            Ok(false)
+        );
+        for link in ["link", "broken"].map(|name| format!("{root}/{name}")) {
+            assert_eq!(host.set_mode(&link, b"", 0o600), Ok(false), "{link}");
+        }
+    });
+}
+
 // REQ-STORE-007
 #[test]
 fn files_are_appended_to_renamed_and_removed() {

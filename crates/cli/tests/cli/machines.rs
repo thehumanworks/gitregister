@@ -317,6 +317,10 @@ impl<H: Host> Host for &mut With<H> {
         panic!("exchanged {path}")
     }
 
+    fn set_mode(&mut self, path: &str, _: &[u8], _: u32) -> Result<bool, HostError> {
+        panic!("changed {path}")
+    }
+
     fn append(&mut self, path: &str, line: &[u8]) -> Result<(), HostError> {
         assert_ne!(self.writes, Writes::Never, "wrote to {path}");
         self.note(format!("append {path}")).append(path, line)

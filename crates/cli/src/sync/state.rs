@@ -59,15 +59,17 @@ impl Files {
         let mut of_other = None;
         if there(host.metadata(&directory))?.is_some() {
             let (mut is_listed, mut other) = (false, name.to_string());
-            host.visit_dir(&all, &mut |entry, _| {
+            let listed = host.visit_dir(&all, &mut |entry, _| {
                 is_listed = entry == Some(name);
                 let is_other = |entry: &&str| entry.eq_ignore_ascii_case(name);
                 if let Some(entry) = entry.filter(is_other) {
                     other = entry.to_string();
                 }
                 !is_listed
-            })?;
-            of_other = (!is_listed).then(|| format!("{all}/{other}"));
+            });
+            // The register can go between the two looks, and then there is no other name either.
+            let is_there = there(listed)?.is_some();
+            of_other = (is_there && !is_listed).then(|| format!("{all}/{other}"));
         }
         Ok(Files {
             directory,

@@ -71,7 +71,7 @@ fn linked(name: &str, is_directory: bool, leads: Leads) -> (TempDir, String, Str
 /// A call that changes something.
 type Change = fn(&mut RealHost, &str) -> Result<(), HostError>;
 
-const CHANGES: [(&str, Change); 9] = [
+const CHANGES: [(&str, Change); 10] = [
     ("ensure_store", |host, _| host.ensure_store().map(drop)),
     ("git", |host, _| {
         let write = ["hash-object", "-w", "--stdin"];
@@ -83,6 +83,10 @@ const CHANGES: [(&str, Change); 9] = [
     ("create", |host, register| {
         let event = host.create_unsynced(&format!("{register}/events/x"), b"x");
         event.map(drop)
+    }),
+    ("set_mode", |host, register| {
+        let changed = host.set_mode(&format!("{register}/log"), b"x\n", 0o600);
+        changed.map(drop)
     }),
     ("append", |host, register| {
         host.append(&format!("{register}/log"), b"x\n")

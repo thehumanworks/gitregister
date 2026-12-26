@@ -40,6 +40,10 @@ fn has_call_by_hand(file: &File, hook: Hook) -> bool {
     })
 }
 
+/// What became of the files that a removal deletes, when Git was to pass them by first, in the order of `Hook::ALL`: the
+/// permission bits that such a file has now, or what went wrong. None for a file that is not deleted.
+pub(super) type PassedBy = [Option<Result<u32, Done>>; 4];
+
 impl Directory {
     pub fn path_of(&self, hook: Hook) -> String {
         format!("{}/{}", self.path.trim_end_matches('/'), hook.name())
@@ -137,12 +141,41 @@ impl Directory {
         self.step(hook, manner.write(host, &path, &edit, done))
     }
 
+    /// Makes the files that a removal deletes not executable, so that Git passes them by from now on. A Git that found one
+    /// before still has to start it, and its shell has to open it by its name, so the file stays for that (ARCHITECTURE
+    /// section 5.9).
+    pub(super) fn pass_by(&self, host: &mut impl Host, manner: &Manner<'_>) -> PassedBy {
+        let mut passed = PassedBy::default();
+        for ((passed, file), hook) in passed.iter_mut().zip(&self.files).zip(Hook::ALL) {
+            let File::Regular { bytes, mode } = file else {
+                continue;
+            };
+            if holds(Some(bytes)) != Holds::OnlyOurs {
+                continue;
+            }
+            let path = self.path_of(hook);
+            let without = mode & !EXECUTABLE;
+            let done = manner.set_mode(host, &path, (bytes, without), Done::Updated);
+            *passed = Some(match done {
+                // There are file systems that know no such bits, so they are looked at.
+                Done::Updated => match look(host, &path, MOST_READ) {
+                    File::Regular { mode, .. } => Ok(mode),
+                    _ => Ok(without),
+                },
+                failed => Err(failed),
+            });
+        }
+        passed
+    }
+
     /// Takes the lines out of the file of a hook, or removes the file when it has nothing else. None when there are none.
+    /// `passed` is what [`Directory::pass_by`] says of this file, if Git was to pass it by first.
     pub(super) fn take(
         &self,
         host: &mut impl Host,
         at: usize,
         hook: Hook,
+        passed: Option<&Result<u32, Done>>,
         manner: &Manner<'_>,
     ) -> Option<Step> {
         let file = self.files.get(at).filter(|file| has_lines(file))?;
@@ -154,7 +187,14 @@ impl Directory {
             )),
             File::Regular { bytes, mode } => match remove(bytes) {
                 Ok(Removal::Unchanged) => return None,
-                Ok(Removal::Delete) => manner.delete(host, &path, bytes, Done::Deleted),
+                Ok(Removal::Delete) => match passed {
+                    None => manner.delete(host, &path, (bytes, *mode), Done::Deleted),
+                    Some(Ok(mode)) => {
+                        let done = manner.delete(host, &path, (bytes, *mode), Done::Deleted);
+                        say_that_bits_went(host, &path, done)
+                    }
+                    Some(Err(failed)) => failed.clone(),
+                },
                 Ok(Removal::Write(new)) => {
                     let edit = Edit {
                         old: Some(bytes),
@@ -168,6 +208,20 @@ impl Directory {
         };
         Some(self.step(hook, done))
     }
+}
+
+/// Says of a file that stays after [`Directory::pass_by`] why Git does not run it, if it is still without its bits.
+fn say_that_bits_went(host: &mut impl Host, path: &str, done: Done) -> Done {
+    let Done::NotPossible(why) = done else {
+        return done;
+    };
+    Done::NotPossible(match look(host, path, MOST_READ) {
+        File::Regular { mode, .. } if mode & EXECUTABLE == 0 => format!(
+            "{}; uninstall took its executable bits before, so Git does not run it",
+            why.trim_end_matches('.')
+        ),
+        _ => why,
+    })
 }
 
 /// Looks at the four names in a directory. The own directory of a repository is not changed through a link in its place

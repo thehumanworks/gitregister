@@ -11,6 +11,7 @@ mod doctor;
 pub mod drained;
 pub mod machine;
 mod news;
+mod passed_by;
 mod rewritten;
 mod sections;
 mod serial;

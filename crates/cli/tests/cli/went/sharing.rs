@@ -1,7 +1,9 @@
 //! The same for the commands that share the register. A setting that one of them wrote before the register went stays: a key
 //! without a register is what every deletion leaves, and without a consent nothing is sent for it.
 
+use std::cell::Cell;
 use std::fs;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use register_kernel::names::LEDGER_REF;
@@ -72,7 +74,7 @@ type Case<'a> = (&'a [&'a str], &'a [(&'a str, &'a str)]);
 // without the name of a remote before it, and no file of ours.
 #[test]
 fn a_sharing_command_whose_register_goes_says_that_there_is_none() {
-    let cases: [Case; 7] = [
+    let cases: [Case; 6] = [
         (&["fetch", "origin"], &[]),
         (&["fetch", "origin", "--json"], &[(FETCH, "false")]),
         (
@@ -89,7 +91,6 @@ fn a_sharing_command_whose_register_goes_says_that_there_is_none() {
                 ("register.origin.commits", "origin"),
             ],
         ),
-        (&["share", "origin", "none", "--json"], &[(SHARE, "all")]),
     ];
     let next = AtomicUsize::new(0);
     std::thread::scope(|scope| {
@@ -132,6 +133,100 @@ fn try_every_moment(shared: &Shared, (arguments, settings): &Case) {
         said += 1;
     }
     assert!(said > calls / 2, "{arguments:?}: {said} of {calls}");
+}
+
+// REQ-SYNC-002, REQ-INST-004: to stop needs no register, so at whatever moment it goes the sharing is stopped and the answer
+// says so, as it does where there never was one.
+#[test]
+fn a_stop_whose_register_goes_has_stopped() {
+    let shared = Shared::new();
+    let fixture = &shared.fixture;
+    let stop = &["share", "origin", "none", "--json"][..];
+    let begin = || {
+        shared.begin(&[]);
+        fixture.ok(&["share", "origin", "all"]);
+    };
+    begin();
+    real(&fixture.code).remove_register().unwrap();
+    let without = fixture.run(stop);
+    assert_eq!((without.status, &*without.err), (0, ""));
+    assert!(without.out.contains("\"result\":\"stopped\""));
+    begin();
+    let (_, calls, _) = run_while(fixture, stop, usize::MAX, false);
+    for (at, git_goes_on) in (1..=calls).flat_map(|at| [(at, false), (at, true)]) {
+        begin();
+        let (ran, _, was_there) = run_while(fixture, stop, at, git_goes_on);
+        let place = format!("{at} of {calls} {git_goes_on}");
+        assert!(was_there, "{place}");
+        assert_eq!(ran, without, "{place}");
+        assert!(
+            shared.settings().contains(&format!("{SHARE}=none")),
+            "{place}"
+        );
+        assert_eq!(shared.own_files(), 0, "{place}");
+    }
+}
+
+// REQ-INST-004, REQ-SYNC-002: `share` looks for the register before each of its three keys, so of those only one can come
+// after the register went: that of the moment itself.
+#[test]
+fn a_share_whose_register_goes_sets_no_other_key() {
+    let shared = Shared::new();
+    let fixture = &shared.fixture;
+    let mut most = 0;
+    for at in 1.. {
+        shared.begin(&[]);
+        let mut machine = Disturbed::new(&fixture.code);
+        machine.without_locks = true;
+        let config = format!("{}/.git/config", fixture.code);
+        let keys = move || {
+            let text = fs::read_to_string(&config).unwrap();
+            let keys = ["share = ", "fetch = true", "commits = "];
+            keys.iter().filter(|key| text.contains(*key)).count()
+        };
+        let when_it_went = Rc::new(Cell::new(None));
+        let (went, look, code) = (Rc::clone(&when_it_went), keys.clone(), fixture.code.clone());
+        let delete = Box::new(move || {
+            real(&code).remove_register().unwrap();
+            went.set(Some(look()));
+        });
+        machine.before_call = Some((at, delete));
+        let arguments = ["share", "origin", "all", "--commits", "other"];
+        let ran = run_on(&arguments, &mut machine);
+        let Some(before) = when_it_went.get() else {
+            assert_eq!((ran.status, keys()), (0, 3), "{ran:?}");
+            break;
+        };
+        if fs::exists(format!("{}/HEAD", fixture.store())).unwrap() {
+            // It had not looked for the register yet, and made one.
+            continue;
+        }
+        assert_eq!(ran, none_is_there(), "{at}");
+        assert!(keys() <= before + 1, "{at}: {before} and then {}", keys());
+        most = most.max(before);
+    }
+    assert!(most > 1, "it went between the keys too");
+}
+
+// REQ-SYNC-002: somebody deletes only what is known of the remotes. The place of this one is then not taken for that of
+// another whose name differs in its letters, so the user can agree again.
+#[test]
+fn a_share_without_the_state_of_its_remote_agrees_again() {
+    let shared = Shared::new();
+    let fixture = &shared.fixture;
+    let state = format!("{}/state", fixture.register());
+    for at in 1.. {
+        shared.begin(&[]);
+        fixture.ok(&["share", "origin", "ledger"]);
+        let mut machine = Disturbed::new(&fixture.code);
+        let place = state.clone();
+        machine.before_call = Some((at, Box::new(move || fs::remove_dir_all(&place).unwrap())));
+        let ran = run_on(&["share", "origin", "all"], &mut machine);
+        assert_eq!((ran.status, &*ran.err), (0, ""), "{at}: {ran:?}");
+        if machine.calls < at {
+            break;
+        }
+    }
 }
 
 // REQ-INST-004: the same for a register that the command made itself. It looks once more before it enables anything.

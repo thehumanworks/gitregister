@@ -1,10 +1,13 @@
 //! `init`.
 
+use std::cell::Cell;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::rc::Rc;
 
 use register_host::fake::FakeHost;
 
+use crate::disturbed::Disturbed;
 use crate::machines::{fake, layout};
 use crate::{Fixture, Footprint, TempDir, everything, git, make_repository, real, run_as, run_on};
 
@@ -186,4 +189,106 @@ fn a_hostile_path_is_escaped_everywhere() {
         assert!(text.contains("has a line break"), "{text}");
         assert!(!text.lines().any(|line| line.starts_with('b')), "{text}");
     }
+}
+
+/// What the Git of a drain makes again of a register that was deleted (ARCHITECTURE section 5.9).
+fn leave(store: &str, file: Option<&str>) {
+    fs::create_dir_all(format!("{store}/objects/pack")).unwrap();
+    if let Some(name) = file {
+        fs::write(format!("{store}/objects/pack/{name}"), b"PACK").unwrap();
+    }
+}
+
+const PIECES: [Option<&str>; 3] = [None, Some("tmp_idx_a1b2c3"), Some("pack-1.keep")];
+
+/// The answer of `init` over them.
+fn in_the_way(store: &str) -> String {
+    format!(
+        "gitregister: what is left of a deleted register is in the way, in {store:?}, so nothing was changed. 'gitregister uninstall --delete-data' removes it; then run 'gitregister init' again.\n"
+    )
+}
+
+/// Every path below a directory.
+fn paths(directory: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(directory).unwrap() {
+        let path = entry.unwrap().path().to_str().unwrap().to_string();
+        if fs::symlink_metadata(&path).unwrap().is_dir() {
+            found.extend(paths(&path));
+        }
+        found.push(path);
+    }
+    found.sort();
+    found
+}
+
+// REQ-INST-001, REQ-INST-004: `init` creates and deletes nothing where Git left pieces of a deleted register, because they
+// can be of records. It names the command that removes them, and after that one it works.
+#[test]
+fn what_is_left_of_a_deleted_register_is_in_the_way() {
+    for file in PIECES {
+        let fixture = Fixture::new("sha1");
+        let store = fixture.store();
+        leave(&store, file);
+        let before = (paths(&fixture.code), fixture.everything());
+        for arguments in [&["init"][..], &["init", "--dry-run"]] {
+            let ran = fixture.run(arguments);
+            assert_eq!((ran.status, ran.out.as_str()), (2, ""), "{file:?}");
+            assert_eq!(ran.err, in_the_way(&store), "{file:?}");
+            assert_eq!((paths(&fixture.code), fixture.everything()), before);
+        }
+        let ran = fixture.run(&["uninstall", "--delete-data"]);
+        assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{file:?}");
+        assert!(!fs::exists(fixture.register()).unwrap());
+        let ran = fixture.run(&["init"]);
+        assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{file:?}");
+        assert_eq!(
+            git(&store, &["rev-parse", "--is-bare-repository"]),
+            "true\n"
+        );
+    }
+}
+
+// REQ-INST-001: an empty directory holds nothing that could be lost, and a store that lost one of its files is damaged.
+#[test]
+fn only_pieces_without_a_store_are_in_the_way() {
+    let fixture = Fixture::new("sha1");
+    fs::create_dir_all(fixture.store()).unwrap();
+    let ran = fixture.run(&["init"]);
+    assert_eq!((ran.status, ran.err.as_str()), (0, ""));
+    for name in ["HEAD", "config"] {
+        let fixture = Fixture::with_store("sha1");
+        fs::remove_file(format!("{}/{name}", fixture.store())).unwrap();
+        let ran = fixture.run(&["init"]);
+        assert!(!ran.err.contains("what is left"), "{name}: {ran:?}");
+    }
+}
+
+// REQ-INST-001, REQ-INST-004: the same when the pieces come while `init` is at work.
+#[test]
+fn pieces_that_come_before_the_store_are_in_the_way() {
+    let mut said = 0;
+    for at in 1.. {
+        let fixture = Fixture::new("sha1");
+        let mut machine = Disturbed::new(&fixture.code);
+        machine.installs = true;
+        let store = fixture.store();
+        let was_first = Rc::new(Cell::new(None));
+        let (first, place) = (Rc::clone(&was_first), store.clone());
+        let come = Box::new(move || {
+            first.set(Some(!fs::exists(&place).unwrap()));
+            leave(&place, PIECES[1]);
+        });
+        machine.before_call = Some((at, come));
+        let ran = run_on(&["init", "--no-agents"], &mut machine);
+        match was_first.get() {
+            None => break,
+            Some(true) => {
+                assert_eq!((ran.status, ran.err), (2, in_the_way(&store)), "{at}");
+                said += 1;
+            }
+            Some(false) => assert_eq!(ran.status, 0, "{at}: {}", ran.err),
+        }
+    }
+    assert!(said > 1);
 }

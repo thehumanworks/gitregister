@@ -133,6 +133,10 @@ pub trait Host {
         new: &[u8],
         mode: u32,
     ) -> Result<bool, HostError>;
+    /// Gives a regular file whose content is still `old` the permission bits `mode`, where it is. That needs no room on the
+    /// disk, so it is for a file that [`Host::exchange`] found no room for. False, and nothing is changed, when something
+    /// else is there by now, or when the file has another name too, because it would have the bits under that one as well.
+    fn set_mode(&mut self, path: &str, old: &[u8], mode: u32) -> Result<bool, HostError>;
     /// Adds a line with one write at the end of a file, which it creates in a directory that is there.
     fn append(&mut self, path: &str, line: &[u8]) -> Result<(), HostError>;
     /// Gives a file another name in the same filesystem. It replaces a file that has that name, and creates the directory

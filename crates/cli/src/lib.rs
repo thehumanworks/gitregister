@@ -266,14 +266,19 @@ fn answer<M: Machine>(
         Action::Allow => with_register(machine(), program, |machine| {
             private::run(machine, State::Allow, file(request), program)
         }),
-        Action::Share => with_register(machine(), program, |machine| {
+        Action::Share => with(machine(), program, |machine| {
             let mut given = texts(request.positionals.iter()).into_iter();
             let asked = share::Asked {
                 remote: given.next().unwrap_or_default(),
                 level: given.next(),
                 commits: text(request.values(&table::COMMITS).next()),
             };
-            share::run(machine, &asked, program)
+            match asked.is_to_stop() {
+                true => share::run(machine, &asked, program),
+                false => place::with_register(machine, program, |machine| {
+                    share::run(machine, &asked, program)
+                }),
+            }
         }),
         Action::Fetch => with_register(machine(), program, |machine| {
             let remote = text(request.positionals.first());

@@ -28,6 +28,13 @@ pub struct Asked<'a> {
     pub commits: Option<&'a str>,
 }
 
+impl Asked<'_> {
+    /// Whether the command is to stop the sharing, which it does with or without a register.
+    pub fn is_to_stop(&self) -> bool {
+        self.level == Some(Level::None.as_str())
+    }
+}
+
 /// What the command did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Outcome {
@@ -294,10 +301,6 @@ impl Agreed<'_> {
         // The old consent goes first and the new one comes last: whatever ends this in between, nothing is enabled that the
         // user did not see.
         files.remove(machine, Name::Consent).map_err(of_host)?;
-        // For a register that went nothing is enabled.
-        if let Some(problem) = no_register(machine, program) {
-            return Err(problem);
-        }
         let mut keys = vec![(Key::Share, self.level.as_str()), (Key::Fetch, "true")];
         if let Some(commits) = self.commits
             && set.commits.as_ref() != Ok(&Some(commits.clone()))
@@ -305,6 +308,10 @@ impl Agreed<'_> {
             keys.push((Key::Commits, commits.as_str()));
         }
         for (key, value) in keys {
+            // For a register that went nothing is enabled.
+            if let Some(problem) = no_register(machine, program) {
+                return Err(problem);
+            }
             settings::set(machine, self.remote, key, value, program)?;
         }
         files

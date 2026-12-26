@@ -432,6 +432,11 @@ impl Host for RealHost {
         self.written("write", path, done)
     }
 
+    fn set_mode(&mut self, path: &str, old: &[u8], mode: u32) -> Result<bool, HostError> {
+        self.before_change(path)?;
+        files::set_mode(&self.at(path), old, mode).map_err(HostError::io("change", path))
+    }
+
     fn append(&mut self, path: &str, line: &[u8]) -> Result<(), HostError> {
         self.before_content(path)?;
         files::append(&self.at(path), line).map_err(HostError::io("append to", path))

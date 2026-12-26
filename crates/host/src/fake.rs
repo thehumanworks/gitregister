@@ -347,6 +347,18 @@ impl Host for FakeHost {
         Ok(true)
     }
 
+    fn set_mode(&mut self, path: &str, old: &[u8], mode: u32) -> Result<bool, HostError> {
+        self.begin();
+        let is_link = self.links.contains_key(path);
+        if is_link || self.files.get(path).map(Vec::as_slice) != Some(old) {
+            return Ok(false);
+        }
+        let metadata = self.describe(path, path)?;
+        let metadata = Metadata { mode, ..metadata };
+        self.metadata.insert(path.to_string(), metadata);
+        Ok(true)
+    }
+
     fn append(&mut self, path: &str, line: &[u8]) -> Result<(), HostError> {
         self.begin();
         self.need_parent("append to", path)?;

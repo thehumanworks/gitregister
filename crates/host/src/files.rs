@@ -129,6 +129,26 @@ pub(crate) fn exchange(at: &Path, old: Option<&[u8]>, new: &[u8], mode: u32) -> 
     }
 }
 
+/// Gives the regular file at `at` these permission bits if it holds `old` and has no other name. Otherwise it changes
+/// nothing and gives false. What it changes is the file that it read, whatever has the name by then.
+pub(crate) fn set_mode(at: &Path, old: &[u8], mode: u32) -> io::Result<bool> {
+    let size = old.len() as u64;
+    let found = match fs::symlink_metadata(at) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+        found => found?,
+    };
+    if !found.is_file() || found.len() != size || found.nlink() != 1 {
+        return Ok(false);
+    }
+    let file = File::open(at)?;
+    let is_it = is_same(&found, file.metadata())?;
+    if !is_it || read_limited(&file, size)?.as_deref() != Some(old) {
+        return Ok(false);
+    }
+    file.set_permissions(fs::Permissions::from_mode(mode))?;
+    Ok(true)
+}
+
 /// Whether there is a regular file at `at` with exactly this content.
 fn holds(at: &Path, content: &[u8]) -> io::Result<bool> {
     let size = content.len() as u64;

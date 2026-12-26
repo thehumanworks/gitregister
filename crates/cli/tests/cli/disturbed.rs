@@ -78,6 +78,10 @@ pub struct Disturbed {
     pub before_write: Option<OnPath>,
     /// Whether the command may change hooks.
     pub installs: bool,
+    /// Whether each file can be run, whatever mode it is given, as on a file system without permission bits.
+    pub without_modes: bool,
+    /// Whether the disk has no room for a new hook file.
+    pub is_full: bool,
     /// What another program does after a file was read, given its path.
     pub after_read: Option<OnPath>,
     /// Whether the command may write to the log and move files, as only the drain does.
@@ -134,6 +138,8 @@ impl Disturbed {
             before_removing: None,
             before_write: None,
             installs: false,
+            without_modes: false,
+            is_full: false,
             after_read: None,
             drains: false,
             refuses: None,
@@ -235,6 +241,16 @@ fn failed<T>(operation: &'static str, path: &str) -> Result<T, HostError> {
         kind: std::io::ErrorKind::PermissionDenied,
         code: Some(13),
     })
+}
+
+impl Disturbed {
+    /// The mode that a file gets for this one.
+    fn mode_of(&self, mode: u32) -> u32 {
+        match self.without_modes {
+            true => mode | 0o111,
+            false => mode,
+        }
+    }
 }
 
 impl Machine for &mut Disturbed {
@@ -402,7 +418,25 @@ impl Host for &mut Disturbed {
         mode: u32,
     ) -> Result<bool, HostError> {
         assert!(self.installs, "exchanged {path}");
+        if self.unwritten.is_some_and(|part| path.contains(part)) {
+            return failed("write", path);
+        }
+        if self.is_full {
+            return Err(HostError::Io {
+                operation: "write",
+                path: path.to_string(),
+                kind: std::io::ErrorKind::StorageFull,
+                code: Some(28),
+            });
+        }
+        let mode = self.mode_of(mode);
         self.whole(|host| host.exchange(path, old, new, mode))
+    }
+
+    fn set_mode(&mut self, path: &str, old: &[u8], mode: u32) -> Result<bool, HostError> {
+        assert!(self.installs, "changed {path}");
+        let mode = self.mode_of(mode);
+        self.whole(|host| host.set_mode(path, old, mode))
     }
 
     fn append(&mut self, path: &str, line: &[u8]) -> Result<(), HostError> {

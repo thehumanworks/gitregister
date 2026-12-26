@@ -271,3 +271,33 @@ fn files_that_are_created_together_make_no_directory() {
         assert_eq!(dir.names(), [""; 0]);
     }
 }
+
+// REQ-INST-004: a file with a second name, perhaps the hook of another repository, keeps its bits under both. The change is
+// made to the file itself, and nothing is written beside it.
+#[test]
+fn the_mode_of_a_file_with_two_names_stays() {
+    let dir = Dir::new();
+    let (one, two) = (dir.0.join("one"), dir.0.join("two"));
+    fs::write(&one, "x").unwrap();
+    fs::set_permissions(&one, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::hard_link(&one, &two).unwrap();
+    let mode = || fs::metadata(&one).unwrap().mode() & 0o777;
+    assert!(!set_mode(&one, b"x", 0o644).unwrap());
+    assert_eq!(mode(), 0o755);
+    fs::remove_file(&two).unwrap();
+    let before = fs::metadata(&one).unwrap().ino();
+    // Nor through a link, whose own size is that of its text.
+    std::os::unix::fs::symlink("one", &two).unwrap();
+    for old in [&b"x"[..], b"one"] {
+        assert!(!set_mode(&two, old, 0o644).unwrap());
+    }
+    assert_eq!(mode(), 0o755);
+    fs::remove_file(&two).unwrap();
+    assert!(set_mode(&one, b"x", 0o644).unwrap());
+    assert_eq!((mode(), fs::metadata(&one).unwrap().ino()), (0o644, before));
+    assert_eq!(dir.names(), ["one"]);
+
+    // What is no file is not opened: a pipe would keep whoever does so waiting.
+    let _socket = std::os::unix::net::UnixListener::bind(&two).unwrap();
+    assert!(!set_mode(&two, b"", 0o644).unwrap());
+}

@@ -179,6 +179,21 @@ fn understand(asked: &Asked<'_>) -> Result<Wishes, String> {
     })
 }
 
+/// The words for it when the place of the store has pieces of a deleted register, which the Git of a drain made again. They
+/// can be of records, so `init` leaves them (ARCHITECTURE section 5.9).
+fn in_the_way(machine: &mut impl Machine, layout: &Layout, program: &str) -> Option<String> {
+    let store = layout.store();
+    let mut has_pieces = false;
+    let seen = machine.visit_dir(&store, &mut |_, _| {
+        has_pieces = true;
+        false
+    });
+    let is_so = seen.is_ok() && has_pieces && machine.has_no_store(layout) == Ok(true);
+    is_so.then(|| format!(
+        "what is left of a deleted register is in the way, in {store:?}, so nothing was changed. '{program} uninstall --delete-data' removes it; then run '{program} init' again."
+    ))
+}
+
 /// Creates the store unless it is there.
 fn store(
     machine: &mut impl Machine,
@@ -187,11 +202,18 @@ fn store(
     report: &mut Report,
     program: &str,
 ) -> Result<(), String> {
+    if let Some(problem) = in_the_way(machine, layout, program) {
+        return Err(problem);
+    }
     let is_new = match is_plan {
         true => store_state(machine, layout).map(|state| state != StoreState::Present),
         false => machine.ensure_store(),
     };
     let is_new = is_new.map_err(|error| {
+        // They can also come after the first look.
+        if let Some(problem) = in_the_way(machine, layout, program) {
+            return problem;
+        }
         let mut problem = advice::of_host(&error, program);
         // Git says nothing that can be passed on, and the usual reason is the disk and not the repository.
         if matches!(error, HostError::GitFailed { .. }) {

@@ -4,15 +4,23 @@ mod directory;
 mod kept;
 pub mod setting;
 
+use std::time::Duration;
+
 use register_core::install::Program;
 use register_core::install::git::{Found, Holds, Hook, Way, holds};
 use register_host::{HOOK_PROBE, Host, HostError, Layout, Repo};
 
 use super::step::{Done, Step};
 use super::{File, Manner};
+use crate::machine::Machine;
 use directory::{Directory, directory, has_lines};
 use kept::STAYS;
 use setting::{Owner, Setting, answer};
+
+/// How long a hook file is still there after Git passes it by. A Git that found it before has started it by then, and its
+/// shell has opened it. The first start of a new file takes longest on macOS, which looks at the file and kills the program
+/// when its name goes meanwhile: 0.15 seconds, and up to 0.4 on a busy machine.
+const UNTIL_STARTED: Duration = Duration::from_secs(1);
 
 /// Where `core.hooksPath` leads, when that is not the repository's own directory.
 pub struct HooksPath {
@@ -102,9 +110,9 @@ impl State {
                 if kept.is_in_effect {
                     steps.extend(self.unset(host, at, hook, manner));
                     // They would come on top of a call by hand, or are where Git does not look.
-                    steps.extend(self.own.take(host, at, hook, manner));
+                    steps.extend(self.own.take(host, at, hook, None, manner));
                     if may_change_shared {
-                        steps.extend(self.take_shared(host, at, hook, None, manner));
+                        steps.extend(self.take_shared(host, at, hook, None, None, manner));
                     }
                 }
                 continue;
@@ -123,28 +131,41 @@ impl State {
                 steps.extend(self.unset(host, at, hook, manner));
             }
             if !target.is_some_and(|target| target.path == self.own.path) {
-                steps.extend(self.own.take(host, at, hook, manner));
+                steps.extend(self.own.take(host, at, hook, None, manner));
             }
             if way != Way::Lines {
-                steps.extend(self.take_shared(host, at, hook, why_left, manner));
+                steps.extend(self.take_shared(host, at, hook, why_left, None, manner));
             }
         }
         steps
     }
 
     /// Takes everything away, whatever the way, but for the lines in a directory that `core.hooksPath` names when
-    /// `why_left` says why they stay (DECISIONS D44). The caller has the lock, if there is a register.
+    /// `why_left` says why they stay (DECISIONS D44). The caller has the lock, if there is a register. Git passes the files
+    /// that are deleted by for a while first, so that a commit of this moment does not fail (REQ-CAPTURE-008).
     pub fn uninstall(
         &self,
-        host: &mut impl Host,
+        machine: &mut impl Machine,
         why_left: Option<&str>,
         manner: &Manner<'_>,
     ) -> Vec<Step> {
+        let own = self.own.pass_by(machine, manner);
+        let shared = self.shared().filter(|_| why_left.is_none());
+        let shared = shared.map(|shared| shared.pass_by(machine, manner));
+        let shared = shared.unwrap_or_default();
+        let mut passed = own.iter().chain(&shared).flatten();
+        if passed.any(Result::is_ok) {
+            machine.pause(UNTIL_STARTED);
+        }
         let mut steps = Vec::new();
-        for (at, hook) in Hook::ALL.into_iter().enumerate() {
-            steps.extend(self.unset(host, at, hook, manner));
-            steps.extend(self.own.take(host, at, hook, manner));
-            steps.extend(self.take_shared(host, at, hook, why_left, manner));
+        for ((at, hook), (own, shared)) in Hook::ALL
+            .into_iter()
+            .enumerate()
+            .zip(own.iter().zip(&shared))
+        {
+            steps.extend(self.unset(machine, at, hook, manner));
+            steps.extend(self.own.take(machine, at, hook, own.as_ref(), manner));
+            steps.extend(self.take_shared(machine, at, hook, why_left, shared.as_ref(), manner));
             steps.extend(self.by_hand(at, hook, STAYS));
         }
         steps
@@ -161,9 +182,13 @@ impl State {
 
     /// Whether a hook in the directory that `core.hooksPath` names has lines of `init`.
     pub fn has_shared_lines(&self) -> bool {
-        let directory = self.hooks_path.as_ref();
-        let directory = directory.and_then(|hooks_path| hooks_path.directory.as_ref());
-        directory.is_some_and(|directory| directory.files.iter().any(has_lines))
+        self.shared()
+            .is_some_and(|directory| directory.files.iter().any(has_lines))
+    }
+
+    /// The directory that `core.hooksPath` names.
+    fn shared(&self) -> Option<&Directory> {
+        self.hooks_path.as_ref()?.directory.as_ref()
     }
 
     /// Takes the lines out of a hook in the directory that `core.hooksPath` names, or says why they are left there.
@@ -173,11 +198,12 @@ impl State {
         at: usize,
         hook: Hook,
         why_left: Option<&str>,
+        passed: Option<&Result<u32, Done>>,
         manner: &Manner<'_>,
     ) -> Option<Step> {
-        let directory = self.hooks_path.as_ref()?.directory.as_ref()?;
+        let directory = self.shared()?;
         let Some(why) = why_left else {
-            return directory.take(host, at, hook, manner);
+            return directory.take(host, at, hook, passed, manner);
         };
         has_lines(directory.files.get(at)?).then(|| {
             let path = directory.path_of(hook);
