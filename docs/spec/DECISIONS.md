@@ -831,3 +831,21 @@ REQ-SERVE-001 to 003 ask for a local read-only viewer with the features of GitLa
 **What it costs.** One more write of the session ref. For a moment the store holds the old and the new snapshot under one ref, which is what it held before the scrub and more, never less.
 
 **Alternatives.** The old order with a repair at the next command (the next command is a `sync`, which cannot redact). A draft ref for the new objects (a third ref with its own sweep; the session ref can hold them).
+
+## D72. The store beside a Git that gitregister did not start: six rules that a model checked (2026-12-26) — refines D26, D29, D30, D31; replaces the hour of §5.6
+
+**Context.** D30 and D31 rest on "every program that writes into the store holds the lock while it does". That is true of gitregister's programs and not of a `git gc` that a person types in `.git/register/store.git`. The model `verification/models/store` (writers, crashes, a person's gc, with and without locks; report `docs/plan/reports/MODEL-store.md`) found that with locks and only gitregister's own programs the design holds: no crash loses a reported record, a queued event or a ledger commit, and no hook waits. Beside a person's gc it does not: four ways lose records, two of them the whole store, and all four were seen with real Git (the fourth only with 2.34.8). Two more gaps need no person: a kill between two refs, and the order of `repair`. Without locks two of the four need only two of our own writers.
+
+**Decision.** ARCHITECTURE §5.1, §5.6, §4.3, §7.1:
+1. *A pack without its index gets its index and is never removed* by a writer. `repair`, `purge` and `scrub` make the index; every other writer leaves the pack; the drain packs nothing while one is there. (Removing it, at once or after an hour, lost the store in 134 of 134 trials between the two names.)
+2. *`gc.pid` is left to Git.* No writer removes it; `repair` runs its gc anyway and says when Git refuses. (Removing it lost the store in 27 of 80 rounds with Git 2.56.1 and 80 of 80 with 2.34.8; left to Git, none of 40 each.) `gc.pid.lock` goes after an hour.
+3. *A gc drops no old objects beside a writer:* `gc.pruneExpire=never` in the store's own `config`; our own gc passes its two weeks, and nothing where there are no locks.
+4. *A person's gc does not pack the refs:* `gc.packRefs=false` there; our own gc passes `true`.
+5. *The session refs move in a transaction of their own, before the ledger.* A kill then leaves a snapshot without its entry, which `repair` completes, and never an entry without its snapshot.
+6. *`repair` looks last:* events back and the drain first, then one hold of the lock for the rest and the answer.
+
+Not decided here, written down as known: without locks an `init` beside an `uninstall` can leave a hook's event without its command (M7-5 item 67); `repair` names a merge with a remote's ledger that was cut short and does not finish it (item 68); nobody removes the temporary files of a killed program outside the store (item 69); with Git 2.34.8 a second `repair` packs again while a young object that nothing reaches is there (item 70).
+
+**What it costs.** One `index-pack` after a gc that was killed at one instant. After a killed gc, packing can wait up to 12 hours when its process number lives again or the machine has another name. One more `git update-ref` in each write that has a session ref and the ledger (a drain's round, an `import`). Two keys in the store's `config`, also for a store that exists. Without locks, what nothing reaches stays until `repair --nothing-running`.
+
+**Alternatives.** An age for the pack and for `gc.pid` (every age that was modelled loses the store, awake or after the machine slept). Hands off while a young `gc.pid` is there (the same). One transaction that names the session refs first (held in 13 of 13 kills, but Git does not promise the order). Telling people not to run Git in the store and nothing else (a `git gc` there is what somebody who finds the directory would type; three commands are named that stay forbidden, because no rule of ours can make them safe).

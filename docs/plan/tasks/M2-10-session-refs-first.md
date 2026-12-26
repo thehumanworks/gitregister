@@ -1,0 +1,27 @@
+# M2-10-session-refs-first: the session refs move before the ledger
+Milestone: M2 (hardening of the store)    Agent: implementer    Depends on: M3-20-drain-ends, M4-4a-purge, M2-9-store-beside-git (all change what the host does with a plan)
+
+## Goal
+A Git that is killed while it moves refs can leave a snapshot without its entry in the ledger, which `repair` completes, and never an entry without its snapshot. Rule 5 of DECISIONS D72.
+
+## Requirements
+REQ-STORE-007, REQ-LEDGER-001, REQ-INST-006.
+
+## Model
+`verification/models/store/Store.tla`, promise `AnEntryHasItsSnapshot` (fails in today's text in every world, traces of 10 to 12 states) and `RepairSaysInOrderOnlyWhenItIs`. Property test with `// model: Store.AnEntryHasItsSnapshot`: after a kill at any point of a write that has both halves, every SessionEntry of the ledger has its snapshot under the session's ref. The `drain` and `sharing` models have the same step: read their reports before you begin, and stop and report if either needs another order.
+
+## Design
+ARCHITECTURE §5.1 step 2: two `git update-ref --stdin` transactions, the session refs first, then the ledger with the deletions of the temporary refs; each ref with the old value the plan was made from. A write with one half keeps one transaction. Fixed: the order, and that a failed first transaction ends the write before the second. The implementer's choice: whether the plan carries two lists or the host splits one. Not for what takes content away: a purge and a scrub keep the orders of D70 and D71.
+
+## Files
+May create or change: `crates/core/src/plan/refs.rs` and its tests, `crates/host/src/store/**` (what carries a plan out), `crates/host/tests/**`, `crates/cli/tests/cli/**`, `docs/plan/reports/M2-10-session-refs-first.md`.
+Must not change: the purge and the scrub; the formats.
+
+## Acceptance
+1. A test kills Git between the two transactions (the test machine of `disturbed.rs`) for an `import`, a drain's round and a merge of `fetch`: the store has a snapshot without its entry; the next writer or `repair` completes it; `repair` never says "in order" before that.
+2. The property test of the Model section.
+3. The number of Git processes of a drain's round is one more than before and still fixed (the test that counts them changes by one, and says why).
+4. `scripts/gate fast` passes; the end-to-end package passes.
+
+## Out of scope
+The transport's own transactions on the remote (the `sharing` model).

@@ -1,0 +1,35 @@
+# M2-9-store-beside-git: the store beside a Git that gitregister did not start
+Milestone: M2 (hardening of the store)    Agent: implementer    Depends on: M4-4a-purge (it changes the same files and builds rule 1 for `repair` and `purge`)
+
+## Goal
+A `git gc` that a person types in `.git/register/store.git` can no longer cost the store or a reported record, and `repair` says "in order" only of what it looked at last. Rules 2, 3, 4 and 6 of DECISIONS D72, and the drain's part of rule 1.
+
+## Requirements
+REQ-STORE-007 (a crash or a second writer never loses what was reported), REQ-INST-006 (`repair` completes interrupted work), REQ-NFR-004 (no hook waits), REQ-VER-007.
+
+## Model
+`verification/models/store/Store.tla` (report `docs/plan/reports/MODEL-store.md`). The rules are its changes 2, 3, 4 and 6; each is needed (with one taken back a promise fails). Property tests carry, with `// model: Store.<name>`: `RefsNameWhatIsThere`, `ReportedIsThere`, `TheLedgerOnlyMovesForwards`, `OnlyLeftoversAreRemoved`, `RepairSaysInOrderOnlyWhenItIs`, `RepairOfAnOrderedStoreWritesNothing`, `NoLeftoverStays`; the rows of `verification/models/README.md` for `store` name the tests that exist and those to write. The four traces of the report beside a person's gc are tests by name, with a stand-in for that gc that stops where the trace needs it (the scripts of the modeler's trials are in `.work/_architect/model-store-scratch/`: `person.py`, `pack.py`, `back.py`, `order.py`, `waits.py`). If the code needs a step the model does not have, stop and report.
+
+## Design
+ARCHITECTURE §5.1 "Leftovers", "Packing", "The order of `repair`"; §5.6 for what a purge says. Fixed:
+1. No writer removes `gc.pid`. `repair` runs its `gc` also when a `gc.pid` is all that is there; when Git refuses, `repair` says so with the words it has for a store without locks; `repair --nothing-running` removes the file. `gc.pid.lock` goes when older than one hour (with locks), and only with `--nothing-running` without them.
+2. The store's own `config` gets `gc.pruneExpire=never` and `gc.packRefs=false`: when the store is made, and by `init` and `repair` in a store that lacks them. gitregister's own `gc` passes `gc.packRefs=true` and its pruning on the command line: two weeks with locks, none without (but for `--nothing-running`). D27 stays: no command of ours reads these keys.
+3. The drain packs nothing while a pack without its index is there, of any age (M7-5 item 63).
+4. `repair`: events back and the drain first; then one hold of the lock for leftovers, completion, packing, the look and the answer.
+5. A purge whose `gc` Git refuses because of a `gc.pid` stays open and names it.
+The implementer's choice: where the keys are written, and how the stand-in for a person's gc is stopped.
+
+## Files
+May create or change: `crates/host/src/store/**`, `crates/host/tests/**`, `crates/cli/src/repair.rs`, `crates/cli/src/drain.rs`, `crates/cli/src/purge/**` (point 5 only), `crates/cli/tests/cli/**`, `tests/e2e/tests/repair.rs`, `docs/plan/reports/M2-9-store-beside-git.md`.
+Must not change: the plan of refs in `crates/core/src/plan/` (rule 5 of D72 is `M2-10`), the transport.
+
+## Acceptance
+1. The four traces beside a person's gc as tests that are red before the change, with both Gits where the trace needs the older one.
+2. `host` test `after_a_killed_gc_the_store_is_packed_again` now expects that Git takes `gc.pid` over or refuses, and that nothing of ours removes it.
+3. A store made before this packet gets the two keys from `init` and from `repair`; a test reads them with `git config --file`.
+4. `repair` after a writer that was killed while `repair` drained names what that writer left, or removes it; it never says "in order" over it.
+5. By hand, in a repository under `mktemp -d`, with both Gits: a real `git gc` in the store beside an `import`, a drain and a `repair`, 40 rounds each; the store verifies after each.
+6. `scripts/gate fast` passes.
+
+## Out of scope
+Rule 5 (`M2-10`). `scrub` (its packet gives a pack its index as `purge` does). The documentation of what not to type in the store (M7-3).
