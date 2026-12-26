@@ -18,6 +18,7 @@ Fixed:
 5. Never in the body: a title, a prompt, a path, a remote's URL, an author's address. A unit test builds a comment from sessions whose every text field holds a marker string and searches the body for it.
 6. The size: a body over 60,000 bytes is cut at a commit boundary with a last line that says how many commits are not listed.
 7. FORMATS §8 `forge comment`: `action` also `left`; `records`, `deleted`, `found`.
+8. A write counts only when its answer names the comment: a create or a replace is taken when the body of the answer is an object with the comment's `id` (and for a replace the same `id`), a delete when the status is the forge's for a deletion. `gh` and `glab` can end with 0 and print no status line (M5-9, report of round 2, table F), and a refused `POST` must not look like a success. Anything else is a write that was not answered: status 2, and no write is repeated (D69, R1). A stand-in test for each program that prints a refusal with status 0.
 
 ## Model
 `verification/models/comment/Comment.tla` (checked; `docs/plan/reports/MODEL-comment.md`; DECISIONS D69). The property tests drive the pure function of point 2 against a small forge of their own (a list of comments, writes that land at once, late or never, a second run that steps in between, a person who edits, takes over or deletes, a list that lags) and carry, each with `// model: Comment.<name>`:
