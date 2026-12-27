@@ -57,5 +57,13 @@ Part B (not before the architect says so)
 8. *The created comment that a person took over, and the newer second comment* (findings 5 and 8): as the model's second round decides.
 9. *Property tests* (finding 6): seed 128999 as a named case; a property that fails without rule R3 at the gate's number of cases; one run of 200,000 cases by hand, reported.
 
+### After the re-audit of part A (2026-12-27, `docs/plan/reviews/M5-10a-audit-round2.md`: PASS with notes), also part B
+10. *The way out after `private`* (note 1): when this clone holds back sessions of these commits and the comment is left because it was made from more records, the sentence does not send the person to `fetch` for records that nobody else has. It says that the comment may still show such a session as it was before, and that deleting the comment on the forge and running the command again gives one with the digits only. `fetch` is named only when no session is held back. (Whether a rule can take the session off by itself is with the model's second round; until it says so, this is the answer.)
+11. *A purged session* (note 2), with or after `M4-4a`: what `sync` holds back of a purged session and of what it started is not shown and not counted; the tombstone that `sync` sends is. Not built before `purge` is on `dev`; the rule gets its sentence in §5.11 then.
+12. *The marks reader* moves from `forge/comment/marks.rs` to `crates/cli/src/marks.rs` (joins the file list): `sync` must not depend on the comment's module.
+13. *The pipeline's number as a table* (question 6 of the re-audit, which rests on reading only): unit tests in `crates/core/tests/forge_comment.rs` for a port in the remote's address, a trailing `.git`, a subgroup and a part of one, `GITHUB_SERVER_URL` with a path, each variable empty, and a fork's pipeline for a request of the upstream project.
+14. *A state file that cannot be opened* (note 5): a test that fails when such a session is skipped instead of counted as private, for `sync` and for the comment.
+15. *Small things* (note 6): the two comment lines that are too long (`crates/render/src/comment.rs:4`, `crates/render/tests/comment.rs:175`); `help forge` says that in a pipeline the number is known for the pipeline's own project.
+
 ## Out of scope
 The pipeline files (M5-10b). Review threads, status checks, labels. A live run against a real forge (the owner's decision).

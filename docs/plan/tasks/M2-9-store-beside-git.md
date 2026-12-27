@@ -36,6 +36,10 @@ The four traces beside a person's `git gc` (report, with the place where the sta
 5. More promises for the property tests: `Store.ADrainCanPack`, `Store.TheLedgerCatchesUp`, `Store.AnEventKeyIsNotLeftAlone` (the last with M7-5 item 67).
 6. A trial of the modeler, for a test: one run of `repair --nothing-running` during which nothing is killed leaves no leftover, no event that waits or is set aside, no half of a capture and no merge that was cut short, with locks and without.
 
+## After the model of D41 (2026-12-27, DECISIONS D85; model `verification/models/drain/Announce.tla`)
+1. With `--nothing-running`, and where the file system has no locks, the announcements of other drains (`state/drains/`) are taken away before `repair` puts events back and drains, not with the other leftovers after it: else the drain of `repair` gives way to a killed drain's announcement and one run leaves the events waiting (9 states). `dev` has this order today (`crates/cli/src/repair.rs`, the removal before the drain); Design 4 must keep it. Test `a_killed_drain_is_not_in_the_way_when_nothing_is_running` (`crates/cli/tests/cli/repair.rs`).
+2. The test of point 6 of the round before has, in its case without locks, the announcement of a drain that was killed less than an hour ago.
+
 ## Files
 May create or change: `crates/host/src/store/**`, `crates/host/tests/**`, `crates/cli/src/repair.rs`, `crates/cli/src/drain.rs`, `crates/cli/src/purge/**` (point 5 only), `crates/cli/tests/cli/**`, `tests/e2e/tests/repair.rs`, `docs/plan/reports/M2-9-store-beside-git.md`.
 Must not change: the plan of refs in `crates/core/src/plan/` (rule 5 of D72 is `M2-10`), the transport.

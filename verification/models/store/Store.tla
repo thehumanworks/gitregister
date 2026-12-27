@@ -7,25 +7,19 @@
 \* "Leftovers", "Packing", "The order of `repair`", the wait for the lock), 5.3, steps 6 and 8 (a session that is captured
 \* again), 5.5 as far as `sync` writes the store, 5.6 for a pack without its index, 5.9 as far as `init` and `uninstall`
 \* change hooks under the lock, 7.1 (the reader, how a ref moves). DECISIONS D22, D26, D27, D29, D30, D31, D35, D39, D72, D76,
-\* of D70 that the copy of a remote's ledger moves first, and of D78 who ends a merge that was cut short. Packet M2-9 for the
-\* last look of `repair`, M7-5, item 67, for that of `init`. REQ-STORE-007, REQ-LEDGER-001, REQ-CAPTURE-008, REQ-INST-001,
-\* REQ-INST-004, REQ-INST-006, REQ-NFR-004. All of it as of commit ddbc0e3.
+\* D80, of D70 that the copy of a remote's ledger moves first, and of D78 and D83 who ends a merge that was cut short. Packet
+\* M2-9 for the last look of `repair`, M7-5, item 67, for that of `init`. REQ-STORE-007, REQ-LEDGER-001, REQ-CAPTURE-008,
+\* REQ-INST-001, REQ-INST-004, REQ-INST-006, REQ-NFR-004. All of it as of commit ee6428b.
 \*
-\* The rules of D72 and D76 come from this model. "Why the rules are there", below, has what fails without each. What the text
-\* before them did not keep, world by world, and the steps of the six traces beside a person's `git gc`:
+\* The rules of D72, D76 and D80 come from this model. "Why the rules are there", below, has what fails without each. What the
+\* text before them did not keep, world by world, and the steps of the six traces beside a person's `git gc`:
 \* docs/plan/reports/MODEL-store.md.
-\*
-\* ONE RULE IS PROPOSED and is not in the text yet: a pack gets its index only when no `git gc` can be at work
-\* (`AGcCanBeAtWork`). A pack without its index can hold what a `gc` of ours had dropped. A `git gc` of an older Git that a
-\* person typed has it on its list and deletes it at its end. When it gets an index in between, a writer finds old objects in
-\* it, does not write them again, and moves its refs to what is gone then. Without this rule `RepairRevives` and
-\* `DrainRevives` fail. When the text has it, or something better, this paragraph goes.
 \*
 \* WHERE IT MEETS THE OTHER MODELS.
 \*   - `drain` decides what becomes of an event, in which rounds, what `state/tried` says, and in which order the state files
 \*     are written. Here a drain is one round, an event asks for one capture, and one state file stands for all of them.
-\*   - How two drains without locks keep apart (D41) is in neither model. Here two can be at work at once there, that of a
-\*     hook and that of `repair`, and every promise holds. What D41 protects is the state of a session that both would fold.
+\*   - `drain/Announce.tla` has how two drains without locks keep apart (D41). Here two can be at work at once there, that of
+\*     a hook and that of `repair`, and every promise holds. What D41 protects is the state of a session that both would fold.
 \*   - `sharing` decides which records go to a remote, how a push is tried again, and `trusted`. Here a `sync` fetches one
 \*     ledger, moves the store's copy of it and merges it, all under the lock. The push needs no lock and is not here. A merge
 \*     that was cut short is ended here from the store alone (D78). What a `sync` or `fetch` does with it when the remote has
@@ -77,8 +71,9 @@
 \*
 \* TIME is order only. Whoever finds the lock busy can give up at any moment (the product: after 10 seconds). "An hour passes"
 \* is a step: what a dead program left gets old, and on a machine that slept (`w.slept`) also what a writer at work has. With
-\* locks only the age of a `gc.pid` counts: Git asks for it, and so does the proposed rule. That of a `gc` at work does not
-\* get old here; "What no rule closes" says what happens when it does.
+\* locks only the age of a `gc.pid` counts: Git asks for it, and so does the rule of D80. That of a `gc` at work does not get
+\* old here; "What no rule closes" says what happens when it does. The hour, and the 12 hours of a `gc.pid`, are one step. With
+\* the hour alone as a step too the promises about states and steps hold as well (tried).
 \*
 \* STEPS THAT ARE ONE HERE.
 \*   - The reads of a plan. With the lock nobody else writes; without it the transaction checks each value that was read
@@ -135,8 +130,8 @@
 \*   - `AStoppedCommandKeepsNobodyAway`: the drain goes on asking.
 \*   - `AnEventKeyIsNotLeftAlone`: `init` goes on.
 \*
-\* WHY THE RULES ARE THERE. Each rule of D72 or D76, and the proposed one, taken back, and the others as they are: the
-\* promises that fail, and after each the length of the trace, in states.
+\* WHY THE RULES ARE THERE. Each rule of D72, D76 and D80 taken back, and the others as they are: the promises that fail, and
+\* after each the length of the trace, in states.
 \*   rule    what is done in its place                 what fails then
 \*   D72 1   a pack without its index goes at once     APersonsGc: RefsNameWhatIsThere 18, OnlyLeftoversAreRemoved 16,
 \*                                                     APackWithoutItsIndexStays 16, RepairOfAnOrderedStoreWritesNothing 26
@@ -169,7 +164,7 @@
 \*   D76 3   a drain does not write the two keys       AnOldStore: RefsNameWhatIsThere 35, TheLedgerOnlyMovesForwards 36,
 \*                                                     ReportedIsThere 39, OnlyLeftoversAreRemoved 27,
 \*                                                     TheStateSaysNoMoreThanTheStore 38
-\*   new     an index is given beside a `gc`           RepairRevives: RefsNameWhatIsThere 20
+\*   D80     an index is given beside a `gc`           RepairRevives: RefsNameWhatIsThere 20
 \*                                                     DrainRevives: RefsNameWhatIsThere 34
 \*   - What a removal of a pack without its index costs is the whole store: a pack is named after its content, so what goes
 \*     can be the new pack of a `gc` at work. Without locks (NoLocksRepair) no Git of a person is needed for it: two writers
@@ -177,8 +172,11 @@
 \*   - That nobody packs beside a pack that could get no index saves one that lost its index through damage from an older Git.
 \*     No other promise needs it.
 \*   - That a drain gives a pack its index is there so that packing goes on without a person. Nothing is lost without it.
-\*   - The proposed rule costs time and nothing else: what a killed `gc` left waits for its index until its `gc.pid` is 12
-\*     hours old or a person gives the word, and nobody packs until then (`ADrainCanPack`).
+\*   - D80 (`AGcCanBeAtWork`): a pack without its index can hold what a `gc` of ours had dropped. A `git gc` of an older Git
+\*     that a person typed has it on its list and deletes it at its end. When it gets an index in between, a writer finds old
+\*     objects in it, does not write them again, and moves its refs to what is gone then. The rule costs time and nothing
+\*     else: what a killed `gc` left waits for its index until its `gc.pid` is 12 hours old or a person gives the word, and
+\*     nobody packs until then (`ADrainCanPack`).
 \*   - Without rule 5 of D72 AnEntryHasItsSnapshot fails already between the two refs, before any crash. What a crash there
 \*     costs is that the half stays: NoLeftoverStays, 33 states (an `import` and `repair`).
 \*   - Beside a hook and a drain in place of the `import`, rule 4 of D72 taken back costs an event too: QueuedIsNeverLost, 21
@@ -233,7 +231,8 @@
 \*     rule 3 does. 5.1 names all three as not to be typed there.
 \*   - Two `gc` of which each believes that it is alone. Git takes a `gc.pid` over that is older than 12 hours, also when its
 \*     process lives: RefsNameWhatIsThere, 26 states. It needs a `gc` that stands still for that long: Ctrl-Z, a machine that
-\*     slept (report, with a way to close it for our own `gc`). The proposed rule goes by the same 12 hours.
+\*     slept. The rule of D80 goes by the same 12 hours. A known limit (M7-5, item 88): D80 has why our own `gc` does not set
+\*     the time of a `gc.pid` to now first.
 \*   - A store that an older version made, until `init`, `repair` or a drain that is about to pack has written the two keys.
 \*     Without a Git of a person it keeps every promise (tried in all other small worlds). Beside a `git gc` that a person
 \*     types before that it fails as without rules 3 and 4 of D72: take APersonsGc with `guarded` FALSE. No configuration has
@@ -445,9 +444,8 @@ Takes(p, x) == CASE x.what = "unfinished"                 -> IsSure(p) \/ x.old
                  [] x.what \in {"gc.pid", "gc.pid.lock"} -> HasWord(p)
 \* What stays until somebody runs `repair --nothing-running`, with locks too. (A `gc.pid` goes with the next `git gc`.)
 OnlyTheWordRemoves(x) == x.what = "gc.pid.lock" \/ (x.what = "pack" /\ x.of = {})
-\* NOT IN THE TEXT YET (header, "One rule is proposed"): a pack gets its index only when no `git gc` can be at work. One can be
-\* while there is a `gc.pid.lock`, or a `gc.pid` that is younger than the 12 hours for which Git respects it. Nobody asks here
-\* whether its process still lives, so what a killed `gc` left waits for as long.
+\* "A pack gets its index only while the store has no `gc.pid.lock` and no `gc.pid` younger than 12 hours (as long as Git
+\* respects one)" (5.1, D80). Nobody asks here whether its process still lives, so what a killed `gc` left waits for as long.
 AGcCanBeAtWork == \E x \in files : x.what = "gc.pid.lock" \/ (x.what = "gc.pid" /\ ~x.old)
 
 \* 5.5, step 4: "The copy of the remote's ledger moves first, in a transaction of its own, and the local ledger after it" (D70).
@@ -475,7 +473,7 @@ Made(p) == (IF "ledger" \in Changed(p) THEN OfLedger(New(p, "ledger")) \ OfLedge
 IsRecorded(x) == x \in refs.ledger.recs /\ (x \in WithSnapshot => x \in refs.session)
 
 \* 4.3: "it is a superset of every remote ledger it has seen, once that merge has ended". One that was cut short is there when
-\* the copy has something that the ledger lacks. The text calls such a copy "ahead", but a drain can have added to the ledger
+\* the copy has "a record that the ledger lacks". Not when it is ahead in Git's sense: a drain can have added to the ledger
 \* since.
 IsMerged == IsIn(refs.remote, refs.ledger)
 \* What `repair` puts in order (5.1, 5.5, 5.6; REQ-INST-006): nothing is left of a killed writer, no capture has one half only,
@@ -796,8 +794,9 @@ HasWork  == ~IsPacked \/ \E x \in files : x.what = "gc.pid"
 \* theirs because a `gc` can be at work.
 MayPack == \A x \in files : x.what # "pack"
 
-\* "A drain that is about to pack gives it its index first in the same way, so that a `gc` which was killed between its two
-\* names is healed without a person" (5.1, D76). `repair` has done it when it removed leftovers.
+\* "A drain that is about to pack, which is before every `git gc --auto` of the detached drain, gives it its index first in
+\* the same way, so that a `gc` which was killed between its two names is healed without a person" (5.1, D76). `repair` has
+\* done it when it removed leftovers.
 GiveIndexes ==
   /\ pc["drain"] = "pack" /\ Runs("drain") /\ ~AGcCanBeAtWork
   /\ LET found == {x \in files : x.what = "pack" /\ x.of # {}}
@@ -971,10 +970,10 @@ FetchEnds(p) ==
   /\ GitLetsGo(p)
   /\ UNCHANGED <<plan, reader, copy, sign, refs, packs, temps, reflocks, events, others, ghosts>>
 
-\* "The next `sync` or `fetch` with that remote, or the next `repair`, ends it" (4.3). A person types it, or a push starts it
-\* where `register.<remote>.auto` is true. Not while a person's `repair --nothing-running` is at work. And where a lock file of
-\* a killed Git is in the way without locks, `repair` comes first: a write that meets one "fails with a message that names
-\* that command" (5.1).
+\* "The next `sync`, `fetch` or `transcript --fetch` with that remote, or the next `repair`, ends it before anything else, each
+\* time that a run starts" (4.3). A person types it, or a push starts it where `register.<remote>.auto` is true. Not while a
+\* person's `repair --nothing-running` is at work. And where a lock file of a killed Git is in the way without locks, `repair`
+\* comes first: a write that meets one "fails with a message that names that command" (5.1).
 SyncAgain ==
   /\ "sync" \in w.cast /\ pc["sync"] \in {"over", "dead"} /\ job["sync"] = NoJob
   /\ ~IsMerged
