@@ -1,5 +1,187 @@
 MODEL: announce
 
+STATUS: done (round 6: a purge on a file system without locks). Decision 1 has to come before a purge is built for such a file system (M4-4a, and the removal half of M3-22).
+REQS: REQ-CAPTURE-009, REQ-STORE-007, REQ-PRIV-002
+
+**In short**
+
+- **D87 point 2 holds.** `Announce.tla` now has the removal here of §5.6 as steps. "Finished" is said only when no state file and no event of the session is left, but what a later event brings (D87 point 1; such events are in the model). Without the look at the end this fails, and without the announcement too: the two traces of round 5.
+- **A `sync` or `fetch` that gives way and leaves `here` is enough for that promise.** A removal can wait for ever, but only beside commands that never pause (decision 3).
+- **The objects: §5.6 as it stands can damage the register where nobody holds a lock.** An `import` beside the purge's `git gc --prune=now` says "captured", status 0, and then the ledger names a commit that is gone. The built program does it in 20 of 20 rounds.
+- **The smallest rule I found:** without locks a removal deletes no object, and `repair --nothing-running` finishes it while it holds Git's lock file of the ledger. It costs the user one command for each purge, on such a file system only (decision 1).
+- **Two smaller faults:** `import` can put a state file back after a purge said "finished" (decision 2), and a purge has to go through `events/` before `events/failed/`, which M4-4a does the other way round (row 9 of the last table).
+
+The text that I read is that of commit cf601dd. The model names dfbb3f3; nothing that it quotes has changed since.
+
+## What changed
+
+In the working tree of `/Users/tomas/experiments/gitregister/.work/model-store`. Take the five files from there: the index of that copy has older versions, and the two new `.cfg` files are untracked.
+
+- `verification/models/drain/Announce.tla`: the removal, in the same module. The state space allows it, and a module beside it would have to repeat every step of a drain, because drains are what a removal meets. The worlds without a removal have as many states as before.
+- New: `verification/models/drain/Announce.purge.cfg` (fast gate) and `Announce.purge.full.cfg` (full gate).
+- `verification/models/README.md`: the main tree's of today, with two new rows and one changed.
+- `docs/plan/reports/MODEL-announce.md`: this report on top of the earlier ones.
+- `Store.tla` is unchanged; its trials ran on a copy.
+
+Lines for `verification/models.txt` (28 and 29 stay as they are):
+
+```
+fast verification/models/drain/Announce.tla Announce.purge.cfg 18600 TypeOK NoTwoFoldAtOnce WhoWritesHasSeenWhatIsThere NoEventIsLost NoFileWithoutItsDrain FinishedHereIsGoneHere WhoGivesWayTouchesNothing AKilledDrainIsInTheWayForAnHour EveryEventIsTaken ADrainEnds ARemovalIsFinished
+full verification/models/drain/Announce.tla Announce.purge.full.cfg 2470000 TypeOK NoTwoFoldAtOnce WhoWritesHasSeenWhatIsThere NoEventIsLost NoFileWithoutItsDrain FinishedHereIsGoneHere WhoGivesWayTouchesNothing AKilledDrainIsInTheWayForAnHour
+```
+
+## Evidence
+
+On the final bytes, no error in any:
+
+| Configuration | Distinct states | Depth | Time |
+|---|---|---|---|
+| `Announce.cfg` | 26,845 (as before) | 28 | 26 s |
+| `Announce.purge.cfg`, all promises | 18,688 | 32 | 24 s |
+| `Announce.purge.full.cfg`, all but the three about time | 2,472,183 | 48 | 65 s |
+| `Announce.full.cfg` | 367,578 | 35 | 12 min, on a busy machine |
+
+Every quotation in the file is in the text. I measured the whole table of the header again on the new steps. Its rows about the removal:
+
+| Taken back | Fails |
+|---|---|
+| a removal announces nothing | `FinishedHereIsGoneHere`, 14 states |
+| it does not look at its own directory at the end | the same, 17 |
+| it goes on although somebody is there | `NoTwoFoldAtOnce` 7, `FinishedHereIsGoneHere` 16 |
+| it forgets `events/failed/`, or goes through it first | `FinishedHereIsGoneHere`, 18 |
+| the tombstone comes last | the same, 11 |
+| nobody types the command again; no luck | `ARemovalIsFinished`, 16; 16 |
+
+The 14 and 17 are your 12 and 15. The model removes the events in two steps now, and in the changed copies the look stays as a step that decides nothing. Without the two they were 12 and 15.
+
+## Needs a decision
+
+### 1. What may a removal do to the objects without locks?
+
+The fault, as steps of the product:
+
+1. The store has content that no ref names, for example from an `import` that was cut short.
+2. Somebody types `purge`. It starts `git gc --prune=now`, and Git lists what no ref names.
+3. An `import` of that transcript finds the content in the store, does not write it again, moves the refs and says "captured".
+4. Git deletes what it had listed. The ledger names a commit that is gone. `sessions` says that the register is damaged.
+
+It takes no kill and no hour (15 states). A drain, which announces itself, needs one of the two (19 and 18 states).
+
+**The rule I propose:**
+
+- **a.** Without locks a removal deletes refs, state files and events, and no object. `here` stays while the store has an object that no ref of gitregister reaches. The command ends with status 2 and names `repair --nothing-running`.
+- **b.** `repair --nothing-running` finishes it, in this order:
+  1. It takes all announcements away, makes its own, and gives way when somebody has come since.
+  2. If `refs/register/ledger.lock` is there, a killed run may have left it, with a gc that is still at work. It then runs `git gc` first, and takes the file away when that has ended.
+  3. It does the removal here for each file that has `here`.
+  4. It makes the lock file and runs `git gc --prune=now`. When that has ended it takes the lock file away, asks the store, and takes `here` out.
+  5. Its drain and the rest of `repair` come last.
+- **c.** When Git refuses its gc because one is at work, the command ends there with status 2. The lock file stays, and so does `gc.pid`, which §5.1 has it remove today. A `git gc` goes on when its command is killed, and the person cannot see that.
+- **d.** Every transaction that gives a ref a commit names the ledger, at least as a check. The code on `dev` does that (`Written::decide`). M2-10's first transaction and the one for the copy of a remote's ledger have to keep it.
+
+No writer changes: Git itself refuses every transaction that names the ledger while that file is there.
+
+**What it costs a user.** One command for each purge and each clone on such a file system, typed when nothing else runs there. Until then the content stays in that store, no ref leads to it, and each `purge`, `sync` and `fetch` ends with status 2 and says so. When that one command is killed with SIGKILL, capture waits until it is run again. D35 accepts the same for a killed writer.
+
+**What it does not close:** a wrong word. Whoever is at work when the command is typed, or an `import` that begins before the lock file is there, can still lose its content (24 to 26 states). An agent's hook that fires meanwhile does no harm: its drain sees the announcement and gives way, unless it also stands still for an hour (27).
+
+*Tried in a small model* of one purge and one writer, with kills and hours. The promise is that no writer's ref ends on missing content. The rule holds: 716,642 states, with three kills, two hours, and what a killed `repair` leaves. It finishes from every state that a purge can leave (12,751 states, two kills). Each part taken back:
+
+| Without | Result |
+|---|---|
+| the lock file | fails, 24 states, one kill: the gc of the killed `repair` is still at work |
+| b2, and it goes on with the file that it finds | never finishes a purge that was typed after such a kill: Git refuses its tombstone |
+| b2, and it takes the file away at once | fails, 26, two kills |
+| b5, its drain comes first as today | fails, 30, one kill |
+| c, it removes `gc.pid` as today | fails, 41, one kill: two gc at once |
+| d | fails for a `sync`, 24, one kill |
+
+*The other candidates*, tried in the same way:
+
+| Rule | Result | Why not |
+|---|---|---|
+| §5.6 as it is | fails, 15 | |
+| every writer of the store announces itself | fails, 19 with a kill, 18 with an hour | |
+| the same, and no announcement goes by its age | holds, 90,812 | capture stops after every kill until a person acts |
+| only what is older than an hour goes | fails, 15 | |
+| a writer looks again after it moved its refs | fails, 18 | |
+| a writer waits while a file has `here` | holds with d, 421,323; else fails, 16 | no person is needed, but capture stands still as long as any purge is open, also for an object that is not gitregister's |
+| a writer keeps a pack with all of its objects | holds, 376,451 | every writer writes all of its content again each time |
+| the purge itself holds the lock file, and moves the ledger by renaming it when its gc has ended | holds with d, 833,446; else fails, 16 | see below |
+
+The last one is the way to go if a purge has to finish by itself there. A person is then needed only after a kill. But gitregister would move a ref without Git, and it needs a ledger commit after the gc: the tombstone, which then comes after the refs are gone (§5.6 has it before), or one that says nothing. **I lean to a to d**, because such file systems are rare and no writer changes.
+
+**Whatever you decide about purges, the lock file and c are worth having.** Today's `repair --nothing-running` prunes after two weeks, and there a killed one does the same harm (23 states in a copy of `Store.tla`, two kills; with the lock file it holds, 24,190).
+
+*In a copy of `Store.tla`*, with a program that purges, writers that come late and one kill, the lock file and d hold beside an `import` (7,116), a hook (66,728) and a `sync` (11,844). Without the lock file they fail after 28 to 30 states. The person can see an old gc there, so the order in b and point c were tried in the small model only.
+
+*With real Git 2.56.1*: while `ledger.lock` is there, `git gc --prune=now` works and every transaction that names the ledger fails, a check too. A gc goes on after its command got SIGKILL, and Git refuses a second one (128).
+
+*With the built program* (`bin-m59`, every lock request answered "not supported", an `import` beside a held `git gc --prune=now`), 20 rounds each:
+
+| | `import` | The store after it |
+|---|---|---|
+| as §5.6 has it | status 0, "captured" | damaged, 20 of 20 |
+| with `ledger.lock` there | status 2, names `repair --nothing-running` | whole, 20 of 20; the same `import` then works |
+
+### 2. `import` writes a state file and announces nothing
+
+An `import` that read the ledger before the tombstone writes `state/captured/<id>` after the purge said "finished" (12 states, no kill, no hour). In round 5 I called that file harmless. For drains it is; for a purge it is not.
+
+- *Without locks `import` writes no `state/captured/`.* **I lean to this.** The file only saves work: the next `import` or drain reads the transcript again. Holds (56,064).
+- *`import` announces itself like a drain.* Then it ends with status 2 whenever a drain is at work.
+
+### 3. Does a removal give way at once, or after ten seconds?
+
+§5.1 says "ends as one that meets a busy lock", and a busy lock is asked for 10 seconds. The model gives way at once. Then a removal beside an agent whose hooks come one after another can lose every time (28 states), and so can one of three commands that keep coming together (31).
+
+- *It keeps its directory and waits, 10 seconds at most, until those are gone that it saw at its first look.* Who comes later sees it and gives way. All promises hold (3,634,956 states), and it needs no luck (342,463), also beside such an agent. **I lean to this.**
+- *At once.* Less code. The person types `purge` again.
+
+Beside two agents that never pause at the same time the first can fail too, and ends with status 2.
+
+## The sentences against the model
+
+| | Where, and what it says | What is wrong | Words |
+|---|---|---|---|
+| 1 | §5.6: `here` leaves the file "only when two things hold"; FORMATS §6, `purging`, the same | without locks there is a third, which only §5.1 has | "and, without locks, the command's own directory in `state/drains/` is still there (§5.1)" |
+| 2 | §5.6: "remove the objects [...] before the command ends"; "its own `git gc --prune=now` then takes the content away in the same run" | §5.1 has our gc prune nothing without locks | decision 1, a |
+| 3 | §5.6, "What the store is asked": "whoever writes to it holds its lock", "what nothing refers to has just been removed", so what is left "is kept by something that is not gitregister's" | none of it holds without locks. The command would name a cause that is not there | "Without locks this is not so: an object that is left can be the session's own. The command names `repair --nothing-running` and no cause." |
+| 4 | §5.1: `repair --nothing-running` removes `gc.pid` when Git refuses, and its drain comes first | decision 1, b and c | the five steps of b, and c |
+| 5 | §5.1, drain, step 2; §5.5, step 4 ("in a transaction of its own") | neither says that this transaction names the ledger. Rule d rests on it | "It names `refs/register/ledger` with the value that the plan was made from, also when it does not move it." |
+| 6 | §5.1, D85, D87: who announces himself | `import` is missing | decision 2 |
+| 7 | §5.6, "In order": nothing on when the announcement comes | it has to come before the first removal. Before or after the file and the tombstone makes no difference (both tried) | "Without locks it announces itself before it deletes anything (§5.1)" |
+| 8 | §5.1: `repair`'s own announcement "goes before its drain makes one" | `purge` begins with a drain too, and would give way to itself | "and `purge` makes its own after its drain has ended" |
+| 9 | §5.6: "the session's state files and its events that wait" | those in `events/failed/` are not named. M4-4a removes them, but before those that wait. A drain that lost its directory can move one behind it | "its events, first those that wait and then those that were set aside" |
+| 10 | §5.1: "ends as one that meets a busy lock" | at once, or after 10 seconds? | decision 3 |
+| 11 | D87 point 3: a `sync` that gives way "goes on" | right, and enough. §5.6 has it end with the purge's status | "goes on, and ends with status 2" |
+| 12 | §5.6: the file that a later event brings "goes as the state of any session goes" | nothing on `dev` ever removes a file of `state/sessions/`; only another `purge` does | "it stays until the session is purged again or the register is deleted" |
+| 13 | D87 point 2: "in a trial that is not in the gate" | it is now | "`Announce.purge.cfg`" |
+| 14 | M3-22, points 4 and 6, Model, Files | point 4 still has `purge`. The steps `Buries`, `RemovesState`, `RemovesEvents`, `LooksAtItsOwn` and `SaysFinished` and two promises are missing, and so are `sync/leaving.rs`, `purge/events.rs` and `import.rs` | a packet of its own for the removal; the README has the names of its tests |
+| 15 | §5.1, D35: `status` and `doctor` show a Git lock file that stays | `bin-m59` does not: with `ledger.lock` there `doctor` calls the ledger readable and ends with status 0. Only `repair` names the file. `doctor` also says there that "two commands at once are safe", which is not true beside a purge as §5.6 has it | the code should follow; with decision 1 the first matters more, and the second is true again |
+| 16 | `repair --help`: "It never deletes a record or a transcript" | not true with decision 1 | "but for a purge that was begun" |
+
+**What the model has differently, and nothing breaks:** the file and the tombstone are one step; `sync` writes them before it announces itself, `purge` when it has found nobody.
+
+## Not done / known gaps
+
+- **Two writers of `purging/<session id>`.** Without locks two commands can replace that file at once, and no model has it; `Purge.tla` speaks only of refs there. By reading M4-4a: `remove` in `sync/leaving.rs` writes the file from memory after its gc. A `sync` that meanwhile noted a late push to a remote loses its note. When it then cannot delete that ref itself, nothing says that the remote has the transcript. Reading the file again right before `here` goes makes the window small.
+- No file system that really has no locks: a stand-in on macOS. The lock file was tried with Git 2.56.1 only, because 2.34.8 is no longer in the Nix store here. M4-4a's own `purge` was not run; the gc beside the `import` was mine.
+- The small models of decision 1 are in no gate (`rule.tla` and `prune.tla` in `/Users/tomas/experiments/gitregister/.work/_scratch/model-store/round6/`). After the decision `Store.tla` needs a program that purges and writers that come late. Today each writer there runs once from the start, so none meets a gc that outlived its command.
+- `ARemovalIsFinished` with a kill and an hour in one world holds (`purge` 110,168 states, `sync` 157,640), but takes minutes and is in no gate.
+- `scrub` "removes the unreferenced objects as purge does", so rule a holds for it too. A scrub's file without its tombstones cannot be finished by `repair`. Not modelled.
+- The property tests are not written. I ran no gate and no cargo.
+
+## Out-of-scope observations
+
+- `Store::pack` on `dev` passes `--prune=2.weeks.ago` without locks too (`crates/host/src/store_io/pack.rs`). §5.1 says nothing is pruned there; M2-9 has it.
+
+---
+
+The report of round 5, as it was. Its decisions are taken as D87.
+
+MODEL: announce
+
 STATUS: done (round 5: D85 is the text of the model; words only)
 REQS: REQ-CAPTURE-009, REQ-STORE-007
 

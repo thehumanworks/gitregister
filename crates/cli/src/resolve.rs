@@ -202,7 +202,7 @@ fn decide(
     match &ledger {
         Read::Whole(ledger) => {
             linked = commits_with_links(ledger);
-            let is_here = |one: &&&Told| matches!(one.commit.known, Known::Here { .. });
+            let is_here = |one: &&&Told| one.commit.known.is_here();
             let here = targets.iter().filter(is_here);
             let here: Vec<CommitId> = here.map(|one| one.commit.id.clone()).collect();
             let mut code = Code::new(machine, layout, program)?;

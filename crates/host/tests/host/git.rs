@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use register_host::fake::FakeHost;
 use register_host::{
-    CODE_COMMANDS, CONFIG_READS, HOOK_PROBE, Host, HostError, LOCAL_ENV_VARS, Mode, RealHost, Repo,
+    CODE_COMMANDS, CONFIG_READS, HOOK_PROBE, Host, HostError, LOCAL_ENV_VARS, MAX_OUTPUT_BYTES,
+    Mode, RealHost, Repo,
 };
 
 use crate::support::{Footprint, TempDir, git, make_repository, plain_env, put_program};
@@ -1243,4 +1244,69 @@ fn the_changes_of_many_commits_are_listed_in_two_forms() {
         }
         assert_eq!(Footprint::of(&code), before);
     }
+}
+
+// REQ-NFR-008: many large answers one after the other take the memory of one.
+#[test]
+fn an_answer_is_put_into_the_buffer_of_the_caller() {
+    let (_dir, code) = with_repository();
+    let mut host = host(&code);
+    host.ensure_store().unwrap();
+    let id = ask(&mut host, Repo::Code, &["rev-parse", "HEAD"], b"");
+    let name = format!("{}\n", id.trim_end());
+    let mut printed = Vec::with_capacity(1_000_000);
+    printed.extend_from_slice(&[b'x'; 5_000]);
+    let place = printed.as_ptr();
+    for (repo, args, stdin) in [
+        (Repo::Code, &["rev-list", "--stdin"][..], name.as_str()),
+        (Repo::Code, &["cat-file", "--batch-check"], &name),
+        (Repo::Store, &["for-each-ref"], ""),
+        // One that fails has a status, and may have printed something.
+        (Repo::Code, &["rev-list", "--stdin"], "no-such-name\n"),
+    ] {
+        let expected = host.git(repo, args, stdin.as_bytes()).unwrap();
+        let status = host.git_into(repo, args, stdin.as_bytes(), &mut printed);
+        assert_eq!((status, &printed), (Ok(expected.status), &expected.stdout));
+        let is_kept = printed.as_ptr() == place && printed.capacity() == 1_000_000;
+        assert!(is_kept, "{args:?}");
+    }
+    // The one that is kept open answers in memory of its own.
+    let args = ["cat-file", "--batch-check", "--buffer"];
+    let status = host.git_into(Repo::Store, &args, name.as_bytes(), &mut printed);
+    let expected = host.git(Repo::Store, &args, name.as_bytes()).unwrap();
+    assert_eq!((status, printed), (Ok(0), expected.stdout));
+    // An answer that needs more room than there is.
+    let mut printed = Vec::new();
+    let args = ["rev-list", "HEAD"];
+    let status = host.git_into(Repo::Code, &args, b"", &mut printed);
+    assert_eq!(status, Ok(0));
+    assert_eq!(printed, host.git(Repo::Code, &args, b"").unwrap().stdout);
+    // The rules are those of every other command.
+    let refused = host.git_into(Repo::Code, &["commit"], b"", &mut printed);
+    assert_eq!(
+        refused.unwrap_err(),
+        host.git(Repo::Code, &["commit"], b"").unwrap_err()
+    );
+}
+
+// REQ-NFR-008: the buffer of the caller has the same limit, however much room it has.
+#[test]
+fn an_answer_in_the_buffer_of_the_caller_has_a_limit() {
+    let (dir, code) = with_repository();
+    let body = format!(
+        "case \" $* \" in *' rev-list '*) exec yes;; esac\nexec '{}' \"$@\"",
+        real_git()
+    );
+    let path = format!(
+        "{}:{}",
+        fake_git(&dir, &body),
+        std::env::var("PATH").unwrap()
+    );
+    let mut host = host_with(&code, &[("PATH", &path)]);
+    let mut printed = Vec::with_capacity(300 * 1024 * 1024);
+    let error = host.git_into(Repo::Code, &["rev-list", "HEAD"], b"", &mut printed);
+    let (program, limit) = ("git".to_string(), MAX_OUTPUT_BYTES);
+    assert_eq!(error, Err(HostError::OutputTooLarge { program, limit }));
+    let status = host.git_into(Repo::Code, &["cat-file", "-t", "HEAD"], b"", &mut printed);
+    assert_eq!((status, printed.as_slice()), (Ok(0), &b"commit\n"[..]));
 }

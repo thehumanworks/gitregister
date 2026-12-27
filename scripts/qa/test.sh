@@ -10,4 +10,6 @@ if [ "$mode" = fast ]; then
   exec cargo test --workspace --locked
 fi
 cargo build --workspace --locked || exit 1
+# Tests with a long sweep (the purge's steps under every kill) sample it unless this is set (DECISIONS D90).
+export GITREGISTER_TESTS=whole
 exec cargo test --workspace --locked

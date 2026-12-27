@@ -5,6 +5,8 @@ mod page;
 
 use std::io::{self, ErrorKind, Write};
 
+use register_core::ids::CommitId;
+
 use crate::advice;
 use crate::code::Code;
 use crate::machine::Machine;
@@ -87,6 +89,8 @@ struct End {
     has_unknown_classes: bool,
     /// Whether the filter left out a commit that a record of a newer format is on.
     is_unsure: bool,
+    /// The commits that it left out though their messages could not be read, and so may name a session.
+    unread: Vec<CommitId>,
 }
 
 /// Writes the log, and gives the answer that is left to print: what was not possible, and the exit status.
@@ -170,6 +174,9 @@ fn list(
                 if !asked.keep.takes(sessions) {
                     // A message with more names than are read has named one for certain.
                     end.is_unsure |= sessions.answer.newer_format;
+                    if sessions.is_unread && asked.keep == Keep::WithSessions {
+                        end.unread.push(told.commit.id.clone());
+                    }
                     continue;
                 }
                 if left == 0 {

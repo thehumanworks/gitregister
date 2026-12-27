@@ -19,7 +19,25 @@ const MAX_STDERR_BYTES: u64 = 64 * 1024;
 /// Runs `command` with `stdin` as its input and gives what it wrote. When there is no answer the program
 /// is ended before this returns.
 pub(crate) fn capture(command: Command, program: &str, stdin: &[u8]) -> Result<Output, HostError> {
-    capture_with(command, program, stdin, Lent::Nothing)
+    let mut stdout = Vec::new();
+    let ended = capture_into(command, program, stdin, Lent::Nothing, &mut stdout)?;
+    Ok(ended.with(stdout))
+}
+
+/// How a program ended whose output is somewhere else.
+pub(crate) struct Ended {
+    pub(crate) status: i32,
+    pub(crate) stderr: Vec<u8>,
+}
+
+impl Ended {
+    pub(crate) fn with(self, stdout: Vec<u8>) -> Output {
+        Output {
+            status: self.status,
+            stdout,
+            stderr: self.stderr,
+        }
+    }
 }
 
 /// An open file that a program gets in the place of one of its streams, to hold it as long as it runs.
@@ -31,13 +49,15 @@ pub(crate) enum Lent {
     Errors(File),
 }
 
-/// The same for a program that is lent a file.
-pub(crate) fn capture_with(
+/// The same for a program that is lent a file, and what it writes takes the place of what is in `stdout`.
+pub(crate) fn capture_into(
     mut command: Command,
     program: &str,
     stdin: &[u8],
     lent: Lent,
-) -> Result<Output, HostError> {
+    stdout: &mut Vec<u8>,
+) -> Result<Ended, HostError> {
+    stdout.clear();
     let given = if stdin.is_empty() {
         Stdio::null()
     } else {
@@ -54,18 +74,23 @@ pub(crate) fn capture_with(
         .stderr(stderr)
         .spawn()
         .map_err(HostError::io("start", program))?;
-    let output = converse(&mut child, program, stdin);
-    if output.is_err() {
+    let ended = converse(&mut child, program, stdin, stdout);
+    if ended.is_err() {
         // It may have ended already; then there is nothing to do.
         let _ = child.kill();
         let _ = child.wait();
     }
-    output
+    ended
 }
 
 /// Writes the input and reads both outputs at the same time, so that no full pipe can stop both sides.
 /// The threads own what they use: after a failure nobody waits for them.
-fn converse(child: &mut Child, program: &str, stdin: &[u8]) -> Result<Output, HostError> {
+fn converse(
+    child: &mut Child,
+    program: &str,
+    stdin: &[u8],
+    stdout: &mut Vec<u8>,
+) -> Result<Ended, HostError> {
     let failed = |operation| HostError::io(operation, program);
 
     let writer = match child.stdin.take() {
@@ -80,10 +105,9 @@ fn converse(child: &mut Child, program: &str, stdin: &[u8]) -> Result<Output, Ho
         None => None,
     };
 
-    let mut stdout = Vec::new();
     if let Some(pipe) = child.stdout.take() {
         pipe.take(MAX_OUTPUT_BYTES.saturating_add(1))
-            .read_to_end(&mut stdout)
+            .read_to_end(stdout)
             .map_err(failed("read the output of"))?;
     }
     if stdout.len() as u64 > MAX_OUTPUT_BYTES {
@@ -105,9 +129,8 @@ fn converse(child: &mut Child, program: &str, stdin: &[u8]) -> Result<Output, Ho
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {}
         written => written.map_err(failed("write the input of"))?,
     }
-    Ok(Output {
+    Ok(Ended {
         status: status.code().unwrap_or(-1),
-        stdout,
         stderr: finish(reader).map_err(failed("read the errors of"))?,
     })
 }

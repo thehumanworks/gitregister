@@ -103,3 +103,15 @@ fn the_documents_are_those_of_the_examples() {
     is_like("error", &run(&["show", "nope"]), 2);
     assert!(fixture.ledger().session(&key("codex:new")).is_none());
 }
+
+// REQ-QUERY-006, REQ-NFR-008: a subject of more than 4,096 bytes is cut, and the document says so.
+#[test]
+fn the_document_of_a_long_subject_is_that_of_the_example() {
+    let fixture = Fixture::with_store("sha1");
+    let message = "A subject that never ends ".repeat(200);
+    let tree = git(&fixture.code, &["rev-parse", "HEAD^{tree}"]);
+    let args = ["commit-tree", "-p", "HEAD", "-m", &message, tree.trim()];
+    let id = git(&fixture.code, &args);
+    let ran = fixture.run(&["show", id.trim(), "--json"]);
+    is_like("show-cut", &ran, 0);
+}

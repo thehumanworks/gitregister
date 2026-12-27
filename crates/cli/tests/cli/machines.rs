@@ -33,6 +33,8 @@ pub struct With<H> {
     pub before_write: Option<Box<dyn FnMut()>>,
     /// The commands of Git that are not run, by what stands in them, and what they answer.
     pub instead: Vec<(&'static str, Output)>,
+    /// What each buffer had that was given to a Git: how many bytes, and room for how many.
+    pub buffers: Vec<(usize, usize)>,
     /// Of how many commits Git can print the messages at once before that is too much.
     pub most_messages: usize,
     /// A command of Git, by what stands in it, and how many lines it can be given at once before its answer is too much.
@@ -89,6 +91,7 @@ pub fn fake(host: FakeHost, layout: Result<Layout, HostError>) -> With<FakeHost>
         meanwhile: None,
         before_write: None,
         instead: Vec::new(),
+        buffers: Vec::new(),
         most_messages: usize::MAX,
         too_large: None,
         broken: None,
@@ -111,6 +114,7 @@ pub fn watched(mut host: RealHost) -> With<RealHost> {
         meanwhile: None,
         before_write: None,
         instead: Vec::new(),
+        buffers: Vec::new(),
         most_messages: usize::MAX,
         too_large: None,
         broken: None,
@@ -272,6 +276,20 @@ impl<H: Host> Host for &mut With<H> {
         }
         self.given.push((command.clone(), input));
         self.note(command).git(repo, args, stdin)
+    }
+
+    fn git_into(
+        &mut self,
+        repo: Repo,
+        args: &[&str],
+        stdin: &[u8],
+        printed: &mut Vec<u8>,
+    ) -> Result<i32, HostError> {
+        self.buffers.push((printed.len(), printed.capacity()));
+        let output = self.git(repo, args, stdin)?;
+        printed.clear();
+        printed.extend_from_slice(&output.stdout);
+        Ok(output.status)
     }
 
     fn run(&mut self, program: &str, args: &[&str], stdin: &[u8]) -> Result<Output, HostError> {

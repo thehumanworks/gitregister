@@ -15,7 +15,7 @@ use super::{
 };
 use crate::shown::{
     self, NAMES_MORE, NEWER_RECORDS, NO_SUBJECT, NOT_IN_CLONE, NOT_LOOKED_UP, ONLY_NAMED, Shown,
-    reasons, short, start_of,
+    UNREAD, reasons, short, start_of,
 };
 use crate::visible::blank_word;
 use crate::words::Words;
@@ -186,6 +186,7 @@ fn subject(commit: &Commit<'_>, page: &mut Page<'_, impl Write>) -> fmt::Result 
             page.text(subject)?;
             page.ours("</bdi>")
         }
+        Known::Unread => page.ours(UNREAD),
         Known::Absent => page.ours(NOT_IN_CLONE),
         Known::NotAsked => page.ours(NOT_LOOKED_UP),
     }
