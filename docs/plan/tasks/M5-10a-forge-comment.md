@@ -28,7 +28,7 @@ Fixed:
 The tests need none of the model's bookkeeping (`calm`, `due`, `best`, `same`).
 
 ## Files
-May create or change: `crates/render/src/comment.rs`, `crates/render/src/lib.rs`, `crates/cli/src/forge/**`, `crates/core/src/forge/**` (the new questions), `crates/cli/src/table.rs`, `crates/cli/src/help.rs`, tests of these crates, `tests/e2e/tests/forge_comment.rs`, `tests/e2e/src/**`, `docs/plan/reports/M5-10a-forge-comment.md`.
+May create or change: `crates/render/src/comment.rs`, `crates/render/src/lib.rs`, `crates/cli/src/forge/**`, `crates/cli/src/forge.rs` (the `mod` line and the entry), `crates/cli/src/lib.rs` (the dispatch of `comment` beside `sync` and the refusal sentence), `crates/core/src/forge/**` and `crates/core/src/forge.rs` (the new questions, `Project::url` for `graphql`), `crates/host/src/forge.rs` (the method `DELETE` and its test; nothing else in the host crate; added on 2026-12-27 after the implementer asked), `crates/cli/src/table.rs`, `crates/cli/src/help.rs`, tests of these crates, `tests/e2e/tests/forge_comment.rs`, `tests/e2e/src/**`, `docs/plan/reports/M5-10a-forge-comment.md`.
 
 ## Seen on the real GitLab (2026-12-26, `docs/plan/reviews/M5-9-real-gitlab-trial.md`)
 Notes come newest first by default, 20 a page, with `X-Total-Pages`; ask with `sort=asc&per_page=100`. A system note has the `author.id` of the account that merged, with `system` true. Create answers 201 with the note, replace 200, delete 204 with an empty body, a deleted note 404. A stored body has `\n` line ends, keeps spaces at the end of a line and loses line feeds at its end. `glab api --include` prints `HTTP/2.0 <status>` first and ends with 1 for a refusal. The stand-ins of the tests answer like this.
