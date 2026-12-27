@@ -6,8 +6,8 @@ use crate::table::{Command, GLOBAL, HELP, HELP_SHORT, Opt, Positional, Purpose};
 /// The longest line.
 const WIDTH: usize = 79;
 
-/// One line, so that the whole list stays on one screen.
-const ABOUT: &str = "gitregister records AI coding-agent sessions and links them to Git commits.";
+const ABOUT: &str =
+    "gitregister records AI coding-agent sessions and links them to the Git commits they produced.";
 
 /// The commands of every day, for a program that was called by the name `program`. It fits on a screen.
 pub fn list(table: &[Command], program: &str) -> Vec<String> {
