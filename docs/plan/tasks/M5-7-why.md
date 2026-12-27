@@ -42,3 +42,13 @@ May create or change: `crates/core/src/written.rs`, `crates/core/src/lib.rs`, `c
 
 ## Out of scope
 Fetching a transcript (`why` names the command). `export`.
+
+## Round 3 (2026-12-27, after the audit: `docs/plan/reviews/M5-7-audit.md`, BLOCK)
+The work continues in `.work/accept-m57b`: today's `dev` with rounds 1 and 2 as one scratch commit on top. Round 3 is what differs from that commit.
+1. The join left `crates/cli/tests/cli/table.rs` with a length of 28 for 29 entries (the architect's merge; `forge` and `why` each added one). Correct it first: the `cli` test target does not compile without it.
+2. DECISIONS D79, ARCHITECTURE §5.7 step 3: the five rules. Tests first, and each of the audit's cases F2 to F5 as an end-to-end test that fails today (its scripts are in `.work/_scratch/audit-m57/`): a deleted file's content in a Codex patch (both cases of F2); a call that wrote `docs/README.md` and the root's `README.md` of a person (and the same path where the commit has only one of the two: still `exact`; and a worktree that is gone); a patch of two files of which the other got the line; a call after the commit; a call with the status `failure`. The matcher stays pure: it gives the calls that would be writing calls with the paths to ask about, the command asks Git once for all of them (a command of the list of §7.1; say which), and a pure function decides with the answer. The committer time comes from what `blame` already reads. The second implementation of the property test learns the rules too, and takes its files from the generated call, not always the matching one.
+3. A started session whose own pair with the commit a person withdrew is not looked at; test.
+4. `exact` with a session that could not be read: the line of the text and `mayBeIncomplete` (FORMATS §8); test with a second linked session that was never captured.
+5. The tool's name is cut at 64 bytes and its summary as the prompt is, in the text and in the document, with `tool.bytesLeftOut` (FORMATS §8); `tool.at` in whole seconds; test with a name and a summary of 3 MB each.
+6. `git register help why` gets the sentence of §5.7 about what can still read `exact` wrongly.
+7. If a file outside the list is needed (the host's rules for commands, for the question about the commit's files), ask before writing it.
