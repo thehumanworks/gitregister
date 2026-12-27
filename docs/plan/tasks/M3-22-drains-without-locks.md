@@ -58,3 +58,7 @@ Must not change: the specification, the models, the decision of a round in `crat
 
 ## Out of scope
 A file system with locks for one machine and none for another; a drain without locks that asks again; network file systems (M7-5 item 94). The rest of M7-5 item 69 (temporary files in places that no drain writes).
+
+## After round 6 of the announce model (2026-12-27, DECISIONS D89)
+
+The removal's half leaves this packet: the announcement of `purge` and of a `sync` or `fetch` that removes, the look at the end, the wait before giving way and the objects are packet `M4-8-removal-without-locks`. This packet keeps the drains and `repair` (point 4 above no longer has `purge`). One thing is added here: `repair --nothing-running` takes the announcements away and makes its own before anything else, as step 1 of §5.1 "The order of `repair`" has it.
