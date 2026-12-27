@@ -14,8 +14,8 @@
 # to gitregister-w/<name> in the home directory there. Without that file the
 # command runs here, so the script is safe to use anywhere.
 #
-# One command at a time for each tree. The machine is Linux: what passes there
-# has not run on macOS.
+# One command at a time on the build machine: a second one waits for its turn.
+# The machine is Linux: what passes there has not run on macOS.
 set -u
 
 back=1
@@ -61,6 +61,10 @@ rsync -rlpgoD -c -z --delete --mkpath $excludes -e "$rsh" "$top/" "$host:$there/
 # The far command notes its process group, so that it can be stopped from here: without a terminal it hears
 # nothing when this script or its ssh is stopped, runs on, and the next run of the tree waits behind it.
 far_stop="f=$(quote "$there.pgid"); [ -f \"\$f\" ] && kill -- -\$(tr -d ' ' < \"\$f\") 2>/dev/null; rm -f \"\$f\""
+# One command at a time on the whole build machine (it has 8 cores; four gates at once gave a load of 37 and
+# tests that fail by the clock). The far shell holds the lock, and the command does not inherit it, so a process
+# that a test leaves behind cannot keep the machine.
+far_turn="exec 9>\"\$HOME/gitregister-w/.turn\"&& { flock -n 9 || { echo 'scripts/remote: another command is at work on the build machine; this one waits for its turn' >&2; flock 9; }; }"
 child=""
 # shellcheck disable=SC2329  # the trap calls it
 stop() {
@@ -73,7 +77,7 @@ stop() {
 }
 trap stop INT TERM HUP
 # shellcheck disable=SC2086,SC2029  # the command is quoted above, for the far shell
-$rsh "$host" "touch $(quote "$there.started")&& ps -o pgid= -p \$\$ > $(quote "$there.pgid")&& cd $(quote "$there/$sub")&& $command; s=\$?; rm -f $(quote "$there.pgid"); exit \$s" <&0 &
+$rsh "$host" "touch $(quote "$there.started")&& ps -o pgid= -p \$\$ > $(quote "$there.pgid")&& $far_turn&& cd $(quote "$there/$sub")&& { $command; } 9>&-; s=\$?; rm -f $(quote "$there.pgid"); exit \$s" <&0 &
 child=$!
 wait "$child"
 status=$?
