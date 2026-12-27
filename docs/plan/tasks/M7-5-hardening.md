@@ -181,5 +181,7 @@ Must not change: formats (`docs/spec/FORMATS.md` is the architect's: a format qu
 
 104. **What round 4 of `purge` left** (`docs/plan/reports/M4-4a-purge.md`), until its audit says more: `repair --nothing-running` removes a pack whenever `index-pack` fails, also for a full disk; a sender that deletes its own late push prints `sent: 1 transcript` beside `deletion: done`; `steps.rs` takes about 7 minutes on a busy machine and is in the fast gate; the message about a pack without its index says `git register repair --nothing-running` where the lines beside it say `gitregister repair`; D80 is built with M2-9 (`tidy` removes `gc.pid` before a pack gets its index, as on `dev` today).
 
+105. **Git's own memory for a range over large messages** (hand trial of M5-11, 2026-12-27): with 40 commits whose first paragraph has 4 MB, `git rev-parse HEAD~39..HEAD` of Git 2.56.1 holds 212 MB itself (about 5 MB for each commit it walks), and `/usr/bin/time -l` on our command shows that number, because it counts the children that were waited for. Our process holds 14 MB. Nothing to do in the product unless a form of the question exists that does not make Git read the messages; the guide (M7-3) says whose memory it is. The memory tests on macOS see what our process holds at the end of each Git, not its largest (Linux sees the largest).
+
 ## Out of scope
 New commands or flags. Performance work (M7-1). Linux (M7-4).
