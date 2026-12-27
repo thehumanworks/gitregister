@@ -236,6 +236,11 @@ impl Forge {
         std::fs::write(self.dir.join("carriage"), "").expect("a file");
     }
 
+    /// Somebody deletes a comment.
+    pub fn delete(&self, id: u64) {
+        std::fs::remove_dir_all(self.notes_dir().join(id.to_string())).expect("a directory");
+    }
+
     /// Somebody deletes a comment as soon as this page of the list was read.
     pub fn delete_after_page(&self, page: usize, id: u64) {
         self.meanwhile(&format!(

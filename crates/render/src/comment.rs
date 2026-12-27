@@ -1,8 +1,8 @@
 //! The comment on a pull or merge request (ARCHITECTURE sections 5.11 and 7.6).
 //!
 //! It is made of the forge's list of commits and the ledger, so two clones with one ledger make the same text. Which
-//! sessions this clone holds back is the one thing in it that only this clone knows. No title, prompt, path or address is in it, and every
-//! text that is not ours stands inside code.
+//! sessions this clone holds back is the one thing in it that only this clone knows. No title, prompt, path or address is
+//! in it, and every text that is not ours stands inside code.
 
 use std::collections::BTreeSet;
 use std::fmt::{self, Write};

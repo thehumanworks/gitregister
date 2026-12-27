@@ -3,7 +3,6 @@
 //! What is sent next is decided by `register_core::forge::keeping` alone. Here is only what asks the forge, reads the ledger
 //! and gives the answers back. A write is sent once, whatever comes back.
 
-pub mod marks;
 mod page;
 mod private;
 

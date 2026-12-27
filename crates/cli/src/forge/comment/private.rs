@@ -8,9 +8,9 @@ use register_core::record::Body;
 use register_core::sync::effective;
 use register_host::Layout;
 
-use super::marks::states;
 use crate::advice;
 use crate::machine::Machine;
+use crate::marks::states;
 use crate::place::open;
 
 /// How many times a part of the ledger is read for the sessions above those of the request. After that the whole ledger is

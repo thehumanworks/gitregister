@@ -172,8 +172,8 @@ gitregister replaces this comment when it runs again. Changes made to it by hand
     assert_eq!(Mark::read(&made.body).stamp, Some(made.stamp));
 }
 
-// REQ-FORGE-001, REQ-FORGE-002, REQ-PRIV-001, REQ-NFR-006: nothing of a session that is held back but its digits, and of the others no
-// key, no address, and no text of a record or a message but the provider and the model.
+// REQ-FORGE-001, REQ-FORGE-002, REQ-PRIV-001, REQ-NFR-006: nothing of a session that is held back but its digits, and
+// of the others no key, no address, and no text of a record or a message but the provider and the model.
 #[test]
 fn what_no_comment_has() {
     let own = format!("claude-code:{MARKER}-own");

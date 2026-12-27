@@ -32,6 +32,7 @@ mod install;
 mod link;
 mod log;
 mod machine;
+mod marks;
 mod named;
 mod nearest;
 pub mod output;

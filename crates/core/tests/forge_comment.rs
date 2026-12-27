@@ -42,6 +42,86 @@ fn project(url: &str, forge: Forge) -> Project {
     Project::find(url, Some(Setting::Forge(forge)), &Servers::default()).unwrap()
 }
 
+// REQ-FORGE-001, REQ-FORGE-002, DECISIONS D81 point 3: whether the number of a pipeline with this server and this project of
+// the request is that of a request of the project that a remote leads to.
+#[test]
+fn whose_request_the_number_of_a_pipeline_is() {
+    let (hub, lab) = (Forge::GitHub, Forge::GitLab);
+    let (hub_url, lab_url) = ("https://git.test/o/r.git", "https://git.test/g/s/p.git");
+    let on_port = "https://git.test:8443/o/r.git";
+    let (server, with_port) = ("https://git.test", "https://git.test:8443");
+    for (forge, remote, server, whose, is_its_own) in [
+        // The end `.git` belongs to the address of a remote, not to the name of the project.
+        (hub, hub_url, server, "o/r", true),
+        (hub, "https://git.test/o/r", server, "o/r", true),
+        (hub, "https://git.test/o/r.git/", server, "o/r", true),
+        (hub, "git@git.test:o/r.git", server, "o/r", true),
+        (hub, hub_url, server, "o/r.git", false),
+        (lab, "https://git.test/g/s/p", "git.test", "g/s/p", true),
+        (lab, lab_url, "git.test", "g/s/p.git", false),
+        // An address of the web says on which port the server is. The other kinds do not.
+        (hub, on_port, with_port, "o/r", true),
+        (hub, on_port, server, "o/r", false),
+        (hub, hub_url, with_port, "o/r", false),
+        (hub, "https://git.test:443/o/r.git", server, "o/r", true),
+        (hub, "ssh://git@git.test:2222/o/r.git", server, "o/r", true),
+        (
+            lab,
+            "https://git.test:8443/g/p.git",
+            "git.test",
+            "g/p",
+            false,
+        ),
+        (lab, "https://git.test:443/g/p.git", "git.test", "g/p", true),
+        (
+            lab,
+            "ssh://git@git.test:2222/g/p.git",
+            "git.test",
+            "g/p",
+            true,
+        ),
+        // A group in a group, and a part of the path.
+        (lab, lab_url, "git.test", "g/s/p", true),
+        (lab, lab_url, "git.test", "g/p", false),
+        (lab, lab_url, "git.test", "g/s", false),
+        (lab, lab_url, "git.test", "s/p", false),
+        (lab, lab_url, "git.test", "p", false),
+        (lab, lab_url, "git.test", "g/s/p/x", false),
+        (lab, lab_url, "git.test", "/g/s/p", false),
+        (lab, "https://git.test/g/s.git", "git.test", "g/s/p", false),
+        // Of the server's address only the host counts, and that as a whole.
+        (hub, hub_url, "https://git.test/", "o/r", true),
+        (hub, hub_url, "https://git.test/some/path", "o/r", true),
+        (hub, hub_url, "https://other.test/git.test", "o/r", false),
+        (hub, hub_url, "https://git.test.other.test", "o/r", false),
+        // What is empty is not said.
+        (hub, hub_url, "", "o/r", false),
+        (hub, hub_url, server, "", false),
+        (hub, hub_url, "", "", false),
+        (lab, lab_url, "", "g/s/p", false),
+        (lab, lab_url, "git.test", "", false),
+        (lab, lab_url, "", "", false),
+        // The pipeline of a fork runs for a request of the project that it was made from.
+        (hub, "https://git.test/above/r.git", server, "above/r", true),
+        (hub, "https://git.test/fork/r.git", server, "above/r", false),
+        (lab, "https://git.test/above/p", "git.test", "above/p", true),
+        (lab, "https://git.test/fork/p", "git.test", "above/p", false),
+    ] {
+        let of_remote = project(remote, forge);
+        let of = |number| of_remote.number_in(&pipeline(server, whose, number));
+        let number = match forge {
+            Forge::GitHub => "refs/pull/12/merge",
+            Forge::GitLab => "12",
+        };
+        let expected = match is_its_own {
+            true => Ok(12),
+            false => Err(NoNumber::OfAnotherProject),
+        };
+        assert_eq!(of(number), expected, "{remote} {server} {whose}");
+        assert_eq!(of(""), Err(NoNumber::None), "{remote} {server} {whose}");
+    }
+}
+
 // REQ-FORGE-001, REQ-PRIV-001: a question has the project and numbers in it.
 #[test]
 fn the_questions_of_github() {

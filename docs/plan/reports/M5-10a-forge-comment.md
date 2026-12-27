@@ -1,4 +1,55 @@
 PACKET: M5-10a-forge-comment
+STATUS: done (points 10, 12, 13, 14 and 15). Points 7 to 9 and 11 are not built, as told.
+REQS: REQ-FORGE-001, REQ-FORGE-002, REQ-PRIV-004
+
+# After the re-audit of part A
+
+## What changed
+
+- **10, the sentence of `left`** (`crates/cli/src/forge/comment/page.rs`). With held sessions it now ends: "This clone holds back 1 session of these commits, and its records do not count. The comment may still show it as it was before: delete the comment on GitHub and run this command again to get one with its digits only." `fetch` is named only when no session is held back.
+- **12, the marks reader** is `crates/cli/src/marks.rs`, the same bytes as before the move. `crates/cli/src/lib.rs` has the `mod` line. `sync` no longer uses the comment's module.
+- **13, the pipeline's number**: one table of 37 cases, `whose_request_the_number_of_a_pipeline_is`. It showed no fault, so the product did not change.
+- **14, a state file that cannot be read**: the test of `sync` has two more cases, and the comment has a test of its own. The cases are a file without read rights, and one larger than is read. The second also works for a user who may read everything; for such a user the first is left out.
+- **15**: the two long comment lines are wrapped. The help says "In a pipeline of its own project the number is known"; the page has 38 lines, and the test for 80 columns passes.
+
+Changed in the tests besides: the remote in `tests/e2e/tests/forge_comment.rs` no longer has a made-up name and password on a real host. `tests/e2e/src/notes.rs` can delete a comment, so the test walks the way out that the sentence names: delete, run again, digits only.
+
+## Evidence
+
+- gate: `scripts/gate fast`, after the last change of code: `RESULT: PASS`
+- `cargo test -p e2e --test forge_comment`: 20 passed. The rest of the e2e package was not run again.
+- tests added: `whose_request_the_number_of_a_pipeline_is`, `a_session_whose_state_cannot_be_read_shows_its_digits`
+- tests extended: `sync::levels::a_state_that_cannot_be_read_keeps_the_session_here`, `the_comment_lists_every_commit`, `sessions_that_are_held_back_do_not_stand_in_the_way`
+- red before the code: the last two, for the sentence. The tests of points 13 and 14 were green at once, because the behaviour was right; the mutations show that they bite.
+
+| Broken, one at a time | Red |
+|---|---|
+| a state that cannot be read is skipped (the auditor's break 6), comment | `a_session_whose_state_cannot_be_read_shows_its_digits` |
+| the same, `sync` | `a_state_that_cannot_be_read_keeps_the_session_here` |
+| `fetch` named also with held sessions | `sessions_that_are_held_back_…`, `the_comment_lists_every_commit` |
+| the way out named also without them | `a_clone_with_fewer_records_leaves_the_comment` and the two above |
+| the end of the project's path is enough | `whose_request_…` and both `the_number_of_a_pipeline_of_…` |
+| the port is not looked at | `whose_request_…`, `the_number_of_a_pipeline_of_gitlab` |
+| `.git` stays in the remote's path | both `the_number_of_a_pipeline_of_…` and both `the_questions_of_…` |
+
+## Not done / known gaps
+
+- Points 7 to 9 wait for the model, 11 for `purge`.
+- When a clone holds sessions back and also lacks records that others have, the sentence names only the way out, not `fetch`, as the packet says. This clone cannot tell the two cases apart.
+- `crates/cli/src/marks.rs` is not tracked yet, and the staged `crates/cli/src/forge/comment/marks.rs` is gone: both have to be staged before `nix build`.
+- `scripts/gate full`, `cargo mutants` and `nix build` were not run.
+
+## Needs a decision
+
+None.
+
+## Out-of-scope observations
+
+- **The guard hook refused one of my commands.** It was a script that wrote the test sources, and a comment in it had the word "ssh" followed by a space, which the hook takes for a call. Nothing of it ran. I wrote that table with the Edit tool and the other tests with a script that has no such word. No network program was started. The auditor's table was probably refused for the same reason.
+- `tests/e2e/tests/forge.rs:153` (M5-9) still has a made-up name and password on `github.com` and `gitlab.com`. It is not in my file list.
+
+---
+
 STATUS: done (round 2, part A: points 1 to 6). Part B (points 7 to 9) is not built, as told.
 REQS: REQ-FORGE-001, REQ-FORGE-002, REQ-PRIV-001, REQ-PRIV-004
 

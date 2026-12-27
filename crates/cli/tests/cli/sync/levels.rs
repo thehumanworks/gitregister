@@ -1,5 +1,7 @@
 //! What goes at each level, and what is held back until the user or a push of the commits says otherwise.
 
+use std::os::unix::fs::PermissionsExt;
+
 use super::*;
 
 /// Words that are in the transcripts of these tests, and in nothing that the program says or notes.
@@ -227,6 +229,16 @@ fn a_state_that_cannot_be_read_keeps_the_session_here() {
     kept("newer");
     std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
     kept("a link");
+    // More than is read of such a file, whatever the rights of the user are.
+    fs::write(&path, [&allowed[..], &[b' '; 1024 * 1024]].concat()).unwrap();
+    kept("too large");
+    fs::write(&path, &allowed).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+    // The administrator of a machine can open it still.
+    match fs::read(&path) {
+        Err(_) => kept("not to be opened"),
+        Ok(_) => fs::remove_file(&path).unwrap(),
+    }
     fs::write(&path, allowed).unwrap();
     two.sync(&two.a, &[], 0);
     assert_eq!(two.refs().len(), 2);

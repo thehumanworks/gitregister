@@ -73,13 +73,20 @@ fn outcome(done: &Done, asked: &Asked<'_>, place: &str, program: &str) -> String
             let mark = done.end.found.as_ref().map(|found| &found.mark);
             let there = mark.and_then(|mark| mark.stamp.as_ref());
             match there {
-                Some(there) => format!(
-                    "The comment on {place} was left as it is: it was made from {}, and this clone has {}.{} Run '{program} fetch {}' to get the others, and then this command again.",
-                    things(there.records(), "record"),
-                    digits(own),
-                    held_back(done.held),
-                    done.remote
-                ),
+                Some(there) => {
+                    let way_out = match done.held {
+                        0 => format!(
+                            "Run '{program} fetch {}' to get the others, and then this command again.",
+                            done.remote
+                        ),
+                        held => held_back(held, name(done.project.forge())),
+                    };
+                    format!(
+                        "The comment on {place} was left as it is: it was made from {}, and this clone has {}. {way_out}",
+                        things(there.records(), "record"),
+                        digits(own)
+                    )
+                }
                 None => format!(
                     "The comment on {place} was left as it is: a newer gitregister wrote it. Update gitregister to replace it."
                 ),
@@ -88,17 +95,17 @@ fn outcome(done: &Done, asked: &Asked<'_>, place: &str, program: &str) -> String
     }
 }
 
-/// Why this clone can have more records than were counted.
-fn held_back(sessions: usize) -> String {
-    match sessions {
-        0 => String::new(),
-        1 => " This clone holds back 1 session of these commits, and its records do not count."
-            .to_string(),
-        _ => format!(
-            " This clone holds back {} of these commits, and their records do not count.",
-            things(sessions as u64, "session")
-        ),
-    }
+/// What to do about a comment that was made from more records than count here, when this clone holds back sessions of its
+/// commits. It can be of this clone, from before they were held back, so nobody else need have those records.
+fn held_back(sessions: usize, forge: &str) -> String {
+    let (its, it, was, digits) = match sessions {
+        1 => ("its", "it", "it was", "its digits"),
+        _ => ("their", "them", "they were", "their digits"),
+    };
+    format!(
+        "This clone holds back {} of these commits, and {its} records do not count. The comment may still show {it} as {was} before: delete the comment on {forge} and run this command again to get one with {digits} only.",
+        things(sessions as u64, "session")
+    )
 }
 
 pub fn json(done: &Done, asked: &Asked<'_>) -> Vec<(String, Json)> {

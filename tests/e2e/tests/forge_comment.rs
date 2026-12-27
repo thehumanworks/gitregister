@@ -1,6 +1,9 @@
 //! `forge comment`: REQ-FORGE-001 and REQ-FORGE-002 (ARCHITECTURE §5.11, FORMATS §8, DECISIONS D69). Stand-ins answer for the
 //! forges, and no token here is one.
 
+use std::fs::{self, Permissions};
+use std::os::unix::fs::PermissionsExt;
+
 use e2e::fake::letters;
 use e2e::forge::{Forge, Product};
 use e2e::notes::{ACCOUNT, Writes};
@@ -146,10 +149,7 @@ impl Request {
 
 fn clone_in(sandbox: &Sandbox, name: &str, product: Product) -> Repo {
     let repo = sandbox.repo(name);
-    let url = format!(
-        "https://someone:hunter2@{}/group/project.git",
-        product.host()
-    );
+    let url = format!("https://{}/group/project.git", product.host());
     repo.git(&["remote", "add", "origin", &url]);
     repo.register(&["init"]).ok();
     repo
@@ -259,17 +259,27 @@ gitregister replaces this comment when it runs again. Changes made to it by hand
         one.repo.register(&["private", RUN_1]).ok();
         one.run(&["7"])
             .ok()
-            .says("was made from 2 records, and this clone has 0. This clone holds back 1 session of these commits, and its records do not count.");
+            .says("was made from 2 records, and this clone has 0. This clone holds back 1 session of these commits, and its records do not count.")
+            .says("The comment may still show it as it was before:")
+            .says("delete the comment on")
+            // Nobody else has the records.
+            .hides("fetch");
         let json = one.json(&["7"]);
         assert_eq!(json.at("action").text(), "left");
         assert_eq!(json.at("found.records").number(), 2);
-        assert_eq!(one.forge.notes().remove(0).body, stored);
+        let kept = one.forge.notes().remove(0);
+        assert_eq!(kept.body, stored);
         let body = json.at("body").text();
         let line = format!("\n  - session `{run}`\n");
         assert!(body.contains(&line), "{body}");
         for word in ["my-agent", "some-model", "transcript", "2025"] {
             assert!(!body.contains(word), "{word}: {body}");
         }
+
+        // The way out that the sentence names.
+        one.forge.delete(kept.id);
+        assert_eq!(one.action(), did("created", 0));
+        assert_eq!(one.forge.notes().remove(0).body, body);
     }
 }
 
@@ -290,6 +300,34 @@ fn what_a_private_session_started_is_private() {
     let body = json.at("body").text();
     assert!(!body.contains("my-agent"), "{body}");
     assert!(body.contains(&digits(RUN_1)));
+}
+
+// REQ-FORGE-001, REQ-PRIV-004: the user set something for the session, and what it was cannot be read. It can have been
+// `private`.
+#[test]
+fn a_session_whose_state_cannot_be_read_shows_its_digits() {
+    let one = Request::new(WAYS[2]);
+    one.import("run_1", None);
+    one.repo.register(&["allow", RUN_1]).ok();
+    assert!(one.dry_body().contains("`my-agent`"));
+    let states = one.repo.register_dir().join("state/sharing");
+    let path = states.join(session_id(RUN_1));
+    let allowed = fs::read(&path).unwrap();
+    let is_held = |why: &str| {
+        let body = one.dry_body();
+        let line = format!("\n  - session `{}`\n", digits(RUN_1));
+        assert!(body.contains(&line), "{why}: {body}");
+        assert!(!body.contains("my-agent"), "{why}: {body}");
+    };
+    // More than is read of such a file, whatever the rights of the user are.
+    fs::write(&path, [&allowed[..], &[b' '; 1024 * 1024]].concat()).unwrap();
+    is_held("too large");
+    fs::write(&path, allowed).unwrap();
+    fs::set_permissions(&path, Permissions::from_mode(0o000)).unwrap();
+    // The administrator of a machine can open it still.
+    if fs::read(&path).is_err() {
+        is_held("not to be opened");
+    }
 }
 
 // REQ-FORGE-001, REQ-PRIV-004, DECISIONS D81 point 1: also when more sessions stand between them than a family has.
@@ -379,13 +417,19 @@ fn sessions_that_are_held_back_do_not_stand_in_the_way() {
         let run = one.run(&["7"]);
         run.ok()
             .says("was made from 2 records, and this clone has 1.")
-            .says("This clone holds back 2 sessions of these commits, and their records do not count.");
+            .says("This clone holds back 2 sessions of these commits, and their records do not count.")
+            .says("The comment may still show them as they were before:")
+            .hides("fetch");
         // One that holds nothing back says nothing of it.
         one.add("codex:x");
         one.add("codex:y");
         one.run(&["7"]).ok();
         let run = one.run_in(&other, &["7"], &[]);
-        run.ok().says("and this clone has 2.").hides("holds back");
+        run.ok()
+            .says("and this clone has 2. Run '")
+            .says(" fetch origin'")
+            .hides("holds back")
+            .hides("delete the comment");
     }
 }
 
