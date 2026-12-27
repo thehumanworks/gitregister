@@ -2,6 +2,148 @@ MODEL: comment
 STATUS: done
 REQS: REQ-FORGE-001, REQ-FORGE-002 (their design)
 
+# Round 2b, 2026-12-27: an entry that a remote has without a link of this request
+
+S is the session, A the clone that holds it back, B another clone.
+
+**Result**
+
+1. **The decided rule holds** every promise, `ComesToRest` included. D91 point 3 as first worded fails: `ANewerTextIsLeft` after 9 states, `TheLastRunWins` after 13.
+2. **The rule does not meet part 3 of R5.** Part 3 looks at links only, so A's old text goes also when S's entry is at the remote.
+3. **A session that a message names is right under the rule.** Yes, A counts an entry of S that a remote has, because every other clone that has fetched it does. If A did not, a withdrawn session could stay on the page (13 states).
+4. **Two promises were too weak, and I have sharpened them.** They compared what the runs had counted, so a wrong count looked like two ledgers that have diverged. In round 2 I also ran "every record of a held session counts", the rule from before D81. It passed (603,815 states), and my report did not say so. It fails now.
+
+§5.11 and the rule in D91 are right as they stand on `dev` (8cd96bc, the same at 8b6a43e). No decision is open.
+
+## 1. The case
+
+The remote has S's entry because of a link to an older commit. S's links to this request are only in A.
+
+The fault with the first wording, from a page without a comment of ours (17 states, and no failure is needed for it; the shortest trace, 13 states, starts with two comments):
+
+1. A marks S private and runs. It counts another session's link and S's entry, and writes a comment from 2 records.
+2. B has that link and its withdrawal, also 2 records. It runs and leaves A's text, because that was made from as many.
+3. The withdrawn session stays on the page. No other clone counts S's entry for this request, so for them A's text is from 1 record, and B's would be newer.
+
+With the rule A counts 1, and B's text replaces it.
+
+The model now starts from every combination of S's records at the remote, the entry alone included, and has clones that have fetched the entry and no link.
+
+## 2. Part 3 and the entry at the remote
+
+A wrote the text before S was marked private, and it shows S's link to a commit of this request. Only A has that link, so A's next run takes the text off, whatever the remote has of the rest. TLC reaches each of these with only the entry at the remote:
+
+- A replaces its text (11 states).
+- A deletes it, because it is a second comment (15 states).
+- B's text is there, from more records than A counts now. A leaves it (11 states).
+
+`HeldIsTakenOff`, `ANewerTextIsLeft` and `ComesToRest` hold in all of them. Row 51 is the reverse case (the link at a remote, the entry only in A) and still bites: the name of the AI model is no sign that a text is A's.
+
+## 3. A session that a message names
+
+A message is the same for every clone, so S is among the sessions named everywhere. Then:
+
+- An entry of S that a remote has counts for A as for the others. An entry that only A has does not.
+- A's line has the digits only. The others write "named in the message, not recorded", with the AI model when they have the entry. The numbers are equal, so the text that was there first stays.
+- Part 3 does not take the others' line for A's, because it shows no link (row 49).
+
+If A did not count the entry (row 53): B writes from a link and S's entry, 2 records. A has these and the withdrawal of the link, counts 2 as well, and leaves B's text. The withdrawn session stays on the page.
+
+## 4. The promises
+
+`TheLastRunWins` and `ANewerTextIsLeft` now ask which text is older by the ledgers that the texts were made from, as far as other clones can have them. Each text carries these records for the promises only (`from`); no step reads them. Under the rule they are the records that count, so the number of states is the same.
+
+A rule that counts too much now fails, and so does one that counts too little: rows 45, 52, 53 and 54 each break both promises.
+
+## 5. What the property tests must carry
+
+I read the tests in the implementer's copy (`.work/accept-m510a`, as of 12:41). The small forge already has the entry alone at the remote and a session that a message names. Two things are missing, for the reason in section 4:
+
+- **`a_clone_that_holds_back_counts_as_another_does`** (new). The promises there compare what `Knows::counted` gives, and that is the test's own copy of the sentence in §5.11. If the sentence is wrong, code and test are wrong together. The new test does not need the sentence: the number of a clone that holds S back equals that of a clone which has the same ledger, without the records of S that no remote has or gets, and holds nothing back. It needs no run and no page. In the model each of the four wrong counts breaks this as soon as a clone holds S back (2 states).
+- **`the_last_run_wins` with a held session.** It runs only in the world without one. It has to except a text that another clone's run left because of a comment that has been taken off since (row 47).
+
+## What changed
+
+Paths are relative to `/Users/tomas/experiments/gitregister/.work/model-comment2`. All files of round 2 were the same on `dev`, so nothing had to be brought over.
+
+- `verification/models/comment/Comment.tla`: the case, the constant `Said` (the sessions that a message names), the rule as decided, the sharper promises, rows 52 to 54. The header no longer calls R1, R2 and R5 proposals, since D91 has them.
+- `Comment.held.cfg`: a clone that has fetched the entry alone. `Comment.said.cfg` (new): the message names the session, runs without end. The other five have the line `Said = {}`.
+- `verification/models/README.md`: the rows of `comment`. They now name the property tests that exist in the implementer's copy; two are still to be written. Take only these rows.
+- `docs/plan/reports/MODEL-comment.md`: this round on top.
+
+D91 says "51 changes that bite, five configurations in the gate". It is 54 and six now.
+
+Lines for `verification/models.txt`. The first two replace the ones that are there. The third is new and adds about four and a half minutes to the full gate. The other three lines stay.
+
+```
+fast verification/models/comment/Comment.tla Comment.held.cfg 397000 TypeOK OneCommentInTheEnd ACommentIsThere TheLastRunWins ANewerTextIsLeft UnchangedSendsNothing ARunCreatesOnce OnlyOursIsReplaced ReportedIsThere HeldIsTakenOff
+full verification/models/comment/Comment.tla Comment.rest.cfg 1490000 TypeOK OneCommentInTheEnd ACommentIsThere TheLastRunWins ANewerTextIsLeft UnchangedSendsNothing ARunCreatesOnce OnlyOursIsReplaced ReportedIsThere HeldIsTakenOff ComesToRest
+full verification/models/comment/Comment.tla Comment.said.cfg 794000 TypeOK OneCommentInTheEnd ACommentIsThere TheLastRunWins ANewerTextIsLeft UnchangedSendsNothing ARunCreatesOnce OnlyOursIsReplaced ReportedIsThere HeldIsTakenOff ComesToRest
+```
+
+## Evidence
+
+`scripts/qa/tla.sh one verification/models/comment/Comment.tla <cfg>`, 2 workers, on the text that is in the copy, no error:
+
+| | Distinct states | Depth | Time |
+|---|---|---|---|
+| `Comment.held.cfg`: a clone begins to hold a session back; the other can have fetched its entry alone | 397,470 | 24 | 31 s |
+| `Comment.rest.cfg`: the session, runs without end, all promises and `ComesToRest` | 1,492,485 | 65 | 9 min 48 s |
+| `Comment.said.cfg`: the same with a session that a message names (new) | 794,799 | 65 | 4 min 33 s |
+| `Comment.cfg`: two clones, two runs, one thing that goes wrong; no held session | 361,698 | 34 | 31 s |
+| `Comment.ends.cfg`: that a run ends | 12,943 | 23 | 8 s |
+| `Comment.full.cfg`: three runs, ledgers that have diverged; no held session | 3,164,300 | 43 | 5 min 25 s |
+
+Other sizes, once by hand, all promises, no error. The scratch model has the same logic as the one in the copy; only comments differ.
+
+| | Distinct states | Depth | Time |
+|---|---|---|---|
+| `Comment.held.cfg` with a third run | 1,420,853 | 31 | 1 min 57 s |
+| `Comment.said.cfg` with three runs instead of runs without end | 517,732 | 31 | 49 s |
+| clones that have fetched the entry alone, or fetch it while the runs go on | 1,491,066 | 25 | 2 min 23 s |
+| clones that have fetched the entry alone, runs without end, with `ComesToRest` | 1,661,348 | 65 | 12 min 40 s |
+| one session with an entry in each of two clones, three runs | 955,161 | 31 | 1 min 43 s |
+| the session, of which a clone can have a part, and a ledger grows | 2,018,865 | 25 | 3 min 41 s |
+| the session, and one thing goes wrong | 8,297,932 | 35 | 18 min 16 s |
+
+The rows on held sessions, run again with one worker. "t": one thing has to go wrong as well.
+
+| | Change to the model | Fails | States |
+|---|---|---|---|
+| 41 | a comment that shows the session is left like any other | `HeldIsTakenOff` | 11 |
+| 42 | it is replaced, but a second one is spared | `HeldIsTakenOff` | 15 |
+| 43 | it is not replaced while a newer text is in another one | `HeldIsTakenOff` | 15 |
+| 44 | it goes also when a remote has the link | `ANewerTextIsLeft`, `ComesToRest` | 11, lasso |
+| 45 | no record of a held session counts (D81) | `ANewerTextIsLeft`, `TheLastRunWins` | 12, 13 |
+| 46 | two clones have a link that no remote has | `ANewerTextIsLeft`, `ComesToRest` | 12, lasso |
+| 47 | what R5 suspends is not excused | `OneCommentInTheEnd`, `TheLastRunWins` | 20, 17 |
+| 48 | a write that the forge performs late is not excused | `HeldIsTakenOff` | 18 t |
+| 49 | a text goes that names the session in any way | `ANewerTextIsLeft`, `ComesToRest` | 9, lasso |
+| 50 | a link goes that only another clone has | `ANewerTextIsLeft`, `ComesToRest` | 12, lasso |
+| 51 | the name of the AI model goes when no remote has an entry | `ComesToRest` | lasso |
+| **52** | an entry at a remote counts when only a link that no remote has names the session (D91 as first worded) | `ANewerTextIsLeft`, `TheLastRunWins` | 9, 13 |
+| **53** | an entry never counts without a link that counts, also when a message names the session | `ANewerTextIsLeft`, `TheLastRunWins` | 15, 13 |
+| **54** | every record of a held session counts (before D81) | `ANewerTextIsLeft`, `TheLastRunWins` | 9, 13 |
+
+## Not done / known gaps
+
+- Bounded, as before: two clones, and one session that is held back.
+- Not run again with this case: a session with a link of its own in each of two clones, and two sessions that two clones hold back (both without an error in round 2).
+- Rows 1 to 40 were not run again. They have no session that can be held back, and there the new definitions are the old ones: the three configurations without such a session have the same states as in round 2.
+- By argument only: tombstones (they count like entries) and the withdrawal of a held session's own link.
+- Not checked: a session that a message names, together with something that goes wrong.
+- `tla.sh fast` fails in my copy until the new line is in the list, because every `.cfg` needs one. I did not run it, nor `scripts/gate fast` (no cargo builds in this session). I read the implementer's tests and did not run them.
+
+## Needs a decision
+
+Nothing. If you want one sentence in §5.11 instead of the cases, this one says the same: "A clone that holds sessions back counts what a clone would count that has the same ledger, without the records of these sessions that no remote has or gets, and holds nothing back."
+
+## Out-of-scope observations
+
+- `count` in `mark.rs` and `held.rs` of the implementer's copy (as of 13:07) do what the rule says, also for tombstones and for records of a newer format. I read them; the two unit tests on this case are `an_entry_that_is_shared_for_another_commit_does_not_count` and `an_entry_counts_when_the_link_is_shared_or_a_message_names_it`.
+
+---
+
 # Round 2, 2026-12-27: after the audit of M5-10a
 
 **Result**

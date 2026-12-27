@@ -191,5 +191,7 @@ Must not change: formats (`docs/spec/FORMATS.md` is the architect's: a format qu
 
 109. **TLC when Java itself crashes** (modeler of `drain`, round 5b): once in more than 2,000 runs the JVM ended with SIGBUS one second into a run (Zulu 8 on Apple silicon); `scripts/qa/tla.sh one` then ends with status 134, so a gate can go red for it, and Java leaves `hs_err_pid<n>.log` beside the model. To do: one more try in `tla.sh` when Java crashed (not when TLC found an error), `-XX:ErrorFile=` in the run's own temporary directory, and a look at a newer Java for TLC in `flake.nix`.
 
+110. **A run on the build machine goes on when `scripts/remote` is stopped here** (seen 2026-12-27 with a gate that an implementer stopped): the command there has no terminal and hears nothing, the next run of that tree waits for cargo's lock behind it, and the architect had to stop it by process ID. To do: the script stops the far command when it is stopped itself (a trap that runs a kill for the far process group, or a terminal for the far side), with a trial.
+
 ## Out of scope
 New commands or flags. Performance work (M7-1). Linux (M7-4).

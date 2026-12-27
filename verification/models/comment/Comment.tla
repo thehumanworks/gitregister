@@ -4,8 +4,9 @@ The one comment that `git register forge comment` keeps on a merge request or pu
 
 WHAT IT MODELS
   ARCHITECTURE 5.11 ("How it is reached", for where a list ends; "forge comment" with "The protocol"; "Pipelines"),
-  5.5 (what a clone holds back), 7.5 (status 2), 4.3 (the ledger only grows); DECISIONS D69 and D81; REQ-FORGE-001 and
-  REQ-FORGE-002; the packets M5-10a and M5-10b (point 2). The rules, by the names that the table below uses:
+  5.5 (what a clone holds back), 7.5 (status 2), 4.3 (the ledger only grows); DECISIONS D69, D81 and D91;
+  REQ-FORGE-001 and REQ-FORGE-002; the packets M5-10a and M5-10b (point 2). ARCHITECTURE 5.11 has all of these rules;
+  docs/plan/reports/MODEL-comment.md says how they were found. By the names that the table below uses:
 
   R1  Of its own comments a run keeps the one with the smallest ID, and deletes the others. After it has created a
       comment it begins again at the listing, and after a replace that was answered "no such comment", too. It creates
@@ -23,17 +24,13 @@ WHAT IT MODELS
       of this model: rows 27 and 28 show what it gives.
   R5  Of a session that the clone holds back from every remote the comment shows the digits only. Of the records about
       it those count that another clone can have: what a remote has, as far as the clone's copies of the remotes'
-      ledgers say, and a withdrawal or a tombstone that goes there although the session is held back (5.5). A comment
-      of ours that shows a link of such a session which this clone has and no remote has is replaced, or deleted when
-      it is not the one that is kept, whatever its number: only this clone can have written it. The name of the AI
-      model beside a link is no such sign (row 51).
-
-  ARCHITECTURE 5.11 has all of this but for these, which docs/plan/reports/MODEL-comment.md proposes: what counts once
-  a page shows the created comment (R1, the last two sentences; rows 31 and 32); that a text from as many other
-  records stays, and the digest, without which an edit by hand would then stay, too (R2; row 40); a newer text in
-  another comment than the one that is kept (R2; rows 33 to 36 and 39); and R5 but for its first sentence (rows 41 to
-  51). By 5.11 no record of a session that is held back counts, and such a session stays in a comment that shows it
-  already.
+      ledgers say, and a withdrawal or a tombstone that goes there although the session is held back (5.5). An entry
+      or a tombstone among them counts only when a link or a withdrawal among them names the session for these
+      commits, or the message of a commit does. A link that only this clone has does not: a remote can have the entry
+      because of a link to an older commit, and then no other clone counts it here. A comment of ours that shows a
+      link of such a session which this clone has and no remote has is replaced, or deleted when it is not the one
+      that is kept, whatever its number: only this clone can have written it. The name of the AI model beside a link
+      is no such sign (row 51).
 
 THE WORLD
   One request on a forge that gitregister does not control, with its comments. Clones that each run the command, one
@@ -42,8 +39,12 @@ THE WORLD
   of them another clone can take steps, a person can change the page, a push can change the list of commits, a ledger
   can grow, and a clone can begin to hold a session back. The forge cuts the list into pages first and then leaves out
   what the account may not read, so a page can show fewer comments than it has room for while more follow (D81).
+  A remote has some of the records about such a session, in any combination: also the entry alone.
 
 WHAT IS PROMISED, AND WHEN
+  Which of two texts is older is judged by the ledgers that they were made from, as far as another clone can have
+  them, and not by the number that the rule gives (IsOlder). So a rule that counts too much breaks a promise, and so
+  does one that counts too little (rows 45 and 52 to 54).
   OneCommentInTheEnd, ACommentIsThere and TheLastRunWins speak of the moments when no run of the account is at work.
   The forge performs a write also when the comment has changed since it was read, so four things suspend them:
     - a comment of ours was changed by something else than a run at work, that is by a person, or by a write which the
@@ -69,9 +70,11 @@ WHAT IT LEAVES OUT, AND WHY THAT IS SAFE
   - What the comment says. A text stands for its list of commits and the records it was made from; it shows the links
     that are not withdrawn, and by an entry the name of the AI model. That the same list and the same records give the
     same bytes, the digest, and the cut at 60,000 bytes belong to the tests.
-  - That a link of a session which a clone holds back is withdrawn. A withdrawal that goes to a remote all the same
-    counts like any other record (R5). A text that does not list the session any more shows nothing that has to go,
-    and stays by its number like any other.
+  - A link to a commit outside of this request. It is no record here; that a remote can have the entry of a session and
+    no link of it is all that comes of it.
+  - That a link of a session which a clone holds back is withdrawn, or that such a session is purged. A withdrawal that
+    goes to a remote all the same counts like a link that a remote has, and a tombstone like an entry (R5). A text that
+    does not list the session any more shows nothing that has to go, and stays by its number like any other.
   - What the program cannot use: a list that it cannot read whole, a refusal, no answer in time. The run ends with
     status 2 and sends nothing more, which is IsCutShort and can come at every step. `--dry-run` is a run that is cut
     short before its first write.
@@ -99,17 +102,19 @@ THE CONSTANTS (Comment.cfg)
                        Three states of one ledger. The first and the last show the same, because the link is withdrawn
                        in the last, but they were not made from the same number of records.
   Private = {}         No session that can be held back.
+  Said = {}            So no message of a commit names one.
   PageSize = 2         100 in the product. With two a page can be short, and a comment can move to the page before.
   MaxRuns = 2          At once, or one after the other.
   MaxTrouble = 1       One thing that goes wrong is enough for every row.
   MaxGrowth = 0        Each clone keeps its ledger.
   Comment.ends.cfg checks that a run ends, without trouble. Comment.full.cfg has a third run, "the next one", and a
   fourth ledger that neither contains the others nor is contained in them. Comment.held.cfg has one session with two
-  links and an entry that a clone can hold back, and nothing that goes wrong; Comment.rest.cfg the same with runs
-  without end, for ComesToRest. What was checked once by hand is in the report: pages of one comment, three clones at
-  once, two things that go wrong, a ledger that grows, two sessions that two clones hold back, one session with a link
-  or an entry of its own in each of two clones, and one with one thing that goes wrong. No configuration has a state
-  constraint.
+  links and an entry that a clone can hold back, a clone that has fetched the entry alone, and nothing that goes wrong.
+  Comment.rest.cfg has the same session and runs without end, for ComesToRest. Comment.said.cfg has runs without end,
+  too, and a session that the message of a commit names. What was checked once by hand is in the report: pages of one
+  comment, three clones at once, two things that go wrong, a ledger that grows, two sessions that two clones hold back,
+  one session with a link or an entry of its own in each of two clones, and one with one thing that goes wrong. No
+  configuration has a state constraint.
 
 CHANGES THAT BITE
   The change to this model, the property that fails, the states of the shortest trace (one worker; the states before a
@@ -142,8 +147,8 @@ CHANGES THAT BITE
    13  a body that differs in the hidden line only is not sent            TheLastRunWins            14
    14  the list of commits is asked for before the comments               ANewerTextIsLeft          12
    15  an equal body is sent                                              UnchangedSendsNothing      7
-   33  only the comment that is kept is asked for its number, as          ANewerTextIsLeft           7
-       specified                                                        t TheLastRunWins            14
+   33  only the comment that is kept is asked for its number              ANewerTextIsLeft           7
+       (before D91)                                                     t TheLastRunWins            14
    34  a run that finds a newer text sends nothing at all                 OneCommentInTheEnd        19
    35  it keeps the newest and deletes the others                         ACommentIsThere           16
    38  it puts the newest text into the one that it keeps, and          t nothing fails
@@ -165,6 +170,7 @@ CHANGES THAT BITE
    44  it goes also when a remote has the link                            ANewerTextIsLeft          11
                                                                           ComesToRest            lasso
    45  no record of a session that is held back counts (D81)              ANewerTextIsLeft          12
+                                                                          TheLastRunWins            13
    46  two clones have a link that no remote has: a copied directory      ANewerTextIsLeft          12
                                                                           ComesToRest            lasso
    47  what R5 suspends is not excused                                    OneCommentInTheEnd        20
@@ -181,6 +187,13 @@ CHANGES THAT BITE
        on has one, too (Ledgers = {{"link"}, {"link", "s1",
        "entry"}, {"link", "s1", "entry2"}, {"link", "void", "s1",
        "entry2"}})
+   52  an entry that a remote has counts when only a link that no         ANewerTextIsLeft           9
+       remote has names the session here (D91 as first worded)            TheLastRunWins            13
+   53  an entry never counts without a link that counts, also when        ANewerTextIsLeft          15
+       the message of a commit names the session (Private, Said and       TheLastRunWins            13
+       Ledgers of Comment.said.cfg)
+   54  every record of a session that is held back counts (before         ANewerTextIsLeft           9
+       D81)                                                               TheLastRunWins            13
    whose comment it is
    17  the account is not compared                                        OnlyOursIsReplaced         8
    18  the first line is not compared                                     OnlyOursIsReplaced         5
@@ -216,13 +229,16 @@ EXTENDS Naturals, Sequences, FiniteSets
 CONSTANTS
   Clones,      \* who runs the command, as numbers from 1
   Ledgers,     \* the ledgers that a clone can have: sets of records about the commits and sessions of this request
-  Private,     \* the sessions that a clone can hold back, each as the set of the records about it: links and "entry"
+  Private,     \* the sessions that a clone can hold back, each as the set of the records about it: links and entries
+  Said,        \* those of them that the message of a commit of this request names
   PageSize,    \* how many comments a page of the forge's list has room for
   MaxRuns,     \* how many runs begin in all
   MaxTrouble,  \* how many things go wrong in all: a run is cut short, a list lacks a comment, a person changes the page
   MaxGrowth,   \* how often a ledger grows in all
   MaxHeld,     \* how often a clone begins to hold a session back in all
   Endless      \* whether runs begin without end. If not, MaxRuns of them
+
+ASSUME Said \subseteq Private
 
 VARIABLES
   forge,       \* the request's comments, in the order in which they were made. The ID of a comment is its place here
@@ -245,16 +261,22 @@ Accounts == {"me", "other"}
 
 \* "The comment lists the request's commits (as the forge gives them) with, for each, the sessions linked here" (5.11).
 \* records: those that the body was made from and that count. digits: the sessions of which it holds "nothing beyond
-\* the digits".
-Text(l, records) == [list |-> l, records |-> records, digits |-> {}]
+\* [their] digits". from: what its clone had about this request, as far as another clone can have it. It is kept for the
+\* promises only; no step reads it. Under R5 it is the same as records; the changes of rows 45 and 52 to 54 make the two
+\* differ.
+Text(l, records) == [list |-> l, records |-> records, digits |-> {}, from |-> records]
 
 \* What a person leaves of a comment that they edit, or write themselves: it has no hidden line, or a digest that does
 \* not fit (R2).
 Edited == Text(0, {})
-Texts  == {Edited} \cup [list : {1, 2}, records : SUBSET UNION Ledgers, digits : SUBSET Private]
+Texts  == {Edited} \cup [list : {1, 2}, records : SUBSET UNION Ledgers, digits : SUBSET Private,
+                         from : SUBSET UNION Ledgers]
 
-\* What a reader sees of the records. "void" withdraws "link" (4.3), and the session is not listed any more. "entry" is
-\* that of a session's transcript: it gives the AI model's name in the line of a link.
+\* The entries of a session's transcripts. The second is made in another clone, in which the same session goes on.
+Entries == {"entry", "entry2"}
+
+\* What a reader sees of the records. "void" withdraws "link" (4.3), and the session is not listed any more. An entry
+\* gives the AI model's name in the line of its session.
 Shown(t) == LET seen == t.records \ UNION t.digits
             IN IF "void" \in seen THEN seen \ {"link", "void"} ELSE seen
 
@@ -266,18 +288,31 @@ Number(t)     == Cardinality(t.records)
 HasMore(t, u) == t.list = u.list /\ Number(t) > Number(u)
 
 \* For the promises. Of two ledgers of which neither contains the other, none is older, and the text of either is right.
-IsOlder(t, u) == t.list < u.list \/ (t.list = u.list /\ t.records # u.records /\ t.records \subseteq u.records)
+IsOlder(t, u) == t.list < u.list \/ (t.list = u.list /\ t.from # u.from /\ t.from \subseteq u.from)
 
-\* What clone c would write now. R5: of the records about a session that it holds back those count that a remote has:
-\* another clone can have them.
-Made(c) == LET digits == {t \in held[c] : t \cap ledger[c] # {}}
-           IN [list |-> list, records |-> ledger[c] \ ((UNION digits) \ shared), digits |-> digits]
+\* Which of these records are about this request: "the links and withdrawals of these commits, and the entries and
+\* tombstones of the sessions named" (5.11), by one of these links or by the message of a commit. An entry can be there
+\* because of a link to an older commit, which is no commit of this request.
+About(records) ==
+  records \ UNION {t \cap Entries : t \in {s \in Private \ Said : s \cap records \subseteq Entries}}
+
+\* R5: what another clone can have of the ledger of clone c. Not what is about a session that c holds back, unless a
+\* remote has it.
+ForOthers(c) == ledger[c] \ ((UNION held[c]) \ shared)
+
+\* What clone c would write now. R5: those records count that would be about this request in another clone, too. So a
+\* link that no remote has names no session there, and the entry of such a session does not count (row 52). Of a session
+\* that c holds back the comment has the digits, when a link here or a message names it.
+Made(c) == [list    |-> list,
+            records |-> About(ForOthers(c)),
+            digits  |-> {t \in held[c] : t \in Said \/ ~(t \cap ledger[c] \subseteq Entries)},
+            from    |-> About(ForOthers(c))]
 
 \* R5: what this clone has of the sessions that it holds back, and no remote has. When the text there shows a link of
 \* these, this clone wrote it, before it held the session back. An entry is no such sign: a second clone in which the
 \* session goes on has one that looks the same.
 Alone(c)              == (ledger[c] \cap UNION held[c]) \ shared
-HasToGo(there, alone) == (alone \ {"entry"}) \cap Shown(there) # {}
+HasToGo(there, alone) == (alone \ Entries) \cap Shown(there) # {}
 
 \* R2: a run replaces no text that was made for the same list from more records than it has, or from as many. As many
 \* are the same ones, and "an equal body is not sent" (5.11), or they are others.
@@ -285,7 +320,7 @@ IsLeft(there, mine, alone) == there.list = mine.list /\ Number(there) >= Number(
 
 \* For the promises: a text without what one of these clones has to take off the page.
 Rest(there, clones) ==
-  [there EXCEPT !.records = @ \ UNION {Alone(c) : c \in {d \in clones : HasToGo(there, Alone(d))}}]
+  [there EXCEPT !.from = About(@ \ UNION {Alone(c) : c \in {d \in clones : HasToGo(there, Alone(d))}})]
 
 ----------------------------------------------------------------------------
 (* What the forge offers: a list of comments in pages, and three writes *)
@@ -377,7 +412,8 @@ ReadsPage(c) ==
 Kept(found) == Oldest(DOMAIN found)
 Leaves(found, mine, alone) == LET there == found[Kept(found)] IN IF IsLeft(there, mine, alone) THEN there ELSE mine
 
-\* R2: the others that were made from more records than that. The specification asks only the one that is kept.
+\* R2: the others that were made from more records than that. "It does not delete one that was made for the same list
+\* from more records than the text that would stay in the first" (5.11).
 Newer(found, mine, alone) ==
   {i \in DOMAIN found \ {Kept(found)} : HasMore(found[i], Leaves(found, mine, alone)) /\ ~HasToGo(found[i], alone)}
 
@@ -571,7 +607,7 @@ LeavesTwo(c) == Known(c) # None /\ Newer(Known(c), Ending(c), Hides(c)) # {}
 \* R5: that newer text is its own. Its clone holds a session back since the run made it, and an entry that no remote has
 \* does not count any more.
 LeavesItsOwn(c) ==
-  LeavesTwo(c) /\ \E i \in Newer(Known(c), Ending(c), Hides(c)) : Known(c)[i].records \cap Hides(c) # {}
+  LeavesTwo(c) /\ \E i \in Newer(Known(c), Ending(c), Hides(c)) : Known(c)[i].from \cap Hides(c) # {}
 
 \* What the last page that showed comment i to the run of clone c said of it, or else what the run wrote.
 Seen(c, i) == IF i \in DOMAIN run[c].shown THEN run[c].shown[i] ELSE run[c].found[i]
@@ -611,8 +647,8 @@ Measured ==
 \* newer text in the second. Two runs at once leave the last when the newer one is cut short after its create, so
 \* OneCommentInTheEnd is not due there. Clones of one account are told apart by their ledgers only, so one of each two
 \* mirrored cases is enough; clones of two accounts have nothing to do with each other, so equal ledgers are enough.
-\* shared: what two clones have went over a remote; an entry goes there only where a link of its session does (5.5); and
-\* what no clone has makes no difference while no ledger grows.
+\* shared: what two clones have went over a remote; what no clone has makes no difference while no ledger grows. A
+\* remote can have an entry and no link of this request: the entry went there with a link to an older commit (5.5).
 Hidden == Written("other", "hidden", Edited)
 Most   == LET open == {records \in Ledgers : \A t \in Private : t \cap records = {}}
           IN CHOOSE records \in open : \A others \in open : Cardinality(others) <= Cardinality(records)
@@ -627,7 +663,6 @@ Init ==
                    IF account[c] = account[d] THEN ~(f[d] \subseteq f[c] /\ f[d] # f[c]) ELSE f[c] = {} /\ f[d] = {}}
   /\ shared \in {some \in SUBSET UNION Private :
                    /\ \A c, d \in Clones : c # d => ledger[c] \cap ledger[d] \cap UNION Private \subseteq some
-                   /\ \A t \in Private : t \cap some # {"entry"}
                    /\ MaxGrowth = 0 => some \subseteq UNION {ledger[c] : c \in Clones}}
   /\ held = [c \in Clones |-> {}]
   /\ run = [c \in Clones |-> Resting]

@@ -81,5 +81,10 @@ The copy is `.work/accept-m510a` (today's `dev` with parts A and points 10, 12 t
 
 Files, for point 7 (2026-12-27, the implementer's question): `crates/host/src/forge.rs` and `crates/host/tests/host/forge.rs` join the list for one thing. `Answer` gets `has_next: Option<bool>` (none without a `Link` header, else whether one of its links has `rel="next"`), read from the headers of `gh`, `glab` and `curl` (which is asked to print them; the head of a proxy or of a `100 Continue` before the real one is skipped; the status still comes from the last line). No address out of a header is kept, followed, printed or logged; the next page is asked for by its number; the headers count towards the limit of an answer. Tests: the name in any case, several `Link` headers, a header with `rel="next"` among other relations, no header, a head before the real one, headers over the limit.
 
+## Part B, after the model's round 2b (2026-12-27; `docs/plan/reports/MODEL-comment.md`, on top)
+The rule of point 16 holds as decided and built; D91 point 3 as first worded fails in the model after 9 states, and so do "no entry counts without a link that counts" and "every record of a held session counts". Two tests more, because the promises of the tests compare what `Knows::counted` gives, which is the test's own copy of the sentence:
+19. `a_clone_that_holds_back_counts_as_another_does` (new, `// model: Comment.TheLastRunWins`): the number of a clone that holds a session back equals that of a clone which has the same ledger without the records of that session that no remote has or gets, and holds nothing back (ARCHITECTURE §5.11, "In one sentence"). It needs no run and no page. See it fail with each of the three wrong counts (rows 52 to 54 of the report).
+20. `the_last_run_wins` also runs in the world with a held session; it excepts a text that another clone's run left because of a comment that has been taken off since (row 47).
+
 ## Out of scope
 The pipeline files (M5-10b). Review threads, status checks, labels. A live run against a real forge (the owner's decision).
