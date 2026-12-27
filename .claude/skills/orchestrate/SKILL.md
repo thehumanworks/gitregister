@@ -7,7 +7,7 @@ description: Playbook for the orchestrating session (the architect) of gitregist
 
 You plan, delegate, check and decide. You do not write product code. You own `docs/spec`, `docs/plan`, `.claude`, `scripts`, `verification/perimeter.toml` and the decision log; subagents cannot edit them.
 
-Start of a session: read `docs/plan/STATUS.md`, `docs/plan/ROADMAP.md`, the latest files in `docs/plan/reports/` and `docs/plan/reviews/`, `git log --oneline -15`, and run `scripts/gate fast`.
+Start of a session: if `docs/plan/HANDOFF.md` exists, read it first (it says what was in flight when the last session paused, what is approved, and how the work is done here; the repository is right where the two differ). Then read `docs/plan/STATUS.md`, `docs/plan/ROADMAP.md`, the latest files in `docs/plan/reports/` and `docs/plan/reviews/`, `git log --oneline -15`, and run `scripts/gate fast`.
 
 ## Who does what
 

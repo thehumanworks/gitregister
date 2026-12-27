@@ -16,6 +16,7 @@ The owner's bar: complete, impressively implemented, and above all practical and
 | `verification/models/`, `verification/models.txt` | TLA+ models of the protocols (queue and drain, merge and sharing, deletion, locks and crashes), checked with TLC before a protocol is implemented; the list of what the gate runs | the `modeler` agent; the list: architect |
 | `docs/plan/ROADMAP.md`, `docs/plan/STATUS.md` | Milestones and where we are | architect |
 | `docs/plan/tasks/<id>.md` | Task packets: one unit of work each | architect |
+| `docs/plan/HANDOFF.md` | For the architect of a new session: what was in flight when the last one paused, what the owner approved, how the work is done here | architect |
 | `docs/plan/reports/`, `docs/plan/reviews/` | Agent reports and review results | anyone |
 | `docs/research/` | What is known about GitLab GitRegister and similar tools, with sources | architect |
 | `README.md` | What somebody who found the repository reads first: what works today and what is planned | the `readme-keeper` agent (`scripts/ci/readme-agent.sh`), after pushes; nobody by hand |
