@@ -218,8 +218,10 @@ impl Host for Watched {
 
     fn read_file(&mut self, path: &str, limit: u64) -> Result<Vec<u8>, HostError> {
         let is_keep = path.contains("/objects/pack/") && path.ends_with(".keep") && limit <= 64;
+        // What can name a commit and is no ref.
+        let names = path.ends_with("/store.git/HEAD") || path.contains("/store.git/logs/");
         assert!(
-            is_keep,
+            is_keep || names,
             "the store reads {path}, and a report of a crash least of all"
         );
         self.meets(path)?;
@@ -264,8 +266,13 @@ impl Host for Watched {
         panic!("the store writes no log")
     }
 
-    fn rename(&mut self, _: &str, _: &str) -> Result<(), HostError> {
-        panic!("the store renames no file")
+    fn rename(&mut self, from: &str, to: &str) -> Result<(), HostError> {
+        // The only one is that of an index that Git has made.
+        assert!(from.contains("/objects/pack/tmp_idx_") && to.ends_with(".idx"));
+        self.pass(format!("rename {from}"), |host, whole| match whole {
+            true => host.rename(from, to),
+            false => Ok(()),
+        })
     }
 
     fn remove_file(&mut self, path: &str) -> Result<(), HostError> {

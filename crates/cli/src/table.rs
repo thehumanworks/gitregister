@@ -29,6 +29,7 @@ pub enum Action {
     Fetch,
     Sync,
     Forge,
+    Purge,
     Uninstall,
     Hook,
     Drain,
@@ -419,6 +420,17 @@ pub const DRY_LINKS: Opt = Opt {
     value: None,
     repeats: false,
     summary: "Say which links would be recorded, and record none of them",
+};
+
+/// A remote where a deletion waits and that is not tried any more.
+pub const GIVE_UP: Opt = Opt {
+    name: "--give-up",
+    value: Some(Place {
+        name: "remote",
+        kind: Kind::Text,
+    }),
+    repeats: false,
+    summary: "Stop trying at <remote>; what it holds stays there",
 };
 
 /// Whether `sync` takes a replaced or missing history as the new start.
@@ -941,6 +953,22 @@ pub const COMMANDS: &[Command] = &[
             "The request's commits need not be in this clone, but their links have to be: 'fetch' gets those that others shared. What the forge no longer lists, a commit without a link and a pair that 'unlink' withdrew are named and left out. Of a request that was merged by rebase only the last commit is linked; 'resolve' looks for the others.",
             "It asks with 'gh' or 'glab', which have your login, or else with 'curl' and the token in GH_TOKEN or GITHUB_TOKEN (GH_ENTERPRISE_TOKEN for a GitHub of your own) or in GITLAB_TOKEN. The project, commit IDs and the numbers of requests are all that is sent.",
             "The remote is the only one, or 'origin'; --remote names another. On github.com, gitlab.com and the server of a pipeline nothing else is needed. For another host set register.forge to github or gitlab in this repository (a value in your own configuration does not count for it), because no host is guessed by its name. The value 'none' switches the forge commands off, also from your own configuration; the setting of the repository itself comes last.",
+        ],
+    },
+    Command {
+        name: "purge",
+        action: Action::Purge,
+        purpose: Purpose::Sharing,
+        is_daily: false,
+        summary: "Delete a session here and on remotes",
+        positionals: &[SESSION],
+        options: &[DRY_RUN, GIVE_UP],
+        json: true,
+        help: &[
+            "Deletes the transcript from this clone and from every remote that may have it, at once and for good. That the session was purged stays recorded: it is never captured, shown or shared again, also in the clones of others from their next 'fetch' or 'sync' on.",
+            "A session is named by its key, which is the agent, a colon and the agent's own ID (my-agent:run_42), or by at least 8 digits of its session ID. A key that is not recorded here is purged too, and then never recorded.",
+            "It needs no 'share', and sends the session's ID and the time. When a remote was not done the exit status is 2: run it again, or 'sync', to finish. --dry-run says what would be deleted and asks no remote. For a remote that will never answer again there is --give-up: nothing is deleted there.",
+            "The agent's own file of the session is not touched, nor what a server keeps of deleted data or in backups.",
         ],
     },
     Command {

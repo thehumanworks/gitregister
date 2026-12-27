@@ -12,6 +12,7 @@ pub mod commits;
 pub mod consent;
 mod file;
 mod one_place;
+pub mod purge;
 mod push;
 pub mod receive;
 mod remote_error;

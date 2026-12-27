@@ -41,6 +41,28 @@ pub(super) struct Basis {
     pub ledger: Option<CommitId>,
 }
 
+/// What a push rests on. It is looked at once more just before the push.
+#[derive(Clone, Copy)]
+pub(super) enum Rests<'a> {
+    /// What the user agreed to share.
+    Consent(&'a Basis),
+    /// The removal of a session that the user asked for. That needs no consent (ARCHITECTURE section 5.6), but a remote that is
+    /// fit for a push and still in the place where it was looked at.
+    Removal(&'a Remote),
+}
+
+impl Rests<'_> {
+    pub(super) fn place(&self) -> &Remote {
+        match self {
+            Rests::Consent(basis) => &basis.place,
+            Rests::Removal(place) => place,
+        }
+    }
+}
+
+/// Where a remote is, when it may be pushed to. Otherwise the reason, with the place as far as it can be told.
+pub(super) type Place = Result<Remote, (Option<Remote>, String)>;
+
 /// Whether something may be sent.
 pub(super) enum Answer {
     /// What these decisions allow.
@@ -57,14 +79,7 @@ impl Run<'_> {
         let set = settings.of(self.remote);
         let consent = self.files.consent(machine);
         let consent = consent.map_err(|error| self.of_host(error))?;
-        let place = match Transport::new(machine, self.layout).remote(self.remote) {
-            Ok(place) => match refusal(self.remote, &place) {
-                None => Ok(place),
-                Some(refusal) => Err((Some(place), refusal)),
-            },
-            Err(TransportError::Refused(refusal)) => Err((None, refusal.to_string())),
-            Err(error) => return Err(self.of_transport(error)),
-        };
+        let place = self.place(machine)?;
         let agreed = consent
             .as_ref()
             .map_or(Level::None, |consent| consent.level());
@@ -134,17 +149,36 @@ impl Run<'_> {
         })
     }
 
+    /// Where the remote is now, and whether it may be pushed to whatever was agreed to.
+    pub(super) fn place(&self, machine: &mut impl Machine) -> Result<Place, Stop> {
+        match Transport::new(machine, self.layout).remote(self.remote) {
+            Ok(place) => Ok(match refusal(self.remote, &place) {
+                None => Ok(place),
+                Some(refusal) => Err((Some(place), refusal)),
+            }),
+            Err(TransportError::Refused(refusal)) => Ok(Err((None, refusal.to_string()))),
+            Err(error) => Err(self.of_transport(error)),
+        }
+    }
+
     /// Asks once more, just before something is sent, and with the lock where the push takes one. When the answer is not
-    /// what the selection rests on, the run starts again, and says what holds then.
+    /// what the push rests on, the run starts again, and says what holds then.
     pub(super) fn still_open(
         &self,
         machine: &mut impl Machine,
-        basis: &Basis,
+        rests: Rests<'_>,
     ) -> Result<(), Ended> {
-        match self.gate(machine).map_err(Ended::here)?.answer {
-            Answer::Open(now) if now == *basis => Ok(()),
-            _ => Err(Ended::Moved),
-        }
+        let is_open = match rests {
+            Rests::Consent(basis) => {
+                let answer = self.gate(machine).map_err(Ended::here)?.answer;
+                matches!(answer, Answer::Open(now) if now == *basis)
+            }
+            Rests::Removal(before) => {
+                let now = self.place(machine).map_err(Ended::here)?;
+                now.is_ok_and(|now| now == *before)
+            }
+        };
+        is_open.then_some(()).ok_or(Ended::Moved)
     }
 }
 

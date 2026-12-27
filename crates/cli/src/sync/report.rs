@@ -7,6 +7,7 @@ use register_core::sync::transport::shown_url;
 use register_core::sync::{Held, Item, Level, Why};
 use register_render::terminal::Safe;
 
+use super::removal::Waited;
 use super::synced::{Published, Synced};
 use super::view;
 use crate::output::{Answer, integer, object};
@@ -20,7 +21,8 @@ pub fn answer(done: &[Synced], is_dry: bool, program: &str) -> Answer {
     let remotes = done.iter().map(|one| Json::Object(members(one)));
     let notes = done.iter().flat_map(|one| {
         let named = |note| format!("{}: {note}", one.received.remote.as_str());
-        one.notes.iter().map(named)
+        let merged = one.received.merge.iter().flat_map(|merge| &merge.notes);
+        one.notes.iter().chain(merged).map(named)
     });
     let mut answer = Answer {
         json: vec![
@@ -226,6 +228,7 @@ fn lines(done: &Synced, is_dry: bool, program: &str) -> Vec<String> {
             false => lines.extend([format!("  fetch: {fetch}"), format!("  push: {push}")]),
         }
     }
+    lines.extend(done.waited.iter().map(of_waited));
     let level = match done.level {
         Level::None => String::new(),
         level => format!(" (level {})", level.as_str()),
@@ -284,6 +287,22 @@ fn lines(done: &Synced, is_dry: bool, program: &str) -> Vec<String> {
     }
     lines.extend(of_held(done, is_dry, program));
     lines
+}
+
+/// What became of a deletion that waited for the remote.
+fn of_waited(waited: &Waited) -> String {
+    match waited {
+        Waited::Left(session) => format!(
+            "  deletion of {}: waits, and a run would finish it first",
+            session.as_str()
+        ),
+        Waited::Tried(removed) => format!(
+            "  deletion of {}: {}",
+            removed.session.as_str(),
+            removed.ending.as_str()
+        ),
+        Waited::Not(_) => "  a deletion that waits: not tried".to_string(),
+    }
 }
 
 fn short(id: &str) -> &str {

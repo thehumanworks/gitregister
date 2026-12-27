@@ -19,6 +19,10 @@ fn shape(args: &[String]) -> String {
             "^<id>".to_string()
         } else if arg.starts_with("refs/register/sessions/") {
             "<session ref>".to_string()
+        } else if arg.contains("/objects/pack/tmp_idx_pack-7-") {
+            "<new index>".to_string()
+        } else if arg.ends_with("/objects/pack/pack-7.pack") {
+            "<pack>".to_string()
         } else {
             arg.clone()
         }
@@ -49,6 +53,9 @@ fn the_store_runs_these_commands_and_no_other() {
     store.ledger_head().unwrap();
     store.session_refs().unwrap();
     store.ledger_paths(&first).unwrap();
+    let packs = format!("{}/objects/pack", layout.store());
+    std::fs::create_dir_all(&packs).unwrap();
+    std::fs::write(format!("{packs}/pack-7.pack"), "PACK").unwrap();
     store.tidy(Locked::Unsupported).unwrap();
     store.tidy_undisturbed().unwrap();
     store.leftovers(Locked::Held).unwrap();
@@ -94,6 +101,7 @@ fn the_store_runs_these_commands_and_no_other() {
         "for-each-ref --format=%(refname) %(objectname) refs/register/tmp",
         "for-each-ref --format=%(refname) %(objectname) refs/register/tmp refs/register/ledger",
         "for-each-ref --format=%(refname) %(objectname) refs/register/tmp refs/register/ledger <session ref>",
+        "index-pack --no-rev-index -o <new index> <pack>",
         "ls-tree -r -z -l <id>",
         "ls-tree -r -z <id>",
     ];

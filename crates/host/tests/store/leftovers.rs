@@ -46,7 +46,7 @@ const LEFT_FILES: [(Leftover, &str); 17] = [
 ];
 
 /// What looks like it and is not.
-const OTHER_FILES: [(&str, &str); 13] = [
+const OTHER_FILES: [(&str, &str); 15] = [
     ("objects/pack/pack-2.keep", ""),
     ("objects/pack/pack-3.keep", "reason\n"),
     ("objects/pack/pack-4.keep", "fast-import\n"),
@@ -55,6 +55,8 @@ const OTHER_FILES: [(&str, &str); 13] = [
         "fast-import, and many more words that say why somebody keeps this pack",
     ),
     ("objects/pack/pack-2.pack", "fast-import"),
+    ("objects/pack/pack-2.idx", ""),
+    ("objects/pack/other.pack", ""),
     ("objects/pack/keep", "fast-import"),
     ("objects/ab/keep.keep", "fast-import"),
     ("objects/ab/lock.lock", ""),
@@ -90,6 +92,7 @@ fn counts(found: &Leftovers) -> Vec<(Leftover, usize)> {
         PackedRefsLock,
         GcLock,
         UnfinishedPack,
+        PackWithoutIndex,
         UnfinishedObject,
         Keep,
         CrashReport,

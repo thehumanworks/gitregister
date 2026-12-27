@@ -28,6 +28,12 @@ pub(super) const REMOTE_REFS: &str = "refs/register/remotes";
 /// Where all refs of the register are.
 pub(super) const REFS: &str = "refs/register";
 
+/// Where every ref is, whoever made it.
+pub(super) const ALL_REFS: &str = "refs";
+
+/// Where the refs are that this version makes.
+pub(super) const OF_REGISTER: [&str; 4] = [LEDGER_REF, SESSION_REFS, REMOTE_REFS, TEMP_REFS];
+
 /// What Git listed.
 #[derive(Default)]
 pub(super) struct Found {
@@ -35,6 +41,8 @@ pub(super) struct Found {
     pub(super) refs: BTreeMap<String, CommitId>,
     /// The refs where the temporary ones are whose names this version does not make. They are not among `refs`.
     pub(super) strange: Vec<(Vec<u8>, CommitId)>,
+    /// The refs elsewhere whose names are no text. They are not among `refs` either.
+    pub(super) not_utf8: Vec<(Vec<u8>, CommitId)>,
 }
 
 impl Found {
@@ -49,7 +57,7 @@ impl Found {
                 self.refs.insert(name.to_string(), id);
             }
             _ if is_temporary => self.strange.push((name.to_vec(), id)),
-            _ => {}
+            _ => self.not_utf8.push((name.to_vec(), id)),
         }
         Some(())
     }
@@ -208,7 +216,7 @@ impl<H: Host> Store<'_, H> {
             }
             // Git complains about some ref. It matters only when it is one of these.
             for name in names.iter().filter(|name| !found.refs.contains_key(**name)) {
-                if ![TEMP_REFS, SESSION_REFS, REMOTE_REFS].contains(name) {
+                if ![TEMP_REFS, SESSION_REFS, REMOTE_REFS, ALL_REFS].contains(name) {
                     let alone = self.find_some(&[&exactly(name)])?;
                     check_absent(name, &alone)?;
                 }

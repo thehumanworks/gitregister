@@ -324,6 +324,8 @@ impl Applied {
         let Some(family) = self.round.families.get(main) else {
             return Err((Operation::Capture, Kind::Unreadable, None));
         };
+        // Nothing of a purged session is looked at, so nothing can be wrong with it. A session that it started is one of its own,
+        // and may not be purged: the event is what brings its capture, so it waits for that.
         for (session, looked) in family.members(main) {
             if let Some(fault) = looked.failed() {
                 return Err(failed_capture(session, Kind::from(fault)));

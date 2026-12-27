@@ -31,6 +31,19 @@ type OnQuestion = Box<dyn FnMut(&str) -> Output>;
 /// What another program does at a call about a file, given its path.
 type OnPath = Box<dyn FnMut(&str)>;
 
+/// How the answer of a command of Git is lost.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Lost {
+    /// Git is killed after its work.
+    Killed,
+    /// It ends without a word.
+    Silent,
+    /// The same, and nothing is heard from a remote after it either.
+    Away,
+    /// The same, but the remote answers from the second time on that it is asked.
+    Briefly,
+}
+
 pub struct Disturbed {
     host: RealHost,
     /// Nanoseconds since 1970.
@@ -38,6 +51,10 @@ pub struct Disturbed {
     /// The fault, and at which call from 1 on.
     pub fault: Option<(usize, Fault)>,
     pub calls: usize,
+    /// The fault at a write instead, from 1 on: a command of Git that writes here or on a remote, or a file.
+    pub at_write: Option<(usize, Fault)>,
+    /// How many of these there were.
+    pub writes: usize,
     /// What another program does just before this call, from 1 on.
     pub before_call: Option<(usize, Box<dyn FnMut()>)>,
     /// What looks on before each call.
@@ -106,6 +123,15 @@ pub struct Disturbed {
     pub before_refusal: Option<Box<dyn FnOnce()>>,
     /// A program that a command may ask for and that is not there.
     pub lacks: Option<&'static str>,
+    /// A word of a command of Git that does its work and whose answer is lost, how many of them are answered before, and how it
+    /// is lost.
+    pub loses: Option<(&'static str, usize, Lost)>,
+    /// What happens before each push.
+    pub before_push: Option<Box<dyn FnMut()>>,
+    /// How the connection to every remote is lost since then: a look ends without a word.
+    is_cut: Option<Lost>,
+    /// A part of the path of a file that is the last thing which is written: the process ends then.
+    pub ends_after_writing: Option<&'static str>,
     /// A part of the path of files that cannot be removed or renamed.
     pub keeps: Option<&'static str>,
     /// The end of the path of a directory that cannot be listed: for a failure, or because it has too many entries.
@@ -134,6 +160,8 @@ impl Disturbed {
             now: 1_800_000_000_000_000_000,
             fault: None,
             calls: 0,
+            at_write: None,
+            writes: 0,
             before_call: None,
             before_each: None,
             starts: false,
@@ -168,6 +196,10 @@ impl Disturbed {
             refuses: None,
             before_refusal: None,
             lacks: None,
+            loses: None,
+            before_push: None,
+            is_cut: None,
+            ends_after_writing: None,
             keeps: None,
             unlisted: None,
             unwritten: None,
@@ -217,6 +249,16 @@ impl Disturbed {
                 gone
             }
             _ => gone,
+        }
+    }
+
+    /// Counts the next call as a write, and disturbs it when it is the one.
+    fn counts_write(&mut self) {
+        self.writes += 1;
+        if let Some((at, fault)) = self.at_write
+            && at == self.writes
+        {
+            self.fault = Some((self.calls + 1, fault));
         }
     }
 
@@ -337,11 +379,36 @@ impl Machine for &mut Disturbed {
     }
 }
 
+fn without_a_word() -> Output {
+    Output {
+        status: 128,
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+    }
+}
+
 impl Host for &mut Disturbed {
     fn git(&mut self, repo: Repo, args: &[&str], stdin: &[u8]) -> Result<Output, HostError> {
         let command = format!("{repo:?}: git {}", args.join(" "));
         let is_refused = self.refuses.is_some_and(|word| command.contains(word));
+        let is_lost = |(word, answered, _): &mut (&str, usize, Lost)| {
+            let is_it = command.contains(*word);
+            let is_last = is_it && *answered == 0;
+            *answered = answered.saturating_sub(usize::from(is_it));
+            is_last
+        };
+        let lost = self.loses.take_if(is_lost);
+        if args.contains(&"push")
+            && let Some(before) = &mut self.before_push
+        {
+            before();
+        }
+        let is_look = args.contains(&"ls-remote");
         self.git.push(command);
+        if is_look && let Some(lost) = self.is_cut {
+            self.is_cut = self.is_cut.filter(|_| lost == Lost::Away);
+            return Ok(without_a_word());
+        }
         if is_refused {
             if let Some(before) = self.before_refusal.take() {
                 before();
@@ -361,6 +428,12 @@ impl Host for &mut Disturbed {
             .any(|word| args.contains(word))
         {
             self.changes.push(self.calls + 1);
+        }
+        if ["fast-import", "update-ref", "gc", "push", "fetch"]
+            .iter()
+            .any(|word| args.contains(word))
+        {
+            self.counts_write();
         }
         if !stdin.is_empty() {
             self.with_input.push(self.calls + 1);
@@ -383,7 +456,17 @@ impl Host for &mut Disturbed {
         });
         self.took.push(start.elapsed());
         self.in_git += start.elapsed();
-        output
+        let Some((_, _, lost)) = lost else {
+            return output;
+        };
+        if lost == Lost::Killed {
+            return Err(HostError::Killed {
+                program: "git".to_string(),
+                signal: 9,
+            });
+        }
+        self.is_cut = matches!(lost, Lost::Away | Lost::Briefly).then_some(lost);
+        Ok(without_a_word())
     }
 
     fn run(&mut self, program: &str, _: &[&str], _: &[u8]) -> Result<Output, HostError> {
@@ -426,7 +509,17 @@ impl Host for &mut Disturbed {
 
     fn write_file_atomic(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {
         assert!(!self.drains, "waited for the disk with {path}");
+        if self.unwritten.is_some_and(|part| path.contains(part)) {
+            return failed("write", path);
+        }
         self.begin_write(path);
+        self.counts_write();
+        if self
+            .ends_after_writing
+            .is_some_and(|part| path.contains(part))
+        {
+            self.fault = Some((self.calls + 1, Fault::EndsAfter));
+        }
         self.whole(|host| host.write_file_atomic(path, bytes))
     }
 
@@ -501,7 +594,9 @@ impl Host for &mut Disturbed {
     }
 
     fn rename(&mut self, from: &str, to: &str) -> Result<(), HostError> {
-        assert!(self.drains, "renamed {from}");
+        // An index that Git has made gets its name like that, too.
+        let is_index = from.contains("/objects/pack/tmp_idx_") && to.ends_with(".idx");
+        assert!(self.drains || is_index, "renamed {from}");
         if let Some(refusal) = self.refusal(from) {
             return refusal;
         }
@@ -514,6 +609,7 @@ impl Host for &mut Disturbed {
             return refusal;
         }
         self.changes.push(self.calls + 1);
+        self.counts_write();
         self.whole(|host| host.remove_file(path))
     }
 
@@ -598,7 +694,12 @@ impl Host for &mut Disturbed {
     }
 
     fn unlock(&mut self, path: &str) -> Result<(), HostError> {
-        self.whole(|host| host.unlock(path))
+        let unlocked = self.whole(|host| host.unlock(path));
+        if matches!(self.fault, Some((at, Fault::Fails)) if at == self.calls) {
+            // The real one gives the lock back whatever happens: it closes a file. So a command that asks again gets it.
+            let _ = self.host.unlock(path);
+        }
+        unlocked
     }
 
     fn env(&self, name: &str) -> Option<String> {
