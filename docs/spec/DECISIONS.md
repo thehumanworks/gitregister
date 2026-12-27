@@ -1136,3 +1136,19 @@ Item 86 is the code's alone (a failure is remembered for the whole drain, where 
 **Not modelled.** More than two clones for `ComesToRest` (an argument only); two held sessions together with runs without end; a clone that stops holding a session back; more than one remote; a purge (a purged session is held back and its tombstone counts when it goes to the remote, by argument).
 
 **Alternatives.** Keep D81 point 2 and the way out by hand (the fault of point 3 stays whatever is decided on point 5). A keyed digest or a local note of what this clone sent last, to know its own text (holds only while no remote has the session, and needs local state). Both numbers in the hidden line (two clones take turns).
+
+## D92. The drain, after the model's rounds 5 and 5b: which transcripts a round reads first, news of a family, and how long the commits wait with a family (2026-12-27) — refines D73, D88 point 4
+
+**Found by** the model `drain`, rounds 5 and 5b (`docs/plan/reports/MODEL-drain.md`): six configurations, `NoEventIsHeldUp` a promise of the gate without an exception (fast: `Drain.cfg`, `Drain.news.cfg`, `Drain.files.cfg`; full: `Drain.ends.cfg`). Nothing here loses a link; each fault made one late.
+
+1. *`fresh-first`* (M7-5 item 78). When there is no room for all, a round reads first the transcripts for which no round of this drain had room, between families and inside a family. §5.1 did not say; by the order of the keys an agent that writes on between two rounds had the room again and again, its sub-session never, and every due commit of the repository waited with that family (`HeldUp`, 52 steps).
+2. *`family-news`* (M7-5 item 79). What is news of a sub-session is news for every commit that a session above it can have made, whatever event or commit a drain captured it for. A commit that waited for a sub-session which another commit's marker named was not decided again when that sub-session was captured, and waited until its day was over although the store had the transcript (`NewsElsewhere`, 28 steps; `NewsMeanwhile`, 20).
+3. *`until-read`*. The commits that are due wait with a family only until each of its transcripts had room in a round of this drain. An agent and its sub-agent that both write on between every two rounds otherwise hold up every due commit for as long as they write (`Late`, 54 steps; `HeldBoth`, 70).
+4. *The first commit is read whatever the room is, a commit of that very family included* (the modeler's way A). With point 3 built as a changed flag alone, the first due commit of the busy family is not read (its family was looked at in this round), is postponed, the round settles nothing and the drain ends; the commit behind it waits for as long as the agent writes (`HeldBehind`, 50 steps). Way B (the family's own commits wait on, the first of the others is read) holds every promise too, needs an exception in two sentences of §5.1, and gives a busy agent's commits their links only when it is silent for a round.
+5. §5.2: "While a commit whose marker names such a session is in the queue, each drain asks …" (the earlier "waits for such a session" said less than the program does). Nothing is built for it.
+
+**What it costs.** A drain goes over the families twice in a round with too little room. With point 4 a round reads one family's transcripts again for its commit although they had no room as sessions; the room of a round is not changed.
+
+**Not closed.** A sub-session that no marker has named yet (its link only `scan` finds); the bounds of the model (two levels of a family, §5.3 allows 16); D88's "Not closed"; M7-5 items 106 and 107.
+
+**Alternatives.** Leave the order to the keys and document it. Tell a commit only of the sessions that it knows itself (as built). Way B of point 4.

@@ -1,0 +1,39 @@
+# M3-21: the order of a round, news of a family, and the last capture
+Milestone: M3    Agent: implementer    Depends on: M3-20 (landed)
+
+## Goal
+After M3-20 every drain ends; this packet makes what a drain decides right in the cases that the model `drain` found in its rounds 4, 5 and 5b. A busy agent no longer holds up the commits of others, a commit hears of a sub-session that was captured for another commit, and a commit whose session's file is gone or cannot be read is decided from what the store has. No link is lost on `dev` by these faults today except in the cases of D88; several are late by up to a day.
+
+## Requirements
+- REQ-CAPTURE-008: capture never blocks or fails a commit.
+- REQ-CAPTURE-009: what the hooks queue is decided, also after a failure.
+- REQ-NFR-004: the hooks stay fast; a round is not made slower where there is room for all.
+
+## Design
+Fixed: ARCHITECTURE §5.1 "A drain ends" (rule 3 as it reads now: `fresh-first`, `until-read`, the first commit read whatever the room is) and step 3 of the writes; §5.2 "Decided again" (the last capture; news of a family); DECISIONS D82, D88 and D92. The room of a round, what is linked, and the three rules of M3-20 do not change.
+
+1. *`fresh-first`* (D92 point 1; M7-5 item 78): the order of the families comes from `Folded::sessions` (`crates/core/src/drain/round/sessions.rs`) and inside a family from `Looker::family` (`crates/cli/src/drain/family.rs`), whose early return (no look at the sub-sessions when the main transcript has no room) goes. The drain notes already which sessions had room (`Settled::look`); the shell is told and goes over the families twice.
+2. *`until-read`* (D92 points 3 and 4): in `Captured::answer` (`round/commits.rs`) the flag counts only a transcript that has no room in this round and that no earlier round of this drain had room for (`carried.settled` gets a question for it); `Matched::to_look_at` (`round/candidates.rs`) asks again for the first commit's family when it had no room, so that the shell reads it.
+3. *`family-news`* (D92 point 2; item 79): `tell_commits` (`round/news.rs`), `has_news` and `is_awaited` in `Captured::answer`, and `crates/cli/src/drain/news.rs` for changed files: a session's news is news for the commits that have a session above it as a candidate, at every level (`SessionFacts` and the ledger's entries have the parent; a session's state file does not).
+4. *The last capture* (D82 point 2, D88; items 86 and 87): `carried.failed` counts only while the session cannot be read in this round, in both places (`is_unread` in `decision.rs`, `missing` in `candidates.rs`), and it is not simply dropped; the third place is a session without a state file that only a marker names, whose file is found and cannot be read. `core` hears of the failure and of what the store has, so that the rule is one function there; the test world of `core` answers as the shell does. A sub-session whose file is gone is found by the parent in the ledger's entries.
+5. *Item 90*: a test for the condition of rewrites (`round/rewrites.rs`, `is_handled` with `state/tried`); the auditor's generator and seed 12066 are in `.work/_scratch/audit-m320d/rewrites-diff.py`; the mutant that puts the old condition back must die.
+
+Your choice: names, where the notes live, how the shell is told.
+
+## Model
+`verification/models/drain/Drain.tla`, six configurations (`verification/models.txt`). The table "The whole table for packet M3-21" in `docs/plan/reports/MODEL-drain.md` is part of this packet: each promise, its scenarios and what its property test carries, with the two rows that round 5b changed on top. Property tests, marked `// model: Drain.<promise> (<scenario>)`: `no_link_is_overlooked` and `no_event_is_held_up` (new); `two_drains_that_take_turns_decide_every_event` without its limit; `every_event_is_decided_by_some_drain` without its exception (commits in two worktrees, a marker that names a sub-session, a rebase in one of the two). In `crates/core/tests/drain/properties.rs`: the exception in `is_awaited` goes, `is_looked_at` asks the markers of every commit in the queue, `note()` notes the whole family. Scenario tests in `crates/cli/tests/cli/drain/scenarios.rs`: `news_elsewhere`, `news_meanwhile`, `held_up`, `held_behind`, `vanishes`, `sub_vanishes`, `taken`, `appears`, `newer`. `late_starts` changes: the sub-agent writes on and a commit comes in each round; say the old and the new numbers. If the code needs a step that the model does not have, stop and report (D66).
+
+## Files
+May create or change: `crates/core/src/drain/**`, `crates/core/tests/drain/**`, `crates/cli/src/drain.rs`, `crates/cli/src/drain/**`, `crates/cli/tests/cli/drain.rs`, `crates/cli/tests/cli/drain/**`, `tests/e2e/tests/drain_ends.rs` (a case more, no changed expectation), `docs/plan/reports/M3-21-drain-order-and-news.md`.
+Must not change: the specification, the models, `crates/cli/src/place.rs`, the room of a round (`MAX_HELD`), any existing expectation without naming it and its reason in the report.
+
+## Acceptance
+1. Each scenario test fails before its rule and passes after; the report has the table of rule, test and what failed.
+2. Each property is seen to fail with its rule taken back, at the suite's number of cases; `no_event_is_held_up` and `no_link_is_overlooked` hold for 200,000 cases run once by hand (say the seeds).
+3. The exceptions of the two older properties are gone from the test code, not widened.
+4. The mutant of item 90 dies; the mutation line of the report covers `crates/core/src/drain/round/`.
+5. A round with room for all asks the shell for nothing more than on `dev` (a test that counts the questions).
+6. `scripts/gate fast` and the end-to-end package pass; the hooks' timing tests are named with their times.
+
+## Out of scope
+A sub-session that a marker named never ends (M7-5 item 106). A session that edits in a worktree from which none of its events came (item 107). A drain that dies at the same transcript every time (D88 "Not closed"). `scan`. The room and the memory of a round (M7-1).

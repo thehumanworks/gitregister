@@ -189,5 +189,7 @@ Must not change: formats (`docs/spec/FORMATS.md` is the architect's: a format qu
 
 108. **The guide on taking a session off a request's page** (model `comment` round 2, D91): after `private`, `git register forge comment <number>` in that clone takes off what no remote has; what was shared before stays; a forge that keeps the earlier texts of an edited comment still shows them (GitHub: to confirm against its documentation before the guide says so), and deleting the comment is the sure way. Whether `git register private` should say this itself needs a requirement first.
 
+109. **TLC when Java itself crashes** (modeler of `drain`, round 5b): once in more than 2,000 runs the JVM ended with SIGBUS one second into a run (Zulu 8 on Apple silicon); `scripts/qa/tla.sh one` then ends with status 134, so a gate can go red for it, and Java leaves `hs_err_pid<n>.log` beside the model. To do: one more try in `tla.sh` when Java crashed (not when TLC found an error), `-XX:ErrorFile=` in the run's own temporary directory, and a look at a newer Java for TLC in `flake.nix`.
+
 ## Out of scope
 New commands or flags. Performance work (M7-1). Linux (M7-4).
