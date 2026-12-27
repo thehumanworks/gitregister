@@ -46,7 +46,7 @@ Must not change: the redaction code (`crates/kernel/src/redact*`, the detectors)
 2. Nothing new to find → `unchanged`, nothing written (no commit, no ref change).
 3. Two current snapshots (a rewritten file), one changes, one does not → each its own line.
 4. From the source file when it still continues the snapshot; from the stored transcript when the file is gone or was rewritten (`from` says which).
-5. Shared at level `all`: after `scrub` on A the remote's ref has the new snapshot and not the old; B's `sync` replaces B's copy. Shared at `ledger`: only records go. After `share origin none`: the old snapshot leaves the remote, `sent` is false.
+5. Shared at level `all`: after `scrub` on A the remote's ref has the new snapshot and not the old; B's `sync` takes the old snapshot out of a copy that B holds (one that B asked for with `transcript --fetch`); the new one comes to B only when B asks again (DECISIONS D83 point 4). Shared at `ledger`: only records go. After `share origin none`: the old snapshot leaves the remote, `sent` is false.
 6. A snapshot that is on the remote and not here → fetched, scrubbed, and not kept if the session was not here; with the remote unreachable → `removed` only when no remote has it, otherwise the command says that it could not obtain it now and changes nothing for that snapshot (status 2).
 7. A purged session → refused with a sentence, status 2. A session with pending work or `private` → scrubbed locally; nothing new is sent.
 8. Scrub twice → the second says `unchanged`.
