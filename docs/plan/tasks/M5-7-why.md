@@ -24,7 +24,7 @@ Fixed:
 none: `why` reads. It takes the ledger, stored transcripts and one answer of Git and writes nothing, takes no lock and talks to no remote; there are no steps of several programs that must agree. What it promises is carried by the matcher's unit and property tests.
 
 ## Files
-May create or change: `crates/core/src/written.rs`, `crates/core/src/lib.rs`, `crates/cli/src/why.rs`, `crates/cli/src/why/**`, `crates/cli/src/blame/**` (only to share), `crates/cli/src/table.rs`, `crates/cli/src/help.rs`, `crates/cli/src/lib.rs`, `crates/render/src/**`, tests of these crates, `tests/e2e/tests/why.rs`, `docs/plan/reports/M5-7-why.md`.
+May create or change: `crates/core/src/written.rs`, `crates/core/src/lib.rs`, `crates/cli/src/why.rs`, `crates/cli/src/why/**`, `crates/cli/src/blame.rs` and `crates/cli/src/blame/**` (only to share), `crates/cli/src/table.rs`, `crates/cli/src/help.rs`, `crates/cli/src/lib.rs`, `crates/render/src/**`, tests of these crates, `tests/e2e/tests/why.rs`, `tests/e2e/tests/footprint.rs` (only the list of commands), `docs/plan/reports/M5-7-why.md`.
 
 ## Acceptance
 1. Core tests of the matcher: a write of the whole file; an edit whose new text holds the line; a patch argument with `+` lines; the same text in a call that wrote another file (no match); the text split over two arguments (no match); CRLF in the argument; an argument nested 60 levels deep; a block of five lines of which four stand in the call (no match). A property test: any transcript bytes that the reader accepts, no panic.
