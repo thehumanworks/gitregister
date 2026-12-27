@@ -205,5 +205,7 @@ Must not change: formats (`docs/spec/FORMATS.md` is the architect's: a format qu
 
 116. **Tests leave `git push` processes behind** (the same audit): four `git push --porcelain` processes of test directories (`gitregister-test-*`), started between 01:31 and 03:22, were still alive at 20:00 with their directories gone; the architect stopped them by their IDs. Find the test (one that cuts a connection or kills the command while a push waits) and make it reap what it started. With several remotes that fail, the `Git:` lines of `transcript --fetch` do not say which remote they are from.
 
+117. **`export` on a large history** (the audit of M5-8, findings 4 and 7, 2026-12-27): with a register over its size limit (1,000,004 files) the peak memory grew with the range, from 548 MB for 50 linked commits to 1,607 MB for 500, and nobody found why; measure again after round 3 of M5-8 (the register is then tried once a run) and find it. A linked commit costs about 26 ms, most of it two `ls-tree` processes: 3,000 linked commits took 78 s on a loaded machine, where `stats` took 0.9 s. The specification sets no bound for `export`; set one with M7-1 or make it one process for the range.
+
 ## Out of scope
 New commands or flags. Performance work (M7-1). Linux (M7-4).
