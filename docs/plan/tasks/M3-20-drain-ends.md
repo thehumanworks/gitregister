@@ -48,5 +48,14 @@ On top of round 2 (`.work/m320`), ARCHITECTURE §5.1 as it is now:
 6. Two tests to write: generated queues with the bound on rounds as the assertion while transcripts grow between the rounds; a hook that returns in time while the test holds `lock`.
 "What it learned of the store" and "the register made anew" stay as round 2 has them.
 
+## Round 4 (2026-12-27, after the audit of rounds 1 to 3)
+The audit (`a770960126b4dccea`, 2026-12-27) found one fault, new with round 3, and reproduced it in core and with the real shell. What waited is carried to the next turn as a judgement, not only as a place: `crates/core/src/drain/queue.rs` carries `waiting`, `round/commits.rs` then takes the commit as decided and awaited whatever `state/tried` says by now, and `finish.rs` writes its name back into `tried.decided`. When another drain works between two turns of this one (it stores the session that the commit waited for, has no room for a second family, postpones the commit and takes its name out of `tried.decided`, and is killed or gives way), the missing name is the only trace of the news, and the next turn of the first drain writes the name back. The commit then waits for the session's next event or the end of its day: the link is late, not lost. The model does not have this step: `IsDue` in `Drain.tla` asks the `decided` on the disk, and only the place in the batch is carried.
+
+1. The code does what the model has: a commit that was carried counts as waiting only while `state/tried` still names it as decided, or cannot be read. The auditor's two-line remedy is in `.work/_scratch/audit-m320c/remedy.diff` (all 232 core drain tests pass with it by its report); take it or do better.
+2. The same test for rewrites (`rewrites.rs`, "carried or in tried"): say whether the case exists there, with a test either way.
+3. The auditor's three probes become tests (`.work/_scratch/audit-m320c/probes.diff`: the other drain killed with a marker, killed without one, giving way with nobody killed), and one test with the real shell and Git for the first.
+4. The property `a_drain_in_turns_leaves_what_one_drain_leaves` runs one drain at a time and cannot see this. A second property has two drains that take turns over one queue, with a kill of either at any write: `// model: Drain.QuietQueueIsDecided`.
+5. Nothing else changes. The report says what the gate and the end-to-end tests gave, and the cost of point 3 of round 3 with a large transcript if it can be measured in a minute (the audit counted, for a `captured/` that was never written: one lock, 23 Git commands and one full read of the transcript at each start of a drain, until the commit's day is over).
+
 ## Out of scope
 Memory of a round (0.35 to 1.5 GB resident was seen: a note for M7-1). `scan`. The room of a round. Linux.

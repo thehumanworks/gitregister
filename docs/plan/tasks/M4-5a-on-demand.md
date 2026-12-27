@@ -34,6 +34,13 @@ No model of its own: `verification/models/purge/Purge.tla` has this command as t
 
 Added on 2026-12-27 (round 2 of the model, DECISIONS D75): the order is named. The command asks for the purge tombstone first, in the hold of the lock in which it writes, and before anything of the session is written into the store; asking after the write leaves the transcript in a clone whose purge has ended when a kill comes between the two (trace of 17 states).
 
+## After the model of sharing (2026-12-27, DECISIONS D78 point 4, D77)
+1. `transcript --fetch` asks with one `ls-remote` for the ledger and the session's ref. When the ledger moved, steps 2 to 4 of §5.5 come first (`receive` in `crates/cli/src/sync/receive.rs` does them). When a snapshot then has no entry in the local ledger, it looks at the ledger again, as step 7 does: it starts over if the ledger has moved, and refuses only if it has not. Acceptance 4 keeps "a snapshot without an entry in B's ledger" for the case in which the second look finds the ledger unmoved, and gets one more test: A works on and syncs, B asks, and B gets the newer transcript (before: an honest transcript was refused).
+2. The Model section names `Sharing` too: the steps `Ask`, `TakeTranscript` and `SaysRefused`, the promises `NoHonestTranscriptIsRefused` and `OnlyOwnTranscriptsAreSent`, each with its property test.
+3. The ref is written after the check and with the lock. A fetch by name can bring a newer commit than the look saw: start again, do not judge it by the old look.
+4. A fetched transcript goes under the remote's name and never into a session ref of this clone, which is all that `sync` reads.
+5. For a session with a scrubbed snapshot the session's file gets `here` first, in the hold of the lock in which the fetch writes, and the removal runs once more before the command ends (D77).
+
 ## Files
 
 May create or change: `crates/core/src/sync/demand.rs` and tests, `crates/cli/src/transcript.rs`, `transcript/**`, `crates/cli/src/{parse,help}.rs`, `crates/host/src/store_io/**` (reading content from a remote's ref; the plan step for that ref), `crates/cli/src/content.rs` or what M2-5c left of it, `crates/cli/tests/cli/transcript/**`, `crates/host/src/fake.rs`.

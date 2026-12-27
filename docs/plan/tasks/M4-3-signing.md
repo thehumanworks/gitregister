@@ -26,6 +26,12 @@ Fixed: ARCHITECTURE §5.5 "Signing", §5.8 (the `signatures` row), §7.1; FORMAT
 
 D57 (after this packet was written): the automatic sync signs as `sync` does and stops after one failure (the `error` file); the hooks and the drain never sign. A purge or scrub whose commit cannot be signed ends that remote as `not signed` (M4-4a, M4-4b use what this packet builds).
 
+## After the model of sharing (2026-12-27, DECISIONS D78)
+1. Sign before the last look, never between that look and the push: a key agent can wait a minute for a touch, and what the user decides meanwhile has to count.
+2. A run that starts again signs again, because the parent changed: up to five times. The second push of a refused ref uses the same commit.
+3. Nothing selected: no commit, no signature. A signature that fails ends the remote before step 7, or a transcript could go without its entry (`Sharing.ATranscriptHasItsEntry`).
+4. The commit with which `--restore` joins a replaced ledger with what was accepted last is signed as a `publish` commit is (D78 point 2; the join itself is built with `M4-7`).
+
 ## Files
 
 May create or change: `crates/core/src/sync/sign.rs` (new) and its tests, `crates/host/src/code_commands.rs`, `crates/host/src/environment.rs` (the variables kept for signing; small and local), `crates/host/src/store_io/**` or `transport/**` only for the one function that makes the commit (say where and why), `crates/cli/src/sync/**` (step 6 only), `crates/cli/src/verify.rs`, `verify/**`, `crates/cli/tests/cli/{sync,verify}/**`, `tests/e2e/tests/verify_repair.rs` (the test `verify_can_require_signatures`, which was taken out with M2-6, comes back), `crates/host/src/fake.rs`.

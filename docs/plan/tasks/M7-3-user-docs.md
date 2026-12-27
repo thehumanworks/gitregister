@@ -36,5 +36,7 @@ Must not change: `README.md` (the readme-keeper links to these pages by itself),
 
 Added on 2026-12-27 (DECISIONS D77): the page on deletion names the four things that stay open after a purge, as ARCHITECTURE §5.6 lists them (a `sync` killed between its push and its note; a clone that has not learned of the purge and pushes after everybody's last look; a push that a server applies after its sender asked; a lost ledger put back by a clone that has not learned of the purge), each with what puts it right.
 
+Added on 2026-12-27 (DECISIONS D78): the page on sharing says that `private`, `allow`, the level and pending work speak for the clone in which they are set (a colleague's clone that has the records sends them on to the remotes that it shares with; a second clone of one's own can send a transcript that tells of commits the first has not pushed); that a withdrawal goes to a remote that has the link, also of a private session; that a session of mixed scope bars `--restore` in every clone whose user has not allowed it, so that often only its owner can restore; and what `private` and `share none` do not stop (a push that is under way; what a remote already has).
+
 ## Out of scope
 A website, screenshots, the man pages (M7-2), changing messages of the product.

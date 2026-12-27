@@ -26,6 +26,13 @@ Fixed: ARCHITECTURE §5.5 "Auto" (with the four differences), §5.1 (how the dra
 
 D57 (after this packet was written): the automatic sync sets `GIT_ASKPASS` and `SSH_ASKPASS` to a program that fails without asking and `GCM_INTERACTIVE=never` (a test: an askpass program that writes a marker file is never started); it writes one `log` line for each run, also a good one, without the remote's name; a run that did not reach the remote writes no `error` file and leaves the `pushed` marker, so `hasPushWaiting` stays true; it signs as `sync` does.
 
+## After the model of sharing (2026-12-27, DECISIONS D78 point 5)
+1. The automatic sync waits for the lock as `sync` does; it does not end because another program holds it. Acceptance 7 changes with it: two pushes in a row, and a push right after a commit whose drain still runs; the remote ends with everything, and no `pushed` marker is cleared by a run that looked before the push it belongs to.
+2. A run clears only the markers that it read before its look at the remote, and of those only the ones whose push had ended by then. The marker names the Git that pushes (`pusher`, FORMATS §6); one without it counts as ended after the fixed time that the automatic sync waits.
+3. The automatic sync does not remove the remembered error before it tries, which a person's `sync` does; `fetch` removes only an error of a kind that a fetch can have (built with `M4-7`).
+4. Two programs of one clone are now the usual case. The promises for that are in `Sharing.beside.cfg`: `ADoneSyncIsNoted`, `TrustedNeverGoesBack`, `NoFalseAlarm`, each with a property test in `crates/cli/tests/cli/sync/meanwhile.rs`.
+5. Waiting for the model's second round, not to be built before it: a push to R starts the automatic sync of each remote whose `commits` is R and whose `auto` is true (D78 point 9).
+
 ## Files
 
 May create or change: `crates/cli/src/hook/git.rs` (the start, small), `crates/cli/src/sync/**` (`--after-push`), `crates/cli/src/{parse,help}.rs`, `crates/cli/src/status*`, `status/**`, `crates/cli/src/doctor/**`, `crates/core/src/sync/**` only for a pure function that `status` needs (what the remote's copy lacks), `crates/host/**` for the detached start and the waiting if the drain's cannot be reused as it is (say why), tests beside each, `tests/e2e/tests/hooks.rs` only by a new test.
