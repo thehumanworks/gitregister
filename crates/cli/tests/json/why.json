@@ -1,0 +1,127 @@
+{
+  "path": "file",
+  "line": 1,
+  "rev": "55cd09c773fefb5decd04233062067e66504488e",
+  "result": "exact",
+  "commit": {
+    "id": "55cd09c773fefb5decd04233062067e66504488e",
+    "subject": "three",
+    "isHere": true,
+    "sessions": [
+      {
+        "key": "codex:gone",
+        "id": "e60c7265a159fb450bf7c31402b84e4e954c6fcdcd3eb21e43bd484093ba93b1",
+        "provider": {
+          "kind": "codex"
+        },
+        "transcript": {
+          "state": "never captured",
+          "otherSnapshots": [],
+          "scrubbedSnapshots": []
+        },
+        "diverged": false,
+        "mayBeIncomplete": false,
+        "links": [
+          {
+            "kind": "assisted",
+            "evidence": [
+              "files:1"
+            ],
+            "at": "2026-09-29T16:40:00Z",
+            "observations": 1
+          }
+        ],
+        "withdrawn": false,
+        "withdrawals": []
+      },
+      {
+        "key": "my-agent:run_42",
+        "id": "1359cf0ba013b68bd74f3887b7a5ff2eea5ff8aa9e24e0605afef766eb9c54c5",
+        "provider": {
+          "kind": "my-agent",
+          "agent": "My-Agent",
+          "client": "cli",
+          "model": "m-1",
+          "version": "0.3"
+        },
+        "startedAt": "2023-11-14T17:38:30Z",
+        "endedAt": "2026-09-29T17:40:00Z",
+        "steps": {
+          "prompts": 2,
+          "tools": 3,
+          "responses": 1
+        },
+        "tokens": 1200,
+        "title": "Pick up issue 1.",
+        "transcript": {
+          "state": "here",
+          "snapshot": "fc4c11d879516dad6b87863745c595fc3563348d4e7cfc5ea276037ff24cc3b8",
+          "bytes": 915,
+          "format": "generic-jsonl",
+          "otherSnapshots": [],
+          "scrubbedSnapshots": []
+        },
+        "diverged": false,
+        "parent": {
+          "key": "my-agent:run_41",
+          "id": "8719aadda52f194bfe9485a589044a098823b7c98a46a00c48a5c17f40d8ade8"
+        },
+        "mayBeIncomplete": false,
+        "links": [
+          {
+            "kind": "manual",
+            "evidence": [],
+            "at": "2027-01-15T08:00:00Z",
+            "observations": 1
+          }
+        ],
+        "withdrawn": false,
+        "withdrawals": [],
+        "firstPrompt": {
+          "text": "Pick up issue 1.",
+          "bytesLeftOut": 0
+        }
+      }
+    ],
+    "named": [],
+    "mayBeIncomplete": false
+  },
+  "session": {
+    "key": "my-agent:run_42",
+    "id": "1359cf0ba013b68bd74f3887b7a5ff2eea5ff8aa9e24e0605afef766eb9c54c5",
+    "parent": {
+      "key": "my-agent:run_41",
+      "id": "8719aadda52f194bfe9485a589044a098823b7c98a46a00c48a5c17f40d8ade8"
+    }
+  },
+  "sessions": [
+    {
+      "key": "codex:gone",
+      "id": "e60c7265a159fb450bf7c31402b84e4e954c6fcdcd3eb21e43bd484093ba93b1",
+      "state": "never captured"
+    },
+    {
+      "key": "my-agent:run_42",
+      "id": "1359cf0ba013b68bd74f3887b7a5ff2eea5ff8aa9e24e0605afef766eb9c54c5",
+      "state": "here",
+      "parent": {
+        "key": "my-agent:run_41",
+        "id": "8719aadda52f194bfe9485a589044a098823b7c98a46a00c48a5c17f40d8ade8"
+      }
+    }
+  ],
+  "tool": {
+    "name": "Edit",
+    "summary": "Say two",
+    "at": "2023-11-14T17:38:30Z",
+    "entry": "7",
+    "bytesLeftOut": 0
+  },
+  "prompt": {
+    "text": "And 2.",
+    "bytesLeftOut": 0,
+    "entry": "6"
+  },
+  "mayBeIncomplete": true,
+  "queueNotRead": false
+}

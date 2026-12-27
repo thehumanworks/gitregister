@@ -7,7 +7,7 @@ use register_core::ids::CommitId;
 use register_core::json::Json;
 use register_render::terminal::{Colour, Safe, Sessions as Of, sessions_column};
 
-use super::Found;
+use super::{Found, IS_CUT};
 use crate::named::short;
 use crate::output::integer;
 use crate::show::Sessions;
@@ -106,10 +106,7 @@ fn last_lines(found: &Found, program: &str) -> Vec<String> {
         ));
     }
     if found.is_cut {
-        last.push(
-            "This clone is shallow: a line that is older than what it has is blamed on the oldest commit that it has."
-                .to_string(),
-        );
+        last.push(IS_CUT.to_string());
     }
     if found.has_unknown_classes {
         last.push(UNKNOWN_CLASSES.to_string());

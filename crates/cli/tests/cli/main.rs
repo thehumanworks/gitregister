@@ -64,6 +64,7 @@ mod table;
 mod transcript;
 mod verify;
 mod went;
+mod why;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;

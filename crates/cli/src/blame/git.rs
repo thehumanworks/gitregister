@@ -5,7 +5,7 @@ use register_host::transport::is_partial_clone;
 use register_host::{Host, HostError, Repo};
 use register_render::terminal::Safe;
 
-use super::Asked;
+use super::Question;
 use crate::advice;
 use crate::code::{Code, not_understood};
 use crate::named::short;
@@ -34,7 +34,7 @@ const MAX_WORDS: usize = 300;
 /// What `git blame --porcelain` prints of a file, whose path is from the top of the repository.
 pub fn blame(
     code: &mut Code<'_, impl Host>,
-    asked: &Asked<'_>,
+    asked: &Question<'_>,
     rev: Option<&CommitId>,
     path: &str,
 ) -> Result<Vec<u8>, String> {
@@ -48,12 +48,13 @@ pub fn blame(
             let ours = why_not(code, asked, rev, path)?;
             Err(match cause(&output.stderr) {
                 Some(line) => format!("{ours} Git says: {line}"),
-                None => format!("{ours} Run 'git blame' with the same arguments to see why."),
+                None => format!("{ours} Run {} to see why.", asked.words.by_hand),
             })
         }
         Err(HostError::OutputTooLarge { .. }) => Err(format!(
-            "the blame of '{}' is too large to be read at once. Name some of its lines, such as -L 1,10000.",
-            repeated(asked.file)
+            "the blame of '{}' is too large to be read at once. {}",
+            repeated(asked.file),
+            asked.words.too_large
         )),
         Err(error) => Err(advice::of_host(&error, code.program())),
     }
@@ -83,7 +84,7 @@ fn cause(words: &[u8]) -> Option<String> {
 /// mislead (ARCHITECTURE section 5.7).
 fn why_not(
     code: &mut Code<'_, impl Host>,
-    asked: &Asked<'_>,
+    asked: &Question<'_>,
     rev: Option<&CommitId>,
     path: &str,
 ) -> Result<String, String> {
@@ -97,6 +98,7 @@ fn why_not(
         },
     };
     let file = repeated(asked.file);
+    let by_hand = asked.words.by_hand;
     let why = format!("Git cannot blame '{file}'.");
     let is_partial = is_partial_clone(code.machine());
     if !is_partial.map_err(|error| advice::of_host(&error, code.program()))? {
@@ -104,13 +106,13 @@ fn why_not(
     }
     let Some(missing) = missing(code, &commit, path)? else {
         return Ok(format!(
-            "this partial clone lacks directories of the history, so '{file}' cannot be blamed. 'git blame' with the same arguments fetches them. Then run the command again."
+            "this partial clone lacks directories of the history, so '{file}' cannot be blamed. {by_hand} fetches them. Then run the command again."
         ));
     };
     if missing.is_empty() {
         // It can still lack one that had another name then. Git's words for that sound as if somebody had tried to fetch it.
         return Ok(format!(
-            "{why} This is a partial clone: if it lacks a version of the file, 'git blame' with the same arguments fetches it."
+            "{why} This is a partial clone: if it lacks a version of the file, {by_hand} fetches it."
         ));
     }
     let count = missing.len();
@@ -120,7 +122,7 @@ fn why_not(
     }
     let them = if count == 1 { "it" } else { "them" };
     Ok(format!(
-        "this partial clone lacks {} of '{file}', without which it cannot be blamed: {}. 'git blame' with the same arguments fetches {them}. Then run the command again.",
+        "this partial clone lacks {} of '{file}', without which it cannot be blamed: {}. {by_hand} fetches {them}. Then run the command again.",
         things(count as u64, "version"),
         ids.join(", ")
     ))

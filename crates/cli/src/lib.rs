@@ -55,6 +55,7 @@ mod transcript;
 mod uninstall;
 mod verify;
 mod view;
+mod why;
 mod words;
 mod worktrees;
 
@@ -228,6 +229,15 @@ fn answer<M: Machine>(
                     blame::run(machine, &asked, program)
                 }),
                 Err(problem) => Answer::failed(format!("{problem} Run '{program} help blame'.")),
+            }
+        }),
+        Action::Why => with_register(machine(), program, |machine| {
+            let names = texts(request.positionals.iter());
+            match why::asked(&names, request.has(&JSON)) {
+                Ok(asked) => up_to_date(machine, program, true, |machine, _| {
+                    why::run(machine, &asked, program)
+                }),
+                Err(problem) => Answer::failed(format!("{problem} Run '{program} help why'.")),
             }
         }),
         Action::Resolve => {

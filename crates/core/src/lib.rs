@@ -39,3 +39,4 @@ pub mod sync;
 pub mod tally;
 pub mod trailer;
 pub mod verify;
+pub mod written;

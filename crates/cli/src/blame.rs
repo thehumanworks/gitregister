@@ -7,10 +7,11 @@ mod path;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+pub use git::ends_at;
 use register_core::blame::{Blame, parse};
 use register_core::ids::CommitId;
 use register_core::json::Json;
-use register_host::Host;
+use register_host::{Host, Layout};
 
 use crate::advice;
 use crate::code::{Code, Known};
@@ -33,6 +34,68 @@ pub struct Asked<'a> {
     pub lines: Vec<&'a str>,
     pub as_json: bool,
     pub has_colour: bool,
+}
+
+/// Which lines Git is asked for, by a command that starts with a blame. This one and `why` ask in the same way.
+pub struct Question<'a> {
+    pub rev: Option<&'a str>,
+    pub file: &'a str,
+    /// The values of `-L`.
+    pub lines: Vec<&'a str>,
+    pub words: &'static Words,
+}
+
+/// What the sentences of the two commands do not have in common.
+pub struct Words {
+    /// The command with a commit.
+    pub with_commit: &'static str,
+    /// How somebody asks Git the same.
+    pub by_hand: &'static str,
+    /// What to do about an answer that is too large.
+    pub too_large: &'static str,
+}
+
+/// What is said when the clone ends at a commit that a line is blamed on.
+pub const IS_CUT: &str = "This clone is shallow: a line that is older than what it has is blamed on the oldest commit that it has.";
+
+const WORDS: Words = Words {
+    with_commit: "blame HEAD <file>",
+    by_hand: "'git blame' with the same arguments",
+    too_large: "Name some of its lines, such as -L 1,10000.",
+};
+
+/// What Git was asked about and what it printed.
+pub struct Printed {
+    /// The path from the top of the repository.
+    pub path: String,
+    /// The commit, when one was named.
+    pub rev: Option<CommitId>,
+    porcelain: Vec<u8>,
+}
+
+impl Printed {
+    pub fn blame(&self, layout: &Layout) -> Result<Blame<'_>, String> {
+        parse(&self.porcelain).map_err(|why| {
+            format!(
+                "'git blame' of Git {} gave an answer that gitregister does not understand ({why}). Check that this is a released version of Git.",
+                layout.git_version
+            )
+        })
+    }
+
+    /// When a commit that lines are blamed on was made, by the time of its committer in seconds since 1970. Git says it where
+    /// the commit comes for the first time.
+    pub fn committed(&self, commit: &CommitId) -> Option<u64> {
+        let mut lines = self.porcelain.split(|byte| *byte == b'\n');
+        // The text of a line of the file begins with a tab, and what is said of a commit with a word that is no ID.
+        lines.find(|line| {
+            let rest = line.strip_prefix(commit.as_str().as_bytes());
+            rest.is_some_and(|rest| rest.starts_with(b" "))
+        })?;
+        let mut said = lines.take_while(|line| !line.starts_with(b"\t"));
+        let time = said.find_map(|line| line.strip_prefix(b"committer-time "))?;
+        std::str::from_utf8(time).ok()?.parse().ok()
+    }
 }
 
 /// Whether this is a value of `-L` that is passed to Git: digits, a comma and digits.
@@ -62,29 +125,17 @@ pub fn run(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Answ
 
 fn find(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Result<Answer, String> {
     let layout = enter_store(machine, program)?;
-    if layout.worktree.is_none() && asked.rev.is_none() {
-        // Git would take a file of its own directory for the one that is meant.
-        return Err(format!(
-            "there is no working tree here, so name the commit that has the file, such as '{program} blame HEAD <file>'."
-        ));
-    }
-    let path = path::from_top(machine, &layout, asked.file, program)?;
-    let mut code = Code::new(machine, &layout, program)?;
-    if let Some(problem) = code.would_fetch("a file cannot be blamed here") {
-        return Err(format!("{problem}."));
-    }
-    let rev = match asked.rev {
-        Some(name) => Some(commit_of(&mut code, name)?),
-        None => None,
+    let question = Question {
+        rev: asked.rev,
+        file: asked.file,
+        lines: asked.lines.clone(),
+        words: &WORDS,
     };
-    let printed = git::blame(&mut code, asked, rev.as_ref(), &path)?;
-    let blame = parse(&printed).map_err(|why| {
-        format!(
-            "'git blame' of Git {} gave an answer that gitregister does not understand ({why}). Check that this is a released version of Git.",
-            layout.git_version
-        )
-    })?;
-    if asked.as_json && page::has_too_long_paths(&path, &blame) {
+    let mut code = Code::new(machine, &layout, program)?;
+    let printed = ask(&mut code, &layout, &question)?;
+    let (path, rev) = (&printed.path, printed.rev.as_ref());
+    let blame = printed.blame(&layout)?;
+    if asked.as_json && page::has_too_long_paths(path, &blame) {
         return Err(format!(
             "the paths that lines of '{}' had in earlier commits take more than 16 MiB, the most that one document has. Name some of the lines, such as -L 1,100, or run 'git blame --porcelain' with the same arguments.",
             repeated(asked.file)
@@ -124,10 +175,39 @@ fn find(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Result<
     }
     Ok(match asked.as_json {
         true => Answer {
-            json: page::json(&path, rev.as_ref(), &blame, found),
+            json: page::json(path, rev, &blame, found),
             ..Answer::done(Vec::new())
         },
         false => Answer::done(page::lines(&blame, &found, asked.has_colour, program)),
+    })
+}
+
+/// Asks Git who wrote lines of a file (ARCHITECTURE section 5.7).
+pub fn ask(
+    code: &mut Code<'_, impl Host>,
+    layout: &Layout,
+    asked: &Question<'_>,
+) -> Result<Printed, String> {
+    let program = code.program();
+    if layout.worktree.is_none() && asked.rev.is_none() {
+        // Git would take a file of its own directory for the one that is meant.
+        return Err(format!(
+            "there is no working tree here, so name the commit that has the file, such as '{program} {}'.",
+            asked.words.with_commit
+        ));
+    }
+    let path = path::from_top(code.machine(), layout, asked.file, program)?;
+    if let Some(problem) = code.would_fetch("a file cannot be blamed here") {
+        return Err(format!("{problem}."));
+    }
+    let rev = match asked.rev {
+        Some(name) => Some(commit_of(code, name)?),
+        None => None,
+    };
+    Ok(Printed {
+        porcelain: git::blame(code, asked, rev.as_ref(), &path)?,
+        path,
+        rev,
     })
 }
 
@@ -153,6 +233,23 @@ fn commits(blame: &Blame<'_>) -> Vec<CommitId> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // REQ-QUERY-004: the time of the committer, of the commit that is asked for. The text of a file can look like what Git says.
+    #[test]
+    fn the_time_of_a_commit() {
+        let [one, two, three] = ["a", "b", "c"].map(|digit| digit.repeat(40));
+        let porcelain = format!(
+            "{one} 1 1 1\nauthor-time 5\ncommitter {two} 9 9\ncommitter-time 10\nsummary committer-time 11\nfilename f\n\t{two} 1 1\n{two} 1 2 2\nauthor-time 6\ncommitter-time 20\nfilename f\n\tcommitter-time 21\n{two} 2 3\n\tx\n{three} 1 4 1\nfilename f\n\tcommitter-time 30\n{one} 4 5 1\n\ty\n"
+        );
+        let printed = Printed {
+            path: "f".to_string(),
+            rev: None,
+            porcelain: porcelain.into_bytes(),
+        };
+        let of = |id: &str| printed.committed(&CommitId::new(id).unwrap());
+        assert_eq!([of(&one), of(&two), of(&three)], [Some(10), Some(20), None]);
+        assert_eq!(of(&"d".repeat(40)), None);
+    }
 
     // REQ-QUERY-003
     #[test]
