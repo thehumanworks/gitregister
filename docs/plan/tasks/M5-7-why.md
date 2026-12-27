@@ -34,5 +34,11 @@ May create or change: `crates/core/src/written.rs`, `crates/core/src/lib.rs`, `c
 5. e2e: a line whose text was redacted in the transcript is `candidate`.
 6. The footprint test covers `why`. `scripts/gate fast` and the e2e package pass; the mutation line for `written.rs` is in the report.
 
+## Round 2 (2026-12-27, after the report)
+1. DECISIONS D74, ARCHITECTURE §5.7 step 3: the four keys of text that a call takes away. `Call::wrote` does not search such a string, and a call that has the block whole in one is no writing call for it; the search then goes on to earlier calls. Tests first: the report's trial case (a replaced line that a person put back: `candidate`, `no tool call matches`), an edit that repeats unchanged lines of an earlier call (the earlier call is named), `old_string` inside an array of edits, a key in another spelling (`oldString`, `OLD_STR`), a tool with other names (still `exact`, the limit that §5.7 states). The second implementation of the property test learns the rule too.
+2. FORMATS §8: `parent?` in `session` and in each of `sessions`; `name?` in `tool`.
+3. `transcript --fetch` stays in the text: M4-5a lands before a release.
+4. `why` in the list of commands of `tests/e2e/tests/footprint.rs` (the file is in the list now).
+
 ## Out of scope
 Fetching a transcript (`why` names the command). `export`.
