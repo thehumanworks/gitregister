@@ -58,11 +58,30 @@ excludes="--exclude=/target --exclude=/.work --exclude=/result --exclude=/result
 rsync -rlpgoD -c -z --delete --mkpath $excludes -e "$rsh" "$top/" "$host:$there/" || {
   echo "scripts/remote: could not copy the tree to the build machine (rsync status $?)" >&2; exit 255; }
 
+# The far command notes its process group, so that it can be stopped from here: without a terminal it hears
+# nothing when this script or its ssh is stopped, runs on, and the next run of the tree waits behind it.
+far_stop="f=$(quote "$there.pgid"); [ -f \"\$f\" ] && kill -- -\$(tr -d ' ' < \"\$f\") 2>/dev/null; rm -f \"\$f\""
+child=""
+# shellcheck disable=SC2329  # the trap calls it
+stop() {
+  trap - INT TERM HUP
+  [ -n "$child" ] && kill "$child" 2>/dev/null
+  # shellcheck disable=SC2086,SC2029
+  $rsh "$host" "$far_stop"
+  echo "scripts/remote: stopped; the command on the build machine was stopped too" >&2
+  exit 143
+}
+trap stop INT TERM HUP
 # shellcheck disable=SC2086,SC2029  # the command is quoted above, for the far shell
-$rsh "$host" "touch $(quote "$there.started")&& cd $(quote "$there/$sub")&& $command"
+$rsh "$host" "touch $(quote "$there.started")&& ps -o pgid= -p \$\$ > $(quote "$there.pgid")&& cd $(quote "$there/$sub")&& $command; s=\$?; rm -f $(quote "$there.pgid"); exit \$s" <&0 &
+child=$!
+wait "$child"
 status=$?
+trap - INT TERM HUP
 if [ "$status" -eq 255 ]; then
-  echo "scripts/remote: the connection to the build machine failed or was lost (ssh status 255); the command may not have finished" >&2
+  echo "scripts/remote: the connection to the build machine failed or was lost (ssh status 255); the command may not have finished, and what is left of it there is stopped" >&2
+  # shellcheck disable=SC2086,SC2029
+  $rsh "$host" "$far_stop"
 fi
 
 if [ "$back" -eq 1 ]; then
