@@ -41,5 +41,21 @@ Notes come newest first by default, 20 a page, with `X-Total-Pages`; ask with `s
 5. The marker test of point 5 and the size rule of point 6.
 6. The property tests that the Model section names. `scripts/gate fast` and the e2e package pass.
 
+## Round 2 (2026-12-27, after the audit: `docs/plan/reviews/M5-10a-audit.md`, BLOCK; DECISIONS D81)
+Tests first for each point. Part A is built now; part B waits for the second round of the model `comment` and for the architect's word.
+
+Part A
+1. *Held sessions* (finding 1; D81 point 1): digits only for every session of which `Sharing::is_held` says that nothing may be sent, with the ancestry that `sync` uses (`crates/core/src/sync/ancestry.rs`), no limit of depth of the comment's own. One reading of the marks for `sync` and `comment`: move what `comment/private.rs` copied from `crates/cli/src/sync/there.rs` to a place both use (`there.rs` joins the file list for that move and for nothing else). Tests: the auditor's probe (a transcript with `cwd` `/usr/share`, linked, `--dry-run`: digits only, before and not after `allow`), and a `private` 18 levels up.
+2. *What counts* (finding 4; D81 point 2): `records` leaves out the records of held sessions. The sentence of `left` also says, when this clone holds back sessions of these commits, how many, and that they do not count. No new member in the JSON.
+3. *Whose number* (finding 3; D81 point 3; §5.11): the pipeline's number only when the remote's project is the pipeline's own; otherwise status 2 with a sentence that says to give the number. Tests for both forges, with `--remote` and without (a fork: `CI_PROJECT_PATH` differs from `CI_MERGE_REQUEST_PROJECT_PATH`).
+4. *The lock test* (finding 7): in `crates/cli/tests/cli/forge.rs`, `a_commit_that_is_linked_while_the_lock_is_waited_for_is_left_as_it_is` lets its pause wait until the lock is free after `other.unlock`, as `is_free` can tell. No change of the product.
+5. *Words* (finding 8): after a replace that was answered "no such comment" at every listing while the list still shows the comment, the sentence says that, and that a token without the right gets the same answer; a deletion answered "no such comment" is said in the output (one line; it still does not count in `deleted`, and the status stays); a comment that was created and deleted at once is not reported as "Created" alone.
+6. *Help*: one line of `help forge` says what `comment` sends (provider, model, the session's digits, kind and time of each link, the two hidden lines), for REQ-PRIV-001; the page stays under 40 lines. The four statements about `sync` that had to go are for the guide (M7-5 item 91), not for this packet.
+
+Part B (not before the architect says so)
+7. *Where a list ends* (finding 2; D81 point 4): by the `Link` header, in `keeping.rs` and in `crates/cli/src/forge/ask.rs` (joins the file list), for the stand-ins too; a test with a short page before the last for both forges and the three ways, and one with no `Link` header and full pages.
+8. *The created comment that a person took over, and the newer second comment* (findings 5 and 8): as the model's second round decides.
+9. *Property tests* (finding 6): seed 128999 as a named case; a property that fails without rule R3 at the gate's number of cases; one run of 200,000 cases by hand, reported.
+
 ## Out of scope
 The pipeline files (M5-10b). Review threads, status checks, labels. A live run against a real forge (the owner's decision).
