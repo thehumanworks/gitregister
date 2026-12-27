@@ -1,33 +1,33 @@
 ------------------------------ MODULE Announce ------------------------------
-\* Drains on a file system without locks: each announces itself, looks for others, and gives way (DECISIONS D41).
+\* Drains on a file system without locks: each announces itself, looks for others, and gives way (DECISIONS D41, D85).
 \*
 \* WHAT IT MODELS. ARCHITECTURE 5.1: of "Leftovers" the drain that announces itself, from "Two drains at once would also fold"
 \* to "the ordinary case of a busy lock"; of "Drain", step 3, that state files are replaced and "the events last". DECISIONS
-\* D41, and D35 for what "without locks" is. REQ-CAPTURE-009, REQ-STORE-007. All of it as of commit ee6428b.
+\* D41 and D85, and D35 for what "without locks" is. REQ-CAPTURE-009, REQ-STORE-007. All of it as of commit e01424d.
 \*
 \* `Drain.tla` has one drain at work at a time, because a lock sees to that. Without locks two can be at work at once. The
 \* refs of the store are safe then, since Git moves each only from the value that the drain has read (`store/Store.tla`). The
 \* files in `state/` are not: a drain reads one, adds what the events say, and replaces it.
 \*
 \* HOW TO READ IT. A hook writes an event and starts a drain (`HookComes`). A command that reads drains first (`ReaderComes`).
-\* A drain announces itself by a file of its own, looks at those of the others, and gives way or goes on. Then it reads the
-\* queue and the state, replaces the state, deletes the events, and takes its file away. At any moment it can be killed, and
-\* an hour can pass.
+\* A drain announces itself by a directory of its own, looks at those of the others, and gives way or goes on. Then it reads
+\* the queue and the state, replaces the state, deletes the events, and takes its directory away. At any moment it can be
+\* killed, and an hour can pass. The announcement is called `file` here, and in the name of one promise, because it was a file
+\* until D85.
 \*
-\* ONE RULE IS PROPOSED and is not in the text yet. D41 says: "A file older than one hour is a killed drain's". It can be that
-\* of a drain at work: its machine slept, somebody typed Ctrl-Z, a network file system did not answer, two clocks differ.
-\* Another drain then takes the file away and does its work. The first one goes on and puts its older state over the newer
-\* one, whose events are gone. That is the fault for which D41 was made, an hour later (`Slept` without the rule, 15 states;
-\* the program does it, 20 of 20 times: docs/plan/reports/MODEL-announce.md).
+\* WHY IT IS A DIRECTORY (D85, point 1). Of the file D41 said: "A file older than one hour is a killed drain's". It can be
+\* that of a drain at work: its machine slept, somebody typed Ctrl-Z, a network file system did not answer, two clocks differ.
+\* Another drain then took the file away and did its work. The first one went on and put its older state over the newer one,
+\* whose events were gone. That is the fault for which D41 was made, an hour later (`Slept` without the point, 15 states; the
+\* program of D41 does it, 20 of 20 times: docs/plan/reports/MODEL-announce.md).
 \*
-\* The rule: an announcement is a directory. A drain makes it once, when it begins, writes each state file there first and
-\* renames it from there. Who takes an old announcement away removes what is in it, then the directory, and reads nothing
-\* before that is done. So a drain whose announcement was taken away replaces nothing any more: its rename finds nothing to
-\* rename, and the drain ends. The look and the replacement are then one step of the file system, and no wait and no clock can
-\* come between them. No promise rests on the length of the hour any more: here it can pass at any moment.
+\* Now a drain writes each state file in its own directory first and renames it from there, and who takes a directory away
+\* reads nothing before that is done. So "a drain whose directory was taken away replaces nothing any more: its rename finds
+\* nothing to rename": the first case of `WritesState`. The look and the replacement are one step of the file system, and no
+\* wait and no clock can come between them. What becomes of the state does not rest on the length of the hour: here it can
+\* pass at any moment.
 \*
-\* Without the rule every promise holds as long as no drain at work is older than an hour (tried, the two about time too). If
-\* the text refuses it, the first case of `WritesState` goes, with it `hours`, and in two promises the condition on the file.
+\* Without the point every promise holds as long as no drain at work is older than an hour (tried, the two about time too).
 \*
 \* LEFT OUT, AND WHY THAT IS SAFE. "Tried", here and below, means: on a changed copy of this file, in the worlds of both
 \* configurations, for all promises but the last two, which are about time.
@@ -37,21 +37,31 @@
 \*     there, and `Drain.tla` has that. `tried` is no sum of events. So `WhoWritesHasSeenWhatIsThere` asks for more than that
 \*     no event is lost.
 \*   - That a listing takes time. What is there from its beginning to its end is shown, and no more is needed: a drain that
-\*     looks at one file after another, in any order, and removes the old ones after that, breaks no promise (tried in the
-\*     worlds of `Announce.cfg`).
-\*   - That a file is written in several steps. It is there whole or not at all, by a temporary name that no other writer has.
-\*     (Without locks two writers share one such name today: M7-5, item 29. The proposed rule gives each drain its own.)
-\*   - Whose clock says that an hour has passed. Here it can pass at any moment, for one drain and not for another.
-\*   - That a reader leaves alone what came after its first look. A drain that fails: it ends and takes its file away, and
-\*     when it cannot do that either it leaves what a killed one leaves. A directory that cannot be read or has too many
-\*     files: then nobody works. A power cut, which `Drain.tla` has. `pause`, `status`, the deletion of the register.
+\*     looks at one directory after another, in any order, and takes the old ones away after that, breaks no promise (tried in
+\*     the worlds of `Announce.cfg`).
+\*   - The single steps of the file system: a drain writes a file in its directory, then renames it; who takes a directory
+\*     away removes what is in it, then the directory, and can fail at that. As steps of their own they break no promise
+\*     (tried, without the one about the killed drain) as long as "when that fails, the drain gives way". Where it goes on
+\*     instead, NoEventIsLost fails (21 states). A directory that nobody can remove keeps every drain away until a person
+\*     removes it.
+\*   - That a file is there whole or not at all, by a temporary name that no other writer has. The directory gives that to a
+\*     drain. Two hooks share one name today and can lose an event by it (M7-5, item 29; packet M3-22, point 1).
+\*   - Whose clock says that an hour has passed. Here it can pass at any moment, for one drain and not for another. "The time
+\*     that the file system gives" a directory is that of the last change in it, so one that is old can become young again:
+\*     with who replaces a state file, and with who begins to take it away. That breaks no promise (tried, with the steps
+\*     above).
+\*   - That a reader leaves alone what came after its first look. A drain that fails: it ends and takes its directory away,
+\*     and when it cannot do that either it leaves what a killed one leaves. A `state/drains/` that cannot be read or has too
+\*     many entries: then nobody works. A power cut, which `Drain.tla` has. `pause`, `status`, the deletion of the register.
 \*   - That a drain reads `tried` once and keeps it for all its rounds. A state that is read once and kept breaks no promise
 \*     (tried).
-\*   - `repair` where it removes old files as a drain does. With `--nothing-running` it takes all of them away. That has to
-\*     come before its own drain, which gives way to the file of a killed one otherwise (tried, 9 states), and the text has it
-\*     after that (5.1, "The order of `repair`").
-\*   - `repair` where it puts events back and replaces `state/tried`. There it has to announce itself as a drain does, and the
-\*     text does not say so either (the table below, and the report). Then it is one more of those that come here.
+\*   - `repair`, which announces itself "before it puts events back" (D85, point 3). It is then one more of those that come
+\*     here (tried in smaller worlds, with its own directory gone before its drain looks). With `--nothing-running` it takes
+\*     all announcements away "before it puts events back and drains" (D85, point 2). One run is enough then; with its drain
+\*     first it is not (tried, 9 states).
+\*   - `purge`, and `sync` and `fetch` where they do the same removal here (5.6). This is a gap: no model has one without
+\*     locks, because `purge/Purge.tla` has the lock. `purge` announces itself (D85, point 3), but what such a removal does in
+\*     `state/` is to remove, and no rename stops that. A trial is in the report.
 \*
 \* SMALL NUMBERS, AND WHY THEY STILL SHOW THE FAULTS. The fault of D41 needs two drains and two events. Here are up to three
 \* events, which wait or which hooks bring, and up to four drains at once. Two kills at most, and two drains that are older
@@ -62,12 +72,13 @@
 \*   - Time passes.
 \*   - While events wait somebody comes: a later hook, or a command that reads. Where they come one after another this is
 \*     enough, and no luck is needed: who finds nobody does the work.
-\*   - Where two come again and again AT THE SAME TIME, luck is needed (`w.luck`), because both can give way each time. "The
-\*     events wait for the next hook or the next reader" is true of the next one that comes alone. Nothing in the product
-\*     makes one come alone, only chance. It takes two pieces of luck: that one goes away before the other has announced
-\*     itself, and that one looks before the other has. Where one of the two is missing the events can wait for ever (table
-\*     below).
-\*   - Kills are finite in number, and so are drains that get older than an hour.
+\*   - Where two come again and again AT THE SAME TIME, luck is needed (`w.luck`), because both can give way each time, and
+\*     "the events wait for the next hook or the next reader that comes alone". Nothing in the product makes one come alone,
+\*     only chance. It takes two pieces of luck: that one goes away before the other has announced itself, and that one looks
+\*     before the other has. Where one of the two is missing the events can wait for ever (table below).
+\*   - Kills are finite in number, and so are drains that get older than an hour. (Where two clocks are always more than an
+\*     hour apart there is no end to them. No event is lost then either, tried in the worlds of `Announce.cfg`, but two that
+\*     keep coming at the same time take each other's directory away for ever.)
 \*
 \* WHY THE RULES ARE THERE. Each taken back, the others as they are: the promises that fail, and after each the length of the
 \* trace, in states. (With two workers it can differ by one or two. For the last two promises, which are about time, it
@@ -75,18 +86,20 @@
 \*   nobody gives way                                      NoTwoFoldAtOnce 7, WhoWritesHasSeenWhatIsThere 12, NoEventIsLost 14
 \*   a drain looks first and announces itself after that   NoTwoFoldAtOnce 7, WhoWritesHasSeenWhatIsThere 12, NoEventIsLost 15
 \*   it reads the queue and the state before it looks      WhoWritesHasSeenWhatIsThere 13, NoEventIsLost 15
-\*   its file goes before it has replaced the state        EveryEventIsTaken 15; without the proposed rule NoEventIsLost 14
+\*   its directory goes before it has replaced the state   EveryEventIsTaken 15; without D85 point 1 NoEventIsLost 14
 \*   the events go before the state is replaced            NoEventIsLost 7
-\*   a file counts whatever its age                        AKilledDrainIsInTheWayForAnHour 7, EveryEventIsTaken 9
-\*   a file goes whatever its age                          WhoGivesWayTouchesNothing 6
-\*   a drain that gives way leaves its file                NoFileWithoutItsDrain 7, EveryEventIsTaken 15
+\*   an announcement counts whatever its age               AKilledDrainIsInTheWayForAnHour 7, EveryEventIsTaken 9
+\*   an announcement goes whatever its age                 WhoGivesWayTouchesNothing 6
+\*   a drain that gives way leaves its directory           NoFileWithoutItsDrain 7, EveryEventIsTaken 15
 \*   a drain that gives way does the work all the same     WhoGivesWayTouchesNothing 7, WhoWritesHasSeenWhatIsThere 10
-\*   a drain that ends leaves its file                     NoFileWithoutItsDrain 9
-\*   the proposed rule (the text as it is)                 NoTwoFoldAtOnce 8, WhoWritesHasSeenWhatIsThere 13, NoEventIsLost 15
-\*   of the proposed rule, that nothing is read before     NoTwoFoldAtOnce 8, WhoWritesHasSeenWhatIsThere 13
-\*     the old announcement is gone
+\*   a drain that ends leaves its directory                NoFileWithoutItsDrain 9
+\*   without D85 point 1 (the text of D41)                 NoTwoFoldAtOnce 8, WhoWritesHasSeenWhatIsThere 13, NoEventIsLost 15
+\*   of D85 point 1, that nothing is read before the old   NoTwoFoldAtOnce 8, WhoWritesHasSeenWhatIsThere 13
+\*     announcement is gone
+\*   of D85 point 1, that "the names never come again"     NoTwoFoldAtOnce 10, WhoWritesHasSeenWhatIsThere 15, NoEventIsLost 17
 \*   somebody replaces a state file and has not announced  NoEventIsLost 11, WhoWritesHasSeenWhatIsThere 17
-\*     himself, as `repair` does with `state/tried`
+\*     himself, as `repair` with `state/tried` without
+\*     D85 point 3
 \*   one drain has a lock, which the others cannot see,    NoTwoFoldAtOnce 6, WhoWritesHasSeenWhatIsThere 11, NoEventIsLost 13
 \*     and announces nothing
 \*   a drain that runs need not go on                      EveryEventIsTaken 18, ADrainEnds 17
@@ -94,13 +107,15 @@
 \*   the first piece of luck; the second; both             EveryEventIsTaken 15; 14; 16
 \* Two drains that both give way do happen here (7 states), and so does a rename that finds nothing to rename (10).
 \*
-\* OTHER WAYS TO CLOSE THE HOUR (tried). A drain that looks at the clock before it replaces a file, and ends when half an hour
-\* is over: enough as long as the time between that look and the replacement and the difference of the two clocks are less
-\* than the other half hour together; otherwise NoEventIsLost fails (17 states). A drain that looks whether its file is still
-\* there: NoEventIsLost fails (17 states), because a whole other drain can come between that look and the replacement.
+\* OTHER WAYS TO CLOSE THE HOUR (tried; D85 has them as alternatives). A drain that looks at the clock before it replaces a
+\* file, and ends when half an hour is over: enough as long as the time between that look and the replacement and the
+\* difference of the two clocks are less than the other half hour together; otherwise NoEventIsLost fails (17 states). A drain
+\* that looks whether its announcement is still there: NoEventIsLost fails (17 states), because a whole other drain can come
+\* between that look and the replacement.
 \*
-\* WHAT NO RULE HERE CLOSES. A listing that does not show what another machine has just made: D41 rests on the listing. A file
-\* system that has locks for one machine and none for another (the table: one drain has a lock).
+\* WHAT NO RULE HERE CLOSES (M7-5, item 94). A listing that does not show what another machine has just made, and a rename out
+\* of a directory that is gone and does not fail: D41 and D85 rest on the two. A file system that has locks for one machine
+\* and none for another (the table: one drain has a lock).
 EXTENDS Naturals
 
 CONSTANT Worlds
@@ -114,9 +129,9 @@ VARIABLES
   w,      \* the world
   pc,     \* where each drain is
   view,   \* what each has read: the events, and the state
-  file,   \* the file of each drain in `state/drains/`, by the proposed rule a directory: "none", "young", or "old" when it is
-          \* older than an hour
-  left,   \* the files there of drains that were killed: {}, {"young"}, {"old"} or both. Two of one age are one here
+  file,   \* the announcement of each drain, its directory in `state/drains/`: "none", "young", or "old" when it is older
+          \* than an hour
+  left,   \* the directories there of drains that were killed: {}, {"young"}, {"old"} or both. Two of one age are one here
   queue,  \* the events that wait
   state,  \* the events that the state files know of
   came,   \* all events that ever came
@@ -162,7 +177,7 @@ FindsNothing(d) ==
 -----------------------------------------------------------------------------
 \* It announces itself and looks around.
 
-\* "So a drain there announces itself first (DECISIONS D41): it creates a file with a name of its own in `state/drains/`".
+\* "So a drain there announces itself first [...]: it makes a directory with a name of its own in `state/drains/`".
 Announces(d) ==
   /\ pc[d] = "begun"
   /\ file' = [file EXCEPT ![d] = "young"]
@@ -171,10 +186,10 @@ Announces(d) ==
 
 SomebodyIsThere(d) == "young" \in left \/ \E x \in Drains \ {d} : file[x] = "young"
 
-\* It "lists the directory, and ends without touching anything when it sees a file of another drain that is younger than one
-\* hour". "A file older than one hour is a killed drain's and is removed by any drain" (D41), and it reads nothing before the
-\* removal is done. As steps of its own the removal breaks no promise (tried): what is old stays old, and no name is given
-\* twice.
+\* It "lists `state/drains/`, and ends without touching anything when it sees that of another drain that is younger than one
+\* hour". One that is older "is that of a killed drain, or of one that stood still [...]. Any drain takes it away before it
+\* reads anything: first what is in it, then the directory". The look and the taking away are one step here. A drain that gives
+\* way takes the old ones away too; if it did not, no promise would break (tried).
 LooksAround(d) ==
   /\ pc[d] = "looks"
   /\ file' = [x \in Drains |-> IF x # d /\ file[x] = "old" THEN "none" ELSE file[x]]
@@ -182,7 +197,8 @@ LooksAround(d) ==
   /\ Goes(d, IF SomebodyIsThere(d) THEN "leaves" ELSE "reads")
   /\ UNCHANGED <<w, view, queue, state, came, kills, hours>>
 
-\* "Two drains that start in the same instant both give way; the events wait for the next hook or the next reader".
+\* "Two drains that start in the same instant both give way; the events wait for the next hook or the next reader that comes
+\* alone".
 GivesWay(d) ==
   /\ pc[d] = "leaves"
   /\ file' = [file EXCEPT ![d] = "none"]
@@ -204,8 +220,8 @@ ReadsState(d) ==
   /\ Goes(d, "writes")
   /\ UNCHANGED <<w, file, left, queue, state, came, kills, hours>>
 
-\* "State files are replaced atomically". NOT IN THE TEXT YET (the header has the proposed rule): the new file is renamed out of
-\* the drain's own announcement. When somebody has taken that away the replacement fails, and the drain ends.
+\* "What it replaces in `state/` it writes in its own directory first and renames from there." The first case: "A drain whose
+\* directory was taken away replaces nothing any more: its rename finds nothing to rename, it ends, and its events stay."
 WritesState(d) ==
   /\ pc[d] = "writes"
   /\ IF file[d] = "none"
@@ -227,7 +243,7 @@ DeletesEvent(d) ==
        /\ Goes(d, IF view[d].events # {e} THEN "deletes" ELSE IF d \in Hooks THEN "reads" ELSE "ends")
   /\ UNCHANGED <<w, file, left, state, came, kills, hours>>
 
-\* "Its own file goes when it ends".
+\* It makes its directory once, "and takes it away when it ends".
 Ends(d) ==
   /\ pc[d] = "ends"
   /\ file' = [file EXCEPT ![d] = "none"]
@@ -247,15 +263,16 @@ Kill(d) ==
   /\ left' = left \cup ({file[d]} \ {"none"})
   /\ UNCHANGED <<w, queue, state, came, hours>>
 
-\* A drain at work is older than an hour: it worked for so long, or did nothing for a while. Its clock or another says so.
+\* A drain at work is older than an hour: it replaced nothing for so long, or it "stood still (a machine that slept, a program
+\* that was stopped, a file system that did not answer)". Its clock or another says so.
 AnHourPassesFor(d) ==
   /\ hours > 0 /\ file[d] = "young"
   /\ hours' = hours - 1
   /\ file' = [file EXCEPT ![d] = "old"]
   /\ UNCHANGED <<w, pc, view, left, queue, state, came, kills>>
 
-\* "[...] and one that a killed drain left goes by age". The file is older than the kill, so its hour is over at the latest an
-\* hour after the kill.
+\* "The hour only says how long a killed drain is in the way." Its directory is older than the kill, so the hour is over at the
+\* latest an hour after the kill.
 AnHourPassesForTheKilled ==
   /\ "young" \in left
   /\ left' = (left \ {"young"}) \cup {"old"}
@@ -313,18 +330,18 @@ WhoWritesHasSeenWhatIsThere == \A d \in Drains : pc[d] = "writes" /\ file[d] # "
 \* Each event that came waits, or the state knows of it.
 NoEventIsLost == came \subseteq queue \cup state
 
-\* A drain that is over has no file there. That of a killed one is in `left`.
+\* A drain that is over has no directory there. That of a killed one is in `left`.
 NoFileWithoutItsDrain == \A d \in Drains : file[d] # "none" => pc[d] \in Announced
 
 \* Two that start in the same instant both give way, and nothing else happens. Until a drain knows that nobody else is at work
-\* it changes nothing but its own file, and it removes only those that are older than an hour.
+\* it changes nothing but its own directory, and it takes away only those that are older than an hour.
 WhoGivesWayTouchesNothing ==
   [][\A d \in Drains : pc[d] \in {"begun", "looks", "leaves"} /\ pc'[d] # pc[d] =>
        /\ queue' = queue /\ state' = state
        /\ \A x \in Drains \ {d} : file[x] = "young" => file'[x] = "young"
        /\ "young" \in left => "young" \in left']_vars
 
-\* Who gives way does so for a file that is younger than an hour. So a killed drain keeps nobody away for longer.
+\* Who gives way does so for a directory that is younger than an hour. So a killed drain keeps nobody away for longer.
 AKilledDrainIsInTheWayForAnHour == [][\A d \in Drains : pc[d] = "looks" /\ pc'[d] = "leaves" => SomebodyIsThere(d)]_vars
 
 \* No event waits for ever. With `NoEventIsLost`: the state knows of it in the end.

@@ -1,5 +1,118 @@
 MODEL: announce
 
+STATUS: done (round 5: D85 is the text of the model; words only)
+REQS: REQ-CAPTURE-009, REQ-STORE-007
+
+**In short**
+
+- `Announce.tla` and its README rows say D85 now. `Announce.cfg` gives **26,845 states** again. No step, promise or constant changed.
+- **(a) The model has only the row in the table**, no `repair` or `purge` that gives way. For `repair` the row is enough. **For `purge` it is not**, and D85 point 3 lacks a condition there: a purge that stood still for an hour can say "finished" while a drain puts the state files back (15 states). That is worth a small round before M3-22 builds the purge half (decision 2).
+- **(b) Yes.** The end of a session can be lost while a version of D41 and a new one run beside each other, and no hour is needed. No such version was released, so point 5 of M3-22 can stay as it is.
+- **Five sentences of M3-22 would lead an implementer wrong** (rows 4 to 8). Row 4 is the worst: built as it is written, no drain ever finishes in a new clone.
+- **Found on the way, for M4-4a, with locks too:** after a `purge`, the next turn of the same session brings one state file back. §5.6 and the model `purge` say that it does not (decision 1).
+
+"The text" is that of commit e01424d. The two paragraphs of §5.1 are the same at d9d1749.
+
+## What changed
+
+In `/Users/tomas/experiments/gitregister/.work/model-store`; I staged nothing.
+
+- `verification/models/drain/Announce.tla`: comments only. New in the header are the single steps of the file system, what the time of a directory is, the gap for `purge`, and a row for a name that comes again.
+- `verification/models/README.md`: a copy of the main tree's at d9d1749, with four of the eight rows changed. The other four named no rule. The row of `NoEventIsLost` has the corrected check of row 8.
+- This report. The line in `verification/models.txt` stays.
+
+## Evidence
+
+`Announce.cfg`: no error, 26,845 distinct states, depth 28, 18 s, on the final bytes. Without its comments the file is the main tree's, byte for byte. Every quotation in it is in the text. I did not run `Announce.full.cfg` again, because the steps are the same.
+
+Trials, on changed copies (`.work/_scratch/model-store/round5/variants.py`). "The 6" are the promises that are not about time:
+
+| What was changed | Promises | Result |
+|---|---|---|
+| write, rename, empty and remove are steps of their own; a removal can fail; a change in a directory makes it young again | 5 of the 6 | hold, 377,148 states |
+| the same, and a drain goes on after a removal that failed | 3 | fail: 15, 18, 21 states |
+| who gives way takes no old directory away | the 6 | hold, 369,748 |
+| any drain can be taken for old at any moment, any number of times | the 6 | hold, 941,702 (worlds of `Announce.cfg`) |
+| the same, with one reader; with two that keep coming at the same time | `EveryEventIsTaken` | holds, 228,969; fails, 19 states |
+| a name comes again while its first owner still runs | 3 | fail: 10, 15, 17 |
+| `repair` announces itself and puts events back | the 6; the 2 about time | hold, 721,818; 36,161 |
+| `repair --nothing-running` typed while drains are at work | 3 | hold, 7,092,441 |
+
+## Needs a decision
+
+**1. May an event that comes after a purge leave a state file? (M4-4a; with locks too)** Somebody purges a session whose agent is still open, and the next turn ends. The drain drops the event and writes `state/sessions/<id>` again: the transcript's path, the working directories, the times. `status` says nothing of it, `repair` leaves it, and only a second `purge` removes it. Tried with the program of M4-4a as built at 07:34, in a temporary repository (`.work/_scratch/model-store/round5/real/later.py`).
+
+§5.6 has such an event "dropped before anything else about it is judged". The code follows packet M3-5a, section 2, where "the state is written" first (`fold` in `crates/core/src/drain/round/mod.rs`, before the ledger is asked; it is on `dev`). The model `purge` promises "no state file" in `FinishedHereIsGoneHere` and leaves these events out, because "the next drain drops them".
+
+- *Keep the file and say so* in §5.6 and in the model's header. It has names and times, no content. **I lean to this one.** The link decision asks the state which sessions are open in a worktree (`members` in `decision.rs`), also for a purged one.
+- *Write no state for a purged session.* Then the text is true as it stands. But a commit that this session makes later is decided as if nobody else had been at work there, which could favour another session. That is by reading, not tried.
+
+**2. (a) A purge without locks: one more condition, and a small round.** A drain is stopped by its rename. A purge does not replace, it removes, and nothing stops a removal. A trial with one session, the purged one, and the promise "once its file says that the removal here is finished, no state file of the session is here". A drain that knows of the tombstone writes no state in it, so decision 1 plays no part.
+
+| Without locks, a purge that | Result |
+|---|---|
+| announces nothing, as M4-4a builds it | fails, 12 states |
+| announces itself (D85 point 3), and no hour passes | holds, 138,121 |
+| the same, and stands still for an hour | **fails, 15 states** |
+| looks at its end whether its directory is still there, and if not leaves `here` in the file | holds, 2,742,352 |
+
+The 15 states, as steps of the product:
+
+1. A session ends. Before the drain of its hook begins, somebody types `purge` for it. The purge announces itself, finds nobody, and its machine sleeps for an hour.
+2. The drain announces itself, takes the purge's directory away, and reads the queue and the ledger. There is no tombstone yet, so it captures the session.
+3. The purge goes on: it writes the tombstone and removes the state files.
+4. The drain writes its state files. By the code `state/facts/<id>` is one of them, with the paths of the files that the session edited.
+5. The purge removes the events and says that the removal here is finished. Its check asks the store for objects, not for state files.
+
+The round would also have to answer **what a purge does to the objects without locks**. §5.1 says that our own `gc` prunes nothing there, but for `repair --nothing-running`. §5.6 says that a purge removes the objects before it ends, and nothing of locks. An `import` or `sync` announces nothing, so D85 does not keep it away from the purge's `git gc --prune=now`. And Git does move a ref to a commit whose content is gone (tried with 2.56.1: it checks the commit only). The comment in M4-4a, "Git then refuses to move that writer's refs", is true of the commit alone.
+
+I recommend the round: a purge without locks as a world of its own in `Announce.tla`, before the purge half of M3-22, which waits for M4-4a anyway.
+
+**3. (b) An old and a new version beside each other: nothing to do.** The version of D41 leaves directories out when it looks (`announced`, "What is no file is none"). So it does not see a new drain at work, starts beside it, and nothing stops its replacement. The end of a session is lost after 14 states when the old one is a hook's drain, after 15 when it is a command that reads; the store loses nothing. The other way round is safe, because the new one sees the old one's file. It takes a file system without locks and both at work in the same second, and the README says "no release yet". If it ever matters: a new drain that also leaves a file of the old form is seen, and then the 6 hold again without an hour (169,426 states). Tried in the model, not with two programs.
+
+**4. Words that should change.** For 4 to 8 it is the packet:
+
+| | Where, and what it says | What is wrong | Words |
+|---|---|---|---|
+| 1 | §5.1, D85 point 3: `purge` announces itself | decision 2 | "It says that the removal here is finished only when its directory is still there; otherwise `here` stays in the file." |
+| 2 | the same: only `purge` | every `sync` and `fetch` do the same removal, and so does a clone that a tombstone reaches (§5.6) | "whichever command does the removal here of §5.6" |
+| 3 | §5.1, "The order of `repair`": the announcements go "before it drains" | `repair` now looks before it puts events back, so that is too late; D85 and M3-22 have it right. And its own drain would give way to `repair`'s own directory | "before it puts events back"; "its own directory goes before it drains" |
+| 4 | M3-22 point 2: a call that "writes and renames without making a missing directory" | in a new clone `state/sessions/` is missing too. The rename then says "not found", as after a take-over (tried on this disk), so every drain ends and no event is ever taken | "without making its own directory again; that of the target is made as today" (`files::rename` does that) |
+| 5 | M3-22, "Your choice: the names" | "the names never come again" (D85) is what the rule rests on: with one that does, `NoEventIsLost` fails (17 states). A process ID and a count come again; the name of today does not | "names that never come again, made by a call that fails when one is there" |
+| 6 | M3-22 point 1: "the process ID and a count are at hand" | both come again, and two machines can have the same. `Temporary::open_apart` ends with an error when the name is there, so a killed program's leftover would cost a hook its event | "and takes the next count when the name is there" |
+| 7 | M3-22 point 4: status 1 | §5.1 has 2 for a busy lock | 2 |
+| 8 | M3-22, acceptance 2: the state "equals the fold of all events that came and no longer wait" | false after 8 states, with nothing wrong: a drain killed before it deletes an event leaves a state that knows an event that still waits | "knows every event that came and no longer waits; after one reader that comes alone, an hour later, it equals the fold of all that came" |
+| 9 | §5.1: "the hour only says how long a killed drain is in the way" | a directory that nobody can take away (another user's, with something in it) keeps every drain away for good. Until now such a file was passed over. Giving way is right, but somebody has to see it | "`status` and `doctor` name one that cannot be taken away" |
+| 10 | §5.1, M3-22 point 4: `repair` and `purge` "say that another command is running" | after a kill that is not so, for up to an hour. And it is open whether the rest of `repair` goes on; by the model `store` it may | the message names `repair --nothing-running`; "only putting events back waits" |
+
+**What the model has differently, and nothing breaks** (trials above):
+
+- "First what is in it, then the directory; when that fails, the drain gives way": one step here, together with the look, and it always succeeds.
+- "Ends without touching anything": here a drain that gives way also takes the old directories away.
+- "The time that the file system gives it" (D85 point 4) is the time of the last change in the directory. Here old stays old; in the product a drain becomes young again with each state file that it replaces. So D85's "a round that takes longer than an hour is done again" holds only for one that replaces nothing for an hour.
+- "No promise rests on [...] anybody's clock" is true of the state. `EveryEventIsTaken` does rest on it: with clocks that are always more than an hour apart, two that keep coming at the same time take each other's directory away for ever. This belongs to item 94.
+- The table of steps in M3-22: the model's names are `Announces`, `LooksAround` (which also takes away) and `GivesWay`. `DeletesEvent` is missing there: a drain that lost its directory after its last replacement still deletes its events, and has to.
+- "Because they change what a drain replaces": so does `import` (`state/captured/<id>`), and a later step of `repair` removes such files. By reading, harmless, because the file only saves work.
+- D85's "a wrong `--nothing-running` can no longer undo a state file" was in no model. It holds (above).
+
+## Not done / known gaps
+
+- The trials are as bounded as the model. The one of the purge has no store, no objects and no remotes, and one set for all state files.
+- Decision 1 is one run of a program that another agent still changes.
+- In the first trial a killed reader does not come again, and `AKilledDrainIsInTheWayForAnHour` is not checked, because a drain gives way there for a second reason too. The trial of the clocks was too large for the worlds of `Announce.full.cfg`; I stopped it after 20 minutes.
+- Two sentences of the list are by reading only: `import`'s file is harmless; the rest of `repair` may go on.
+- I did not run the gate, and no cargo.
+
+## Out-of-scope observations
+
+- `status` and `pause` call whoever is in `state/drains/` a drain (`drain::running`). With D85 point 3 it can be a `repair` or a `purge`.
+
+---
+
+The report of round 4, as it was. Its decisions are taken as D85.
+
+MODEL: announce
+
 STATUS: done (round 4 of `store`: the words of D80 there, and a new model for D41)
 REQS: REQ-CAPTURE-009, REQ-STORE-007
 
