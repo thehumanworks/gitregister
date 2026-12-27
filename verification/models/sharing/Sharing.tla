@@ -2,9 +2,10 @@
 (* How the records and the transcripts of sessions go from a clone to a remote and to other clones: `share`, `fetch`, `sync`,
    `transcript --fetch` and the automatic sync, and what `private`, `allow`, `link`, `unlink` and `repair` do beside them.
 
-   WHAT IS MODELLED. ARCHITECTURE section 5.5, all of it, as DECISIONS D78 left it, and what it stands on: ledgers and their
-   merge (4.2, 4.3; FORMATS 3.2, 3.3 and 4), the state files `trusted` and `pushed` (FORMATS 6), the lock and what a killed
-   program leaves (5.1), what may go out (7.4). DECISIONS D12, D13, D18 to D21, D28, D29, D45 to D51, D57, D70, D72, D78, D80.
+   WHAT IS MODELLED. ARCHITECTURE section 5.5, all of it, as DECISIONS D78 and D83 left it, and what it stands on: ledgers and
+   their merge (4.2, 4.3; FORMATS 3.2, 3.3 and 4), the state files `trusted` and `pushed` (FORMATS 6), the lock and what a killed
+   program leaves (5.1), what may go out (7.4). DECISIONS D12, D13, D18 to D21, D28, D29, D45 to D51, D57, D70, D72, D78, D80 and
+   D83.
    REQ-SYNC-001, 002, 004 to 008, REQ-PRIV-004, REQ-LINK-009, REQ-LEDGER-001, 002, 005, REQ-STORE-007.
    Each clone has a ledger, what it accepted last from each remote, and what its user decided. A remote has branches, a ledger and
    one ref for the transcripts of each session. Programs take the steps of section 5.5 one at a time. Between any two steps
@@ -13,18 +14,20 @@
 
    WHERE IT MEETS THE MODEL `purge`. A Tombstone is a record and merges by union like the others, so NoRecordIsLost speaks for it
    too. No session is purged or scrubbed in this model. The other one has who sends a tombstone, what its arrival deletes, that
-   step 7 leaves a purged session alone, that whoever writes content of a session asks for a tombstone first, in the same hold of
-   the lock, the sender of a transcript once more after its push (D70, D75), and the file of 5.6 that steps 4 and 6 write before a
-   ref moves (D77). For this model a program that is killed after that file and before the ref is one that is killed before the
-   merge. Of D70 this model has the order of a merge (Merge and CutInMerge: the copy of the remote's ledger first) and that of a
-   look (SelectAndGate: the session refs are not older than the ledger). Neither model has `--accept` and `--restore` beside a
-   purge.
+   step 7 leaves a purged session alone and takes away what a tombstone removed whoever captured the session, that whoever writes
+   content of a session asks for a tombstone first, in the same hold of the lock, the sender of a transcript once more after its
+   push (D70, D75), and the file of 5.6 that steps 4 and 6 write before a ref moves (D77). For this model a program that is killed
+   after that file and before the ref is one that is killed before the merge. Of D70 this model has the order of a merge (Merge
+   and CutInMerge: the copy of the remote's ledger first) and that of a look (SelectAndGate: the session refs are not older than
+   the ledger). Neither model has `--accept` and `--restore` beside a purge.
 
    WHAT IS LEFT OUT.
    - What ends a run early for one remote: no connection, a refusal, a signature that cannot be made, a ledger or a tree that is
      not valid, the fifth try. For everybody else that is a program that stops between two steps, which is Cut. So the file
      `error` is not here, nor which kind of it a `fetch` may remove.
    - The consent with its URLs, unfit remotes, `register.<remote>.fetch`: a consent that does not stand is the level `none`.
+   - `--dry-run`. It writes nothing that a step reads. Where a merge was cut short it says what a run would do after EndMerge.
+   - What a command says, beside whether it holds something back: the reason, and the name of the branch that has pending work.
    - Sub-sessions: they go with their root, so one session here stands for a session with all that it started.
    - Bytes, hashes, redaction, times. A withdrawal has a number where the product has a second. The model knows order, not time:
      "one without it counts as ended after the fixed time" (a marker that names no process) is not here, and a push that takes
@@ -37,32 +40,20 @@
    moment, and the session refs of a later one: a server lists its refs one after another.
    It is a model of the design: that the code takes these steps and no others, the property tests have to show (README.md).
 
-   WHERE IT SAYS MORE THAN THE TEXT. Section 5.5 is looser here, or silent (docs/plan/reports/MODEL-sharing.md, round 2).
-   - TakePushed: a pushed commit is taken only when the store's copy of the remote's ledger and `trusted` are still what this run
-     left there. The text takes it when it continues "what is accepted from the remote now" (step 6), and that is one of the two:
-     a push that comes late then overwrites the new start that an `--accept`, killed halfway, had taken (WhatCameInStays, with
-     Sharing.three.cfg). To ask the copy alone is not enough either (TrustedNeverGoesBack, with Sharing.beside.cfg).
-   - GoesBack: a plain run selects after its merge, so what `--restore` puts back is judged by the ledger that the remote then
-     has, a joined one too, and not by the local ledger alone (ARestoredTranscriptHasItsEntry, with Sharing.join.cfg).
-   - EndMerge: a merge that was cut short is ended whenever a run starts, also when it starts again, and by `transcript --fetch`
-     too. `trusted` stays, as packet M2-9 has it; "as if it had just been fetched" (step 4) would move it.
-   - TakeTranscript: a snapshot without an entry is refused only after a second look at the ledger. That is D78, point 4, and
-     packet M4-5a; section 5.5 does not have it yet. When step 3 refuses the ledger, the command is done with that remote.
-   - Merge: an `--accept` that has to start again accepts what is there then. The code does so in the first try only, which is
-     less, and the text does not say.
-
    THE CONSTANTS are small, and every change in the table below is found with them.
    - Runs: "A" and "B" are a program in each of two clones, the least that can race. "A2" is a second one in clone A: two
      terminals, or the automatic sync beside a person's.
-   - Remotes: "hub"; and "vault", which takes the records for the commits of "hub", with a level of its own.
+   - Remotes: "hub"; and "vault", which takes the records for the commits of "hub", with a level of its own. A fork is no remote
+     here, because no register is there: only its branch counts (`away`, the events "fork" and "prune").
    - Commits: "k1" and "k3" of one session, "k3" made later, so that the session can have work that is not pushed; "k2" of a
      session of the other clone, which can be of mixed scope (Mixed).
    - Resumed: a session that both clones captured. Only then do two clones have content for one session ref.
-   - Auto: the remotes whose sync a push starts. {} but in Sharing.auto.cfg.
+   - Auto: the remotes whose sync a push starts. {} but in Sharing.auto.cfg and Sharing.follow.cfg.
    - MaxSnapshots = 2: a state that was replaced and a current one; 3 where both clones begin with one. MaxVoids = 2: both clones
      withdraw a pair, or one does twice.
    - MaxEvents = 2: two things happen beside the steps of the programs, a kill among them. A link that is made again after its
-     branch is gone, and a push with a commit of its own beside another push, need three (Sharing.again.cfg, Sharing.auto.cfg).
+     branch is gone, and a push with a commit of its own beside another push, need three (Sharing.again.cfg, Sharing.auto.cfg),
+     and work that only a fork had and that is then gone needs four (Sharing.fork.cfg).
    - LocalFirst = TRUE takes a step that only its own clone can see before the steps of others. Other orders end in the same
      states but pass through some that are then not looked at, so Sharing.full.cfg looks at all. It is FALSE for the temporal
      properties: it holds other programs back again and again, and weak fairness does not help a program that is held back.
@@ -76,18 +67,20 @@
 
    THE CONFIGURATIONS, with distinct states, depth and seconds (2 workers, a busy machine).
                           gate  what for                                                                     states deep   time
-     Sharing.cfg          fast  two clones, one session with two commits, everything, two things in all     419,814   65    99s
-     Sharing.both.cfg     fast  a session that both clones captured, two things in all                       91,890   61    24s
-     Sharing.beside.cfg   fast  two programs of one clone beside each other, two things in all              405,115   60    38s
-     Sharing.again.cfg    fast  a link that is withdrawn and made again, three things in all                145,243   50    16s
-     Sharing.auto.cfg     fast  the automatic sync beside another program, three things in all               87,759   37    14s
-     Sharing.ends.cfg     fast  the temporal properties, a session that both clones captured, one thing      21,134   51    23s
-     Sharing.loss.cfg     fast  the temporal properties after a loss, two things in all                      53,354   60    61s
-     Sharing.three.cfg    full  two programs of one clone and one of the other, at the level `ledger`     1,660,835   70   151s
-     Sharing.join.cfg     full  `--restore` after another clone's new start or a kill, two things in all  1,390,721   82    96s
-     Sharing.other.cfg    full  the same session on two remotes, and a loss, two things in all              851,801   90    87s
-     Sharing.two.cfg      full  two sessions, one of mixed scope, and two remotes, each with any level    2,327,496   66   338s
-     Sharing.full.cfg     full  the world of Sharing.cfg without LocalFirst                                 639,197   65    83s
+     Sharing.cfg          fast  two clones, one session with two commits, everything, two things in all     443,547   69    39s
+     Sharing.both.cfg     fast  a session that both clones captured, two things in all                       91,890   61     8s
+     Sharing.beside.cfg   fast  two programs of one clone beside each other, two things in all              412,779   60    35s
+     Sharing.again.cfg    fast  a link that is withdrawn and made again, three things in all                115,468   50     9s
+     Sharing.auto.cfg     fast  the automatic sync beside another program, three things in all               87,759   37     8s
+     Sharing.follow.cfg   fast  the automatic sync for a second remote that follows the first, two things    135,699   42    15s
+     Sharing.fork.cfg     fast  one clone, and work that a branch of a fork has, four things in all          23,239   31     2s
+     Sharing.ends.cfg     fast  the temporal properties, a session that both clones captured, one thing      21,134   51    14s
+     Sharing.loss.cfg     full  the temporal properties after a loss, two things in all                      38,023   53    23s
+     Sharing.three.cfg    full  two programs of one clone and one of the other, at the level `ledger`     1,660,835   70   121s
+     Sharing.join.cfg     full  `--restore` after another clone's new start or a kill, two things in all  1,403,507   82    99s
+     Sharing.other.cfg    full  the same session on two remotes, and a loss, two things in all            1,042,455   93    95s
+     Sharing.two.cfg      full  two sessions, one of mixed scope, and two remotes, each with any level    2,296,056   62   322s
+     Sharing.full.cfg     full  the world of Sharing.cfg without LocalFirst                                 687,097   69    73s
 
    THAT IT BITES. Each line is one change of the model, made as the product could be wrong, checked and taken back: the property
    that failed, and the states in its trace.
@@ -106,17 +99,20 @@
      `--restore` does not ask for private sessions                              NothingPrivateIsSent           17
      no such look before the push of a session ref                              NothingAboveTheLevelIsSent     11
      the level is not asked for a transcript                                    NothingAboveTheLevelIsSent     11
+     no such look before `--restore` puts a session ref back                    NothingPrivateIsSent           18
      `--restore` puts transcripts back at any level                             NothingAboveTheLevelIsSent     18
      a commit need not be on the remote                                         OnlyPublishedCommitsAreSent    7
      nobody asks for pending work                                               PendingWorkIsHeldBack          7
      all eligible records go, not only those that are lacking                   NothingIsSentTwice             13
-     a session ref is pushed without an expected value                          NoTranscriptIsLost             28
-     a sync also sends what the store keeps of others                           OnlyOwnTranscriptsAreSent      23
+     a sync also sends what the store keeps of others                           OnlyOwnTranscriptsAreSent      25
      step 6 does not take the pushed commit in                                  ADoneSyncIsNoted               9
      a ledger that is gone is taken for an empty one                            TrustedNeverGoesBack           11
-     a second `--restore` finds the ledger there and leaves the session refs    ARestoreLeavesNothingBehind    27
+     a second `--restore` finds the ledger there and leaves the session refs    ARestoreLeavesNothingBehind    31
      `transcript --fetch` refuses without a second look at the ledger           NoHonestTranscriptIsRefused    27
+     a sync fetches the ref of every session                                    ATranscriptIsAskedFor          15
+     a sync looks into a ref only when it has something to send for it          ASettledRemoteIsClean          26
    With Sharing.both.cfg:
+     a session ref is pushed without an expected value                          NoTranscriptIsLost             20
      a transcript without an entry is dropped at the first look                 NoTranscriptIsLost             23
      the tree of step 7 holds only what this clone sends                        NoTranscriptIsLost             20
    With Sharing.beside.cfg:
@@ -127,31 +123,28 @@
    With Sharing.again.cfg:
      a link that is made again waits for its branch                             ALinkMadeAgainReachesTheOthers 17
    With Sharing.auto.cfg:
-     the automatic sync ends when the lock is held                              EveryPushIsFollowed            6
-     a run clears every marker that is there at its end                         AWaitingPushIsShown            9
-     a run clears the marker of a push that is still under way at its look      AWaitingPushIsShown            9
+     the automatic sync ends when the lock is held                              EveryPushIsFollowedEverywhere  6
+     a run clears every marker that is there at its end                         AWaitingPushIsShownEverywhere  9
+     a run clears the marker of a push that is still under way at its look      AWaitingPushIsShownEverywhere  9
+   With Sharing.follow.cfg:
+     a push starts the sync of its own remote only                              EveryPushIsFollowedEverywhere  4
+     a push leaves a marker for its own remote only                             AWaitingPushIsShownEverywhere  4
+     a run clears the marker of its push at every remote, not only at its own   AWaitingPushIsShownEverywhere  14
+   With Sharing.fork.cfg:
+     only work on a local branch counts as pending                              WorkElsewhereIsHeldBack        9
    With Sharing.ends.cfg (the trace, and what then goes on for ever):
-     a program that was started need not go on                                  ASyncEnds                      20 and nothing more
-     nobody runs `sync` again                                                   ClonesSettle                   13 and nothing more
+     a program that was started need not go on                                  ASyncEnds                      27 and nothing more
+     nobody runs `sync` again                                                   ClonesSettle                   23 and nothing more
      a push that lost the race is made again without a look                     ClonesSettle                   25 and nothing more
    With Sharing.loss.cfg (the trace, and what then goes on for ever):
-     `--restore` leaves a ledger alone that is there and does not descend       ClonesSettle                   24 and back to 23
+     `--restore` leaves a ledger alone that is there and does not descend       ClonesSettle                   25 and back to 24
    With Sharing.three.cfg:
-     step 6 asks only what was accepted last, not the copy (as the text says)   WhatCameInStays                30
+     step 6 asks only what was accepted last, not the copy (as D78 had it)      WhatCameInStays                30
    With Sharing.join.cfg:
      `--restore` goes by the file `trusted` alone                               ARestoreBringsTheNewest        21
      `--restore` judges a transcript by the local ledger, not by the joined one ARestoredTranscriptHasItsEntry 32
    With Sharing.other.cfg:
-     `--restore` does not ask the remote's ledger for the entry of a transcript ARestoredTranscriptHasItsEntry 50
-
-   WHAT WAITS FOR A DECISION. Questions 14, 15 and 16 (D78, point 9). For each the last section of this file has a promise that
-   fails with the rules as they stand (Rules = {}) and holds with a proposed one, beside every other promise.
-   14  A push to a remote starts no sync for another remote that takes the records for its commits, and leaves no marker for it.
-       Rule: "a push is for each remote of its commits".
-   15  Every `sync` fetches the transcripts of sessions that only others captured (REQ-SYNC-007). Rule: "own refs only". With it
-       NothingStaysWithoutAReason says less of one clone (see Reads there), and ASettledRemoteIsClean says the rest of all.
-   16  Work that only a branch of another remote has holds no transcript back. Rule: "work elsewhere counts".
-   A rule that is taken over goes into the configurations with its promise. When all three are decided the constant can go. *)
+     `--restore` does not ask the remote's ledger for the entry of a transcript ARestoredTranscriptHasItsEntry 51 *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
@@ -167,8 +160,7 @@ CONSTANTS
   MaxSnapshots,  \* how many states of a session are captured
   MaxVoids,      \* how often one pair of commit and session is withdrawn
   MaxEvents,     \* how many things happen beside the steps of the programs, a program that is killed among them
-  LocalFirst,    \* whether steps that only one clone can see come before those of others (see Alone)
-  Rules          \* rules that are proposed and not decided (see the header); {} is the specification as it stands
+  LocalFirst     \* whether steps that only one clone can see come before those of others (see Alone)
 
 VARIABLES
   led,      \* clone -> its ledger, `refs/register/ledger` (section 4.2)
@@ -274,11 +266,10 @@ PairGoes(b, rec) ==
   \/ rec[1] = "void" /\ IsThere(b, rec[2])
 
 \* "A session has *pending work* for R when one of its links that is not void names a commit that the code repository has, that is
-\* reachable from a local branch [...], and that is not published for R." Proposed (question 16): or from a remote-tracking
-\* branch of a remote other than R's `commits` remote.
+\* reachable from a local branch, from `HEAD` of any worktree [...] or from a remote-tracking branch of a remote other than R's
+\* `commits` remote, and that is not published for R."
 LinkedBy(b, s)   == {k \in Commits : Of(k) = s /\ IsLinked(b.mine, k)}
-Work(b)          == b.work \cup (IF "work elsewhere counts" \in Rules THEN b.away ELSE {})
-HasPending(b, s) == (LinkedBy(b, s) \cap Work(b)) \ b.heads # {}
+HasPending(b, s) == (LinkedBy(b, s) \cap (b.work \cup b.away)) \ b.heads # {}
 
 \* SessionEntry: "Its session's sharing state is not `never` [...]; some link of the session that is not void is on R or
 \* eligible; and the session has no pending work, unless its state is `allow`".
@@ -300,12 +291,13 @@ ToSend(b, c, s) ==
   THEN (Current(b.mine, s) \cap CapturedBy(c, b.mine, s) \cap Described(Tree(b.now), s)) \ b.refs[s]
   ELSE {}
 
-\* Which session refs a run fetches: today that of every session with a ref that the store does not know. Proposed (question 15):
-\* only that of a session which this clone captured itself, and it sends no other.
-Reads(b, c, s) == "own refs only" \in Rules => CapturedBy(c, b.mine, s) # {}
+\* Step 7: "A `sync` fetches the ref of a session only when this clone captured that session, or to take away what a scrub
+\* removed, and that at every level". No session is scrubbed here.
+Reads(b, c, s) == CapturedBy(c, b.mine, s) # {}
 
-\* Step 7: "For each session with a snapshot to send, and each session whose ref on the remote holds a snapshot that the
-\* remote's ledger no longer calls current (replaced, scrubbed or purged), also when nothing is selected".
+\* "For each session with a snapshot to send, and each session that this clone captured, or that has a tombstone of a scrub or a
+\* purge, whose ref on the remote holds a snapshot that the remote's ledger no longer calls current (replaced, scrubbed or
+\* purged), also when nothing is selected". (The tombstones: the model `purge`.)
 Replaced(b, s) == (b.refs[s] \cap Described(Tree(b.now), s)) \ Current(Tree(b.now), s)
 ToWrite(b, c)  ==
   IF b.level = "none" THEN {}
@@ -340,7 +332,7 @@ Accepted(file, copy) == IF Descends(copy, file) THEN copy ELSE file
 Last(c, r)           == Accepted(trust[c][r], kept[c][r])
 
 \* Step 4: "A copy that has a record which the local ledger lacks is a merge that was cut short: a comparison of the two trees,
-\* not of the commits" (D80).
+\* not of the commits".
 IsCutShort(c, r) == ~(Tree(kept[c][r]) \subseteq led[c])
 
 (* A step that reads and writes only what its own clone has can be taken before the steps of others: the order between them
@@ -365,7 +357,7 @@ Leave(p) ==
   LET b == run[p] IN
   IF b.more = {} THEN End(p) ELSE \E r \in b.more : Go(p, Start("sync", b.cmd, r, "", b.more \ {r}))
 
-\* The run finished for this remote: it "clears the markers that it read before its look at the remote".
+\* The run finished for this remote: it "clears only that remote's markers, those that it read before its look at the remote".
 Finish(p) ==
   LET b == run[p]
       c == Home(p) IN
@@ -385,8 +377,8 @@ AtRest(c, r) ==
   /\ Selected(Basis(c, r)) = {}
   /\ ToWrite(Basis(c, r), c) = {}
 
-\* The markers that a run may clear when it finishes: "the markers that it read before its look at the remote, and of those only
-\* the ones whose push had ended by then". (Reading them and the look are one step here. The order counts: a marker that is read
+\* The markers that a run may clear when it finishes: those that were there at its look, "and of those only the ones whose push
+\* had ended by then". (Reading them and the look are one step here. The order counts: a marker that is read
 \* after the look can be of a push that the look did not see.)
 Ended(c, r) == note[c][r] \ {run[q].no : q \in {q \in Runs : Home(q) = c /\ run[q].pc = "pushing"}}
 
@@ -420,10 +412,10 @@ LookAgain(p) ==
   /\ Look(p, b.r, b.how, b.cmd, b.at, b.more)
   /\ UNCHANGED <<clone, user, there, left>>
 
-\* "`fetch`, `sync` (with `--accept` and `--restore` too) and `repair` end it before anything else that they do with that remote,
-\* from the store alone: the copy goes through this step as if it had just been fetched". With the lock, and each time that a run
-\* starts, also when it starts again: another program of the clone can be killed at any time. `trusted` does not move (packet
-\* M2-9), and need not: see Accepted. (A tombstone in the copy gets its file first: the model `purge`.)
+\* "`fetch`, `sync` (with `--accept` and `--restore` too), `transcript --fetch` and `repair` end it before anything else that they
+\* do with that remote, each time that a run starts [...], from the store alone". With the lock; and also when a run starts again,
+\* because another program of the clone can have been killed in its merge since. "`trusted` does not move by it", and need not:
+\* see Accepted. (A tombstone in the copy gets its file first: the model `purge`.)
 EndMerge(p) ==
   LET c == Home(p)
       r == run[p].r IN
@@ -443,8 +435,9 @@ Barred(b, last) == \E rec \in Tree(last) : ~MayLeave(b.marks, SessionOf(rec))
 \* local ledger". "The copy of the remote's ledger moves first, in a transaction of its own, and the local ledger after it". The
 \* two are one step here, because the run has the lock for both, and still when it is at "merged"; who is killed between them does
 \* CutInMerge. A merge adds no session ref, so rule 5 of D72 (session refs before the ledger) has no case here. The first case is
-\* that of an old look: another program of the clone accepted something since, or the fetch by name brings another commit.
-\* A `--restore` that finds no ledger there has nothing to fetch, and decides without the lock.
+\* that of an old look: another program of the clone accepted something since, or the fetch by name brings another commit. (An
+\* `--accept` holds until the run has taken one history in; after that the run starts again as a plain `sync`.) A `--restore`
+\* that finds no ledger there has nothing to fetch, and decides without the lock.
 Merge(p) ==
   LET b    == run[p]
       c    == Home(p)
@@ -458,9 +451,9 @@ Merge(p) ==
      THEN /\ UNCHANGED <<led, kept>>
           /\ IF b.level = "none" \/ Barred(b, last) THEN Leave(p)
              ELSE Go(p, [b EXCEPT !.pc = "back", !.mine = led[c], !.work = branch[c], !.away = away[c]])
-     \* Step 3: "The fetched ledger must descend from `remotes/<remote>/trusted`", here from what was accepted last. "Otherwise
-     \* nothing is merged, no ref is written, the error is recorded"; and "A remote whose ledger is gone although one was trusted
-     \* is reported as *missing*, not treated as empty".
+     \* Step 3: "The fetched ledger must descend from what was accepted last from the remote". "Otherwise nothing is merged, no
+     \* ref is written, the error is recorded"; and where one was accepted and the remote has none, that "is reported as
+     \* *missing*, not treated as empty".
      ELSE IF b.how # "accept" /\ ~Descends(b.seen, last)
      THEN Leave(p) /\ UNCHANGED <<led, kept>>
      ELSE /\ led' = [led EXCEPT ![c] = @ \cup Tree(b.seen)]
@@ -492,12 +485,14 @@ AsOf(p) ==
       r == run[p].r IN
   [level |-> level[c][r], marks |-> mark[c], last |-> IF run[p].pc = "back" THEN Newest(c, r) ELSE Nothing]
 
-\* Step 5, and the look before the push of step 6. Without a level the run is finished here. "[T]he state of each session ref on
-\* the remote is known before the selection", and step 1 allows both ways to know it: "both come from one answer, or the refs from
-\* a later one than the ledger". The code does the first. Here it is the second, which can see more: a transcript whose entry
-\* this run has not seen. At the level `all` the refs are fetched, and the store keeps what it could check. That is a write of
-\* its own, after the merge, because the check asks the merged ledger for each entry; and it moves no ledger (D72, rule 5, has no
-\* case). (That the ledger is asked for a tombstone in the hold that writes these refs is a matter of the model `purge`.)
+\* Step 5, and the look before the push of step 6. Without a level the run is finished here. What each session ref holds that
+\* step 7 may write "is known before the selection", and step 1 allows both ways to know it: "both come from one answer, or the
+\* refs from a later one than the ledger". The code does the first. Here it is the second, which can see more: a transcript whose
+\* entry this run has not seen. At the level `all` the refs of the sessions that this clone captured are fetched (Reads), and the
+\* store keeps what it could check. That is a write of its own, after the merge, because the check asks the merged ledger for each
+\* entry; and it moves no ledger (D72, rule 5, has no case). At the level `ledger` only a ref that step 7 then writes is fetched,
+\* and the store keeps what PushRef made of it. (That the ledger is asked for a tombstone in the hold that writes these refs is a
+\* matter of the model `purge`.)
 SelectAndGate(p) ==
   LET b == [run[p] EXCEPT !.refs = rs[run[p].r]]
       c == Home(p)
@@ -526,9 +521,8 @@ PushLedger(p) ==
      ELSE UNCHANGED rl /\ StartOver(p, "sync")
 
 \* Step 6: "On success, merge the pushed commit into the local ledger and move `trusted`, as step 4 does [...]. The pushed
-\* commit is taken only when it continues what is accepted from the remote now; when another program of this clone accepted
-\* something else meanwhile, nothing is written and that program's result stands." Here that is so as soon as the copy or
-\* `trusted` is not any more what this run left there (see the header).
+\* commit is taken only when the store's copy of the remote's ledger and `trusted` are still what this run left there; when
+\* another program of this clone accepted something meanwhile, nothing is written and that program's result stands."
 TakePushed(p) ==
   LET b == run[p]
       c == Home(p) IN
@@ -580,10 +574,10 @@ PushRef(p) ==
           /\ Go(p, [b EXCEPT !.pc = "refs", !.refs[s] = new, !.asof = NoLook, !.at = ""])
      ELSE UNCHANGED <<rs, stood>> /\ StartOver(p, "sync")
 
-\* `--restore`: "each session ref that the store knows of that remote and that the remote lacks". "A session ref goes back only
-\* when the plain run's selection holds all of it and the remote's ledger has the entry of every snapshot in it". A plain run
-\* selects after its merge. So what the remote's ledger says of a session counts here too, also right after a join: replaced, and
-\* in the product scrubbed or purged.
+\* `--restore`: "each session ref that the store knows of that remote and that the remote lacks". One goes back only when the
+\* rules of a plain run would hold nothing of it back, whoever captured it, judged by "what the remote's ledger then says, a
+\* joined one too, and the remote's ledger has the entry of every snapshot in it and calls it current". (Scrubbed and purged
+\* count too in the product.)
 GoesBack(p) ==
   LET b == [run[p] EXCEPT !.mine = @ \cup Tree(run[p].now)]
       c == Home(p) IN
@@ -616,14 +610,14 @@ RestoreLedger(p) ==
      ELSE UNCHANGED rl /\ StartOver(p, "restore")
 
 \* "each with "absent" as the expected value, and then goes on as a plain `sync`". The gate and the push of one ref are one step
-\* here. (After each the run asks for the purge tombstone: the model `purge`.)
+\* here. When the answer changed, "nothing is pushed and the run starts again"; the refs then go at its end (Ends). (After each
+\* the run asks for the purge tombstone: the model `purge`.)
 RestoreRef(p, s) ==
   LET b == run[p]
       c == Home(p) IN
   /\ At(p, "backrefs") /\ s \in GoesBack(p)
   /\ UNCHANGED <<clone, user, heads, rl, lost, unseen, left>>
-  /\ IF Changed(p)
-     THEN UNCHANGED rs /\ Go(p, [b EXCEPT !.level = level[c][b.r], !.marks = mark[c], !.mine = led[c]])
+  /\ IF Changed(p) THEN UNCHANGED rs /\ StartOver(p, b.how)
      ELSE /\ rs' = IF rs[b.r][s] = {} THEN [rs EXCEPT ![b.r][s] = stood[c][b.r][s]] ELSE rs
           /\ Go(p, [b EXCEPT !.refs[s] = stood[c][b.r][s]])
 
@@ -643,15 +637,16 @@ Ends(p) ==
   /\ UNCHANGED <<led, kept, trust, stood, user, heads, rl, rs, lost, left>>
 
 -----------------------------------------------------------------------------
-(* A transcript that is not here (section 5.5, D49, D78 point 4; packet M4-5a). *)
+(* A transcript that is not here (section 5.5; D49, D78; packet M4-5a). *)
 
 \* "The content of a snapshot *is here* when the session ref of this clone or a store's ref of a remote names a tree that holds
 \* it and the local ledger calls the snapshot current."
 Here(c, s) == Current(led[c], s) \cap (CapturedBy(c, led[c], s) \cup UNION {stood[c][r][s] : r \in Remotes})
 
-\* `transcript <session> --fetch` "asks with one `ls-remote` for the ledger and the session's ref". The clone knows the session
-\* from its ledger and has no current content of it. Then "steps 2 to 4 of §5.5 come first": Merge and Trust, which change
-\* nothing when the ledger has not moved. In one answer the ref can be from a later moment than the ledger: Merge reads it.
+\* `transcript <session> --fetch`: "it looks for the remote's ledger and the session's ref (one `ls-remote` for the two names;
+\* when the ledger moved since it was accepted last, steps 2 to 4 come first". The clone knows the session from its ledger and
+\* has no current content of it. The steps are Merge and Trust, which change nothing when the ledger has not moved; "a remote
+\* whose ledger step 3 refuses is passed over". In one answer the ref can be from a later moment than the ledger: Merge reads it.
 Ask(p, r, s) ==
   LET c == Home(p) IN
   /\ At(p, "idle") /\ "get" \in Does /\ left > 0
@@ -659,10 +654,10 @@ Ask(p, r, s) ==
   /\ Begins(p, r, "get", s)
 
 \* "asks the ledger for the purge tombstone again in the hold of the lock in which that one ref is fetched into the store [...],
-\* and checks the tree [...]: [...] each snapshot's SessionEntry in the local ledger being the manifest's projection. A tree that
-\* passes is kept as the store's ref of that remote [...]; one that fails gets no ref". "A fetch by name can bring a newer commit
-\* than the look saw: start again". A snapshot without an entry: the run looks at the ledger again, "starts over if the ledger has
-\* moved, and refuses only if it has not". (The tombstone: the model `purge`.)
+\* and checks the tree [...]: [...] each snapshot's SessionEntry in the local ledger being the manifest's projection; a snapshot
+\* without an entry is refused only when a second look finds the remote's ledger unmoved [...]. A tree that passes is kept as the
+\* store's ref of that remote [...]; one that fails gets no ref". "A fetch by name can bring a newer commit than the look saw:
+\* start again" (packet M4-5a). (The tombstone: the model `purge`.)
 TakeTranscript(p) ==
   LET b    == run[p]
       c    == Home(p)
@@ -684,13 +679,14 @@ Event(c, name)   == Happens(c, name) /\ UNCHANGED <<run, kept, trust, stood, not
 
 (* The automatic sync (section 5.5, "Auto"; packet M4-5b). It waits for the lock like every other program (D78 point 5). *)
 
-\* The remotes for which a push to `r` writes a marker, and of those the ones whose sync it starts. Proposed (question 14): each
-\* remote whose `commits` is `r`.
-Marked(r) == {x \in Remotes : CodeOf(x) = r /\ (x = r \/ "a push is for each remote of its commits" \in Rules)}
-Needs(r)  == {x \in Auto : CodeOf(x) = r}      \* the remotes for which something can be shared now
+\* "`pre-push` to a remote R writes one `pushed` event for each remote whose `commits` remote is R [...] with that remote's name,
+\* and starts one detached `gitregister sync --after-push` for those of them whose `register.<remote>.auto` is true, which does
+\* them one after another." (R itself is one of them unless it follows another remote.)
+Marked(r) == {x \in Remotes : CodeOf(x) = r}
+Needs(r)  == {x \in Auto : CodeOf(x) = r}      \* those for which the push must get its sync (for the promises only)
 
-\* "`pre-push` writes a `pushed` event and, when `register.<remote>.auto` is true, starts `gitregister sync --after-push
-\* <remote>` detached. That process waits until the pushing Git process is gone". The marker names that process.
+\* "That process waits until the pushing Git process is gone"; the marker names the Git process. "A push to a remote whose
+\* `commits` is another remote starts nothing for it, because it publishes nothing new for it": no step here.
 PushBegins(p, k, r) ==
   LET c == Home(p) IN
   /\ At(p, "idle") /\ Happens(c, "auto")
@@ -699,7 +695,8 @@ PushBegins(p, k, r) ==
   /\ Go(p, [pc |-> "pushing", r |-> r, at |-> k, no |-> left])
   /\ UNCHANGED <<led, kept, trust, stood, user, there>>
 
-\* The user's `git push` ends; "a rejected or dry-run push publishes nothing new". Then the run goes on as any sync does.
+\* The user's `git push` ends; "a rejected or dry-run push publishes nothing new". Then the run goes on as any sync does, for one
+\* of these remotes after the other.
 PushEnds(p, lands) ==
   LET b == run[p]
       c == Home(p)
@@ -969,21 +966,22 @@ MayStay(c, r, rec) ==
       published == heads[CodeOf(r)]
       known     == {k \in Commits : HasLink(Tree(rl[r]), k)}
       isPrivate == ~MayLeave(mark[c], s)                       \* or of mixed scope and not allowed
-      work      == branch[c] \cup (IF "work elsewhere counts" \in Rules THEN away[c] ELSE {}) IN
+      work      == branch[c] \cup away[c] IN
   CASE rec[1] = "entry" -> \/ isPrivate
-                           \/ mark[c][s] # "allow" /\ (mine \cap work) \ published # {}   \* it has work that is not pushed
+                           \/ mark[c][s] # "allow" /\ (mine \cap work) \ published # {}   \* it has work that R does not have
                            \/ mine \cap (published \cup known) = {}                       \* no link of it is shared
     [] rec[1] = "void"  -> rec[2] \notin known /\ (isPrivate \/ rec[2] \notin published)
     [] OTHER            -> isPrivate \/ rec[2] \notin known \cup published
 
 \* (1) and (7): where a sync has nothing to do, the clone has all that the remote has, and the remote all that nobody has a
-\* reason to hold back. So two clones at rest differ only in what one of them holds back.
+\* reason to hold back. So two clones at rest differ only in what one of them holds back. Of a session that the clone captured
+\* the remote also holds no transcript any more that was replaced (REQ-SYNC-005); of the others see ASettledRemoteIsClean.
 NothingStaysWithoutAReason ==
   \A c \in Clones, r \in Remotes : AtRest(c, r) /\ level[c][r] # "none" =>
     /\ Tree(rl[r]) \subseteq led[c]
     /\ \A rec \in led[c] \ Tree(rl[r]) : MayStay(c, r, rec)
-    /\ \A s \in Sessions :
-         /\ Reads(Basis(c, r), c, s) => rs[r][s] \cap Described(Tree(rl[r]), s) \subseteq Current(Tree(rl[r]), s)
+    /\ \A s \in Sessions : CapturedBy(c, led[c], s) # {} =>
+         /\ rs[r][s] \cap Described(Tree(rl[r]), s) \subseteq Current(Tree(rl[r]), s)
          /\ level[c][r] = "all" =>
               \A rec \in Entries(led[c], s) :
                 rec[4] = c /\ rec[3] \in Current(led[c], s) => rec[3] \in rs[r][s] \/ MayStay(c, r, rec)
@@ -1016,6 +1014,12 @@ AWithdrawalStands ==
 Settled(r) ==
   /\ \A p \in Runs : run[p].pc = "idle"
   /\ \A c \in Clones : AtRest(c, r) /\ level[c][r] # "none"
+
+\* (7) No clone takes a replaced transcript of a session that only others captured from the remote, because it would have to fetch
+\* it. All of them together leave none there.
+ASettledRemoteIsClean ==
+  \A r \in Remotes, s \in Sessions : Settled(r) =>
+    rs[r][s] \cap Described(Tree(rl[r]), s) \subseteq Current(Tree(rl[r]), s)
 
 \* (5) REQ-SYNC-004: "A correction arrives where the link did". A pair that a clone withdrew is withdrawn wherever its link was
 \* sent, whatever became of the branch and of the session's sharing state.
@@ -1069,9 +1073,9 @@ NothingAboveTheLevelIsSent ==
        /\ \A s \in Sessions : Uploads(p, r, s) =>
             Wanted(p).level # "none" /\ (NewContent(r, s) # {} => Wanted(p).level = "all")]_vars
 
-\* (4) REQ-SYNC-004: "Only records about published commits are sent", as the remote advertised its branches in this run. "Two
-\* things go wherever the commit is now: the withdrawal of a link that the remote already has, and what `sync --restore` puts
-\* back". The table of 5.5 has a third: a link of a pair that the remote knows, made again.
+\* (4) REQ-SYNC-004: "Only records about published commits are sent", as the remote advertised its branches in this run. "Three
+\* things go wherever the commit is now": a withdrawal and a further link of a pair that the remote already has a link of (the
+\* link unless its session is private), and "what `sync --restore` puts back".
 OnlyPublishedCommitsAreSent ==
   [][\A p \in Runs, r \in Remotes : Pushes(p, r) /\ run[p].pc = "open" =>
        \A rec \in NewRecords(r) :
@@ -1080,14 +1084,16 @@ OnlyPublishedCommitsAreSent ==
          ELSE rec[2] \in run[p].heads \/ HasLink(Tree(rl[r]), rec[2])]_vars
 
 \* (4) REQ-SYNC-004: "a session that has other, unpushed commits keeps its newer transcript local until they are pushed or the
-\* user allows it": work that a local branch has.
-PendingWorkIsHeldBack ==
-  [][\A p \in Runs, r \in Remotes :
-       LET waits(s) == (LinkedBy(run[p], s) \cap run[p].work) \ run[p].heads # {} IN
-       /\ Pushes(p, r) /\ run[p].pc = "open" => \A rec \in NewRecords(r) :
-            rec[1] = "entry" /\ waits(rec[2]) => Wanted(p).marks[rec[2]] = "allow"
-       /\ \A s \in Sessions : Uploads(p, r, s) /\ NewContent(r, s) # {} /\ waits(s) =>
-            Wanted(p).marks[s] = "allow"]_vars
+\* user allows it".
+WaitsFor(p, r, work) ==
+  LET waits(s) == (LinkedBy(run[p], s) \cap work) \ run[p].heads # {} IN
+  /\ Pushes(p, r) /\ run[p].pc = "open" => \A rec \in NewRecords(r) :
+       rec[1] = "entry" /\ waits(rec[2]) => Wanted(p).marks[rec[2]] = "allow"
+  /\ \A s \in Sessions : Uploads(p, r, s) /\ NewContent(r, s) # {} /\ waits(s) => Wanted(p).marks[s] = "allow"
+\* Work that a local branch has;
+PendingWorkIsHeldBack == [][\A p \in Runs, r \in Remotes : WaitsFor(p, r, run[p].work)]_vars
+\* and "Work that only another remote has (the branch of a fork) counts as unpushed for this one".
+WorkElsewhereIsHeldBack == [][\A p \in Runs, r \in Remotes : WaitsFor(p, r, run[p].away)]_vars
 
 \* (6) A push that is taken has something to say and says nothing that the remote knows.
 NothingIsSentTwice ==
@@ -1105,6 +1111,15 @@ NoTranscriptIsLost ==
 OnlyOwnTranscriptsAreSent ==
   [][\A p \in Runs, r \in Remotes, s \in Sessions :
        Uploads(p, r, s) /\ run[p].pc = "refopen" => NewContent(r, s) \subseteq CapturedBy(Home(p), led[Home(p)], s)]_vars
+
+\* REQ-SYNC-007: "A `sync` fetches a transcript only of a session that this clone captured itself, or to take away what was
+\* scrubbed." Nothing is scrubbed here, so the store gets the transcript of a session that only others captured from `transcript
+\* --fetch` and in no other way.
+ATranscriptIsAskedFor ==
+  [][\A c \in Clones, r \in Remotes, s \in Sessions :
+       stood'[c][r][s] # stood[c][r][s] =>
+         \/ CapturedBy(c, led[c], s) # {}
+         \/ \E p \in Runs : Home(p) = c /\ run[p].pc = "trusted" /\ run[p].cmd = "get" /\ run'[p] # run[p]]_vars
 
 \* Steps 4 and 6 "move `trusted`": when a run has done all steps, what the clone accepted last is what this run saw or pushed, or
 \* something later, whatever other programs of the clone did or left half done. (After a loss, "later" has no meaning.)
@@ -1146,53 +1161,19 @@ ARestoredTranscriptHasItsEntry ==
   [][\A p \in Runs, r \in Remotes, s \in Sessions :
        Uploads(p, r, s) /\ run[p].pc = "backrefs" => rs'[r][s] \subseteq Current(Tree(run[p].now), s)]_vars
 
-\* REQ-SYNC-008: "a push to that remote is followed by a background `sync` for it": a commit that this clone pushed is seen by a
-\* sync that finishes, unless the automatic sync itself was cut short, whatever other programs do. For a remote in Auto that is
-\* its own `commits`. (After a loss every sync stops at step 3 until a person answers: not in the worlds with Auto.)
+\* REQ-SYNC-008: a push to the remote whose commits a remote follows, which is itself unless its `commits` names another, "is
+\* followed by a background `sync` for it". For each remote in Auto that takes the records for a commit which this clone pushed, a
+\* sync that finishes sees the commit, whatever other programs do, unless the automatic sync itself was cut short. (After a loss
+\* every sync stops at step 3 until a person answers: not in the worlds with Auto.)
 IsQuiet(c) == \A p \in Runs : Home(p) = c => run[p].pc = "idle"
-IsFollowed(c, r) == \A u \in unseen[c][r] : u[2]
-EveryPushIsFollowed ==
-  \A c \in Clones, r \in Remotes : IsQuiet(c) /\ CodeOf(r) = r => IsFollowed(c, r)
-\* Whatever is killed: `status` shows "a push that no sync followed", because the marker is there.
-AWaitingPushIsShown ==
-  \A c \in Clones, r \in Remotes : IsQuiet(c) /\ CodeOf(r) = r /\ unseen[c][r] # {} => note[c][r] # {}
+EveryPushIsFollowedEverywhere ==
+  \A c \in Clones, r \in Remotes : IsQuiet(c) => \A u \in unseen[c][r] : u[2]
+\* Whatever is killed: `status` shows for each of these remotes "a push that no sync followed", because the marker is there.
+AWaitingPushIsShownEverywhere ==
+  \A c \in Clones, r \in Remotes : IsQuiet(c) /\ unseen[c][r] # {} => note[c][r] # {}
 
 \* A sync ends (with FairSpec).
 ASyncEnds == \A p \in Runs : run[p].pc # "idle" ~> run[p].pc = "idle"
 \* (1) Once nothing new happens, every clone comes to rest (with FairSpec; after a loss with RestoreSpec).
 ClonesSettle == <>[](\A c \in Clones, r \in Remotes : AtRest(c, r))
-
------------------------------------------------------------------------------
-(* Promises that wait for a decision (questions 14, 15 and 16 in the header). The specification as it stands keeps none of them,
-   so no configuration that the gate runs names them. Each holds with the rule that is named beside it. *)
-
-\* Question 14; holds with "a push is for each remote of its commits". The two promises about pushes for every remote in Auto,
-\* also for one that takes the records for the commits of another.
-EveryPushIsFollowedEverywhere ==
-  \A c \in Clones, r \in Remotes : IsQuiet(c) => IsFollowed(c, r)
-AWaitingPushIsShownEverywhere ==
-  \A c \in Clones, r \in Remotes : IsQuiet(c) /\ unseen[c][r] # {} => note[c][r] # {}
-
-\* Question 15; holds with "own refs only". REQ-SYNC-007: "Transcripts are fetched on demand, one session at a time, when a
-\* command needs one": the store gets a transcript of a session that only others captured by `transcript --fetch` and in no other
-\* way.
-ATranscriptIsAskedFor ==
-  [][\A c \in Clones, r \in Remotes, s \in Sessions :
-       stood'[c][r][s] # stood[c][r][s] =>
-         \/ CapturedBy(c, led[c], s) # {}
-         \/ \E p \in Runs : Home(p) = c /\ run[p].pc = "trusted" /\ run[p].cmd = "get" /\ run'[p] # run[p]]_vars
-\* What is left of the second half of NothingStaysWithoutAReason with that rule: no clone alone, but all of them together leave
-\* nothing on the remote that its ledger calls replaced.
-ASettledRemoteIsClean ==
-  \A r \in Remotes, s \in Sessions : Settled(r) =>
-    rs[r][s] \cap Described(Tree(rl[r]), s) \subseteq Current(Tree(rl[r]), s)
-
-\* Question 16; holds with "work elsewhere counts". Work that this clone knows of from another remote's branch waits too.
-WorkElsewhereIsHeldBack ==
-  [][\A p \in Runs, r \in Remotes :
-       LET waits(s) == (LinkedBy(run[p], s) \cap run[p].away) \ run[p].heads # {} IN
-       /\ Pushes(p, r) /\ run[p].pc = "open" => \A rec \in NewRecords(r) :
-            rec[1] = "entry" /\ waits(rec[2]) => Wanted(p).marks[rec[2]] = "allow"
-       /\ \A s \in Sessions : Uploads(p, r, s) /\ NewContent(r, s) # {} /\ waits(s) =>
-            Wanted(p).marks[s] = "allow"]_vars
 =============================================================================

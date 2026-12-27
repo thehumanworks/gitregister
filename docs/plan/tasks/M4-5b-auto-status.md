@@ -2,6 +2,9 @@
 
 Milestone: M4    Agent: implementer    Depends on: M4-2c-sync, M4-3-signing, M4-4a-purge
 
+## After D83 point 3 and D86 point 2 (2026-12-27), which count where this packet has one remote
+A push to R is followed for each remote whose `commits` remote is R (R itself too, unless it follows another): `pre-push` writes one `pushed` event for each of them, with that remote's name, and starts one detached process, which waits for the pushing Git once and then syncs those of them whose `auto` is true, one after another; each run clears only its own remote's markers. The hook is called with R; which remotes follow R the process (or the hook, if that keeps it inside its time: measure) finds from the configuration, so the hidden way in may take R alone. A push to a remote that follows another starts nothing for it and writes no marker for it. The model's configuration for the test with a second remote is `Sharing.follow.cfg`; promises `EveryPushIsFollowedEverywhere`, `AWaitingPushIsShownEverywhere` (three breaks that only that configuration notices: a sync started for the pushed remote only, a marker for the pushed remote only, a run that clears the markers of every remote).
+
 ## Goal
 
 With `register.<remote>.auto` true, a `git push` to that remote is followed by a background sync that publishes what became shareable, without ever delaying, failing or interrupting the push or the user. `status` shows for each remote what is shared, what waits and what went wrong, and `doctor` names what the user has to fix.

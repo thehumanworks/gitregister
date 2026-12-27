@@ -1,6 +1,282 @@
 MODEL: sharing
-STATUS: partial, for one reason: the gate is red until `verification/models.txt` has the 12 lines below, and only you may edit that file. The model is finished, and all 12 configurations pass.
+STATUS: partial, for one reason: the gate is red until `verification/models.txt` has the 14 lines of section 4, and only you may edit that file. The model is finished, and all 14 configurations pass.
 REQS: modelled, none newly tested: REQ-SYNC-001, 002, 004, 005, 006, 007, 008; REQ-PRIV-004; REQ-LINK-009; REQ-LEDGER-001, 002, 005; REQ-STORE-007
+
+This is round 2b, after DECISIONS D83. The reports of round 2 and of round 1 are the last two sections of the file.
+
+**In short.**
+
+1. The three rules of D83 are the model's text, and there is no `Rules` switch any more. Every promise holds in all 14 configurations. Each of the three rules has changes that its promises catch.
+2. Most of your sentences say what the model has. 16 places do not, and five of them would lead to other code than the model: `--accept` (my own wording of round 2, which was not right), "R itself included", step 5 beside step 7, what `held` can say about the branch of a fork, and what a clone keeps of a ref that it fetched only because of a scrub.
+3. `M4-7` needs four corrections before it goes out. The row for the transcripts names one of three places in the code. Eight tests on `dev` rest on the old rule, though the packet says that no other expectation changes. One promise is missing. The generator lacks steps without which several promises can never fail.
+4. Apply the model files, the lines and the README rows in one commit. Two promises have new names, and three of the least numbers that stand in `models.txt` now are higher than what TLC finds with the new files.
+5. On the way I found a gap in §5.6 that touches `M4-4a`, whose round 4 is in work: after an `--accept`, a purged session can be back on a remote and no file says so (section 5).
+
+## 1. The three rules in the model
+
+| D83 | In the model | Promises, and where they stand |
+|---|---|---|
+| Point 3, a push starts the sync of each remote that follows its commits | `Marked`, `PushBegins`, `PushEnds`: a marker for each such remote, one program that does those in `Auto` one after another; `Finish` clears the markers of its own remote only | `EveryPushIsFollowedEverywhere`, `AWaitingPushIsShownEverywhere` in `Sharing.auto.cfg` (one remote) and `Sharing.follow.cfg` (new: two remotes, the second follows the first). They say for each remote what `EveryPushIsFollowed` and `AWaitingPushIsShown` said for one, so those two are gone |
+| Point 4, whose transcripts a `sync` fetches | `Reads`, used by `ToWrite` and `SelectAndGate` | `ATranscriptIsAskedFor` in `Sharing.cfg`, `.again`, `.other`, `.two`, `.full`; `ASettledRemoteIsClean` in `Sharing.cfg`, `.both`, `.join`, `.other`, `.two`, `.full` |
+| Point 5, work that only another remote has | `HasPending` counts `away` like `work`; events `PushElsewhere`, `Prune` | `WorkElsewhereIsHeldBack` in `Sharing.fork.cfg` (new: one clone, four things in all) |
+
+`NothingStaysWithoutAReason` lost the clause that I named: that no replaced transcript is left on the remote now holds, for a clone alone, only for sessions that the clone captured itself. `ASettledRemoteIsClean` says the rest: when every clone has nothing left to do, nothing replaced is there, whoever captured the session. That the old clause is really false now is checked too (a sync ends and leaves a replaced transcript of the other clone, 23 states).
+
+One step changed besides. `RestoreRef` now starts the run again when the user decided something meanwhile, as §5.5 says of every push. Before, the model only left the ref away. Two breaks came with this round that no earlier one had: a run that clears the marker at every remote, and a `--restore` that does not look again before a session ref.
+
+## 2. Your sentences against the model
+
+### 2.1 Five that would lead to other code than the model
+
+| | Place | It says | The model has | Words that fit |
+|---|---|---|---|---|
+| 1 | §5.5 `sync`; D83 point 6 | `--accept` "holds for the history that the run saw first; when the remote moves again meanwhile, the run goes on as a plain `sync`" | It holds until the run has taken one history in. A run whose look was too old looks again, and still accepts. `dev` does the same: `receive.rs` looks up to five times within one try, and `publish.rs` accepts in the first try only. The words were mine, and they were not right. Read strictly they are safe too (no promise of `Sharing.cfg` or `Sharing.beside.cfg` fails), but then the user is told `replaced` whenever the remote moves in the wrong second, and has to ask again | "(it holds for one history, the one that the run takes in; when the remote is replaced again after that, the run goes on as a plain `sync`)". The test `what_is_accepted_is_one_history` stays as it is |
+| 2 | §5.5 "Auto"; D83 point 3; `M4-5b` point 5 | a `pushed` event "for each remote whose `commits` remote is R, R itself included" | R itself only when it follows no other remote. Taken literally, a push to a remote that follows another writes a marker for which nothing is started, because the next sentence starts nothing for such a push. `status` then shows a push that waits until the next `sync` of that remote, and there is nothing to send (3 states) | "for each remote whose `commits` remote is R (R itself too, unless it follows another)" |
+| 3 | §5.5 step 5 | "the state of each session ref on the remote is known before the selection" | Only of the sessions that this clone captured. Step 7 does not let the run look at the others any more. On `dev`, `select` then calls every current transcript of a colleague held back, `not here` (section 3, point 2) | "the state of each session ref that step 7 may write is known before the selection [...]. Of the ref of a session that only others captured the run knows only that it is there, and says nothing of what it holds" |
+| 4 | §5.5 "pending work"; FORMATS §8 `held` | "the reason that `sync --dry-run` gives names the branch"; `{what, why, record?, session?, snapshot?, count?}` | No reasons are in the model. In the formats `pending work` fits the closed list of `why`, and no member can name the branch, so `M4-7` would stop at its own stop rule | Decide it now: an optional member such as `branch`, or only the text form names it |
+| 5 | §5.5 step 7, "or to take away what a scrub removed"; `M4-4b` acceptance 5, "the new one comes to B only when B asks again" | A `sync` can see only by a fetch whether a ref still holds a scrubbed snapshot. So after one scrub each clone that shares fetches that session's ref whenever it moves, and has the new transcript without having asked | No scrubs are in the model; this is argued. §5.6 has a rule for `scrub` itself ("the fetched content is not kept if it was not here before") and none for a later `sync` | Either `M4-4b` loses that half of its sentence, or step 7 says that a clone keeps nothing of a ref that it fetched only for this, and then fetches it again at every `sync`. I would take the first: it is one session, already redacted, and REQ-SYNC-007 names the case |
+
+### 2.2 Eleven that are only not exact
+
+| | Place | It says | The model has | Words that fit |
+|---|---|---|---|---|
+| 6 | §5.5 step 4; §4.3 | A cut merge is ended "each time that a run starts (the ending can be cut short as well)" | Also each time that it starts again, and for another reason: another program of this clone can have been killed in its merge since. Without that, `WhatCameInStays` fails (32 states) | "each time that a run starts or starts again (another program of this clone can have been killed in its merge since, and the ending can be cut short as well)" |
+| 7 | §5.5 step 4 | "Otherwise an `--accept` after the remote lost its register moves the copy [...]" | "Otherwise" means "if the merge is not ended". It now stands behind the sentence on the dry run and reads as if it spoke of that | Move the sentence on the dry run behind it |
+| 8 | §5.5 step 3 | "A remote whose ledger is gone although one was trusted" | Accepted: the copy counts also where the file is not there (FORMATS §6) | "although one was accepted" |
+| 9 | §5.5 `--restore` | "A session ref goes back only when the plain run's selection holds all of it" | A plain run selects only what this clone captured. Then a transcript that somebody asked for by name would never go back, against "Mirror pushes". `restore.rs` asks `select` as if all of it were the clone's own, which is right | "only when the rules of step 5 hold nothing of it back, whoever captured it, asked with what the remote's ledger then says [...]" |
+| 10 | §5.5 step 7 | "comes with `transcript --fetch` and in no other way" | The first half of the sentence names the other way, a scrub | "comes with `transcript --fetch`" |
+| 11 | §5.5 after step 7; REQ-SYNC-007 | "A transcript that a command needs and that is not local is fetched from the first remote whose ledger has its entry"; "when a command needs one" | Only `transcript --fetch` fetches one: "Without `--fetch` no command uses the network for a transcript" | "A transcript that is not local is fetched when the user asks for it"; "when the user asks for one" |
+| 12 | REQ-SYNC-004 | "a link that is made again after such a withdrawal (unless its session is held back)" | Any further link of a pair that the remote has a link of, unless the session is `never`. Pending work does not hold it. The table in §5.5 has it right | "a further link of such a pair (unless its session is private)" |
+| 13 | REQ-SYNC-006; "Mirror pushes" | `--restore` publishes from a store "which has what this clone published and the transcripts that it asked for"; "everything that it published itself and every transcript that it asked for" | It puts back the remote's whole ledger as this clone accepted it last, everybody's records with it. Only of the transcripts has it no more than those two kinds | "which has the remote's records as of the last `sync` or `fetch`, and the transcripts that this clone published or asked for" |
+| 14 | REQ-SYNC-008 | "a push to that remote, or to the remote whose commits it follows" | Only to the one whose commits it follows, which is itself unless the key names another. §5.5 says so: "A push to a remote whose `commits` is another remote starts nothing for it" | "a push to the remote whose commits it follows (itself, unless `register.<remote>.commits` names another)" |
+| 15 | FORMATS §6 `pushed`; §8 `hasPushWaiting` | "it only says that a push to that remote was attempted"; "a push to the remote was noted" | The same as 14 | The same words |
+| 16 | D83 point 4; "What it costs" | A clone at `all` fetched "the ref of every session with a replaced snapshot", and was a backup "only by accident, for sessions that it happened to clean" | By `look_at_sessions`, at the level `all` a `sync` fetches and keeps the ref of **every** session that the remote has one of. Such a clone was a full copy of everybody's transcripts. The rule is as right as before, but its price is larger than the decision says | "(at the level `all` it was a full copy)". It is worth a sentence to the owner |
+
+### 2.3 Your two questions
+
+- **"`trusted` does not move by it"** is what `EndMerge` does, and `Repair` too: they write the local ledger and nothing else. After an `--accept` that was killed in its merge, the next command therefore keeps what came in, and the next plain `sync` still says `replaced`; the person runs `--accept` again. Where the copy continues the commit in `trusted`, the copy counts as accepted already, and step 4 of the run moves `trusted` after it.
+- **"A dry run does not end it and reads the ledger and the copy as one"** needs nothing of the model. A dry run writes nothing that a step reads, so no order of steps changes. That its list is the one of a real run follows from the union: `EndMerge` and then `Merge` give ledger, copy and remote together, and so does the dry run. It matters only where the remote's ledger does not hold the copy's records, as in `--accept --dry-run`.
+
+### 2.4 What says the same as the model
+
+§4.3 but for row 6; step 3 "what was accepted last"; step 4 "What was accepted last from a remote is the copy where it continues [...]"; step 6 whole; step 7 but for rows 5 and 10; `--restore`: what goes to a missing ledger, the join, the second question with the lock, the entry and "current" by the joined ledger, the refs at the end of the run; "pending work"; "Auto" but for row 2; "A transcript that is not here"; REQ-SYNC-004 but for row 12; the second sentence of REQ-SYNC-007; D83 points 1, 2, 3 (but for row 2) and 5.
+
+## 3. Packet M4-7
+
+The table of steps is right, row by row, for the findings 1, 2, 3, 6, 7, 17 and 18. The two promises and the two tests of D83 have the names that the model and the README have.
+
+**To correct before it goes out**
+
+1. **"no other expectation changes" is not so.** Eight tests on `dev` count on a clone that has a colleague's transcript after a plain `sync`:
+   - five in `crates/cli/tests/cli/sync/restore.rs`: `what_others_recorded_comes_back_too`, `a_ledger_with_a_session_of_mixed_scope_waits_for_allow`, `a_decision_about_one_session_does_not_keep_the_others`, `a_ledger_that_is_back_is_named_when_the_rest_is_refused`, and `what_others_decide_during_a_restore_holds`, which would go on passing and test nothing. In each B puts back what only A captured. They need a ref that a helper puts into B's store, as `bring` in the end-to-end tests that wait does (`.work/m46a/tests/e2e/src/removal.rs`), or A as the one who restores. `transcript --fetch` comes only with `M4-5a`.
+   - two in `interrupted.rs`: `a_sync_that_ends_anywhere_is_completed_by_the_next_one` and `a_sync_in_which_one_call_fails_is_completed_by_the_next_one`. Their routine `interrupt` asks that A's kept refs equal all refs of the remote, B's `codex:9` among them.
+   - one in `dry.rs`: `a_dry_run_remembers_no_connection_that_was_cut` cuts the third connection, which is A's transcript on its way to B.
+2. **The row "step 7, `look_at_sessions`" names one of three places.** The second is `publish_sessions` (`crates/cli/src/sync/sessions.rs`): it asks `sessions_to_visit`, which counts a ref that was not read as one to visit as soon as anything of the session was replaced, and fetches it then. The third is `select` (`crates/core/src/sync/select.rs`, `content`): a session that is missing in `there` counts as one without a ref, so every current transcript of a colleague would be listed as held back, `not here`, in each `sync` and each `--dry-run` at `all`, although the remote has it. It needs a state "there, and not looked at", of which nothing is said, a test for that, and one more case in `whatever_the_remote_lacks_is_sent_or_held_back_with_a_reason`. Where the remote has no ref of such a session, `not here` stays right.
+3. **Promises.** `ASettledRemoteIsClean` is missing: 14 promises, not 13. The packet's rows for D83 name no steps of the model: `Reads`, `ToWrite`, `SelectAndGate`, `GateRef`, `PushRef` for the transcripts; `HasPending`, `PushElsewhere`, `Prune` for the work elsewhere. `ASyncEnds` is not named at all (`a_remote_that_keeps_moving_is_given_up` carries it).
+4. **The generator of `protocol.rs`** has "a kill, a loss, a commit, a withdrawal, a link made again". With these alone some promises can never fail. It also needs: a newer state captured, a branch pushed, `private`, `allow` and `share`, a branch that the remote drops (for the withdrawal that must arrive), and for D83 a push to a fork, the local branch gone and the fork's branch pruned. Three things in one run are enough, four for the fork. And it needs a start in which both clones captured the session: since D83 only a clone that captured a session writes its ref, so in any other world nobody races for one, and `NoTranscriptIsLost` cannot fail. Then `no_step_sends_what_may_not_go` carries `WorkElsewhereIsHeldBack` too, `a_transcript_follows_its_entry_and_nobody_takes_it_away` carries `ATranscriptIsAskedFor`, and `after_two_syncs_each_every_clone_is_at_rest` carries `ASettledRemoteIsClean`.
+
+**Smaller**
+
+- The question of `held` (row 4 above) has to be answered first, or the packet stops itself.
+- `published::find` does not know whose heads it was given. For "a remote other than R's `commits` remote" it needs that name, and which tracking branches are that remote's own should come from its fetch refspecs: by the name alone `up/*` also takes those of a remote `up/stream` (a note, not tried). The name of the branch for the reason is one more question to Git; asked only when such a branch does hold something back, it stays within the five programs of `the_question_costs_the_same_for_any_number_of_links`. The expectation of `a_commit_is_published_local_or_neither` stays: its tracking branch is `origin`'s own.
+- "it has the session's own ref" is the right test for "captured", and `store.session_refs()` gives it.
+- The row of `GoesBack` should also say that the rules of step 5 are asked (`EntryGoes`: `private`, pending work), as `lost` in `restore.rs` does today. As it stands an implementer could take that question out.
+- Acceptance 5 names end-to-end tests of sharing. None is on `dev`; those written ahead are in `.work/m46a`. By my reading none of them expects a colleague's transcript after a `sync`, which speaks for D83.
+- One test has two names: the README row of the model `store` for `TheLedgerCatchesUp` calls it `a_copy_that_is_ahead_of_the_ledger_is_merged_though_the_remote_has_nothing_new`, the packet and my rows `a_merge_that_was_cut_is_ended_before_anything_else`.
+
+**Other packets that the same sentences touch**
+
+- `M4-5b`: its goal, its line for REQ-SYNC-008 and "The hook" (`--after-push <remote> --pid`) still have one remote, against its own point 5. The configuration for its test with a second remote is `Sharing.follow.cfg`.
+- `M4-6b` scenario 1: "B has it after `sync`". B has it only after `transcript --fetch`. Scenario 6 looks for the new snapshot in "B after `sync`", which is row 5.
+- `M4-4b` acceptance 5: row 5.
+
+## 4. The gate
+
+The lines for `verification/models.txt`, in the place of the 12 that are there. A script of mine made the checks of `scripts/qa/tla.sh` on each of them, with the logs of the last run. `tla.sh` itself has not read them, because I may not write that file.
+
+```
+fast verification/models/sharing/Sharing.tla Sharing.cfg 440000 TypeOK NothingStaysWithoutAReason AFinishedSyncLeavesNothing ATranscriptHasItsEntry AWithdrawalStands AWithdrawalReachesTheOthers ALinkMadeAgainReachesTheOthers ASettledRemoteIsClean NoHonestTranscriptIsRefused NoRecordIsLost WhatCameInStays NothingPrivateIsSent NothingAboveTheLevelIsSent OnlyPublishedCommitsAreSent PendingWorkIsHeldBack NothingIsSentTwice NoTranscriptIsLost OnlyOwnTranscriptsAreSent ATranscriptIsAskedFor ADoneSyncIsNoted TrustedNeverGoesBack NoFalseAlarm ARestoreBringsTheNewest ARestoreLeavesNothingBehind ARestoredTranscriptHasItsEntry
+fast verification/models/sharing/Sharing.tla Sharing.both.cfg 91000 TypeOK NothingStaysWithoutAReason AFinishedSyncLeavesNothing ATranscriptHasItsEntry AWithdrawalStands ASettledRemoteIsClean NoHonestTranscriptIsRefused NoRecordIsLost WhatCameInStays NothingPrivateIsSent NothingAboveTheLevelIsSent OnlyPublishedCommitsAreSent PendingWorkIsHeldBack NothingIsSentTwice NoTranscriptIsLost OnlyOwnTranscriptsAreSent ADoneSyncIsNoted TrustedNeverGoesBack NoFalseAlarm
+fast verification/models/sharing/Sharing.tla Sharing.beside.cfg 410000 TypeOK NothingStaysWithoutAReason AFinishedSyncLeavesNothing ATranscriptHasItsEntry AWithdrawalStands AWithdrawalReachesTheOthers NoRecordIsLost WhatCameInStays NothingPrivateIsSent NothingAboveTheLevelIsSent OnlyPublishedCommitsAreSent PendingWorkIsHeldBack NothingIsSentTwice NoTranscriptIsLost OnlyOwnTranscriptsAreSent ADoneSyncIsNoted TrustedNeverGoesBack NoFalseAlarm ARestoreBringsTheNewest ARestoreLeavesNothingBehind ARestoredTranscriptHasItsEntry
+fast verification/models/sharing/Sharing.tla Sharing.again.cfg 110000 TypeOK NothingStaysWithoutAReason AFinishedSyncLeavesNothing ATranscriptHasItsEntry AWithdrawalStands AWithdrawalReachesTheOthers ALinkMadeAgainReachesTheOthers NoRecordIsLost WhatCameInStays NothingPrivateIsSent OnlyPublishedCommitsAreSent PendingWorkIsHeldBack NothingIsSentTwice NoTranscriptIsLost OnlyOwnTranscriptsAreSent ATranscriptIsAskedFor ADoneSyncIsNoted TrustedNeverGoesBack NoFalseAlarm
+fast verification/models/sharing/Sharing.tla Sharing.auto.cfg 87000 TypeOK NothingStaysWithoutAReason AFinishedSyncLeavesNothing ATranscriptHasItsEntry AWithdrawalStands EveryPushIsFollowedEverywhere AWaitingPushIsShownEverywhere NoRecordIsLost WhatCameInStays NothingPrivateIsSent NothingAboveTheLevelIsSent OnlyPublishedCommitsAreSent PendingWorkIsHeldBack NothingIsSentTwice NoTranscriptIsLost OnlyOwnTranscriptsAreSent ADoneSyncIsNoted TrustedNeverGoesBack NoFalseAlarm
+fast verification/models/sharing/Sharing.tla Sharing.follow.cfg 130000 TypeOK NothingStaysWithoutAReason AFinishedSyncLeavesNothing ATranscriptHasItsEntry AWithdrawalStands EveryPushIsFollowedEverywhere AWaitingPushIsShownEverywhere NoRecordIsLost WhatCameInStays NothingPrivateIsSent NothingAboveTheLevelIsSent OnlyPublishedCommitsAreSent PendingWorkIsHeldBack NothingIsSentTwice NoTranscriptIsLost OnlyOwnTranscriptsAreSent ADoneSyncIsNoted TrustedNeverGoesBack NoFalseAlarm
+fast verification/models/sharing/Sharing.tla Sharing.fork.cfg 23000 TypeOK NothingStaysWithoutAReason AFinishedSyncLeavesNothing ATranscriptHasItsEntry NoRecordIsLost WhatCameInStays NothingPrivateIsSent OnlyPublishedCommitsAreSent PendingWorkIsHeldBack NothingIsSentTwice NoTranscriptIsLost OnlyOwnTranscriptsAreSent ADoneSyncIsNoted TrustedNeverGoesBack NoFalseAlarm WorkElsewhereIsHeldBack
+fast verification/models/sharing/Sharing.tla Sharing.ends.cfg 21000 ASyncEnds ClonesSettle
+full verification/models/sharing/Sharing.tla Sharing.loss.cfg 38000 ASyncEnds ClonesSettle
+full verification/models/sharing/Sharing.tla Sharing.three.cfg 1600000 TypeOK NothingStaysWithoutAReason AFinishedSyncLeavesNothing NoRecordIsLost WhatCameInStays OnlyPublishedCommitsAreSent NothingIsSentTwice ADoneSyncIsNoted TrustedNeverGoesBack NoFalseAlarm
+full verification/models/sharing/Sharing.tla Sharing.join.cfg 1400000 TypeOK NothingStaysWithoutAReason AFinishedSyncLeavesNothing ATranscriptHasItsEntry ASettledRemoteIsClean NoRecordIsLost WhatCameInStays NothingAboveTheLevelIsSent OnlyPublishedCommitsAreSent NothingIsSentTwice NoTranscriptIsLost OnlyOwnTranscriptsAreSent ADoneSyncIsNoted TrustedNeverGoesBack NoFalseAlarm ARestoreBringsTheNewest ARestoreLeavesNothingBehind ARestoredTranscriptHasItsEntry
+full verification/models/sharing/Sharing.tla Sharing.other.cfg 1000000 TypeOK NothingStaysWithoutAReason AFinishedSyncLeavesNothing ATranscriptHasItsEntry ASettledRemoteIsClean NoRecordIsLost WhatCameInStays OnlyPublishedCommitsAreSent NothingIsSentTwice NoTranscriptIsLost OnlyOwnTranscriptsAreSent ATranscriptIsAskedFor ADoneSyncIsNoted TrustedNeverGoesBack NoFalseAlarm ARestoreBringsTheNewest ARestoreLeavesNothingBehind ARestoredTranscriptHasItsEntry
+full verification/models/sharing/Sharing.tla Sharing.two.cfg 2200000 TypeOK NothingStaysWithoutAReason AFinishedSyncLeavesNothing ATranscriptHasItsEntry AWithdrawalStands AWithdrawalReachesTheOthers ALinkMadeAgainReachesTheOthers ASettledRemoteIsClean NoHonestTranscriptIsRefused NoRecordIsLost WhatCameInStays NothingPrivateIsSent NothingAboveTheLevelIsSent OnlyPublishedCommitsAreSent PendingWorkIsHeldBack NothingIsSentTwice NoTranscriptIsLost OnlyOwnTranscriptsAreSent ATranscriptIsAskedFor ADoneSyncIsNoted TrustedNeverGoesBack NoFalseAlarm ARestoreBringsTheNewest ARestoreLeavesNothingBehind ARestoredTranscriptHasItsEntry
+full verification/models/sharing/Sharing.tla Sharing.full.cfg 680000 TypeOK NothingStaysWithoutAReason AFinishedSyncLeavesNothing ATranscriptHasItsEntry AWithdrawalStands AWithdrawalReachesTheOthers ALinkMadeAgainReachesTheOthers ASettledRemoteIsClean NoHonestTranscriptIsRefused NoRecordIsLost WhatCameInStays NothingPrivateIsSent NothingAboveTheLevelIsSent OnlyPublishedCommitsAreSent PendingWorkIsHeldBack NothingIsSentTwice NoTranscriptIsLost OnlyOwnTranscriptsAreSent ATranscriptIsAskedFor ADoneSyncIsNoted TrustedNeverGoesBack NoFalseAlarm ARestoreBringsTheNewest ARestoreLeavesNothingBehind ARestoredTranscriptHasItsEntry
+```
+
+By TLC's own count the eight fast ones took 2 min 10 s together at a load of about 45 to 65, and 2 min 46 s at one of about 80 to 100. So they are inside your two and a half minutes only while the machine is not that busy. (On the clock the second time was 3 min 22 s, but there each run entered the dev shell by itself, and the gate enters it once. The longest took 60 s; the gate stops a fast one at 180 s.) I would keep all eight. If the limit has to hold on so busy a machine too, mark `Sharing.follow.cfg` and `Sharing.again.cfg` as `full`: then it is 1 min 46 s and 2 min 22 s. The promises of the first stay in the fast gate with one remote (`Sharing.auto.cfg`), but its three breaks of point 3 of D83 are noticed nowhere else; the second guards one rule, the link that is made again.
+
+The least numbers of `.again` (140000 on `dev`), `.loss` (53000) and `.two` (2300000) had to go down: a clone keeps less than before, so there are fewer states.
+
+## 5. `--restore` beside a purge, for the modeler of `purge`
+
+The first two sentences are from the rules of both models; I did not write the step itself. `verification/models/purge` is as it was.
+
+1. First a fault, `Lose(r)`, at most once: `rledger[r]` becomes empty and `rref[r]` false; and because `copy` only grows in that model today, each clone must know which history it accepted last (a number for each remote that `Lose` raises is enough), so that a look at a ledger which does not continue that history ends the command as missing or `replaced`, takes nothing in, and leaves the remote in the file.
+2. Then the step, `Restore(p, r)`, for a clone with a consent for `r`, after `StartAgain` where something is unfinished: with the value that it saw as the expected one it sets `rledger[r]` to the union of that value and `copy[c][r]`; then, only when neither the union nor its own ledger has the tombstone, it sends the ref that the store keeps of `r` to a remote that has none, as `Push` does, asks afterwards as `Keep` does, and goes on as a plain `sync`, whose merge writes the file first when the union brought a tombstone.
+3. What to expect of it: a clone that has not learned of the purge brings the transcript back to a remote where neither a tombstone nor a file says so, which `WhatStaysThereIsSaid` forbids today (tried with `--accept` in the place of `--restore`: 21 states), and a plain `sync` of the purging clone does not put that right, as M7-5 item 84 has it, because step 3 stops it with `replaced`; so the promise needs the case "the next look of the purging clone says `replaced`", and `ALatePushIsUndone` the fairness of a person who then runs `--restore` or `--accept` there.
+
+**A gap in §5.6 that I found on the way, for `M4-4a`.** `--accept` sets the store's copy to the new history instead of joining it. §5.6 writes the file for records of a purged session that come back only when they are "records that the store's copy of that remote's ledger did not have", and the copy from before the loss had them. The trace has 20 states:
+
+1. A purges, and is done at the remote. Its file is gone.
+2. The remote loses its register. B has not learned of the purge and starts it again with `sync --accept`, which publishes the session's records.
+3. A runs `sync --accept`. It takes them in and writes no file.
+
+Without a consent for that remote nobody says that the session is back (`KnownThereIsSaid`). With one the same run sends the tombstone and deletes the ref, unless it is killed after its merge. With "of a new start every record counts as one that the copy did not have" the promise holds in both worlds (55,794 and 93,874 states). The working copy of `M4-4a` compares record by record with the copy, also after an `--accept` (`arriving` in `crates/cli/src/sync/taken.rs`, `brings` in `crates/core/src/sync/purge.rs`; read, not run). The trial is a scratch copy of the model with the loss and `--accept` in it, which can serve as a start for the step above: `/Users/tomas/experiments/gitregister/.work/_scratch/model-sharing/purge3/patch.py`.
+
+## What changed
+
+All in the copy `/Users/tomas/experiments/gitregister/.work/model-sharing`. To land it, copy `verification/models/sharing/`, `verification/models/README.md` (the file of `dev` at `e01424d` with my rows) and this report, and change `models.txt`. Copy nothing else: the models `drain` and `store` there are older than those on `dev`. No product code, no test, no specification.
+
+- `verification/models/sharing/Sharing.tla`: section 1. The header names D83 and the two new configurations, and its table of breaks is new. The comments quote only the parts of your sentences that stay when you take the words of section 2.
+- `verification/models/sharing/`: `Sharing.follow.cfg` and `Sharing.fork.cfg` are new, both fast. `Sharing.other.cfg` also has `transcript --fetch`. The lists of promises are longer.
+- `verification/models/README.md`: three new rows (`WorkElsewhereIsHeldBack`, `ASettledRemoteIsClean`, `ATranscriptIsAskedFor`), two with their new names and the second remote, `NothingStaysWithoutAReason` as it now stands. Each names its test.
+
+## Evidence
+
+All with `scripts/qa/tla.sh one`, one TLC at a time, two workers.
+
+**The configurations, from the copy as delivered.** The times in the header are of an earlier run, at a lower load.
+
+| Configuration | World | Result | Distinct states | Depth | Time |
+|---|---|---|---|---|---|
+| `Sharing.cfg` (fast) | two clones, one session with two commits, everything, two things in all | no error | 443,547 | 69 | 60 s |
+| `Sharing.both.cfg` (fast) | a session that both clones captured, two things in all | no error | 91,890 | 61 | 12 s |
+| `Sharing.beside.cfg` (fast) | two programs of one clone beside each other, two things in all | no error | 412,779 | 60 | 47 s |
+| `Sharing.again.cfg` (fast) | a link that is withdrawn and made again, three things in all | no error | 115,468 | 50 | 9 s |
+| `Sharing.auto.cfg` (fast) | the automatic sync beside another program, three things in all | no error | 87,759 | 37 | 8 s |
+| `Sharing.follow.cfg` (fast) | the automatic sync for a second remote that follows the first, two things | no error | 135,699 | 42 | 15 s |
+| `Sharing.fork.cfg` (fast) | one clone, and work that a branch of a fork has, four things in all | no error | 23,239 | 31 | 2 s |
+| `Sharing.ends.cfg` (fast) | the temporal properties, a session that both clones captured, one thing | no error | 21,134 | 51 | 13 s |
+| `Sharing.loss.cfg` (full) | the temporal properties after a loss, two things in all | no error | 38,023 | 53 | 24 s |
+| `Sharing.three.cfg` (full) | two programs of one clone and one of the other, at the level `ledger` | no error | 1,660,835 | 70 | 1 min 57 s |
+| `Sharing.join.cfg` (full) | `--restore` after another clone's new start or a kill, two things in all | no error | 1,403,507 | 82 | 93 s |
+| `Sharing.other.cfg` (full) | the same session on two remotes, and a loss, two things in all | no error | 1,042,455 | 93 | 2 min 14 s |
+| `Sharing.two.cfg` (full) | two sessions, one of mixed scope, and two remotes, each with any level | no error | 2,296,056 | 62 | 6 min 11 s |
+| `Sharing.full.cfg` (full) | the world of Sharing.cfg without LocalFirst | no error | 687,097 | 69 | 72 s |
+
+**That it bites.** 49 changes of the model, each made as the product could be wrong, checked and taken back. All are noticed; the header has the same table. One of them, a session ref that is pushed without an expected value, is not noticed in `Sharing.cfg` any more, where it was in round 2, and is now checked with `Sharing.both.cfg`: only a session that both clones captured still has two writers for its ref. These are about the three rules:
+
+| Change | Promise that fails | Configuration | States in the trace |
+|---|---|---|---|
+| A push starts the sync of its own remote only | `EveryPushIsFollowedEverywhere` | `Sharing.follow.cfg` | 4 |
+| A push leaves a marker for its own remote only | `AWaitingPushIsShownEverywhere` | `Sharing.follow.cfg` | 4 |
+| A run clears the marker of its push at every remote, not only at its own | `AWaitingPushIsShownEverywhere` | `Sharing.follow.cfg` | 14 |
+| A sync fetches the ref of every session | `ATranscriptIsAskedFor` | `Sharing.cfg` | 15 |
+| A sync looks into a ref only when it has something to send for it | `ASettledRemoteIsClean` | `Sharing.cfg` | 26 |
+| Only work on a local branch counts as pending | `WorkElsewhereIsHeldBack` | `Sharing.fork.cfg` | 9 |
+
+And the others:
+
+| Change | Promise that fails | Configuration | States in the trace |
+|---|---|---|---|
+| The pushed commit holds the selection only | `TypeOK` | `Sharing.cfg` | 23 |
+| A withdrawal is not selected | `NothingStaysWithoutAReason` | `Sharing.cfg` | 9 |
+| Step 7 goes only to sessions with something to send | `NothingStaysWithoutAReason` | `Sharing.cfg` | 20 |
+| Step 4 is skipped when the copy is what the remote has | `AFinishedSyncLeavesNothing` | `Sharing.cfg` | 13 |
+| Step 7 goes on after a push of step 6 that lost the race | `ATranscriptHasItsEntry` | `Sharing.cfg` | 31 |
+| A manual link counts whichever withdrawals it names | `AWithdrawalStands` | `Sharing.cfg` | 3 |
+| A withdrawal waits for its branch and for `private` like a link | `AWithdrawalReachesTheOthers` | `Sharing.cfg` | 18 |
+| Step 4 takes the remote's ledger instead of the union | `NoRecordIsLost` | `Sharing.cfg` | 10 |
+| The ledger is pushed without an expected value | `NoRecordIsLost` | `Sharing.cfg` | 27 |
+| A run does not end a merge that was cut short | `WhatCameInStays` | `Sharing.cfg` | 14 |
+| No look at marks and level before the push of the ledger | `NothingPrivateIsSent` | `Sharing.cfg` | 7 |
+| `--restore` does not ask for private sessions | `NothingPrivateIsSent` | `Sharing.cfg` | 17 |
+| No such look before the push of a session ref | `NothingAboveTheLevelIsSent` | `Sharing.cfg` | 11 |
+| The level is not asked for a transcript | `NothingAboveTheLevelIsSent` | `Sharing.cfg` | 11 |
+| No such look before `--restore` puts a session ref back | `NothingPrivateIsSent` | `Sharing.cfg` | 18 |
+| `--restore` puts transcripts back at any level | `NothingAboveTheLevelIsSent` | `Sharing.cfg` | 18 |
+| A commit need not be on the remote | `OnlyPublishedCommitsAreSent` | `Sharing.cfg` | 7 |
+| Nobody asks for pending work | `PendingWorkIsHeldBack` | `Sharing.cfg` | 7 |
+| All eligible records go, not only those that are lacking | `NothingIsSentTwice` | `Sharing.cfg` | 13 |
+| A sync also sends what the store keeps of others | `OnlyOwnTranscriptsAreSent` | `Sharing.cfg` | 25 |
+| Step 6 does not take the pushed commit in | `ADoneSyncIsNoted` | `Sharing.cfg` | 9 |
+| A ledger that is gone is taken for an empty one | `TrustedNeverGoesBack` | `Sharing.cfg` | 11 |
+| A second `--restore` finds the ledger there and leaves the session refs | `ARestoreLeavesNothingBehind` | `Sharing.cfg` | 31 |
+| `transcript --fetch` refuses without a second look at the ledger | `NoHonestTranscriptIsRefused` | `Sharing.cfg` | 27 |
+| A session ref is pushed without an expected value | `NoTranscriptIsLost` | `Sharing.both.cfg` | 20 |
+| A transcript without an entry is dropped at the first look | `NoTranscriptIsLost` | `Sharing.both.cfg` | 23 |
+| The tree of step 7 holds only what this clone sends | `NoTranscriptIsLost` | `Sharing.both.cfg` | 20 |
+| Step 6 notes its commit whatever was accepted meanwhile | `TrustedNeverGoesBack` | `Sharing.beside.cfg` | 15 |
+| Step 6 asks whether the copy moved, and not `trusted` (as the code does) | `TrustedNeverGoesBack` | `Sharing.beside.cfg` | 21 |
+| Step 3 judges by a look that is older than `trusted` | `NoFalseAlarm` | `Sharing.beside.cfg` | 10 |
+| `--restore` does not ask again what was accepted last | `ARestoreBringsTheNewest` | `Sharing.beside.cfg` | 22 |
+| A link that is made again waits for its branch | `ALinkMadeAgainReachesTheOthers` | `Sharing.again.cfg` | 17 |
+| The automatic sync ends when the lock is held | `EveryPushIsFollowedEverywhere` | `Sharing.auto.cfg` | 6 |
+| A run clears every marker that is there at its end | `AWaitingPushIsShownEverywhere` | `Sharing.auto.cfg` | 9 |
+| A run clears the marker of a push that is still under way at its look | `AWaitingPushIsShownEverywhere` | `Sharing.auto.cfg` | 9 |
+| A program that was started need not go on | `ASyncEnds` | `Sharing.ends.cfg` | 27, then nothing more |
+| Nobody runs `sync` again | `ClonesSettle` | `Sharing.ends.cfg` | 23, then nothing more |
+| A push that lost the race is made again without a look | `ClonesSettle` | `Sharing.ends.cfg` | 25, then nothing more |
+| `--restore` leaves a ledger alone that is there and does not descend | `ClonesSettle` | `Sharing.loss.cfg` | 25, then back to 24 |
+| Step 6 asks only what was accepted last, not the copy (as D78 had it) | `WhatCameInStays` | `Sharing.three.cfg` | 30 |
+| `--restore` goes by the file `trusted` alone | `ARestoreBringsTheNewest` | `Sharing.join.cfg` | 21 |
+| `--restore` judges a transcript by the local ledger, not by the joined one | `ARestoredTranscriptHasItsEntry` | `Sharing.join.cfg` | 32 |
+| `--restore` does not ask the remote's ledger for the entry of a transcript | `ARestoredTranscriptHasItsEntry` | `Sharing.other.cfg` | 51 |
+
+**That it is not empty.** For 33 steps that the promises are about I had TLC refute "this never happens", in the configuration that is meant to have them. All of them happen. New in this round:
+
+| Step | Configuration | States |
+|---|---|---|
+| A sync ends and leaves a replaced transcript that only the other clone captured | `Sharing.cfg` | 23 |
+| `--restore` starts again before a transcript, because the user decided something | `Sharing.cfg` | 18 |
+| `transcript --fetch` where two remotes have the session | `Sharing.other.cfg` | 28 |
+| The automatic sync goes on to the second remote | `Sharing.follow.cfg` | 9 |
+| The automatic sync is killed before it came to the second remote | `Sharing.follow.cfg` | 5 |
+| A sync by hand of the second remote sees the pushed commit first | `Sharing.follow.cfg` | 12 |
+| Only work that a fork has holds a transcript back | `Sharing.fork.cfg` | 8 |
+| `allow` lets it go | `Sharing.fork.cfg` | 13 |
+| It goes when no branch has the work any more | `Sharing.fork.cfg` | 12 |
+
+**Runs that no configuration keeps.**
+
+| Run | World | Result |
+|---|---|---|
+| `--accept`, the text read strictly (row 1) | `Sharing.cfg`, every promise | no error, 443,792 states |
+| the same | `Sharing.beside.cfg`, every promise | no error, 400,692 states |
+| "R itself included", literally (row 2) | `Sharing.follow.cfg` without a kill, "no marker is left when the clone is quiet" | fails, a trace of 3 states |
+| the model | the same | no error, 105,819 states |
+| A cut merge is ended only when a command begins (row 6) | `Sharing.three.cfg` with three things: a loss, a kill in a merge, a loss | `WhatCameInStays` fails, a trace of 32 states |
+| Everything of `Sharing.cfg`, with a fork and a prune too | two clones, two things in all, every promise | no error, 466,020 states |
+| `auto` for the second remote alone | two programs of one clone, two things, every promise | no error, 48,712 states |
+| The fork with a second clone | four things, every promise | no error, 104,074 states |
+
+**The rest.** Every sentence that the model quotes stands in `docs/spec` or in the packets `M4-*` as they are on `dev` at `e01424d` (77 quotes, compared by a script). `scripts/qa/tla.sh fast` in the copy is red (last line of this report). I ran no other step of the gate, because this work starts no cargo build.
+
+## Not done / known gaps
+
+- `--restore` and `--accept` beside a purge are in neither model (section 5; M7-5 item 84). I tried `--accept` in a scratch copy with two promises only.
+- Scrubs are not in this model. The exception for them in step 7, and row 5, are argued from the text.
+- The findings on tests and code in section 3 are from reading. I ran no test and changed none.
+- What round 2 lists as left out stays left out: the kind of `error` that a `fetch` may remove, what `private` and `share none` say, signing, dry runs, the fixed time after which a marker without `pusher` counts as ended, and the race of M7-5 item 83.
+- The bounds: two to four things beside the steps of the programs, three programs only at the level `ledger`, two remotes. A fork is no remote of the model, because no register is there; only its branch counts.
+
+## Needs a decision
+
+| | What | When | My advice |
+|---|---|---|---|
+| 1 | The words for `--accept`, "R itself included" and step 5 (rows 1 to 3) | before `M4-7` and `M4-5b` | As proposed |
+| 2 | What `held` in `--json` says about a fork's branch (row 4) | before `M4-7` | An optional member `branch`: a program that reads the JSON can then say it too |
+| 3 | What a clone keeps of a ref that it fetched because of a scrub (row 5) | with `M4-4b` | It keeps it, and `M4-4b` loses that half-sentence |
+| 4 | The four corrections of `M4-7` (section 3) | before it goes out | As proposed |
+| 5 | §5.6: after `--accept`, every record of a purged session counts as one that comes back (section 5) | before round 4 of `M4-4a` ends | Take it. It is one more condition in one comparison |
+| 6 | The smaller sentences (rows 6 to 16) | with the others | As proposed. Row 16 is worth telling the owner |
+
+## Out-of-scope observations
+
+- M7-5 item 84 says that a `sync` of a clone which knows of the purge "sends the tombstone and deletes the ref again". After a loss that is not so by step 3; see section 5.
+- The fast gate runs two to three minutes of this model for every agent and every change. A pass that is remembered by the hash of the `.tla`, the `.cfg` and the version of TLC (M7-5 item 92 e) would take that to nothing for everybody who does not touch it.
+
+## Round 2, before DECISIONS D83
+
+As it was delivered, for the numbers of the findings and of the questions. Its lines for `verification/models.txt` are replaced by those above, and its counts are those of the model as it was then.
 
 This is round 2, after DECISIONS D78. The report of round 1, whose findings D78 names by number, follows as the last section of the file.
 
@@ -11,7 +287,7 @@ This is round 2, after DECISIONS D78. The report of round 1, whose findings D78 
 3. D77 changes nothing in this model.
 4. The steps, promises and tests for `M4-7` are in the section with that name.
 
-## 1. The decided rules, sentence by sentence
+### 1. The decided rules, sentence by sentence
 
 **Says what the model has:** the row Link, Void of the table "Eligible for R"; "`private`, `allow`, the level and pending work speak for this clone only"; `--restore`: what was accepted last goes to a missing ledger, the join with a ledger that does not descend, the session refs after the ledger and again at the end of the run, the entry that a ref needs, the second question with the lock; step 3, the sentence on a replaced history; step 4, what was accepted last, and a merge that was cut short as D80 words it since; step 7, "that the remote's ref holds or step 5 selected"; "Auto", that it waits for the lock, and which markers a run clears; FORMATS §6 `trusted` and `pushed`; REQ-LEDGER-005; REQ-PRIV-004.
 
@@ -34,7 +310,7 @@ This is round 2, after DECISIONS D78. The report of round 1, whose findings D78 
 
 Not in the model, so not checked: which kind of `error` a `fetch` may remove (item 11), the sentences of `private` and `share none` (item 8), signing, the check of a replaced ledger "as step 3 does" (the model has no invalid records), the file of §5.6 before a ref, tombstones; and the "fixed time" after which a marker without `pusher` counts as ended: a push that takes longer can lose its marker, a hole that stays. After the look of `--restore` there is a window as for every push; the next run then says `replaced`, and `--restore` joins.
 
-### Finding 17: a push that comes late overwrites a new start that was accepted meanwhile
+#### Finding 17: a push that comes late overwrites a new start that was accepted meanwhile
 
 `WhatCameInStays`, 30 states, `Sharing.three.cfg` (two programs of clone A, one of clone B).
 
@@ -52,7 +328,7 @@ The record of B is then in no ledger and no copy of clone A, and the sign that a
 
 In round 1 I said that this function leaves a done sync unnoted (`ADoneSyncIsNoted`). With "what was accepted last" as D78 decided it, that is over: when the copy moved without a loss, it has the pushed commit.
 
-### Finding 18: after a join, `--restore` can put back a transcript that the remote's ledger calls replaced
+#### Finding 18: after a join, `--restore` can put back a transcript that the remote's ledger calls replaced
 
 `ARestoredTranscriptHasItsEntry`, which now also asks that the ledger calls the snapshot current: 32 states with the local ledger as the judge, `Sharing.join.cfg`.
 
@@ -64,7 +340,7 @@ The plain run that follows takes it away again. When the run is cut before that,
 
 On `dev`, `restore_once` judges by its own ledger and the one that goes back (`merged` in `crates/cli/src/sync/restore.rs`). That is enough today, because a remote with a ledger gets nothing back. With the join of `M4-7` the remote's ledger has to be in it too. No new step and no question to the remote are needed.
 
-### Variants of the wording that I checked
+#### Variants of the wording that I checked
 
 | Variant | Result |
 |---|---|
@@ -78,7 +354,7 @@ On `dev`, `restore_once` judges by its own ledger and the one that goes back (`m
 | ... only where the copy continues `trusted` | every promise holds, 1,658,943 and 405,115 states |
 | `--restore` pushes what was accepted last as it is, where the remote's ledger is only a commit before it | every promise holds (1,363,829 states; after a loss 52,793). It saves a commit and a signature where somebody put back an older ledger |
 
-## 2. The three questions
+### 2. The three questions
 
 Each promise is in the last section of the model. `Rules` holds the rules that are not decided; `{}` is the specification as it stands.
 
@@ -89,7 +365,7 @@ Each promise is in the last section of the model. `Rules` holds the rules that a
 | 16 | `WorkElsewhereIsHeldBack` | fails, 9 states | holds: 144,884 states, three events |
 | all three together | all of them | | no error: 458,763 states, without `auto` |
 
-### 14. A push starts the sync of each remote that takes the records for its commits: take it
+#### 14. A push starts the sync of each remote that takes the records for its commits: take it
 
 *Trace.* `vault` has a register, `commits = hub` and `auto = true`. The user pushes k1 to `hub`. `pre-push` writes a marker for `hub` and starts nothing. The push lands. From now on k1 may go to `vault`, but no sync follows, and `status` shows nothing.
 
@@ -97,7 +373,7 @@ Each promise is in the last section of the model. `Rules` holds the rules that a
 
 *Cost.* The one configuration read of the hook also takes `register.*.commits`; one marker for each remote.
 
-### 15. Whose transcripts a sync fetches: take it, with two changes
+#### 15. Whose transcripts a sync fetches: take it, with two changes
 
 *Trace.* A syncs at the level `all`. B runs `sync` at the level `all`. B's store then has A's transcript, for which nobody asked (REQ-SYNC-007). D49, point 5, names this as what the design avoids: "a mirror of every conversation of a team on every laptop".
 
@@ -118,7 +394,7 @@ Each promise is in the last section of the model. `Rules` holds the rules that a
 
 *Narrower is wrong.* "Only when it has something to send" leaves a replaced transcript on the remote for good: a clone captures a newer state, goes down to `ledger`, syncs, and never looks at the ref (`ASettledRemoteIsClean`, 26 states; the test `a_replaced_state_leaves_the_remote_also_when_nothing_takes_its_place` asks for the opposite). *Wider* ("also what the store has a copy of already") would refresh transcripts unasked, against REQ-SYNC-007.
 
-### 16. Work that only another remote has is pending work: take it
+#### 16. Work that only another remote has is pending work: take it
 
 *Trace.* The agent makes commit k3 in A, and a drain links it. The user pushes k3 to a fork and deletes the local branch. A `sync` to `hub` publishes the entry of the session, whose transcript tells of k3. The bad case is a private fork with a security fix.
 
@@ -128,11 +404,11 @@ Each promise is in the last section of the model. `Rules` holds the rules that a
 
 D50 says that remote-tracking refs can be stale in both directions. That stays right for what is published: they never call a commit published, they only hold back. The text should say both.
 
-## 3. D77
+### 3. D77
 
 Nothing in this model has to follow. What steps 4 and 6 write since D77 (the file of §5.6, for a tombstone and for records that come back) comes before a ref moves, so for this model a kill after it is a kill before the merge, which `Cut` has. The removal after the push of a scrub's fetch takes away objects, which this model does not have. The header says so. D77 matters in one place: the exception of question 15.
 
-## 4. For packet M4-7
+### 4. For packet M4-7
 
 It builds the findings 1, 2, 3, 6, 7, 17 and 18 and the items 8 and 11. Item 10 needs no code: `session_push` (`crates/core/src/sync/push.rs`) adds only what was selected already. The packet comes after round 4 of `M4-4a`, which makes the merge of step 4 two transactions, and before `M2-9` point 4, which uses its routine.
 
@@ -192,7 +468,7 @@ The step "is this commit a descendant of that one" is Git's in the product and t
 - `M4-5a`: its Model section also needs the steps `EndMerge` and `Merge`, which the command does before `TakeTranscript`. The test for `NoHonestTranscriptIsRefused` is `a_transcript_that_is_newer_than_the_ledger_is_not_refused`.
 - `M4-5b`: the three promises that its point 4 names get their tests in `M4-7`. Its own are `EveryPushIsFollowed` and `AWaitingPushIsShown` (`Sharing.auto.cfg`; steps `PushBegins`, `PushEnds`, `Drain`, `Cut`), with the tests `every_push_is_followed_by_a_sync` and `a_marker_goes_only_with_a_sync_that_saw_its_push`. With question 14 their two forms for every remote come on top.
 
-## What changed
+### What changed
 
 All in the copy `/Users/tomas/experiments/gitregister/.work/model-sharing`. To land it, copy `verification/models/sharing/`, `verification/models/README.md` (the file of `dev` at `e0d97af` with my rows) and the report, and change `models.txt`. No product code, no test, no specification.
 
@@ -218,7 +494,7 @@ full verification/models/sharing/Sharing.tla Sharing.two.cfg 2300000 TypeOK Noth
 full verification/models/sharing/Sharing.tla Sharing.full.cfg 630000 TypeOK NothingStaysWithoutAReason AFinishedSyncLeavesNothing ATranscriptHasItsEntry AWithdrawalStands AWithdrawalReachesTheOthers ALinkMadeAgainReachesTheOthers NoHonestTranscriptIsRefused NoRecordIsLost WhatCameInStays NothingPrivateIsSent NothingAboveTheLevelIsSent OnlyPublishedCommitsAreSent PendingWorkIsHeldBack NothingIsSentTwice NoTranscriptIsLost OnlyOwnTranscriptsAreSent ADoneSyncIsNoted TrustedNeverGoesBack NoFalseAlarm ARestoreBringsTheNewest ARestoreLeavesNothingBehind ARestoredTranscriptHasItsEntry
 ```
 
-## Evidence
+### Evidence
 
 All with `scripts/qa/tla.sh one`, one TLC at a time, two workers. Other agents worked on the machine (load 45 to 250), so a quiet one is faster.
 
@@ -323,7 +599,7 @@ One run I stopped myself: three programs at the level `all`, 5,205,235 states an
 
 **The rest.** Every sentence that the model quotes is in `docs/spec` or in the packets `M4-*` as they are on `dev` at `e0d97af` (73 quotes, compared by a script). The 12 lines pass the checks that `scripts/qa/tla.sh` makes of a line (promises named, states reached, deadlock check on). `scripts/qa/tla.sh fast` in the copy is red, and names the configurations that have no line yet. I ran no other step of the gate, because this work starts no cargo build.
 
-## Not done / known gaps
+### Not done / known gaps
 
 - `--restore` beside a purge is in neither model (M7-5 item 84). Finding 18 is argued for a purge, not checked. A step `Restore` in `verification/models/purge` would close this, best before `M4-7`, because with the join `--restore` also goes to a remote that somebody else has started again.
 - The race of M7-5 item 83 stays, so `NoTranscriptIsLost` still speaks only of a remote that lost nothing.
@@ -333,7 +609,7 @@ One run I stopped myself: three programs at the level `all`, 5,205,235 states an
 - The tests in section 4 are proposals. I wrote no test and changed no product code.
 - I read `docs/spec` and the packets in the main tree. The copy has older ones, because the hook refuses to write them there.
 
-## Needs a decision
+### Needs a decision
 
 | | What | When | My advice |
 |---|---|---|---|
@@ -346,7 +622,7 @@ One run I stopped myself: three programs at the level `all`, 5,205,235 states an
 
 When you have decided 14 to 16, the rules that you take become the model's text and their promises go into the configurations. The runs above are those worlds, so that is a short job.
 
-## Out-of-scope observations
+### Out-of-scope observations
 
 - §5.5 `--restore`: "where the remote has a ledger there is then nothing to restore" is from before the join. What the run does without a consent is still right (a plain `sync` that says `replaced`); the reason given is not.
 - `docs/guide` should say, if you take 15, that `sync` is no backup of a colleague's transcripts, and that `transcript --fetch` keeps a copy.
@@ -670,4 +946,4 @@ This comes with the order of D70. With the local ledger first TLC finds no such 
 
 - Every drain during a run starts it again, because the look before a push compares the whole local ledger. After five the message says "others changed it at each of 5 tries", also when it was the user's own drain.
 
-GATE-BLOCKED: `verification/models.txt` names six configurations of this model with their old counts and promises; the 12 lines above replace them (only the architect may edit the file).
+GATE-BLOCKED: `scripts/qa/tla.sh fast` is red in the copy, because the list there has no line at all (it names 31 configurations, 14 of them mine). On `dev` it needs the 14 lines of section 4 together with the files. The hook lets only the architect edit `verification/models.txt`.
