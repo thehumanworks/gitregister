@@ -53,6 +53,9 @@ Must not change: the redaction code (`crates/kernel/src/redact*`, the detectors)
 9. Crash gaps and `--dry-run` as in M4-4a.
 10. `scripts/gate fast`; mutation check; hand trial in the report.
 
+## From M4-5a (2026-12-27)
+`transcript --fetch` of a session with a scrubbed snapshot needs the note `here` in the session's `purging/` file before the fetch (DECISIONS D77), so that a run that is killed is finished later. This packet gives the constructor in `crates/core/src/sync/purge.rs` and adds the one line in `crates/cli/src/transcript/bring.rs`, with a test that kills the run between the fetch and the removal.
+
 ## Out of scope
 
 New detectors, scrubbing all sessions at once, the agent's own file.

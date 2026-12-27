@@ -66,6 +66,10 @@ Two clones and a bare remote; A shares a session at level `all`; B has run `fetc
 7. A shallow clone and a partial clone of the code repository as B: the same results (both Gits).
 8. `scripts/gate fast`; mutation check; hand trial in the report.
 
+## After round 1 (2026-12-27; the report's two questions)
+1. *The scrub note of D77* is not built here: a `Purging` of the kind scrub with `here` cannot be made outside `crates/core/src/sync/purge.rs`. `M4-4b` gives the constructor and adds the one line in `crates/cli/src/transcript/bring.rs`. Until then a run that is killed between the fetch and the removal of a session with a scrubbed snapshot can leave objects without a ref in the store; the next `--fetch` of that session removes them. This stands in the report's known gaps and in M4-4b.
+2. *A session of which the local ledger has no entry* is asked for at the remotes: yes. §5.5 has the remote's ledger fetched first when it moved (steps 2 to 4), so the entry can come with the question.
+
 ## Out of scope
 
 Fetching all transcripts, `show --fetch`, `sync --after-push` (M4-5b), ssh and http(s).
