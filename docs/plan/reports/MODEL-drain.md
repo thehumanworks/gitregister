@@ -1,8 +1,172 @@
 MODEL: drain
-STATUS: done, round 3. No configuration had the audit's case. `Drain.news.cfg` is new and has it: about ten seconds, for the fast gate, and it fails with the fault of M3-20's round 3. No step of the model changed, and every promise holds in the four configurations. Two decisions are open: a sentence for 5.1, and a rule for item 87 of M7-5, where a link comes late or is lost. You noted "the model first" there, so I tried it in copies.
+STATUS: done, round 4. The model now has D82 point 2: transcripts that cannot be read for a while or for good, the rule, and the promise `NoLinkIsOverlooked`. Every promise holds in all six configurations. Two of them are new, one for the fast gate. I have to correct two things that I wrote in round 3: the program already has half of the rule, and `state/facts/`, which I named in the sentence for 5.2, is not enough. Four decisions are open: two sentences, one limit, and what else goes into M3-21.
 REQS: REQ-CAPTURE-008, REQ-CAPTURE-009, REQ-NFR-004
 
-## Round 3: a commit that waits, between two turns of a drain
+## Round 4: transcripts that cannot be read (D82, for packet M3-21)
+
+**1. The sentences of D82.** 5.1 (only the place is carried) and FORMATS §6 on `tried` say what I meant. In 5.2, "Not without its session", three things differ. "Needs a decision", 1, has the text.
+- *"(`state/facts/`)"* were my own words, and they are too narrow. A file of `facts/` that could not be written does not stop a drain, and is then older than the store. Read by the file alone, the rule still loses the link (15 steps) or brings it late (30). The program reads the stored transcript when the file does not help, and so does the model.
+- *Which sessions.* The sentence follows the one on sessions without an event of their own, so it can be read as being about those only. It is meant for every session that can have made the commit: open or ended, a sub-session, and also one whose own event is still tried again. So it is an exception to the first sentence of that point.
+- *"when the file is gone at the end of the day"* is too narrow. No commit waits for a sub-session or for a session that ended, so there the link is lost at once (`SubVanishes`, 22 steps).
+
+**2. The program already has half of the rule.** In round 3 I wrote that a round uses the facts only while the file is as it was captured, and D82 repeats it. That is wrong. When the file of a main session is gone or cannot be read, `Looker::candidates` (`crates/cli/src/drain/family.rs`) answers with what the store has, since M3-5c, and `a_commit_is_decided_from_what_is_stored` tests it. The audit showed its fault B in `core`, whose test world answers "failed" there, and it says that it did not try the real shell. From reading, not from a run, three cases are missing:
+- A sub-session. One whose file cannot be read counts as nothing. One whose file is gone is not even found, because `relatives` finds a family by its files.
+- A session whose own event failed in this drain.
+- Item 86, a failure that is remembered for the whole drain.
+
+**3. What the model has now.** The transcript of a session can stop being readable at any moment, and can come back as it was. Nobody tells of either. `tried` can stop being readable. The rule is `last-capture` in `Changes`. Five small scenarios are new:
+
+| Scenario | What it has |
+|---|---|
+| `Vanishes` | A session is captured, and then its file cannot be read when its commit is decided. The file can come back, the commit's day can end, a drain can be killed |
+| `SubVanishes` | The same for a sub-session |
+| `Taken` | The file is gone, and another command takes the snapshot out of the store |
+| `Appears` | Item 86: the file is not there at the session's first event, and is there at the second |
+| `Newer` | `tried` cannot be read, a batch is full of commits that wait, and every round gives way |
+
+With `FilesFail` in a configuration, one transcript more fails in every scenario. With it all twelve invariants hold in the 24 small scenarios (`Taken` is left out, see the gaps), in `Stopped` and in `Amend`: that is `Drain.files.full.cfg`. In each small one by itself the two promises over time hold too.
+
+**4. `NoEventIsLost` still leaves out commits whose day is over.** The rule does not make the stronger form true, because that fails with no file failing at all: in `Ordinary` the day ends before the agent's transcript reaches past the commit, and the commit is then decided without it (10 steps). 5.2 wants that: "in that decision nobody is waited for". `NoLinkIsOverlooked` covers what was missing. It speaks of the moment of the decision: a commit that leaves the queue has the link that the last capture in the store shows, also when the file is gone and also when the day is over.
+
+**I had to add a second exception to `NoEventIsLost`**, for a case that no scenario had reached before. In `SubVanishes` a sub-session cannot be read in three drains. The session's event has three failures and is set aside. The commit has only two, because a drain was killed in between, and it is then decided without the sub-session (41 steps). 5.2 allows it: "A session without an event of its own holds no commit up". Such a commit now leaves the queue as "alone", and nothing else is excepted. This is "Needs a decision", 3.
+
+**5. Item 86** is the scenario `Appears`. With a failure that lasts for the drain, the commit stays in the queue although its link is there (`QuietQueueIsDecided` 37 steps, `EveryEventIsDecided` 38). The second place in the code (`missing` in `candidates.rs`) breaks no promise in any small scenario (1,225,504 states). It only counts a try for nothing, and should follow 5.2 as well.
+
+**6. The two things to put right.** Both were faults of the model and not of the design.
+- A drain that only looks now counts for `QuietQueueIsDecided` only when no other one is at work. Counted as before, `Paused` fails with a failing file (30 steps).
+- An event that was set aside is now gone when the register is made anew. Before, `Recreated` broke `OnlyFailuresCount` with a failing file (35 steps).
+
+**7. Item 90.**
+- *(a) When `tried` cannot be read, what was carried counts.* **The model should have the code's rule, and has it now** (`Newer`). If each turn judges every commit anew, a full batch of commits that wait keeps the one behind it out of every round (`QuietQueueIsDecided` 57 steps, `EveryEventIsDecided` 74). One hole is left with either rule, when `tried` can be read again: "Needs a decision", 2.
+- *(b) A placed commit that `tried` still names counts as awaited when its session is no longer open.* **Leave both as they are.** With the program's condition built in, every promise holds: 130,364 states with two drains in turns and a session that ends between them, 1,227,705 over the small scenarios with a failing file. Within a round the two conditions never gave a different answer. They differ only at the look before the lock, while the event that ended the session is still in the queue, and that event is work anyway. The one other case is after a power cut, which 5.1 accepts.
+
+**8. A drain that dies at the same transcript every time.** The model cannot show it as it is, because a kill there is one of a small number that may come at any point, so sooner or later a drain gets through; with a kill that comes whenever that transcript is read, `EveryEventIsDecided` would fail. What would close it: the drain writes the try into `state/tried` before it reads the transcript and takes it back when the round ends, so that after three deaths the next drain finds three tries and sets the event aside unread. (Not run and not built. It has to be squared with "a stalled drain counts no try".)
+
+## For packet M3-21
+
+| Promise | Scenarios | What the property test carries |
+|---|---|---|
+| `NoLinkIsOverlooked` | `Vanishes`, `SubVanishes` | A commit that leaves the queue and is not set aside has every link that `link::decide` finds in what the store has, whatever became of the files, also in its last decision. Proposed name: `no_link_is_overlooked` |
+| `QuietQueueIsDecided`, `EveryEventIsDecided` | `Vanishes`, `Appears`, `Newer` | `two_drains_that_take_turns_decide_every_event` without its limit: files fail, are gone and come back between any two rounds, and `tried` cannot be read |
+| `NoEventIsLost` | `Broken`, `SubVanishes` | A capture that stops before the commit does not count, and the commit is tried again with its session's event, also in a later round of the same drain |
+| `NoLinkWithoutItsSession` | `Taken` | When the store has no current snapshot of the session, the last capture does not count, whatever `facts/` says |
+| `OnlyFailuresCount` | `Broken` | As today. A commit that the last capture decides counts no try |
+
+The tests are marked as the others are, for example `// model: Drain.NoLinkIsOverlooked (SubVanishes)`.
+
+What the packet should say beside the promises:
+- **Do not simply drop `carried.failed`.** In a later round of a drain it is all that says that the session has an event of its own that is tried again (`to_store` has only the events of that round). Without it a commit is decided without its session (`SubVanishes`, 19 steps). It should count only while the session cannot be read in this round, in both places (`is_unread` in `decision.rs`, `missing` in `candidates.rs`).
+- **`core` has to hear of the failure.** Today the shell answers "as captured", and `core` cannot tell that the file could not be read. If `core` gets both, the failure and what the store has, the rule is one function there and the property test sees it. The test world of `core` then has to answer as the shell does.
+- **A sub-session whose file is gone** has to be found by the `parent` in the ledger's entries. The model takes the family as known.
+- **Seed 12066 of item 90** has no scenario of its own, because a round of the model looks at every rewrite again. Its promise is `QuietQueueIsDecided (Amend)`.
+
+The README has a new row for `NoLinkIsOverlooked`, and three other rows name tests to write: `vanishes`, `sub_vanishes`, `taken`, `appears` and `newer` in `crates/cli/tests/cli/drain/scenarios.rs`, beside the tests there that are named after their scenarios. The names are proposals.
+
+## Lines for `verification/models.txt`
+
+They replace the four lines of `Drain.tla`. Two are new: `Drain.files.cfg` in the fast gate and `Drain.files.full.cfg` in the full one. The two lines of `Announce.tla` stay as they are.
+
+```
+fast verification/models/drain/Drain.tla Drain.cfg 62000 TypeOK OneWriter NoEventIsLost NoLinkIsOverlooked NothingIsWrittenTwice AnEntryHasItsSnapshot NoLinkWithoutItsSession OnlyFailuresCount AHookNeverWaits AnAnswerSaysWhatItLacks QuietQueueIsDecided ADrainIsBounded ADrainEnds EveryEventIsDecided
+fast verification/models/drain/Drain.tla Drain.news.cfg 12000 TypeOK OneWriter NoEventIsLost NoLinkIsOverlooked NothingIsWrittenTwice AnEntryHasItsSnapshot NoLinkWithoutItsSession OnlyFailuresCount QuietQueueIsDecided ADrainIsBounded ADrainEnds EveryEventIsDecided
+fast verification/models/drain/Drain.tla Drain.files.cfg 104000 TypeOK OneWriter NoEventIsLost NoLinkIsOverlooked NothingIsWrittenTwice AnEntryHasItsSnapshot NoLinkWithoutItsSession OnlyFailuresCount AHookNeverWaits QuietQueueIsDecided ADrainIsBounded ADrainEnds EveryEventIsDecided
+full verification/models/drain/Drain.tla Drain.files.full.cfg 1964000 TypeOK OneWriter NoEventIsLost NoLinkIsOverlooked NothingIsWrittenTwice AnEntryHasItsSnapshot NoLinkWithoutItsSession OnlyFailuresCount AHookNeverWaits AnAnswerSaysWhatItLacks QuietQueueIsDecided ADrainIsBounded
+full verification/models/drain/Drain.tla Drain.ends.cfg 101000 TypeOK ADrainEnds EveryEventIsDecided
+full verification/models/drain/Drain.tla Drain.full.cfg 4955000 TypeOK OneWriter NoEventIsLost NoLinkIsOverlooked NothingIsWrittenTwice AnEntryHasItsSnapshot NoLinkWithoutItsSession OnlyFailuresCount AHookNeverWaits AnAnswerSaysWhatItLacks QuietQueueIsDecided ADrainIsBounded
+```
+
+## What changed
+
+All in `/Users/tomas/experiments/gitregister/.work/model-drain`. **Please copy these files one by one and not the folder**: my copy has no `Announce.*`, and its `sharing` and `store` are older than yours.
+- `verification/models/drain/Drain.tla`: the steps, the rule, the promise, the five scenarios and the two corrections. The header says what is modelled of files that fail, has nine new rows in the table of changes that bite, and has your two lines on file systems without locks, word for word.
+- `verification/models/drain/Drain.files.cfg`, `Drain.files.full.cfg`: new and untracked, so Nix does not see them until you stage them.
+- `verification/models/drain/Drain.cfg`, `Drain.news.cfg`, `Drain.ends.cfg`, `Drain.full.cfg`: the rule `last-capture`, `FilesFail`, the new promise, new numbers.
+- `verification/models/README.md`: made from the file in your main tree (d4dd621, unchanged at 4875c55), with your eight rows for `Announce.tla`. Four rows of `Drain.tla` differ and one is new. Every other row is as you have it.
+- `docs/plan/reports/MODEL-drain.md`: this report.
+
+I read `docs/spec` in the main tree, last at 4875c55, and wrote nothing there. Nothing that D83 to D87 changed is quoted by this model.
+
+## Evidence
+
+TLC 2.19 through `scripts/qa/tla.sh one`, two workers, one run at a time, on the final files under their real names, at a load of 20 to 50. After the two long runs only comments changed.
+
+| Configuration | Gate | Distinct states | Depth | Time | Result |
+|---|---|---|---|---|---|
+| `Drain.cfg`: 19 scenarios, twelve invariants, both promises over time | fast | 62,297 | 63 | 20 s | no error |
+| `Drain.news.cfg`: `NewsBetween`, ten invariants, both over time | fast | 12,290 | 43 | 4 s | no error |
+| `Drain.files.cfg`: **new**; the five new scenarios, eleven invariants, both over time | fast | 104,914 | 65 | 25 s | no error |
+| `Drain.files.full.cfg`: **new**; 26 scenarios with one transcript more that fails, twelve invariants | full | 1,964,662 | 107 | 4 min 15 s | no error |
+| `Drain.ends.cfg`: `Stopped` and `Amend`, both over time | full | 101,487 | 50 | 53 s | no error |
+| `Drain.full.cfg`: 26 scenarios, twelve invariants | full | 4,955,138 | 89 | 6 min 48 s | no error |
+
+`Drain.files.full.cfg` has no promises over time. With the 24 small scenarios at once TLC had not ended after 12 minutes, and I stopped it. Each by itself holds with them (24 runs, 10 minutes together).
+
+**The larger scenarios with one transcript more that fails**, each by itself, twelve invariants, in no gate: `Between` 4,249,881 states, `BetweenSecrets` 6,984,769, `AnyInTurns` 2,342,311 and `Any` 11,408,073, no error. `Ordinary` has no verdict: I stopped it after 17 minutes and 20 million states, with no error until then. It holds with one drain at a time in place of two (1,970,391 states), and without the kill (5,894,057).
+
+**That each new rule bites**, each change in a copy:
+
+| Change | Scenario | What failed | Steps |
+|---|---|---|---|
+| The last capture does not count (before D82) | `Vanishes`; `SubVanishes` | `NoLinkIsOverlooked` | 15; 22 |
+| | `Vanishes` | `QuietQueueIsDecided`; `EveryEventIsDecided` | 28; 31 |
+| `state/facts/` alone says what the last capture reaches (5.2 to the letter) | `Vanishes`; `SubVanishes` | `NoLinkIsOverlooked` | 15; 22 |
+| | `Vanishes` | `QuietQueueIsDecided`; `EveryEventIsDecided` | 30; 31 |
+| It counts when the store has the snapshot no more | `Taken` | `NoLinkWithoutItsSession` | 21 |
+| It counts for a commit that it stops before | `Broken` | `NoEventIsLost` | 9 |
+| It counts for main sessions only (the program) | `SubVanishes` | `NoLinkIsOverlooked` | 22 |
+| It does not count while an event of its session waits (the program) | `Vanishes`; `SubVanishes` | `QuietQueueIsDecided` | 39; 35 |
+| A failure lasts for the whole drain (the program, item 86) | `Appears` | `QuietQueueIsDecided`; `EveryEventIsDecided` | 37; 38 |
+| A commit is decided without a session that is tried again | `Broken`; `SubVanishes` | `NoEventIsLost` | 9; 11 |
+| The same, only when the session failed earlier in this drain | `SubVanishes` | `NoEventIsLost` | 19 |
+| Each turn judges every commit anew when `tried` cannot be read | `Newer` | `QuietQueueIsDecided`; `EveryEventIsDecided` | 57; 74 |
+
+**All changes of rounds 1 to 3 were made again on this text**, and the rules of D73 switched off again one by one. Each breaks the promise that it broke before. The traces are as long as before, give or take two steps. Only for "a drain never asks for the lock while a command waits" the trace over time varies more, from 8 to 13 steps. What no promise needed before (the list is under round 2) none needs now. The model's own check of its fairness (`CanMove`) holds in the 25 small scenarios. With a power cut (`Cut`) only `QuietQueueIsDecided` fails, as before (15 steps).
+
+## Not done / known gaps
+
+- Bounded as before: three events (four in `Amend` and `NewsBetween`), three sessions, two drains, one kill or failed write, one transcript that fails (two with `FilesFail`), one time that `tried` cannot be read. It checks the design, not the code.
+- **What I say of the program is from reading** (`.work/accept-m320d`). I ran none of its tests, and neither `scripts/gate` nor cargo, as the task asked. Until `models.txt` has the new lines, `tla.sh fast` refuses the two new configurations.
+- **Two faults at once can still make a commit late**, not lost:
+  - The store loses the snapshot while the file cannot be read, and then the file is back unchanged (35 steps, in a copy). Nobody says so, and the commit waits for its session's next event or its day's end. For this reason the file never comes back in `Taken`, and `Taken` is not in `Drain.files.full.cfg`.
+  - A drain is killed before it writes `captured/`, and from then on the file cannot be read. The link is there, and only the commit's event stays until its day is over (40 steps in `Kill`). The model counts that as kept on purpose, as after a power cut, and its comment says so.
+- How a drain finds a sub-session whose file is gone is not modelled.
+- Left out, each with its reason in the header: leftovers in the store (model `store`), file systems without locks (`Announce.tla`), purge and scrub (model `purge`), chains of rewrites and the known limits of the 60 seconds, damaged and newer files but `tried`, settings that change during a turn, all waiting times.
+- From the rounds before: strictly a drain can take one round more than 5.1's bound for each event that comes while a drain of a hook works (no scenario comes near it). And 5.1 does not say whether the facts of an earlier round count when the file has changed since; the model has the program's answer, no, and with the other one nothing fails either.
+- `AnEntryHasItsSnapshot` has no test before M2-10.
+
+## Needs a decision
+
+**1. The sentences on the last capture.** I recommend three small changes, so that nobody builds less than the rule.
+- 5.2: in place of the last sentence of "Not without its session" ("When its file cannot be read, a session counts by its last capture ...") this:
+
+  "**All of this has one exception. When the file of a session that can have made the commit cannot be read or is gone, and the session's last capture reaches past the commit, the session counts by that capture, as long as the store has the snapshot. That holds for a main session and a sub-session, open or ended, and also while an event of the session is tried again. The last capture is what the ledger and the store have; `state/facts/` only saves reading it.** The commit is then decided from what the store has: it neither waits for a file that may be readable again without anybody saying so, nor loses its link (DECISIONS D82; to be built by packet `M3-21`)."
+- FORMATS §6, `facts`: in place of "or when the transcript cannot be read, for a commit that they reach past" this: "**or, when the transcript cannot be read, while the ledger calls that snapshot current**".
+- D82, point 2: that the facts "were used only while the file is as it was captured" is true of `core` alone, where a session that cannot be read has no facts. The shell has the rule for main sessions.
+
+If you take the sentence for 5.2, the quotation of the old one above `Shows` in `Drain.tla` and two lines of its header have to follow. No step changes.
+
+**2. When `tried` can be read again.** While it cannot be read, nothing is overwritten (5.1). If a commit's news came in that time and the round had no room for the commit, the old file hides it afterwards. The commit then waits for its session's next event or its day's end (`NewsBetween`, 41 steps): late, not lost. The likely way there is two versions of the program on one machine.
+
+I recommend a sentence and no rule. 5.1, after "nothing is counted and nothing is overwritten": "**; what waited in the turn before counts as decided, because otherwise a full batch of commits that wait would keep those behind it out of every round. When the file can be read again, a commit whose news came meanwhile and found no room can wait until its session's next event or until its day is over.**" A rule would cost more than it gives: either a session's event stays until every commit has heard of it, or the drain ends as for a newer ledger, and then nothing is captured for as long as the file cannot be read.
+
+**3. A commit whose session was set aside just before it** (point 4 above). The commit goes without its link, and only `scan` or `link` can bring that back. `status` shows the session's event, and nothing names the commit. I recommend to accept it, as 5.2 does. The other way is to set the commit aside with the event of its session. It is cheap, but it needs one more sentence in 5.1, and it does nothing for a commit that comes a minute later.
+
+**4. What else goes into M3-21.** M7-5 items 78 and 79 name this packet too, "the model first", and your message did not. Neither is in the model's text.
+- *Item 78* (a round reads first the transcripts for which no round of this drain had room) is ready. On this round's text, in a copy, `NoEventIsHeldUp` holds in `HeldUp`, and everything else holds in the 24 small scenarios, over time too (171,090 states; 1,191,813 with a failing file). 5.1 needs its sentence, and the model about six lines.
+- *Item 79* (a commit does not hear of a sub-session that was captured under its own name) has no scenario yet, and I have not tried it.
+
+I recommend to take both into the packet, after a short round 5 of the model. The other way is to write M3-21 now with what is above, and to leave the two for later: they make a link late and lose none.
+
+## Out-of-scope observations
+
+- `has_work` in `crates/cli/src/drain/queue.rs` always says that a commit is awaited (`is_awaited: true`), so the look before the lock never asks for open sessions. The audit of round 4 did not list it. It breaks nothing (item 90, b).
+- A command that is stopped with Ctrl-Z while it has `lock` stops every drain and every command.
+
+## From rounds 1 to 3
+
+All of this still holds. What round 3 said of transcripts that fail (items 86 and 87) is replaced by the text above, and its two decisions are D82.
+
+### Round 3: a commit that waits, between two turns of a drain
 
 **1. No configuration reached the case.** Four scenarios have two drains. `Stopped` has no commit, and `Writer` has none that waits. `Paused` and `Ordinary` have one session, so a round always has room for all.
 
@@ -24,38 +188,6 @@ In the model as it is, the first drain finds in its second turn that the name is
 
 **5. Two drains that take turns break nothing else that I could find.** In copies I gave 19 other scenarios two drains of hooks, which take turns after every round or whenever a command waits, and I ran 15 fixed queues of four events that way. All eleven invariants hold. `BetweenSecrets` has no verdict with two drains: I stopped it after 13 minutes and 11 million states, with no error until then.
 
-## Line for `verification/models.txt`
-
-The three lines that are there stay as they are. New:
-
-```
-fast verification/models/drain/Drain.tla Drain.news.cfg 12000 TypeOK OneWriter NoEventIsLost NothingIsWrittenTwice AnEntryHasItsSnapshot NoLinkWithoutItsSession OnlyFailuresCount QuietQueueIsDecided ADrainIsBounded ADrainEnds EveryEventIsDecided
-```
-
-`AHookNeverWaits` and `AnAnswerSaysWhatItLacks` are not named, because in this scenario no hook fires and nobody reads.
-
-## What changed
-
-All in `/Users/tomas/experiments/gitregister/.work/model-drain`, on top of dev's state:
-- `verification/models/drain/Drain.news.cfg`: new and untracked, so Nix does not see it until you stage it.
-- `verification/models/drain/Drain.tla`: the scenario `NewsBetween`, its line in the table of changes that bite, and three comments (one said that the lengths of traces vary by one between runs; it is up to two). No step, rule or promise changed.
-- `verification/models/drain/Drain.full.cfg`: its comment said "every scenario but the power cut", which is no longer true. Only the comment changed.
-- `verification/models/README.md`: the row of `EveryEventIsDecided` and `QuietQueueIsDecided` names the scenario and round 4's tests. All of them exist in `.work/m320` and `.work/accept-m320d`. If a name changes before the packet lands, the row has to follow.
-- `docs/plan/reports/MODEL-drain.md`: this report.
-
-My copy has `verification/models`, `docs/plan/reports` and `docs/plan/reviews` of dev at 33f08d9, with the model `store`, and my changes on top. In the README only the one row differs. What changed in 5.1 with D80 is about packs, which this model leaves out, and its quotations still match. The hook refuses writes to `docs/spec`, `docs/plan/tasks` and `STATUS.md`, also in a copy, so those are old there. I read them in the main tree.
-
-## Evidence
-
-TLC 2.19 through `scripts/qa/tla.sh one`, two workers, one run at a time, on the final files under their real names, at a load of 120 to 140.
-
-| Configuration | Distinct states | Depth | Time | Result |
-|---|---|---|---|---|
-| `Drain.news.cfg`: 1 scenario, nine invariants, both temporal properties | 12,398 | 43 | 7s | no error |
-| `Drain.cfg`: 19 scenarios, eleven invariants, both temporal properties | 62,412 | 63 | 28s | no error |
-| `Drain.ends.cfg`: 2 scenarios, both temporal properties | 101,767 | 50 | 1min 19s | no error |
-| `Drain.full.cfg`: 26 scenarios, eleven invariants | 4,950,166 | 89 | 4min 24s | no error |
-
 **The fault of M3-20's round 3**, each in a copy:
 
 | Scenario | States without the fault | What fails with it | Steps |
@@ -69,71 +201,7 @@ TLC 2.19 through `scripts/qa/tla.sh one`, two workers, one run at a time, on the
 
 `ADrainEnds` and the other invariants hold in `NewsBetween` with the fault (13,171 states).
 
-**Items 86 and 87 of M7-5**, in copies ("Needs a decision", 2). "Late": a commit stays although nothing is to be waited for (`EveryEventIsDecided`). "Lost": a round is done with a commit without the link that the last capture shows (`NoLinkIsOverlooked`, which only the copies have). The number is the length of the trace.
-
-| Rules | `Moment` | `Later` | `Gone` | `Appears` | The 20 small scenarios |
-|---|---|---|---|---|---|
-| As the model has them | late, 31 | late, 33; lost, 15 | lost, 15 | holds | late in 6: `TwoCommits`, `Rebase`, `Kill`, `KillTwo`, `Silent`, `NewsBetween` |
-| With what the program does in item 86 | late, 31 | late, 33; lost, 15 | lost, 15 | late, 38 | not run |
-| Such a commit is not named in `decided` | holds | lost, 15 | lost, 15 | holds | not late; "lost" not run |
-| The last capture counts (recommended) | holds | holds | holds | holds | all hold |
-
-In `Moment` the file cannot be read in just the round that decides the commit. In `Later` it can be read after that, and is gone before the day ends. In `Gone` it can never be read again. `Appears` is item 86. In the 20 small scenarios any transcript can be unreadable for a while, once. The last row was run with ten of the eleven invariants (all but the form with a number, see the gaps) and both temporal properties, 585 to 118,719 states a scenario. `Amend` holds with all eleven, without the temporal properties (396,902).
-
-In `Appears` the model writes the link at once, and only the event stays. That item 86 can lose a link too the audit found in the code, not the model.
-
-Where no file fails for a moment, the model as it is keeps the new promise: the 20 small scenarios, `Amend` and `Ordinary`, 3,253,703 states.
-
 **Two drains of hooks in turns**, in copies, eleven invariants, no error: 1,435 to 8,990,327 states for each of the 19 scenarios, 205,050 for the 15 queues of four different events. With the fault of round 3 `QuietQueueIsDecided` fails in those queues too, after 38 steps.
-
-## Not done / known gaps
-
-- Bounded: three events (four in `Amend` and `NewsBetween`), three sessions, two drains, one kill or failed write, one pause, one change of settings. It checks the design, not the code.
-- A round that settled nothing is followed by one more when an event came meanwhile. Strictly the bound is therefore one round more for each event that comes while a drain of a hook works. No scenario comes near the bound.
-- Left out, each with its reason in the header: leftovers in the store (model `store`), purge and scrub (model `purge`), chains of rewrites and the known limits of the 60 seconds, damaged and newer files, settings that change during a turn, all waiting times. For file systems without locks the header names the model `store`, which does not have them (M7-5, item 89).
-- 5.1 does not say whether the facts of an earlier round count when the file has changed since. The model has the program's answer (no). With the other one nothing fails either.
-- `scripts/gate` and cargo were not run, as the task asked. Until `models.txt` has the new line, `tla.sh fast` refuses `Drain.news.cfg`.
-- Of round 4 I read the report and the audit, and of the code only what this is about (`queue.rs`, `commits.rs`, `decision.rs` and the new tests). I ran none of its tests.
-- `AnEntryHasItsSnapshot` has no test before M2-10.
-- The model leaves out transcripts that fail for a moment, and its header does not say so. Its promise `NoEventIsLost` leaves out commits whose day is over, so it cannot show a link that is lost at the last decision. Decision 2 closes both.
-- The form with a number, `QuietQueueIsDecided`, is too strict once a file can fail for a moment and two drains work. In `Paused` three drains look and find nothing while another is still in its round. The number has to be counted otherwise when that step goes into the model.
-- In the model an event that was set aside stays so when the register is made anew. No scenario has both, so no result depends on it. It has to be put right together with item 87. The two differences in item 90 I did not look at.
-
-## Needs a decision
-
-**1. What a later turn takes over of a commit that waited.** 5.1 does not say. Round 3 of the packet followed a reading that the text allows. 5.1, rule 3: "What waited in a full batch is carried to the next turn like everything else that waited". FORMATS §6: a waiting commit that `decided` does not name "is decided in the next drain". And a drain that gave way and began again "is one drain". So the drain that found the commit waiting need not decide it when its name is gone.
-
-Change, in 5.1 after the sentence that is quoted: "**Only its place is carried. Whether a commit still waits `state/tried` says in every round, because another drain can have had news for it between two turns and no room to decide it.**" In FORMATS §6 "is decided in the next drain" becomes "is decided in the next round that has room for it". This is what the model and round 4 do, and it costs nothing. I recommend it.
-
-**2. A transcript that cannot be read for a while** (M7-5, items 86 and 87, for `M3-21`). Both items need only one drain, and in both the link can come late or be lost, as the audit of round 4 found.
-- **Item 86 is in the code alone.** 5.2 says "in a round in which a session ... could not be read", and the model does the same. The program asks `carried.failed`, which lasts for the whole drain. With that built in, the model fails on the course that the item describes. The implementer's fix is right, and no text has to change.
-- **Item 87 is in the design.** The commit is judged while the file of an open session cannot be read, so it waits, and `tried` names it as decided. When the file can be read again, nobody says so: the link comes late. When the file is gone at the end of the day, the link is lost, although the store has the transcript that shows it.
-
-The rule that closes item 87: **when a transcript cannot be read, the session's last capture counts for a commit that it reaches past, as long as the store has that snapshot.** Its facts are there already (`state/facts/`), but a round uses them only while the file is as it was captured.
-
-| | This rule | Such a commit is not named in `decided` (the implementer's idea) | Leave it as a known limit |
-|---|---|---|---|
-| The link comes late | no | no | yes |
-| The link is lost when the file is gone for good | no | yes | yes |
-| Cost | None that I see. Without kept facts the commit waits as it does today | A round for that commit in every drain and every command that reads, while the file cannot be read | None |
-
-**I recommend this rule.** With it every promise holds in all 25 scenarios that I ran, but for the form with a number in `Paused` (see the gaps). A commit that the last capture does not reach past still waits for the session's next event, as 5.2 has it. The text would be:
-- 5.2, at "Not without its session": "**When its file cannot be read, a session counts by its last capture (`state/facts/`) for a commit that this capture reaches past, as long as the store has the snapshot.**"
-- FORMATS §6, `facts`, after "and is itself current": "**, or when the transcript cannot be read, for a commit that they reach past**".
-
-The model would get about ten changed lines, one step, the new promise and the four scenarios, each a few seconds. I did not put them in, because nothing else was to change.
-
-Of round 2's two points the sentence on the power cut is in 5.1, and the order in which a round reads transcripts is packet M3-21 (M7-5, item 78).
-
-## Out-of-scope observations
-
-- The tests of the other scenarios name them, as in `// model: Drain.QuietQueueIsDecided (Silent)`. `what_a_drain_noted_that_gave_way_as_well_is_news` in `crates/core/tests/drain/turns.rs` is `NewsBetween` and could say so.
-- Nothing counts a crash. A drain that dies at the same transcript every time never comes to the events behind it.
-- A command that is stopped with Ctrl-Z while it has `lock` stops every drain and every command.
-
-## From rounds 1 and 2
-
-The model is ARCHITECTURE 5.1 after D72 and D73. All of this still holds. New in it are only the two lines of `NewsBetween`.
 
 ### What round 2 answered
 
@@ -195,9 +263,9 @@ Each scenario alone with all invariants. The first three columns are round 1's, 
 | `AnyInTurns` | **QuietQueueIsDecided, 62** | 176,774 | 181,526 | 192,299 |
 | `Cut` | **QuietQueueIsDecided, 14** | **QuietQueueIsDecided, 14** | **QuietQueueIsDecided, 14** | QuietQueueIsDecided, 15: accepted |
 
-These numbers are from round 2, but for `NewsBetween`. No step has changed since. Four more scenarios, in a copy, hold too (4,400 to 60,335 states): both transcripts of a family grow, the same with two kills, a kill in the audit's first shape, and a kill in an amend.
+These numbers are from round 2, but for `NewsBetween`. Round 4 changes them a little: the 19 scenarios of `Drain.cfg` have 62,297 states together now, and had 62,412. Four more scenarios, in a copy, hold too (4,400 to 60,335 states): both transcripts of a family grow, the same with two kills, a kill in the audit's first shape, and a kill in an amend.
 
-**That it bites.** Each change was made in a copy; the model in the repository was never changed for it. I ran all of them again in round 3, and each breaks the same promise. The lengths are those of round 2; with two workers they vary by a step or two.
+**That it bites.** Each change was made in a copy; the model in the repository was never changed for it. I ran all of them again in rounds 3 and 4, and each breaks the same promise. The lengths are those of round 2; with two workers they vary by a step or two.
 
 | Change | Scenario | What failed | Steps |
 |---|---|---|---|
@@ -227,7 +295,7 @@ These numbers are from round 2, but for `NewsBetween`. No step has changed since
 | A reader that stalls does not say so | Writer | `AnAnswerSaysWhatItLacks` | 21 |
 | A drain never asks for the lock while a command waits | Stopped | `EveryEventIsDecided` | 12 |
 
-**What nothing needs**, over all 125 queues of three events (round 2) and the scenarios of the fast gate, `NewsBetween` among them (run again in round 3). Rule 1 alone, or "the first that no round has judged" alone, can go: each covers for the other. The facts of an earlier round only save work. That the due commits wait with a family is not needed either.
+**What nothing needs**, over all 125 queues of three events (round 2) and the scenarios of the fast gate, `NewsBetween` among them (run again in rounds 3 and 4). Rule 1 alone, or "the first that no round has judged" alone, can go: each covers for the other. The facts of an earlier round only save work. That the due commits wait with a family is not needed either.
 
 **Fairness, and what gives it in the product.** I took each part away by itself. `ADrainEnds` needs only the first. `EveryEventIsDecided` needs all four (without one it fails after 3 to 18 steps). The promises on hooks, on losing and doubling and on tries need none.
 

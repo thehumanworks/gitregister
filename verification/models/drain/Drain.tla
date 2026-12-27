@@ -5,7 +5,7 @@
 \* WHAT IT MODELS. ARCHITECTURE 5.1 "Events and the drain", above all "A drain ends" with its three rules. With it: when a commit
 \* waits and when it is due again (5.2); the order of a round, and what `tried`, `captured/` and `facts/` say (FORMATS 6); the two
 \* transactions of a write, and a Git that refuses one or is killed in it (DECISIONS D29, D72); one pair of an amend or a rebase (D55,
-\* D56). Requirements: REQ-CAPTURE-008, REQ-CAPTURE-009, REQ-NFR-004.
+\* D56); files that fail (D82, below). Requirements: REQ-CAPTURE-008, REQ-CAPTURE-009, REQ-NFR-004.
 \*
 \* HOW TO READ IT. `at` says where each event is, and `d[p]` what the drain `p` does and remembers. An agent writes its transcript
 \* (`AgentWrites`). A hook writes an event, starts a drain and returns (`HookWrites`, `HookReturns`). A drain looks at the queue, asks
@@ -13,9 +13,15 @@
 \* or ends. Another command, a kill or a change of settings can come wherever the product lets them. `quiet` begins "a queue whose
 \* files no longer change": nobody writes any more, and drains and commands go on.
 \*
-\* THE RULES OF D73. The first model of 5.1 found five faults. One got a sentence (the power cut, below) and four got rules. The rules
-\* are the names in `Changes`. With all of them the model is 5.1 as it is written, and so it is in every configuration. This is what
-\* TLC finds without one of them. The number is the length of the trace; with two workers it can differ by a step or two.
+\* FILES THAT FAIL. A transcript cannot be read from some moment on, or is gone (`Breaks`), and perhaps it can be read again later, as
+\* it was (`Heals`). Nobody tells of either. An event that asks for it fails and is counted. A commit goes by what the store has of the
+\* session (`last-capture`). With `FilesFail` this happens once more in every scenario, at any moment. `tried` cannot be read any more
+\* (`TriedIsLost`). A file of `captured/` cannot be written, or Git refuses a transaction (`kills` counts both).
+\*
+\* THE RULES OF D73 AND D82. The model found six faults. One got a sentence (the power cut, below), and five got rules. These are the
+\* names in `Changes`. With all of them the model is the specification as it is written, and so it is in every configuration. This is
+\* what TLC finds without one of them. The number is the length of the trace. With two workers it can differ by a step or two, and by
+\* more for a temporal property.
 \*   only-first        The rounds of a command that reads leave alone what came after its first look.
 \*                       ADrainIsBounded          LateStarts 142
 \*   missing-is-news   A session that has no file in `captured/` counts as changed.
@@ -24,9 +30,14 @@
 \*                       QuietQueueIsDecided      Secrets 58, SecretsBusy 59, SecretsLong 58, BetweenSecrets 59, AnyInTurns 58
 \*   ask-store         What a turn learned of the store counts only while the store has it.
 \*                       NoLinkWithoutItsSession  Between 21, BetweenSecrets 21
+\*   last-capture      A session whose file cannot be read counts by its last capture, for a commit that this one reaches past.
+\*                       NoLinkIsOverlooked       Vanishes 15, SubVanishes 22
+\*                       EveryEventIsDecided      Vanishes 31
 \*   begin-anew        When the register was made anew, the drain begins anew too. No promise needs this beside `ask-store`.
 \*                       Without both, NoLinkWithoutItsSession: Recreated 23
 \* `Late` broke a promise as well (120) while a round decided a commit whatever room the sessions left. Now the commits wait with them.
+\* For `last-capture` 5.2 names `state/facts/`. Here it is what the ledger and the store have, as in the program, because that file can
+\* be older: a drain goes on when it could not be written. By the file alone `Vanishes` fails as it does without the rule.
 \*
 \* A POWER CUT. `Cut` is in no configuration, because it breaks QuietQueueIsDecided (15) and D73 accepts that. State files are not
 \* synced (D39). So the disk can have the deletion of an event and the old `tried`, and a commit that was decided then stays in the
@@ -35,14 +46,18 @@
 \* LEFT OUT, AND WHY THAT IS SAFE.
 \*   - What transcripts say, hashes, redaction, the evidence of a link. A transcript is here "as it is now", "as it was" or not there,
 \*     with the commits that it reaches past. Kernel proofs and tests have the rest.
-\*   - File systems without locks (D35, D41), and what a killed writer leaves in the store beside the refs: the model `store`.
+\*   - File systems without locks, where two drains can be at work at once: `Announce.tla` beside this file (D41, D85). What a
+\*     writer removes there (D35), and what a killed writer leaves in the store beside the refs: the model `store`.
 \*   - That a snapshot without its entry is completed from the store alone. Here a drain reads the transcript again, which is harder,
-\*     because it takes room.
+\*     because it takes room and a file that can be read.
 \*   - Purge, `private`, `scrub`: the model `purge`. That they can take a snapshot away between two turns is here (`take`).
 \*   - Sub-agents that begin while a drain runs. Each is one session more, and 5.2 takes at most 1,000 of a session, so they give a
 \*     drain that many more rounds and no more. (Without that limit they would keep it going: `ADrainIsBounded` fails, 76 steps.)
 \*   - Chains of rewrites, and the "known limits of the 60 seconds": here Git tells of a pair before the minute is over.
-\*   - Files that are no event, newer formats, a `tried` that cannot be read: each is decided at one place, in one round.
+\*   - Files that are no event, and the newer formats but that of `tried`: each is decided at one place, in one round.
+\*   - That `tried` can be read again later. When a commit's news came meanwhile and the round had no room for it, the old file hides
+\*     that. The commit then waits for its session's next event or its day's end: late, not lost (`NewsBetween`, 41 steps).
+\*   - How a drain finds a sub-session whose file is gone. Here it knows the whole family (M3-21).
 \*   - The loss of the newest events or of `state/sessions/` with a power cut: D39 accepts it, and `scan` finds what no event told of.
 \*   - A change of settings while a turn runs. A turn reads them when it begins and does what comes meanwhile by them.
 \*   - Time, except as order: "a day" and "a minute" are steps that can come at any moment.
@@ -53,8 +68,8 @@
 \* is written to, its sub-session, an idle one. Up to three events, and four in `Amend` and `NewsBetween`: one that waits, one behind
 \* it, one that comes; `Any` has every queue of three. One or two drains at once: the lock lets one work, and a third could only give
 \* up. A full batch is two events (in the product 10,000). One of these: a kill, a transaction that Git refuses, a file that cannot be
-\* written. One pause, one change of settings. `Ever` lets commands, or events under one name, come without end. What more events do
-\* together nothing here says.
+\* written. One pause, one change of settings, one transcript that cannot be read (with `FilesFail` one more). `Ever` lets commands,
+\* or events under one name, come without end. What more events do together nothing here says.
 \*
 \* FAIRNESS, AND WHAT GIVES IT IN THE PRODUCT.
 \*   - A drain that runs goes on: the operating system, and a Git that ends (nothing limits its time; M7-5, item 16).
@@ -96,16 +111,28 @@
 \*   A hook returns only when nobody has the lock                          Stopped       AHookNeverWaits 4
 \*   A reader that stalls does not say so                                  Writer        AnAnswerSaysWhatItLacks 21
 \*   A drain never asks for the lock while a command waits                 Stopped       EveryEventIsDecided 12
+\*   `state/facts/` alone says what the last capture reaches (5.2, D82)    Vanishes      NoLinkIsOverlooked 15, QuietQueueIsDecided 30
+\*   The last capture counts when the store has it no more                 Taken         NoLinkWithoutItsSession 21
+\*   It counts for a commit that it stops before                           Broken        NoEventIsLost 9
+\*   It does not count for a sub-session                                   SubVanishes   NoLinkIsOverlooked 22
+\*   It does not count while an event of its session waits                 Vanishes      QuietQueueIsDecided 39
+\*   A commit is decided without a session that is tried again             Broken        NoEventIsLost 9
+\*   The same when the session failed earlier in this drain                SubVanishes   NoEventIsLost 19
+\*   A session that failed once counts as unread for the whole drain,
+\*   also when its file can be read again (M7-5, item 86)                  Appears       QuietQueueIsDecided 37, EveryEventIsDecided 38
+\*   Each turn judges every commit anew when `tried` cannot be read        Newer         QuietQueueIsDecided 57, EveryEventIsDecided 74
 \* Of `Fairness`, `ADrainEnds` needs only that a drain that runs goes on. `EveryEventIsDecided` needs every part: without any one of
 \* them it fails, after 3 to 18 steps.
 EXTENDS Naturals, FiniteSets, Sequences, TLC
 
 CONSTANTS
   Scenarios,   \* the scenarios to run: names of `Table`, and of `Families`
-  Changes,     \* the rules of D73 that are switched on; all five are ARCHITECTURE as it is written
-  Drains       \* after so many drains a quiet queue is decided
+  Changes,     \* the rules of D73 and D82 that are switched on; all six are ARCHITECTURE as it is written
+  Drains,      \* after so many drains a quiet queue is decided
+  FilesFail    \* TRUE: once more than a scenario says, a transcript cannot be read from some moment on, perhaps not for long
 
 None == "-"
+NotReadable == "?"   \* in `decided`: nobody can say what `tried` holds
 Ever == 99     \* as often as it likes
 Many == 99     \* more than there is
 
@@ -130,7 +157,9 @@ Default ==
     again |-> FALSE,       \* the name of an event that is gone stands for a new event
     room |-> 1, batch |-> Many,  \* how many transcripts fit into a round, and how many events
     secrets |-> FALSE,     \* the user named secrets
-    broken |-> {}, heals |-> FALSE,   \* the sessions whose transcript cannot be read, and whether that passes
+    broken |-> {}, breaks |-> 0,   \* the sessions whose transcript cannot be read at first, and how many more it happens to
+    heals |-> FALSE,       \* whether that can pass
+    newer |-> FALSE,       \* a later version of the program can write `tried`, and then this one cannot read it any more
     drains |-> {{"hook"}}, \* who drains, one of these: drains that hooks started, a command that reads, or both at once
     commands |-> 0, does |-> {"other"}, stops |-> FALSE,   \* the other commands that ask for the lock
     cmd |-> "none",        \* "stopped": one was stopped (Ctrl-Z) while it waited, and every round gives way to it
@@ -147,6 +176,22 @@ Two ==
   [ ses |-> {"S", "T"}, main |-> [S |-> "S", T |-> "S"], dirs |-> [S |-> {"w1"}, T |-> {"w1"}],
     ev |-> [s1 |-> Session("S", "stop"), p1 |-> Commit("w2", None, None)], order |-> <<"s1", "p1">>, queue |-> {"s1"},
     phase |-> [S |-> "start", T |-> "no"], cap |-> [S |-> "old", T |-> "no"], sto |-> [S |-> "old", T |-> "no"] ] @@ Default
+
+\* A batch full of commits that wait for an idle session, and a person's commit behind them.
+Full ==
+  [ ses |-> {"D"}, main |-> [D |-> "D"], dirs |-> [D |-> {"w1"}],
+    ev |-> [c1 |-> Commit("w1", None, None), c2 |-> Commit("w1", None, None), p1 |-> Commit("w2", None, None)],
+    order |-> <<"c1", "c2", "p1">>, queue |-> {"c1", "c2", "p1"}, decided |-> {"c1", "c2"},
+    phase |-> [D |-> "stop"], cap |-> [D |-> "same"], sto |-> [D |-> "same"],
+    behind |-> {<<"D", "c1">>, <<"D", "c2">>, <<"D", "p1">>}, batch |-> 2 ] @@ Default
+
+\* A session, one beside it that takes the room of a round, and a commit, which is then decided a round after the first is captured.
+Apart ==
+  [ ses |-> {"S", "Z"}, main |-> [S |-> "S", Z |-> "Z"], dirs |-> [S |-> {"w1"}, Z |-> {"w2"}],
+    ev |-> [s1 |-> Session("S", "stop"), z1 |-> Session("Z", "stop"), c1 |-> Commit("w1", None, "S")],
+    order |-> <<"s1", "z1", "c1">>, queue |-> {"s1", "z1", "c1"},
+    phase |-> [S |-> "start", Z |-> "start"], cap |-> [S |-> "old", Z |-> "old"], sto |-> [S |-> "old", Z |-> "old"],
+    breaks |-> 1 ] @@ Default
 
 Table ==
   [ TwoWorktrees |->   \* the audit's first shape: a person's commit that waits for an idle session, before an agent's commit
@@ -193,11 +238,9 @@ Table ==
         cap |-> [S |-> "same"], sto |-> [S |-> "same"], behind |-> {<<"S", "c1">>},
         grows |-> {"S"}, comes |-> {"s1", "c2", "r1"}, times |-> 3 ] @@ One,
     FullBatch |->      \* a batch full of commits that wait
-      [ ses |-> {"D"}, main |-> [D |-> "D"], dirs |-> [D |-> {"w1"}],
-        ev |-> [c1 |-> Commit("w1", None, None), c2 |-> Commit("w1", None, None), p1 |-> Commit("w2", None, None)],
-        order |-> <<"c1", "c2", "p1">>, queue |-> {"c1", "c2", "p1"}, decided |-> {"c1", "c2"},
-        phase |-> [D |-> "stop"], cap |-> [D |-> "same"], sto |-> [D |-> "same"],
-        behind |-> {<<"D", "c1">>, <<"D", "c2">>, <<"D", "p1">>}, batch |-> 2, commands |-> Ever ] @@ Default,
+      [ commands |-> Ever ] @@ Full,
+    Newer |->          \* the same, when a later version wrote `tried`, and every round gives way to a command that is stopped
+      [ cmd |-> "stopped", newer |-> TRUE ] @@ Full,
     Stopped |->        \* a waiting command that is stopped (Ctrl-Z)
       [ ev |-> [s1 |-> Session("S", "stop"), s2 |-> Session("S", "stop")], order |-> <<"s1", "s2">>, queue |-> {"s1"},
         phase |-> [S |-> "start"], grows |-> {"S"}, comes |-> {"s2"}, times |-> 1, commands |-> 1, stops |-> TRUE,
@@ -220,6 +263,20 @@ Table ==
         phase |-> [S |-> "start", Y |-> "start", Z |-> "start"],
         cap |-> [S |-> "old", Y |-> "old", Z |-> "old"], sto |-> [S |-> "old", Y |-> "old", Z |-> "old"],
         cmd |-> "stopped", drains |-> {{"hook", "hook2"}} ] @@ Default,
+    Vanishes |->       \* a session is captured, and then its file cannot be read for a while, or is gone; a commit's day ends
+      [ heals |-> TRUE, days |-> TRUE, kills |-> 1 ] @@ Apart,
+    SubVanishes |->    \* the same for a sub-session, which is never open, so that no commit waits for it
+      [ ses |-> {"S", "T", "Z"}, main |-> [S |-> "S", T |-> "S", Z |-> "Z"], dirs |-> [S |-> {"w1"}, T |-> {"w1"}, Z |-> {"w2"}],
+        ev |-> [s1 |-> Session("S", "stop"), z1 |-> Session("Z", "stop"), c1 |-> Commit("w1", None, "T")],
+        order |-> <<"s1", "z1", "c1">>, queue |-> {"s1", "z1", "c1"},
+        phase |-> [S |-> "start", T |-> "no", Z |-> "start"], cap |-> [S |-> "old", T |-> "no", Z |-> "old"],
+        sto |-> [S |-> "old", T |-> "no", Z |-> "old"], breaks |-> 1, heals |-> TRUE, kills |-> 1 ] @@ Default,
+    Taken |->          \* `Vanishes` for good, and another command takes what the store has of the session
+      [ commands |-> 1, does |-> {"other", "take"} ] @@ Apart,
+    Appears |->        \* the file is not there when the session's first event comes, and is there when the second one does
+      [ ev |-> [s1 |-> Session("S", "stop"), s2 |-> Session("S", "stop"), c1 |-> Commit("w1", None, "S")],
+        order |-> <<"s1", "s2", "c1">>, queue |-> {"s1", "c1"}, comes |-> {"s2"}, times |-> 1,
+        phase |-> [S |-> "start"], cap |-> [S |-> "no"], sto |-> [S |-> "no"], broken |-> {"S"}, heals |-> TRUE ] @@ One,
     Ordinary |->       \* an agent commits, ends its turn and its session, beside a reader, and a drain is killed
       [ ev |-> [s1 |-> Session("S", "stop"), e1 |-> Session("S", "end"), c1 |-> Commit("w1", None, "S")],
         order |-> <<"s1", "e1", "c1">>, queue |-> {"c1"},
@@ -283,7 +340,7 @@ Families == {"Any", "AnyInTurns"}
 
 \* A name that is written wrong in a configuration is an error, and not a run that looks at less.
 ASSUME Scenarios # {} /\ Scenarios \subseteq DOMAIN Table \cup Families
-ASSUME Changes \subseteq {"only-first", "missing-is-news", "compare-secrets", "ask-store", "begin-anew"}
+ASSUME Changes \subseteq {"only-first", "missing-is-news", "compare-secrets", "ask-store", "begin-anew", "last-capture"}
 
 (***************************************************************************)
 (* The state                                                               *)
@@ -300,12 +357,12 @@ VARIABLES
   quiet,    \* no agent writes any more and no hook runs
   budget,   \* what may still happen
   \* The files and the store.
-  at,       \* where an event is: "none" before it is written, "queue", or how it left the queue
+  at,       \* where an event is: "none" before it is written, "queue", or how it left the queue ("alone": see `NoEventIsLost`)
   paused,   \* `state/paused`
   phase,    \* `state/sessions/`
   tries, decided, noted,   \* `state/tried`: `events`, `decided`, `unreached`
   cap,      \* `state/captured/` and `state/facts/`
-  sto,      \* the sessions in the store: the entry in the ledger, and the snapshot
+  sto,      \* the sessions in the store: the entry in the ledger, the snapshot, and the commits that the entry's one reaches past
   links,    \* the links in the ledger
   \* The programs.
   lock,     \* who holds `lock`
@@ -346,8 +403,8 @@ Unknown == [is |-> "no", kept |-> FALSE]
 NoPlan ==
   [ links |-> {}, store |-> {}, held |-> [x \in Ses |-> [is |-> "no", past |-> {}]], covers |-> {}, caps |-> {},
     phase |-> [x \in Ses |-> "no"],
-    needs |-> {}, failed |-> {}, aside |-> {}, done |-> {}, dropped |-> {}, decided |-> {}, noted |-> {}, settles |-> FALSE,
-    left |-> {}, listed |-> {}, unread |-> FALSE ]
+    needs |-> {}, failed |-> {}, aside |-> {}, done |-> {}, alone |-> {}, dropped |-> {}, decided |-> {}, noted |-> {},
+    settles |-> FALSE, left |-> {}, listed |-> {}, unread |-> FALSE ]
 NoDrain ==
   [ pc |-> "none",
     began |-> FALSE,       \* it began when everything was quiet
@@ -360,6 +417,7 @@ NoDrain ==
     failed |-> {},         \* what failed in it
     erred |-> {},          \* the same for the promises, whatever a drain makes of its memory
     passed |-> {},         \* the waiting commits that gave up their place in a full batch
+    awaits |-> {},         \* the commits and rewrites that its last round left waiting
     known |-> [x \in Ses |-> Unknown],   \* what it learned of the transcripts
     anew |-> FALSE, changed |-> FALSE,   \* the register is another one than in its last turn; the settings are
     kept |-> {}, unread |-> FALSE,   \* for the answer of a reader: what stays on purpose, and whether it says that events wait
@@ -377,14 +435,14 @@ Init ==
   /\ over = {} /\ minute = {} /\ lost = {}
   /\ quiet = FALSE
   /\ budget = [events |-> X.times, commands |-> X.commands, kills |-> X.kills, cuts |-> X.cuts, pauses |-> X.pauses,
-               settings |-> X.settings]
+               settings |-> X.settings, breaks |-> IF FilesFail THEN X.breaks + 1 ELSE X.breaks]
   /\ at = [e \in Names |-> IF e \in X.queue THEN "queue" ELSE "none"]
   /\ \A e \in X.queue : HasSaidAll(e)
   /\ paused = FALSE
   /\ phase = X.phase
   /\ tries = [e \in Names |-> 0] /\ decided = X.decided /\ noted = {}
   /\ cap = [x \in Ses |-> [is |-> X.cap[x], past |-> IF X.cap[x] = "same" THEN past[x] ELSE {}]]
-  /\ sto = [x \in Ses |-> [entry |-> X.sto[x], snap |-> X.sto[x]]]
+  /\ sto = [x \in Ses |-> [entry |-> X.sto[x], snap |-> X.sto[x], past |-> IF X.sto[x] = "same" THEN past[x] ELSE {}]]
   /\ links = {}
   /\ lock = "free" /\ cmd = X.cmd /\ hook = "none"
   /\ \E who \in X.drains : d = [p \in who |-> NoDrain]
@@ -407,7 +465,7 @@ AgentWrites(s) ==
   /\ ~quiet /\ s \in X.grows
   /\ \E reach \in {past[s], {c \in Commits : at[c] # "none"}} : past' = [past EXCEPT ![s] = reach]
   /\ cap' = [cap EXCEPT ![s].is = Older(@)]
-  /\ sto' = [sto EXCEPT ![s] = [entry |-> Older(@.entry), snap |-> Older(@.snap)]]
+  /\ sto' = [sto EXCEPT ![s].entry = Older(@), ![s].snap = Older(@)]
   /\ d' = [p \in Procs |-> [d[p] EXCEPT !.known[s] = Aged(@), !.plan.held[s] = Aged(@)]]
   /\ UNCHANGED <<sc, broken, busy, over, minute, lost, quiet, budget, at, paused, phase, tries, decided, noted, links>>
   /\ UNCHANGED <<lock, cmd, hook, ghosts>>
@@ -419,7 +477,7 @@ Forget(me, e) ==
              !.plan.held = [x \in Ses |-> [@[x] EXCEPT !.past = @ \ {e}]]]
 
 CanCome(e) ==
-  /\ at[e] = "none" \/ at[e] = "lost" \/ (X.again /\ at[e] \in {"done", "dropped"})
+  /\ at[e] = "none" \/ at[e] = "lost" \/ (X.again /\ at[e] \in {"done", "alone", "dropped"})
   /\ HasSaidAll(e)
   \* "Git runs `post-commit` before `post-rewrite`."
   /\ Kind(e) = "rewrite" => at[X.ev[e].new] # "none"
@@ -436,10 +494,11 @@ HookWrites(e) ==
   /\ IF Kind(e) = "commit"
      THEN /\ past' = [x \in Ses |-> past[x] \ {e}]
           /\ cap' = [x \in Ses |-> [cap[x] EXCEPT !.past = @ \ {e}]]
+          /\ sto' = [x \in Ses |-> [sto[x] EXCEPT !.past = @ \ {e}]]
           /\ links' = {l \in links : l[1] # e}
           /\ over' = over \ {e} /\ minute' = minute \ {e}
           /\ lost' = (lost \ {e}) \cup ({X.ev[e].old} \ {None})
-     ELSE UNCHANGED <<past, cap, links, over, minute, lost>>
+     ELSE UNCHANGED <<past, cap, sto, links, over, minute, lost>>
   \* The event asks for what the transcripts of the family hold now.
   /\ owed' = IF AsksForCapture(e) THEN owed \cup {x \in FamilyOf(e) : sto[x].entry # "same" \/ sto[x].snap # "same"} ELSE owed
   /\ told' = IF Kind(e) = "session" THEN told \cup {<<c, X.ev[e].session>> : c \in past[X.ev[e].session]} ELSE {n \in told : n[1] # e}
@@ -449,7 +508,7 @@ HookWrites(e) ==
                   IN IF AsksForCapture(e)
                      THEN [me EXCEPT !.plan.covers = {x \in @ : x \notin FamilyOf(e) \/ me.plan.held[x].is = "now"}]
                      ELSE me]
-  /\ UNCHANGED <<sc, broken, busy, quiet, paused, phase, sto, lock, cmd, since>>
+  /\ UNCHANGED <<sc, broken, busy, quiet, paused, phase, lock, cmd, since>>
 
 Begins(p) ==
   /\ d[p].pc = "none"
@@ -513,14 +572,26 @@ SettingsChange ==
   /\ \A p \in Procs : d[p].pc \in {"none", "look"}
   /\ budget' = Used("settings")
   /\ cap' = [x \in Ses |-> [cap[x] EXCEPT !.is = Older(@)]]
-  /\ sto' = [x \in Ses |-> [entry |-> Older(sto[x].entry), snap |-> Older(sto[x].snap)]]
+  /\ sto' = [x \in Ses |-> [sto[x] EXCEPT !.entry = Older(@), !.snap = Older(@)]]
   /\ d' = [p \in Procs |-> [d[p] EXCEPT !.changed = d[p].later]]
   /\ UNCHANGED <<sc, past, broken, busy, over, minute, lost, quiet, at, paused, phase, tries, decided, noted, links>>
   /\ UNCHANGED <<lock, cmd, hook, ghosts>>
 
-\* A transcript that could not be read can be read again.
+\* "a `tried` file that cannot be read is treated like one of a newer version, so nothing is counted and nothing is overwritten".
+TriedIsLost ==
+  /\ ~quiet /\ X.newer /\ lock = "free" /\ NotReadable \notin decided
+  /\ decided' = {NotReadable} /\ tries' = [e \in Names |-> 0] /\ noted' = {}
+  /\ UNCHANGED <<sc, world, at, paused, phase, cap, sto, links, lock, cmd, hook, d, ghosts>>
+
+\* The transcript of a session cannot be read from now on, and perhaps it can again later, as it was. No event tells of either.
+Breaks(s) ==
+  /\ ~quiet /\ s \notin broken /\ May("breaks")
+  /\ broken' = broken \cup {s}
+  /\ budget' = Used("breaks")
+  /\ UNCHANGED <<sc, past, busy, over, minute, lost, quiet, files, lock, cmd, hook, d, ghosts>>
+
 Heals(s) ==
-  /\ ~quiet /\ X.heals /\ s \in broken
+  /\ ~quiet /\ (X.heals \/ FilesFail) /\ s \in broken
   /\ broken' = broken \ {s}
   /\ UNCHANGED <<sc, past, busy, over, minute, lost, quiet, budget, files, lock, cmd, hook, d, ghosts>>
 
@@ -552,6 +623,8 @@ CommandIsStopped ==
   /\ cmd' = "stopped"
   /\ UNCHANGED <<sc, world, files, lock, hook, d, ghosts>>
 
+NotStored == [entry |-> "no", snap |-> "no", past |-> {}]
+
 \* Any gitregister command can have the lock while a drain gives way. "other" is one that takes nothing away that a drain can rely
 \* on. "take": a snapshot is gone, or is not current any more. An event that waits for it asks for it again. (Links that name the
 \* session are the affair of the one who took it, so here none does.) "recreate": the register is deleted, and `init` makes a new one.
@@ -562,15 +635,15 @@ CommandWorks ==
      \/ /\ "take" \in X.does /\ ~quiet
         /\ \E x \in Ses :
              /\ sto[x].snap # "no" /\ ~\E l \in links : l[2] = x
-             /\ sto' = [sto EXCEPT ![x] = [entry |-> "no", snap |-> "no"]]
+             /\ sto' = [sto EXCEPT ![x] = NotStored]
              /\ owed' = owed \cup {y \in {x} : \E e \in Queue : AsksForCapture(e) /\ y \in FamilyOf(e)}
         /\ UNCHANGED <<at, paused, phase, tries, decided, noted, cap, links, d, told, faults>>
      \/ /\ "recreate" \in X.does /\ ~quiet
-        /\ at' = [e \in Names |-> IF at[e] = "queue" THEN "lost" ELSE at[e]]
+        /\ at' = [e \in Names |-> IF at[e] \in {"queue", "failed"} THEN "lost" ELSE at[e]]
         /\ paused' = FALSE /\ phase' = [x \in Ses |-> "no"]
         /\ tries' = [e \in Names |-> 0] /\ decided' = {} /\ noted' = {}
         /\ cap' = [x \in Ses |-> [is |-> "no", past |-> {}]]
-        /\ sto' = [x \in Ses |-> [entry |-> "no", snap |-> "no"]]
+        /\ sto' = [x \in Ses |-> NotStored]
         /\ links' = {} /\ owed' = {} /\ told' = {} /\ faults' = [e \in Names |-> 0]
         /\ d' = [p \in Procs |-> [d[p] EXCEPT !.anew = d[p].later]]
   /\ UNCHANGED <<sc, world, hook, since>>
@@ -602,8 +675,9 @@ IsLeft(c) == c \in lost /\ ~\E r \in Queue : Kind(r) = "rewrite" /\ X.ev[r].old 
 \* "Between two decisions a waiting commit costs nothing ... until there is news" (5.2). `news`: the sessions of which there is some.
 \* Whether it was decided the file says, in every round anew. Between two turns another drain can have had the news and no room for the
 \* commit. Then its missing name is all that tells of the news (`NewsBetween`).
+Handled(me) == IF NotReadable \in decided THEN me.awaits ELSE decided
 IsDue(me, c, ph, news) ==
-  \/ c \notin decided \/ c \in over
+  \/ c \notin Handled(me) \/ c \in over
   \/ Open(c, ph) = {}
   \/ Candidates(c, ph) \cap news # {}
   \* RULE 1. "News from the disk counts once in a drain."
@@ -614,13 +688,14 @@ IsDue(me, c, ph, news) ==
 Mine(p) == IF IsReader(p) /\ "only-first" \in Changes THEN Queue \cap d[p].first ELSE Queue
 
 HasWork(p) ==
-  LET me == d[p] IN
+  LET me == [d[p] EXCEPT !.awaits = {}] IN
   \E e \in Mine(p) \ me.failed :
     CASE Kind(e) = "session" -> ~paused
       [] Kind(e) = "commit" -> Free(e) /\ (IF IsLeft(e) THEN e \notin noted \/ e \in minute ELSE IsDue(me, e, phase, {}))
       [] OTHER -> Free(e) /\ (e \notin decided \/ X.ev[e].old \notin Queue)
 
-Ran(p) == since' = IF d[p].began THEN Min(since + 1, Drains) ELSE since
+\* A drain counts when it began in the quiet and no other one was at work when it had looked or was done.
+Ran(p) == since' = IF d[p].began /\ lock \notin Procs \ {p} THEN Min(since + 1, Drains) ELSE since
 
 \* "A queue with nothing to do is learned from the file system alone, with no Git process and no lock."
 LooksAtQueue(p) ==
@@ -656,6 +731,15 @@ GivesUp(p) ==
 (***************************************************************************)
 (* A round: "Read the ... events. ... Turn them into one plan"             *)
 (***************************************************************************)
+\* "When its file cannot be read, a session counts by its last capture (`state/facts/`) for a commit that this capture reaches past, as
+\* long as the store has the snapshot" (5.2; `last-capture`). That holds for every session that can have made the commit, open or not,
+\* a sub-session too, and also when it is "tried again for an event of its own". `sto[x].past` is empty when the store has none.
+Shows(x, c) == "last-capture" \in Changes /\ c \in sto[x].past
+\* The sessions that cannot be read and that say nothing about this commit.
+Unread(c) == {x \in broken : ~Shows(x, c)}
+\* The session "is tried again for an event of its own".
+AsksToo(x) == \E e \in Queue : AsksForCapture(e) /\ x \in FamilyOf(e)
+
 \* `captured/` "says that a session is unchanged", and its snapshot is current and here. With secrets it has no `rules` (FORMATS 6).
 Unchanged(x) == ~X.secrets /\ cap[x].is = "same" /\ IsStored(x)
 AsCaptured(me, x) == Unchanged(x) \/ (me.known[x].is = "now" /\ me.known[x].kept)
@@ -720,9 +804,8 @@ OfCommits(me, batch, s) ==
       ready   == IF isLate THEN {} ELSE {c \in due : Free(c)}
       \* "Not without its session. A commit is not decided in a round in which a session that can have made it could not be read ...
       \* and is tried again for an event of its own ... A session that is still open is waited for" (5.2).
-      fails   == {c \in ready : \E x \in Candidates(c, s.phase) \cap broken :
-                    /\ x \notin Open(c, s.phase) \/ c \in over
-                    /\ \E e \in Queue : AsksForCapture(e) /\ x \in FamilyOf(e)}
+      fails   == {c \in ready : \E x \in Candidates(c, s.phase) \cap Unread(c) :
+                    AsksToo(x) /\ (x \notin Open(c, s.phase) \/ c \in over)}
       needs   == [c \in ready \ fails |-> {x \in Candidates(c, s.phase) \ broken : ~AsCaptured(me, x) /\ x \notin s.read}]
       \* While capture is paused nothing is read, so a commit that needs a transcript stays.
       held    == IF paused THEN {c \in ready \ fails : needs[c] # {}} ELSE {}
@@ -739,16 +822,17 @@ OfCommits(me, batch, s) ==
 
 \* What a round says of a commit: whether it can say anything, its links, and whether the commit waits for a session.
 Decision(me, s, t, c) ==
-  LET has(x)   == x \in t.read \/ AsCaptured(me, x) \/ Remembers(me, x)
+  LET has(x)   == x \in t.read \/ AsCaptured(me, x) \/ Remembers(me, x) \/ x \in broken
+      reach(x) == IF x \in broken THEN sto[x].past ELSE past[x]
       e        == X.ev[c]
-      all      == Candidates(c, s.phase) \ broken
+      all      == Candidates(c, s.phase) \ Unread(c)
       \* The marker "holds for that session and for no other"; without a name it takes the output of the call (5.2).
-      to       == IF e.marker # None THEN {e.marker} \cap all ELSE {x \in {e.by} \cap all : has(x) /\ c \in past[x]}
+      to       == IF e.marker # None THEN {e.marker} \cap all ELSE {x \in {e.by} \cap all : has(x) /\ c \in reach(x)}
   IN [ \* "a link is stored with the bytes of every transcript that it names"
-       can |-> (\A x \in all : has(x)) /\ (\A x \in to : AsCaptured(me, x) \/ x \in t.read),
+       can |-> (\A x \in all : has(x)) /\ (\A x \in to : AsCaptured(me, x) \/ x \in t.read \/ x \in broken),
        to |-> to,
        \* "until the transcripts of those sessions reach past the commit or one day has passed" (5.2)
-       waits |-> c \notin over /\ \E x \in Open(c, s.phase) : x \in broken \/ ~has(x) \/ c \notin past[x] ]
+       waits |-> c \notin over /\ \E x \in Open(c, s.phase) : x \in Unread(c) \/ ~has(x) \/ c \notin reach(x) ]
 
 \* "A `rewrite` event ... is handled after the `commit` events of its batch, and waits with its old commit."
 OfRewrites(me, batch, t, judged, waits) ==
@@ -763,7 +847,9 @@ OfRewrites(me, batch, t, judged, waits) ==
 \* "Events that a drain keeps on purpose (a commit that waits for a transcript, a worktree in the middle of a rebase, events kept
 \* while capture is paused)", a commit that nothing reaches until its minute is over, and a rewrite with its old commit. A commit
 \* that was decided waits on, although the transcript has reached past it, when nobody has told so; not when an event did, not when
-\* the drain itself is to look (a silent session that a marker names), and not when what was captured already reaches past it.
+\* the drain itself is to look (a silent session that a marker names), and not when what was captured already reaches past it. (By
+\* `captured/`: a kill before this file is written, and a transcript that cannot be read from then on, leave a commit in the queue
+\* until its day is over although its link is there. A power cut does the same.)
 KeptOnPurpose(e, ph) ==
   CASE Kind(e) = "session" -> paused
     [] Kind(e) = "commit" ->
@@ -772,7 +858,7 @@ KeptOnPurpose(e, ph) ==
          \/ paused /\ \E x \in Candidates(e, ph) : ~Unchanged(x)
          \/ /\ e \notin over /\ ~IsLeft(e)
             /\ \E x \in Open(e, ph) :
-                 \/ x \in broken \/ e \notin past[x]
+                 \/ x \in Unread(e) \/ e \notin past[x]
                  \/ /\ e \in decided /\ <<e, x>> \notin told /\ ~(x \in Named /\ IsSilent(x))
                     /\ cap[x].is # "same" /\ e \notin cap[x].past
     [] OTHER -> ~Free(e) \/ X.ev[e].old \in Queue
@@ -800,6 +886,7 @@ Round(p) ==
          copied  == {<<X.ev[w].new, l[2]>> : <<w, l>> \in {<<w, l>> \in q.copies \X (links \cup fresh) : l[1] = X.ev[w].old}}
          \* "A name goes when news arrives that a round cannot use" (FORMATS 6): a commit that this round took for one that waits.
          missed  == {c \in t.idle : \E x \in Candidates(c, s.phase) \cap caps : cap[x].is # "same"}
+         waiting == ((t.idle \cap Handled(me)) \ missed) \cup waits \cup q.rests
          dropped == {c \in t.left : c \in noted /\ c \in minute}
          fails   == s.fails \cup t.fails
          \* What asked for something that this round writes into the store.
@@ -807,6 +894,7 @@ Round(p) ==
                     \cup {c \in judged : r[c].to \cap store # {} \/ \E x \in r[c].to : <<c, x>> \notin links}
                     \cup {w \in q.copies : \E l \in copied \ links : l[1] = X.ev[w].new}
          done    == s.done \cup (judged \ waits) \cup q.done
+         alone   == {c \in judged \ waits : X.ev[c].by \in Candidates(c, s.phase) \cap Unread(c) /\ ~AsksToo(X.ev[c].by)}
          looked  == judged \cup t.left \cup s.kept \cup q.copies \cup t.held
          noroom  == s.noroom \cup t.noroom \cup (t.able \ judged) \cup {c \in missed : Free(c)}
                     \cup {w \in q.holds : X.ev[w].old \in batch /\ X.ev[w].old \notin fails /\ Free(X.ev[w].old)}
@@ -830,6 +918,7 @@ Round(p) ==
             !.failed = @ \cup fails, !.erred = @ \cup fails,
             !.passed = IF more THEN @ \cup t.idle ELSE @,
             !.gave = IF more THEN @ \cup t.idle ELSE @,
+            !.awaits = waiting,
             !.known = [x \in Ses |-> IF x \in t.read THEN [is |-> "now", kept |-> IsStored(x)] ELSE @[x]],
             !.kept = IF IsReader(p) THEN @ \cup {e \in Queue : KeptOnPurpose(e, ph)} ELSE @,
             !.plan =
@@ -837,8 +926,8 @@ Round(p) ==
                 held |-> [x \in Ses |-> IF x \in t.read THEN [is |-> "now", past |-> past[x]] ELSE [is |-> "no", past |-> {}]],
                 covers |-> t.read, caps |-> caps, phase |-> ph,
                 needs |-> needs, failed |-> {e \in fails : tries[e] < 2}, aside |-> {e \in fails : tries[e] = 2},
-                done |-> done, dropped |-> dropped,
-                decided |-> ((t.idle \cap decided) \ missed) \cup waits \cup q.rests,
+                done |-> done, alone |-> alone, dropped |-> dropped,
+                decided |-> waiting,
                 \* "The note goes when the commit is reached again or a rewrite names it".
                 noted |-> {c \in (noted \cap Queue) \cup t.left : IsLeft(c)} \ dropped,
                 settles |-> settles, left |-> noroom \cup (Mine(p) \ batch),
@@ -869,7 +958,8 @@ WritesSnaps(p) ==
 WritesLedger(p) ==
   /\ d[p].pc = "ledger"
   /\ links' = links \cup Plan(p).links
-  /\ sto' = [x \in Ses |-> IF x \in Plan(p).store THEN [sto[x] EXCEPT !.entry = As(Plan(p).held[x])] ELSE sto[x]]
+  /\ sto' = [x \in Ses |-> IF x \in Plan(p).store THEN [sto[x] EXCEPT !.entry = As(Plan(p).held[x]), !.past = Plan(p).held[x].past]
+                             ELSE sto[x]]
   /\ owed' = owed \ (Plan(p).covers \cap Plan(p).store)
   /\ d' = [d EXCEPT ![p] =
        [@ EXCEPT !.pc = "states", !.stored = @ \cup Plan(p).store,
@@ -899,6 +989,7 @@ WritesStates(p) ==
   /\ UNCHANGED <<sc, world, at, paused, tries, decided, noted, cap, sto, links, lock, cmd, hook, ghosts>>
 
 Tried(p) ==
+  IF NotReadable \in decided THEN UNCHANGED <<tries, decided, noted>> ELSE
   /\ tries' = [e \in Names |-> IF e \in Plan(p).failed THEN tries[e] + 1
                               ELSE IF e \in Plan(p).aside \cup Plan(p).done THEN 0 ELSE tries[e]]
   /\ decided' = Plan(p).decided
@@ -925,7 +1016,8 @@ WritesCaptured(p) ==
 Leaving(p) == Plan(p).done \cup Plan(p).dropped \cup Plan(p).aside
 Gone(p, gone) ==
   /\ at' = [e \in Names |-> IF e \notin gone THEN at[e]
-                            ELSE IF e \in Plan(p).done THEN "done" ELSE IF e \in Plan(p).dropped THEN "dropped" ELSE "failed"]
+                            ELSE IF e \in Plan(p).done THEN (IF e \in Plan(p).alone THEN "alone" ELSE "done")
+                            ELSE IF e \in Plan(p).dropped THEN "dropped" ELSE "failed"]
   \* What an event told is told no more when the event is set aside: `status` shows it there.
   /\ told' = {n \in told : ~\E e \in gone \cap Plan(p).aside : Kind(e) = "session" /\ X.ev[e].session = n[2]}
 
@@ -1028,11 +1120,11 @@ DrainStep(p) ==
 CommandStep == CommandTakesLock \/ CommandGivesUp \/ CommandWorks
 
 WorldStep ==
-  \/ \E s \in Ses : AgentWrites(s) \/ Heals(s)
+  \/ \E s \in Ses : AgentWrites(s) \/ Breaks(s) \/ Heals(s)
   \/ \E e \in Names : HookWrites(e)
   \/ \E c \in Commits : DayEnds(c) \/ MinuteEnds(c)
   \/ \E w \in busy : RebaseEnds(w)
-  \/ Pauses \/ SettingsChange \/ CommandComes \/ CommandIsStopped \/ EverythingIsQuiet
+  \/ TriedIsLost \/ Pauses \/ SettingsChange \/ CommandComes \/ CommandIsStopped \/ EverythingIsQuiet
   \/ \E p \in Procs : IsKilled(p) \/ GitRefuses(p) \/ PowerGoes(p)
 
 \* The model ends here. Any other state without a next step is a deadlock.
@@ -1078,11 +1170,11 @@ Spec == Init /\ [][Next]_vars /\ Fairness
 (***************************************************************************)
 TypeOK ==
   /\ sc.name \in Scenarios
-  /\ at \in [Names -> {"none", "queue", "done", "dropped", "failed", "lost"}]
+  /\ at \in [Names -> {"none", "queue", "done", "alone", "dropped", "failed", "lost"}]
   /\ tries \in [Names -> 0..2] /\ faults \in [Names -> 0..3]
-  /\ decided \subseteq Names /\ noted \subseteq Commits
+  /\ (decided \subseteq Names \/ decided = {NotReadable}) /\ noted \subseteq Commits
   /\ links \subseteq Commits \X Ses /\ told \subseteq Commits \X Ses
-  /\ \A x \in Ses : {sto[x].entry, sto[x].snap, cap[x].is} \subseteq {"no", "old", "same"}
+  /\ \A x \in Ses : {sto[x].entry, sto[x].snap, cap[x].is} \subseteq {"no", "old", "same"} /\ sto[x].past \subseteq Commits
   /\ lock \in {"free", "command"} \cup Procs
   /\ cmd \in {"none", "waits", "stopped", "works"}
   /\ hook \in {"none", "wrote"}
@@ -1096,13 +1188,23 @@ OneWriter ==
 
 \* NO EVENT IS LOST. "An event is deleted only when what it asked for is true of the store", or it is set aside. A session's event
 \* asked for the transcripts of its family; a commit for the link to the session that made it; a rewrite for the links of the old
-\* commit. A commit is dropped only when nothing reaches it and Git told of no pair.
+\* commit. A commit is dropped only when nothing reaches it and Git told of no pair. Two kinds of commit may go without that link. The
+\* day of one is over (`over`): "in that decision nobody is waited for", and `NoLinkIsOverlooked` says what it has then. The session of
+\* the other could not be read and was not to be tried again ("alone"): "A session without an event of its own holds no commit up,
+\* because it may never be readable again" (5.2).
 NoEventIsLost ==
   /\ \A x \in owed : \E e \in Names : AsksForCapture(e) /\ x \in FamilyOf(e) /\ at[e] \in {"queue", "failed"}
   /\ \A c \in Commits : at[c] = "done" /\ X.ev[c].by # None /\ c \notin over => <<c, X.ev[c].by>> \in links
   /\ \A c \in Commits : at[c] = "dropped" => c \in lost /\ \A r \in Names : Kind(r) = "rewrite" /\ X.ev[r].old = c => at[r] = "none"
   /\ \A r \in Names : Kind(r) = "rewrite" /\ at[r] = "done" =>
        \A l \in links : l[1] = X.ev[r].old => <<X.ev[r].new, l[2]>> \in links
+
+\* NO LINK IS OVERLOOKED. A commit that leaves the queue has the link that the last capture in the store shows, also when the file can
+\* be read no more, and also when the commit's day is over: it is not lost "when the file is gone at the end of the day" (5.2, D82).
+NoLinkIsOverlooked ==
+  \A p \in Procs : \A c \in Commits \cap Plan(p).done :
+    LET x == X.ev[c].by
+    IN x # None /\ X.ev[c].marker \in {None, x} /\ c \in sto[x].past => <<c, x>> \in links \cup Plan(p).links
 
 \* NONE IS DECIDED TWICE. The next drain "adds what is missing", and nothing that is there.
 NothingIsWrittenTwice ==
