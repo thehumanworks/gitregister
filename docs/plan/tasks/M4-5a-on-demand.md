@@ -32,6 +32,8 @@ Added on 2026-12-24 (report of M4-2b round 2): `SessionTree::merge` as it stands
 ## Model
 No model of its own: `verification/models/purge/Purge.tla` has this command as the fetch that crosses a purge (DECISIONS D70, rule 6; ARCHITECTURE §5.5 "A transcript that is not here"). It asks for: the purge tombstone looked for again under the lock, in the same hold in which the fetch writes and the ref is written (asking before the network is not enough); the objects of a refused tree, and of a session that was purged meanwhile, gone before the command ends (acceptance 5 says "at the next packing" for B's copy after A purges: by §5.6 they go in the `sync` that brings the tombstone, before it ends). A test with a purge held between the look and the fetch carries `// model: Purge.PurgedStaysAway`.
 
+Added on 2026-12-27 (round 2 of the model, DECISIONS D75): the order is named. The command asks for the purge tombstone first, in the hold of the lock in which it writes, and before anything of the session is written into the store; asking after the write leaves the transcript in a clone whose purge has ended when a kill comes between the two (trace of 17 states).
+
 ## Files
 
 May create or change: `crates/core/src/sync/demand.rs` and tests, `crates/cli/src/transcript.rs`, `transcript/**`, `crates/cli/src/{parse,help}.rs`, `crates/host/src/store_io/**` (reading content from a remote's ref; the plan step for that ref), `crates/cli/src/content.rs` or what M2-5c left of it, `crates/cli/tests/cli/transcript/**`, `crates/host/src/fake.rs`.

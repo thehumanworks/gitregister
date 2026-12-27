@@ -33,6 +33,15 @@ Added on 2026-12-24 (audit of M4-2b): after a tombstone arrived through `fetch` 
 ## Round 4 (2026-12-26)
 On top of round 3 (`.work/m44a`), the seven rules of D70 as ARCHITECTURE §5.6 and §5.5 word them and FORMATS §7 gives the file; the places are those of the round 3 report. `cut_short.rs` stays as the net. The file has no list of commits any more; a file of round 3's form that a trial store still has is read as `here`. The interim rule of the hour for a pack without its index stays. Not in this round: the atomic push (D70, alternatives), `scrub` (M4-4b), `transcript --fetch` (M4-5a; only the host function it will call under the lock may be prepared), the drain's `gc --auto` (M7-5 item 63). Tests first: each of the model report's ten traces as a named test that fails on round 3, then the property tests of the Model section, then the code. The tests listed in the round 3 report as saying the opposite change by this decision; each goes into the table of changed expectations with its rule.
 
+## After round 2 of the model (2026-12-27, DECISIONS D75)
+In round 4, on top of what it has:
+1. The stamp `noted` in every entry of the file (FORMATS §6), new whenever a remote is put in and whenever a `sync` notes a push; a purge reads it before its last look and takes the remote out only when it is the same. It replaces the flip of `last` in `Purging::sent`. Property test of `Purging` alone: after any sequence of `add`, `sent` and `end`, no entry is one that it was before. Test of the command: `two_senders_and_a_purge_do_not_lose_the_remote` (two `sync`s that push the same commit while the clone purges, each killed after its note).
+2. The sender asks also after a push that ended without an answer; at a file of a newer version it still deletes the ref that this run sent.
+3. A merge that brings records of a session which is purged here, from a remote without its tombstone, writes the file for that remote (§5.6, "A clone that a tombstone reaches").
+4. `remove` in `sync/leaving.rs` must not go on over an error of the question to the store (rules 2 and 3 of D70): the modeler saw `Err(_) => {}` there on 2026-12-27.
+5. The hour for a pack without its index is gone (D72 rule 1; said by message on 2026-12-26). The file is in FORMATS §6, not §7.
+6. One more promise for the property tests: `Purge.NothingUnasked`.
+
 ## Files
 
 May create or change: `crates/core/src/sync/purge.rs` and tests, `crates/cli/src/purge.rs`, `purge/**` (new), `crates/cli/src/sync/**` (the selection as a parameter; the `purging/` part of `sync`), `crates/cli/src/{lib,parse,help}.rs`, `crates/cli/src/status*` (the count of `purging/` files, one line), `crates/host/src/store_io/**` (removing unreferenced objects now), `crates/core/src/plan/**` only if a plan step is missing (say which), `crates/cli/tests/cli/purge/**`, `crates/host/tests/**`, `crates/host/src/fake.rs`.

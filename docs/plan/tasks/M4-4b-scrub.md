@@ -31,6 +31,8 @@ Added on 2026-12-24 (report of M4-2b round 2; ARCHITECTURE §5.6): a scrub that 
 ## Model
 `verification/models/purge/Scrub.tla` (DECISIONS D71; ARCHITECTURE §5.6 `scrub`): the order of the writes is the model's (the file; the session ref with the new snapshots beside the old; the ledger commit; the session ref without the old; the objects; the remotes), and the rules 3 to 7 of D70 hold as for a purge. Property tests in `crates/cli/tests/cli/scrub/steps.rs`, a kill at every write, with `// model: Scrub.<name>`: `NeverNowhere` (the redacted transcript is in this clone or on a remote at every moment after the first write), `FinishedHereIsGoneHere`, `WhatStaysThereIsSaid`. One file a session (a purge takes a scrub's over; a scrub refuses a purge's); a `sync` that finds a scrub's file without its tombstones says to run `scrub` again.
 
+Added on 2026-12-27 (round 2 of the model): the promises `Scrub.APurgeStaysAPurge` and `Scrub.PurgedStaysAway` (a purge of the same session at any moment of a scrub) get their property tests too; a snapshot of `held` that was sent to no remote is kept when the file goes (FORMATS §6 corrected).
+
 ## Files
 
 May create or change: `crates/core/src/sync/scrub.rs` and tests (what to do with each snapshot as a function of values; the selection for a remote), `crates/cli/src/scrub.rs`, `scrub/**` (new), `crates/cli/src/{lib,parse,help}.rs`, `crates/cli/src/purge/**` and `sync/**` only to share M4-4a's functions, `crates/cli/tests/cli/scrub/**`, `crates/host/src/fake.rs`.
