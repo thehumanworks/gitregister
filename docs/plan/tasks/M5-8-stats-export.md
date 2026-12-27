@@ -30,5 +30,14 @@ May create or change: `crates/core/src/stats.rs`, `crates/core/src/patch.rs`, `c
 5. `stats`: text and `--json` compared whole for a history with two authors, two providers, a merge and 25 top-level directories (the twenty-first is in `otherPaths`).
 6. Footprint for both. `scripts/gate fast` and the e2e package pass.
 
+## After round 1 (2026-12-27)
+Reported `partial`; the patch is `.work/_architect/m58-r1.patch`. Decided:
+1. `tests/e2e/tests/commands.rs`: `(&["statsu"], "status")` becomes `(&["statsu"], "stats")`. That one line is on the file list now.
+2. **A started session can own a run**, as in `why` (FORMATS §9, changed today): the sessions looked at are the linked ones and those they started, by the very function that `why` uses if it can be reached without copying it (the two files that repeat parts of `why` may be joined with it: `crates/cli/src/why/**` is on the list for that, with no change of what `why` prints, which its tests hold). Such a session's conversation has its own `url`; `metadata.gitregister.startedSessions` names it and the session that started it. A started session whose own pair with the commit was withdrawn is not looked at. e2e: a sub-agent's lines are `ai` with that session's `url` and model, `startedSessions` has it, and `why` of one of those lines names the same session.
+3. FORMATS §9 has your proposals as written there: `patchNotRead`, `pathNotUtf8`, `tool` without `version`, the session that began last, the path of a call. The limit of 64 MiB for a patch is taken.
+4. The two equivalent mutants go into `verification/mutants-accepted.txt` at landing (the architect's file).
+5. ARCHITECTURE §7.1 and §7.5 get the two `diff-tree` forms and the two commands at landing.
+6. Report on top of the report file: what changed, the tables again where a number changed, the gate on Linux after the last edit, the whole e2e package on both.
+
 ## Out of scope
 Importing Agent Trace records. Other formats.
