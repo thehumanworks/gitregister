@@ -89,6 +89,9 @@ The audit is `docs/plan/reviews/M4-5a-audit-round2.md` (FIX, one narrow finding;
 4. **After the purge has landed** (the architect says when): the rebase onto it; `remove_unreferenced` then has D89's look for a gc at work, and the auditor's table of a `--fetch` at every call of another command is run again.
 Evidence: filtered tests on macOS, the gate on Linux after the last edit, the report on top of the report file.
 
+## After round 3 (2026-12-27)
+Reported `partial`; patch `.work/_architect/m45a-r3.patch`; the proposed form with `-v -v` is `.work/_architect/m45a-r3-verbose-form.patch` and is not in the tree. Point 2 (D93 point 6) is done. Point 1 (D93 point 5) is stopped rightly: the transport's fetch does not say what it brought. The form (Git's `want` line, or a fetch that names the commit of the look) is decided after a round of the model `sharing` (DECISIONS D93, "Point 5 has no form yet"); until then nothing of point 1 is built and `crates/core/src/sync/transport/command.rs` stays off the list.
+
 ## Out of scope
 
 Fetching all transcripts, `show --fetch`, `sync --after-push` (M4-5b), ssh and http(s).
