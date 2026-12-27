@@ -1,6 +1,7 @@
 //! Drains and hooks at the same time (REQ-STORE-007, REQ-CAPTURE-009).
 
 use std::cell::RefCell;
+use std::fs::{File, TryLockError};
 use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
 use std::time::Duration;
@@ -8,10 +9,12 @@ use std::time::Duration;
 use register_cli::drain::{Purpose, Stopped, drain};
 
 use super::{CLAUDE, CLAUDE_ID, CODEX, CODEX_ID, claude, codex, name};
-use crate::Fixture;
 use crate::binary::PROGRAM;
 use crate::disturbed::Disturbed;
+use crate::install::World;
+use crate::install::drained::wait_until;
 use crate::running::Running;
+use crate::{Fixture, git};
 
 fn start(fixture: &Fixture) -> Running {
     let mut command = Command::new(PROGRAM);
@@ -29,7 +32,35 @@ fn start(fixture: &Fixture) -> Running {
     Running::start(&mut command)
 }
 
+// REQ-NFR-004, REQ-CAPTURE-008, REQ-CAPTURE-009 (ARCHITECTURE section 5.1): a hook does not wait for the lock. This test has it while
+// an agent's hook and then a hook of Git run, and gives it back only when they have returned. The drains that they started are
+// what does the work then: nobody starts another one. A hook that waited itself would return after its drain gave up, and the
+// events would stay.
+// model: Drain.AHookNeverWaits
+#[test]
+fn a_hook_returns_while_somebody_has_the_lock() {
+    let world = World::new();
+    world.ok(&["init"]);
+    let store = format!("{}/store.git", world.register());
+    let sessions = || git(&store, &["for-each-ref", "refs/register/sessions"]);
+    let hooks: [&dyn Fn(); 2] = [&|| world.says("SessionEnd"), &|| {
+        world.git(&["commit", "-q", "--allow-empty", "-m", "second"]);
+    }];
+    for hook in hooks {
+        let before = sessions();
+        let held = world.hold_queue();
+        hook();
+        let other = File::open(format!("{}/lock", world.register())).unwrap();
+        assert!(matches!(other.try_lock(), Err(TryLockError::WouldBlock)));
+        assert_eq!((world.waiting(), sessions()), (1, before));
+        drop(held);
+        wait_until("the drain of the hook", || world.waiting() == 0);
+        assert_eq!(sessions().lines().count(), 1);
+    }
+}
+
 // REQ-STORE-007: the second drain begins while the first one holds the lock.
+// model: Drain.OneWriter
 #[test]
 fn of_two_drains_one_does_the_work() {
     let fixture = Rc::new(Fixture::with_store("sha1"));

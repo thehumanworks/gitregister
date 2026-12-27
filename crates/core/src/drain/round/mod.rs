@@ -68,7 +68,7 @@ pub struct Opening {
     pub replaced: Replacements,
     /// Of the sessions that markers of the queued commits name, those with news of which no event tells: this clone has
     /// captured one that has no state, as after an `import`, or one is silent ([`SessionState::is_silent`]) and its files are
-    /// not as at its last capture any more ([`crate::capture::Captured::has_changed`]).
+    /// not as at its last capture any more ([`crate::capture::Captured::has_changed`]), or nothing says how they were then.
     pub news: BTreeSet<SessionKey>,
 }
 
@@ -153,6 +153,7 @@ pub fn begin(opening: Opening) -> Begun {
         unreached: unreached.unwrap_or_default(),
         commits,
         resting: Vec::new(),
+        idle: BTreeSet::new(),
         here: BTreeSet::new(),
         temporary: BTreeSet::new(),
         carried: opening.carried,
@@ -173,6 +174,7 @@ pub fn begin(opening: Opening) -> Begun {
         fates: BTreeMap::new(),
         failures: BTreeMap::new(),
         lines: Lines::default(),
+        has_settled: false,
     };
     for _ in &round.batch.damaged {
         let lines = &mut round.lines;
@@ -215,6 +217,8 @@ struct Round {
     commits: BTreeMap<EventName, CommitId>,
     /// The rewrites for which there is no news.
     resting: Vec<Queued<event::Rewrite>>,
+    /// These and the commits for which there is none. Nobody judged them.
+    idle: BTreeSet<EventName>,
     /// Those of the commits that took the place of others that a ref reaches.
     here: BTreeSet<CommitId>,
     /// The commits that Git made on the way to a squash.
@@ -249,6 +253,8 @@ struct Round {
     fates: BTreeMap<EventName, Fate>,
     failures: BTreeMap<EventName, Failure>,
     lines: Lines,
+    /// Whether the round did something that no other round of this drain did.
+    has_settled: bool,
 }
 
 impl Round {

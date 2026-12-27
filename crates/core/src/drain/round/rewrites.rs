@@ -112,10 +112,7 @@ impl Round {
     /// Leaves the rewrites alone that were handled and for which there is no news. `due` are the commits that are decided.
     pub(super) fn rest_rewrites<'c>(&mut self, due: impl Iterator<Item = &'c CommitId>) {
         let names = self.batch.rewrites.iter().map(|queued| queued.name);
-        let is_handled = |event: &EventName| {
-            let tried = self.tried.as_ref();
-            self.carried.is_waiting(event) || tried.is_some_and(|tried| tried.is_decided(event))
-        };
+        let is_handled = |event: &EventName| self.carried.is_handled(event, self.tried.as_ref());
         let commits = self.commits.iter();
         let commits = commits.filter(|(event, _)| self.fates.contains_key(event));
         let around = Around {
@@ -133,6 +130,7 @@ impl Round {
         for queued in std::mem::take(&mut self.batch.rewrites) {
             if resting.contains(&queued.name) {
                 self.fates.insert(queued.name, Fate::Waiting);
+                self.idle.insert(queued.name);
                 self.resting.push(queued);
             } else {
                 self.batch.rewrites.push(queued);

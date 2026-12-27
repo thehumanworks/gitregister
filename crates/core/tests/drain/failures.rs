@@ -619,6 +619,7 @@ fn the_words_of_the_log_are_a_closed_set() {
         (Kind::Newer, "newer"),
         (Kind::Outside, "outside"),
         (Kind::Parts, "parts"),
+        (Kind::Stalled, "stalled"),
     ];
     for (kind, word) in kinds {
         assert_eq!(kind.as_str(), word);

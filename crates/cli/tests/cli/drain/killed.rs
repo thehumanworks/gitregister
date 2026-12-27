@@ -163,6 +163,7 @@ fn replacing_drain(trouble: Trouble) {
 }
 
 // REQ-STORE-007, REQ-CAPTURE-010: the ledger and every ref are new.
+// model: Drain.NoEventIsLost, Drain.NothingIsWrittenTwice
 #[test]
 fn a_first_drain_that_ends_anywhere_is_completed_by_the_next_one() {
     let fixture = Fixture::with_store("sha1");
@@ -173,12 +174,14 @@ fn a_first_drain_that_ends_anywhere_is_completed_by_the_next_one() {
 }
 
 // REQ-STORE-007, REQ-CAPTURE-005
+// model: Drain.NoEventIsLost, Drain.NothingIsWrittenTwice
 #[test]
 fn a_drain_that_replaces_and_ends_anywhere_is_completed_by_the_next_one() {
     replacing_drain(Trouble::End);
 }
 
 // REQ-STORE-007, REQ-CAPTURE-008, REQ-CAPTURE-010
+// model: Drain.NoEventIsLost, Drain.NothingIsWrittenTwice
 #[test]
 fn a_drain_in_which_a_call_fails_is_completed_by_the_next_one() {
     replacing_drain(Trouble::Failure);
@@ -186,6 +189,7 @@ fn a_drain_in_which_a_call_fails_is_completed_by_the_next_one() {
 
 // REQ-STORE-007, REQ-LINEAGE-001 (ARCHITECTURE section 5.1): a commit and its rewrite waited, and there is news. Wherever the
 // drain ends, `tried` says nothing that keeps the next one from the copy.
+// model: Drain.NoEventIsLost, Drain.NothingIsWrittenTwice
 #[test]
 fn a_drain_that_passes_links_on_and_ends_anywhere_is_completed_by_the_next_one() {
     let (fixture, [old, new], transcript, text) = waiting();
@@ -209,6 +213,7 @@ fn a_drain_that_passes_links_on_and_ends_anywhere_is_completed_by_the_next_one()
 // REQ-LINK-001, REQ-STORE-007, REQ-CAPTURE-008 (ARCHITECTURE section 5.1, step 3): two commits wait, and the drain of a third
 // one captures their session. Wherever it ends, `captured/` does not say that the session is unchanged before `tried` says
 // that they are to be decided.
+// model: Drain.NoEventIsLost, Drain.NothingIsWrittenTwice
 #[test]
 fn a_drain_that_has_news_for_other_commits_and_ends_anywhere_is_completed_by_the_next_one() {
     let fixture = Fixture::with_store("sha1");

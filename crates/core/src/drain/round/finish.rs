@@ -207,6 +207,9 @@ pub struct Ended {
     pub log: Vec<LogLine>,
     /// Whether the drain begins another round, with `carried` and a new listing.
     pub more: bool,
+    /// Whether the drain ends here, whatever is new in the queue: this round settled nothing and could not do all of its work,
+    /// so another one could go the same way. What is left waits for the next drain.
+    pub is_stalled: bool,
     /// Whether an event waits that this round should have handled and could not, so that the store lacks what it says.
     pub is_unread: bool,
     pub carried: Carried,
@@ -302,8 +305,39 @@ impl Applied {
                 round.fail(*event, failure);
             }
         }
+        // Before the news, for which a commit is judged once more.
+        self.note_settled(&mut round);
         self.tell_commits(&mut round, unwritten);
         round.end()
+    }
+
+    /// Notes what this round did for the first time in the drain.
+    fn note_settled(&self, round: &mut Round) {
+        let settled = &mut round.carried.settled;
+        let mut is_new = false;
+        for file in &round.batch.damaged {
+            is_new |= settled.set_aside(file);
+        }
+        for (event, fate) in &round.fates {
+            match fate {
+                Fate::Postponed => continue,
+                Fate::Waiting if round.idle.contains(event) => {
+                    // It had the place of one that no round has taken yet, and has it no more.
+                    is_new |= round.batch.more && !round.carried.waited.contains(event);
+                    continue;
+                }
+                Fate::Settled | Fate::Failed | Fate::SetAside => is_new |= settled.finish(*event),
+                Fate::Kept | Fate::Waiting | Fate::Unreached | Fate::Passed => {}
+            }
+            is_new |= settled.judge(*event);
+        }
+        for (main, family) in &self.round.families {
+            for (session, looked) in family.members(main) {
+                is_new |= looked.had_room() && settled.look(session);
+                is_new |= self.stored.contains(session) && settled.store(session);
+            }
+        }
+        round.has_settled = is_new;
     }
 
     /// The same for the start of a session. It asks for no capture, but where one was made for it, that is written.
@@ -418,6 +452,14 @@ impl Round {
             present.contains(event) && !third.contains(event) && !is_replaced
         });
         let left = self.left_rewrites(&unreached);
+        let fates = self.fates.values();
+        let postponed = fates.filter(|fate| **fate == Fate::Postponed).count();
+        let is_unfinished = self.batch.more || postponed > 0;
+        let is_stalled = is_unfinished && !self.has_settled;
+        if is_stalled {
+            let events = u64::try_from(postponed).unwrap_or(u64::MAX);
+            self.lines.stalled(events);
+        }
         let mut ended = Ended {
             settled: Vec::new(),
             kept: Vec::new(),
@@ -425,11 +467,13 @@ impl Round {
             set_aside: self.batch.damaged,
             tried: None,
             log: self.lines.finish(),
-            more: self.batch.more,
-            is_unread: self.unlisted.is_some(),
+            more: is_unfinished && !is_stalled,
+            is_stalled,
+            is_unread: self.unlisted.is_some() || is_stalled,
             carried: self.carried,
         };
         ended.carried.waiting.clear();
+        ended.carried.placed.clear();
         ended.carried.unreached.clear();
         for (event, fate) in self.fates {
             let carried = &mut ended.carried;
@@ -459,14 +503,16 @@ impl Round {
                 Fate::Unreached => {
                     carried.unreached.insert(event);
                 }
-                Fate::Postponed => ended.more = true,
+                Fate::Postponed => {}
                 Fate::Passed => continue,
             }
             ended.kept.push(event);
         }
         let chains = &mut ended.carried.chains;
         let mut waiting = ended.carried.waiting.clone();
-        if ended.more {
+        ended.carried.waited.extend(&waiting);
+        // The next drain takes the rewrites again that lead on from what is left.
+        if is_unfinished {
             ended.kept.extend(chains.passing());
         } else {
             // Nobody asks any more for what they gave.

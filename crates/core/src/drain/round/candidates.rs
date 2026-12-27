@@ -50,10 +50,18 @@ pub enum Searched {
 }
 
 impl<'l> Matched<'l> {
-    /// The transcripts of the candidates that were not looked at yet. Those of the first commit are required, and come
-    /// first.
+    /// The commit whose transcripts are required, however large they are: the first that no round of this drain has judged. So
+    /// every round judges one more, and none that is judged again and again takes the room of those after it.
+    fn first(&self) -> Option<&Case> {
+        let settled = &self.round.carried.settled;
+        let mut cases = self.cases.iter();
+        let new = cases.find(|case| !settled.has_judged(&case.name));
+        new.or(self.cases.first())
+    }
+
+    /// The transcripts of the candidates that were not looked at yet. Those of one commit are required, and come first.
     pub fn sessions(&self) -> Vec<LookAt<'_>> {
-        let first = self.cases.first();
+        let first = self.first();
         let is_first =
             |session| first.is_some_and(|case| case.candidates.sessions.contains(session));
         let sessions = self.to_look_at().into_iter();
@@ -74,13 +82,15 @@ impl<'l> Matched<'l> {
     /// The sessions to look for, each once: for the first commit whose marker names it.
     pub fn searches(&self) -> Vec<SearchFor<'_>> {
         let mut searches: BTreeMap<&SessionKey, SearchFor<'_>> = BTreeMap::new();
-        for (index, case) in self.cases.iter().enumerate() {
+        let first = self.first();
+        let is_first = |session| first.is_some_and(|case| case.candidates.search.contains(session));
+        for case in &self.cases {
             for session in &case.candidates.search {
                 searches.entry(session).or_insert(SearchFor {
                     session,
                     worktree: &case.event.worktree,
                     at: case.event.at,
-                    is_required: index == 0,
+                    is_required: is_first(session),
                 });
             }
         }

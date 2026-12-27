@@ -4,30 +4,35 @@
 use std::cell::{Cell, RefCell};
 use std::fs;
 use std::os::unix::fs::symlink;
+use std::panic::AssertUnwindSafe;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use register_cli::drain::{Purpose, drain};
+use register_core::event::Phase;
 use register_core::json::Json;
 use register_host::{Host, Locked, RealHost};
 
-use super::{CLAUDE, CLAUDE_ID, another_prompt, claude, name};
+use super::commits::BEGIN;
+use super::ends::{large, line};
+use super::waiting::at;
+use super::{CLAUDE, CLAUDE_ID, another_prompt, before_the_calls, claude, name, spoke};
 use crate::disturbed::Disturbed;
 use crate::install::drained::wait_until;
-use crate::{Fixture, is_free, real, run_on, take};
+use crate::{Fixture, git, is_free, real, run_on, take};
 
 /// How many rounds the stand-in of a stream of commits brings an event in, so that a drain that never gives way ends too.
 const STREAM: u64 = 30;
 
-const NOT_READ: &str = "the events that wait could not be handled now";
+pub const NOT_READ: &str = "the events that wait could not be handled now";
 
 fn lock_of(fixture: &Fixture) -> String {
     format!("{}/lock", fixture.register())
 }
 
-fn sign_of(fixture: &Fixture) -> String {
+pub fn sign_of(fixture: &Fixture) -> String {
     format!("{}/lock.wait", fixture.register())
 }
 
@@ -163,34 +168,51 @@ fn a_command_that_is_stopped_does_not_keep_the_drains_away() {
 }
 
 /// A stream of events in which commands come to wait in these rounds, each for a few pauses, and what each does then.
-fn interrupted(
+pub fn interrupted(
     fixture: &Rc<Fixture>,
     waiting_in: &'static [u64],
-    mut turn: impl FnMut() + 'static,
+    turn: impl FnMut() + 'static,
 ) -> Disturbed {
-    let (mut machine, rounds) = stream(fixture);
+    let (mut machine, _) = stream(fixture);
+    gives_way(&mut machine, fixture, waiting_in, turn);
+    machine
+}
+
+/// Commands come to wait in these rounds of a drain on the machine, of those that write to the store. Each waits for a few
+/// pauses, and then does this once.
+pub fn gives_way(
+    machine: &mut Disturbed,
+    fixture: &Fixture,
+    waiting_in: &'static [u64],
+    mut turn: impl FnMut() + 'static,
+) {
     machine.contends = true;
     let command = Rc::new(RefCell::new(real(&fixture.code)));
     let sign = sign_of(fixture);
-    let mut bring = machine.meanwhile.take().unwrap();
-    let (waits, at) = (Rc::clone(&command), sign.clone());
+    let mut before = machine.meanwhile.take();
+    let is_waiting = Rc::new(Cell::new(false));
+    let (waits, at, comes) = (Rc::clone(&command), sign.clone(), Rc::clone(&is_waiting));
+    let mut rounds = 0;
     machine.meanwhile = Some(Box::new(move || {
-        bring();
-        if waiting_in.contains(&rounds.get()) {
+        if let Some(before) = &mut before {
+            before();
+        }
+        rounds += 1;
+        if waiting_in.contains(&rounds) {
             take(&mut waits.borrow_mut(), &at);
+            comes.set(true);
         }
     }));
     let mut pauses = 0;
     machine.instead_of_pause = Some(Box::new(move || {
         pauses += 1;
-        if pauses % 3 == 0 {
+        if pauses % 3 == 0 && is_waiting.replace(false) {
             turn();
             command.borrow_mut().unlock(&sign).unwrap();
         }
         // The system can need a moment until nobody sees the sign any more.
         std::thread::sleep(Duration::from_millis(5));
     }));
-    machine
 }
 
 /// Queues an event of a session whose transcript is not there.
@@ -200,6 +222,7 @@ fn stop_without_transcript(fixture: &Fixture, number: u64) {
 
 // REQ-CAPTURE-008 (ARCHITECTURE section 5.1): a drain that gave way is still one drain. It does not try again what failed in an
 // earlier turn, and counts it once. The next two drains try it as always.
+// model: Drain.OnlyFailuresCount
 #[test]
 fn what_failed_is_tried_once_in_a_drain_that_gives_way() {
     for waiting_in in [&[][..], &[3], &[3, 7], &[2, 4, 6, 8]] {
@@ -245,6 +268,154 @@ fn what_another_command_did_between_two_turns_counts() {
     fixture.drain_with(&mut machine);
     assert!(!fixture.links(&commit).is_empty());
     assert_eq!(fixture.logged().len(), 1, "{:?}", fixture.logged());
+}
+
+// REQ-CAPTURE-008, REQ-NFR-004 (ARCHITECTURE section 5.1, DECISIONS D73): what one turn learned of a transcript is not read again
+// in the next one, for a commit that came while the drain gave way. When the user has changed a setting that says what is read,
+// or a secret, it is.
+#[test]
+fn a_transcript_is_read_once_in_a_drain_that_gives_way() {
+    const SECRET: [&str; 2] = ["register.redact.literal", "a-word-of-the-user"];
+    const OTHER: [&str; 2] = [SECRET[0], "another-word-of-the-user"];
+    let settings = [
+        (false, &[][..], 1),
+        (false, &["register.maxTranscriptBytes", "1000000"], 2),
+        (false, &["register.exclude", "nothing/**"], 2),
+        (false, &SECRET, 2),
+        (true, &[], 1),
+        (true, &SECRET, 1),
+        (true, &OTHER, 2),
+    ];
+    for (has_secrets, setting, reads) in settings {
+        let fixture = Rc::new(Fixture::with_store("sha1"));
+        if has_secrets {
+            fixture.configure(SECRET[0], SECRET[1]);
+        }
+        // Its file is that of another session, so the store has nothing of it.
+        let (other, text) = (claude(&format!("{}9", &CLAUDE_ID[..35])), CLAUDE);
+        let transcript = fixture.place("p/other.jsonl", text);
+        let began = spoke(&fixture.code, BEGIN + 5, Phase::Start, &other, &transcript);
+        let commits = [60, 61].map(|at| fixture.commit(at, &[&format!("f{at}")]));
+        let (of, [first, second]) = (Rc::clone(&fixture), commits);
+        let mut machine = interrupted(&fixture, &[3], move || of.queue_commit(200, 61, &second));
+        let (mut bring, of) = (machine.meanwhile.take().unwrap(), Rc::clone(&fixture));
+        let mut rounds = 0;
+        machine.meanwhile = Some(Box::new(move || {
+            rounds += 1;
+            if rounds <= 3 {
+                bring();
+            }
+            if let ([key, value], 3) = (setting, rounds) {
+                git(&of.code, &["config", key, value]);
+            }
+        }));
+        fixture.queue(100, began);
+        fixture.queue_commit(101, 60, &first);
+        fixture.drain_with(&mut machine);
+        let read = machine.reads_of(&transcript);
+        assert_eq!(read, reads, "{has_secrets} {setting:?}");
+    }
+}
+
+/// Deletes the register and makes a new one, which knows of nothing.
+pub fn begin_again(fixture: &Fixture) {
+    fs::remove_dir_all(fixture.register()).unwrap();
+    let ran = fixture.run(&["init", "--no-agents"]);
+    assert_eq!((ran.status, ran.err.as_str()), (0, ""));
+}
+
+// REQ-CAPTURE-008, REQ-LINK-001 (ARCHITECTURE section 5.1): one turn stored a session. While the drain gives way, the register
+// is deleted and made again, and there is one more event of the session, and a commit that it made. The next turn stores it
+// again: no commit is linked to a session that the store does not have.
+// model: Drain.NoLinkWithoutItsSession
+#[test]
+fn what_was_stored_in_a_register_that_is_gone_is_stored_again() {
+    let fixture = Rc::new(Fixture::with_store("sha1"));
+    let id = format!("{}9", &CLAUDE_ID[..35]);
+    let commit = fixture.commit(60, &["beds/north.txt"]);
+    let text = fixture.told(CLAUDE, &commit).replace(CLAUDE_ID, &id);
+    let transcript = fixture.place(&format!("p/{id}.jsonl"), &text);
+    fixture.stop(0, &claude(&id), &transcript);
+    let (of, made, other) = (Rc::clone(&fixture), commit.clone(), claude(&id));
+    let mut machine = interrupted(&fixture, &[3], move || {
+        assert!(!of.ledger().sessions().is_empty());
+        begin_again(&of);
+        of.stop(100, &other, &transcript);
+        of.queue_commit(101, 60, &made);
+    });
+    fixture.drain_with(&mut machine);
+    assert!(!fixture.links(&commit).is_empty());
+    let sessions = fixture.ledger().sessions();
+    let stored = sessions.iter().find(|one| *one.session() == claude(&id));
+    assert!(stored.is_some_and(|one| one.current().len() == 1));
+    assert!(!fixture.run(&["sessions"]).out.contains("never captured"));
+    assert_eq!((fixture.queued().len(), fixture.log()), (0, String::new()));
+}
+
+// REQ-CAPTURE-008 (ARCHITECTURE section 5.1): it is the same register, and the store has lost what one turn stored of a session.
+// The next turn stores it again for the next event, as a first drain does.
+// model: Drain.NoLinkWithoutItsSession
+#[test]
+fn what_the_store_has_lost_between_two_turns_is_stored_again() {
+    let fixture = Rc::new(Fixture::with_store("sha1"));
+    let id = format!("{}9", &CLAUDE_ID[..35]);
+    let text = CLAUDE.replace(CLAUDE_ID, &id);
+    let transcript = fixture.place(&format!("p/{id}.jsonl"), &text);
+    fixture.stop(0, &claude(&id), &transcript);
+    let (of, other) = (Rc::clone(&fixture), claude(&id));
+    let mut machine = interrupted(&fixture, &[3], move || {
+        let store = format!("{}/store.git", of.register());
+        let refs = git(&store, &["for-each-ref", "--format=%(refname)"]);
+        let its = refs.lines().find(|one| one.contains(other.id().as_str()));
+        git(&store, &["update-ref", "-d", its.unwrap()]);
+        of.stop(100, &other, &transcript);
+    });
+    fixture.drain_with(&mut machine);
+    assert_eq!(fixture.stored(&claude(&id)), [text]);
+}
+
+// REQ-LINK-008, REQ-STORE-007 (ARCHITECTURE section 5.1): in the new register a commit was judged without the session that made
+// it, and waits. Then a second commit names that session. The next turn stores it, which is news for the first commit, although
+// the turn before had told of the same snapshot.
+#[test]
+fn what_is_stored_in_a_new_register_is_news() {
+    let fixture = Rc::new(Fixture::with_store("sha1"));
+    let id = format!("{}9", &CLAUDE_ID[..35]);
+    let files = [(60, "beds/north.txt"), (61, "beds/south.txt")];
+    let [first, second] = files.map(|(at, file)| fixture.commit(at, &[file]));
+    let text = fixture.told(CLAUDE, &first).replace(CLAUDE_ID, &id);
+    let transcript = fixture.place(&format!("p/{id}.jsonl"), &text);
+    // It says nothing that is later than the commits.
+    let idle = fixture.place("p/s.jsonl", before_the_calls(CLAUDE));
+    fixture.stop(1, &claude(&id), &transcript);
+    let mut machine = at(&fixture, 70);
+    // It leaves something to do.
+    let (of, stopped, path) = (Rc::clone(&fixture), claude(&id), transcript.clone());
+    let mut number = 1;
+    machine.meanwhile = Some(Box::new(move || {
+        number += 1;
+        of.stop(number, &stopped, &path);
+    }));
+    let (of, made, named) = (Rc::clone(&fixture), first.clone(), id.clone());
+    gives_way(&mut machine, &fixture, &[1], move || {
+        begin_again(&of);
+        let start = spoke(&of.code, BEGIN + 5, Phase::Start, &claude(CLAUDE_ID), &idle);
+        of.queue(100, start);
+        of.queue_commit(101, 60, &made);
+        let mut other = at(&of, 70);
+        other.drains = true;
+        assert_eq!(run_on(&["sessions"], &mut other).status, 0);
+        assert_eq!(of.queued(), [name(101)]);
+        let marker = [("claude-code", Some(named.as_str()))];
+        of.queue(102, super::commits::made(&of.code, 61, &second, &marker));
+    });
+    fixture.drain_with(&mut machine);
+    drop(machine);
+    let links = fixture.links_at(&first, 72);
+    assert!(
+        links.iter().any(|(of, _, _)| *of == claude(&id)),
+        "{links:?}"
+    );
 }
 
 // REQ-CAPTURE-009, REQ-QUERY-006: a command that answers from the store does what waited when it began, and not what comes for
@@ -504,4 +675,66 @@ fn a_register_that_is_deleted_during_the_wait_stays_deleted() {
         assert_eq!(run_on(&["import", &file], &mut machine).status, 2);
         assert!(!fs::exists(fixture.register()).unwrap());
     }
+}
+
+// REQ-LINK-008, REQ-STORE-007, REQ-CAPTURE-009 (ARCHITECTURE section 5.1, step 3): a drain finds that the commit of a session waits
+// for it. Meanwhile the session's next event tells of a transcript of 34 MiB that reaches past the commit. The drain gives way to a
+// command that reads, which drains. Its first round captures the session, has no room for another one, and notes that the commit does not wait any
+// more. There it is killed. The first drain goes on, and does what it finds noted.
+// model: Drain.QuietQueueIsDecided
+#[test]
+fn what_a_killed_drain_noted_between_two_turns_is_news() {
+    let fixture = Fixture::with_store("sha1");
+    let side = fixture.dir.at("side");
+    git(&fixture.code, &["worktree", "add", "-q", &side, "side"]);
+    let mut text = large('a', &fixture.code, 3, 34);
+    fixture.tells('a', &text);
+    fixture.says(1, 3, Phase::Stop, 'a', &fixture.code);
+    fixture.drain_with(&mut at(&fixture, 5));
+    assert_eq!(fixture.queued(), [""; 0]);
+    let commit = fixture.made_by(2, 10, &fixture.code, Some('a'));
+    // So the first round writes to the store.
+    fixture.tells('d', &line('d', &side, 11, "elsewhere"));
+    fixture.says(3, 11, Phase::Stop, 'd', &side);
+    text += &line('a', &fixture.code, 12, "after the commit");
+
+    let fixture = Rc::new(fixture);
+    let mut machine = at(&fixture, 13);
+    let (of, mut is_told) = (Rc::clone(&fixture), false);
+    machine.meanwhile = Some(Box::new(move || {
+        if !std::mem::replace(&mut is_told, true) {
+            of.tells('a', &text);
+            of.says(4, 12, Phase::Stop, 'a', &of.code);
+            of.tells('b', &line('b', &side, 12, "elsewhere"));
+            of.says(5, 12, Phase::Stop, 'b', &side);
+        }
+    }));
+    let (of, was_killed) = (Rc::clone(&fixture), Rc::new(Cell::new(false)));
+    let killed = Rc::clone(&was_killed);
+    gives_way(&mut machine, &fixture, &[1], move || {
+        assert_eq!(of.queued(), [name(2), name(4), name(5)]);
+        assert!(of.tried().contains(&name(2)));
+        let mut other = at(&of, 14);
+        other.drains = true;
+        let event = format!("{}/events/{}", of.register(), name(4));
+        other.before_each = Some(Box::new(move || {
+            if !fs::exists(&event).unwrap() {
+                std::panic::resume_unwind(Box::new("killed"));
+            }
+        }));
+        let layout = of.layout();
+        let run = AssertUnwindSafe(|| drain(&mut &mut other, &layout, Purpose::Answer).is_ok());
+        killed.set(std::panic::catch_unwind(run).is_err());
+        assert_eq!(of.queued(), [name(2), name(5)]);
+        assert!(!of.tried().contains(&name(2)));
+    });
+    fixture.drain_with(&mut machine);
+    assert!(was_killed.get() && machine.pauses >= 3);
+    drop(machine);
+    fixture.drain_with(&mut at(&fixture, 20));
+    assert_eq!(
+        (fixture.queued(), fixture.log()),
+        (Vec::new(), String::new())
+    );
+    assert!(fixture.has_link(&commit, 10, 'a'));
 }

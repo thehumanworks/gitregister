@@ -54,6 +54,8 @@ pub enum Kind {
     Outside,
     /// The files of a thread cannot be read as one transcript.
     Parts,
+    /// A drain ended after a round that settled nothing, with events left.
+    Stalled,
 }
 
 impl Kind {
@@ -73,6 +75,7 @@ impl Kind {
             Kind::Newer => "newer",
             Kind::Outside => "outside",
             Kind::Parts => "parts",
+            Kind::Stalled => "stalled",
         }
     }
 }
@@ -145,6 +148,12 @@ impl Lines {
         let numbers = self.0.entry((operation, kind, about)).or_default();
         numbers.events = numbers.events.saturating_add(1);
         numbers.tries = numbers.tries.max(tries);
+    }
+
+    /// So many events that the drain leaves to the next one.
+    pub fn stalled(&mut self, events: u64) {
+        let key = (Operation::Queue, Kind::Stalled, None);
+        self.0.entry(key).or_default().events = events;
     }
 
     /// Sub-sessions of a session that were left out.

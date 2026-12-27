@@ -108,6 +108,7 @@ impl Folded {
         let mut round = self.round;
         for session in round.to_store.clone() {
             let family = families.remove(&session);
+            let family = family.map(Family::for_capture);
             round.admit(&session, family);
         }
         Captured { round }

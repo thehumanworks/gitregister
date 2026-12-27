@@ -6,6 +6,7 @@ use std::fmt;
 use super::SessionFacts;
 use crate::capture::{Decision, Refusal, Writing};
 use crate::ids::{SessionKey, SnapshotId};
+use crate::ledger::SessionState;
 use crate::redaction::RedactionError;
 use crate::session_tree::MAX_SNAPSHOTS;
 
@@ -82,6 +83,10 @@ pub enum Looked {
     /// says too little.
     Paused,
     Refused(Refused),
+    /// The shell has no room to hold the transcript, as with `NoRoom`, but an earlier round of the drain read these files, and
+    /// these are their facts. They are enough to judge a commit, and not to store the session. A shell must not say so of a
+    /// question that is required.
+    Remembered(SessionFacts),
     /// The shell holds as much in this round as it wants to, and the next round asks again. A shell that holds nothing yet
     /// must not say so, nor may it of a question that is required: a drain that takes too little in a round never ends.
     NoRoom,
@@ -92,7 +97,7 @@ impl Looked {
     /// What is known of the session, when its transcript could be used.
     pub(super) fn facts(&self) -> Option<&SessionFacts> {
         match self {
-            Looked::AsCaptured(facts) => Some(facts),
+            Looked::AsCaptured(facts) | Looked::Remembered(facts) => Some(facts),
             Looked::Read {
                 decision: Decision::Purged,
                 ..
@@ -135,6 +140,11 @@ impl Looked {
         }
     }
 
+    /// Whether the round had room for it.
+    pub(super) fn had_room(&self) -> bool {
+        !matches!(self, Looked::NoRoom | Looked::Remembered(_))
+    }
+
     /// What there is to write.
     pub(super) fn writing(&self) -> Option<&Writing> {
         match self {
@@ -143,6 +153,84 @@ impl Looked {
                 ..
             } => Some(writing),
             _ => None,
+        }
+    }
+}
+
+/// What a drain keeps of a look at a transcript that it read, for its later rounds and for as long as the files are as they
+/// were. Whatever the state files say of the session by then, the files are not read once more for nothing: a drain that has
+/// little room would read the same ones in each round and never come to those after them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Remembered {
+    looked: Looked,
+    /// Whether the store had the capture as one that was replaced or scrubbed before.
+    is_former: bool,
+}
+
+impl Remembered {
+    /// Of this look, after whose round the store has the capture that it asked for or not. None when another look can go
+    /// better.
+    pub fn of(looked: Looked, is_stored: bool) -> Option<Remembered> {
+        let mut is_former = false;
+        let looked = match looked {
+            Looked::Read {
+                decision: Decision::Write(_),
+                facts,
+                ..
+            } if !is_stored => Looked::Remembered(facts),
+            Looked::Read {
+                decision, facts, ..
+            } => {
+                is_former = matches!(decision, Decision::Known { .. });
+                Looked::AsCaptured(facts)
+            }
+            Looked::Refused(_) | Looked::Excluded | Looked::Purged => looked,
+            Looked::AsCaptured(_)
+            | Looked::Paused
+            | Looked::Remembered(_)
+            | Looked::NoRoom
+            | Looked::Failed(_) => return None,
+        };
+        Some(Remembered { looked, is_former })
+    }
+
+    /// The snapshot that the store should still have.
+    pub fn snapshot(&self) -> Option<&SnapshotId> {
+        match &self.looked {
+            Looked::AsCaptured(facts) => Some(facts.snapshot()),
+            _ => None,
+        }
+    }
+
+    /// The answer to a question about the same files. None when they have to be read again if there is room for them, because
+    /// the store does not have what they say, or not any more: another command can have had the lock since. `state` is what
+    /// the ledger says now, and `is_here` whether the files of [`Remembered::snapshot`] are in the store.
+    pub fn instead_of_reading(
+        &self,
+        state: Option<&SessionState>,
+        is_here: bool,
+    ) -> Option<&Looked> {
+        let is_stored = self.snapshot().is_none_or(|snapshot| {
+            let is_current = state.is_some_and(|state| state.current().contains(snapshot));
+            match self.is_former {
+                false => is_current && is_here,
+                true => {
+                    let knows = |state: &SessionState| {
+                        !state.entries(snapshot).is_empty() || state.scrubbed().contains(snapshot)
+                    };
+                    !is_current && state.is_some_and(knows)
+                }
+            }
+        });
+        Some(&self.looked).filter(|looked| is_stored && looked.had_room())
+    }
+
+    /// The answer when they have to be read again and there is no room for them. A commit can be judged by it, and is not
+    /// linked before the store has the transcript.
+    pub fn without_room(&self) -> Looked {
+        match &self.looked {
+            Looked::AsCaptured(facts) => Looked::Remembered(facts.clone()),
+            looked => looked.clone(),
         }
     }
 }
@@ -162,6 +250,7 @@ impl fmt::Debug for Looked {
             Looked::Excluded => "Excluded",
             Looked::Paused => "Paused",
             Looked::Refused(refused) => return write!(f, "Refused({refused:?})"),
+            Looked::Remembered(_) => "Remembered",
             Looked::NoRoom => "NoRoom",
             Looked::Failed(fault) => return write!(f, "Failed({fault:?})"),
         };
@@ -262,6 +351,23 @@ impl Family {
     /// Whether the next round has to look at it again.
     pub(super) fn has_no_room(&self) -> bool {
         self.has(&Looked::NoRoom)
+    }
+
+    /// The same for a capture, for which the facts of a transcript are not enough.
+    pub(super) fn for_capture(mut self) -> Family {
+        let all = self.subs.looked.values_mut();
+        for looked in all.chain([&mut self.main]) {
+            if matches!(looked, Looked::Remembered(_)) {
+                *looked = Looked::NoRoom;
+            }
+        }
+        self
+    }
+
+    /// Whether there is a transcript of which only the facts are here.
+    pub(super) fn is_remembered(&self) -> bool {
+        let mut all = [&self.main].into_iter().chain(self.subs.looked.values());
+        all.any(|looked| matches!(looked, Looked::Remembered(_)))
     }
 
     /// Whether the pause keeps something of it from being read.

@@ -201,12 +201,19 @@ fn a_thread_without_events_is_followed_into_its_next_file() {
     );
 }
 
-// REQ-LINK-008, REQ-NFR-004: what cannot be compared is no news: a session that was never captured, one whose `captured` is
-// damaged, and a file that is gone. The commit goes when the day ends.
+// REQ-LINK-008, REQ-NFR-004 (ARCHITECTURE section 5.1, step 3, DECISIONS D73): when no `captured` file of this version says
+// how a transcript was, it counts as changed, and the commit is settled. A transcript that is gone is no news, nor is one of a
+// session whose state says nothing. That commit goes when the day ends.
 #[test]
-fn a_file_that_says_nothing_is_no_news() {
+fn a_transcript_that_nothing_compares_is_news() {
     let session = claude(CLAUDE_ID);
-    for what in ["no capture", "damaged", "newer", "gone", "damaged state"] {
+    for (what, is_news) in [
+        ("no capture", true),
+        ("damaged", true),
+        ("newer", true),
+        ("gone", false),
+        ("damaged state", false),
+    ] {
         let fixture = Fixture::with_store("sha1");
         let commit = fixture.commit(60, &["x"]);
         let text = fixture.told(CLAUDE, &commit);
@@ -231,8 +238,14 @@ fn a_file_that_says_nothing_is_no_news() {
         }
         let mut machine = at(&fixture, 70);
         fixture.drain_with(&mut machine);
-        assert_eq!((machine.git.len(), machine.locked), (0, 0), "{what}");
-        assert_eq!(fixture.queued(), [name(1)], "{what}");
+        assert_eq!(
+            machine.reads_of(&transcript),
+            usize::from(is_news),
+            "{what}"
+        );
+        assert_eq!(machine.locked, usize::from(is_news), "{what}");
+        assert_eq!(machine.git.is_empty(), !is_news, "{what}");
+        assert_eq!(fixture.queued().is_empty(), is_news, "{what}");
         fixture.drain_with(&mut at(&fixture, 60 + DAY + 1));
         assert_eq!(fixture.queued(), [""; 0], "{what}");
     }

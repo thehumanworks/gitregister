@@ -3,6 +3,7 @@
 mod bound;
 mod chains;
 mod commits;
+mod ends;
 mod events;
 mod facts;
 mod failures;

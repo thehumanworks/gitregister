@@ -87,6 +87,8 @@ pub enum Kind {
     Outside,
     /// The files of one session do not fit together.
     Parts,
+    /// A drain ended with events left that it could not settle.
+    Stalled,
     /// The file that says which format the ledger has could not be read.
     Format,
 }
@@ -117,6 +119,7 @@ impl Kind {
             Kind::LeftOut => "left-out",
             Kind::Outside => "outside",
             Kind::Parts => "parts",
+            Kind::Stalled => "stalled",
             Kind::Format => "format",
         }
     }
@@ -138,6 +141,7 @@ impl From<drain::Kind> for Kind {
             drain::Kind::Newer => Kind::Newer,
             drain::Kind::Outside => Kind::Outside,
             drain::Kind::Parts => Kind::Parts,
+            drain::Kind::Stalled => Kind::Stalled,
         }
     }
 }
