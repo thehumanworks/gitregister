@@ -65,5 +65,19 @@ Part B (not before the architect says so)
 14. *A state file that cannot be opened* (note 5): a test that fails when such a session is skipped instead of counted as private, for `sync` and for the comment.
 15. *Small things* (note 6): the two comment lines that are too long (`crates/render/src/comment.rs:4`, `crates/render/tests/comment.rs:175`); `help forge` says that in a pipeline the number is known for the pipeline's own project.
 
+## Part B is open (2026-12-27, DECISIONS D91; the model `comment`, round 2: `docs/plan/reports/MODEL-comment.md`)
+Tests first for each point; the report's section 5 says what the property tests and the small forge of the tests need, and its table of 51 changes says what each rule is for. ARCHITECTURE §5.11 and FORMATS §8 have the sentences.
+
+7. As written above (section 1 of the report: go on while the forge names a next page; without any `Link` header, while the page is full).
+8. *What a page says counts* (D91 point 1): the last page that showed a comment, on the way forward or back, says its text or that it is not ours any more; the run's memory of the comment that it created counts only until a page shows it. *A newer second comment stays* (D91 point 2): the run then replaces nothing, deletes only the rest, says that two stay with both numbers and `git register fetch <remote>`; `action` is `left` and `found` is that comment.
+9. *Property tests*, as section 5 of the report: the small forge cuts its pages first, then leaves out what the account may not read, and says whether a page follows; ledgers of equal size that differ; an edit by hand that keeps both hidden lines; a late answer from an earlier state of the list; `seen` as the last word of any page, asserted at every write and deletion; the five properties `a_short_page_is_not_the_end`, `ours_on_a_later_page`, `the_created_comment_changes`, `two_of_ours`, `a_comment_goes_away_before_the_replace`; seed 128999 as a case with a name; `the_next_run_puts_everything_right` allows the newer second comment to stay. Each new property is seen to fail with its rule taken back, at the gate's number of cases; one run of 200,000 cases by hand, reported.
+16. *What counts of a held session* (D91 point 3; replaces point 2's "leaves out"): `count` in `mark.rs` counts, of a held session's records, those that the copy of a remote's ledger has and a withdrawal or tombstone that goes to that remote all the same (§5.5); a record of a newer format by the same rule.
+17. *Equal numbers and `text`* (D91 point 4): a text from as many records is left (no sentence when the body is equal); the hidden line carries `text=<16 hex digits>`; a comment whose `text` does not fit counts as one without the line.
+18. *A link that only this clone has goes* (D91 point 5): before the rules on numbers; replace, or delete when it is not the one that is kept; a comment of a newer format is left. Two properties, `what_only_this_clone_knows_goes` and `clones_do_not_take_turns` (the generator needs a session that a message names, and one with a link or an entry of its own in each of two clones), and three tests by name for the rules that fail in the model: a line that only names the session is not taken for ours; a link that this clone does not have is left; the name of the AI model alone is no reason.
+10. Changes: `fetch` is right advice again whenever a comment is left for its number, since the numbers count only what other clones can have. When the comment that is left shows a link of a session that this clone holds back, the sentence is the one of §5.11.
+11. Still waits for `purge` on `dev`.
+
+The copy is `.work/accept-m510a` (today's `dev` with parts A and points 10, 12 to 15 joined).
+
 ## Out of scope
 The pipeline files (M5-10b). Review threads, status checks, labels. A live run against a real forge (the owner's decision).
