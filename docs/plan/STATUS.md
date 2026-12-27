@@ -6,6 +6,7 @@ Updated: 2026-12-27
 
 | Item | State |
 |---|---|
+| `dev` on Linux, with `forge sync` | 2026-12-27: the fast gate and every end-to-end test (23 test programs, the forge tests among them) pass on the Linux build machine at `95b9da6` |
 | `M5-7` (`why`), audit of rounds 1 and 2 | 2026-12-27: BLOCK (`docs/plan/reviews/M5-7-audit.md`). `exact` was said for the text of a file that a Codex call deleted, for a file with the same name in another directory, for the other file of a call that wrote several, and for a call made after the commit; four of the five are what the specification said. Decided as D79 (ARCHITECTURE §5.7 step 3 as five rules, FORMATS §8); round 3 is with the implementer in `.work/accept-m57b` |
 | `M5-11` (memory of messages), round 2 | Reported 2026-12-27: the module is gone, every row of the table under 18 MB. Joined onto `dev` in `.work/accept-m511` (two conflicts in the host crate and one line in `forge sync` for the new answer `Unread`, by the architect); acceptance run in work |
 | `M3-20`, rounds 1 to 3 on Linux | 2026-12-27: the fast gate and every end-to-end test pass on the Linux build machine (the state before round 4) |
