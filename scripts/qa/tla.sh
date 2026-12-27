@@ -13,6 +13,12 @@
 # verification/models must have a line, and no configuration may switch the deadlock check off: a model says where
 # it ends with an action of its own.
 #
+# `fast` remembers a pass, so that the fast gate does not check again what did not change: the name of an entry under
+# ${XDG_CACHE_HOME:-~/.cache}/gitregister/tla is the SHA-256 of the line, of this script, of the TLC that ran, of every
+# .tla file in the model's directory and of the configuration, and the entry holds the number of states. The checks of
+# the line against the configuration are made every time. `full` and `one` never use it, a build in the Nix sandbox has
+# no directory for it, and TLA_NO_CACHE=1 switches it off.
+#
 # TLC comes from the dev shell (flake.nix). Exit 77: not available.
 . "$(dirname "$0")/../lib/devshell.sh"
 set -u
@@ -21,6 +27,22 @@ mode="${1:-fast}"
 command -v tlc >/dev/null 2>&1 || { echo "tlc is not available (it comes from the Nix dev shell)"; exit 77; }
 work="$(mktemp -d)" || exit 2
 trap 'rm -rf "$work"' EXIT
+
+# Where passes of `fast` are remembered; empty: nowhere.
+cache=""
+if [ "$mode" = fast ] && [ -z "${TLA_NO_CACHE:-}" ] && command -v sha256sum >/dev/null 2>&1; then
+  cache="${XDG_CACHE_HOME:-${HOME:-/nonexistent}/.cache}/gitregister/tla"
+  { mkdir -p "$cache" && [ -w "$cache" ]; } 2>/dev/null || cache=""
+fi
+tlc_path="$(readlink -f "$(command -v tlc)" 2>/dev/null || command -v tlc)"
+
+# key_of <line> <tla> <cfg>: the name under which a pass of this line is remembered; nothing when it cannot be made.
+key_of() {
+  local dir sums
+  dir="$(dirname "$2")"
+  sums="$( sha256sum scripts/qa/tla.sh && cd "$dir" && LC_ALL=C sha256sum -- *.tla "$3" )" || return 0
+  printf '%s\n' "$1" "$tlc_path" "$sums" | sha256sum | cut -d' ' -f1
+}
 
 # run_tlc <tla> <cfg> <seconds> <log>
 run_tlc() {
@@ -70,6 +92,15 @@ while read -r when tla cfg least props; do
     grep -qE "(^|[^A-Za-z0-9_])${prop}([^A-Za-z0-9_]|\$)" <<<"$said" || missing="$missing $prop"
   done
   if [ -n "$missing" ]; then echo "FAIL $tla $cfg: the configuration does not check:$missing"; fail=1; continue; fi
+  key=""
+  [ -z "$cache" ] || key="$(key_of "$when $tla $cfg $least $props" "$tla" "$cfg" 2>/dev/null)"
+  if [ -n "$key" ] && [ -f "$cache/$key" ]; then
+    states="$(cat "$cache/$key" 2>/dev/null)"
+    case "$states" in
+      ''|*[!0-9]*) ;;
+      *) if [ "$states" -ge "$least" ]; then echo "ok   $tla $cfg: $states distinct states, remembered"; continue; fi ;;
+    esac
+  fi
   if [ "$when" = fast ]; then limit="${TLA_FAST_TIMEOUT:-180}"; else limit="${TLA_TIMEOUT:-3600}"; fi
   log="$work/log"
   start="$(date +%s)"
@@ -84,6 +115,9 @@ while read -r when tla cfg least props; do
     echo "FAIL $tla $cfg: ${states:-no} distinct states, the list asks for at least $least"; fail=1
   else
     echo "ok   $tla $cfg: $states distinct states, ${took}s"
+    if [ -n "$key" ]; then
+      { printf '%s\n' "$states" > "$cache/.$key.$$" && mv -f "$cache/.$key.$$" "$cache/$key"; } 2>/dev/null
+    fi
   fi
 done < "$list"
 exit "$fail"
