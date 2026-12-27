@@ -111,12 +111,7 @@ fn find(
                 digits(MAX_COMMITS as u64)
             )
         })?;
-        commits = Some(
-            found
-                .into_iter()
-                .map(|commit| commit.id)
-                .collect::<Vec<_>>(),
-        );
+        commits = Some(found);
         is_cut = code.is_shallow()?;
     }
     let of_store = |error| advice::of_store(&error, program);

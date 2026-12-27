@@ -1,12 +1,14 @@
 //! Commits of the user's repository: how a person names them, and what Git says about them. Everything here only reads, and
 //! none of it makes Git fetch (ARCHITECTURE section 7.3).
 
+mod message;
+mod told;
 mod walk;
 
 use std::collections::BTreeSet;
 
 use register_core::ids::CommitId;
-use register_core::message::{self, Said};
+use register_core::message::Said;
 #[cfg(test)]
 pub use register_host::transport::PARTIAL;
 use register_host::transport::is_partial_clone;
@@ -15,6 +17,7 @@ use register_render::shown;
 
 use crate::advice;
 use crate::words::{digits, repeated};
+pub use message::Subject;
 
 /// The oldest Git that knows `GIT_NO_LAZY_FETCH`, which the host sets.
 const NEVER_FETCHES: GitVersion = GitVersion {
@@ -39,9 +42,9 @@ pub struct Commit {
 }
 
 /// What the repository says about a commit.
-pub type Known = shown::Known<String>;
+pub type Known = shown::Known<Subject>;
 
-/// A commit with what its message says. That is nothing for one that is not here.
+/// A commit with what is kept of its message. That is nothing for one that is not here or cannot be read.
 pub struct Told {
     pub commit: Commit,
     pub said: Said,
@@ -54,9 +57,8 @@ pub struct Named {
     pub is_cut: bool,
 }
 
-/// What is asked about a commit, for [`told`].
-const WITH_MESSAGE: &str = "--format=%H%x00%s%x00%B%x00";
-const WITHOUT_MESSAGE: &str = "--format=%H%x00%s%x00%x00";
+/// Asks for the ID alone. Git reads each commit for it all the same, so it fails at one that is not here.
+const ONLY_ID: &str = "--format=%H";
 
 /// With this `rev-list` does not fetch, however old it is, and a newer one goes on past a commit that is not here.
 const NO_FETCH: &str = "--missing=allow-any";
@@ -67,6 +69,8 @@ pub struct Code<'m, H> {
     layout: &'m Layout,
     program: &'m str,
     can_fetch: bool,
+    /// What Git printed about messages. Each answer takes the place of the one before.
+    printed: Vec<u8>,
 }
 
 impl<'m, H: Host> Code<'m, H> {
@@ -82,6 +86,7 @@ impl<'m, H: Host> Code<'m, H> {
             layout,
             program,
             can_fetch,
+            printed: Vec::new(),
         })
     }
 
@@ -146,55 +151,6 @@ impl<'m, H: Host> Code<'m, H> {
         Ok(Named { commits, is_cut })
     }
 
-    /// The first of these commits, up to one that is not here.
-    pub fn told(&mut self, ids: &[CommitId]) -> Result<Vec<Told>, String> {
-        let asked: String = ids.iter().map(|id| format!("{}\n", id.as_str())).collect();
-        let args = [
-            "rev-list",
-            "--no-walk=unsorted",
-            "--ignore-missing",
-            NO_FETCH,
-            "--no-commit-header",
-            "--encoding=UTF-8",
-            WITH_MESSAGE,
-            "--stdin",
-        ];
-        let half = ids.len() / 2;
-        let output = match self.machine.git(Repo::Code, &args, asked.as_bytes()) {
-            Err(HostError::OutputTooLarge { .. }) if half > 0 => {
-                let (first, rest) = ids.split_at(half);
-                let mut found = self.told(first)?;
-                if found.len() == half {
-                    found.extend(self.told(rest)?);
-                }
-                return Ok(found);
-            }
-            output => output.map_err(|error| advice::of_host(&error, self.program))?,
-        };
-        if output.status == 0 {
-            let mut found = told(&output.stdout).ok_or_else(|| not_understood("rev-list"))?;
-            let pairs = found.iter().zip(ids);
-            let here = pairs
-                .take_while(|(told, id)| told.commit.id == **id)
-                .count();
-            found.truncate(here);
-            return Ok(found);
-        }
-        // A commit-graph lists commits whose objects are gone, and a newer Git fails when it comes to one.
-        let here = match self.can_fetch {
-            true => ids.len(),
-            false => {
-                let found = self.objects(ids.iter().map(|id| id.as_str().to_string()))?;
-                found.iter().take_while(|one| one.is_some()).count()
-            }
-        };
-        match ids.split_at(here) {
-            (_, []) => Err(self.failed("rev-list", output.status)),
-            ([], _) => Ok(Vec::new()),
-            (here, _) => self.told(here),
-        }
-    }
-
     /// The commits that `rev-list` gives for a range, of which those that change one of `paths` when there are any. When
     /// they are more than `limit` it is how many there are.
     ///
@@ -205,7 +161,7 @@ impl<'m, H: Host> Code<'m, H> {
         range: &str,
         paths: &[&str],
         limit: usize,
-    ) -> Result<Result<Vec<Commit>, u64>, String> {
+    ) -> Result<Result<Vec<CommitId>, u64>, String> {
         let what = "the commits that change a path cannot be looked for here";
         if let Some(problem) = self.would_fetch(what).filter(|_| !paths.is_empty()) {
             return Err(format!("{problem}, or leave out --path."));
@@ -219,8 +175,9 @@ impl<'m, H: Host> Code<'m, H> {
         }
         let refused = || cannot_list(range, !names.is_empty());
         let most = format!("--max-count={}", limit.saturating_add(1));
-        let commits = self.described(&[&most, WITHOUT_MESSAGE], range, &names)?;
-        let commits = commits.ok_or_else(refused)?;
+        let options = [&most, "--no-commit-header", ONLY_ID];
+        let listed = self.rev_list(&options, range, &names)?;
+        let commits = ids(&listed.ok_or_else(refused)?)?;
         let ends = self.ends(range)?;
         // Nothing is listed for a range without a name, such as the parents of the first commit.
         if ends.is_empty() && !commits.is_empty() {
@@ -230,7 +187,7 @@ impl<'m, H: Host> Code<'m, H> {
             return Err(no_commit(range));
         }
         if commits.len() <= limit {
-            return Ok(Ok(commits.into_iter().map(|one| one.commit).collect()));
+            return Ok(Ok(commits));
         }
         let count = self
             .rev_list(&["--count"], range, &names)?
@@ -245,6 +202,15 @@ impl<'m, H: Host> Code<'m, H> {
         &mut self,
         names: impl Iterator<Item = String>,
     ) -> Result<Vec<Option<CommitId>>, String> {
+        let found = self.headers(names)?.into_iter();
+        Ok(found.map(|header| Some(header?.0)).collect())
+    }
+
+    /// The same, each with how many bytes it has.
+    fn headers(
+        &mut self,
+        names: impl Iterator<Item = String>,
+    ) -> Result<Vec<Option<(CommitId, u64)>>, String> {
         let names = Vec::from_iter(names);
         if names.is_empty() {
             return Ok(Vec::new());
@@ -260,10 +226,10 @@ impl<'m, H: Host> Code<'m, H> {
             }
             let mut words = line.split(' ');
             let (id, _, size) = (words.next()?, words.next()?, words.next()?);
-            let is_right = size.parse::<u64>().is_ok() && words.next().is_none();
-            CommitId::new(id).filter(|_| is_right).map(Some)
+            let size = size.parse().ok().filter(|_| words.next().is_none())?;
+            Some(Some((CommitId::new(id)?, size)))
         };
-        let found: Option<Vec<Option<CommitId>>> = names.iter().map(object).collect();
+        let found: Option<Vec<Option<(CommitId, u64)>>> = names.iter().map(object).collect();
         let found = found.filter(|_| lines.next().is_none());
         found.ok_or_else(|| not_understood("cat-file"))
     }
@@ -278,22 +244,7 @@ impl<'m, H: Host> Code<'m, H> {
         }
     }
 
-    /// The commits that `rev-list` gives, with their subject lines, or none when it does not take the names. One of the
-    /// options says whether the messages are read too.
-    fn described(
-        &mut self,
-        options: &[&str],
-        range: &str,
-        paths: &[String],
-    ) -> Result<Option<Vec<Told>>, String> {
-        let options = [options, &["--no-commit-header", "--encoding=UTF-8"]].concat();
-        let Some(printed) = self.rev_list(&options, range, paths)? else {
-            return Ok(None);
-        };
-        let found = told(&printed).map(Some);
-        found.ok_or_else(|| not_understood("rev-list"))
-    }
-
+    /// What `rev-list` prints, or none when it does not take the names.
     fn rev_list(
         &mut self,
         options: &[&str],
@@ -351,11 +302,7 @@ impl<'m, H: Host> Code<'m, H> {
             }
             name = String::from_utf8_lossy(&printed).trim_end().to_string();
         }
-        let options = ["--no-walk", NO_FETCH, WITH_MESSAGE];
-        let found = self.described(&options, &name, &[])?;
-        let mut found = found.unwrap_or_default().into_iter();
-        // A name with `^` before it stands for no commit.
-        Ok(found.next().filter(|_| found.len() == 0))
+        self.told_by_name(&name)
     }
 
     /// What a command printed that has to succeed. Whatever one that failed printed is no answer.
@@ -383,25 +330,12 @@ impl<'m, H: Host> Code<'m, H> {
     }
 }
 
-/// Reads the commits that `rev-list` prints in one of the formats above. Only a NUL separates them for certain: a subject
-/// line has no line feed, but it can have what other programs take for the end of a line, and a message can have anything.
-fn told(printed: &[u8]) -> Option<Vec<Told>> {
-    let mut found = Vec::new();
-    let mut rest = printed;
-    while !rest.is_empty() {
-        let mut fields = rest.splitn(4, |byte| *byte == 0);
-        let (id, subject) = (fields.next()?, fields.next()?);
-        let (message, after) = (fields.next()?, fields.next()?);
-        let subject = String::from_utf8_lossy(subject).into_owned();
-        let commit = Commit {
-            id: CommitId::new(std::str::from_utf8(id).ok()?)?,
-            known: Known::Here { subject },
-        };
-        let said = message::read(message);
-        found.push(Told { commit, said });
-        rest = after.strip_prefix(b"\n")?;
-    }
-    Some(found)
+/// Reads the IDs that `rev-list` prints, one a line.
+fn ids(printed: &[u8]) -> Result<Vec<CommitId>, String> {
+    let printed = String::from_utf8_lossy(printed);
+    let ids = printed.split_terminator('\n').map(CommitId::new);
+    let ids: Option<Vec<CommitId>> = ids.collect();
+    ids.ok_or_else(|| not_understood("rev-list"))
 }
 
 /// Whether a name or a range from input is one that Git is never asked for, because Git knows nothing of such a name and what

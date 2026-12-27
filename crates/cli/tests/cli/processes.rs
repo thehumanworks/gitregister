@@ -247,12 +247,14 @@ fn show_of_a_range_starts_the_same_for_any_number_of_commits() {
         fixture.add(links.collect());
         fixture
     };
-    // Whether it is a commit, the ends of the range and that they are commits, the IDs, what they say, is it shallow.
+    // Whether it is a commit, the ends of the range and that they are commits, the IDs, how large they are, what they say, is
+    // it shallow.
     let expected = after_found(&[
         "rev-parse",
         "rev-parse",
         "cat-file",
         "rev-list",
+        "cat-file",
         "rev-list",
         "rev-parse",
         "for-each-ref",
@@ -262,6 +264,28 @@ fn show_of_a_range_starts_the_same_for_any_number_of_commits() {
     let fixture = of(50);
     for range in ["long~1..long", "long~50..long"] {
         same(range, &["show", range], &[&fixture], &expected);
+    }
+}
+
+/// What `log` asks about commits: the ends of the range and that they are commits, is it shallow, the IDs, how large the
+/// commits are, what they say.
+const WALK: [&str; 6] = [
+    "rev-parse",
+    "cat-file",
+    "rev-parse",
+    "rev-list",
+    "cat-file",
+    "rev-list",
+];
+
+// REQ-NFR-005, REQ-NFR-008: how large the messages are is one question for 1,000 commits, and short ones are read together.
+#[test]
+fn a_thousand_commits_are_measured_by_one_question() {
+    let fixture = Fixture::with_store("sha1");
+    fixture.commits("long", 1_000);
+    let expected = after_found(&[&WALK[..], &["for-each-ref"]].concat());
+    for count in ["1", "1000"] {
+        same("log", &["log", "-n", count, "long"], &[&fixture], &expected);
     }
 }
 
@@ -280,8 +304,7 @@ fn the_log_starts_the_same_for_any_number_of_commits() {
         fixture
     };
     let registers = [of(1), of(50)];
-    // The ends of the range and that they are commits, is it shallow, the IDs, what they say.
-    let walk = ["rev-parse", "cat-file", "rev-parse", "rev-list", "rev-list"];
+    let walk = WALK;
     let text = after_found(&[&walk[..], &["for-each-ref", "cat-file"]].concat());
     let json = after_found(&[&walk[..], &["for-each-ref", "ls-tree", "cat-file"]].concat());
     for (arguments, expected) in [

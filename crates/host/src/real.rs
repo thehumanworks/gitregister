@@ -14,7 +14,7 @@ use register_core::sync::transport::Operation;
 use crate::discover::Asked;
 use crate::environment::{Environment, OWN_GIT, git_dir_option, store_options};
 use crate::forge::{self, Bounds};
-use crate::process::{Lent, capture, capture_with};
+use crate::process::{Ended, Lent, capture, capture_into};
 use crate::reader::{Question, Readers};
 use crate::{
     EntryKind, HookPlace, Host, HostError, Layout, Listing, Locked, MAX_DIR_ENTRIES, Metadata,
@@ -291,10 +291,15 @@ impl RealHost {
             false => Err(HostError::NoStore),
         }
     }
-}
 
-impl Host for RealHost {
-    fn git(&mut self, repo: Repo, args: &[&str], stdin: &[u8]) -> Result<Output, HostError> {
+    /// Runs Git by the rules of [`Host::git`]. What it prints takes the place of what is in `stdout`.
+    fn git_to(
+        &mut self,
+        repo: Repo,
+        args: &[&str],
+        stdin: &[u8],
+        stdout: &mut Vec<u8>,
+    ) -> Result<Ended, HostError> {
         code_commands::check(repo, args)?;
         let transport = code_commands::transport(repo, args);
         let (git, layout) = self.find()?;
@@ -335,7 +340,12 @@ impl Host for RealHost {
                     .current_dir(layout.store());
                 if let Some(question) = Question::of(args) {
                     let git = layout.git_version;
-                    return self.readers.ask(git, command, question, stdin);
+                    let output = self.readers.ask(git, command, question, stdin)?;
+                    *stdout = output.stdout;
+                    return Ok(Ended {
+                        status: output.status,
+                        stderr: output.stderr,
+                    });
                 }
                 if code_commands::writes(args) {
                     self.end_readers();
@@ -346,7 +356,26 @@ impl Host for RealHost {
             }
         }
         command.args(args);
-        capture_with(command, "git", stdin, lent)
+        capture_into(command, "git", stdin, lent, stdout)
+    }
+}
+
+impl Host for RealHost {
+    fn git(&mut self, repo: Repo, args: &[&str], stdin: &[u8]) -> Result<Output, HostError> {
+        let mut stdout = Vec::new();
+        let ended = self.git_to(repo, args, stdin, &mut stdout)?;
+        Ok(ended.with(stdout))
+    }
+
+    fn git_into(
+        &mut self,
+        repo: Repo,
+        args: &[&str],
+        stdin: &[u8],
+        printed: &mut Vec<u8>,
+    ) -> Result<i32, HostError> {
+        let ended = self.git_to(repo, args, stdin, printed)?;
+        Ok(ended.status)
     }
 
     fn run(&mut self, program: &str, args: &[&str], stdin: &[u8]) -> Result<Output, HostError> {

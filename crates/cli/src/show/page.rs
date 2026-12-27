@@ -7,7 +7,7 @@ use register_render::shown::{NAMES_MORE, ONLY_NAMED};
 use register_render::terminal::{Colour, Safe};
 
 use super::{Answers, Found, Read, Sessions};
-use crate::code::{Commit, Known};
+use crate::code::Commit;
 use crate::named::short;
 use crate::output::{integer, object};
 use crate::view::{
@@ -96,8 +96,7 @@ fn beside_links(commit: &Commit, sessions: &Sessions, program: &str) -> Vec<Safe
     if sessions.names_more {
         lines.push(format!("  {NAMES_MORE}"));
     }
-    let is_here = matches!(commit.known, Known::Here { .. });
-    if is_here && lines.is_empty() && sessions.answer.sessions.is_empty() {
+    if commit.known.is_here() && lines.is_empty() && sessions.answer.sessions.is_empty() {
         lines.push(format!(
             "  '{program} resolve {id}' looks for commits with an equal patch"
         ));

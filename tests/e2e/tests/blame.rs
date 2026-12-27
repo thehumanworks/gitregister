@@ -583,7 +583,7 @@ fn a_partial_clone_is_not_completed_by_a_blame() {
     });
 }
 
-// REQ-QUERY-003, ARCHITECTURE §5.7: a subject has no largest length, and neither has a line.
+// REQ-QUERY-003, REQ-NFR-008, ARCHITECTURE §5.7 and §7.1: a line has no largest length, and a subject is cut (FORMATS §8).
 #[test]
 fn a_long_subject_and_a_long_line() {
     with_each_git(|git| {
@@ -598,10 +598,12 @@ fn a_long_subject_and_a_long_line() {
         let run = repo.register(&["blame", "f.txt"]);
         let expected = line(&first, "-", 1, 1, "one") + &line(&second, "-", 2, 1, &long);
         assert!(run.ok().out() == expected);
-        let commits = [
-            commit(&first, &subject, &[], &[]),
-            commit(&second, "Second", &[], &[]),
-        ];
+        let kept = quote(&subject[..4_096]);
+        let cut = commit(&first, &subject[..4_096], &[], &[]);
+        let is_cut = format!("\"subject\":{kept},\"subjectIsCut\":true,");
+        let cut = cut.replace(&format!("\"subject\":{kept},"), &is_cut);
+        assert!(cut.contains(&is_cut));
+        let commits = [cut, commit(&second, "Second", &[], &[])];
         let hunks = [
             (1, 1, first.as_str(), 1, "f.txt"),
             (2, 1, &second, 2, "f.txt"),
@@ -609,6 +611,9 @@ fn a_long_subject_and_a_long_line() {
         let run = repo.register(&["blame", "f.txt", "--json"]);
         let expected = document("f.txt", "", &hunks, &[&commits[0], &commits[1]]);
         assert!(run.ok().out() == expected);
+        let run = repo.register(&["show", &first]);
+        let heading = format!("{}  {}…\n", &first[..12], &subject[..4_096]);
+        assert!(run.ok().out().starts_with(&heading));
     });
 }
 

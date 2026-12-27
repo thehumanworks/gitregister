@@ -27,6 +27,7 @@ mod machines;
 mod make;
 mod measure;
 mod measure_verify;
+mod messages;
 mod naming;
 mod outcome;
 #[path = "../../../host/tests/support/outer.rs"]

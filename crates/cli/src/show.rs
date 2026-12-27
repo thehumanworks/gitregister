@@ -14,7 +14,7 @@ use register_host::{Host, Layout, StoreError};
 use register_render::shown::{Start, start_of};
 
 use crate::advice;
-use crate::code::{Code, Told};
+use crate::code::{Code, Known, Told};
 use crate::content::{Content, contents, has_moved};
 use crate::machine::Machine;
 use crate::output::Answer;
@@ -54,12 +54,14 @@ pub struct Sessions {
     pub named: Vec<NamedSession>,
     /// Whether its message names more sessions than are read.
     pub names_more: bool,
+    /// Whether its message is too large to be read, so that nobody knows which sessions it names.
+    pub is_unread: bool,
 }
 
 impl Sessions {
     /// Whether the commit can have more sessions than these.
     pub fn may_be_incomplete(&self) -> bool {
-        self.answer.newer_format || self.names_more
+        self.answer.newer_format || self.names_more || self.is_unread
     }
 
     /// The same, or whether there can be more to know about one of them.
@@ -194,6 +196,7 @@ pub fn read(
                 withdrawn: pairs.iter().filter(|pair| pair.withdrawn()).count(),
                 named: named_sessions(ledger, &commit.id, said),
                 names_more: said.names_more,
+                is_unread: commit.known == Known::Unread,
             }
         });
         answers.collect()

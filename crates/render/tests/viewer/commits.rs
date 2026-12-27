@@ -538,6 +538,7 @@ fn a_commit_that_is_not_here_is_said_to_be_that() {
     let answer = answer(Vec::new());
     let full = "1".repeat(40);
     for (known, words) in [
+        (Known::Unread, "(its message is too large to be read)"),
         (Known::Absent, "(not in this clone)"),
         (
             Known::NotAsked,
