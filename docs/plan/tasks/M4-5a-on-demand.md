@@ -81,6 +81,14 @@ In the same copy; the rebase onto the purge comes after it. The auditor's probes
 
 Files, more than before: `crates/host/src/transport/fetch.rs` and its tests in `crates/host/tests/`; `crates/cli/src/help.rs` and the table test for one line.
 
+## Round 3, after the second audit (2026-12-27)
+The audit is `docs/plan/reviews/M4-5a-audit-round2.md` (FIX, one narrow finding; the four faults of round 1 are closed, 14 of 14 breaks caught, no changed expectation bent). DECISIONS D93 has points 5 to 7.
+1. **D93 point 5** (finding 1, both ways): after a fetch of a session's ref the transport compares the commit that Git wrote for the fetched ref with the commit of the look. Another commit is `Moved`: what came is removed, and the remote is looked at again. So a child of the looked commit (the audit's case a) and a fetch beside an old state that only the code repository has (case b) leave nothing. If Git cannot be asked what it wrote for the fetched ref in the form the transport uses, stop and say which form would be needed. Tests first: the auditor's schedule as a test (the four commits, the three connections, the four starting states; `git fsck --unreachable --no-reflogs` names nothing after each of the 256, or a sampled set in the fast gate and all with `GITREGISTER_TESTS=whole`).
+2. **D93 point 6** (finding 3): the ledger's file name leaves the sentence and `error`. If `fetch` and `sync` print it through the same function, change it for all three and adapt their tests, saying which.
+3. **Known gaps in the report**, as D93 point 7 and M7-5 items 114 and 115 have them: extra objects in a pack; a ledger's commit that is away and back; a `sync` beside a removal.
+4. **After the purge has landed** (the architect says when): the rebase onto it; `remove_unreferenced` then has D89's look for a gc at work, and the auditor's table of a `--fetch` at every call of another command is run again.
+Evidence: filtered tests on macOS, the gate on Linux after the last edit, the report on top of the report file.
+
 ## Out of scope
 
 Fetching all transcripts, `show --fetch`, `sync --after-push` (M4-5b), ssh and http(s).
