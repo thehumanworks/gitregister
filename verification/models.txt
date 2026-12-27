@@ -18,3 +18,6 @@ full verification/models/purge/Purge.tla Purge.starts.cfg 5650000 TypeOK Finishe
 full verification/models/purge/Purge.tla Purge.full.cfg 4420000 TypeOK FinishedHereIsGoneHere FinishedEverywhereIsNowhere DoneThereIsGoneThere OwedIsRemembered WhatStaysThereIsSaid WhatIsHeldIsSaid OtherSessionStays NothingUnasked PurgedStaysAway
 full verification/models/purge/Purge.tla Purge.fair.cfg 46000 CommandsEnd APurgeIsFinished OwedIsDone EveryCloneLearns ALatePushIsUndone
 full verification/models/purge/Purge.tla Purge.push.cfg 32000 CommandsEnd APurgeIsFinished OwedIsDone ALatePushIsUndone
+fast verification/models/drain/Drain.tla Drain.cfg 62000 TypeOK OneWriter NoEventIsLost NothingIsWrittenTwice AnEntryHasItsSnapshot NoLinkWithoutItsSession OnlyFailuresCount AHookNeverWaits AnAnswerSaysWhatItLacks QuietQueueIsDecided ADrainIsBounded ADrainEnds EveryEventIsDecided
+full verification/models/drain/Drain.tla Drain.full.cfg 4950000 TypeOK OneWriter NoEventIsLost NothingIsWrittenTwice AnEntryHasItsSnapshot NoLinkWithoutItsSession OnlyFailuresCount AHookNeverWaits AnAnswerSaysWhatItLacks QuietQueueIsDecided ADrainIsBounded
+full verification/models/drain/Drain.tla Drain.ends.cfg 101000 TypeOK ADrainEnds EveryEventIsDecided
