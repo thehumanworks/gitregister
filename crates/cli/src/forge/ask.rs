@@ -45,7 +45,7 @@ pub struct Merged {
 }
 
 /// A list that a forge gives page by page.
-enum List<T> {
+pub(super) enum List<T> {
     NotThere,
     Items { items: Vec<T>, is_cut: bool },
 }
@@ -240,7 +240,7 @@ impl<'a, M: Machine> Questions<'a, M> {
     }
 
     /// All pages of a list, up to the most that are read. A first answer with one of the statuses says that there is none.
-    fn list<T>(
+    pub(super) fn list<T>(
         &mut self,
         question: impl Fn(usize) -> String,
         not_there: &[u16],
@@ -265,12 +265,12 @@ impl<'a, M: Machine> Questions<'a, M> {
         Ok(List::Items { items, is_cut })
     }
 
-    fn get(&mut self, question: &str) -> Result<Answer, String> {
+    pub(super) fn get(&mut self, question: &str) -> Result<Answer, String> {
         let answer = ask(self.machine, self.project, Method::Get, question, "");
         answer.map_err(|error| format!("{error}."))
     }
 
-    fn expect_done(&self, answer: &Answer) -> Result<(), String> {
+    pub(super) fn expect_done(&self, answer: &Answer) -> Result<(), String> {
         let (host, status) = (self.project.host(), answer.status);
         let why = match status {
             200 => return Ok(()),
@@ -292,7 +292,7 @@ impl<'a, M: Machine> Questions<'a, M> {
     }
 
     /// The words for an answer that is not what the question asks for.
-    fn odd(&self) -> String {
+    pub(super) fn odd(&self) -> String {
         format!(
             "{} gave an answer that gitregister does not understand. Check that it is a {}; 'register.forge' says otherwise.",
             self.project.host(),

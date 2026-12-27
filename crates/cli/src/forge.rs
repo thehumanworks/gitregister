@@ -1,6 +1,7 @@
 //! `forge`: what is asked of GitHub or GitLab, only when somebody runs it (ARCHITECTURE section 5.11).
 
 mod ask;
+pub mod comment;
 mod page;
 mod sync;
 
@@ -40,6 +41,23 @@ pub fn sync(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Ans
         Ok(found) => Answer {
             json: page::json(&found, asked),
             ..Answer::done(page::lines(&found, asked, program))
+        },
+        Err(problem) => Answer::failed(problem),
+    }
+}
+
+/// The answer of `gitregister forge comment`.
+pub fn comment(machine: &mut impl Machine, asked: &comment::Asked<'_>, program: &str) -> Answer {
+    let done = enter_store(machine, program).and_then(|layout| {
+        let project = project(machine, &layout, asked.remote, program)?;
+        let remotes = remotes(machine).map_err(|error| advice::of_host(&error, program))?;
+        let remote = remote(&remotes, asked.remote)?;
+        comment::keep(machine, &layout, &project, remote.as_str(), asked, program)
+    });
+    match done {
+        Ok(done) => Answer {
+            json: comment::json(&done, asked),
+            ..Answer::done(comment::lines(&done, asked, program))
         },
         Err(problem) => Answer::failed(problem),
     }

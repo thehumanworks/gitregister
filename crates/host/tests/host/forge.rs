@@ -272,6 +272,38 @@ write-out"#;
     assert_eq!(answer, Ok(Answer { status: 201, body }));
 }
 
+// REQ-FORGE-001, REQ-FORGE-002: a deletion has no body, and neither has its answer.
+#[test]
+fn a_deletion_is_sent_as_one() {
+    let deleted = Answer {
+        status: 204,
+        body: Vec::new(),
+    };
+    for (project, program) in [(github(), "gh"), (gitlab(), "glab")] {
+        let mut host = FakeHost::new();
+        let mut args = own(program, project.host()).1;
+        args[4] = "DELETE";
+        let printed = b"HTTP/2.0 204 No Content\r\nX: y\r\n\r\n";
+        host.expect(Call::run(program, &args, b""), output(0, printed));
+        let answer = ask(&mut host, &project, Method::Delete, "x/y", "");
+        assert_eq!((host.unexpected(), host.missing()), (&[][..], 0));
+        assert_eq!(answer, Ok(deleted.clone()));
+    }
+    let bearer = format!("Authorization: Bearer {WRITTEN}");
+    let private = format!("PRIVATE-TOKEN: {WRITTEN}");
+    for (project, variable, url, header) in [
+        (github(), "GH_TOKEN", OF_GITHUB, bearer),
+        (gitlab(), "GITLAB_TOKEN", OF_GITLAB, private),
+    ] {
+        let input = configuration(url, &header);
+        let input = input.replace("write-out", "request = \"DELETE\"\nwrite-out");
+        let sent = (Method::Delete, "");
+        let printed = output(0, b"\n204");
+        let answer = with_curl(&project, &[(variable, TOKEN)], sent, &input, printed);
+        assert_eq!(answer, Ok(deleted.clone()));
+    }
+}
+
 // REQ-NFR-006: a line end in a token would be another option of `curl`, or another header.
 #[test]
 fn a_token_with_other_signs_is_refused() {

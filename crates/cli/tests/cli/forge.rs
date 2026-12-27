@@ -60,6 +60,8 @@ fn a_commit_that_is_linked_while_the_lock_is_waited_for_is_left_as_it_is() {
         if let Some(mut other) = theirs.take() {
             within.add(vec![linked(&commit, THEIRS, &["tool-commit"], None)]);
             other.unlock(&lock).unwrap();
+            // The pause of the product lasts longer than another test's program can keep the lock, and this one takes no time.
+            within.wait_for_lock();
         }
     }));
 

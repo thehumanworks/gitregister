@@ -3,6 +3,9 @@
 //! What is made of a URL here has no name or password of the user in it, and nothing but plain signs: it goes into a request
 //! that has a token beside it.
 
+pub mod comments;
+pub mod keeping;
+pub mod mark;
 pub mod question;
 
 use std::fmt;
@@ -163,7 +166,13 @@ impl Project {
 
     /// The whole address of a question.
     pub fn url(&self, question: &str) -> String {
-        format!("{}/{question}", self.api())
+        match self.forge {
+            // The other API of a GitHub Enterprise stands beside this one, and that of github.com below the same name.
+            Forge::GitHub if question == comments::GRAPHQL && !self.is_public() => {
+                format!("https://{}/api/{question}", self.host)
+            }
+            _ => format!("{}/{question}", self.api()),
+        }
     }
 }
 

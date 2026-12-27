@@ -7,6 +7,7 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use crate::notes;
 use crate::transport::script;
 use crate::{Sandbox, text};
 
@@ -75,11 +76,11 @@ impl Product {
 /// A forge that answers from files.
 pub struct Forge {
     pub product: Product,
-    dir: PathBuf,
+    pub(crate) dir: PathBuf,
 }
 
 /// The first of these programs on the `PATH` of the test, as a word of the shell.
-fn tool(name: &str) -> String {
+pub(crate) fn tool(name: &str) -> String {
     let path = std::env::var_os("PATH").expect("the test has a PATH");
     let found = std::env::split_paths(&path).map(|dir| dir.join(name));
     let found = found.into_iter().find(|file| file.is_file());
@@ -87,7 +88,7 @@ fn tool(name: &str) -> String {
     quoted(&found)
 }
 
-fn quoted(path: &Path) -> String {
+pub(crate) fn quoted(path: &Path) -> String {
     format!("'{}'", text(path).replace('\'', r"'\''"))
 }
 
@@ -146,9 +147,21 @@ say_body() {{
     fn own_program(&self, program: &str) -> String {
         let cat = tool("cat");
         let rest = format!(
-            r#"{cat} >> "$dir/input"
+            r#"input=$({cat})
+printf '%s' "$input" >> "$dir/input"
 [ ! -f "$dir/unreachable" ] || exit 1
-for arg; do question=$arg; done
+method=GET previous=
+for arg; do
+    [ "$previous" != --method ] || method=$arg
+    previous=$arg question=$arg
+done
+if act "$method" "$question" "$input"; then
+    [ "$way" != lost ] || exit 1
+    if [ "$way" = words ]; then printf '%s' "$answer"; exit 0; fi
+    printf 'HTTP/2.0 %s Words\r\nServer: stand-in\r\n\r\n%s' "$status" "$answer"
+    [ "$status" -lt 400 ]
+    exit
+fi
 find_answer "$question"
 if [ -f "$at/bare" ]; then say_body; exit 0; fi
 [ -f "$dir/no-status-line" ] || printf 'HTTP/2.0 %s Words\r\n' "$status"
@@ -157,11 +170,11 @@ say_body
 [ "$status" -lt 400 ]
 "#
         );
-        self.start(program) + &rest
+        self.start(program) + &notes::act() + &rest
     }
 
     fn curl(&self) -> String {
-        let (cat, api) = (tool("cat"), self.product.api());
+        let (cat, sed, api) = (tool("cat"), tool("sed"), self.product.api());
         // The API of another host than the public one.
         let other = match self.product {
             Product::GitHub => "https://*/api/v3/",
@@ -170,23 +183,35 @@ say_body
         let rest = format!(
             r#"input=$({cat})
 printf '%s\n--\n' "$input" >> "$dir/input"
-url=
+url= method=GET sent=
 while IFS= read -r line; do
-    case $line in 'url = "'*) url=${{line#url = \"}}; url=${{url%\"}} ;; esac
+    case $line in
+        'url = "'*) url=${{line#url = \"}}; url=${{url%\"}} ;;
+        'request = "'*) method=${{line#request = \"}}; method=${{method%\"}} ;;
+        'data-raw = "'*) sent=${{line#data-raw = \"}}; sent=${{sent%\"}} ;;
+    esac
 done <<END
 $input
 END
 case $url in
-    '{api}/'*) find_answer "${{url#'{api}/'}}" ;;
-    {other}*) find_answer "${{url#{other}}}" ;;
+    '{api}/'*) question=${{url#'{api}/'}} ;;
+    {other}*) question=${{url#{other}}} ;;
     *) printf '\n000'; exit 6 ;;
 esac
 [ ! -f "$dir/unreachable" ] || {{ printf '\n000'; exit 6; }}
+# A backslash stands before a sign that means something in the configuration.
+sent=$(printf '%s' "$sent" | {sed} 's/\\\(.\)/\1/g')
+if act "$method" "$question" "$sent"; then
+    [ "$way" != lost ] || {{ printf '\n000'; exit 28; }}
+    printf '%s\n%s' "$answer" "$status"
+    exit 0
+fi
+find_answer "$question"
 say_body
 printf '\n%s' "$status"
 "#
         );
-        self.start("curl") + &rest
+        self.start("curl") + &notes::act() + &rest
     }
 
     /// A line of the shell that runs whenever somebody asks, before the answer.

@@ -61,7 +61,7 @@ impl Project {
     }
 }
 
-fn paged(list: &str, page: usize) -> String {
+pub(super) fn paged(list: &str, page: usize) -> String {
     format!("{list}?per_page={PAGE}&page={page}")
 }
 
@@ -165,15 +165,20 @@ pub fn read_commits(
     commits.collect()
 }
 
-fn list(answer: &[u8]) -> Result<Vec<Json>, NotUnderstood> {
-    match parse(answer, ANSWER) {
-        Ok(Json::Array(items)) => Ok(items),
+/// The value that an answer is.
+pub(super) fn value(answer: &[u8]) -> Result<Json, NotUnderstood> {
+    parse(answer, ANSWER).map_err(|_| NotUnderstood)
+}
+
+pub(super) fn list(answer: &[u8]) -> Result<Vec<Json>, NotUnderstood> {
+    match value(answer)? {
+        Json::Array(items) => Ok(items),
         _ => Err(NotUnderstood),
     }
 }
 
 /// A number that a record can hold.
-fn number(value: Option<&Json>) -> Result<u64, NotUnderstood> {
+pub(super) fn number(value: Option<&Json>) -> Result<u64, NotUnderstood> {
     let number = value.and_then(Json::as_u64);
     let number = number.filter(|number| (1..=MAX_INT).contains(number));
     number.ok_or(NotUnderstood)
