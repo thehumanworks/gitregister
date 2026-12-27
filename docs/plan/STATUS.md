@@ -6,6 +6,7 @@ Updated: 2026-12-27
 
 | Item | State |
 |---|---|
+| `M3-20`, round 4 | Reported 2026-12-27: only the place of what waited is carried into the next turn, and `state/tried` says whether it waits, as in the model; a property test with two drains that take turns. All four rounds are joined onto `dev` in `.work/accept-m320d`; the acceptance runs on the Mac and on Linux and a re-audit are in work. Two older ways in which a link is late were found by the new property and are M7-5 items 86 and 87, for `M3-21` |
 | `dev` on Linux, with `forge sync` | 2026-12-27: the fast gate and every end-to-end test (23 test programs, the forge tests among them) pass on the Linux build machine at `95b9da6` |
 | `M5-7` (`why`), audit of rounds 1 and 2 | 2026-12-27: BLOCK (`docs/plan/reviews/M5-7-audit.md`). `exact` was said for the text of a file that a Codex call deleted, for a file with the same name in another directory, for the other file of a call that wrote several, and for a call made after the commit; four of the five are what the specification said. Decided as D79 (ARCHITECTURE §5.7 step 3 as five rules, FORMATS §8); round 3 is with the implementer in `.work/accept-m57b` |
 | `M5-11` (memory of messages), round 2 | Reported 2026-12-27: the module is gone, every row of the table under 18 MB. Joined onto `dev` in `.work/accept-m511` (two conflicts in the host crate and one line in `forge sync` for the new answer `Unread`, by the architect); acceptance run in work |
