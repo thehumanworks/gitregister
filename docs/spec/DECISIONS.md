@@ -1196,3 +1196,21 @@ Item 86 is the code's alone (a failure is remembered for the whole drain, where 
 **Alternatives** to point 1: every writer that brings content of a session writes a file of its own before it asks the ledger, and a removal ends itself when the store is clean and no such file is there (holds in the model of the store, 700,381 states; more to build in the path of every capture, and the trace of the events stays); accept both traces (the event has no content, the objects do).
 
 **Consequences.** Packet `M4-8` is rewritten (smaller: no announcement of a removal). `M4-4a` lands as it is: its test `without_locks_a_purge_of_what_is_not_here_is_finished` expects status 0 and no file and changes with `M4-8`; until then a purge without locks can say "finished" over the first trace. `M2-9` and `M3-22` get a section each. `scrub` and `check --policy transcripts --fetch` fetch a transcript as `transcript --fetch` does, and D93 point 4 says nothing of them: `M4-4b` and `M5-5` take the rule of point 6 as it stands when they are built.
+
+## D96. A pack that Git refuses is tried beside nothing, and the walk reads what it walks (2026-12-27)
+
+D95 is kept for the round 2c of the model `comment`, which is at work.
+
+**Found by** the audit of M4-4a, round 5 (`docs/plan/reviews/M4-4a-purge-audit-round5.md`, finding 1 and case B), with both Gits: all objects loose and in one good pack without its index, one loose blob empty. `index-pack` compares each object with the copy that the store has and stops at the damaged one ("cannot read existing object info"), so the good pack counted as refused. `git rev-list --objects` only asks whether a blob is there, so the walk of D90 succeeded, and `repair --nothing-running` removed the pack: the session's transcript was gone. A `git gc` that is killed between its two renames leaves exactly this pack beside the loose copies. D90 as I wrote it was met to the letter.
+
+**Decision.**
+1. *A pack that Git refuses in the store is tried once more beside nothing*: the same `index-pack` with an empty object directory, so that Git compares with no copy. When that succeeds the pack is good and has its index; what the pack has is found before a loose copy, so the damaged copy no longer matters. This is done by every writer that gives a pack its index (D80), not by `repair --nothing-running` alone. A thin pack fails there as it should: no pack in the store is thin (a fetch completes it).
+2. *The walk of D90 reads what it walks*: the pack goes only when, with the pack set aside, every object that `git rev-list --objects` names can be read to its end. A blob that is there and cannot be read keeps the pack.
+3. *Every ref of the store counts, and its `HEAD`*, not only those of gitregister: the store is gitregister's own, but a ref that a person or a tool put there (the audit's case B) is somebody's work, and the product loses nobody's (REQ-NFR-004). What a killed writer left under `refs/register/tmp/` goes first, as before.
+4. The failure of `index-pack` stays no proof that a pack is damaged, and the command says what Git said (the host keeps Git's words for it: round 6 of M4-4a).
+
+**Costs.** `repair --nothing-running` beside such a pack reads the whole of what the refs lead to once; it is a person's command and rare. One more `index-pack` when Git refuses. A pack that is truly damaged beside refs that need it stays for good and is named at each `repair`, as with D90: taking it away is a person's decision.
+
+**Not closed.** A pack that is good in part: nothing takes single objects out of it. A damaged object that both the pack and no other place has is lost whatever is done. The store's model has the index as one step that succeeds or does not; the modeler says in round 7b whether the second try needs a step of its own.
+
+**Alternatives.** Reading the content in the walk alone (point 2 without point 1): the good pack of the audit's case would stay and never get its index. `git fsck` of the store: it also reads the code repository, which is the store's alternate.

@@ -78,6 +78,18 @@ The copy is `.work/accept-m44a` from now on (today's `dev` with rounds 1 to 4 jo
 
 Files, beyond the lists above: `crates/host/src/store_io/**` and `crates/host/tests/**` for points 1 to 3, `crates/cli/src/repair.rs`, `crates/cli/tests/cli/repair.rs`, `crates/cli/src/sync/command.rs` and the JSON view of `sync` for point 5.
 
+## Round 6, after the audit of round 5 (2026-12-27)
+The audit is `docs/plan/reviews/M4-4a-purge-audit-round5.md` (FIX); the decision is DECISIONS D96; ARCHITECTURE §5.1 has the changed sentences.
+1. **D96 point 1**: when Git refuses to make an index in the store, the host tries once more with an empty object directory in place of the store's (the index written to its place in the store). Tests first, both Gits: the audit's case E (a good pack, a loose blob empty; another with garbage) ends with the index made and `verify` passing, by plain `repair` and by any writer that gives a pack its index; a pack that is damaged itself is refused both ways.
+2. **D96 point 2**: the walk before a removal reads every object to its end with the pack set aside (your choice of plumbing, inside the host's closed list of commands and its limits; say which). Test: a damaged pack beside a ref whose blob is loose and damaged stays and is named, status 2.
+3. **D96 point 3**: the walk is over every ref of the store and its `HEAD`. The test that holds case B (`refs/heads/mine`) changes: the pack stays. A test for a ref of a remote's copy (finding 2: leaving out `refs/register/remotes/` must turn a test red).
+4. **Git's reason** (question 1, M7-5 item 112): the host keeps what `index-pack` says, and `repair` prints it through `cut_words`. `crates/host/src/real.rs` is on the list for this alone; the lock's file is lent as you proposed. The test that holds "what it said is not known" changes.
+5. **Advice beside a pack that waits** (finding 4): while a pack waits for its index, `repair` does not say that the ledger or a session is missing and names no `update-ref -d`; it says that the pack waits and for how long at most. **`doctor`** (finding 5) names the pack and the gc file, as D80 says.
+6. **Tests for two breaks** (finding 6): a pack with `WhyNot::Failed` stays on a person's word too. For the first look for a gc: a test if an input can show it, else say why not.
+7. **The sampled lock requests** (finding 3) start at 1 with a step of 5, and the comment says what is tried.
+8. **The three hook tests** that failed once on Linux (`install::news::every_commit_of_a_session_that_a_search_found_is_linked`, `install::rewritten::an_amended_commit_has_the_session_of_the_old_one`, `install::rewritten::commits_that_wait_for_a_transcript_pass_the_session_on`) use the helper `drains()` of `install/squashed.rs`, as the auditor proposes; what they expect of the ledger does not change.
+Files, beyond the lists above: `crates/host/src/real.rs` (point 4), `crates/cli/src/doctor/**` (point 5), `crates/cli/tests/cli/install/**` (point 8). Evidence: the gate on Linux after the last edit; a hand trial of case E with both Gits; the report on top of the report file. The purge lands before `M4-8`.
+
 ## Out of scope
 
 `scrub` (M4-4b), removing anything from a forge's own storage, the agent's session file, `status` and `doctor` beyond the one count.
