@@ -195,5 +195,7 @@ Must not change: formats (`docs/spec/FORMATS.md` is the architect's: a format qu
 
 111. **A purge that a new clone hears of, beside a first capture of that session, without locks** (store model round 7, row 24; DECISIONS D94 "Not closed"): a clone that learns of a session and of its purge in the same merge writes no `purging/` file, and an `import` or a hook's drain that captures that very session there at that moment leaves its objects with no file that says so (17 states, no kill). Accepted: a file for every purge that a new clone hears of would make each such clone need `repair --nothing-running`. To do: say it in the guide, or let the capture look for the tombstone once more after its objects.
 
+112. **Git's reason when it makes no index** (the implementer of M4-4a, round 5, 2026-12-27): `crates/host/src/real.rs` lends the lock's file to a writing Git as its standard error, so what `index-pack` says is lost, and `repair` prints "what it said is not known" beside a pack that stays. Lend the file as standard input for `index-pack`, as a fetch does already, and print Git's words through `cut_words`. Beside it: with a good pack without its index, `repair` still advises to delete the session's ref and to import again, which loses what a later `repair` would bring back; and `doctor` counts `gc.pid` and `gc.pid.lock` as locks and advises `repair`, which then only names them. Both advices are to be made true.
+
 ## Out of scope
 New commands or flags. Performance work (M7-1). Linux (M7-4).
