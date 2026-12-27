@@ -86,5 +86,15 @@ The rule of point 16 holds as decided and built; D91 point 3 as first worded fai
 19. `a_clone_that_holds_back_counts_as_another_does` (new, `// model: Comment.TheLastRunWins`): the number of a clone that holds a session back equals that of a clone which has the same ledger without the records of that session that no remote has or gets, and holds nothing back (ARCHITECTURE §5.11, "In one sentence"). It needs no run and no page. See it fail with each of the three wrong counts (rows 52 to 54 of the report).
 20. `the_last_run_wins` also runs in the world with a held session; it excepts a text that another clone's run left because of a comment that has been taken off since (row 47).
 
+## Part C, after the audit of part B (2026-12-27)
+The audit is `docs/plan/reviews/M5-10a-partB-audit.md` (FIX). Findings 1, 2 and the edited text of finding 6 change the rule of D91 point 5 and go to the model `comment` first (round 2c); they are part D and are not built before the architect says so. Part C, now:
+21. **The sentence is said for every comment that stays** (finding 3): when a comment of its own that stays after the run (the kept one, or a second one that stays) shows a link of a session that this clone holds back, the sentence of point 10 is said, once. Test by name: a newer second comment, the first shows the link of a session that was shared and then marked private.
+22. **The sentence says what is true** (finding 4): not "which a remote has" but: "It shows a link of a session that this clone holds back, which this clone cannot take off: a remote has it, or another clone wrote it. Delete the comment on <request> and run this command again to take it off; others can show it again." ARCHITECTURE §5.11 has the changed sentence.
+23. **The line about two comments that stay after `created`** (finding 5) gets a test that fails without it.
+24. **A withdrawal or a tombstone of a held session counts only when it goes** (finding 6): to a remote that is shared with (§5.5), as §5.11 says ("that goes to that remote"); a remote whose copy has the link and that is not shared with does not make it count. Test: the auditor's case J (2 records stay 2).
+25. **A head over 64 KiB** (finding 6) is refused with its own limit in the sentence.
+26. **`the_last_run_wins`, the excuse of row 47** is narrowed to the runs of other clones (the auditor: it passes so; without any excuse it fails at seed 4).
+Evidence as before: filtered tests on macOS, the gate on Linux after the last edit, the 200,000 cases once more after point 26, the report on top of the report file.
+
 ## Out of scope
 The pipeline files (M5-10b). Review threads, status checks, labels. A live run against a real forge (the owner's decision).
