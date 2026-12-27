@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use register_cli::Machine;
 use register_host::fake::FakeHost;
+use register_host::forge::Bounds;
 use register_host::{
     EntryKind, HookPlace, Host, HostError, Layout, Listing, Locked, Metadata, Output, RealHost,
     Removal, Repo,
@@ -23,6 +24,9 @@ pub enum Fault {
     /// The process ends when the call is done, and does not see the answer.
     EndsAfter,
 }
+
+/// What a forge answers to the last argument of a program that asks it.
+type OnQuestion = Box<dyn FnMut(&str) -> Output>;
 
 /// What another program does at a call about a file, given its path.
 type OnPath = Box<dyn FnMut(&str)>;
@@ -71,6 +75,8 @@ pub struct Disturbed {
     /// Whether the filesystem has no locks.
     pub without_locks: bool,
     pub pauses: usize,
+    /// What a forge answers. Without it nothing may ask one.
+    pub forge: Option<OnQuestion>,
     /// What happens while a pause lasts.
     pub instead_of_pause: Option<Box<dyn FnMut()>>,
     /// What another program does before each `fast-import`.
@@ -147,6 +153,7 @@ impl Disturbed {
             has_no_random_source: false,
             without_locks: false,
             pauses: 0,
+            forge: None,
             instead_of_pause: None,
             meanwhile: None,
             before_lock: None,
@@ -382,6 +389,18 @@ impl Host for &mut Disturbed {
     fn run(&mut self, program: &str, _: &[&str], _: &[u8]) -> Result<Output, HostError> {
         assert_eq!(self.lacks, Some(program), "ran {program}");
         failed("run", program)
+    }
+
+    fn run_within(
+        &mut self,
+        program: &str,
+        args: &[&str],
+        _: &[u8],
+        _: Bounds,
+    ) -> Result<Output, HostError> {
+        let forge = self.forge.as_mut();
+        let forge = forge.unwrap_or_else(|| panic!("asked a forge with {program}"));
+        Ok(forge(args.last().unwrap()))
     }
 
     fn spawn_detached(&mut self, args: &[&str]) -> Result<(), HostError> {

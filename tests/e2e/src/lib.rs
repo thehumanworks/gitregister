@@ -22,6 +22,7 @@ use std::path::PathBuf;
 
 mod agent;
 pub mod fake;
+pub mod forge;
 pub mod html;
 pub mod json;
 pub mod killing;

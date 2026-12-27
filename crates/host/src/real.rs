@@ -12,7 +12,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use register_core::sync::transport::Operation;
 
 use crate::discover::Asked;
-use crate::environment::{Environment, git_dir_option, store_options};
+use crate::environment::{Environment, OWN_GIT, git_dir_option, store_options};
+use crate::forge::{self, Bounds};
 use crate::process::{Lent, capture, capture_with};
 use crate::reader::{Question, Readers};
 use crate::{
@@ -254,6 +255,18 @@ impl RealHost {
         self.cwd.join(path)
     }
 
+    /// The command for a program that is not Git.
+    fn other(&self, program: &str, args: &[&str]) -> Result<Command, HostError> {
+        let file = self.environment.find_program(program, &self.cwd);
+        let file = file.ok_or_else(|| HostError::ProgramNotFound {
+            program: program.to_string(),
+        })?;
+        let mut command = Command::new(file);
+        self.environment.without_repository(&mut command);
+        command.args(args).current_dir(&self.cwd);
+        Ok(command)
+    }
+
     /// The open lock of the store, while this host has it. A Git that writes to the store is lent it. So the lock lasts
     /// until that Git has ended, also when this process is killed before (DECISIONS D31). The file is open for reading
     /// only, so nothing that Git prints gets into it.
@@ -337,16 +350,22 @@ impl Host for RealHost {
     }
 
     fn run(&mut self, program: &str, args: &[&str], stdin: &[u8]) -> Result<Output, HostError> {
-        let file = self
-            .environment
-            .find_program(program, &self.cwd)
-            .ok_or_else(|| HostError::ProgramNotFound {
-                program: program.to_string(),
-            })?;
-        let mut command = Command::new(file);
-        self.environment.without_repository(&mut command);
-        command.args(args).current_dir(&self.cwd);
-        capture(command, program, stdin)
+        capture(self.other(program, args)?, program, stdin)
+    }
+
+    fn run_within(
+        &mut self,
+        program: &str,
+        args: &[&str],
+        stdin: &[u8],
+        bounds: Bounds,
+    ) -> Result<Output, HostError> {
+        let mut command = self.other(program, args)?;
+        // These are for a Git of gitregister alone, and the program can run Git for the user.
+        for name in [OWN_GIT, "GIT_NO_REPLACE_OBJECTS", "GIT_NO_LAZY_FETCH"] {
+            command.env_remove(name);
+        }
+        forge::capture_within(command, program, stdin, bounds)
     }
 
     fn spawn_detached(&mut self, args: &[&str]) -> Result<(), HostError> {

@@ -23,6 +23,7 @@ mod content;
 mod doctor;
 pub mod drain;
 mod fetch;
+mod forge;
 pub mod help;
 mod hook;
 mod import;
@@ -322,6 +323,12 @@ fn answer<M: Machine>(
                 sync::command::run(machine, &asked, Limits::default(), program)
             })
         }),
+        Action::Forge => with_register(machine(), program, |machine| match forge_asked(request) {
+            Ok(asked) => up_to_date(machine, program, true, |machine, _| {
+                forge::sync(machine, &asked, program)
+            }),
+            Err(problem) => Answer::failed(format!("{problem} Run '{program} help forge'.")),
+        }),
         Action::Uninstall => with(machine(), program, |machine| {
             let asked = uninstall::Asked {
                 agents: request.has(&table::AGENTS),
@@ -344,7 +351,7 @@ fn directories<'r>(request: &'r Request<'_>) -> Vec<&'r Path> {
     directories.collect()
 }
 
-/// The commit and the session that a command is about.
+/// The two arguments of a command, such as a commit and a session.
 fn pair<'r>(request: &'r Request<'_>) -> (&'r str, &'r str) {
     let mut names = request
         .positionals
@@ -416,6 +423,22 @@ fn resolve_asked<'r>(request: &'r Request<'_>) -> Result<resolve::Asked<'r>, Str
         return Ok(asked);
     };
     Err(problem.to_string())
+}
+
+fn forge_asked<'r>(request: &'r Request<'_>) -> Result<forge::Asked<'r>, String> {
+    // What stands second depends on the first, which is `sync` alone so far.
+    let (what, range) = pair(request);
+    if what != "sync" {
+        return Err(format!(
+            "'{}' is nothing that 'forge' does: it knows 'sync'.",
+            repeated(what)
+        ));
+    }
+    Ok(forge::Asked {
+        range,
+        remote: text(request.values(&table::REMOTE).next()),
+        is_dry: request.has(&table::DRY_LINKS),
+    })
 }
 
 fn transcript_asked<'r>(

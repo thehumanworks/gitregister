@@ -7,6 +7,7 @@ use std::io::{ErrorKind, Read, empty};
 use register_cli::Machine;
 use register_core::ids::CommitId;
 use register_host::fake::FakeHost;
+use register_host::forge::Bounds;
 use register_host::{
     EntryKind, GitVersion, HookPlace, Host, HostError, Layout, Listing, Locked, Metadata,
     ObjectFormat, Output, RealHost, Repo,
@@ -276,6 +277,17 @@ impl<H: Host> Host for &mut With<H> {
     fn run(&mut self, program: &str, args: &[&str], stdin: &[u8]) -> Result<Output, HostError> {
         let host = self.note(format!("run {program} {}", args.join(" ")));
         host.run(program, args, stdin)
+    }
+
+    fn run_within(
+        &mut self,
+        program: &str,
+        args: &[&str],
+        stdin: &[u8],
+        bounds: Bounds,
+    ) -> Result<Output, HostError> {
+        let host = self.note(format!("run {program} {}", args.join(" ")));
+        host.run_within(program, args, stdin, bounds)
     }
 
     fn spawn_detached(&mut self, args: &[&str]) -> Result<(), HostError> {

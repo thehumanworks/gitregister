@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::ErrorKind;
 use std::path::Path;
 
+use crate::forge::Bounds;
 use crate::{
     DirEntry, EntryKind, Host, HostError, Listing, Locked, MAX_DIR_ENTRIES, Metadata, Output, Repo,
     code_commands, files,
@@ -22,7 +23,7 @@ pub enum Call {
         args: Vec<String>,
         stdin: Vec<u8>,
     },
-    /// [`Host::run`].
+    /// [`Host::run`] and [`Host::run_within`].
     Run {
         program: String,
         args: Vec<String>,
@@ -256,6 +257,16 @@ impl Host for FakeHost {
     fn run(&mut self, program: &str, args: &[&str], stdin: &[u8]) -> Result<Output, HostError> {
         self.begin();
         self.answer(Call::run(program, args, stdin), program)
+    }
+
+    fn run_within(
+        &mut self,
+        program: &str,
+        args: &[&str],
+        stdin: &[u8],
+        _: Bounds,
+    ) -> Result<Output, HostError> {
+        self.run(program, args, stdin)
     }
 
     fn spawn_detached(&mut self, args: &[&str]) -> Result<(), HostError> {

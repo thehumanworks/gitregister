@@ -2,6 +2,7 @@
 
 use std::io::ErrorKind;
 
+use crate::forge::Bounds;
 use crate::{HostError, Layout};
 
 /// The repository that a Git command works on.
@@ -98,8 +99,20 @@ pub trait Host {
     /// a caller that wrote, or that waited for somebody else who did, asks again and has nothing else to do: a new object is
     /// found, also when an earlier answer said that it is missing, and a name that begins with a ref is looked up again.
     fn git(&mut self, repo: Repo, args: &[&str], stdin: &[u8]) -> Result<Output, HostError>;
-    /// Runs another program: `gh`, `glab`, `curl`, `ps`.
+    /// Runs another program, such as `ps`.
     fn run(&mut self, program: &str, args: &[&str], stdin: &[u8]) -> Result<Output, HostError>;
+    /// Runs a program that asks a forge, for [`crate::forge::ask`]. It has the environment that this program was started
+    /// with, without what ties Git to a repository and what gitregister sets for a Git of its own. What it prints as errors is
+    /// lost. Past one of the bounds it is ended: the error is [`HostError::OutputTooLarge`], or
+    /// [`HostError::Io`] with the kind [`ErrorKind::TimedOut`].
+    fn run_within(
+        &mut self,
+        program: &str,
+        args: &[&str],
+        stdin: &[u8],
+        bounds: Bounds,
+    ) -> Result<Output, HostError>;
+
     /// Starts this binary in the background and does not wait for it.
     fn spawn_detached(&mut self, args: &[&str]) -> Result<(), HostError>;
     /// The content of a regular file, unless it is larger than `limit` bytes. A symbolic link to one is

@@ -7,7 +7,7 @@ use register_core::ids::{CommitId, SessionKey, Time};
 use register_core::ledger::{Content, Leaf, Ledger, LogicalLink, MODE_FILE, Pair};
 use register_core::message::{self, Said};
 use register_core::record::{
-    Body, Evidence, Link, LinkKind, Parsed, Record, RecordError, Rewrite, Void, parse,
+    Body, Evidence, Forge, Link, LinkKind, Parsed, Record, RecordError, Rewrite, Void, parse,
 };
 use register_core::resolve::{
     LeftOut, Origin, Reason, Resolution, Statement, gives_candidate, resolve,
@@ -817,4 +817,72 @@ fn an_origin_of_another_length_is_refused() {
     )
     .unwrap();
     assert_eq!((result.written.len(), result.left_out.len()), (1, 1));
+}
+
+/// `forge sync` with a request that has these commits.
+fn requested(ledger: &Ledger, keys: &[&str], range: &[u8]) -> Resolution {
+    let statement = Statement::Request {
+        forge: Forge::GitLab,
+        number: 7,
+        commits: &commits(range),
+    };
+    ask(ledger, &said(keys), statement)
+}
+
+// REQ-LINEAGE-004: each session of each commit of the request, with that commit as origin, and nothing guessed.
+#[test]
+fn the_commits_of_a_request_give_their_sessions() {
+    let ledger = ledger(&[
+        agent(2, A),
+        agent(2, B),
+        agent(3, A),
+        // Withdrawn at the origin, so it has no link that counts.
+        agent(4, C),
+        void(4, C),
+        void(HERE, B),
+    ]);
+    let resolution = requested(&ledger, &[], &[2, 3, 4, 5, 3]);
+    let tag = "forge:gitlab:7";
+    let expected = [line(A, tag, Some(2)), line(A, tag, Some(3))];
+    assert_eq!(written(&resolution), expected);
+    let left = resolution.left_out.iter().map(|one| {
+        let session = one.session.as_ref().map(SessionKey::as_str);
+        assert_eq!(one.evidence.tag(), tag);
+        (session, one.origin.clone().unwrap(), one.reason.as_str())
+    });
+    let expected = [
+        (Some(B), commit(2), "withdrawn"),
+        (None, commit(4), "no link for the origin"),
+        (None, commit(5), "no link for the origin"),
+    ];
+    assert_eq!(Vec::from_iter(left), expected);
+    assert_eq!(resolution.candidates, []);
+
+    // Again: all of it is recorded.
+    let again = requested(&after(&ledger, &resolution), &[], &[2, 3]);
+    assert_eq!(written(&again), []);
+    let reasons = again.left_out.iter().map(|one| one.reason);
+    let expected = [
+        Reason::AlreadyRecorded,
+        Reason::Withdrawn,
+        Reason::AlreadyRecorded,
+    ];
+    assert_eq!(Vec::from_iter(reasons), expected);
+}
+
+// REQ-LINEAGE-004: a commit that was pushed as it is, and is among those of its request. No merge made it, so it has nothing
+// from the others.
+#[test]
+fn a_request_that_has_the_commit_itself() {
+    let resolution = requested(&ledger(&[agent(2, A)]), &[], &[2, HERE, 3]);
+    assert!(resolution.written.is_empty() && resolution.from.is_empty());
+    let [left] = &resolution.left_out[..] else {
+        panic!("{:?}", resolution.left_out);
+    };
+    assert_eq!(
+        (&left.session, left.reason),
+        (&None, Reason::IsTheCommitItself)
+    );
+    let nothing = requested(&ledger(&[agent(2, A)]), &[], &[]);
+    assert!(nothing.written.is_empty() && nothing.left_out.is_empty());
 }

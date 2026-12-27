@@ -8,7 +8,7 @@ use crate::ids::{CommitId, SessionKey, Time};
 use crate::ledger::{Ledger, Pair};
 use crate::message::Said;
 use crate::query::{NamedSession, named_sessions};
-use crate::record::{Body, Evidence, Link, LinkKind, Record, RecordError};
+use crate::record::{Body, Evidence, Forge, Link, LinkKind, Record, RecordError};
 
 /// What the command line states about a commit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,6 +22,14 @@ pub enum Statement<'a> {
     },
     /// It was made from these commits, whatever its message names.
     Range(&'a [CommitId]),
+    /// It is the merge or squash commit of a request with these commits, as a forge says, whatever its message names. When it
+    /// is one of them itself, it has nothing from the others.
+    Request {
+        forge: Forge,
+        /// The number of the request, 1 to 2^53 - 1.
+        number: u64,
+        commits: &'a [CommitId],
+    },
 }
 
 /// A commit with sessions that it has a link to that counts, by session key.
@@ -35,7 +43,7 @@ pub struct Origin {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Written {
     pub session: SessionKey,
-    /// `Trailer`, `PatchId` or `Range`.
+    /// `Trailer`, `PatchId`, `Range` or `Forge`.
     pub evidence: Evidence,
     /// None for `Trailer`.
     pub origin: Option<CommitId>,
@@ -45,15 +53,16 @@ pub struct Written {
 /// An observation that is not recorded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeftOut {
-    /// None in one case: the range has the commit itself, and that has no session.
+    /// None in two cases: the range or the request has the commit itself, and that has no session; or a commit of the request
+    /// has no link that counts.
     pub session: Option<SessionKey>,
     pub evidence: Evidence,
     pub origin: Option<CommitId>,
     pub reason: Reason,
 }
 
-/// Why an observation is not recorded. Where several reasons hold it is the first of this list: the last two are the only
-/// ones that another command line would take away.
+/// Why an observation is not recorded. Where several reasons hold it is the first of this list. `CandidateNotAccepted` and
+/// `NotStated` are the only ones that another command line would take away.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reason {
     /// The origin is the commit.
@@ -68,6 +77,8 @@ pub enum Reason {
     CandidateNotAccepted,
     /// The user stated a range, and not that the message is right.
     NotStated,
+    /// The ledger has no link that counts for a commit of the request.
+    NoLinkForOrigin,
 }
 
 impl Reason {
@@ -80,6 +91,7 @@ impl Reason {
             Reason::AlreadyRecorded => "already recorded",
             Reason::CandidateNotAccepted => "candidate not accepted",
             Reason::NotStated => "not stated",
+            Reason::NoLinkForOrigin => "no link for the origin",
         }
     }
 }
@@ -91,11 +103,11 @@ pub struct Resolution {
     pub named: Vec<NamedSession>,
     /// The commits with an equal patch, each once, in the order given, with those of their sessions that did not come to them
     /// by an equal patch and that the commit does not have. Of several commits with one session, the one with the smallest ID
-    /// has it. Without such a session a commit is not among them. Empty with a range.
+    /// has it. Without such a session a commit is not among them. Empty with a range or a request.
     pub candidates: Vec<Origin>,
     /// The sessions of the candidates that more commits with an equal patch could give, and how many more.
     pub others: BTreeMap<SessionKey, usize>,
-    /// The commits of the range that have a session, each once, in the order given. Empty without a range.
+    /// The commits of the range or the request that have a session, each once, in the order given. Empty without either.
     pub from: Vec<Origin>,
     pub written: Vec<Written>,
     pub left_out: Vec<LeftOut>,
@@ -120,8 +132,21 @@ pub fn resolve(
             (None, Evidence::PatchId, refused, candidates)
         }
         Statement::Range(commits) => (Some(Reason::NotStated), Evidence::Range, None, commits),
+        Statement::Request {
+            forge,
+            number,
+            commits,
+        } => {
+            let evidence = Evidence::Forge(forge, number);
+            // A commit of the request itself was made by no merge, so the others are not its origins.
+            let itself = commits.iter().position(|origin| origin == commit);
+            let itself = itself.and_then(|at| commits.get(at..=at));
+            let commits = itself.unwrap_or(commits);
+            (Some(Reason::NotStated), evidence, None, commits)
+        }
     };
-    let is_range = matches!(statement, Statement::Range(_));
+    // The commits are named, by a person or by a forge.
+    let is_range = !matches!(statement, Statement::Message { .. });
     // A commit is no candidate for itself. A range that has it says something that cannot be recorded.
     let is_origin = |origin: &&CommitId| is_range || *origin != commit;
     let pairs = ledger.pairs_of_commit(commit);
@@ -188,10 +213,21 @@ pub fn resolve(
     if is_range && commits.contains(commit) && !has_sessions {
         left_out.push(LeftOut {
             session: None,
-            evidence,
+            evidence: evidence.clone(),
             origin: Some(commit.clone()),
             reason: Reason::IsTheCommitItself,
         });
+    }
+    if matches!(statement, Statement::Request { .. }) {
+        let mut told: BTreeSet<&CommitId> = origins.iter().map(|one| &one.commit).collect();
+        told.insert(commit);
+        let without = commits.iter().filter(|origin| told.insert(*origin));
+        left_out.extend(without.map(|origin| LeftOut {
+            session: None,
+            evidence: evidence.clone(),
+            origin: Some(origin.clone()),
+            reason: Reason::NoLinkForOrigin,
+        }));
     }
 
     let mut read = commits.iter().chain([commit]);

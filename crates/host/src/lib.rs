@@ -13,6 +13,7 @@ mod environment;
 mod error;
 pub mod fake;
 mod files;
+pub mod forge;
 mod host;
 pub mod log;
 mod process;

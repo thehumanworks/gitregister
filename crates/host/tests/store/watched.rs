@@ -1,6 +1,7 @@
 //! The real host with every call written down, and with one fault if a test asks for it.
 
 use register_core::plan::StorePlan;
+use register_host::forge::Bounds;
 use register_host::{
     Applied, EntryKind, Host, HostError, Layout, Limits, Listing, Locked, Metadata, Output,
     RealHost, Repo, Store, StoreError,
@@ -199,6 +200,16 @@ impl Host for Watched {
 
     fn run(&mut self, _: &str, _: &[&str], _: &[u8]) -> Result<Output, HostError> {
         panic!("the store runs no program but Git")
+    }
+
+    fn run_within(
+        &mut self,
+        _: &str,
+        _: &[&str],
+        _: &[u8],
+        _: Bounds,
+    ) -> Result<Output, HostError> {
+        panic!("the store asks no forge")
     }
 
     fn spawn_detached(&mut self, _: &[&str]) -> Result<(), HostError> {

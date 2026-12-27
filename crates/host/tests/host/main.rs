@@ -6,6 +6,7 @@ mod contract;
 mod deleted;
 mod discover;
 mod files;
+mod forge;
 mod git;
 mod links;
 mod lock;
