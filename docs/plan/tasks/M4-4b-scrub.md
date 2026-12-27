@@ -54,7 +54,7 @@ Must not change: the redaction code (`crates/kernel/src/redact*`, the detectors)
 10. `scripts/gate fast`; mutation check; hand trial in the report.
 
 ## From M4-5a (2026-12-27)
-`transcript --fetch` of a session with a scrubbed snapshot needs the note `here` in the session's `purging/` file before the fetch (DECISIONS D77), so that a run that is killed is finished later. This packet gives the constructor in `crates/core/src/sync/purge.rs` and adds the one line in `crates/cli/src/transcript/bring.rs`, with a test that kills the run between the fetch and the removal.
+`transcript --fetch` of a session with a scrubbed snapshot needs the note `here` in the session's `purging/` file before the fetch (DECISIONS D77), so that a run that is killed is finished later. This packet gives the constructor in `crates/core/src/sync/purge.rs` and adds the one line in `crates/cli/src/transcript/bring.rs`, with a test that kills the run between the fetch and the removal. Until then nothing cleans up reliably: a later `--fetch` removes what a killed run left only when it comes to hold the lock (audit of M4-5a, finding 5). The test therefore asks that `sync` and `repair` finish it too.
 
 ## Out of scope
 

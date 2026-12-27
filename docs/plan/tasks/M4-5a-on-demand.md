@@ -67,8 +67,19 @@ Two clones and a bare remote; A shares a session at level `all`; B has run `fetc
 8. `scripts/gate fast`; mutation check; hand trial in the report.
 
 ## After round 1 (2026-12-27; the report's two questions)
-1. *The scrub note of D77* is not built here: a `Purging` of the kind scrub with `here` cannot be made outside `crates/core/src/sync/purge.rs`. `M4-4b` gives the constructor and adds the one line in `crates/cli/src/transcript/bring.rs`. Until then a run that is killed between the fetch and the removal of a session with a scrubbed snapshot can leave objects without a ref in the store; the next `--fetch` of that session removes them. This stands in the report's known gaps and in M4-4b.
+1. *The scrub note of D77* is not built here: a `Purging` of the kind scrub with `here` cannot be made outside `crates/core/src/sync/purge.rs`. `M4-4b` gives the constructor and adds the one line in `crates/cli/src/transcript/bring.rs`. Until then a run that is killed between the fetch and the removal of a session with a scrubbed snapshot can leave objects without a ref in the store; a later `--fetch` of that session removes them only when it comes to hold the lock (not when the remote answers that it has no such ref), and no other command does (audit, finding 5). M4-4b closes it with the note.
 2. *A session of which the local ledger has no entry* is asked for at the remotes: yes. §5.5 has the remote's ledger fetched first when it moved (steps 2 to 4), so the entry can come with the question.
+
+## Round 2 (2026-12-27): after the audit of round 1 (`docs/plan/reviews/M4-5a-audit.md`) and DECISIONS D93
+In the same copy; the rebase onto the purge comes after it. The auditor's probes are in `.work/_scratch/audit-m45a/` (`probe.diff` and the outputs).
+1. *Finding 1* (D93 point 1): when Git brought another commit than the look saw, the answer is "moved", what was brought is removed, and the remote is looked at again. A test with the auditor's interleaving, once with the old state as a kept ref and once as the clone's own ref: afterwards the new state is kept and printed, or after the tries the command says so, and in both cases `git fsck --unreachable` of the store names nothing. Say whether `fetch` and `sync` have the same case with a ledger's commit, with a test either way; if they have, it is fixed in the same function.
+2. *Finding 2* (D93 point 2): Git's words go out of the sentence and out of `error`; they are shortened (`cut_words`) and printed as `Git:` lines on standard error. A test with an address that has a path and one with a credential.
+3. *Finding 3* (D93 point 3): `HostError::OutputTooLarge` while the tree is read is `refused (over a limit)` and the next remote is asked. The auditor's tree as a test, with an honest second remote whose transcript is printed.
+4. *Finding 4* (D93 point 4): without locks the command fetches nothing, says why and ends with status 2; nothing is asked of a remote. A test at both lock requests; the help page says it in a line.
+5. *Finding 6*: `an_honest_transcript_is_neither_refused_nor_sent_on` is made to fail when the command refuses at the first look, or the rows of `verification/models/README.md` name the tests that carry the promise; `a_purge_after_a_fetch_that_was_killed_leaves_nothing` is named there for what it tests (the purge's removal).
+6. The report gets a section for round 2 and loses the sentence that the next `--fetch` removes what a killed run left (finding 5).
+
+Files, more than before: `crates/host/src/transport/fetch.rs` and its tests in `crates/host/tests/`; `crates/cli/src/help.rs` and the table test for one line.
 
 ## Out of scope
 

@@ -42,6 +42,9 @@ Must not change: the drains (M3-22 has them), formats, `docs/**` other than your
 6. `doctor` and `status` with `refs/register/ledger.lock` there: both name it, `doctor` ends with status 2.
 7. Both Gits. `scripts/gate fast`; mutation check; hand trial in the report.
 
+## From the audit of M4-5a (2026-12-27, DECISIONS D93 point 4)
+`transcript --fetch` fetches nothing on a file system without locks, because a purge can run whole between its question for the tombstone and its fetch, and a run that is killed then leaves the transcript where nothing looks again (`.work/_scratch/audit-m45a/probe_without_locks.txt`). A question for the model `store`: is there a rule that holds `PurgedStaysAway` there, for example a note written before the fetch that every later command finishes? If one holds, this packet builds it and lifts the refusal; if none does, the refusal stays and the guide says so.
+
 ## Out of scope
 
 A purge that finishes by itself without locks (D89, alternatives). Two writers of `purging/<session id>` beyond the second read. A scrub's file without its tombstones.
