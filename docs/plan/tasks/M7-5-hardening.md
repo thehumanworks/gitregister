@@ -131,6 +131,9 @@ Must not change: formats (`docs/spec/FORMATS.md` is the architect's: a format qu
 72. **`why` looks at a session that a person unlinked** when a linked session started it (step 2 of §5.7 follows the parents alone). Decide whether a withdrawn link of the sub-agent itself takes it out.
 73. **`why` has no `historyIsCut`** as `blame` has; a shallow clone sets `mayBeIncomplete`. And when the five lines together are over Git's output limit the command is refused with a sentence that no test reaches.
 74. **Readings that the tests of M5-6 left open**: `hasMore` when `-n` ends the list and only commits that the filter drops follow; `rangeIsCut` for a range in a shallow clone that does not reach the end of its history; `-L` in other forms than `<start>,<end>`; whether `log` refuses a whole range when one commit's links are over the size limit.
+75. **`blame` can hold more than the bound when first lines are long** (M5-11, 2026-12-27): `git blame --porcelain` repeats the first line of each message; 40 messages of one line of 4 MB made `blame` hold 188 MB (905 MB before M5-11). The answer comes from the `blame` form. Measure, then bound it (a form that prints no summary, or reading the answer in parts).
+76. **The drain reads reflog subjects whole** (M5-11, read in the code, not measured): up to 10,000 reflog entries with `%gs`, and Git writes the whole first line of a message there; one commit with a line of 3 MB made a reflog of 3 MB. The drain runs behind a person's commits (REQ-NFR-004): measure what it holds, then cut what it reads.
+77. **The bound of 64 co-authors is in `cli`** and repeats the limit of 64 sessions of `core`; a property test holds the two together. `core::message::read` could take the bound itself.
 
 ## Out of scope
 New commands or flags. Performance work (M7-1). Linux (M7-4).

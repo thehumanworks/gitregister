@@ -43,5 +43,13 @@ Must not change: `crates/host/src/process.rs` (the host's limit stays), the form
 6. The number of Git processes for 1,000 commits with short messages grows by at most one (the size question), counted.
 7. `scripts/gate fast`; the end-to-end package; mutants of the changed lines.
 
+## Round 2 (2026-12-27, after the first report)
+1. `crates/cli/src/code/memory.rs` goes. Reserving and freeing blocks to push out what the allocator of macOS keeps rests on behaviour that nobody promises. In its place the answer of the Git that prints messages is read into a buffer that the reader owns for the whole command: reserved once from the weight of the group (known from `cat-file --batch-check`), emptied and used again for the next group, and made small again after a commit that was read alone. For this `crates/host/src/process.rs` and the host's interface are open to this packet for one addition: a form of running Git that fills a buffer of the caller. The limit, the threads and every other form stay as they are. Acceptance 1 is measured again without the module, with the hand samples over whole runs; if a row is over 64 MB then, report the numbers and what holds the memory, and do not put the module back.
+2. The two older end-to-end tests follow FORMATS section 8, which this packet makes true. `a_long_subject_and_a_long_line` (`blame.rs`) keeps its subject of 20,000 bytes and demands the cut form (4,096 bytes at a character boundary, `…`, `subjectIsCut` in the document); its comment "a subject has no largest length" goes. `a_subject_is_escaped_and_whole` (`log.rs`) takes a subject within the bound, so that "whole" and the escaping are still what it tests. No other existing end-to-end test changes.
+3. The words and the document of a message that cannot be read are as built; FORMATS section 8 has them now.
+4. The first 64 co-authors are the first 64 different valid addresses, as built.
+5. Mutants: `scripts/qa/mutants.sh` does not cover `cli`; the breaks by hand stand, with two more on the new host form.
+Not in this packet: `blame --porcelain` repeating long first lines, the reflog subjects that the drain reads, the co-author bound moving into `core` (M7-5 items 75 to 77).
+
 ## Out of scope
 Messages in the drain (`core` reads trailers of single commits there; say in the report if you see the same growth). The author and committer names, which Git bounds by itself. Commit messages in `export` and the viewer (their packets).
