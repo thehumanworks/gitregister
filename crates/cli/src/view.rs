@@ -5,7 +5,7 @@ use register_core::ids::{SessionKey, SnapshotId, Time};
 use register_core::json::Json;
 use register_core::query::{Current, SessionFacts, Standing};
 use register_core::record::{Provider, SessionBody};
-use register_render::shown::{self, NO_SUBJECT, NOT_IN_CLONE, NOT_LOOKED_UP};
+use register_render::shown::{self, NO_SUBJECT, NOT_IN_CLONE, NOT_LOOKED_UP, UNREAD};
 pub use register_render::shown::{NEWER_RECORDS, State, UNKNOWN_CLASSES, reasons};
 
 use crate::code::{Commit, Known};
@@ -199,8 +199,9 @@ pub fn steps_in_time(body: &SessionBody) -> String {
 pub fn commit_line(commit: &Commit) -> String {
     let id = short(commit.id.as_str());
     match &commit.known {
-        Known::Here { subject } if subject.is_empty() => format!("{id}  {NO_SUBJECT}"),
-        Known::Here { subject } => format!("{id}  {subject}"),
+        Known::Here { subject } if subject.text().is_empty() => format!("{id}  {NO_SUBJECT}"),
+        Known::Here { subject } => format!("{id}  {}", subject.as_ref()),
+        Known::Unread => format!("{id}  {UNREAD}"),
         Known::Absent => format!("{id}  {NOT_IN_CLONE}"),
         Known::NotAsked => format!("{id}  {NOT_LOOKED_UP}"),
     }
@@ -208,16 +209,30 @@ pub fn commit_line(commit: &Commit) -> String {
 
 /// The members of a commit in every JSON document.
 pub fn commit_json(commit: &Commit) -> Vec<(String, Json)> {
-    let (subject, is_here) = match &commit.known {
-        Known::Here { subject } => (Some(text(subject)), Some(Json::Bool(true))),
-        Known::Absent => (None, Some(Json::Bool(false))),
-        Known::NotAsked => (None, None),
+    let is_here = match &commit.known {
+        Known::NotAsked => None,
+        known => Some(Json::Bool(known.is_here())),
     };
+    let [subject, is_cut] = subject_json(commit);
     present([
         ("id", Some(text(commit.id.as_str()))),
-        ("subject", subject),
+        subject,
+        is_cut,
         ("isHere", is_here),
     ])
+}
+
+/// The members of the subject of a commit in every JSON document: what is kept of it, and that this is not all.
+pub fn subject_json(commit: &Commit) -> [(&'static str, Option<Json>); 2] {
+    let subject = match &commit.known {
+        Known::Here { subject } => Some(subject),
+        Known::Unread | Known::Absent | Known::NotAsked => None,
+    };
+    let is_cut = subject.filter(|subject| subject.is_cut());
+    [
+        ("subject", subject.map(|subject| text(subject.text()))),
+        ("subjectIsCut", is_cut.map(|_| Json::Bool(true))),
+    ]
 }
 
 /// The members that are there. A fact that is not known has no member.

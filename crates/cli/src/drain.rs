@@ -65,8 +65,8 @@ pub enum Purpose {
     /// nothing is left, packs the store when Git finds that it is time (DECISIONS D30), and gives the lock back when
     /// another command waits for it.
     Queue,
-    /// The answer of another command. It does what the queue has at its first look, does not begin a round for what comes
-    /// later, and never packs.
+    /// The answer of another command. It does what the queue has at its first look, leaves alone what comes later, and never
+    /// packs.
     Answer,
 }
 
@@ -166,21 +166,30 @@ pub fn drain(
     layout: &Layout,
     purpose: Purpose,
 ) -> Result<Done, Stopped> {
-    let mut failures = Carried::default();
+    let mut before = Before::default();
     loop {
-        let done = turn(machine, layout, purpose, &mut failures)?;
+        let done = turn(machine, layout, purpose, &mut before)?;
         if !done.gave_way {
             return Ok(done);
         }
     }
 }
 
-/// What a drain does while it has the lock once. `failures` is what failed in the turns before, and then in this one too.
-fn turn(
+/// What the turns of a drain say to the next one.
+#[derive(Default)]
+struct Before<'l> {
+    /// What failed, and what else the drain has done with.
+    carried: Carried,
+    /// What it knew of the repository.
+    around: Option<Around<'l>>,
+}
+
+/// What a drain does while it has the lock once. `before` is what the turns before this one said, and then this one too.
+fn turn<'l>(
     machine: &mut impl Machine,
-    layout: &Layout,
+    layout: &'l Layout,
     purpose: Purpose,
-    failures: &mut Carried,
+    before: &mut Before<'l>,
 ) -> Result<Done, Stopped> {
     let of_queue = |error| Stopped::Host(QUEUE, error);
     if let Some(link) = machine.link_in_register(layout).map_err(of_queue)? {
@@ -227,12 +236,14 @@ fn turn(
         // Nobody else can be kept away, so a drain that seems to run already is left alone.
         let announced = announce::announce(machine, layout).map_err(of_lock)?;
         let announced = announced.ok_or(Stopped::Busy)?;
-        let done = rounds(machine, &mut around, &mut queue, lock, purpose, failures);
+        let done = rounds(machine, &mut around, &mut queue, lock, purpose, before);
+        before.around = Some(around);
         // After an hour it counts for nothing, if this fails.
         let _ = machine.remove_file(&announced);
         return done;
     }
-    let done = rounds(machine, &mut around, &mut queue, lock, purpose, failures);
+    let done = rounds(machine, &mut around, &mut queue, lock, purpose, before);
+    before.around = Some(around);
     // The system releases it when this program ends, if this fails.
     let _ = machine.unlock(&path);
     done
@@ -297,25 +308,43 @@ fn around<'l>(machine: &mut impl Machine, layout: &'l Layout) -> Result<Around<'
         worktrees,
         paths,
         known: BTreeMap::new(),
+        made: None,
     })
 }
 
-/// The rounds. The lock is held. `failures` is as in [`turn`].
+/// When the store was made: Git writes this file then and never again. The register can be deleted and made again while a
+/// drain gives way.
+fn made(machine: &mut impl Machine, layout: &Layout) -> Option<u64> {
+    let head = machine.metadata(&format!("{}/HEAD", layout.store()));
+    head.ok().map(|head| head.modified)
+}
+
+/// The rounds. The lock is held. `before` is what the turns before this one said, and then what this one does.
 fn rounds(
     machine: &mut impl Machine,
     around: &mut Around<'_>,
     queue: &mut Queue,
     lock: Locked,
     purpose: Purpose,
-    failures: &mut Carried,
+    before: &mut Before<'_>,
 ) -> Result<Done, Stopped> {
     let of_queue = |error| Stopped::Host(QUEUE, error);
     let layout = around.layout;
     let mut done = Done::default();
     let mut tried = tried(machine, layout);
     let mut is_packed = false;
-    look(machine, layout, queue, &tried, failures)?;
-    let mut carried = failures.for_next_turn(|event| queue.has_beside(event));
+    around.made = made(machine, layout);
+    let is_of_another = |earlier: &Around<'_>| earlier.made != around.made;
+    if before.around.as_ref().is_some_and(is_of_another) {
+        // Nothing that was done is there any more, and the queue is another one. So this drain begins.
+        *before = Before::default();
+    }
+    look(machine, layout, queue, &tried, &before.carried)?;
+    if let Some(earlier) = before.around.take() {
+        around.go_on_from(earlier);
+    }
+    let carried = &before.carried;
+    let mut carried = carried.for_next_turn(|event| queue.has(event));
     loop {
         let news = news(machine, layout, queue).map_err(of_queue)?;
         let (files, others, replaced) = queue.give();
@@ -355,22 +384,26 @@ fn rounds(
             note(machine, layout, &Entry::of_drain(line));
         }
         carried = ended.carried;
+        // Another round could go the same way, whatever has come. What came has a drain of its own, or waits with the rest.
+        if ended.is_stalled {
+            return Ok(done);
+        }
 
         // What came during the round: a hook started a drain for it, which waits for the lock and gives up after a while.
         let found = look(machine, layout, queue, &tried, &carried)?;
         if purpose == Purpose::Answer {
-            if found.has_first(ended.more) {
+            if found.has_more(ended.more) {
                 continue;
             }
-            // They came later. The drain of a hook does them if it still waits, and otherwise the next one that comes.
-            done.is_unread |= found.is_new || ended.more;
+            // The drain of a hook does what came later if it still waits, and otherwise the next one that comes.
+            done.is_unread |= found.is_later || ended.more;
             return Ok(done);
         }
         let goes_on = found.is_new || ended.more;
         // Packing takes its time too, and the next drain that writes can do it.
         if is_waited_for(machine, layout) {
             done.gave_way = goes_on;
-            *failures = carried.for_next_turn(|_| true);
+            before.carried = carried.for_next_turn(|_| true);
             return Ok(done);
         }
         if goes_on {

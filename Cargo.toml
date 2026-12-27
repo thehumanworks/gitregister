@@ -24,8 +24,11 @@ register-host = { path = "crates/host" }
 register-serve = { path = "crates/serve" }
 
 # In debug and release builds alike, overflow is checked and a panic aborts.
+# Lightly optimised, as the test profile below: the end-to-end tests start whatever binary lies in target/debug, and
+# an unoptimised one takes about eight times as long over a large transcript (M7-5 item 102).
 [profile.dev]
 panic = "abort"
+opt-level = 1
 
 # Tests run lightly optimised: the generated runs of core take 7 s instead of 39 s. Overflow checks and debug
 # assertions stay on, as in every profile that inherits from dev.

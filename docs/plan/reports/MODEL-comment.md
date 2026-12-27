@@ -1,5 +1,259 @@
 MODEL: comment
 STATUS: done
+REQS: REQ-FORGE-001, REQ-FORGE-002 (their design)
+
+# Round 2, 2026-12-27: after the audit of M5-10a
+
+**Result**
+
+1. **Pages.** With D81 point 4 every promise holds, also when a page is short before the last. The old rule fails with one clone and nothing going wrong.
+2. **The created comment that a person took over.** TLC missed it because my invariant compared the write with the run's own memory and not with what the forge had shown. It was not a bound. Your rule is right, with one addition: both passes over the pages count, not only the second.
+3. **Two of the account, the second newer.** It is against `ANewerTextIsLeft` as I meant it. Rule: the run then replaces nothing, does not delete that one, and says so. The cost is one exception to `OneCommentInTheEnd`.
+4. **A session marked `private` after the comment showed it.** Yes, a rule exists (R5 in the model). It takes every link of the session off the page that no remote has, keeps every other promise with two small exceptions, and two clones come to rest. The implementer's rule fails with the numbers that the hidden line has.
+5. **D81 point 2 has two faults of its own, whatever you decide on 4.** A clone that has not fetched can put a withdrawn session back on the page, and two clones can replace each other's text at every run.
+
+The model in my copy has all of these rules. §5.11 and the code are untouched. The words for §5.11 are below, and five decisions are at the end.
+
+## What changed
+
+Paths are relative to `/Users/tomas/experiments/gitregister/.work/model-comment2` (a clone of `dev` at 530a069; §5.11 is the same on `dev` at 8dd3bb5).
+
+- `verification/models/comment/Comment.tla`: pages that the forge cuts before it leaves comments out, with its word on the next page; the first pass as a step; what a page showed; sessions that a clone holds back; three new promises (`ReportedIsThere`, `HeldIsTakenOff`, `ComesToRest`).
+- `Comment.cfg`, `Comment.ends.cfg`, `Comment.full.cfg` (changed), `Comment.held.cfg`, `Comment.rest.cfg` (new).
+- `verification/models/README.md`: the rows of `comment`, with the property tests to write. Take only these: the other rows have moved on in `dev` since.
+- `docs/plan/reports/MODEL-comment.md`: this report on top of round 1.
+
+Lines for `verification/models.txt`, in place of the three that are there. Until they are in, `tla.sh fast` fails.
+
+```
+fast verification/models/comment/Comment.tla Comment.cfg 361000 TypeOK OneCommentInTheEnd ACommentIsThere TheLastRunWins ANewerTextIsLeft UnchangedSendsNothing ARunCreatesOnce OnlyOursIsReplaced ReportedIsThere
+fast verification/models/comment/Comment.tla Comment.ends.cfg 12900 TypeOK EveryRunEnds
+fast verification/models/comment/Comment.tla Comment.held.cfg 246000 TypeOK OneCommentInTheEnd ACommentIsThere TheLastRunWins ANewerTextIsLeft UnchangedSendsNothing ARunCreatesOnce OnlyOursIsReplaced ReportedIsThere HeldIsTakenOff
+full verification/models/comment/Comment.tla Comment.full.cfg 3160000 TypeOK OneCommentInTheEnd ACommentIsThere TheLastRunWins ANewerTextIsLeft UnchangedSendsNothing ARunCreatesOnce OnlyOursIsReplaced ReportedIsThere
+full verification/models/comment/Comment.tla Comment.rest.cfg 1320000 TypeOK OneCommentInTheEnd ACommentIsThere TheLastRunWins ANewerTextIsLeft UnchangedSendsNothing ARunCreatesOnce OnlyOursIsReplaced ReportedIsThere HeldIsTakenOff ComesToRest
+```
+
+Three promises are worded more sharply than in round 1. `TheLastRunWins`: one of our comments has the newest text (before: the oldest one of ours has it), and a list that does not show a comment no longer suspends it. `ANewerTextIsLeft` and `OnlyOursIsReplaced`: judged by what the last page showed, and for deletions too.
+
+## 1. Pages
+
+The rule "read on while the forge names a next page", together with the reading back from the last page (R3), keeps every promise. Pages of one comment pass as well.
+
+The old rule in the model (row 29; three runs of one clone, nothing goes wrong, 17 states):
+
+1. Page 1 has room for two comments. The account may not read the first, so the page shows one. Our comment is on page 2.
+2. The run takes the short page for the last, sees no comment of ours, and creates one. Its second listing ends at page 1 again.
+3. The next two runs do the same. Each ends with status 0. There are three comments more, as the auditor found.
+
+**No `Link` header at all** is outside of the model, as a stated assumption. "Go on while the page is full" is right where the forge leaves nothing out of a page: every promise holds (row 30, 436,223 states). Where it leaves something out, this is the old rule and its fault. So a proxy that drops the header brings the fault back only on such a forge.
+
+## 2. The created comment that a person took over
+
+**Why TLC passed.** Round 1's model with only the promise reworded (judged by the last page that showed the comment) fails after 10 states, and keeps all others. There was a second cause: the first pass over the pages was no step of the model, so a text that is seen on the way forward and is gone on the way back could not happen.
+
+**What seed 128999 does** (from my port of the test, which fails at that seed and at no other of 200,000, as the audit says): the run creates a comment; a run of another clone puts a newer text into it; the first pass of our second listing shows that text; a person takes the comment over; the reading back shows it as theirs; the run replaces it from memory. So it is `OnlyOursIsReplaced` that breaks. The test names the other promise because its `seen` does not learn of the takeover.
+
+**The rule.** What the last page that showed a comment says of it counts: its text, or that it is not ours any more. The run's memory counts only until a page shows the comment.
+
+- Without it (as built): `OnlyOursIsReplaced` fails after 12 states, `ANewerTextIsLeft` after 18 (row 31).
+- If only the reading that counts is believed, and not the first pass: `ANewerTextIsLeft` fails after 18 states, `OnlyOursIsReplaced` after 21 (row 32). A newer text shown on the way forward is replaced when the way back answers from a list that does not have the comment yet.
+
+## 3. Two of the account, the second newer
+
+It is against the promise as I meant it. TLC passed because the invariant spoke only of a replace, and the run in the model forgot the texts of all but the oldest.
+
+**The rule** (R2 in the model). A run deletes no comment that was made for the same list from more records than the text that stays in the oldest. When there is such a one, it replaces nothing either. Both stay, and the run says so. The other ways that I tried:
+
+| Way | Result |
+|---|---|
+| as specified and built: only the oldest is asked | `ANewerTextIsLeft` fails after 7 states, `TheLastRunWins` after 14 (row 33) |
+| your first example: leave them all | `OneCommentInTheEnd` fails after 19: two runs at once leave a third that nobody deletes (row 34) |
+| your second example: keep the newest, delete the others | `ACommentIsThere` fails after 16: two runs keep different ones, and none is left (row 35) |
+| spare the newer one, but still replace the oldest | `TheLastRunWins` fails after 22, with three runs (row 39) |
+| copy the newest text into the oldest, then delete the others | holds, without any exception (row 38, 387,681 states). I would not take it: the run posts a text that it did not make, which can show a session that this clone holds back |
+
+**Cost.** One exception to `OneCommentInTheEnd`: two comments stay until a clone with these records runs, or until the next push (row 36). It comes about when two runs create at once and the newer one is killed before its clean-up.
+
+## 4. A session marked `private` after the comment showed it
+
+S is the session. A is the clone that showed it and then marks it, B is another clone. "Off": A's next run takes S off the page when no remote has anything of it (for R5: every link of S that no remote has). "Rest": clones that run again and again at last send nothing. "Fail: 12" is `ANewerTextIsLeft` after 12 states; a number in brackets is the states that were searched without an error. All with two clones, runs without end and nothing that goes wrong; R5 with two links and a transcript's entry of S, the others with two records of S.
+
+| Rule | Off | Other promises | Rest | Adds to the hidden line |
+|---|---|---|---|---|
+| present (D81 point 2) | no: 11 | fail: 12 | no | |
+| the implementer's, by the numbers that the line has now | yes (243,399) | fail: 12 | no | |
+| the implementer's, exact: all that the text has beyond A's are records that A holds back | yes (409,186) | hold (414,634) | only while no remote has S (184,204) | a short ID for each record |
+| both numbers; the text that knows more wins | yes (175,045) | fail: 12 | not checked | `known=<n>` |
+| both numbers; the text that shows more wins, but of two that know as many the one that shows less | yes (189,425) | fail: 12 | yes (395,233) | `known=<n>` |
+| A's own earlier text goes, known by a keyed digest for each request | yes (194,109) | hold only while no remote has S (198,094), else fail: 15 | yes (184,204) | `by=<16 digits>`; a key in local state |
+| the same, known by a note of what A sent last | yes (291,180) | the same (290,411), else fail: 15 | yes (274,005) | nothing; a note for each request in local state |
+| **R5, recommended** | **yes** (1,321,435) | **hold** (1,321,435) | **yes** (1,321,435) | `text=<16 digits>`, and only for edits by hand (part 2) |
+
+The traces, in words:
+
+- *By the numbers.* B writes a text with a withdrawal from 2 records. A knows 3 and shows 1, and replaces it. The two then take turns for ever, so your worry is right.
+- *Exact, but a remote has S.* A writes S's digits only, B writes S in full, at every run.
+- *Both numbers.* The first fault again: with "knows more" at once, with the other rule as soon as B knows as many records as A.
+- *A's own text, when a remote has S.* A's text with a withdrawal is in a second comment, beside an older one of B. After the mark A deletes its own, and the older text stays.
+
+**R5 has three parts.** Each answers one fault:
+
+1. *What counts.* Of the records of a session that this clone holds back, those count that another clone can have: what the copy of a remote's ledger has, and a withdrawal or a tombstone that goes to that remote although the session is held back (§5.5). D81 says that none count, because no other clone can ever have them. That is untrue for a session that was shared before it was marked. The fault (row 45, 12 states): A has fetched the withdrawal of another session and holds S back, so it writes from 2 records. B has not fetched, has S, and counts more. B's run replaces the text, and the withdrawn session is on the page again. §5.11 promises that this does not happen.
+2. *Equal numbers.* A text that was made from as many records is left. Today it is replaced when the body differs, and two clones with equal numbers replace each other's text at every run (row 40). That needs no `private`: two ledgers that have diverged are enough. D81 names the case of a held session and accepts it. With this rule alone an edit by hand that keeps the hidden lines would stay, too. So the hidden line gets a digest of the text: when it does not fit, somebody edited the comment, and the next run replaces it as today.
+3. *What has to go.* When the text there shows a link of S that A has and no remote has, only A can have written it. A's run replaces that text whatever its number, and deletes the comment when it is a second one (rows 41 to 43). The run sees it in the text there: under the commit, a line with the digits of S that names a link. When a remote has the link, the others can show it, and R5 leaves it (row 44: otherwise they take turns).
+
+Three nearby wordings of the third part fail, and all are easy to build by mistake:
+
+- *Any line about S that says more than its digits.* When a commit's message names S, every clone without a record of it writes "`provider`, session `digits`, named in the message, not recorded". A takes that for its own, and the two take turns (row 49: `ANewerTextIsLeft` after 9 states).
+- *Any link of S that no remote has*, also one that A does not have. When S has a link in each of two clones, A takes B's for its own (row 50: after 12 states).
+- *The name of the AI model as well*, when no remote has an entry of S. A second clone in which the session goes on has an entry that looks the same on the page, and the two take turns (row 51).
+
+It needs no further request and no local state: the copies of the remotes' ledgers are in the clone, and the run reads the text there anyway.
+
+**What R5 does not do.**
+
+- A link that was shared before the mark stays on the page, as a transcript stays that `sync` has already sent. The name of the AI model stays beside it, also when only A has the entry that gives it.
+- Where A's old text stays (S's link is at a remote, or was withdrawn before the mark), its number still counts what only A has. Other clones leave it until they have more records or the list of commits changes.
+- Only a run in A, with the account that wrote the comment, takes it off. Nobody else can know.
+- After A took S off, the text can lack something that B had and did not write, because A's number was larger. B's next run writes it (row 47).
+- A write of A that got no answer can land after A's next run has read the page. Then S is back until the run after that (row 48).
+- It believes A's copies of the remotes' ledgers. In a copy of A's directory, after a push whose answer A never got, or after a remote was removed, others have the link and A does not know: they take turns (row 46), in the second case until A's next `fetch`.
+- When the mark comes while A's run is between its create and its clean-up, A can find its own text in the second comment newer, by an entry that does not count any more. Both comments stay then until the list of commits changes (row 47).
+- From memory, not looked up: GitHub lets readers open the earlier texts of an edited comment. Then only deleting the comment removes provider and model. So the sentence of `left` should name the way out by hand in any case.
+
+If you keep your present decision, take parts 1 and 2 all the same. Without part 3 every promise but `HeldIsTakenOff` holds (866,468 states), and the clones come to rest (1,328,136).
+
+## 5. What the property tests must carry
+
+I rebuilt the generator, the small forge and `keeping.rs` in Python and switched the rules one by one. My port fails where the audit says that the Rust test fails, and nowhere else. Nothing here was run in Rust.
+
+**Today** none of the tests fails at 4,000 cases without R3, and none without the new listing after a 404 on a replace.
+
+What the small forge and the tests need:
+
+- The forge cuts its pages first, then leaves out what the account may not read, and says whether a page follows.
+- Ledgers of equal size that differ. The generator has parts of one history only, so equal numbers mean equal texts.
+- An edit by hand that keeps both hidden lines, as the forge's editor does. The test's edit takes the second one away.
+- A late answer comes from an earlier state of the list. It must not show an old text under the same ID, which looks like a person's change.
+- `seen` is the last word of any page: a text, or "somebody's". It is asserted at every write, for deletions too: another comment with a text at least as new must be known.
+- Fields to start from: two of ours with the newer text in the second, and a first page that is short.
+- Seed 128999 as a case with a name.
+- `the_next_run_puts_everything_right` must allow the newer second comment to stay.
+
+Five new properties. The numbers are the failing seeds among 4,000 when the rule is taken back; with the rules all of them hold for 200,000 cases each:
+
+| Property | Bites when | Failing seeds |
+|---|---|---|
+| `a_short_page_is_not_the_end` | a short page is the last | 1,799 (`unchanged_sends_nothing` 1,508) |
+| `ours_on_a_later_page` | no R3 | 742 (no other test fails) |
+| `the_created_comment_changes` | a page only adds to what the run knows; only the second pass counts | 533; 107 |
+| `two_of_ours` | only the oldest is asked | 893 |
+| `a_comment_goes_away_before_the_replace` | a 404 on a replace ends the run | 1,950 |
+
+Two more come with R5, which my port does not have: `what_only_this_clone_knows_goes` (a clone marks a session with a link that no remote has; after its next undisturbed run no comment of ours shows that link) and `clones_do_not_take_turns` (after the generated steps every clone runs once more for some rounds, and the last round sends nothing). The second needs a session that a message names, and one that has a link or an entry of its own in each of two clones.
+
+## The words for §5.11
+
+- *A run lists …*, instead of "and counts the comment it has just created also when the list does not show it": "and counts the comment it has just created, as it wrote it, until a page shows it. What the last page that showed a comment says of it counts, on the way forward or back: its text, or that it is not gitregister's any more."
+- The same paragraph, after "and deletes the others of its own": "It does not delete one that was made for the same list from more records than the text that would stay in the first. It then replaces nothing, deletes only the rest, and says that two stay, with both numbers and `git register fetch <remote>`."
+- *The hidden line*: `<!-- format=1 commits=<16 hex digits> records=<n> text=<16 hex digits> -->`. "`text` is the first 16 digits of the SHA-256 of everything after this line, taken as two bodies are compared. When it does not fit, somebody changed the text by hand, and the comment counts as one without this line."
+- Instead of "When the comment there was made for the same list from more records than this clone has, the run leaves it and says so, with both numbers and `git register fetch <remote>`": "When the comment there was made for the same list from as many records as this clone has, or from more, the run leaves it. Unless the body is equal it says so, with both numbers and `git register fetch <remote>`."
+- Instead of the passage from "Records of a session that this clone holds back do not count" to "that it holds sessions back": "Of the records of a session that this clone holds back those count that other clones can have: what the copy of a remote's ledger has, and a withdrawal or a tombstone that goes to that remote although the session is held back (§5.5). A comment made from the rest would stand for good in the way of every clone that has more to say. When the comment there shows a link of such a session which this clone has and no remote has, only this clone can have written it: the run replaces that text, or deletes the comment when it is not the one that is kept. This goes before the rules on numbers; a comment of a newer format is left all the same."
+- *What stays*: "Two comments stay, the newer text in the later one, until a clone that has its records runs or the list of commits changes. A link that was shared before its session was marked private stays in a comment that shows it."
+- FORMATS §8, `forge comment`: `left` is "(a comment there has another text that was made from as many records or from more, or it is in a newer format)", and `found` is then that comment. Nothing else in FORMATS changes.
+- The sentence of `left`, when the comment shows a link of a session that this clone holds back (then a remote has that link): that it does, that deleting the comment on the request and running this again takes it off, and that others can show it again.
+
+`format` stays 1, because no version that writes the line is on `dev`.
+
+**For the packet M5-10a.** Point 2: `count` in `mark.rs` leaves out every record of a held session; it needs to know which of them the copies of the remotes' ledgers have. Point 7 holds as it is written (section 1). Point 8 is decisions 1 and 2, point 9 is section 5. Point 10: with R5 `git register fetch` is right advice again, also when sessions are held back, because the numbers count only what other clones can have. Point 11 needs no rule of its own: a purged session is held back, and its tombstone counts when it goes to the remote (by argument; the model has no purge).
+
+## Evidence
+
+`scripts/qa/tla.sh one verification/models/comment/Comment.tla <cfg>`, 2 workers, no error:
+
+| | Distinct states | Depth | Time |
+|---|---|---|---|
+| `Comment.cfg`: two clones, two runs, one thing that goes wrong | 361,698 | 34 | 35 s |
+| `Comment.ends.cfg`: that a run ends | 12,943 | 23 | 9 s |
+| `Comment.held.cfg`: a clone begins to hold a session back | 246,305 | 24 | 21 s |
+| `Comment.full.cfg`: three runs, ledgers that have diverged | 3,164,300 | 43 | 4 min 27 s |
+| `Comment.rest.cfg`: the session, runs without end, all promises and `ComesToRest` | 1,321,435 | 65 | 7 min 50 s |
+
+Other sizes, once by hand, all promises, no error (the star is explained below):
+
+| | Distinct states | Depth | Time |
+|---|---|---|---|
+| pages of one comment * | 713,725 | 46 | 66 s |
+| a ledger grows once * | 1,763,695 | 35 | 2 min 48 s |
+| three clones at once, nothing goes wrong * | 2,037,349 | 42 | 3 min 04 s |
+| two things go wrong * | 2,653,506 | 40 | 5 min 51 s |
+| that a run ends, with one thing that goes wrong * | 197,413 | 34 | 2 min 02 s |
+| two sessions that two clones hold back, three runs * | 1,985,307 | 32 | 3 min 00 s |
+| one session with a link in each of two clones, runs without end, with `ComesToRest` * | 1,729,018 | 65 | 9 min 52 s |
+| one session with an entry in each of two clones, three runs | 933,143 | 31 | 74 s |
+| the session, and one thing goes wrong | 7,396,259 | 35 | 12 min 12 s |
+| the session, of which a clone can have a part, and a ledger grows | 1,885,648 | 25 | 2 min 37 s |
+
+**Changes that bite.** All 51 rows were run. Rows 1 to 28 are those of round 1 with the new numbers; the header of the model has them all. Rows 1 to 40 and the sizes marked with a star were run before the last changes to R5 and to its bookkeeping. These change nothing where no session is held back or none has an entry; the three configurations without a session have the same states as before. (The two starred sizes with a session would count fewer states now, because starts that differ in nothing a run can see are left out.) The new rows, with the states of the shortest trace, "t" where one thing has to go wrong as well:
+
+| | Change to the model | Fails | States |
+|---|---|---|---|
+| 29 | a page that is not full is the last | `OneCommentInTheEnd`, `UnchangedSendsNothing` | 4, 4 |
+| 30 | the same, and the forge leaves nothing out | nothing | all 436,223 |
+| 31 | a page only adds to what the run knows of the comment that it created (as built) | `OnlyOursIsReplaced`, `ANewerTextIsLeft` | 12 t, 18 t |
+| 32 | only the reading that counts tells of it | `ANewerTextIsLeft`, `OnlyOursIsReplaced` | 18 t, 21 t |
+| 33 | only the oldest is asked for its number (as built) | `ANewerTextIsLeft`, `TheLastRunWins` | 7, 14 t |
+| 34 | a run that finds a newer text sends nothing | `OneCommentInTheEnd` | 19 |
+| 35 | it keeps the newest and deletes the others | `ACommentIsThere` | 16 |
+| 36 | a run that leaves two is not excused | `OneCommentInTheEnd` | 7 |
+| 37 | a 404 on a replace ends the run | `ReportedIsThere` | 9 t |
+| 38 | the newest text is copied into the oldest | nothing | all 387,681 |
+| 39 | the newer one is spared, and the oldest still replaced (constants of `Comment.full.cfg`) | `TheLastRunWins` | 22 t |
+| 40 | a text from as many other records is replaced (as specified) | `ComesToRest` | lasso |
+| 41 | a comment that shows the session is left like any other (as specified) | `HeldIsTakenOff` | 11 |
+| 42 | it is replaced, but a second one is spared | `HeldIsTakenOff` | 15 |
+| 43 | it is not replaced while a newer text is in another one | `HeldIsTakenOff` | 15 |
+| 44 | it goes also when a remote has the link | `ANewerTextIsLeft`, `ComesToRest` | 11, lasso |
+| 45 | no record of a held session counts (D81) | `ANewerTextIsLeft` | 12 |
+| 46 | two clones have a link that no remote has (a copied directory) | `ANewerTextIsLeft`, `ComesToRest` | 12, lasso |
+| 47 | what R5 suspends is not excused | `OneCommentInTheEnd`, `TheLastRunWins` | 20, 17 |
+| 48 | a write that the forge performs late is not excused | `HeldIsTakenOff` | 18 t |
+| 49 | a text goes that names the session in any way | `ANewerTextIsLeft`, `ComesToRest` | 9, lasso |
+| 50 | a link goes that only another clone has | `ANewerTextIsLeft`, `ComesToRest` | 12, lasso |
+| 51 | the name of the AI model goes when no remote has an entry | `ComesToRest` | lasso |
+
+## Not done / known gaps
+
+- Bounded, as before: two clones, three in one run by hand. `ComesToRest` was checked with two clones. For more there is only an argument: after the last mark nobody writes a text again that has to go, every other replace raises the number of the text that stays, and the ledgers have an end.
+- Not checked together: two held sessions and runs without end.
+- Covered by argument and not by the model: the withdrawal of a held session's own link. A withdrawal that goes to a remote counts like any other record there; a text that does not list the session shows nothing that has to go.
+- The model has one remote. When S went to one remote only and the pipeline fetches from another, A counts records that the pipeline cannot get, and the pipeline leaves A's comment until it has more. Any record that is only at the other remote does that today.
+- `scripts/gate fast` was not run (no cargo builds in this session).
+- Left out and named in the header: that a clone stops holding a session back. When a remote has all of its records, the text with the digits then stays until the number or the list changes.
+- The rules other than R5 in section 4 were checked in a separate copy of the model, `/Users/tomas/experiments/gitregister/.work/_scratch/model-comment2/held/`. TLC's output for the rows is under `…/_scratch/model-comment2/g/`.
+- Once two of my TLC runs were at work together for some minutes: a call went on in the background after its time limit and I started the next. After that I ran one at a time.
+
+## Needs a decision
+
+I recommend yes to all five.
+
+1. **What a page says of the created comment counts, in both passes** (section 2).
+2. **A newer text in a second comment stays, and nothing is replaced** (section 3).
+3. **Records of a held session count when other clones can have them** (section 4, part 1). This corrects D81 point 2.
+4. **A text from as many records stays, and the hidden line gets `text`** (part 2). Without `text` an edit by hand that keeps the hidden lines stays until the number or the list changes. (Today it stays already when the text there had more records than this clone: `is_newer_than` asks the line only.) With equal numbers the text that was there first stays, also against the pipeline's. A version that words the text differently has to raise `format`, or its wording waits for the next record.
+5. **A link that only this clone has goes from the page** (part 3). If no: `HasToGo(there, alone) == FALSE` in the model, `HeldIsTakenOff` out of the two configurations and their lines, 241000 in the line of `Comment.held.cfg`, and the way out by hand in the sentence of `left`. I checked the model in this form, too: no error (1,327,091 states, runs without end).
+
+## Out-of-scope observations
+
+- Note 3 of the re-audit (a record of a newer format that only this clone has makes the number too large) has the same answer as section 4, part 1: such a record is never sent (FORMATS §3.0), so it should count only when a remote has it.
+- `git register private <session>` could say that a comment on a request may still show the session, and that `git register forge comment <number>` takes it off. The command cannot know which requests.
+
+---
+
+# Round 1, 2026-12-26
+
+MODEL: comment
+STATUS: done
 REQS: REQ-FORGE-001, REQ-FORGE-002 (their design; the property tests come with M5-10a)
 
 **Result.** As specified, two of the four promises of M5-10a do not hold:

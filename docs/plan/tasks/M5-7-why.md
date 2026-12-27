@@ -52,3 +52,12 @@ The work continues in `.work/accept-m57b`: today's `dev` with rounds 1 and 2 as 
 5. The tool's name is cut at 64 bytes and its summary as the prompt is, in the text and in the document, with `tool.bytesLeftOut` (FORMATS §8); `tool.at` in whole seconds; test with a name and a summary of 3 MB each.
 6. `git register help why` gets the sentence of §5.7 about what can still read `exact` wrongly.
 7. If a file outside the list is needed (the host's rules for commands, for the question about the commit's files), ask before writing it.
+
+## Round 4 (2026-12-27, after the re-audit: `docs/plan/reviews/M5-7-audit-round3.md`, BLOCK for N1; DECISIONS D84)
+1. **N1, memory.** One `Written` for a call, shared among its paths (or only the entry's number kept); a test with a long ID and several hundred files that fails with the clone (measure the peak as `footprint` does, or count what is kept).
+2. **N2, rule 1 by two trees** (D84, §5.7): the ends are asked in the blamed commit's tree and in the tree of the commit that the blame started from (one call when they are the same); an end one of whose directories is a submodule (mode 160000) or a symbolic link (120000) in the tree counts as a file, for which the directories of the ends are part of the question. Tests with real Git for the auditor's four cases (`pr3.sh` in `.work/_scratch/audit-m57`): the submodule, the link and the file committed one commit later now read `candidate`; the other case of the letters stays as it is and is a limit. The sentence of the limits in §5.7 is the help's sentence.
+3. **N3.** The entry's ID is cut in the text like the name and the summary (the entry's number is beside it); in `--json` it stays whole (FORMATS §8).
+4. **N5.** Two tests: "the latest calls are asked for first" (red with the order turned round), and a string below two nested members that both name a possible file.
+5. **N6**, only if it is small: an end that begins with `-` is asked behind `--`; one that begins with `:` only if the call can be made so that Git takes it literally in both Gits. Otherwise leave both and say so.
+6. Not here: the time for many sessions (N4; M7-5 item 93).
+The report on top of the old one, with the break table for the new rule and tests; `scripts/gate fast` green.

@@ -43,7 +43,7 @@ fn no_command_changes_the_code_repository() {
         let path = sandbox.path("t.jsonl");
         let file = transcript.save(&path);
         let broken = sandbox.file("broken.jsonl", "not a transcript\n");
-        let commands: [(&[&str], i32); 12] = [
+        let commands: [(&[&str], i32); 14] = [
             (&["status"], 0),
             (&["doctor"], 0),
             (&["init"], 0),
@@ -56,6 +56,8 @@ fn no_command_changes_the_code_repository() {
             (&["doctor"], 0),
             (&["doctor", "--json"], 0),
             (&["redact", "--check", &file], 0),
+            (&["why", "readme.txt:1"], 0),
+            (&["why", "--json", "HEAD", "readme.txt:1"], 0),
         ];
         for (args, status) in commands {
             repo.register_watched(args).status(status);

@@ -103,3 +103,39 @@ fn the_documents_are_those_of_the_examples() {
     is_like("error", &run(&["show", "nope"]), 2);
     assert!(fixture.ledger().session(&key("codex:new")).is_none());
 }
+
+// REQ-QUERY-006, REQ-NFR-008: a subject of more than 4,096 bytes is cut, and the document says so.
+#[test]
+fn the_document_of_a_long_subject_is_that_of_the_example() {
+    let fixture = Fixture::with_store("sha1");
+    let message = "A subject that never ends ".repeat(200);
+    let tree = git(&fixture.code, &["rev-parse", "HEAD^{tree}"]);
+    let args = ["commit-tree", "-p", "HEAD", "-m", &message, tree.trim()];
+    let id = git(&fixture.code, &args);
+    let ran = fixture.run(&["show", id.trim(), "--json"]);
+    is_like("show-cut", &ran, 0);
+}
+
+// REQ-QUERY-004, REQ-QUERY-006: the document of `why` with every member that it can have beside `reason`.
+#[test]
+fn the_document_of_why_is_that_of_the_example() {
+    let fixture = Fixture::with_store("sha1");
+    let line = "two is a line of a call";
+    crate::write(&format!("{}/file", fixture.code), line.as_bytes());
+    git(&fixture.code, &["commit", "-q", "-a", "-m", "three"]);
+    let call = format!(
+        "{{\"kind\":\"tool\",\"at\":\"2023-11-14T17:38:30.5Z\",\"tool\":{{\"name\":\"Edit\",\"summary\":\"Say two\",\"args\":{{\"new\":\"{line}\"}}}},\"files\":[\"/work/project/file\"]}}\n"
+    );
+    let header = "\"session\":\"run_42\"";
+    let started = EXAMPLE.replacen(header, &format!("{header},\"parent\":\"run_41\""), 1);
+    fixture.imported(&[&started, MORE, &call].concat());
+    assert_eq!(fixture.timed(&["link", "HEAD", KEY]).status, 0);
+    fixture.add(vec![linked(
+        &fixture.id("HEAD"),
+        "codex:gone",
+        &["files:1"],
+        None,
+    )]);
+    let ran = fixture.timed(&["why", "HEAD", "file:1", "--json"]);
+    is_like("why", &ran, 0);
+}

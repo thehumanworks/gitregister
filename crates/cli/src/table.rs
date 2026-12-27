@@ -16,6 +16,7 @@ pub enum Action {
     Show,
     Log,
     Blame,
+    Why,
     Resolve,
     Sessions,
     Transcript,
@@ -634,6 +635,43 @@ pub const COMMANDS: &[Command] = &[
             "Prints each line of a file with the commit that 'git blame' names for it, and the sessions of that commit: how many are linked, with their agents; then a ~ with the number of those that only its message names; or - for none. '{program} show <commit>' says more.",
             "Without <rev> it is the file as it is in the working tree, where a line can be 'not committed'. With it, it is the file as that commit has it. A bare repository needs one.",
             "Git does the work with your settings of blame.*, such as blame.ignoreRevsFile, as your configuration files have them: a setting for one call ('git -c …') does not count. It makes no text conversion, and it does not follow objects that 'git replace' replaced. --json has the numbers of the lines and not their text.",
+            "It first records what the hooks have queued, for which it waits a moment when another gitregister command is at work. Beside that it only reads.",
+        ],
+    },
+    Command {
+        name: "why",
+        action: Action::Why,
+        purpose: Purpose::Reading,
+        is_daily: false,
+        summary: "Show the prompt and tool call that wrote a line",
+        positionals: &[
+            Positional {
+                place: Place {
+                    name: "rev",
+                    kind: Kind::Text,
+                },
+                required: false,
+                repeats: false,
+            },
+            Positional {
+                // The help prints it as <file>:<line>.
+                place: Place {
+                    name: "file>:<line",
+                    kind: Kind::Text,
+                },
+                required: true,
+                repeats: false,
+            },
+        ],
+        options: &[],
+        json: true,
+        help: &[
+            "Finds the commit of the line as '{program} blame' does, and looks in the transcripts of that commit's sessions, and of the sessions that those started, for a tool call that wrote the line. The first word says how certain the answer is.",
+            "'exact': a tool call that wrote this file has the line in its arguments. Of several calls it is the last one, shown with the last prompt before it. A call after the commit does not count, nor one that failed or took the line away.",
+            "'exact' can still be wrong for a line that a call replaced and somebody put back, when the tool names its old text in its own way or has the old and the new text in one string; for a line that is equal to a part of a line in the call, or in a patch but for one blank before it; and for a file that the call wrote under a longer path which neither the commit of the line nor the commit that the blame started from has as a file under that very name: one of another repository, reached by another case of its letters, never committed, or committed after the commit of the line and gone again.",
+            "'candidate': there is a session with its transcript, but no call is known to have written the line, or the line is too short to tell. A short line, such as a brace, is looked for with its neighbours of the same commit.",
+            "'unavailable': the line is not committed, no session is linked to its commit, or no linked session has its transcript here.",
+            "A line that held a secret is never 'exact', because secrets are replaced in what is recorded. The line that is meant is that of the file as it is now, or with <rev> as that commit has it.",
             "It first records what the hooks have queued, for which it waits a moment when another gitregister command is at work. Beside that it only reads.",
         ],
     },

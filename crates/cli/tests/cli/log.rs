@@ -360,12 +360,15 @@ fn large_messages_are_read_in_parts() {
         let ran = run_on(&["log", "long"], &mut machine);
         assert_eq!((ran.status, ran.out), (0, whole.clone()), "{most}");
     }
-    // One message alone is too large.
+    // One message alone is too large. It takes the others with it no more, and ends nothing.
     let mut machine = watched(real(&fixture.code));
     machine.most_messages = 0;
     let ran = run_on(&["log", "long"], &mut machine);
-    assert_eq!((ran.status, ran.out.as_str()), (2, ""));
-    assert!(ran.err.contains("bytes and was stopped"), "{}", ran.err);
+    assert_eq!((ran.status, ran.err.as_str()), (0, ""));
+    let unread = "(its message is too large to be read)";
+    let lines = ran.out.lines().zip(whole.lines());
+    let is_same = |(now, before): (&str, &str)| now[..12] == before[..12] && now.ends_with(unread);
+    assert_eq!(lines.filter(|both| is_same(*both)).count(), 9);
 }
 
 // REQ-NFR-009, ARCHITECTURE section 7.3: a Git that does not know `GIT_NO_LAZY_FETCH` fetches a commit that a name leads

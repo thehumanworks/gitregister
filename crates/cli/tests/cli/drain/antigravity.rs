@@ -10,6 +10,7 @@ use register_core::ids::SessionKey;
 use register_core::record::Scope;
 
 use super::commits::{BEGIN, link, made};
+use super::turns::{begin_again, interrupted};
 use super::{NOW, name, spoke};
 use crate::antigravity::{ID, conversation};
 use crate::disturbed::Disturbed;
@@ -275,6 +276,28 @@ fn a_relative_name_is_tried_from_every_directory() {
         fixture.drain_all();
         assert_eq!(fixture.talks().is_empty(), is_excluded, "{belows:?} {file}");
     }
+}
+
+// REQ-PRIV-004, REQ-CAPTURE-008 (ARCHITECTURE section 5.1): one turn left the conversation out for a directory of it. While the
+// drain gives way, the register is deleted and made again, and nobody knows of that directory any more. What the next turn
+// does is what a first drain does.
+#[test]
+fn a_new_register_knows_nothing_of_an_excluded_directory() {
+    let fixture = Rc::new(Fixture::with_store("sha1"));
+    fixture.configure("register.exclude", "private");
+    let path = fixture.of_antigravity("antigravity", "transcript.jsonl");
+    write(&path, talk("x", "Done.").as_bytes());
+    let private = format!("{}/private", fixture.code);
+    fs::create_dir_all(&private).unwrap();
+    fixture.queue(0, spoke(&private, NOW, Phase::Stop, &session(), &path));
+    let of = Rc::clone(&fixture);
+    let mut machine = interrupted(&fixture, &[3], move || {
+        assert!(of.talks().is_empty());
+        begin_again(&of);
+        of.stop(100, &session(), &path);
+    });
+    fixture.drain_with(&mut machine);
+    assert_eq!(fixture.talks(), [talk("x", "Done.")]);
 }
 
 // REQ-STORE-005, REQ-CAPTURE-008: a call counts as a line, so the word in the log is that of a file with too many lines. The

@@ -180,6 +180,12 @@ fn an_old_pair_of_a_commit_that_waits_costs_nothing() {
 /// it read the transcript.
 fn with_news(commits: usize) -> (Vec<String>, usize) {
     let (fixture, transcript) = with_waiting(commits);
+    // Its agent tells when it stops, so no drain looks at its file for a marker alone.
+    let (here, session) = (&fixture.code, claude(CLAUDE_ID));
+    let stop = spoke(here, BEGIN + 610, Phase::Stop, &session, &transcript);
+    fixture.queue(4000, stop);
+    fixture.drain_with(&mut at(&fixture, 612));
+    assert_eq!(fixture.queued().len(), commits);
     let new = fixture.commit(620, &["new"]);
     fixture.place("p/s.jsonl", CLAUDE);
     // Its marker names the session, so it is linked and the session goes to the store.

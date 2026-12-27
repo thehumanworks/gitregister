@@ -2,6 +2,9 @@
 
 Milestone: M4    Agent: implementer    Depends on: M4-2c-sync, M4-3-signing, M4-4a-purge
 
+## After D83 point 3 and D86 point 2 (2026-12-27), which count where this packet has one remote
+A push to R is followed for each remote whose `commits` remote is R (R itself too, unless it follows another): `pre-push` writes one `pushed` event for each of them, with that remote's name, and starts one detached process, which waits for the pushing Git once and then syncs those of them whose `auto` is true, one after another; each run clears only its own remote's markers. The hook is called with R; which remotes follow R the process (or the hook, if that keeps it inside its time: measure) finds from the configuration, so the hidden way in may take R alone. A push to a remote that follows another starts nothing for it and writes no marker for it. The model's configuration for the test with a second remote is `Sharing.follow.cfg`; promises `EveryPushIsFollowedEverywhere`, `AWaitingPushIsShownEverywhere` (three breaks that only that configuration notices: a sync started for the pushed remote only, a marker for the pushed remote only, a run that clears the markers of every remote).
+
 ## Goal
 
 With `register.<remote>.auto` true, a `git push` to that remote is followed by a background sync that publishes what became shareable, without ever delaying, failing or interrupting the push or the user. `status` shows for each remote what is shared, what waits and what went wrong, and `doctor` names what the user has to fix.
@@ -15,10 +18,10 @@ With `register.<remote>.auto` true, a `git push` to that remote is followed by a
 
 ## Design
 
-Fixed: ARCHITECTURE §5.5 "Auto" (with the four differences), §5.1 (how the drain is started detached: the same way), §4.5; FORMATS §6 `remote-error`, `purging`, §8 `status`; DECISIONS D49 point 4.
+Fixed: ARCHITECTURE §5.5 "Auto" (with the three differences), §5.1 (how the drain is started detached: the same way), §4.5; FORMATS §6 `remote-error`, `purging`, §8 `status`; DECISIONS D49 point 4.
 
 - **The hook** (`pre-push`) does what it does today and, when `register.<remote>.auto` is true for the remote it was called with, starts `gitregister sync --after-push <remote> --pid <process ID of the pushing Git>` detached, in the way the drain is started; reading one configuration value must keep the hook inside its time (measure it; the hook reads the configuration once already if it does: say what you found). A push to a URL without a remote name starts nothing.
-- **The waiting.** The process waits until the Git that pushes is gone: by the process ID when the platform lets it observe one without `unsafe` (say how: a poll of `kill -0` through a child is not acceptable in a loop faster than 100 ms; a `ps -p` every 200 ms up to ten minutes is), otherwise a fixed 5 s. Then `sync` for that remote with the four differences of §5.5. `--after-push` and `--pid` are not in the help: they are the hook's way in, and by hand they work and say nothing.
+- **The waiting.** The process waits until the Git that pushes is gone: by the process ID when the platform lets it observe one without `unsafe` (say how: a poll of `kill -0` through a child is not acceptable in a loop faster than 100 ms; a `ps -p` every 200 ms up to ten minutes is), otherwise a fixed 5 s. Then `sync` for that remote with the three differences of §5.5. `--after-push` and `--pid` are not in the help: they are the hook's way in, and by hand they work and say nothing.
 - **The log line**: time, `auto-sync`, the remote's name, the value of `published`, and the numbers sent; nothing from outside.
 - **`status`** gets a block for each remote that has `share`, `fetch` or a file under `remotes/<remote>/`: the level and whether the consent stands (`share again` with what changed), when its ledger was last fetched, how many records the local ledger has that the store's copy of the remote's ledger lacks ("as of the last sync"; no network, no walk of the code repository), a push that no sync followed (`pushed`), the remembered error with its kind and age and the command that tries again, and the number of unfinished deletions (`purging/`). In `--json`: `remotes`, an array of `{remote, level, consent, fetchedAt?, notThere, hasPushWaiting, error?, purging}` (FORMATS §8 `status` has it since D50, with `changed`; build that).
 - **`doctor`** gets checks, each with what to do: a remote with `share` set and no consent; a consent whose URLs changed; an unfit remote that is shared; a `trusted`, `error` or `purging` file that cannot be read; `auto` true while `core.hooksPath` or the installation has no `pre-push` hook of ours; signing required and no key that Git can find (`user.signingkey` empty with a format that needs one).
@@ -31,7 +34,7 @@ D57 (after this packet was written): the automatic sync sets `GIT_ASKPASS` and `
 2. A run clears only the markers that it read before its look at the remote, and of those only the ones whose push had ended by then. The marker names the Git that pushes (`pusher`, FORMATS §6); one without it counts as ended after the fixed time that the automatic sync waits.
 3. The automatic sync does not remove the remembered error before it tries, which a person's `sync` does; `fetch` removes only an error of a kind that a fetch can have (built with `M4-7`).
 4. Two programs of one clone are now the usual case. The promises for that are in `Sharing.beside.cfg`: `ADoneSyncIsNoted`, `TrustedNeverGoesBack`, `NoFalseAlarm`, each with a property test in `crates/cli/tests/cli/sync/meanwhile.rs`.
-5. Waiting for the model's second round, not to be built before it: a push to R starts the automatic sync of each remote whose `commits` is R and whose `auto` is true (D78 point 9).
+5. Decided (D83 point 3, the model's second round: `EveryPushIsFollowedEverywhere`, `AWaitingPushIsShownEverywhere`): `pre-push` to R writes one `pushed` event for each remote whose `commits` is R, R itself included, and starts one detached process that does those with `auto`, one after another; each run clears only its own remote's markers. Tests `every_push_is_followed_by_a_sync` and `a_marker_goes_only_with_a_sync_that_saw_its_push` (`Sharing.auto.cfg`), and one with a second remote that follows the first one's commits.
 
 ## Files
 
@@ -46,7 +49,7 @@ Must not change: the other hooks, the drain, transport, formats, `docs/**` other
 4. Signing required and the signing program fails → `unsigned` remembered, the signing program is called once in four pushes.
 5. Nothing asks: a fake `ssh` on the `PATH` records its arguments (`-o BatchMode=yes` present when the user set no ssh command; the user's `core.sshCommand` used unchanged when set); a credential helper that would prompt is never reached with a terminal (standard input is the null device).
 6. The hook never fails the push: with a register that cannot be written, a missing binary on the detached start, and a lock held for a minute, `git push` ends 0 in its usual time.
-7. Two pushes in a row: the second background sync ends when the first holds the lock, and the remote ends with everything.
+7. Two pushes in a row, and a push right after a commit whose drain still runs: the second background sync waits for the lock (point 1 of "After the model of sharing"), and the remote ends with everything.
 8. `status` for: never shared; shared and all there; records waiting; URLs changed; an error remembered; a purge unfinished; a push waiting. Each a test of the text and of `--json`. `status` starts no process with a URL and stays inside its time on the measuring fixture.
 9. Each `doctor` check has a test with the sentence that says what to do.
 10. `scripts/gate fast`; mutation check; hand trial in the report.

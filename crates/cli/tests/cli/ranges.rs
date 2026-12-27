@@ -90,6 +90,7 @@ fn a_name_that_looks_like_an_option_names_nothing() {
             &["sessions", "--", name],
             &["sessions", "--path", "file", "--", name],
             &["blame", "--", name, "file"],
+            &["why", "--", name, "file:1"],
             &["resolve", "--", name],
             &["resolve", "--write", "--", "HEAD", name],
             &["resolve", "--from", name, "HEAD"],

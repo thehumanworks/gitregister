@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::commits::Case;
 use super::{Fate, Round};
 use crate::drain::{
-    Candidates, Decided, Fault, History, Kind, Looked, Member, Presence, Refused, SessionState,
-    decide, paths, to_add,
+    Candidates, Decided, Family, Fault, History, Kind, Looked, Member, Presence, Refused,
+    SessionState, decide, paths, to_add,
 };
 use crate::event::EventName;
 use crate::ids::{CommitId, SessionKey};
@@ -118,6 +118,10 @@ impl Weighed<'_> {
                 continue;
             };
             links.retain(|link| !round.is_excluded(&case.candidates, link.session()));
+            if round.lacks_transcript(&case.candidates, &links) {
+                round.fates.insert(case.name, Fate::Postponed);
+                continue;
+            }
             let fate = match is_early {
                 true => Fate::Waiting,
                 false => Fate::Settled,
@@ -200,6 +204,14 @@ impl Round {
         };
         let candidates = candidates.sessions.iter();
         candidates.filter(is_linked).cloned().collect()
+    }
+
+    /// Whether the round has no room for the transcript of a session that the links make it capture. Then the commit is
+    /// decided when it is the one whose transcripts are required.
+    fn lacks_transcript(&self, candidates: &Candidates, links: &[Link]) -> bool {
+        let linked = self.linked_families(candidates, links);
+        let mut families = linked.iter().filter_map(|main| self.families.get(main));
+        !self.is_paused && families.any(Family::is_remembered)
     }
 }
 

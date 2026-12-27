@@ -10,7 +10,8 @@ const MIN_LEN: usize = 4;
 const MAX_LEN: usize = 1024;
 const MAX_COUNT: usize = 256;
 
-/// User-defined secrets, validated.
+/// User-defined secrets, validated. Two that are equal find the same.
+#[derive(PartialEq, Eq)]
 pub struct Custom {
     matcher: Matcher,
     skipped_env: Vec<usize>,
@@ -132,12 +133,13 @@ fn check(secret: &str, index: usize) -> Result<(), CustomError> {
 ///
 /// Each node stands for the start of at least one of the texts. After each byte the search is at the node of
 /// the longest start that the text read so far ends with.
+#[derive(PartialEq, Eq)]
 struct Matcher {
     /// The first node stands for the empty text.
     nodes: Vec<Node>,
 }
 
-#[derive(Default)]
+#[derive(Default, PartialEq, Eq)]
 struct Node {
     /// The nodes that are one byte longer.
     next: Vec<(u8, usize)>,

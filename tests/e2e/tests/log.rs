@@ -350,7 +350,7 @@ fn a_reader_that_has_seen_enough_ends_the_log() {
 fn a_subject_is_escaped_and_whole() {
     let sandbox = Sandbox::new();
     let repo = sandbox.registered("code");
-    let long = "word ".repeat(1_000) + "end";
+    let long = "word ".repeat(800) + "end";
     let evil = "Red \u{1b}[31m\u{202e}tab\there";
     let ids = [repo.commit(&long), repo.commit(evil)];
     let shown = [&long, "Red \\u{1b}[31m\\u{202e}tab\\u{9}here"];

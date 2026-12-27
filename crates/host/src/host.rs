@@ -99,6 +99,22 @@ pub trait Host {
     /// a caller that wrote, or that waited for somebody else who did, asks again and has nothing else to do: a new object is
     /// found, also when an earlier answer said that it is missing, and a name that begins with a ref is looked up again.
     fn git(&mut self, repo: Repo, args: &[&str], stdin: &[u8]) -> Result<Output, HostError>;
+    /// The same, and what Git prints takes the place of what is in `printed`, whose memory is used again: whoever asks for
+    /// one large answer after the other and makes room for the largest first holds no more than that. Only the process that
+    /// answers questions about the objects of the store brings memory of its own. It gives the exit status, and what Git
+    /// prints as errors is lost. After an error of this call nobody knows what is in `printed`.
+    fn git_into(
+        &mut self,
+        repo: Repo,
+        args: &[&str],
+        stdin: &[u8],
+        printed: &mut Vec<u8>,
+    ) -> Result<i32, HostError> {
+        let output = self.git(repo, args, stdin)?;
+        printed.clear();
+        printed.extend_from_slice(&output.stdout);
+        Ok(output.status)
+    }
     /// Runs another program, such as `ps`.
     fn run(&mut self, program: &str, args: &[&str], stdin: &[u8]) -> Result<Output, HostError>;
     /// Runs a program that asks a forge, for [`crate::forge::ask`]. It has the environment that this program was started

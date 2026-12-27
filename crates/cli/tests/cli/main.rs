@@ -27,6 +27,7 @@ mod machines;
 mod make;
 mod measure;
 mod measure_verify;
+mod messages;
 mod naming;
 mod outcome;
 #[path = "../../../host/tests/support/outer.rs"]
@@ -63,6 +64,7 @@ mod table;
 mod transcript;
 mod verify;
 mod went;
+mod why;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;

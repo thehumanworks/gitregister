@@ -13,7 +13,7 @@ use crate::code::{Known, Told};
 use crate::link::PURGED;
 use crate::named::short;
 use crate::output::object;
-use crate::view::{NEWER_RECORDS, UNKNOWN_CLASSES, commit_line, present, text};
+use crate::view::{NEWER_RECORDS, UNKNOWN_CLASSES, commit_line, present, subject_json, text};
 use crate::words::{digits, things};
 
 /// What stands below candidates (REQ-LINEAGE-003).
@@ -139,8 +139,10 @@ fn nothing(told: &Told, decided: &Decided, found: &Found) -> Option<String> {
         "no commit of the range has a session"
     } else if !resolution.written.is_empty() || !resolution.left_out.is_empty() {
         return None;
-    } else if !is_here(told) {
+    } else if !told.commit.known.is_here() {
         "neither its message nor its change can be read here"
+    } else if !is_read(told) {
+        "no session is found in another way than by its message"
     } else if found.decision.not_searched.is_some()
         || decided.obstacle.is_some()
         || !decided.uncompared.is_empty()
@@ -152,7 +154,8 @@ fn nothing(told: &Told, decided: &Decided, found: &Found) -> Option<String> {
     Some(format!("  {line}"))
 }
 
-fn is_here(told: &Told) -> bool {
+/// Whether its message was read.
+fn is_read(told: &Told) -> bool {
     matches!(told.commit.known, Known::Here { .. })
 }
 
@@ -248,10 +251,7 @@ pub fn json(found: &Found, asked: &Asked<'_>) -> Vec<(String, Json)> {
 
 fn commit(told: &Told, decided: &Decided, found: &Found) -> Json {
     let resolution = &decided.resolution;
-    let subject = match &told.commit.known {
-        Known::Here { subject } => Some(text(subject)),
-        Known::Absent | Known::NotAsked => None,
-    };
+    let [subject, is_cut] = subject_json(&told.commit);
     let named = resolution.named.iter().map(|one| {
         object([
             ("key", text(one.key.as_str())),
@@ -262,12 +262,13 @@ fn commit(told: &Told, decided: &Decided, found: &Found) -> Json {
     let may_be_incomplete = resolution.may_be_incomplete
         || decided.obstacle.is_some()
         || !decided.uncompared.is_empty()
-        || !is_here(told)
+        || !is_read(told)
         || found.question.is_from_cut
         || found.decision.has_unknown_classes;
     Json::Object(present([
         ("id", Some(text(told.commit.id.as_str()))),
-        ("subject", subject),
+        subject,
+        is_cut,
         ("named", Some(Json::Array(named.collect()))),
         ("candidates", Some(origins(&resolution.candidates))),
         ("from", Some(origins(&resolution.from))),

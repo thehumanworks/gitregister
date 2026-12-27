@@ -14,6 +14,9 @@ REQ-PRIV-002, REQ-PRIV-003, REQ-SYNC-005, REQ-SYNC-007, REQ-SYNC-008, REQ-LEDGER
 
 Read: `docs/spec/PRODUCT.md`; ARCHITECTURE §5.5 ("Signing", "A transcript that is not here", "Auto", "Mirror pushes"), §5.6 (all of it), §7.4, §7.5; FORMATS §3 (tombstones), §4, §6 (`purging`, `remote-error`, `pushed`), §8 (`purge`, `scrub`, `transcript`, `status`, `sync`); DECISIONS D47, D48, D49, D50. Do not read `crates/` or the packets of the implementers.
 
+## After D83 and D86 (2026-12-27), which count where a scenario says otherwise
+Scenario 1: B has A's transcript only after `transcript --fetch` (a `sync` no longer brings a colleague's transcript); the scenario's B asks for it first. Scenario 6: B has the new snapshot after its `sync` when that `sync` fetched the ref because of the scrub, and keeps it (D86 point 5); a B that never had anything of the session and does not share has neither.
+
 ## Scenarios (one test or more each)
 
 Purge:

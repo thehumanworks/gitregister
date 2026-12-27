@@ -8,6 +8,7 @@ use register_render::terminal::{Colour, Safe, Sessions as Column, sessions_colum
 
 use super::{Asked, End, Out};
 use crate::code::Commit;
+use crate::named::short;
 use crate::show::{Answers, Sessions, commit_document};
 use crate::view::{UNKNOWN_CLASSES, commit_line, present, text};
 
@@ -73,7 +74,10 @@ impl<'p, 'o> Page<'p, 'o> {
     /// Ends the page with what is known when every commit was seen.
     pub fn end(&mut self, end: &End) -> io::Result<()> {
         if self.asked.as_json {
-            let may_miss = end.may_be_incomplete || end.is_unsure || end.has_unknown_classes;
+            let may_miss = end.may_be_incomplete
+                || end.is_unsure
+                || !end.unread.is_empty()
+                || end.has_unknown_classes;
             self.close(&present([
                 ("rangeIsCut", Some(Json::Bool(end.cut.is_some()))),
                 ("mayBeIncomplete", Some(Json::Bool(may_miss))),
@@ -102,6 +106,12 @@ impl<'p, 'o> Page<'p, 'o> {
                     .to_string(),
             );
         }
+        last.extend(end.unread.iter().map(|id| {
+            format!(
+                "The commit {} was left out, but it may belong in the list: its message is too large to be read.",
+                short(id.as_str())
+            )
+        }));
         if end.has_unknown_classes {
             last.push(UNKNOWN_CLASSES.to_string());
         }

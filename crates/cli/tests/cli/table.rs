@@ -58,13 +58,14 @@ fn mistyped(name: &str) -> String {
 /// The exit status of each command when it is given what it requires, outside a repository and with a file that is not
 /// there. `doctor` answers no; `help` needs nothing; `redact` never does what it was asked without `--check`; a hook and
 /// the drain never fail.
-const STATUS_NOWHERE: [(&str, u8); 28] = [
+const STATUS_NOWHERE: [(&str, u8); 29] = [
     ("init", 2),
     ("import", 2),
     ("link", 2),
     ("show", 2),
     ("log", 2),
     ("blame", 2),
+    ("why", 2),
     ("resolve", 2),
     ("sessions", 2),
     ("transcript", 2),
@@ -103,6 +104,7 @@ fn a_command_is_known_everywhere_or_nowhere() {
             "show",
             "log",
             "blame",
+            "why",
             "resolve",
             "sessions",
             "transcript",
@@ -211,7 +213,15 @@ fn the_commands_are_listed_in_two_tiers() {
             ("Setting up", vec!["init", "uninstall", "help"]),
             (
                 "Reading",
-                vec!["show", "log", "blame", "sessions", "transcript", "serve"]
+                vec![
+                    "show",
+                    "log",
+                    "blame",
+                    "why",
+                    "sessions",
+                    "transcript",
+                    "serve"
+                ]
             ),
             (
                 "Recording",
@@ -369,6 +379,22 @@ fn the_help_of_serve_names_the_address() {
     assert!(help.lines().any(|line| line.contains(command)), "{help}");
 }
 
+// REQ-QUERY-004, DECISIONS D79: what can still be wrong is said where somebody reads what the words mean.
+#[test]
+fn the_help_of_why_says_what_can_be_wrong() {
+    let help = explain(&["help", "why"]).out;
+    let text = help.split_whitespace().collect::<Vec<_>>().join(" ");
+    for part in [
+        "'exact' can still be wrong for a line that a call replaced and somebody put back",
+        "has the old and the new text in one string",
+        "equal to a part of a line in the call, or in a patch but for one blank before it",
+        "under a longer path which neither the commit of the line nor the commit that the blame started from has as a file under that very name",
+        "one of another repository, reached by another case of its letters, never committed, or committed after the commit of the line and gone again",
+    ] {
+        assert!(text.contains(part), "{help}");
+    }
+}
+
 // REQ-INST-005: the short list on one screen, and every help readable on a narrow one.
 #[test]
 fn every_help_fits_on_a_screen() {
@@ -457,6 +483,7 @@ fn the_usage_line_shows_the_arguments() {
             "Usage: x show <commit>... [<options>]",
             "Usage: x log [<range>] [<options>]",
             "Usage: x blame [<rev>] <file> [<options>]",
+            "Usage: x why [<rev>] <file>:<line> [<options>]",
             "Usage: x resolve <commit>... [<options>]",
             "Usage: x sessions [<range>] [<options>]",
             "Usage: x transcript <session> [<options>]",

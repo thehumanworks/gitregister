@@ -4,8 +4,9 @@ use register_kernel::sha256::hex_digest;
 
 use crate::detect::{Custom, CustomError};
 
-/// The rules of redaction: the built-in detectors and the secrets that the user names.
-#[derive(Debug)]
+/// The rules of redaction: the built-in detectors and the secrets that the user names. Two that are equal find the same, also
+/// where the user names secrets: they are compared as they are, in memory.
+#[derive(Debug, PartialEq, Eq)]
 pub struct Rules {
     custom: Custom,
     digest: Option<String>,

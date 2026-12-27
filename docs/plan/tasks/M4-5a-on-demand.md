@@ -1,6 +1,6 @@
 # M4-5a-on-demand: a transcript that is not here is fetched when asked
 
-Milestone: M4    Agent: implementer    Depends on: M4-2c-sync
+Milestone: M4    Agent: implementer    Depends on: M4-2c-sync, M4-4a-purge (its removal routine; see "Base")
 
 ## Goal
 
@@ -45,6 +45,13 @@ Added on 2026-12-27 (round 2 of the model, DECISIONS D75): the order is named. T
 
 May create or change: `crates/core/src/sync/demand.rs` and tests, `crates/cli/src/transcript.rs`, `transcript/**`, `crates/cli/src/{parse,help}.rs`, `crates/host/src/store_io/**` (reading content from a remote's ref; the plan step for that ref), `crates/cli/src/content.rs` or what M2-5c left of it, `crates/cli/tests/cli/transcript/**`, `crates/host/src/fake.rs`.
 Must not change: `crates/host/src/transport/**`, the selection of `sync`, formats, `docs/**` other than your report.
+
+## Base and builds (2026-12-27)
+
+- **Base.** The copy `.work/m45a` is `dev` with the purge of M4-4a (rounds 1 to 4) joined; the purge has not passed its last audit. Call its removal routine as it is. If this packet needs a change in the purge or scrub code, stop and say so; if the routine's signature is in your way, say which and why.
+- **More files** that this packet may change: `crates/cli/src/table.rs` and `crates/cli/tests/cli/table.rs` (the option `--fetch` and its help line; the page of `transcript` stays under 40 lines of at most 79 characters), the view code of `show`, `sessions` and `status` in `crates/cli/src` and `crates/render/**` for `older` (the paragraph of 2026-12-24), `crates/core/tests/sync/**` (the property tests of `demand.rs`), `verification/models/README.md` (the rows of `Purge` and `Sharing` that name tests of this packet). `sync/receive.rs` is called, not changed (M4-7 corrects its inside); if `--fetch` cannot call it as it is, stop and say so.
+- **End-to-end tests** of this command exist already (M4-6a, M4-6b, written from the specification); the architect lands them. Write none.
+- **Where it is built.** This machine is loaded. Whole-crate test runs and `scripts/gate fast` go to the build machine: `scripts/remote -- <command>` from the copy (Linux; one command at a time). Here: filtered tests only, one cargo at a time. The hand trial is done here with the built binary and both Gits, under `mktemp -d`.
 
 ## Acceptance
 

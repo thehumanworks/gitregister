@@ -16,6 +16,8 @@ pub const UNKNOWN_CLASSES: &str = "The register has records of a kind that only 
 
 /// Stands for the subject line of a commit that has none.
 pub const NO_SUBJECT: &str = "(no subject line)";
+/// Stands for the subject line of a commit whose message no command can read.
+pub const UNREAD: &str = "(its message is too large to be read)";
 /// Stands for the subject line of a commit that the repository does not have.
 pub const NOT_IN_CLONE: &str = "(not in this clone)";
 /// Stands for the subject line of a commit that was not looked up.
@@ -67,20 +69,32 @@ impl Content<Box<Manifest>> {
 pub enum Known<S> {
     /// It is here, with this subject line.
     Here { subject: S },
+    /// It is here, and its message is too large to be read. What it says is not known.
+    Unread,
     /// The repository does not have it, as a shallow clone does not have the older ones.
     Absent,
     /// It was not looked up, because Git could have fetched it.
     NotAsked,
 }
 
-impl Known<String> {
+impl<S: AsRef<str>> Known<S> {
     /// The same, with the subject line borrowed.
     pub fn borrowed(&self) -> Known<&str> {
         match self {
-            Known::Here { subject } => Known::Here { subject },
+            Known::Here { subject } => Known::Here {
+                subject: subject.as_ref(),
+            },
+            Known::Unread => Known::Unread,
             Known::Absent => Known::Absent,
             Known::NotAsked => Known::NotAsked,
         }
+    }
+}
+
+impl<S> Known<S> {
+    /// Whether the repository has it, as far as it was looked up.
+    pub fn is_here(&self) -> bool {
+        matches!(self, Known::Here { .. } | Known::Unread)
     }
 }
 

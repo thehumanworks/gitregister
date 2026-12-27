@@ -7,7 +7,9 @@ use std::vec::IntoIter;
 use register_core::ids::CommitId;
 use register_host::Host;
 
-use super::{Code, NO_FETCH, Told, cannot_list, is_never_asked, no_commit, not_understood};
+use super::{
+    Code, NO_FETCH, ONLY_ID, Told, cannot_list, is_never_asked, no_commit, not_understood,
+};
 
 /// How many commits the first piece of a walk has, and how many are described at once.
 const PIECE: usize = 1_000;
@@ -152,7 +154,7 @@ impl<H: Host> Code<'_, H> {
     }
 
     /// Those of these commits that are here.
-    fn here(&mut self, ids: &[CommitId]) -> Result<Vec<CommitId>, String> {
+    pub(super) fn here(&mut self, ids: &[CommitId]) -> Result<Vec<CommitId>, String> {
         if !self.can_fetch {
             let found = self.objects(ids.iter().map(|id| id.as_str().to_string()))?;
             return Ok(found.into_iter().flatten().collect());
@@ -164,13 +166,11 @@ impl<H: Host> Code<'_, H> {
             "--ignore-missing",
             NO_FETCH,
             "--no-commit-header",
-            "--format=%H",
+            ONLY_ID,
             "--stdin",
         ];
         let printed = self.answer("rev-list", &options, asked.as_bytes())?;
-        let ids = printed.split_terminator('\n').map(CommitId::new);
-        let ids: Option<Vec<CommitId>> = ids.collect();
-        ids.ok_or_else(|| not_understood("rev-list"))
+        super::ids(printed.as_bytes())
     }
 
     /// The commits that `rev-list` gives for a walk.

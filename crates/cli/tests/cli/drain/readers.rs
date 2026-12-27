@@ -188,6 +188,7 @@ fn a_reader_with_nothing_to_drain_asks_git_nothing_for_it() {
 
 // REQ-CAPTURE-009, REQ-QUERY-006: a drain that cannot come to its end. The answer is what the store has, it says so once on
 // standard error and in the document, and the exit status is that of the answer.
+// model: Drain.AnAnswerSaysWhatItLacks
 #[test]
 fn a_reader_says_when_the_queue_could_not_be_read() {
     let busy: fn(&Fixture, &mut Disturbed) = |_, machine| machine.busy = usize::MAX;
@@ -329,6 +330,7 @@ fn a_reader_without_a_queue_says_nothing_of_it() {
 }
 
 // REQ-QUERY-006, REQ-CAPTURE-008: the drain comes to its end, but Git failed in the write of an event, which is tried again.
+// model: Drain.AnAnswerSaysWhatItLacks
 #[test]
 fn a_reader_says_when_an_event_failed() {
     for document in DOCUMENTS {

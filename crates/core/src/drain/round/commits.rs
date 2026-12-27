@@ -57,20 +57,23 @@ impl Captured {
         let commits = std::mem::take(&mut round.batch.commits);
         for Queued { name, event } in &commits {
             let candidates = round.candidates(event);
+            // What an agent writes while the drain runs reaches such a commit in the next one.
+            let has_waited = round.carried.waited.contains(name);
             let has_news = |session: &SessionKey| {
                 let family = round.families.get(session);
                 ended.contains(session)
                     || family.is_some_and(Family::is_new)
-                    || round.news.contains(session)
+                    || (!has_waited && round.news.contains(session))
             };
             let is_open = |session: &SessionKey| {
                 let state = round.states.get(session);
                 state.is_some_and(SessionState::is_open)
             };
-            let is_waiting = round.carried.waiting.contains(name);
-            let tried = round.tried.as_ref();
+            let is_decided = round.carried.is_handled(name, round.tried.as_ref());
+            // Another drain took it from those that wait, when it is not decided any more.
+            let is_waiting = is_decided && round.carried.has_waited(name);
             let before = Before {
-                is_decided: is_waiting || tried.is_some_and(|tried| tried.is_decided(name)),
+                is_decided,
                 has_news: candidates.sessions.iter().any(has_news)
                     || candidates.search.iter().any(has_news),
                 // Also when the states that say so could not be written: without news a drain decides once.
@@ -80,6 +83,7 @@ impl Captured {
             };
             if !is_due(event.at, round.now, before) {
                 round.fates.insert(*name, Fate::Waiting);
+                round.idle.insert(*name);
             } else if has_no_room {
                 round.fates.insert(*name, Fate::Postponed);
             } else {

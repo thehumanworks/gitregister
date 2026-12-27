@@ -12,6 +12,7 @@ mod commits;
 mod facts;
 mod log;
 mod look;
+mod progress;
 mod queue;
 mod reflog;
 mod rewrites;
@@ -27,7 +28,7 @@ pub use commits::{
 };
 pub use facts::{Reader, SessionFacts, Stated, StatedCall, StatedEdit};
 pub use log::{About, Kind, LogLine, Operation};
-pub use look::{Family, Fault, Looked, Refused, SubSessions};
+pub use look::{Family, Fault, Looked, Refused, Remembered, SubSessions};
 pub use queue::{Batch, Carried, Content, FAILED, File, MAX_EVENTS, MAX_PAIRS, Queued, batch};
 pub use reflog::Reflog;
 pub use rewrites::{Copied, Replaced, Sessions, copy_links};

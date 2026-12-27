@@ -14,7 +14,7 @@ use register_core::drain::round::{
 };
 use register_core::drain::{
     Carried, Content, Family, Fault, File, History, LogLine, Looked, Parsed, Reflog, Refused,
-    Replacements, SessionFacts, SessionState, Standing, SubSessions, Tried,
+    Remembered, Replacements, SessionFacts, SessionState, Standing, SubSessions, Tried,
 };
 use register_core::event::{self, AbsolutePath, Body, EventName};
 use register_core::ids::{CommitId, SessionId, SessionKey, SnapshotId, Time};
@@ -24,7 +24,7 @@ use register_core::plan::{BlobId, Snapshot, Transcript};
 use register_core::record::{self, Link, Manifest, Record, Scope, Tombstone};
 
 use crate::events::{HERE, bytes, name, path, time, transcript_of};
-use crate::format::{FORMAT, given, read_facts, read_for_capture};
+use crate::format::{FORMAT, given, moment, read_facts, read_for_capture};
 
 const SECOND: u64 = 1_000_000_000;
 
@@ -38,6 +38,10 @@ pub struct Made {
 
 /// The snapshots of a session.
 type Tree = BTreeMap<SnapshotId, (Manifest, Vec<u8>)>;
+
+/// What a drain keeps of the transcripts that it read, each with its text and whether it was known then that the session was
+/// outside.
+pub type Learned = BTreeMap<SessionKey, (String, bool, Remembered)>;
 
 #[derive(Clone, Default)]
 pub struct World {
@@ -80,8 +84,14 @@ pub struct World {
     pub neutral: Neutral,
     /// How many transcripts a round takes, if there is a limit. It takes one in any case.
     pub room: Option<usize>,
+    /// The top directories of the worktrees.
+    pub worktrees: Vec<String>,
+    /// The files that an agent writes to: each gets one more line after it was read.
+    pub growing: BTreeSet<String>,
     /// After how many more writes the process ends, if it does before its work is done.
     pub writes: Option<usize>,
+    /// What the rounds of this drain keep of the transcripts that they read.
+    pub remembered: Learned,
     /// What was asked for, since the test last looked.
     pub reads: Vec<SessionKey>,
     /// The directories that came with each question about a session.
@@ -101,6 +111,7 @@ impl World {
     pub fn new(now: u64) -> World {
         World {
             now,
+            worktrees: vec![HERE.to_string()],
             ..World::default()
         }
     }
@@ -212,18 +223,27 @@ impl World {
         }
     }
 
-    /// The same for a drain that gives its lock back after every round.
-    pub fn drain_in_turns(&mut self) {
+    /// The same for a drain that gives its lock back after every round. The result is the last one.
+    pub fn drain_in_turns(&mut self) -> Ended {
         let mut carried = Carried::default();
         for _ in 0..100 {
             let ended = self.round(carried);
             if !ended.more {
-                return;
+                return ended;
             }
             let is_there = |event: &EventName| self.queue.contains_key(&event.to_string());
+            // The rules are the same, so what it knows of the transcripts goes on.
             carried = ended.carried.for_next_turn(is_there);
         }
         panic!("the drain does not end");
+    }
+
+    fn rules(&self) -> Rules {
+        let secrets: &[String] = match self.has_secrets {
+            true => &["a secret of the user".to_string()],
+            false => &[],
+        };
+        Rules::new(secrets, &[], "1.0").unwrap()
     }
 
     /// Whether the process still lives to write something. A write is one change of the store, or one file.
@@ -240,6 +260,9 @@ impl World {
 
     /// One round, from its first question to its last answer.
     pub fn round(&mut self, carried: Carried) -> Ended {
+        if carried == Carried::default() {
+            self.remembered.clear();
+        }
         let files = self.queue.iter().map(|(name, bytes)| File {
             name: name.clone(),
             content: match self.unreadable.contains(name) {
@@ -271,7 +294,7 @@ impl World {
             tried,
             now: time(self.now),
             is_paused: self.is_paused,
-            worktrees: vec![path(HERE)],
+            worktrees: self.worktrees.iter().map(|one| path(one)).collect(),
         });
 
         let asked = begun.states();
@@ -392,7 +415,7 @@ impl World {
                 transcript: Transcript::Kept(BlobId::new(&"a".repeat(40)).unwrap()),
             });
             let one = Stock {
-                prepared: held.0[session],
+                prepared: held.prepared[session],
                 old: None,
                 kept: kept.collect(),
             };
@@ -403,7 +426,8 @@ impl World {
             .map(|(session, writing)| (session.clone(), writing.clone()))
             .collect();
         let (planned, plan) = drafted.plan(None, &stock);
-        let written = match self.store_fails {
+        // When there is nothing to write, nothing fails.
+        let written = match self.store_fails && !plan.is_empty() {
             true => Written::Failed(Fault::Git),
             false => Written::Whole,
         };
@@ -419,9 +443,17 @@ impl World {
                 assert!(refs.contains(session.id()));
                 let tree = self.trees.entry(session.clone()).or_default();
                 tree.retain(|id, _| writing.kept.contains(id));
-                let transcript = held.0[&session].transcript().as_bytes().to_vec();
+                let transcript = held.prepared[&session].transcript().as_bytes().to_vec();
                 let id = writing.manifest.snapshot_id().clone();
                 tree.insert(id, (writing.manifest, transcript));
+            }
+        }
+        if written == Written::Whole {
+            for (session, (text, is_outside, looked)) in std::mem::take(&mut held.read) {
+                let is_stored = stock.contains_key(&session);
+                if let Some(kept) = Remembered::of(looked, is_stored) {
+                    self.remembered.insert(session, (text, is_outside, kept));
+                }
             }
         }
         self.show(&planned);
@@ -468,9 +500,7 @@ impl World {
             return captured.is_some();
         };
         let at = state.transcript().as_str();
-        let (Some(Some(Parsed::Known(captured))), Some(text)) =
-            (captured, self.transcripts.get(at))
-        else {
+        let Some(text) = self.transcripts.get(at) else {
             return false;
         };
         let now = Now {
@@ -478,7 +508,11 @@ impl World {
             bytes: text.len() as u64,
             modified: Some(changed_at(text)),
         };
-        state.is_silent() && captured.has_changed(&[now])
+        let has_changed = match captured {
+            Some(Some(Parsed::Known(captured))) => captured.has_changed(&[now]),
+            _ => true,
+        };
+        state.is_silent() && has_changed
     }
 
     /// What the store and the state files have of the last capture of a session.
@@ -610,6 +644,30 @@ impl World {
         &mut self,
         session: &SessionKey,
         at: &str,
+        last: (Time, bool),
+        held: &mut Held,
+    ) -> Looked {
+        // A file is looked at once in a round, also when its agent writes on. One that had no room can be required later.
+        let had_no_room =
+            |looked: &&Looked| matches!(looked, Looked::NoRoom | Looked::Remembered(_));
+        let seen = held.seen.get(session);
+        if let Some(looked) = seen.filter(|one| self.room.is_some() || !had_no_room(one)) {
+            return looked.clone();
+        }
+        let (text, reads) = (self.transcripts.get(at).cloned(), self.reads.len());
+        let looked = self.look_at(session, at, last, held);
+        held.seen.insert(session.clone(), looked.clone());
+        if let Some(text) = text.filter(|_| self.reads.len() > reads) {
+            let read = (text, last.1, looked.clone());
+            held.read.insert(session.clone(), read);
+        }
+        looked
+    }
+
+    fn look_at(
+        &mut self,
+        session: &SessionKey,
+        at: &str,
         (last, is_outside): (Time, bool),
         held: &mut Held,
     ) -> Looked {
@@ -630,11 +688,7 @@ impl World {
         let Some(text) = text.filter(|_| !self.missing.contains(at)) else {
             return Looked::Failed(Fault::Missing);
         };
-        let secrets: &[String] = match self.has_secrets {
-            true => &["a secret of the user".to_string()],
-            false => &[],
-        };
-        let rules = Rules::new(secrets, &[], "1.0").unwrap();
+        let rules = self.rules();
         let file = |directory| self.states.get(&(directory, session.id().clone()));
         let captured = match file(Directory::Captured).and_then(|bytes| Captured::parse(bytes)) {
             Some(Parsed::Known(captured)) => Some(captured),
@@ -649,22 +703,44 @@ impl World {
         };
         let current = state.as_ref().map_or(&[][..], |state| state.current());
         let tree = self.trees.get(session).cloned().unwrap_or_default();
+        let is_to_be_mixed = is_to_be_mixed(is_outside, state.as_ref());
         if let (Some(captured), Some(Ok(Parsed::Known(facts)))) = (&captured, facts)
             && captured.is_of(&[now], &rules)
             && captured.snapshot == *facts.snapshot()
             && current.contains(&captured.snapshot)
             && tree.contains_key(&captured.snapshot)
-            && !is_to_be_mixed(is_outside, state.as_ref())
+            && !is_to_be_mixed
         {
             return Looked::AsCaptured(facts);
+        }
+        let remembered = self.remembered.get(session);
+        let remembered = remembered.filter(|(before, was_outside, _)| {
+            *before == text && (*was_outside || !is_to_be_mixed)
+        });
+        let remembered = remembered.map(|(_, _, remembered)| remembered);
+        let is_here = |remembered: &Remembered| {
+            let snapshot = remembered.snapshot();
+            snapshot.is_some_and(|snapshot| tree.contains_key(snapshot))
+        };
+        let known = |one: &&Remembered| {
+            let looked = one.instead_of_reading(state.as_ref(), is_here(one));
+            looked.cloned()
+        };
+        if let Some(looked) = remembered.as_ref().and_then(known) {
+            return looked;
         }
         if self.is_paused {
             return Looked::Paused;
         }
-        if self.room.is_some_and(|room| held.0.len() >= room.max(1)) {
-            return Looked::NoRoom;
+        if (self.room).is_some_and(|room| held.prepared.len() >= room.max(1)) {
+            let remembered = remembered.map(Remembered::without_room);
+            return remembered.unwrap_or(Looked::NoRoom);
         }
         self.reads.push(session.clone());
+        if self.growing.contains(at) {
+            let more = moment(self.now + self.reads.len() as u64);
+            *self.transcripts.get_mut(at).unwrap() += &more;
+        }
         let is_its = text.starts_with(&format!("{{\"session\":\"{}\"", session.as_str()));
         if !text.contains('\n') {
             return Looked::Refused(Refused::Begun);
@@ -692,7 +768,7 @@ impl World {
         let settings = Settings {
             rules: &rules,
             limits,
-            worktrees: &[HERE.to_string()],
+            worktrees: &self.worktrees,
         };
         let mut prepared = match prepare(source, &settings, read_for_capture) {
             Ok(prepared) => prepared,
@@ -734,7 +810,7 @@ impl World {
             prepared.transcript(),
             read_facts,
         );
-        held.0
+        held.prepared
             .insert(session.clone(), Box::leak(Box::new(prepared)));
         Looked::Read {
             decision,
@@ -746,7 +822,13 @@ impl World {
 
 /// What the shell prepared in a round. It lives as long as the tests.
 #[derive(Default)]
-struct Held(BTreeMap<SessionKey, &'static Prepared<'static>>);
+struct Held {
+    prepared: BTreeMap<SessionKey, &'static Prepared<'static>>,
+    /// The answers so far.
+    seen: BTreeMap<SessionKey, Looked>,
+    /// The transcripts that were read, each with its text, what an event said of a place outside, and the answer.
+    read: BTreeMap<SessionKey, (String, bool, Looked)>,
+}
 
 fn leak(text: String) -> &'static str {
     Box::leak(text.into_boxed_str())

@@ -261,7 +261,10 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
         if let Some(known) = &relative.known {
             return known.clone();
         }
-        if let Some(looked) = self.seen.get(&relative.session) {
+        let seen = self.seen.get(&relative.session);
+        let had_no_room =
+            |looked: &&Looked| matches!(looked, Looked::NoRoom | Looked::Remembered(_));
+        if let Some(looked) = seen.filter(|looked| !(ask.is_required && had_no_room(looked))) {
             return looked.clone();
         }
         let looked = self.look(ask, &relative.session, &relative.files);

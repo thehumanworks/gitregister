@@ -1,5 +1,5 @@
-//! The same for `blame` and `resolve`. Neither is one of the commands that make a register, also not when `resolve` has
-//! something to write (ARCHITECTURE section 4.1).
+//! The same for `blame`, `why` and `resolve`. None of them is one of the commands that make a register, also not when
+//! `resolve` has something to write (ARCHITECTURE section 4.1).
 
 use std::cell::Cell;
 use std::fs;
@@ -11,9 +11,11 @@ use crate::drain::{CLAUDE, CLAUDE_ID, claude};
 use crate::{real, resolve, run_on};
 
 /// `resolve --write` has a session to record here, and with `--accept-candidates` two.
-const COMMANDS: [&[&str]; 7] = [
+const COMMANDS: [&[&str]; 9] = [
     &["blame", "f"],
     &["blame", "HEAD", "f", "--json"],
+    &["why", "f:1"],
+    &["why", "HEAD", "f:1", "--json"],
     &["resolve", "HEAD"],
     &["resolve", "HEAD", "--json"],
     &["resolve", "HEAD", "--write"],
@@ -36,7 +38,7 @@ fn none_for(arguments: &[&str]) -> Ran {
     none
 }
 
-// REQ-QUERY-003, REQ-LINEAGE-005, REQ-STORE-001: where there is no register they say so and make none.
+// REQ-QUERY-003, REQ-QUERY-004, REQ-LINEAGE-005, REQ-STORE-001: where there is no register they say so and make none.
 #[test]
 fn blame_and_resolve_create_no_register() {
     let (fixture, ..) = resolve::fixture();

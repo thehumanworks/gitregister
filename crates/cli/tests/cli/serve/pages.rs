@@ -8,6 +8,7 @@ use super::*;
 use crate::family::started_by;
 use crate::git;
 use crate::import::EXAMPLE;
+use crate::machines::watched;
 use crate::plant::{file, git_with};
 use crate::recorded::{key, linked, tombstone};
 
@@ -463,4 +464,25 @@ fn the_pages_say_who_started_a_session() {
         "{of_main}"
     );
     assert!(page(&of(one)).contains(&link.replace("ROOT", "../../")));
+}
+
+// REQ-SERVE-001, REQ-NFR-008: a long subject ends with a mark where it was cut, and a commit whose message cannot be read is
+// among those that can have a session.
+#[test]
+fn messages_that_are_too_large() {
+    let fixture = Fixture::with_store("sha1");
+    let long = commit(&fixture, &"x".repeat(5_000));
+    let shown = format!("{}\u{2026}", "x".repeat(4_096));
+    let page = read_aloud(&get(&fixture, "/?all=1").page());
+    assert_in_order(&page, &[&long[..12], &shown]);
+    let page = read_aloud(&get(&fixture, &format!("/view/commit/{long}")).page());
+    assert!(page.contains(&shown) && !page.contains(&"x".repeat(4_097)));
+
+    let mut machine = watched(real(&fixture.code));
+    machine.most_messages = 0;
+    let mut machine = &mut machine;
+    let mut site = Site::new(&mut machine);
+    let page = read_aloud(&site.get("/").page());
+    let unread = "(its message is too large to be read)";
+    assert_in_order(&page, &[&long[..12], unread]);
 }

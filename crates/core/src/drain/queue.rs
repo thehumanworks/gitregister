@@ -2,9 +2,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::Kind;
 use super::chains::Replacements;
+use super::progress::Settled;
 use super::round::Chains;
+use super::{Kind, Tried};
 use crate::event::{self, Body, EventName, Parsed};
 use crate::ids::{CommitId, SessionKey, SnapshotId};
 
@@ -40,6 +41,9 @@ pub struct Carried {
     /// The commits that were decided and wait for a transcript to grow, and the rewrites that were handled and wait for these.
     /// Every round looks whether there is news.
     pub(super) waiting: BTreeSet<EventName>,
+    /// Those that waited in the turns before this one, until its first round. They keep their place beside the others, and `tried`
+    /// says whether they wait: another drain can have noted meanwhile that there is news for them.
+    pub(super) placed: BTreeSet<EventName>,
     /// The sessions with an event that failed, and why. The event is not looked at again in this drain, and no commit that
     /// the session can have made is decided without it.
     pub(super) failed: BTreeMap<SessionKey, Kind>,
@@ -50,6 +54,10 @@ pub struct Carried {
     /// The snapshots that were news for the commits that wait. Each is news once, also when nothing can be written down about
     /// the transcript and every round reads it again.
     pub(super) told: BTreeSet<(SessionKey, SnapshotId)>,
+    /// The commits that have waited in this drain. That the files of a session changed is no news for them any more.
+    pub(super) waited: BTreeSet<EventName>,
+    /// What the drain did so far.
+    pub(super) settled: Settled,
     /// The commits that nothing reaches and whose time is not over. Every round looks whether something took their place.
     pub(super) unreached: BTreeSet<EventName>,
     /// What the replaced commits have to do with each other.
@@ -69,12 +77,18 @@ pub(super) enum Failed {
 impl Carried {
     /// What a drain says to its next turn, when it gave its lock back in between. Other commands can have changed anything
     /// meanwhile, so that turn begins as a new drain does. But it is still the same drain: what failed is not tried again,
-    /// nothing is decided without it, and no snapshot is news twice, so that the drain ends.
+    /// nothing is decided without it, nothing is news twice, and what one turn has settled the next one does not settle again, so
+    /// that the drain ends. What waited has given up its place in a round, or as many as a round takes would keep those behind
+    /// them from every turn that has one round. Only the place goes on, and not that it waits.
     ///
     /// `is_there` says of an event that it is still in the queue: what another command has done or set aside holds nothing up.
     pub fn for_next_turn(&self, is_there: impl Fn(&EventName) -> bool) -> Carried {
+        let placed = self.waiting.union(&self.placed);
         let mut next = Carried {
+            placed: placed.filter(|name| is_there(name)).copied().collect(),
             told: self.told.clone(),
+            waited: self.waited.clone(),
+            settled: self.settled.clone(),
             ..Carried::default()
         };
         let failures = self.failures.iter().filter(|(name, _)| is_there(name));
@@ -103,9 +117,21 @@ impl Carried {
         self.done.contains(event) || self.chains.has(event)
     }
 
-    /// Whether the event is a commit or a rewrite that every round looks at again.
+    /// Whether the event is a commit or a rewrite that every round looks at again, beside those that it takes.
     pub fn is_waiting(&self, event: &EventName) -> bool {
-        self.waiting.contains(event) || self.unreached.contains(event)
+        self.has_waited(event) || self.unreached.contains(event)
+    }
+
+    /// The same without the commits that nothing reaches.
+    pub(super) fn has_waited(&self, event: &EventName) -> bool {
+        self.waiting.contains(event) || self.placed.contains(event)
+    }
+
+    /// Whether the event was handled and waits, as far as this drain and `tried` say, so that a round leaves it alone without
+    /// news. When `tried` cannot be read, nobody can have noted that there is some.
+    pub(super) fn is_handled(&self, event: &EventName, tried: Option<&Tried>) -> bool {
+        self.waiting.contains(event)
+            || tried.map_or(self.placed.contains(event), |tried| tried.is_decided(event))
     }
 }
 
@@ -204,7 +230,7 @@ pub fn batch(files: impl IntoIterator<Item = File>, carried: &Carried) -> Batch 
     let mut pairs: usize = 0;
     let mut is_left = false;
     for (name, event) in rewrites {
-        let is_waiting = carried.waiting.contains(&name);
+        let is_waiting = carried.has_waited(&name);
         // Those after it wait as well, because they can lead on from it.
         if has_more_sessions || batch.has_more_commits || (pairs >= MAX_PAIRS && !is_waiting) {
             batch.more = true;

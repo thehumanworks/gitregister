@@ -16,9 +16,9 @@ use crate::machine::Machine;
 use crate::place;
 
 /// Of the sessions that the markers of the commits in the queue name, those that this clone has captured without an event,
-/// as after an `import`, and those that are silent and whose transcript is another one since its capture. For
-/// each of them this looks at two state files and at how each file of the transcript is, and reads none but the start of one of
-/// Antigravity.
+/// as after an `import`, and those that are silent and whose transcript is another one since its capture, or was never compared
+/// with one. For each of them this looks at two state files and at how each file of the transcript is, and reads none but the
+/// start of one of Antigravity.
 pub fn news(
     machine: &mut impl Machine,
     layout: &Layout,
@@ -51,17 +51,16 @@ pub fn news(
     Ok(news)
 }
 
-/// Whether the transcript is another one than that of the last capture. Without a capture there is nothing to compare it
-/// with, and a file that is gone says nothing more.
+/// Whether the transcript is another one than that of the last capture. Without a file that says what that was, it counts as
+/// another one: a drain can have ended before it wrote the file, or could not write it, and nobody else tells that the session
+/// went on. A transcript that is gone says nothing more.
 fn has_changed(
     machine: &mut impl Machine,
     places: &mut Places,
     state: &SessionState,
     capture: &str,
 ) -> bool {
-    let Some(Parsed::Known(captured)) = captured(machine, capture) else {
-        return false;
-    };
+    let captured = captured(machine, capture);
     let transcript = state.transcript().as_str();
     let files = places.parts(machine, state.session(), transcript);
     let found = files.and_then(|files| {
@@ -71,5 +70,9 @@ fn has_changed(
         });
         found.collect::<Result<Vec<_>, _>>()
     });
-    found.is_ok_and(|found| captured.has_changed(&now(&found)))
+    found.is_ok_and(|found| match captured {
+        Some(Parsed::Known(captured)) => captured.has_changed(&now(&found)),
+        // This version knows no more of what a newer one wrote.
+        Some(Parsed::Newer) | None => true,
+    })
 }

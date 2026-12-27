@@ -14,6 +14,7 @@ fn names(numbers: impl IntoIterator<Item = u64>) -> BTreeSet<EventName> {
 }
 
 // REQ-CAPTURE-008: tried again by the next two drains, then set aside.
+// model: Drain.OnlyFailuresCount
 #[test]
 fn the_third_failure_sets_an_event_aside() {
     let present = names([1, 2]);

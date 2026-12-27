@@ -56,12 +56,25 @@ fn left(world: &World) -> Vec<u64> {
     (1..20).filter(|number| world.has_event(*number)).collect()
 }
 
-/// Two commits that wait, with these markers: the transcript of the session is not there yet. Its agent has told that it
-/// began, or nothing.
-fn waiting(is_told: bool, markers: &[&str]) -> World {
+/// What the agent of `ONE` has told before the commits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Told {
+    Nothing,
+    /// That the session began. A drain looks at its file, because no other event may come.
+    Start,
+    /// That it stopped, so its next event tells what is new of it. Its transcript is there and was captured.
+    Stop,
+}
+
+/// Two commits that wait, with these markers. The transcript of the session stops before them, or is not there yet.
+fn waiting(told: Told, markers: &[&str]) -> World {
     let mut world = World::new(100);
-    if is_told {
+    if told != Told::Nothing {
         world.add(1, Body::Session(session(90, ONE, Phase::Start)));
+    }
+    if told == Told::Stop {
+        world.write(ONE, &begun());
+        world.add(2, stopped(91, ONE));
     }
     for number in [11, 12] {
         commits(&mut world, number, 90 + number, markers);
@@ -75,8 +88,13 @@ fn waiting(is_told: bool, markers: &[&str]) -> World {
     world
 }
 
+/// The transcript before the commits.
+fn begun() -> String {
+    header(ONE, None) + &moment(90)
+}
+
 fn transcript(last: u64) -> String {
-    header(ONE, None) + &edit(95, "src/a.rs") + &moment(last)
+    begun() + &edit(95, "src/a.rs") + &moment(last)
 }
 
 /// The transcript is there, and the commit that the session makes now has a drain that captures it.
@@ -93,31 +111,37 @@ fn stop(world: &mut World) {
     world.drain();
 }
 
-/// Whether somebody told that the session began, and the markers of the first two commits. One names the session, or only the
+/// What somebody told of the session, and the markers of the first two commits. One names the session, or only the
 /// worktree and the files say something.
-const CASES: [(bool, &[&str]); 3] = [(false, &[ONE]), (true, &[ONE]), (true, &[])];
+const CASES: [(Told, &[&str]); 5] = [
+    (Told::Nothing, &[ONE]),
+    (Told::Start, &[ONE]),
+    (Told::Start, &[]),
+    (Told::Stop, &[ONE]),
+    (Told::Stop, &[]),
+];
 
 // REQ-LINK-001, REQ-LINK-008: three commits in a row. The drain of the last one searches for a session of which nobody has
 // told, or looks at it as a candidate.
 #[test]
 fn a_session_that_a_commit_captured_is_news_for_the_commits_before() {
-    for (is_told, markers) in CASES {
-        let mut world = with_third(waiting(is_told, markers));
+    for (told, markers) in CASES {
+        let mut world = with_third(waiting(told, markers));
         world.drain();
         let after_drain = left(&world);
         stop(&mut world);
-        assert_eq!(left(&world), [0; 0], "{is_told} {markers:?}");
+        assert_eq!(left(&world), [0; 0], "{told:?} {markers:?}");
         assert!((11..=13).all(|number| is_linked(&world, number, ONE)));
         assert!(world.log.is_empty() && world.trees[&key(ONE)].len() == 1);
         // The snapshot reaches past all of them, so they needed no stop.
-        assert_eq!(after_drain, [0; 0], "{is_told} {markers:?}");
+        assert_eq!(after_drain, [0; 0], "{told:?} {markers:?}");
     }
 }
 
 // REQ-LINK-001, REQ-LINK-008: a commit names a sub-session, which another commit captures with the session that started it.
 #[test]
 fn a_sub_session_is_news_for_the_commits_that_name_it() {
-    let mut world = waiting(false, &[SUB]);
+    let mut world = waiting(Told::Nothing, &[SUB]);
     let sub = header(SUB, Some(ONE)) + &edit(95, "src/a.rs") + &moment(150);
     world.write(SUB, &sub);
     let mut world = with_third(world);
@@ -136,7 +160,7 @@ fn a_sub_session_is_news_for_the_commits_that_name_it() {
 // has to do with the commits that wait.
 #[test]
 fn a_sub_session_is_news_also_when_its_main_session_works_elsewhere() {
-    let mut world = waiting(false, &[SUB]);
+    let mut world = waiting(Told::Nothing, &[SUB]);
     let sub = header(SUB, Some(ONE)) + &edit(95, "src/a.rs") + &moment(150);
     world.write(SUB, &sub);
     world.write(ONE, &transcript(150));
@@ -159,8 +183,8 @@ fn a_sub_session_is_news_also_when_its_main_session_works_elsewhere() {
 // writes. The next one decides the commits that waited, also when it is that of a stop which brings nothing new.
 #[test]
 fn a_drain_that_ends_after_the_capture_leaves_the_news_to_the_next_one() {
-    for (is_told, markers) in CASES {
-        let start = with_third(waiting(is_told, markers));
+    for (told, markers) in CASES {
+        let start = with_third(waiting(told, markers));
         let mut has_ended = false;
         for writes in 0..40 {
             let mut world = start.clone();
@@ -172,7 +196,7 @@ fn a_drain_that_ends_after_the_capture_leaves_the_news_to_the_next_one() {
             }
             world.writes = None;
             stop(&mut world);
-            assert_eq!(left(&world), [0; 0], "{is_told} {markers:?}: {writes}");
+            assert_eq!(left(&world), [0; 0], "{told:?} {markers:?}: {writes}");
             assert!((11..=13).all(|number| is_linked(&world, number, ONE)));
             assert!(world.log.is_empty() && world.trees[&key(ONE)].len() == 1);
         }
@@ -186,7 +210,7 @@ fn a_drain_that_ends_after_the_capture_leaves_the_news_to_the_next_one() {
 #[test]
 fn a_snapshot_is_news_once() {
     for cache_fails in [false, true] {
-        let mut world = waiting(true, &[ONE]);
+        let mut world = waiting(Told::Stop, &[ONE]);
         world.cache_fails = cache_fails;
         world.write(ONE, &transcript(100));
         commits(&mut world, 13, 103, &[ONE]);
@@ -206,7 +230,7 @@ fn a_snapshot_is_news_once() {
 // drain reads it. What it says is news once all the same, for the commits before it and after it.
 #[test]
 fn a_transcript_that_is_read_again_is_no_news() {
-    let mut world = waiting(true, &[ONE]);
+    let mut world = waiting(Told::Start, &[ONE]);
     world.has_secrets = true;
     world.write(ONE, &transcript(100));
     commits(&mut world, 13, 103, &[ONE]);
@@ -230,8 +254,8 @@ fn a_transcript_that_is_read_again_is_no_news() {
 // captures the session before Git names the pair to the other hook. The news is no reason to drop the old commit then.
 #[test]
 fn news_drops_no_commit_that_was_just_amended() {
-    let mut world = waiting(true, &[]);
-    world.write(ONE, &(header(ONE, None) + &moment(100)));
+    let mut world = waiting(Told::Start, &[]);
+    world.write(ONE, &(begun() + &moment(100)));
     world.commits.get_mut(&made(12)).unwrap().standing = Standing::Unreached;
     commits(&mut world, 13, 103, &[ONE]);
     world.drain();
@@ -252,15 +276,26 @@ fn news_drops_no_commit_that_was_just_amended() {
 // a rebase that was given up.
 #[test]
 fn a_commit_that_was_just_amended_stays_for_the_next_drain() {
-    for (is_told, grows) in [(true, false), (true, true), (false, false), (false, true)] {
+    for (told, grows) in [
+        (Told::Stop, false),
+        (Told::Stop, true),
+        (Told::Start, false),
+        (Told::Start, true),
+        (Told::Nothing, false),
+        (Told::Nothing, true),
+    ] {
         for has_pair in [false, true] {
-            let what = format!("{is_told} {grows} {has_pair}");
-            let mut world = waiting(is_told, &[ONE]);
-            world.write(ONE, &(header(ONE, None) + &moment(100)));
+            let what = format!("{told:?} {grows} {has_pair}");
+            let is_told = told != Told::Nothing;
+            let mut world = waiting(told, &[ONE]);
+            world.write(ONE, &(begun() + &moment(100)));
             world.commits.get_mut(&made(12)).unwrap().standing = Standing::Unreached;
             commits(&mut world, 13, 103, &[ONE]);
             let mut round = world.round(Carried::default());
-            assert!(round.more && world.has_event(12), "{what}");
+            // Of a session that only began the first round looks at the file, and at every commit that waits for it.
+            let is_first = told == Told::Start;
+            assert_eq!(round.more, !is_first, "{what}");
+            assert!(world.has_event(12), "{what}");
             if grows {
                 world.write(ONE, &transcript(150));
                 world.now = 151;
@@ -281,8 +316,8 @@ fn a_commit_that_was_just_amended_stays_for_the_next_drain() {
             assert_eq!(world.has_event(12), !(has_pair && grows), "{what}");
             let expected = has_pair.then(|| made(12));
             assert_eq!(origins(&world, 13), Vec::from_iter(expected), "{what}");
-            // The second round found it lost.
-            let found = if grows { 151 } else { 104 };
+            // The round that looked at it first found it lost.
+            let found = if grows && !is_first { 151 } else { 104 };
             for (later, is_kept) in [(59, true), (60, false)] {
                 world.now = found + later;
                 world.drain();
@@ -298,15 +333,15 @@ fn a_commit_that_was_just_amended_stays_for_the_next_drain() {
 // is there from the start, or comes when a round of the drain has found nothing new.
 #[test]
 fn a_commit_that_was_just_amended_stays_when_an_event_is_the_news() {
-    for (is_told, markers) in CASES {
+    for (told, markers) in CASES {
         for (phase, is_later) in [
             (Phase::Stop, false),
             (Phase::End, false),
             (Phase::Stop, true),
         ] {
             for has_pair in [false, true] {
-                let what = format!("{is_told} {markers:?} {phase:?} {is_later} {has_pair}");
-                let mut world = waiting(is_told, markers);
+                let what = format!("{told:?} {markers:?} {phase:?} {is_later} {has_pair}");
+                let mut world = waiting(told, markers);
                 world.commits.get_mut(&made(12)).unwrap().standing = Standing::Unreached;
                 // The person who amends it has no marker.
                 commits(&mut world, 13, 103, &[]);
@@ -315,7 +350,7 @@ fn a_commit_that_was_just_amended_stays_when_an_event_is_the_news() {
                     carried = world.round(carried).carried;
                     assert!(world.has_event(12), "{what}");
                 }
-                world.write(ONE, &(header(ONE, None) + &moment(100)));
+                world.write(ONE, &(begun() + &moment(100)));
                 world.add(14, Body::Session(session(102, ONE, phase)));
                 let mut round = world.round(carried);
                 while round.more {
@@ -336,7 +371,7 @@ fn a_commit_that_was_just_amended_stays_when_an_event_is_the_news() {
                     assert_eq!(world.has_event(12), is_kept, "{what} {now}");
                 }
                 // Its first decision gave it the link when the session was known and it has the marker.
-                let is_linked_before = is_told && !markers.is_empty();
+                let is_linked_before = told != Told::Nothing && !markers.is_empty();
                 let is_linked = is_linked(&world, 12, ONE);
                 assert_eq!(is_linked, has_pair || is_linked_before, "{what}");
                 let expected = has_pair.then(|| made(12));
@@ -351,10 +386,10 @@ fn a_commit_that_was_just_amended_stays_when_an_event_is_the_news() {
 #[test]
 fn a_lost_commit_stays_for_a_minute_also_after_its_day() {
     for now in [101 + 86_400, 103 + 86_400] {
-        let mut world = waiting(true, &[ONE]);
+        let mut world = waiting(Told::Start, &[ONE]);
         world.commits.get_mut(&made(12)).unwrap().standing = Standing::Unreached;
         world.now = now;
-        world.write(ONE, &(header(ONE, None) + &moment(100)));
+        world.write(ONE, &(begun() + &moment(100)));
         world.add(14, stopped(now, ONE));
         world.drain();
         for (later, is_kept) in [(0, true), (59, true), (60, false)] {

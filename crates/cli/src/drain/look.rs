@@ -11,7 +11,7 @@ use register_core::capture::{
     is_to_be_mixed, prepare, to_compare,
 };
 use register_core::drain::round::{Directory, LookAt, Stock};
-use register_core::drain::{Fault, Looked, Parsed, Refused, SessionFacts};
+use register_core::drain::{Fault, Looked, Parsed, Refused, Remembered, SessionFacts};
 use register_core::event::AbsolutePath;
 use register_core::ids::{CommitId, SessionId, SessionKey};
 use register_core::ledger::{Ledger, SessionState};
@@ -64,7 +64,7 @@ pub struct Looker<'l, 'r, 'p, 's: 'p, M> {
     /// What this clone captured last of each session, as far as it was asked for.
     captured: BTreeMap<SessionKey, Captured>,
     /// The answers so far: a file is looked at once in a round, also when its session is asked about by itself and as one
-    /// that another started.
+    /// that another started. Only one for which there was no room is looked at again, when it is required.
     pub seen: BTreeMap<SessionKey, Looked>,
     /// Of the captures that are to be written.
     pub stock: BTreeMap<SessionKey, Stock<'p>>,
@@ -76,14 +76,12 @@ pub struct Looker<'l, 'r, 'p, 's: 'p, M> {
     pub held: usize,
 }
 
-/// What an earlier round of the drain found out about a session from these files. Whatever the store or the state files say
-/// of it by now, it is not read once more while they are as they were: a drain that has little room would read the same
-/// files in each round and never come to those after them.
+/// What an earlier round of the drain found out about a session from these files.
 pub struct Known {
     pub files: BTreeSet<Seen>,
     /// Whether it was known then that the session was outside.
     pub is_outside: bool,
-    pub looked: Looked,
+    pub looked: Remembered,
 }
 
 impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
@@ -157,10 +155,14 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
                 None => {}
             }
         }
-        let snapshots = self.captured.iter();
-        let snapshots = snapshots
-            .filter(|(session, _)| sessions.contains(session))
-            .map(|(session, captured)| (session, &captured.snapshot));
+        let captured = self.captured.iter();
+        let captured = captured.map(|(session, captured)| (session, &captured.snapshot));
+        let known = self.around.known.iter();
+        let known = known.filter_map(|(session, known)| Some((session, known.looked.snapshot()?)));
+        // Mostly the two are the same.
+        let snapshots: BTreeSet<_> = captured.chain(known).collect();
+        let snapshots = snapshots.into_iter();
+        let snapshots = snapshots.filter(|(session, _)| sessions.contains(session));
         view.look_for(self.machine, layout, snapshots);
     }
 
@@ -213,8 +215,17 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
         // An event since then can have said that the session was outside.
         let is_known =
             |known: &&Known| known.files == seen(&found) && (known.is_outside || !is_to_be_mixed);
-        if let Some(known) = known.filter(is_known) {
-            return Ok(known.looked.clone());
+        let known = known.filter(is_known).map(|known| &known.looked);
+        // Another command can have had the lock since, and the store another snapshot of the session, or none.
+        let view = self.view.as_ref();
+        let still = |known: &Remembered| {
+            let files = known.snapshot().zip(view);
+            let files = files.map(|(snapshot, view)| view.files(snapshot));
+            let is_here = files == Some(SnapshotFiles::Here);
+            known.instead_of_reading(state.as_ref(), is_here).cloned()
+        };
+        if let Some(looked) = known.and_then(still) {
+            return Ok(looked);
         }
         // Somebody can have paused the capture since the last one.
         if is_paused(self.machine, layout).map_err(|_| Fault::Unreadable)? {
@@ -231,7 +242,8 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
         // After redaction it has about as many bytes again.
         let needed = size.saturating_mul(2).saturating_add(self.held);
         if !ask.is_required && self.held > 0 && needed > MAX_HELD {
-            return Ok(Looked::NoRoom);
+            let known = known.map(Remembered::without_room);
+            return Ok(known.unwrap_or(Looked::NoRoom));
         }
         // The clock comes first, so that every change after the reading is later than that.
         let read_at = self.machine.now();

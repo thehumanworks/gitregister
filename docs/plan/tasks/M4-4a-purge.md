@@ -63,6 +63,21 @@ Two clones (A, B) and a bare remote, real Git, both Gits.
 10. The published commit adds the tombstones and no other record, also when other records wait (compare the trees).
 11. `scripts/gate fast` passes; mutation check on the changed lines; a hand trial with the built binary whose output is in the report.
 
+## Round 5 (2026-12-27): after the audit of round 4 and DECISIONS D89, D90
+
+The copy is `.work/accept-m44a` from now on (today's `dev` with rounds 1 to 4 joined; the join's two faults are corrected). Review: `docs/plan/reviews/M4-4a-purge-audit-round4.md`.
+
+1. **D90** (finding 2): `repair --nothing-running` removes a pack whose index cannot be made only when every ref of gitregister can be walked without it; otherwise the pack stays and is named, status 2. A test with a stand-in for `index-pack` that fails on a good pack: the ledger and the sessions are still there afterwards.
+2. **No writer removes `gc.pid` or `gc.pid.lock`** (D72, D76, D89 point 3; finding 3), the removal neither, and `repair --nothing-running` removes `gc.pid.lock` only. When Git refuses the removal's `gc` the purge stays open and names what is there (M2-9 Design 5; its "After round 3", point 4). `after_a_killed_gc_the_store_is_packed_again` changes as M2-9 acceptance 2 says; say in the report which other expectations change and why.
+3. **The look of D80** in `give_index` (finding 3; M2-9 "After round 3", points 1 and 3): an index is given only while the store has no `gc.pid.lock` and no `gc.pid` younger than 12 hours, looked at just before the index gets its name; `repair --nothing-running` does not ask. For every place that gives an index. `a_gc_that_was_killed_is_made_good` changes for the moments that M2-9 names, and for no other.
+4. **D89 point 1**: where locks are not supported, a removal (`purge`, `sync`, `fetch`, a tombstone that arrives) runs no `git gc` and deletes no object; `here` stays while the store has an object that no ref of gitregister reaches; status 2; the message names `repair --nothing-running` and no cause. `repair --nothing-running` goes on removing the objects as it does today; its order under the ledger's lock file is packet `M4-8`, and so is the announcement. **D89 point 7**: the events of the session go from `events/` first and from `events/failed/` after it.
+5. **Finding 4**: the JSON of a `sync` that finished a deletion that waited says what the run did (the tombstone that was published, the ref that was deleted), as the text does. If FORMATS §8 `sync` has no member for it, stop that point and say which member is missing.
+6. **Finding 5**: a test for each of the seven breaks that no test held, where an input can show it; the first two are required (the stamp is read before the look, D75; a killed writer's draft does not count as "nothing here"). For one that no input can show, say why.
+7. **DECISIONS D87 point 1**: a test that after a purge a later event of the session brings back `state/sessions/<id>` and nothing else, and that the file has no content, prompt or edited path.
+8. **The long tests**: `steps.rs` keeps its nine seeded tests whole; the sweep of kills and of lock requests is sampled unless the environment has `GITREGISTER_TESTS=whole` (`scripts/qa/test.sh full` sets it). Say in the report how long the file takes in the fast gate afterwards, and run the whole sweep once by hand.
+
+Files, beyond the lists above: `crates/host/src/store_io/**` and `crates/host/tests/**` for points 1 to 3, `crates/cli/src/repair.rs`, `crates/cli/tests/cli/repair.rs`, `crates/cli/src/sync/command.rs` and the JSON view of `sync` for point 5.
+
 ## Out of scope
 
 `scrub` (M4-4b), removing anything from a forge's own storage, the agent's session file, `status` and `doctor` beyond the one count.

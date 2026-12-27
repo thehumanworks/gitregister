@@ -2,12 +2,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use register_core::capture::Decision;
 use register_core::drain::round::{
     Directory, Ended, Found, Opening, States, Unlisted, Written, begin,
 };
 use register_core::drain::{
-    Carried, Fault, File, Looked, Parsed, Replacements, SessionState, Standing, StateError, Tried,
+    Carried, Fault, File, Parsed, Remembered, Replacements, SessionState, Standing, StateError,
+    Tried,
 };
 use register_core::event::{AbsolutePath, EventName};
 use register_core::ids::{CommitId, SessionId, SessionKey, Time};
@@ -37,6 +37,24 @@ pub struct Around<'l> {
     pub paths: RealPaths,
     /// What the rounds found out about transcripts.
     pub known: BTreeMap<SessionKey, Known>,
+    /// When the store was made, as far as the filesystem says. Nobody writes that file again.
+    pub made: Option<u64>,
+}
+
+impl Around<'_> {
+    /// Takes over what the turn before this one found out about transcripts, if the settings and the worktrees by which it did
+    /// are the same. The secrets of the user are compared too: both turns have them in memory. What it says of the store is
+    /// asked again.
+    pub fn go_on_from(&mut self, before: Around<'_>) {
+        let (config, earlier) = (&self.config, &before.config);
+        if config.rules == earlier.rules
+            && config.max_bytes == earlier.max_bytes
+            && config.exclude == earlier.exclude
+            && self.worktrees == before.worktrees
+        {
+            self.known = before.known;
+        }
+    }
 }
 
 /// What a round begins with.
@@ -181,7 +199,7 @@ pub fn run(
         for (session, (files, is_outside)) in read {
             let is_written = written_captures.contains(&session);
             let looked = seen.remove(&session);
-            if let Some(looked) = looked.and_then(|looked| to_know(looked, is_written)) {
+            if let Some(looked) = looked.and_then(|looked| Remembered::of(looked, is_written)) {
                 let known = Known {
                     files,
                     is_outside,
@@ -214,20 +232,6 @@ pub fn run(
         cache,
     };
     Ok((ended, did))
-}
-
-/// What the next round is told of a transcript that was read, while its files are as they were. None when it has to read
-/// them again: something can go better then, or a capture was not written that a later commit can need.
-fn to_know(looked: Looked, is_written: bool) -> Option<Looked> {
-    match looked {
-        Looked::Read {
-            decision: Decision::Write(_),
-            ..
-        } if !is_written => None,
-        Looked::Read { facts, .. } => Some(Looked::AsCaptured(facts)),
-        Looked::Refused(_) | Looked::Excluded | Looked::Purged => Some(looked),
-        Looked::AsCaptured(_) | Looked::Paused | Looked::NoRoom | Looked::Failed(_) => None,
-    }
 }
 
 /// The names of all state files of sessions. A listing that fails must not look like a directory with nothing in it.
