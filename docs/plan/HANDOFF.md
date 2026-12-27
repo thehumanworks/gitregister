@@ -51,7 +51,7 @@ What follows from them:
 - A built binary of today's product code: `.work/_architect/bin-stack13/bin/gitregister`.
 - `verification/models.txt` has 48 configurations (6 `comment`, 11 `purge`, 6 `Drain`, 5 `Announce`, 14 `sharing`, 6 `store`).
 - Decisions run to D97. **D95 is reserved** (not written) for the comment model's round 2c. **D96 point 7 is reserved** for what cures a damaged loose copy (store round 7b). Next free: D98.
-- `docs/plan/tasks/M7-5-hardening.md` has items 1 to 117. Next free: 118.
+- `docs/plan/tasks/M7-5-hardening.md` has items 1 to 118. Next free: 119.
 - Estimate given to the owner on 2026-12-27 (low confidence): the three demo commands on `dev` between 29 December and 1 January; the whole tool about 10 to 17 January.
 
 ## 4. Work in flight when the session paused
@@ -60,7 +60,7 @@ Agents of the old session cannot be resumed from a new session. For each item, s
 
 | Item | Where it stood | Copy (its `HEAD`) | Patch at the last report | Packet section | Next step |
 |---|---|---|---|---|---|
-| `purge` (M4-4a) | Round 6, points 1 to 9 reported; points 11 and 12 were with the implementer; **point 10 is not written** (waits for store round 7b); a re-audit of points 1 to 9 was running | `.work/accept-m44a` (`d61ec9f`) | `.work/_architect/m44a-r6.patch` | `docs/plan/tasks/M4-4a-purge.md`, "Round 6" | Finish points 11, 12; get the audit (questions: STATUS row and the old audit `docs/plan/reviews/M4-4a-purge-audit-round5.md`); when round 7b is in, decide D96 point 7 and write point 10; then acceptance, hand trial (case E with both Gits), land |
+| `purge` (M4-4a) | Round 6, points 1 to 9 reported and audited **FIX (narrow)** (`docs/plan/reviews/M4-4a-purge-audit-round6.md`, with the architect's answers); points 11, 12 and 13 were with the implementer; **point 10 is not written** (waits for store round 7b, and must also answer findings 1 and 4 of that audit) | `.work/accept-m44a` (`d61ec9f`) | `.work/_architect/m44a-r6.patch` | `docs/plan/tasks/M4-4a-purge.md`, "Round 6" | Finish points 11 to 13; when round 7b is in, decide D96 point 7 and write point 10; then acceptance, hand trial (case E with both Gits), land |
 | Store model, round 7b | Running | `.work/model-store` (`37f6a4b`) | none yet | Brief below | Its report gives: D94 point 6 as gated text, `models.txt` lines, sentences for ARCHITECTURE §5.1 step 5 and the §5.5 sentence of D93, and the rule that cures a damaged loose copy |
 | `forge comment` (M5-10a) | Parts A to C2 reported; a re-audit of C2 was running; **part D is not written** (waits for comment round 2c) | `.work/accept-m510a` (`2e296b5`) | `.work/_architect/m510a-partC2.patch` | `docs/plan/tasks/M5-10a-forge-comment.md`, "Part C2" | Get the audit; when round 2c is in, write D95 and part D; then acceptance on a fresh copy, the hand trial on the scratch project, delete the project, land |
 | Comment model, round 2c | **Reported at the pause, not landed** | `.work/model-comment2` (`530a069`) | `.work/_architect/model-comment-r2c.patch` (9 files) | Its report: `docs/plan/reports/MODEL-comment.md` in the copy, "Round 2c" on top | One decision first (section 12); then copy `Comment.tla` and its six `.cfg` files into the main tree, take only lines 9 to 20 of the copy's `verification/models/README.md`, put the six lines of section 12 into `verification/models.txt`, run `scripts/qa/tla.sh fast`, write D95 from the report's section 8 and §5.11 from its section 7, write part D of the packet from its section 6, commit, push, and give part D to an implementer |
