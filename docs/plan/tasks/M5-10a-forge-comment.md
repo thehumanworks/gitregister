@@ -79,5 +79,7 @@ Tests first for each point; the report's section 5 says what the property tests 
 
 The copy is `.work/accept-m510a` (today's `dev` with parts A and points 10, 12 to 15 joined).
 
+Files, for point 7 (2026-12-27, the implementer's question): `crates/host/src/forge.rs` and `crates/host/tests/host/forge.rs` join the list for one thing. `Answer` gets `has_next: Option<bool>` (none without a `Link` header, else whether one of its links has `rel="next"`), read from the headers of `gh`, `glab` and `curl` (which is asked to print them; the head of a proxy or of a `100 Continue` before the real one is skipped; the status still comes from the last line). No address out of a header is kept, followed, printed or logged; the next page is asked for by its number; the headers count towards the limit of an answer. Tests: the name in any case, several `Link` headers, a header with `rel="next"` among other relations, no header, a head before the real one, headers over the limit.
+
 ## Out of scope
 The pipeline files (M5-10b). Review threads, status checks, labels. A live run against a real forge (the owner's decision).
