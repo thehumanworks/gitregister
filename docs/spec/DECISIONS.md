@@ -1227,6 +1227,8 @@ Whether the step is right without locks beside a writer is the model's to say (r
 
 **Alternatives.** Reading the content in the walk alone (point 2 without point 1): the good pack of the audit's case would stay and never get its index. `git fsck` of the store: it also reads the code repository, which is the store's alternate.
 
+**Point 8, the same night** (asked by the implementer of round 6; point 7 is kept for what round 7b of the model says about a damaged loose copy). *Beside a pack that Git refused, `repair` names no `update-ref -d`*, with and without `--nothing-running`. A refused pack is no proof of damage (point 4): when only memory was short, the objects that `repair` does not find are in that pack, and a person who deleted the ref as advised would lose what a later `repair` brings back. So while such a pack is in the store, `repair` says which pack Git could not read, what Git said, and that what it does not find may be in it; it calls nothing missing for good. A person who knows that the pack is bad moves it out of the store, and the next `repair` then says what is missing and how to go on: taking a pack away stays a person's decision. This is advice and no step of the store, so the model has nothing to add; round 5's rule for a pack that waits (packet point 5) is the same rule for the other kind of pack.
+
 ## D97. What `export` never leaves out, and what it always does (2026-12-27)
 
 **Context.** The audit of M5-8 (`docs/plan/reviews/M5-8-audit.md`) showed three places where a record of `export` said less or more than the specification allows, each reproduced with real Git.
