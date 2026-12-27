@@ -980,3 +980,16 @@ Small corrections of the text that the same round found, made with this decision
 **Not decided here, with the modeler first:** a comment that the run has just created and that a person took over before the second listing is still replaced or deleted (the model does the same; at 200,000 cases the property test of `ANewerTextIsLeft` fails on it); of two comments of the account, only the oldest is asked whether it is newer than this clone.
 
 **Alternatives.** Leave a mixed session shown and say so in §5.11 (the comment would then publish what `sync` holds back). Count every record and document the standing comment (a developer with one session of mixed scope who runs the command by hand would silence the pipeline's comment). Read on until an empty page (one more request for every list, and 100 more for a forge that answers a page beyond the last with the last). Take the pipeline's number everywhere and trust `--remote` (a mistake there notifies strangers).
+
+## D82. The drain: only the place of what waited is carried, and a transcript that cannot be read counts by its last capture (2026-12-27) — refines D73
+
+**Found by** the audit of `M3-20` round 3 and the model `drain`, round 3 (`docs/plan/reports/MODEL-drain.md`), and by the property test of round 4 (M7-5 items 86, 87).
+
+1. *Only its place is carried.* §5.1 said that what waited in a full batch "is carried to the next turn like everything else that waited", and round 3 of `M3-20` carried the judgement too: a commit that another drain had news for between two turns, and no room to decide, was then taken for one that still waits, and stayed in a quiet queue. No configuration of the model had two drains, a waiting commit and a full round together; the new scenario `NewsBetween` (`Drain.news.cfg`, 12,398 states, in the fast gate) has, and fails with that fault after 38 steps. The model and round 4 of the packet already do what the sentence now says.
+2. *A transcript that cannot be read counts by its last capture.* A commit was judged while the file of an open session could not be read, and `state/tried` named it as decided. When the file could be read again, unchanged, nobody said so, and the link was late; when the file was gone at the end of the session's day, the link was lost although the store had the transcript that shows it (confirmed in the code by the audit of round 4). The facts of the last capture are kept already (`state/facts/`), and were used only while the file is as it was captured. In copies of the model, with files that fail for a while: late after 31 and 33 steps and lost after 15 as the text was; with this rule every promise holds in the 25 scenarios tried. The model gets the rule before packet `M3-21` is written (D66).
+
+Item 86 is the code's alone (a failure is remembered for the whole drain, where §5.2 and the model say "in a round"); `M3-21` puts it right, and no text changes.
+
+**What it costs.** Nothing that the modeler or I see: without kept facts the commit waits as it does today.
+
+**Alternatives.** Not naming the commit in `decided` while a file cannot be read (the implementer's idea: no delay, but the link is still lost when the file is gone for good, and every drain and every reading command has a round for that commit meanwhile). A known limit (late and lost).

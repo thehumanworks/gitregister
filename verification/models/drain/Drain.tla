@@ -15,7 +15,7 @@
 \*
 \* THE RULES OF D73. The first model of 5.1 found five faults. One got a sentence (the power cut, below) and four got rules. The rules
 \* are the names in `Changes`. With all of them the model is 5.1 as it is written, and so it is in every configuration. This is what
-\* TLC finds without one of them. The number is the length of the trace; with two workers it can differ by one from run to run.
+\* TLC finds without one of them. The number is the length of the trace; with two workers it can differ by a step or two.
 \*   only-first        The rounds of a command that reads leave alone what came after its first look.
 \*                       ADrainIsBounded          LateStarts 142
 \*   missing-is-news   A session that has no file in `captured/` counts as changed.
@@ -50,11 +50,11 @@
 \*
 \* SMALL NUMBERS, AND WHY THEY STILL SHOW THE FAULTS. A round has room for one transcript, because the faults need two that do not fit
 \* together, and not what they weigh. (`KillTwo` has room for two, so that Git moves two session refs.) Up to three sessions: one that
-\* is written to, its sub-session, an idle one. Up to three events, and four in `Amend`: one that waits, one behind it, one that comes;
-\* `Any` has every queue of three. One or two drains at once: the lock lets one work, and a third could only give up. A full batch is
-\* two events (in the product 10,000). One of these: a kill, a transaction that Git refuses, a file that cannot be written. One pause,
-\* one change of settings. `Ever` lets commands, or events under one name, come without end. What more events do together nothing here
-\* says.
+\* is written to, its sub-session, an idle one. Up to three events, and four in `Amend` and `NewsBetween`: one that waits, one behind
+\* it, one that comes; `Any` has every queue of three. One or two drains at once: the lock lets one work, and a third could only give
+\* up. A full batch is two events (in the product 10,000). One of these: a kill, a transaction that Git refuses, a file that cannot be
+\* written. One pause, one change of settings. `Ever` lets commands, or events under one name, come without end. What more events do
+\* together nothing here says.
 \*
 \* FAIRNESS, AND WHAT GIVES IT IN THE PRODUCT.
 \*   - A drain that runs goes on: the operating system, and a Git that ends (nothing limits its time; M7-5, item 16).
@@ -78,6 +78,8 @@
 \*   The room bounds the first commit too (rule 3)                         TwoWorktrees  QuietQueueIsDecided 50
 \*   A first transcript that is larger than the room is not read (rule 3)  Writer        QuietQueueIsDecided 32
 \*   What waited in a full batch is not carried to the next turn (rule 3)  FullBatch     QuietQueueIsDecided 59
+\*   What waited in one turn counts as decided in the next, whatever
+\*   `tried` says by then (as the program did in round 3 of M3-20)         NewsBetween   QuietQueueIsDecided 38, EveryEventIsDecided 39
 \*   The ledger moves before the session refs                              Kill          AnEntryHasItsSnapshot 7
 \*   One transaction moves all refs                                        Kill          AnEntryHasItsSnapshot 6
 \*   `captured/` is written before `tried`                                 Kill          QuietQueueIsDecided 24
@@ -210,6 +212,14 @@ Table ==
       [ secrets |-> TRUE, cap |-> [S |-> "same", T |-> "same"], sto |-> [S |-> "same", T |-> "same"] ] @@ Two,
     Turns |->          \* a family, and a command that waits after every round
       [ comes |-> {"p1"}, times |-> 1, commands |-> Ever ] @@ Two,
+    NewsBetween |->    \* two drains in turns: one has the news for a commit that waits, but not the room for all
+      [ ses |-> {"S", "Y", "Z"}, main |-> [S |-> "S", Y |-> "Y", Z |-> "Z"], dirs |-> [S |-> {"w1"}, Y |-> {"w2"}, Z |-> {"w3"}],
+        ev |-> [y1 |-> Session("Y", "stop"), s1 |-> Session("S", "stop"), z1 |-> Session("Z", "stop"),
+                c1 |-> Commit("w1", None, "S")],
+        order |-> <<"y1", "s1", "z1", "c1">>, queue |-> {"y1", "s1", "z1", "c1"}, decided |-> {"c1"},
+        phase |-> [S |-> "start", Y |-> "start", Z |-> "start"],
+        cap |-> [S |-> "old", Y |-> "old", Z |-> "old"], sto |-> [S |-> "old", Y |-> "old", Z |-> "old"],
+        cmd |-> "stopped", drains |-> {{"hook", "hook2"}} ] @@ Default,
     Ordinary |->       \* an agent commits, ends its turn and its session, beside a reader, and a drain is killed
       [ ev |-> [s1 |-> Session("S", "stop"), e1 |-> Session("S", "end"), c1 |-> Commit("w1", None, "S")],
         order |-> <<"s1", "e1", "c1">>, queue |-> {"c1"},
@@ -590,6 +600,8 @@ Open(c, ph) == {x \in Candidates(c, ph) : x = X.main[x] /\ ph[x] # "end"}
 IsLeft(c) == c \in lost /\ ~\E r \in Queue : Kind(r) = "rewrite" /\ X.ev[r].old = c
 
 \* "Between two decisions a waiting commit costs nothing ... until there is news" (5.2). `news`: the sessions of which there is some.
+\* Whether it was decided the file says, in every round anew. Between two turns another drain can have had the news and no room for the
+\* commit. Then its missing name is all that tells of the news (`NewsBetween`).
 IsDue(me, c, ph, news) ==
   \/ c \notin decided \/ c \in over
   \/ Open(c, ph) = {}
