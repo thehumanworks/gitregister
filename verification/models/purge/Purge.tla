@@ -5,17 +5,21 @@ The deletion of one session, in two clones and on the remotes between them: `pur
 
 WHAT IT MODELS. ARCHITECTURE 5.6 as far as it is about purge; the state file `purging` (FORMATS 6); of 5.5 the steps 1 to 7 as
 far as they touch one session, and "A transcript that is not here"; of 5.1 the lock, and what a Git leaves that is killed inside
-a ref transaction. DECISIONS D29, D31, D48, D49, D70, D72. Packets M4-4a and M4-5a. All of it as of commit 68a82c2. This is the
-design as it was decided. How it came to that, with a trace for each rule, is in docs/plan/reports/MODEL-purge.md. To see a rule
-at work, make the change that the table below names for it.
+a ref transaction. DECISIONS D29, D31, D48, D49, D70, D72, D75. Packets M4-4a and M4-5a. All of it as of commit 2cfe32c. This is
+the design as it was decided. How it came to that, with a trace for each rule, is in docs/plan/reports/MODEL-purge.md. To see a
+rule at work, make the change that the table below names for it.
 
-THE SEVEN RULES of D70, and the steps that have them.
+THE SEVEN RULES of D70, with what D75 added to them, and the steps that have them.
   1  the file first, and every command goes on from it   WriteNote before WriteTombstone and before Merge; StartAgain
   2  the file stays until a removal ended well           `whole` in AskTheStore
   3  absence                                             AskTheStore
   4  a clone that a tombstone reaches visits too         Arrives, WriteNote, MayDelete
-  5  a last look                                         Seen, Clean, Record, Settle, Renew
-  6  ask under the lock                                  Bring, Make; Keep, for the sender of a push
+     and so for records that come back (D75, 4)          ComesBack, for the merge of step 4 and for that of step 6
+  5  a last look                                         Seen, Clean, Record, Settle
+     and the entry has the stamp that was read (D75, 1)  Renew, Settle
+  6  ask first, in the hold that writes (D75, 2)         Bring, Make
+     and the sender of a push asks after it,             Keep
+     also when nobody answered (D75, 3)                  Unanswered
   7  the copy first                                      HalfTaken
 
 THE EXCEPTION. A sender that is killed between the landing of its push and its question for the tombstone, after a purge of the
@@ -23,13 +27,9 @@ same clone looked for the last time, leaves the transcript on the remote with no
 So WhatStaysThereIsSaid and FinishedEverywhereIsNowhere are not true for it. It is written as an exception in both, `Exempt`, and
 nowhere else. ALatePushIsUndone needs none: the next `sync` of a clone with a consent for that remote deletes the transcript.
 
-WHERE IT SAYS MORE THAN THE TEXT. The report has the traces.
-  - Renew: whoever puts a remote into the file, and a sender that notes its push, gives the entry a stamp that no entry had
-    before. All that FORMATS 6 has for that is the commit in `ref`, and two pushes of one session send the same commit (FORMATS 4).
-    The table has three stamps more that are not enough.
-  - Bring asks for the tombstone and then fetches, in one hold of the lock. 5.5 names the fetch first.
-  - Make asks for the tombstone before it writes the tree for a push into the store. 5.5 asks that of a fetch and of a ref.
-  - WriteNote and Keep: an entry that is added is ordered when a person ran `purge` here, as far as the file shows it.
+THE OTHER THING THAT STAYS OPEN there is in the promise itself, WhatStaysThereIsSaid: a clone that has not learned of the purge can
+send the transcript to a remote that has the tombstone. Nobody says so until that clone runs again, or until the clone that purged
+does a `sync` with a consent there; a `fetch` of that one finds nothing new.
 
 WHAT "FINISHED" MEANS.
   In a clone: its ledger has the tombstone, no file purging/<session id> is there, and no command is at work (`SaysFinished`).
@@ -44,14 +44,15 @@ LEFT OUT, and why that is safe.
   - Bytes and sizes. What Git does inside one command, but a transaction and a removal of objects can stop halfway (`Kill`,
     `Fail`).
   - A file that is damaged or of a newer version. The first is replaced by `purge`, or written anew by a tombstone that arrives,
-    with the remotes looked up again; the second stops the command before it writes. The report has a trial of the first.
+    with the remotes looked up again; the second stops the command before it writes, and a sender that meets it deletes at once
+    what it sent (D75, 5). The report has a trial of each.
   - The order in which writes reach the disk when the power goes. The model takes the order in which they were made. The state
     that 5.6 keeps a net for (a tombstone, a ref, no file) is a start here, "old purge".
   - A Git that a person starts in the store, and a pack without its index: the model of the store has them (D72). What they mean
     for a purge is here: an index that cannot be made is something "hidden" that holds content, and a removal whose own gc Git
     refuses is one that failed (`Fail`).
   - A Git that goes on after its program was killed. It has the program's locks (D31), so here its fetch or push ends before the
-    kill. A server that applies a push after the connection was cut is not here; D70 names it as open.
+    kill. A server that applies a push only after the sender without an answer has asked is not here; D70 names it as open.
   - File systems without locks (5.1). There, "ask under the lock" has to be the ledger's old value in the ref transaction.
   - A remote that refuses, cannot be reached, keeps moving or is unfit: for the clone that is a command that ends there, as after
     a kill, and the remote stays in the file. A tombstone that cannot be signed is modelled (`Fail`).
@@ -73,6 +74,7 @@ at which a command can stop, two show a run that goes on after a kill and is kil
   Purge.cfg          one program in each clone, one remote, `purge` in both, one mishap
   Purge.pair.cfg     two programs in one clone, one mishap
   Purge.here.cfg     one clone, everything that it can have of the session at the start, two mishaps
+  Purge.back.cfg     records that come back to a clone without a consent: the remote had nothing when it purged, and B shares then
   Purge.remotes.cfg  a second remote that only B uses, without a consent there; `purge` in both clones
   Purge.senders.cfg  three programs at work in one clone
   Purge.fair.cfg     the promises that need fairness, one program in each clone
@@ -107,21 +109,29 @@ THAT IT BITES. Each line is a change of the model, the promise that failed, and 
      a clone asks its own ledger alone whether it has something of the session   FinishedHereIsGoneHere       20
      `sync` deletes without a consent what a tombstone brought                   NothingUnasked               22
      the file does not say that a person ordered the deletion                    OwedIsRemembered              4
+     a merge that brings records back writes no file                             KnownThereIsSaid             13
+                                                                                 WhatStaysThereIsSaid         17
+                                                                                 ALatePushIsUndone            18
+     ... writes it after the store's copy has moved                              KnownThereIsSaid             14
+     ... that of step 6 does not, which takes in what a `sync` pushed            KnownThereIsSaid             12
   5  no look after the tombstone was published                                   DoneThereIsGoneThere         17
      a remote without a ref is done, also without the tombstone there            WhatStaysThereIsSaid         16
      `nothing there` counts from a look before the tombstone is in this clone    WhatStaysThereIsSaid         16
      a look reads the refs of the remote first and its ledger after that         DoneThereIsGoneThere         28
+     the store's copy of the remote's ledger is not compared                     KnownThereIsSaid             23
      the entry of the remote is not compared                                     WhatStaysThereIsSaid         20
      the entry is compared by its `ref`                                          WhatStaysThereIsSaid         20
      ... and by a word that flips when a note would change nothing, two senders  WhatStaysThereIsSaid         24
      ... and by a number that each note raises, with two senders                 WhatStaysThereIsSaid         27
      ... and by the time of the last note, which an entry that is put back lacks WhatStaysThereIsSaid         24
+     ... and by its stamp, which is read after the look                          WhatStaysThereIsSaid         20
   6  Bring does not ask for the tombstone                                        PurgedStaysAway              10
                                                                                  FinishedHereIsGoneHere       17
      Bring fetches and then asks, in one hold of the lock                        FinishedHereIsGoneHere       17
      Make does not ask for the tombstone                                         PurgedStaysAway              11
                                                                                  FinishedHereIsGoneHere       19
      Keep does not ask for the tombstone                                         WhatStaysThereIsSaid         20
+     a sender whose push had no answer does not ask                              WhatStaysThereIsSaid         19
   7  a merge moves the local ledger before the store's copy                      OwedIsRemembered             10
      no net for a tombstone and a ref without a file                             FinishedHereIsGoneHere        1
      the exception is left out                                                   WhatStaysThereIsSaid         20
@@ -136,9 +146,7 @@ THAT IT BITES. Each line is a change of the model, the promise that failed, and 
      Clean: the tombstone alone makes a remote `done`, whatever ref it has       ALatePushIsUndone            26
 
 WHAT A PASSED RUN DOES NOT SHOW. That the code does what the model does; anything beyond these constants; how long anything
-takes; that copies which nobody of the two clones knows of are gone; that anything says so when a clone which has not learned of
-the purge brings the session to a remote that had nothing of it (a `sync` with a consent there deletes it, and without one
-nothing does; the report has a rule for it).
+takes; that copies which nobody of the two clones knows of are gone.
 *)
 EXTENDS Naturals, FiniteSets
 
@@ -188,7 +196,7 @@ VARIABLES
   \* What happened. No step reads these four, only the properties do.
   asked,      \* whether a person ran `purge` in a clone
   order,      \* what became of the deletion that this ordered, for each remote
-  met,        \* the remotes that a clone knew to have the session before it purged it, and those to which it sent a transcript
+  met,        \* the remotes that a clone ever saw to have records of the session, and those to which it sent a transcript
   from        \* where the session ref of each remote comes from: the program that sent it, whether it landed after the
               \* tombstone, and whether its sender was killed before it could ask (the exception of 5.6, see Exempt)
 
@@ -198,7 +206,8 @@ ghosts == <<asked, order, met, from>>
 vars == <<here, there, run, mishaps, ghosts>>
 
 \* The file: `here`, the removal in this clone is not known to be finished; `to`, its `remotes`; `by`, those of them that have
-\* `isOrdered`. "The file goes when neither `here` nor a remote is left in it."
+\* `isOrdered`. "The file goes when neither `here` nor a remote is left in it." The stamp `noted` of an entry is not a value here:
+\* what it is for is that a program sees whether the entry is still the one that it read, which is `fresh` below.
 NoNote == [here |-> FALSE, to |-> {}, by |-> {}]
 Nowhere == [by |-> "none", late |-> FALSE, cut |-> FALSE]
 
@@ -238,9 +247,9 @@ MayStart(p) ==
 
 Go(p, new) == run' = [run EXCEPT ![p] = new]
 At(p, l) == Go(p, [run[p] EXCEPT !.at = l])
-\* p goes on as `new`, and has given the entries of these remotes a stamp that no entry had before: they are others now than every
-\* earlier look of the clone saw. Whoever puts a remote into the file does that, and a sender that notes its push. The commit that
-\* the sender notes may be there already.
+\* p goes on as `new`, and the entries of these remotes have a new stamp: "every entry has a stamp, `noted` [...], that is new
+\* whenever the remote is put into the file and whenever a `sync` notes a push there, and the purge compares the stamp". An earlier
+\* look of this clone went with the old stamp, so it does not count any more.
 Renew(p, new, those) ==
   run' = [o \in Programs |->
             IF o = p THEN new
@@ -308,13 +317,13 @@ Ordered(c) == IF asked[c] THEN Owed(c, met[c] \cup note[c].to) ELSE order
 \* tombstone yet and names no remote, which only a `purge` leaves (a tombstone that arrives comes from a remote).
 ByAPerson(c) == note[c].by # {} \/ (note[c] # NoNote /\ ~Purged(c) /\ note[c].to = {})
 
-\* The file comes first: "write `purging/<session id>` with [...] the mark that the removal here is not finished (`here`), and
-\* every remote that may hold something of the session". A clone that a tombstone reaches writes it "after step 3 of 5.5 has
-\* accepted the ledger and before step 4 moves a ref", with "the remote that it came from, and every other remote that may hold
-\* something". A file without its tombstone: "the command first looks up again which remotes may hold something, because a `sync`
-\* that was at work can have sent the session since, adds them to the file, and writes the tombstone". Only a `sync` or `fetch`
-\* that goes on from a file with its tombstone takes the remotes as they are there. An entry that is added is ordered when a
-\* person ran `purge` here.
+\* The file comes first: "write `purging/<session id>` with [...] the mark that the removal here is not finished (`here`), and every
+\* remote that may hold something of the session". A clone that a tombstone reaches writes it "after step 3 of 5.5 has accepted the
+\* ledger and before step 4 moves a ref", with "the remote that it came from, and every other remote that may hold something". For
+\* records that come back (ComesBack) it is written in the same way. A file without its tombstone: "the command first looks up again
+\* which remotes may hold something, because a `sync` that was at work can have sent the session since, adds them to the file, and
+\* writes the tombstone". Only a `sync` or `fetch` that goes on from a file with its tombstone takes the remotes as they are there.
+\* An entry that is added is ordered when a person ran `purge` here.
 WriteNote(p) ==
   LET c == Home(p)
       q == run[p]
@@ -413,7 +422,8 @@ StartAgain(p, cmd, r) ==
 \* Step 1. "both come from one answer, or the refs from a later one than the ledger". A remote that the file names is visited for
 \* the deletion: "`purge <session>` again, and every `sync` that goes to a remote named in a `purging/` file (also one that is not
 \* shared), try that remote again first", and `fetch` "looks at its remote and takes it out". Such a look counts only when it comes
-\* after the tombstone is in this clone.
+\* after the tombstone is in this clone. The stamp of the remote's entry is read before the look. Both are one step here: a note
+\* that comes between them only leads to one more look.
 Seen(q, c, r) ==
   [q EXCEPT !.at = "take in", !.part = "none", !.whole = TRUE, !.fresh = TRUE, !.r = r,
             !.pass = IF Purged(c) /\ (q.cmd = "purge" \/ r \in note[c].to) THEN "deletion" ELSE "plain",
@@ -440,7 +450,7 @@ Look(p) ==
   /\ Go(p, q)
   /\ UNCHANGED <<here, there, mishaps, ghosts>>
 
-Meets(c, r, led) == IF led # {} /\ ~Purged(c) THEN [met EXCEPT ![c] = @ \cup {r}] ELSE met
+Meets(c, r, led) == IF led # {} THEN [met EXCEPT ![c] = @ \cup {r}] ELSE met
 
 \* "A clone needs no file when it has nothing of the session at all: neither its ledger nor the store's copy of any remote's ledger
 \* has a record of the session, the store has no ref and no file of it", and "the look that brought the tombstone saw no ref of
@@ -449,16 +459,22 @@ HasSomething(c) == ledger[c] # {} \/ (\E r \in Uses(c) : copy[c][r] # {}) \/ ref
 \* A purge arrives with what was seen, and there may be something to remove, here or there.
 Arrives(c, q) ==
   "tomb" \in ledger[c] \cup q.led /\ (~Purged(c) \/ refs[c] # {}) /\ (HasSomething(c) \/ q.ref)
+\* "The other way round, a merge that brings records of a session which is purged here, from a remote whose ledger has no tombstone
+\* of it, writes the file for that remote as for a tombstone that arrives (DECISIONS D75)". The store's copy of that remote's ledger
+\* did not have them; a merge that brings nothing new writes nothing, so a remote that was given up does not come back with every
+\* `fetch`.
+ComesBack(c, q) == Purged(c) /\ "tomb" \notin q.led /\ ~(q.led \subseteq copy[c][q.r]) /\ q.r \notin note[c].to
+FileFirst(c, q) == Arrives(c, q) \/ ComesBack(c, q)
 
-\* Steps 2 to 4 when no purge arrives, and the way to a removal when one does. "A run that finds the copy ahead of the local
-\* ledger merges it, also when the remote has nothing new."
+\* Steps 2 to 4 when no file has to be written before them, and the way to it otherwise. "A run that finds the copy ahead of the
+\* local ledger merges it, also when the remote has nothing new."
 TakeIn(p) ==
   LET c == Home(p)
       q == run[p]
       L == ledger[c] \cup q.led
   IN
   /\ q.at = "take in" /\ Turn(p) /\ LockFree(c)
-  /\ IF Arrives(c, q)
+  /\ IF FileFirst(c, q)
      THEN /\ Go(p, [q EXCEPT !.at = "note", !.part = "merge"])
           /\ UNCHANGED <<here, met>>
      ELSE /\ ledger' = [ledger EXCEPT ![c] = L]
@@ -468,9 +484,9 @@ TakeIn(p) ==
           /\ UNCHANGED <<refs, objects, files, holder, note>>
   /\ UNCHANGED <<there, mishaps, asked, order, from>>
 
-\* Step 4 when a purge arrives. "The copy of the remote's ledger moves first, in a transaction of its own, and the local ledger
-\* after it", and "Apply tombstones: delete local snapshots that were purged or scrubbed elsewhere". A kill between the two is in
-\* HalfTaken. What follows is the removal of 5.6: a clone that a tombstone reaches "does what the purging clone does here".
+\* Step 4 after the file was written. "The copy of the remote's ledger moves first, in a transaction of its own, and the local
+\* ledger after it", and "Apply tombstones: delete local snapshots that were purged or scrubbed elsewhere". A kill between the two
+\* is in HalfTaken. What follows is the removal of 5.6: a clone that a tombstone reaches "does what the purging clone does here".
 Merge(p) ==
   LET c == Home(p)
       q == run[p]
@@ -499,23 +515,30 @@ Publish(p) ==
           /\ UNCHANGED rledger
   /\ UNCHANGED <<here, rref, mishaps, ghosts>>
 
-\* "On success, merge the pushed commit into the local ledger and move `trusted`, as step 4 does." Then `purge` "deletes the
-\* session ref with the value just seen as the expected one", when it saw one. When it saw none it looks for the last time: "A look
-\* from before the tombstone proves nothing: another clone that merged the same ledger can push the transcript after it".
+\* "On success, merge the pushed commit into the local ledger and move `trusted`, as step 4 does." So this merge writes the file
+\* first as well: when the session was purged here since step 5, the remote has its records now, which that purge could not know.
+\* Then `purge` "deletes the session ref with the value just seen as the expected one", when it saw one. When it saw none it looks
+\* for the last time: "A look from before the tombstone proves nothing: another clone that merged the same ledger can push the
+\* transcript after it".
 Record(p) ==
   LET c == Home(p)
       q == run[p]
       L == ledger[c] \cup q.led
   IN
   /\ q.at = "record" /\ Turn(p) /\ LockFree(c)
-  /\ ledger' = [ledger EXCEPT ![c] = L]
-  /\ copy' = [copy EXCEPT ![c][q.r] = @ \cup q.led]
-  /\ Go(p, IF q.pass = "plain" THEN StepSeven(q, L, refs[c]) ELSE [q EXCEPT !.at = IF q.ref THEN "delete" ELSE "look"])
-  /\ UNCHANGED <<refs, objects, files, holder, note, there, mishaps, ghosts>>
+  /\ IF FileFirst(c, q)
+     THEN /\ Go(p, [q EXCEPT !.at = "note", !.part = "merge"])
+          /\ UNCHANGED <<ledger, copy, met>>
+     ELSE /\ ledger' = [ledger EXCEPT ![c] = L]
+          /\ copy' = [copy EXCEPT ![c][q.r] = @ \cup q.led]
+          /\ met' = Meets(c, q.r, q.led)
+          /\ Go(p, IF q.pass = "plain" THEN StepSeven(q, L, refs[c]) ELSE [q EXCEPT !.at = IF q.ref THEN "delete" ELSE "look"])
+  /\ UNCHANGED <<refs, objects, files, holder, note, there, mishaps, asked, order, from>>
 
-\* Step 7: "build the tree of the snapshots that are current by the remote's ledger and present on either side". That writes into
-\* the store, in a hold of the lock of its own, and no ref leads to what it writes. A purge that ended since step 5 has asked the
-\* store already, so this too asks for the tombstone first.
+\* Step 7: "build the tree of the snapshots that are current by the remote's ledger and present on either side". "Whoever writes
+\* content of a session into the store (a fetch, the tree for a push, a ref) asks for the purge tombstone first, in the hold of the
+\* lock in which it writes (the tree for a push is written in a hold of its own and no ref leads to it: a purge that ended before
+\* has asked the store already [...])".
 Make(p) ==
   LET c == Home(p) IN
   /\ run[p].at = "make" /\ Turn(p) /\ LockFree(c)
@@ -540,7 +563,8 @@ Push(p) ==
 \* The sender asks after its push. "In the hold of the lock in which a `sync` keeps what it pushed [...], it looks for the purge
 \* tombstone of the session. When there is one, it keeps nothing, writes into the file at that remote the commit that it sent (a
 \* file that the purge had finished is written anew), and deletes the ref on the remote in the same run, or the next command
-\* does."
+\* does. When the push ended without an answer it asks in the same way, because the push can have landed" (Unanswered). Without a
+\* tombstone such a sender keeps nothing either: it does not know what the remote has.
 Keep(p) ==
   LET c == Home(p)
       q == run[p]
@@ -553,7 +577,7 @@ Keep(p) ==
      THEN /\ note' = [note EXCEPT ![c] = noted]
           /\ \E new \in {Idle, goesOn} : Renew(p, new, {q.r})
           /\ UNCHANGED refs
-     ELSE /\ refs' = IF "commit" \in objects[c] THEN [refs EXCEPT ![c] = @ \cup {q.r}] ELSE refs
+     ELSE /\ refs' = IF q.whole /\ "commit" \in objects[c] THEN [refs EXCEPT ![c] = @ \cup {q.r}] ELSE refs
           /\ Go(p, Idle)
           /\ UNCHANGED note
   /\ UNCHANGED <<ledger, copy, objects, files, holder, there, mishaps, ghosts>>
@@ -572,7 +596,8 @@ Delete(p) ==
 
 \* "When a remote leaves the file. After the deletion of the session's ref there was taken; or after a look that finds nothing left
 \* to do". It counts "when the store's copy of the remote's ledger has not moved between the look and the write of the file", and "a
-\* purge takes a remote out of the file only when the remote's entry is what it was at the last look".
+\* purge takes a remote out of the file only when the remote's entry is the one that it read before its last look". Records that
+\* come back while the remote is in the file move the copy and leave the entry, so the one does not do the work of the other.
 Settle(p) ==
   LET c == Home(p)
       q == run[p]
@@ -596,8 +621,8 @@ Want(p, r) ==
   /\ Go(p, [Idle EXCEPT !.at = "want", !.cmd = "read", !.r = r])
   /\ UNCHANGED <<here, there, mishaps, ghosts>>
 
-\* "Whoever fetches content of a session, or writes a ref of it in the store, looks for the purge tombstone under the hold of the
-\* lock that covers both the fetch and the ref".
+\* The command "asks the ledger for the purge tombstone again in the hold of the lock in which that one ref is fetched into the
+\* store, and before anything of it is written there".
 Bring(p) ==
   LET c == Home(p)
       q == run[p]
@@ -630,13 +655,14 @@ Mishap == mishaps < MaxMishaps /\ mishaps' = mishaps + 1
 HalfTaken(c, q) ==
   LET inCopy == [copy EXCEPT ![c][q.r] = @ \cup q.led] IN
   \/ UNCHANGED <<ledger, copy, met>>
-  \/ ledger' = ledger /\ copy' = inCopy /\ met' = met
+  \/ ledger' = ledger /\ copy' = inCopy /\ met' = Meets(c, q.r, q.led)
   \/ ledger' = [ledger EXCEPT ![c] = @ \cup q.led] /\ copy' = inCopy /\ met' = Meets(c, q.r, q.led)
 
 \* A program is killed, or the machine stops. The cases have what a step can leave that is more than one write: "a Git that is
 \* killed while it carries a transaction out: it moves the refs one after another" (5.1, D29). An answer that is lost, a remote that
-\* refuses or cannot be reached and a store that cannot be written end the command in the same way. A sender that is killed, or cut
-\* off from the answer, between the landing of its push and its question is the exception of 5.6.
+\* refuses or cannot be reached and a store that cannot be written end the command in the same way, but after the push of a
+\* transcript it asks first (Unanswered). A sender that is killed between the landing of its push and its question is the exception
+\* of 5.6.
 Kill(p) ==
   LET c == Home(p)
       q == run[p]
@@ -657,7 +683,7 @@ Kill(p) ==
             /\ HalfTaken(c, q)
             /\ order' = IF Purged(c) \/ ledger' = ledger THEN order ELSE Ordered(c)
             /\ UNCHANGED objects
-       [] q.at = "take in" /\ LockFree(c) /\ ~Arrives(c, q) ->
+       [] q.at = "take in" /\ LockFree(c) /\ ~FileFirst(c, q) ->
             /\ HalfTaken(c, q)
             /\ UNCHANGED <<refs, objects, order>>
        [] q.at = "objects" ->
@@ -683,6 +709,19 @@ Fail(p) ==
         /\ Go(p, [q EXCEPT !.at = "delete", !.whole = FALSE])
         /\ UNCHANGED objects
   /\ UNCHANGED <<ledger, copy, refs, files, holder, note, there, ghosts>>
+
+\* The push of a transcript ends without an answer: the remote has it or not, and the sender does not know. It goes on to its
+\* question.
+Unanswered(p) ==
+  LET q == run[p] IN
+  /\ q.at = "push" /\ Turn(p) /\ Mishap
+  /\ Go(p, [q EXCEPT !.at = "keep", !.whole = FALSE])
+  /\ \/ UNCHANGED <<rref, from, met>>
+     \/ /\ rref[q.r] = q.ref
+        /\ rref' = [rref EXCEPT ![q.r] = TRUE]
+        /\ from' = [from EXCEPT ![q.r] = [by |-> p, late |-> "tomb" \in rledger[q.r], cut |-> FALSE]]
+        /\ met' = [met EXCEPT ![Home(p)] = @ \cup {q.r}]
+  /\ UNCHANGED <<here, rledger, asked, order>>
 
 \* A person removes what else holds something of the session, which the message named.
 HolderGoes(c) ==
@@ -749,7 +788,7 @@ Next ==
   \/ \E p \in Programs :
        \/ StartPurge(p) \/ Runs(p, "sync") \/ Runs(p, "fetch") \/ Capture(p)
        \/ \E r \in Remotes : Want(p, r) \/ GiveUp(p, r)
-       \/ Step(p) \/ Kill(p) \/ Fail(p)
+       \/ Step(p) \/ Kill(p) \/ Fail(p) \/ Unanswered(p)
   \/ \E c \in Clones : HolderGoes(c)
   \/ Finished
 
@@ -805,8 +844,8 @@ TypeOK ==
 Content(c) == objects[c] \cap Mine # {} \/ files[c]
 SaysFinished(c) == Purged(c) /\ note[c] = NoNote /\ ~Leftover(c) /\ ~Working(c)
 GivenUp(r) == \E c \in Clones : order[c][r] = "given up"
-\* The exception that 5.6 names: "A `sync` that is killed, or cut off from the remote's answer, between the landing of its push and
-\* that note, while a purge of the same clone makes its last look." It lasts as long as that transcript is there.
+\* The exception that 5.6 names: "A `sync` that is killed between the landing of its push and that note, after a purge of the same
+\* clone looked there for the last time (that purge can have ended long before)." It lasts as long as that transcript is there.
 Exempt(r) == from[r].cut
 
 \* (1), (3) A clone that says that a purge is finished has nothing of the session: no ref, no object, no state file.
@@ -827,10 +866,18 @@ DoneThereIsGoneThere ==
 OwedIsRemembered ==
   \A c \in Clones, r \in Remotes : ~Working(c) /\ order[c][r] = "owed" => r \in note[c].to /\ r \in note[c].by
 
-\* (1), (2) A transcript that is still, or again, on a remote which a clone knew of when it purged the session: a file names the
-\* remote, or it was given up, or the clone that sent it has not learned of the purge and the tombstone waits for it on that
-\* remote, or it is the exception.
 Remembered(c) == note[c].to \cup (IF Leftover(c) THEN MayHold(c) ELSE {})
+
+\* (1), (2) A remote that has records of a session which is purged here, and no tombstone of it, as far as the store's copy of its
+\* ledger shows: the file of this clone names it, or it was given up. Without that nobody brings the tombstone there, and a clone
+\* that has not learned of the purge goes on to share the session with it.
+KnownThereIsSaid ==
+  \A c \in Clones, r \in Remotes :
+    ~Working(c) /\ Purged(c) /\ copy[c][r] # {} /\ "tomb" \notin copy[c][r] => r \in Remembered(c) \/ order[c][r] = "given up"
+
+\* (1), (2) A transcript that is still, or again, on a remote which a clone that purged the session ever saw to have records of it:
+\* a file names the remote, or it was given up, or the clone that sent it has not learned of the purge and the tombstone waits for
+\* it on that remote, or it is the exception.
 WhatStaysThereIsSaid ==
   \A r \in Remotes :
     rref[r] /\ Nobody /\ (\E c \in Clones : Purged(c) /\ r \in met[c]) =>
@@ -866,6 +913,8 @@ APurgeIsFinished == \A c \in Clones : (note[c] # NoNote \/ Purged(c)) ~> Gone(c)
 OwedIsDone == \A c \in Clones, r \in Remotes : order[c][r] = "owed" ~> order[c][r] # "owed"
 \* (6) A clone learns of a purge from any remote that it uses, and removes its copy.
 EveryCloneLearns == \A c \in Clones, r \in Remotes : (r \in Uses(c) /\ "tomb" \in rledger[r]) ~> GoneHere(c)
-\* (2) A transcript that a push brings to a remote after the tombstone goes again.
-ALatePushIsUndone == \A r \in Remotes : (rref[r] /\ "tomb" \in rledger[r]) ~> (~rref[r] \/ GivenUp(r))
+\* (2) A transcript that a push brings to a remote goes again when a clone that uses the remote has purged the session, whether the
+\* tombstone was there before it or not.
+ALatePushIsUndone ==
+  \A c \in Clones, r \in Remotes : (rref[r] /\ Purged(c) /\ r \in Uses(c)) ~> (~rref[r] \/ GivenUp(r))
 =============================================================================

@@ -2,6 +2,111 @@ MODEL: purge
 STATUS: done
 REQS: REQ-VER-007. The promises come from REQ-PRIV-002, REQ-PRIV-003, REQ-STORE-007, REQ-SYNC-006 and REQ-SYNC-007.
 
+## Round 3 (2026-12-27)
+
+The delivered model is the text of D75, and all eleven configurations pass. Your decisions 1 and 2 are in it, `Exempt` is only the kill, and decision 1 has a promise of its own, `KnownThereIsSaid`. One new fault came out, in `scrub`: it brings back into the store what it has just removed. That needs your decision before M4-4b is built. Round 4 of M4-4a is not touched by it.
+
+### Needs a decision
+
+**1. A scrub brings the old snapshot back into the store (trace of 14 states, no kill).** §5.6 removes the old snapshot here and then goes to the remotes. The session ref there has to be rewritten, and for that §5.5 step 7 fetches it. A clone that shared the session itself has to fetch it too: the removal took that commit away, and a ref is replaced only when the store holds its old value (§5.5, Transport). So the fetch puts the old snapshot, with the secret in it, into the store again. Nothing removes it afterwards, and `scrub` says that it is finished.
+
+- *The trace.* A clone captured a session and shared it. `scrub` writes the file, the new snapshot and the tombstone, and removes the old objects (state 8). It publishes the tombstone (10), fetches the remote's ref (12), rewrites it (13), and the file goes (14).
+- *The code that M4-4b will call does this,* as I read it in `/Users/tomas/experiments/gitregister/.work/m44a`: `bring_locked` (`crates/cli/src/sync/there.rs`) fetches the whole commit when no ref of the store names it. `may_keep` then refuses the ref, and the objects stay: the store's removal runs after a merge and for a late purge, not after this fetch. The drain's packing keeps such objects for two weeks (§5.1).
+- *It happens without a `scrub` too.* The scrub is finished and its file is gone. A clone that has not learned of it sends the old snapshot again, and the next `sync` here fetches it to rewrite the ref (trace of 21, no kill). A receiving clone whose `sync` rewrites the ref is in the same place; that one I only read, because clone B sends nothing in `Scrub.tla`. `transcript --fetch` (M4-5a) removes the objects of a tree that it refuses before it ends, so there only a kill in between leaves them.
+
+*Change, for §5.6 "Scrub" and §5.5 step 7:* "Whoever fetches the session ref of a remote for a session with a scrubbed snapshot writes `here` into the session's file first, in the same hold of the lock (a new file when there is none), and does the removal here once more after the push." *Cost:* one write of the file and one removal more, only where such a ref has to be fetched. With it every promise holds (18,970 states), and `FinishedHereIsGoneHere` holds with the late sender too (35,362 states). I recommend it. Two other ways are worse. With the removal behind the remotes there is one removal less, but a slow remote keeps the secret here for as long, and the later `sync` needs the rule all the same. Deleting the ref unseen, as for a purge, loses a snapshot that only the remote has.
+
+The delivered `Scrub.tla` already has this rule, and its header says that it is more than the text.
+
+**2. Does D75, 4 hold for a scrub?** It says "purged here". §5.6 says that what it has for a clone that a tombstone reaches "holds for a scrub too", which can be read both ways. The case: a remote had nothing when the session was scrubbed, and a clone that had not learned of it shares the old snapshot there. With a consent for that remote the next `sync` publishes the tombstone, because it is a record to send (§5.5, step 5). Without one, nobody says that the old text is there. I recommend yes, in one clause: "and so does a merge that brings the entry of a snapshot which is scrubbed here". `Scrub.tla` leaves the case out.
+
+### Where your words still say something else
+
+| Where | What it says | What the model has |
+|---|---|---|
+| §5.5, step 6 | "merge the pushed commit into the local ledger […], as step 4 does" | This merge needs the file for records that come back as well. A `sync` publishes the records of a session on a remote that had nothing, and the clone purges meanwhile. The purge finds no remote; then the merge lets the clone know of records that no file names (trace of 12, no kill). I would add: "with the file of §5.6 first" |
+| §5.6, "a merge that brings records of a session which is purged here" | leaves open what they are new to | New to the store's copy of that remote's ledger. To the local ledger they are not new, because the purging clone has them. I would write: "that brings records which the store's copy of that remote's ledger did not have" |
+| §5.5, step 4 | "A purge tombstone among the new records gets its file before any ref moves" | So does the file for records that come back. Once the copy has moved they are not new any more, and a kill in between loses the file for good (trace of 14, one kill). Also, a comma too many before "(§5.6)" |
+| §5.6, the second of the two things that stay open | "or when the purging clone next merges that remote's ledger" | True only where the remote has no tombstone. Where it has one, which is the usual case, that merge brings nothing and says nothing (trace of 20). There only a `sync` of the purging clone with a consent finds the late push, as your paragraph "Why a later sync cannot undo either" says. I would write: "or when a `sync` of the purging clone with a consent there next looks, or, where the remote has no tombstone, when that clone next merges its ledger" |
+| §5.6, "Two things stay open, and `docs/guide` says them" | two | D70 lists two more, which the model leaves out: a push that a server applies after the connection was cut (now: after the sender has asked), and a lost ledger that a clone restores which has not learned of the purge. The guide should have all four |
+| FORMATS §6 | a remote leaves the array "when it is done, has nothing of the session, or is given up, and only when its `noted` is what the purge read before the look" | Giving up has no look and compares nothing. The condition belongs to the first two only |
+
+Otherwise §5.5, §5.6 and FORMATS §6 say what the model has. I checked two of your choices again. Keeping "the store's copy has not moved" was right: with D75, 4 it catches records that come back while the remote is still in the file (trace of 23 without it, one kill). And the stamp has to be read *before* the look, as you wrote (trace of 20 otherwise).
+
+### What changed
+
+All in `/Users/tomas/experiments/gitregister/.work/model-purge`, nothing committed.
+
+- `Purge.tla`: `ComesBack` is D75, 4, for the merge of step 4 and for that of step 6. `Unanswered` is a push without an answer, which landed or not; its sender goes on to `Keep` and asks. `Exempt` is only a sender that was killed after its push.
+- `KnownThereIsSaid`, new: a remote whose ledger this clone knows to have records of a session that is purged here, and no tombstone, is in the file, or was given up.
+- `ALatePushIsUndone` says more than before: also a transcript that came to a remote which had nothing of the session when it was purged is deleted in the end. Without D75, 4 it fails.
+- `Scrub.tla`: the sender without an answer asks there too, and the fetch of point 1 with its rule. `APurgeStaysAPurge` is stricter: only the purge itself takes the remote out of its file.
+- `Purge.back.cfg`, new and fast: records that come back to a clone without a consent. The file is not staged.
+- The tables in both headers are run again on this text, every row: 49 for a purge, 14 for a scrub.
+- `verification/models/README.md` is that of dev at `83137c0` with my rows changed. They name the tests of round 4 that are there now. The headers say 2cfe32c for the specification, which has not changed since.
+- `docs/plan/reports/MODEL-purge.md`: this round first, rounds 2 and 1 unchanged below it.
+
+Three trials that are not in the delivered model:
+
+- *D75, 5.* A sender that finds a file which it cannot write deletes at once. Every promise holds (973,973 and 358,507 states).
+- *Records that come back do not need `here`.* Nothing of the session comes into the clone, so the file could name the remote alone and save a removal (167,195 and 226,372 states, no error). I would leave it: the text then has one kind of file less to explain.
+- *Three programs in one clone with a mishap*, too large for a gate: 10,151,602 states, no error.
+
+### Evidence
+
+Each configuration was run on the installed files with `scripts/qa/tla.sh one`, one TLC at a time with two workers, at a load of 29 to 107.
+
+| Configuration | What it has | States | Depth | TLC took |
+|---|---|---|---|---|
+| `Purge.cfg` (fast) | one program in each clone, one remote, `purge` in both, one mishap | 240,787 | 57 | 28 s |
+| `Purge.pair.cfg` (fast) | two programs in one clone, one mishap | 88,167 | 46 | 4 s |
+| `Purge.here.cfg` (fast) | one clone, everything that it can have of the session at the start, two mishaps | 18,904 | 40 | 2 s |
+| `Purge.back.cfg` (fast) | records that come back to a clone without a consent, one mishap | 14,478 | 46 | 2 s |
+| `Scrub.cfg` (fast) | a scrub, a purge of the same session, two mishaps | 18,970 | 35 | 5 s |
+| `Purge.remotes.cfg` (full) | a second remote that only B uses, `purge` in both | 1,233,149 | 68 | 1 min 38 s |
+| `Purge.senders.cfg` (full) | three programs at work in one clone, no mishap | 1,397,228 | 54 | 1 min 54 s |
+| `Purge.starts.cfg` (full) | every start of A, six of B, capture in both, two mishaps | 4,305,993 | 71 | 1 min 57 s |
+| `Purge.full.cfg` (full) | two programs in A and one in B; `purge`, readers and capture in both; one mishap | 3,654,060 | 74 | 2 min 26 s |
+| `Purge.fair.cfg` (full) | the promises that need fairness, one program in each clone | 54,038 | 48 | 57 s |
+| `Purge.push.cfg` (full) | the same, two programs in one clone that shares | 32,144 | 42 | 35 s |
+
+The fast lines together took 41 s. The lines below for `verification/models.txt` take the place of those of round 2 and have to land with the model: it has fewer states now, so the old least numbers (267000 for `Purge.cfg`) would fail.
+
+```
+fast verification/models/purge/Purge.tla Purge.cfg 240000 TypeOK FinishedHereIsGoneHere FinishedEverywhereIsNowhere DoneThereIsGoneThere OwedIsRemembered KnownThereIsSaid WhatStaysThereIsSaid WhatIsHeldIsSaid OtherSessionStays NothingUnasked PurgedStaysAway
+fast verification/models/purge/Purge.tla Purge.pair.cfg 88100 TypeOK FinishedHereIsGoneHere FinishedEverywhereIsNowhere DoneThereIsGoneThere OwedIsRemembered KnownThereIsSaid WhatStaysThereIsSaid WhatIsHeldIsSaid OtherSessionStays NothingUnasked PurgedStaysAway
+fast verification/models/purge/Purge.tla Purge.here.cfg 18900 TypeOK FinishedHereIsGoneHere FinishedEverywhereIsNowhere DoneThereIsGoneThere OwedIsRemembered KnownThereIsSaid WhatStaysThereIsSaid WhatIsHeldIsSaid OtherSessionStays NothingUnasked PurgedStaysAway
+fast verification/models/purge/Purge.tla Purge.back.cfg 14400 TypeOK FinishedHereIsGoneHere FinishedEverywhereIsNowhere DoneThereIsGoneThere OwedIsRemembered KnownThereIsSaid WhatStaysThereIsSaid WhatIsHeldIsSaid OtherSessionStays NothingUnasked PurgedStaysAway
+fast verification/models/purge/Scrub.tla Scrub.cfg 18900 TypeOK NeverNowhere FinishedHereIsGoneHere WhatStaysThereIsSaid APurgeStaysAPurge PurgedStaysAway
+full verification/models/purge/Purge.tla Purge.remotes.cfg 1230000 TypeOK FinishedHereIsGoneHere FinishedEverywhereIsNowhere DoneThereIsGoneThere OwedIsRemembered KnownThereIsSaid WhatStaysThereIsSaid WhatIsHeldIsSaid OtherSessionStays NothingUnasked PurgedStaysAway
+full verification/models/purge/Purge.tla Purge.senders.cfg 1390000 TypeOK FinishedHereIsGoneHere FinishedEverywhereIsNowhere DoneThereIsGoneThere OwedIsRemembered KnownThereIsSaid WhatStaysThereIsSaid WhatIsHeldIsSaid OtherSessionStays NothingUnasked PurgedStaysAway
+full verification/models/purge/Purge.tla Purge.starts.cfg 4300000 TypeOK FinishedHereIsGoneHere FinishedEverywhereIsNowhere DoneThereIsGoneThere OwedIsRemembered KnownThereIsSaid WhatStaysThereIsSaid WhatIsHeldIsSaid OtherSessionStays NothingUnasked PurgedStaysAway
+full verification/models/purge/Purge.tla Purge.full.cfg 3650000 TypeOK FinishedHereIsGoneHere FinishedEverywhereIsNowhere DoneThereIsGoneThere OwedIsRemembered KnownThereIsSaid WhatStaysThereIsSaid WhatIsHeldIsSaid OtherSessionStays NothingUnasked PurgedStaysAway
+full verification/models/purge/Purge.tla Purge.fair.cfg 54000 CommandsEnd APurgeIsFinished OwedIsDone EveryCloneLearns ALatePushIsUndone
+full verification/models/purge/Purge.tla Purge.push.cfg 32100 CommandsEnd APurgeIsFinished OwedIsDone ALatePushIsUndone
+```
+
+### M4-4a, as I read it at 02:17 on 2026-12-27
+
+I ran nothing there. The code has both rules as the model has them:
+
+- The stamp is read before the look and compared with the lock held (`remove` in `removal.rs`, `settle_locked` in `purging.rs`), and it has a property (`no_entry_is_one_that_it_was_before`).
+- The rule for records that come back compares with the store's copy (`Copies::brings`). Steps 4 and 6 go through the same `merge`, so the trace of 12 should not happen.
+
+One test is missing for that trace: in `records_that_come_back_name_their_remote` the records come from another clone, not from the clone's own `sync`. The index names it as still to write. The `model:` line of that test can now say `KnownThereIsSaid`.
+
+### Not done / known gaps
+
+- `scripts/gate fast` was not run: it builds with cargo, and the task forbids builds. The lines above were checked against the files by reading only.
+- The model is bounded and checks the design, not the code. What it leaves out is in the two headers.
+
+### Out-of-scope observations
+
+- `verification/models/README.md` on dev has a line `||||||| base` (line 33), left by a merge in 2cfe32c. It cuts the table in two. My version is without it.
+- One cost of D75, 4 that a user will see: a new clone that fetches two remotes, one with the tombstone and one that never got it, now has one waiting deletion for each such session, whichever it fetches first. That is right, because the records are still there without a tombstone.
+
+Rounds 2 and 1 follow as they were delivered. Where round 3 says something else, round 3 holds; the lines for `verification/models.txt` and the rows of the index are those of round 3.
+
 ## Round 2 (2026-12-27)
 
 ### Two rules change

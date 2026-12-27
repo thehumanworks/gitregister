@@ -3,22 +3,29 @@
 `scrub` in one clone and at one remote: the order of its writes, what a kill between two of them leaves for the next `scrub` or
 `sync`, and a `purge` of the same session that comes at any moment.
 
-WHAT IT MODELS. ARCHITECTURE 5.6 as of commit 68a82c2, "Scrub" and what follows "`scrub <session> [--dry-run]` works snapshot by
-snapshot"; the state file `purging` with its kind and its key `held` (FORMATS 6); DECISIONS D48, D57, D71. Packet M4-4b. This is
-the order that was decided; the order that 5.6 had before it loses the redacted transcript (docs/plan/reports/MODEL-purge.md, and
-the table below).
+WHAT IT MODELS. ARCHITECTURE 5.6 as of commit 2cfe32c, "Scrub" and what follows "`scrub <session> [--dry-run]` works snapshot by
+snapshot"; the state file `purging` with its kind and its key `held` (FORMATS 6); DECISIONS D48, D57, D71, D75. Packet M4-4b. This
+is the order that was decided; the order that 5.6 had before it loses the redacted transcript (docs/plan/reports/MODEL-purge.md,
+and the table below).
 
-LEFT OUT, and why that is safe. What a scrub does "as for a purge" and Purge.tla has: objects that something else holds, a removal
-that fails, a clone that learns of the tombstone from another remote, a remote that moves while it is written to. The parts of the
-purge here are Purge.tla's, with its removal in one step. A session with several current snapshots: each is replaced for itself. A
-snapshot that is unchanged, or whose content nobody has: then nothing new is written that could be lost. The agent's own file:
-with it a lost snapshot can be made again, so the model takes the case without it. Which remotes answered (D57): that is decided
-before the first write. A drain that captures the session between the redaction and the first write: its snapshot is redacted by
-the current rules, and nothing takes it away. A capture elsewhere, by other rules, that writes the text again under a new
-snapshot: no tombstone names that one, and `scrub` says so.
+LEFT OUT, and why that is safe. What a scrub does "as for a purge" and Purge.tla has: objects that something else holds, a
+removal that fails, a clone that learns of the tombstone from another remote, a remote that moves while it is written to, and a
+clone that has not learned of the tombstone and sends the old snapshot afterwards (clone B only receives here; the report has a
+trial of it), with the records that then come back (D75, 4). The parts of the purge here are Purge.tla's, with its removal in
+one step. A session with several current snapshots: each is replaced for itself. A snapshot that is unchanged, or whose content
+nobody has: then nothing new is written that could be lost. The agent's own file: with it a lost snapshot can be made again, so
+the model takes the case without it. Which remotes answered (D57): that is decided before the first write. A drain that captures
+the session between the redaction and the first write: its snapshot is redacted by the current rules, and nothing takes it away.
+A capture elsewhere, by other rules, that writes the text again under a new snapshot: no tombstone names that one, and `scrub`
+says so.
 
 THE EXCEPTION is that of Purge.tla: a `scrub` or `sync` that is killed between the landing of its push and its question for the
 purge tombstone (`cut`).
+
+WHERE IT SAYS MORE THAN THE TEXT. NeedTree and Settle: a command that fetches the session ref of a remote to rewrite it writes
+`here` into the file before the fetch, and does the removal here once more after the push. 5.6 has the removal before the
+remotes and says nothing of that fetch, which is in 5.5, step 7. Without the rule a scrub of a session that this clone had
+shared ends, says that it is finished, and has the old snapshot in the store (the row of NeedTree below; no kill is needed).
 
 CONSTANTS. One snapshot "old" with a secret in it, the redacted "new" that replaces it, one remote. Clone A scrubs, and has the
 transcript or only the ledger; clone B had it or not, and only receives. Two kills, so that the run that goes on is killed too.
@@ -27,21 +34,24 @@ THAT IT BITES. Changes of the model, the promise that failed, and the length of 
   the ledger commit comes before the session ref has the new snapshots, as before D71  NeverNowhere             8
   the file comes after the ledger commit                                               FinishedHereIsGoneHere   6
                                                                                        WhatStaysThereIsSaid     6
-  Settle drops the new snapshot of `held` though this run sent it to no remote         NeverNowhere            12
+  Settle drops the new snapshot of `held` though this run sent it to no remote         NeverNowhere            14
   WriteNote does not ask whether the session is purged or the file is a purge's        APurgeStaysAPurge        6
   ... asks for the purge tombstone alone                                               APurgeStaysAPurge        6
   Get does not ask                                                                     PurgedStaysAway          6
-  Settle does not ask for the purge tombstone after the push                           WhatStaysThereIsSaid    17
-  Settle ends a file that is a purge's                                                 APurgeStaysAPurge       14
-  the purge takes the remote out though a sender changed its entry                     WhatStaysThereIsSaid    17
-  the exception is left out                                                            WhatStaysThereIsSaid    17
+  NeedTree does not write `here` before the fetch, which is the text as it is          FinishedHereIsGoneHere  14
+  ... does not ask whether the session is purged or the file is a purge's              APurgeStaysAPurge       13
+  Settle does not ask for the purge tombstone after the push                           WhatStaysThereIsSaid    20
+  a push had no answer, and nobody asks (Ask left out)                                 WhatStaysThereIsSaid    19
+  Settle changes a file that is a purge's                                              APurgeStaysAPurge       15
+  the purge takes the remote out though a sender changed its entry                     WhatStaysThereIsSaid    20
+  the exception is left out                                                            WhatStaysThereIsSaid    20
 
 WHAT A PASSED RUN DOES NOT SHOW. That the code does what the model does; what the new snapshot holds; anything of time.
 *)
 EXTENDS Naturals
 
 CONSTANTS
-  MaxMishaps,  \* how often a command of A is killed
+  MaxMishaps,  \* how often a command of A is killed, or a push of it gets no answer
   StartA,      \* what clone A has at the start: "captured" or "ledger only"
   Consents,    \* whether a consent stands that lets A send transcripts to the remote: a set of booleans
   Purges       \* whether a person also purges the session in A: a set of booleans
@@ -52,7 +62,7 @@ ASSUME MaxMishaps \in Nat /\ StartA \subseteq {"captured", "ledger only"} /\ Con
 VARIABLES
   ledger,   \* the ledger of each clone: the entries of the snapshots; "tomb", the tombstone of the old one; "purged", the
             \* purge tombstone of the session
-  tree,     \* the snapshots below the session ref of each clone
+  tree,     \* the snapshots below the refs of the session in the store of each clone: its session ref, and those kept of a remote
   objects,  \* the snapshots whose objects are in the store of each clone
   rledger, rtree,  \* the ledger and the session ref of the remote
   note,     \* the file purging/<session id> of clone A: its kind, whether the removal here is open (`here`), whether the remote
@@ -79,7 +89,7 @@ ForAPurge == Purged("A") \/ note.kind = "purge"
 At(l) == at' = l
 PAt(l) == pat' = l
 \* The steps under the lock of the store. The parts in the clone are one hold each, from the file to the objects.
-LockFree == at \notin {"new ref", "ledger", "ref", "objects"} /\ pat \notin {"tombstone", "clear"}
+LockFree == at \notin {"new ref", "ledger", "ref", "objects", "fetch"} /\ pat \notin {"tombstone", "clear"}
 
 -----------------------------------------------------------------------------
 \* `scrub` in the clone.
@@ -91,7 +101,7 @@ StartScrub ==
   /\ UNCHANGED <<clones, remote, note, seen, purger, cut, given, mishaps>>
 
 \* "redact every current snapshot of the session again with the current rules [...] from the stored transcript, fetching it
-\* first if needed". Who fetches asks for the purge tombstone in the same hold of the lock. The redaction needs no lock.
+\* first if needed". Who fetches asks for the purge tombstone first, in the same hold of the lock. The redaction needs no lock.
 Get ==
   /\ at = "get" /\ LockFree
   /\ IF ForAPurge THEN At("idle") /\ UNCHANGED objects
@@ -166,36 +176,63 @@ Look ==
 Publish ==
   /\ at = "publish"
   /\ rledger' = rledger \cup ledger["A"]
-  /\ At("rewrite")
+  /\ At("tree")
   /\ UNCHANGED <<clones, rtree, note, seen, purger, cut, given, mishaps>>
 
+\* What is rewritten is the tree that the remote has: "fetch the remote's session ref if it differs from what was last seen (never
+\* that of a session with a purge tombstone, which is deleted unseen), build the tree of the snapshots that are current by the
+\* remote's ledger and present on either side" (5.5, step 7). RemoveObjects took the old snapshot away here, and this fetch brings
+\* it back; what is in the tree is not known before it. So the file says `here` before the fetch, in the same hold of the lock, and
+\* the removal is done once more after the push (Settle). The text does not say this, see the header.
+NeedTree ==
+  /\ at = "tree" /\ LockFree
+  /\ IF ForAPurge THEN At("idle") /\ UNCHANGED note
+     ELSE \/ seen.tree \subseteq objects["A"] /\ At("rewrite") /\ UNCHANGED note
+          \/ seen.tree # {} /\ At("fetch") /\ note' = [kind |-> "scrub", here |-> TRUE, to |-> TRUE, held |-> note.held]
+  /\ UNCHANGED <<clones, remote, seen, purger, cut, given, mishaps>>
+Fetch ==
+  /\ at = "fetch"
+  /\ objects' = [objects EXCEPT !["A"] = @ \cup seen.tree]
+  /\ At("rewrite")
+  /\ UNCHANGED <<ledger, tree, remote, note, seen, purger, cut, given, mishaps>>
+
 \* "and the session ref is rewritten without the old snapshots", with the value that was seen as the expected one.
+Rewritten == (seen.tree \ {"old"}) \cup (IF seen.send THEN {"new"} ELSE {})
 Rewrite ==
   /\ at = "rewrite"
   /\ IF rtree = seen.tree
-     THEN /\ rtree' = (seen.tree \ {"old"}) \cup (IF seen.send THEN {"new"} ELSE {})
+     THEN /\ rtree' = Rewritten
           /\ cut' = FALSE
           /\ At("settle")
      ELSE At("look") /\ UNCHANGED <<rtree, cut>>
   /\ UNCHANGED <<clones, rledger, note, seen, purger, given, mishaps>>
 
-\* The sender asks after its push (D70, rule 6): a purge that came in between gets this remote back into its file, and a file that
-\* is a purge's is not this command's to end. Otherwise "a remote is done when a last look finds no old snapshot in the session's
-\* tree"; the file goes, "and with it the snapshots of `held` are dropped here", but: "The new snapshot is kept here whenever this
-\* run sent it to no remote, so that the redacted transcript never exists nowhere".
+\* The sender asks after its push (D70, rule 6): a purge that came in between gets this remote back into its file (Late), and a file
+\* that is a purge's is not this command's to end. Otherwise "a remote is done when a last look finds no old snapshot in the
+\* session's tree"; the file goes, "and with it a snapshot of `held` is dropped here when a remote took it; one that this scrub sent
+\* to no remote is kept" (FORMATS 6).
+Late ==
+  /\ note' = [kind |-> "purge", here |-> note.here \/ note.kind = "none", to |-> TRUE, held |-> FALSE]
+  /\ fresh' = FALSE
+  /\ UNCHANGED <<tree, objects>>
 Settle ==
   /\ at = "settle" /\ LockFree
-  /\ IF Purged("A")
-     THEN /\ note' = [kind |-> "purge", here |-> note.here \/ note.kind = "none", to |-> TRUE, held |-> FALSE]
-          /\ fresh' = FALSE
-          /\ UNCHANGED <<tree, objects>>
+  /\ IF Purged("A") THEN Late
      ELSE IF note.kind # "scrub" THEN UNCHANGED <<note, fresh, tree, objects>>
-     ELSE /\ note' = NoNote
+     ELSE /\ note' = IF note.here THEN [note EXCEPT !.to = FALSE, !.held = FALSE] ELSE NoNote
           /\ IF note.held /\ seen.send
              THEN /\ tree' = [tree EXCEPT !["A"] = @ \ {"new"}]
                   /\ objects' = [objects EXCEPT !["A"] = @ \ {"new"}]
              ELSE UNCHANGED <<tree, objects>>
           /\ UNCHANGED fresh
+  /\ At(IF note.kind = "scrub" /\ note.here /\ ~Purged("A") THEN "ref" ELSE "idle")
+  /\ UNCHANGED <<ledger, remote, seen, pat, pseen, cut, given, mishaps>>
+
+\* The push of the session ref ended without an answer (Unanswered). "It asks in the same way, because the push can have landed." It
+\* does not know what the remote has, so the remote stays in the file and what `held` names stays here.
+Ask ==
+  /\ at = "ask" /\ LockFree
+  /\ IF Purged("A") THEN Late ELSE UNCHANGED <<note, fresh, tree, objects>>
   /\ At("idle")
   /\ UNCHANGED <<ledger, remote, seen, pat, pseen, cut, given, mishaps>>
 
@@ -257,12 +294,22 @@ FetchB ==
      /\ objects' = [objects EXCEPT !["B"] = now]
   /\ UNCHANGED <<remote, note, sender, purger, cut, given, mishaps>>
 
-\* A command of A is killed between two of its writes, or the remote stops to answer.
+\* A command of A is killed between two of its writes, or the remote does not answer, which ends it in the same way, but for the
+\* push of the session ref (Unanswered). Killed after its push landed and before it asked: the exception.
 Kill ==
   /\ mishaps < MaxMishaps /\ mishaps' = mishaps + 1
-  /\ \/ at # "idle" /\ At("idle") /\ cut' = (cut \/ (at = "settle" /\ Purged("A") /\ seen.send)) /\ UNCHANGED pat
+  /\ \/ /\ at # "idle" /\ At("idle") /\ UNCHANGED pat
+        /\ cut' = (cut \/ (at \in {"settle", "ask"} /\ Purged("A") /\ seen.send /\ "new" \in rtree))
      \/ pat # "idle" /\ PAt("idle") /\ UNCHANGED <<at, cut>>
   /\ UNCHANGED <<clones, remote, note, seen, pseen, fresh, given>>
+
+\* The push of Rewrite ends without an answer, and the remote took it or not.
+Unanswered ==
+  /\ mishaps < MaxMishaps /\ mishaps' = mishaps + 1
+  /\ at = "rewrite" /\ At("ask")
+  /\ \/ UNCHANGED <<rtree, cut>>
+     \/ rtree = seen.tree /\ rtree' = Rewritten /\ cut' = FALSE
+  /\ UNCHANGED <<clones, rledger, note, seen, purger, given>>
 
 -----------------------------------------------------------------------------
 \* A captured the session, or has only its records. The remote knows nothing of it (`shared`), or its records, or has the
@@ -282,9 +329,9 @@ Nobody == at = "idle" /\ pat = "idle"
 Finished == Nobody /\ UNCHANGED vars
 Next ==
   \/ StartScrub \/ Get \/ WriteNote \/ WriteNewRef \/ WriteLedger \/ WriteRef \/ RemoveObjects
-  \/ StartSync \/ Look \/ Publish \/ Rewrite \/ Settle
+  \/ StartSync \/ Look \/ Publish \/ NeedTree \/ Fetch \/ Rewrite \/ Settle \/ Ask
   \/ StartPurge \/ WriteTombstone \/ Clear \/ PurgeLooks \/ PurgePublishes \/ PurgeDeletes \/ PurgeSettles
-  \/ FetchB \/ Kill \/ Finished
+  \/ FetchB \/ Kill \/ Unanswered \/ Finished
 Spec == Init /\ [][Next]_vars
 
 -----------------------------------------------------------------------------
@@ -296,7 +343,8 @@ TypeOK ==
   /\ \A c \in Clones : tree[c] \subseteq objects[c]
   /\ note \in [kind : {"none", "scrub", "purge"}, here : BOOLEAN, to : BOOLEAN, held : BOOLEAN]
   /\ note.kind = "none" => note = NoNote
-  /\ at \in {"idle", "get", "note", "new ref", "ledger", "ref", "objects", "look", "publish", "rewrite", "settle"}
+  /\ at \in {"idle", "get", "note", "new ref", "ledger", "ref", "objects", "look", "publish", "tree", "fetch", "rewrite", "settle",
+             "ask"}
   /\ pat \in {"idle", "tombstone", "clear", "look", "publish", "delete", "settle"}
   /\ seen \in [tree : SUBSET Snapshots, send : BOOLEAN] /\ pseen \subseteq Snapshots
   /\ {fresh, cut, consent, purges} \subseteq BOOLEAN /\ mishaps \in 0..MaxMishaps
@@ -317,9 +365,11 @@ WhatStaysThereIsSaid ==
   /\ Nobody /\ Scrubbed("A") /\ "old" \in rtree => note.to \/ cut
   /\ Nobody /\ Purged("A") /\ rtree # {} => note.to \/ cut
 
-\* "A session has one file": what a person ordered with `purge` is not forgotten for a scrub, also before the tombstone is there.
+\* "A session has one file": what a person ordered with `purge` is not forgotten for a scrub, also before the tombstone is there,
+\* and only the purge itself takes the remote out of its file.
 APurgeStaysAPurge ==
-  [][note.kind = "purge" => note'.kind = "purge" \/ (note'.kind = "none" /\ Purged("A"))]_vars
+  [][note.kind = "purge" => \/ note'.kind = "purge" /\ (note.to => note'.to \/ pat = "settle")
+                            \/ note'.kind = "none" /\ Purged("A")]_vars
 
 \* Nothing of the session comes into a clone that purged it.
 PurgedStaysAway == [][Purged("A") => tree'["A"] \subseteq tree["A"] /\ objects'["A"] \subseteq objects["A"]]_vars

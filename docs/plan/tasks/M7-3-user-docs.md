@@ -34,5 +34,7 @@ Must not change: `README.md` (the readme-keeper links to these pages by itself),
 3. Every claim of `compatibility.md` names its test or trial; `scripts/qa/req-trace.sh` passes.
 4. The pages say nothing that PRODUCT.md lists as a non-goal, and promise no deletion that ARCHITECTURE 5.6 does not make.
 
+Added on 2026-12-27 (DECISIONS D77): the page on deletion names the four things that stay open after a purge, as ARCHITECTURE §5.6 lists them (a `sync` killed between its push and its note; a clone that has not learned of the purge and pushes after everybody's last look; a push that a server applies after its sender asked; a lost ledger put back by a clone that has not learned of the purge), each with what puts it right.
+
 ## Out of scope
 A website, screenshots, the man pages (M7-2), changing messages of the product.
