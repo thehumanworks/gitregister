@@ -142,7 +142,7 @@ fn choose<M: Machine>(
 }
 
 /// Those of these commits that have a session, linked or named, and those that can have one of which only a newer version
-/// knows.
+/// knows, or whose message cannot be read.
 fn with_sessions(
     host: &mut impl Host,
     layout: &Layout,
@@ -155,7 +155,10 @@ fn with_sessions(
     let answers = read(host, layout, &commits, false, Depth::Keys);
     let answers = answers.map_err(|error| advice::of_store(&error, program))?;
     let has_one = |one: &Sessions| {
-        !one.answer.sessions.is_empty() || !one.named.is_empty() || one.answer.newer_format
+        !one.answer.sessions.is_empty()
+            || !one.named.is_empty()
+            || one.answer.newer_format
+            || one.is_unread
     };
     let commits = commits.into_iter().zip(&answers.commits);
     let commits = commits.filter(|(_, sessions)| has_one(sessions));
@@ -230,7 +233,7 @@ fn made<M: Machine>(
     commits: &[Told],
 ) -> Result<BTreeMap<CommitId, Made>, Problem> {
     let here = commits.iter().map(|one| &one.commit);
-    let here = here.filter(|commit| matches!(commit.known, Known::Here { .. }));
+    let here = here.filter(|commit| commit.known.is_here());
     let asked: String = here
         .map(|commit| format!("{}\n", commit.id.as_str()))
         .collect();

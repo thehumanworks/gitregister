@@ -135,7 +135,7 @@ fn commits(
     let mut commits = Vec::new();
     for one in named.commits {
         let commit = match one.commit.known {
-            Known::Here { .. } => Some(one.commit),
+            Known::Here { .. } | Known::Unread => Some(one.commit),
             Known::Absent => None,
             Known::NotAsked => {
                 // This question makes no Git fetch.

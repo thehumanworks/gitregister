@@ -135,7 +135,7 @@ fn find(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Result<
 fn commit_of(code: &mut Code<'_, impl Host>, name: &str) -> Result<CommitId, String> {
     let commit = code.one(name)?;
     match commit.known {
-        Known::Here { .. } => Ok(commit.id),
+        Known::Here { .. } | Known::Unread => Ok(commit.id),
         Known::Absent | Known::NotAsked => Err(format!(
             "the commit '{}' is not in this clone, so nobody can say who wrote its files. Fetch it, then run the command again.",
             repeated(name)
