@@ -36,5 +36,15 @@ May create or change: `crates/cli/src/check.rs`, `crates/cli/src/check/**`, `cra
 7. e2e: `signed` with a test key made for the test in a scratch `HOME` (never a key of the machine's user or agent): signed history holds; one unsigned published commit is a violation that names the commit and the remote; an unsigned first publication (the commit without a parent) is a violation too; a signature program that cannot be started is `cannot verify` and status 2.
 8. The footprint test covers `check` without `--fetch`. `scripts/gate fast` and the e2e package pass.
 
+## The black-box tests are written (M5-6, 2026-12-27)
+`tests/e2e/tests/reading_check.rs` (19 tests, written from the specification without the code; patch `.work/_architect/m56-r1.patch` until this packet lands them). They pass against a stand-in that their author wrote, so one program can satisfy all of them. Where the specification left two readings, these are decided, and the tests hold them:
+- A `manual` link satisfies `linked` (REQ-FORGE-003 now says "of any kind").
+- Links over the size limit of §7.2: `check` gives a verdict document with the reason `links not read`, not `{error}` alone.
+- The text names the result, each reason and each fixed sentence word for word, whatever the line breaks.
+- An empty range holds, also over an unread queue, and the text says that it looked at nothing (the tests accept "nothing", "no commit", "0 commits" or "empty").
+- A commit that is marked by a name and by an address and has no link is one item, with `mark` `named`.
+- A cut range has the word "shallow" in its text.
+Not covered by them, for this packet's own tests: a bare and a partial clone; `--fetch` with one remote away and another that has the transcript; `signed` with SHA-256; a single revision in place of a range.
+
 ## Out of scope
 `forge comment`, the CI definitions (REQ-FORGE-004), other policies.
