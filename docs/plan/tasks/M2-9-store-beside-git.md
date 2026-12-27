@@ -52,5 +52,11 @@ Must not change: the plan of refs in `crates/core/src/plan/` (rule 5 of D72 is `
 5. By hand, in a repository under `mktemp -d`, with both Gits: a real `git gc` in the store beside an `import`, a drain and a `repair`, 40 rounds each; the store verifies after each.
 6. `scripts/gate fast` passes.
 
+## After round 7 of the model `store` (2026-12-27, DECISIONS D94)
+1. Design 1 said that `repair --nothing-running` removes `gc.pid`: D89 point 3 took that back, and nobody removes it. Without locks that command makes sure that no `git gc` is at work whenever there is a `gc.pid` (packet `M4-8` builds it).
+2. "`repair --nothing-running` does not ask" before it gives a pack its index stays right with locks; without locks it holds only after that look (`M4-8`).
+3. `a_killed_drain_is_not_in_the_way_when_nothing_is_running`: one run is still enough, and it now takes the 10 seconds of the wait, so the test needs the clock of `drain/announce.rs`.
+4. gitregister's own `gc` has `gc.packRefs=false` for the two that `repair --nothing-running` runs without locks.
+
 ## Out of scope
 Rule 5 (`M2-10`). `scrub` (its packet gives a pack its index as `purge` does). The documentation of what not to type in the store (M7-3).

@@ -56,6 +56,12 @@ Must not change: the specification, the models, the decision of a round in `crat
 7. Linux: the unlocked tests pass on the build machine (`scripts/remote`), where the stand-in for a file system without locks is the suite's own.
 8. `scripts/gate fast` passes.
 
+## After round 7 of the models (2026-12-27, DECISIONS D94)
+1. No removal announces itself: `purge`, `sync` and `fetch` announce nothing and wait for nobody (points 4 and 6 above no longer have them, and `M4-8` has no announcement either).
+2. `repair` does not give way at once: it keeps its directory and waits, 10 seconds at most, until those are gone that it saw at its first look (`Announce.WhoGivesWayTouchesNothing`: beside a drain that is held for longer than the wait, status 2, nothing written, its directory gone; beside one that ends in time it goes on).
+3. `repair --nothing-running` waits in the same way first and takes the announcements of others away only afterwards (a hook's drain that began a moment before is at work, and no person sees it).
+4. New promise `Announce.WhatWasSetAsideComesBack` (an event in `events/failed/` gets back into the queue when a plain `repair` is typed): `verification/models/README.md` names its test.
+
 ## Out of scope
 A file system with locks for one machine and none for another; a drain without locks that asks again; network file systems (M7-5 item 94). The rest of M7-5 item 69 (temporary files in places that no drain writes).
 

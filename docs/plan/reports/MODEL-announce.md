@@ -1,5 +1,195 @@
 MODEL: announce
 
+STATUS: done (round 7: D89 is the gated text of `Announce.tla` and `Store.tla`). Two decisions are open, and M4-8 should not be built before them. Part B and your three later questions are in `MODEL-store.md`.
+REQS: REQ-CAPTURE-009, REQ-STORE-007, REQ-PRIV-002
+
+**In short**
+
+- **D89 points 5, 6 and 7 are in the model and hold.** `repair` waits as a removal does (part A).
+- **One sentence of D89 does not hold: a `purge`, `sync` or `fetch` cannot end a removal itself, whatever the store answers.** Each model has a trace (17 and 20 states) without a wrong word of a person, and the built purge of M4-4a does the second one. The rule I propose: without locks only `repair --nothing-running` takes `here` out (decision 1). A removal then needs no announcement, no wait and no look at its own directory, so M4-8 gets smaller.
+- **The steps of `repair --nothing-running` need a wait at the beginning, another order, and another sign for a gc at work** (decision 2). The text for §5.1 is below, ready to paste.
+- **"No writer changes" is not right:** `sync` and `fetch` need the look for a lock file that `fast-import` has (row 6).
+- With that both models hold, with a kill and an hour here, with two kills in the store.
+
+The text that I read is that of commit 1ba8914. The header of `Store.tla` names 1ba8914 and that of `Announce.tla` 049ced5; `docs/spec` is the same in all of them.
+
+## What changed
+
+Take the files from the working tree of `/Users/tomas/experiments/gitregister/.work/model-store`; its index has older versions, and the new `.cfg` files are untracked.
+
+- `verification/models/drain/Announce.tla`: the wait; `repair`, with the person's word and without it; who ends a removal, and that `repair --nothing-running` waits before it takes announcements away (both proposed, and marked so); a world field for a removal that announces nothing. A new promise, `WhatWasSetAsideComesBack`.
+- `Announce.cfg` and `Announce.full.cfg` name `SpecOfDrains` now. TLC takes twice the time for each "somebody comes again and again", so the worlds of drains alone have only the two that they need, and those with a removal the two about `repair`.
+- `Announce.purge.cfg` is now about states and steps only. New: `Announce.ends.cfg` (fast) has the promises about time. `Announce.purge.full.cfg` is the same file with other worlds behind its name.
+- `store/Store.tla` and its configurations: `MODEL-store.md`.
+- `verification/models/README.md`: the main tree's of today with my rows changed. The tests of the removal are named for M4-8 and no longer for M3-22.
+
+Lines for `verification/models.txt`, all that change or are new (those of `Announce.cfg` and those of `Announce.full.cfg` stay as they are):
+
+```
+fast verification/models/drain/Announce.tla Announce.purge.cfg 219000 TypeOK NoTwoFoldAtOnce WhoWritesHasSeenWhatIsThere NoEventIsLost NoFileWithoutItsDrain FinishedHereIsGoneHere WhoGivesWayTouchesNothing AKilledDrainIsInTheWayForAnHour
+fast verification/models/drain/Announce.tla Announce.ends.cfg 16500 TypeOK EveryEventIsTaken ADrainEnds ARemovalIsFinished WhatWasSetAsideComesBack
+full verification/models/drain/Announce.tla Announce.purge.full.cfg 4730000 TypeOK NoTwoFoldAtOnce WhoWritesHasSeenWhatIsThere NoEventIsLost NoFileWithoutItsDrain FinishedHereIsGoneHere WhoGivesWayTouchesNothing AKilledDrainIsInTheWayForAnHour
+fast verification/models/store/Store.tla Store.cfg 189000 TypeOK RefsNameWhatIsThere WhatIsNeededIsNeverDeleted TheRemoteOfARecordIsKnown ReportedIsThere WhoGaveUpWroteNothing AHookNeverWaits QueuedIsNeverLost TheHolderIsAlone NoReaderBesideItsWriter OnlyLeftoversAreRemoved NoTwoGcAtOnce TheStateSaysNoMoreThanTheStore RepairSaysInOrderOnlyWhenItIs AnEntryHasItsSnapshot NoEventKeyWithoutItsCommand ADrainCanPack TheLedgerOnlyMovesForwards AStrangeRefStaysWithoutTheWord APackWithoutItsIndexStays RepairOfAnOrderedStoreWritesNothing
+fast verification/models/store/Store.tla Store.purge.cfg 186000 TypeOK RefsNameWhatIsThere WhatIsNeededIsNeverDeleted FinishedHereIsGone TheRemoteOfARecordIsKnown ReportedIsThere WhoGaveUpWroteNothing AHookNeverWaits QueuedIsNeverLost TheHolderIsAlone NoReaderBesideItsWriter OnlyLeftoversAreRemoved NoTwoGcAtOnce TheStateSaysNoMoreThanTheStore RepairSaysInOrderOnlyWhenItIs AnEntryHasItsSnapshot NoEventKeyWithoutItsCommand ADrainCanPack TheLedgerOnlyMovesForwards AStrangeRefStaysWithoutTheWord APackWithoutItsIndexStays RepairOfAnOrderedStoreWritesNothing
+fast verification/models/store/Store.tla Store.ends.cfg 25200 TypeOK AHookEnds TheLockComesFree RepairEnds NothingTemporaryStays NoLeftoverStays TheLedgerCatchesUp APurgeIsFinished AWaitingCommandGetsItsTurn AStoppedCommandKeepsNobodyAway AnEventKeyIsNotLeftAlone
+full verification/models/store/Store.tla Store.full.cfg 2740000 TypeOK RefsNameWhatIsThere WhatIsNeededIsNeverDeleted TheRemoteOfARecordIsKnown ReportedIsThere WhoGaveUpWroteNothing AHookNeverWaits QueuedIsNeverLost TheHolderIsAlone NoReaderBesideItsWriter OnlyLeftoversAreRemoved NoTwoGcAtOnce TheStateSaysNoMoreThanTheStore RepairSaysInOrderOnlyWhenItIs AnEntryHasItsSnapshot NoEventKeyWithoutItsCommand ADrainCanPack TheLedgerOnlyMovesForwards AStrangeRefStaysWithoutTheWord APackWithoutItsIndexStays RepairOfAnOrderedStoreWritesNothing
+full verification/models/store/Store.tla Store.purge.full.cfg 4730000 TypeOK RefsNameWhatIsThere WhatIsNeededIsNeverDeleted FinishedHereIsGone TheRemoteOfARecordIsKnown ReportedIsThere WhoGaveUpWroteNothing AHookNeverWaits QueuedIsNeverLost TheHolderIsAlone NoReaderBesideItsWriter OnlyLeftoversAreRemoved NoTwoGcAtOnce TheStateSaysNoMoreThanTheStore RepairSaysInOrderOnlyWhenItIs AnEntryHasItsSnapshot NoEventKeyWithoutItsCommand ADrainCanPack TheLedgerOnlyMovesForwards AStrangeRefStaysWithoutTheWord APackWithoutItsIndexStays RepairOfAnOrderedStoreWritesNothing
+full verification/models/store/Store.tla Store.ends.full.cfg 521000 TypeOK AHookEnds TheLockComesFree RepairEnds NothingTemporaryStays NoLeftoverStays TheLedgerCatchesUp APurgeIsFinished AWaitingCommandGetsItsTurn AStoppedCommandKeepsNobodyAway AnEventKeyIsNotLeftAlone
+```
+
+## Evidence
+
+On the final bytes, no error in any:
+
+| Configuration | Gate | Distinct states | Depth | Time |
+|---|---|---|---|---|
+| `Announce.cfg` | fast | 26,845 | 28 | 32 s |
+| `Announce.purge.cfg` | fast | 219,825 | 57 | 11 s |
+| `Announce.ends.cfg` | fast | 16,557 | 40 | 22 s |
+| `Announce.full.cfg` | full | 367,578 | 35 | 643 s |
+| `Announce.purge.full.cfg` | full | 4,732,175 | 80 | 158 s |
+
+I measured the whole table of the header of `Announce.tla` again. The rows about a removal and `repair`:
+
+| Taken back | Fails |
+|---|---|
+| a removal ends itself, as D89 has it | `FinishedHereIsGoneHere` 17 |
+| the same, and it announces nothing | `FinishedHereIsGoneHere` 14 |
+| the same, and it does not look at its directory | `FinishedHereIsGoneHere` 14 |
+| `repair --nothing-running` announces nothing | `FinishedHereIsGoneHere` 16 |
+| it does not look at its own directory at the end | `FinishedHereIsGoneHere` 19 |
+| it looks, but before it removes the events | `FinishedHereIsGoneHere` 19 |
+| a removal or `repair` goes on beside those that it sees | `NoTwoFoldAtOnce` 7, `WhoWritesHasSeenWhatIsThere` 11, `NoEventIsLost` 13, `FinishedHereIsGoneHere` 18 |
+| it removes the events that were set aside before those that wait | `FinishedHereIsGoneHere` 43 |
+| it forgets the events that were set aside | `FinishedHereIsGoneHere` 16 |
+| D85 point 1 is not there for a drain | `WhoWritesHasSeenWhatIsThere` 12, `NoEventIsLost` 14, `FinishedHereIsGoneHere` 19 |
+| a drain writes `captured/` and `facts/` also for a session that it knows to be purged | `FinishedHereIsGoneHere` 26 |
+| `repair` puts events back and announces nothing | `NoEventIsLost` 11, `WhoWritesHasSeenWhatIsThere` 17 |
+| the promise without D87 point 1: no event at all; no state file at all | 19; 26 |
+| nobody types `repair --nothing-running` | `ARemovalIsFinished` 11 |
+| nobody types a plain `repair` | `WhatWasSetAsideComesBack` 11 |
+| no time has to pass | `EveryEventIsTaken` 14, `WhatWasSetAsideComesBack` 12 |
+
+**Part A: what `repair` does.** The same wait, with the word and without it. When `repair` gives way at once it can lose every time beside an agent whose hooks come one after another: a loop of 19 states, as for `purge` (27). With the wait it comes through. The sentence of §5.1 should therefore begin "A removal and `repair` do not give way at once: each keeps its directory and waits [...]" (with decision 1 only "`repair` does not give way at once: it keeps its directory and waits [...]").
+
+## Needs a decision
+
+### 1. Who ends a removal where there are no locks?
+
+The text lets each command that does the removal here take `here` out when the store has nothing left (and its own directory is there). Two traces against it.
+
+*The store* (20 states, no kill, no hour):
+
+1. An `import` of the session reads the ledger. There is no tombstone.
+2. `purge` writes its file and the tombstone, removes everything, asks the store, finds nothing, takes `here` out, and ends with status 0.
+3. The `import` writes its objects. Its transaction is refused, it reads again, sees the tombstone and says "purged: not captured".
+4. The transcript is in the store. No file says so, so no later command looks.
+
+I ran it with the purge that M4-4a has built (a copy of the binary in `.work/accept-m44a`, all locks answered "not supported", the `import` held before its `fast-import`): `purge` ended with 0 and left no file, the `import` ended with 0, and 12 objects stayed that no ref names, one of them with text of the transcript.
+
+*The files* (17 states, one hour):
+
+1. A plain `repair` lists the events that were set aside, and stands still for an hour (a machine that sleeps).
+2. `purge` takes its directory away and removes the events that wait.
+3. `repair` goes on and moves an event of the session from `events/failed/` back to `events/`. That is a rename in `events/`, so it asks for no directory.
+4. `purge` removes `events/failed/`, finds its own directory, and says "finished". The event is still there.
+
+- **Only `repair --nothing-running` takes `here` out.** Holds in both models. With the person's word neither the `import` nor that `repair` is at work. **I lean to this.** What it costs: a clone whose store was clean at once needs the command too. That is every clone that knows the session from a ledger and never had its transcript, after each purge of a colleague. D89 names that cost already ("one command for each purge and each clone"), and one run finishes all files. What it saves: the announcement, the wait and the look of `purge`, `scrub`, `sync` and `fetch`. In the worlds in which a removal announces nothing and goes on whoever is there, every promise holds. And `transcript --fetch` can work there (`MODEL-store.md`, the third question).
+- *The writer says it.* That is your note of D93, for every writer that brings content of a session: `import`, a hook's drain, `transcript --fetch`. It writes a file of its own before it asks the ledger, and takes it away when its ref is there. A removal then ends itself when the store is clean (what only a temporary ref reaches counts as left) and no such file of the session is there. `Store.tla` holds with that (six worlds, two kills, 700,381 states; not in the gate). A person is needed only where a writer of that session was cut short or overtaken. It is more to build, in the path of every capture there, and the trace of the files stays. (For that one I found no order that works: when `repair` puts the event back through its own directory, in two steps, a drain can move it aside again in between, and `repair` then deletes it, `NoEventIsLost` after 25 states.)
+- *Accept both.* The event has no content, and the next drain drops it. The objects do.
+
+### 2. The order of `repair --nothing-running`, and what tells it who is at work
+
+Three faults of the five steps, each with a trace:
+
+- *The sign of a gc.* D89 goes by `refs/register/ledger.lock`. A gc of a killed drain or of a plain `repair` leaves no such file, and beside it the command can cost a record or the store (`MODEL-store.md`, your first question).
+- *Announcements go at once.* That of a hook's drain that began a moment earlier goes too, and what this drain has in the store is then taken for leftovers: `OnlyLeftoversAreRemoved` fails after 16 states, and the ledger names what is gone after 30. No person sees such a drain. So the command waits first, like the others. Cost: 10 seconds after a drain was killed.
+- *What killed writers left goes last.* It has to go before the removal (rows 4 and 5).
+
+The text for §5.1, "The order of `repair`", from "Where there are no locks" to "(DECISIONS D35)":
+
+> Where there are no locks, `repair --nothing-running` is also what removes the objects of a purge or a scrub, and only it says that the removal here is finished (§5.6; DECISIONS D89). Its order is another: (1) it announces itself and waits, 10 seconds at most as above, until those are gone that it saw at its first look, and only then takes away what is left of these: a hook's drain that began a moment before is at work, and the person does not know of it; (2) it makes sure that no `git gc` is at work, because one goes on when its command is killed: a `gc.pid.lock` goes on the person's word, and when there is a `gc.pid` it runs `git gc` with `gc.pruneExpire=never` and `gc.packRefs=false`. Git takes over the file of a process that has ended and refuses beside one that lives, so when a `gc.pid` is there afterwards, the command ends with status 2 and has removed nothing (the status of that gc does not say it: it fails too in a store in which a needed pack has lost its index); (3) it removes what killed writers left, Git's lock files and the temporary refs too, and gives a pack without its index its index; (4) it does the removal here for each file of `purging/` that has `here`; where the ledger has no tombstone yet, it goes on from the file as `purge` does (§5.6, "A purge that was cut short": the remotes are looked up again, then the tombstone, then the removal), and a scrub's file without its tombstones stays and is named; (5) when there was such a file, or there is something to pack, it makes `refs/register/ledger.lock` and runs `git gc` with `gc.packRefs=false` and `--prune=now`, or with `--prune=2.weeks.ago` when no file has `here`; when that has ended it asks the store (§5.6), takes `here` out, and takes its lock file away, also when that gc failed; (6) then it puts events back, drains and does the rest, as without the option: others can be at work by now, so nothing more is done on the person's word, and a gc that it still runs drops nothing. While the lock file is there a writer fails before it makes an object: without locks each one looks for a lock file of Git before `fast-import` (DECISIONS D35) and before a `git fetch` into the store. A command that was killed with the lock file there keeps every capture waiting until it is run again, as a killed writer's lock file does (DECISIONS D35).
+
+*The alternative* is D89's order with the look for `gc.pid` added to its step 2. Then the fault of row 4 stays: a killed Git that left the lock file of the session's ref keeps the purge open for ever.
+
+## The sentences against the model
+
+Rows 1 to 12 and row 24 have a trace or a trial behind them, the others are words. "The text below" is that of decision 2.
+
+| | Where, and what it says | What is wrong | Words |
+|---|---|---|---|
+| 1 | D89 point 1; §5.6 "`here` then stays in the file while the store has an object that no ref of gitregister reaches", "leaves it only when two things hold, and without locks a third"; FORMATS §6 `purging` | decision 1: 17 and 20 states | §5.6, both places: "Without locks it stays in the file whatever the store answers, the command ends with status 2 and names `repair --nothing-running`, and only that command takes it out (§5.1, "The order of `repair`")." FORMATS: "without locks only `repair --nothing-running` drops it" |
+| 2 | §5.1, the order, (2): "when `refs/register/ledger.lock` is there [...] it runs `git gc` first" | the sign of a gc is `gc.pid`. The gc of a killed drain leaves no `ledger.lock`: 18, 9 and 30 states | step 2 of the text below |
+| 3 | §5.1 "Leftovers" (D80): "`repair --nothing-running` does not ask" | right with locks, wrong without: the first question in `MODEL-store.md` | "`repair --nothing-running` does not ask; where there are no locks it has made sure before that no `git gc` is at work (below, "The order of `repair`")" |
+| 4 | the order, (5): what killed writers left goes "last" | the content of the session stays under the temporary ref of a killed `import`. That is a ref of gitregister, so the store answers "nothing left", and `here` goes: 27 states. And a killed Git that left `<session ref>.lock` makes the transaction of step 3 fail each time, so step 5, which would remove the file, is never reached: a loop | step 3 of the text below |
+| 5 | the order, (5): "its drain and the rest of `repair` come last", with the person's word | others come once the lock file is there, and the word is then no longer true: `repair` removes the temporary refs of a live `import`, 39 states (a `sync` 38, a drain 41) | step 6 of the text below |
+| 6 | the order: "so no writer changes for this"; D89 point 4, the same; §5.1 "Drain", step 2: Git's refusal "is what a removal without locks rests on" | Git refuses only as long as the file is there. A writer that made its objects under it moves its ref afterwards. What carries the rule is the look of D35 *before* objects are made, and `sync` and `fetch` do not have it: 31 states | "While that lock file is there a writer fails before it makes an object: without locks each looks for a lock file of Git before `fast-import` (DECISIONS D35) and before every `git fetch` into the store." The same sentence in §5.5, before step 1 |
+| 7 | §5.6 "What the store is asked": "for every object that no ref of gitregister reaches"; the order, (4) | Git shows no object of an unfinished file, and such a file can have the whole transcript. A person's `git gc` that is killed after a purge has looked for leftovers leaves one, and the purge says "finished": 28 states, with locks. `git gc --prune=now` does not help: 2.56.1 leaves a `.tmp-<pid>-pack-*.pack` where it is (2.34.8 removes it) | §5.6: "What a killed Git left under a temporary name, and a crash report (§5.1, "Leftovers"), keep the removal open as an object does when they are there then, because Git shows nothing of them. The next run removes them first." |
+| 8 | the order, (3): "it does the removal here for each file of `purging/` that has `here`" | after a kill between the file and the tombstone the ledger has none, and the ref would go without it: 7 states | step 4 of the text below, and in §5.6, "A purge that was cut short": "every later command goes on from: `purge` of the session, every `sync` and every `fetch`, and without locks `repair --nothing-running`". A scrub's file without its tombstones is the exception (row 19) |
+| 9 | §5.1 "Packing": gitregister's own gc has `gc.packRefs=true` | under `ledger.lock` its `pack-refs` fails; 2.34.8 then ends with 128 beside a stale `packed-refs.lock` and removes nothing | "[...] `gc.packRefs=true`, and `false` for the two of `repair --nothing-running` without locks" |
+| 10 | the order: "When Git refuses the gc because one is at work, the command ends there with status 2 and the lock file stays" | right for a file that it found, wrong for its own: no gc of its own is under it, and capture would wait for nothing | "[...] ends there with status 2. A lock file that it found stays; one that it made goes" |
+| 11 | the order, (4): "takes the lock file away when that has ended, asks the store" | no promise breaks, but what an `import` writes in between has no ref yet and keeps `here` for nothing | ask first, then the lock file goes |
+| 12 | the order, (1): "it takes all announcements away, makes its own, and gives way when somebody has come since" | a hook's drain that began a moment before the command is at work, and no person sees it. Its announcement goes, and what it has in the store is taken for leftovers: `OnlyLeftoversAreRemoved` fails after 16 states, and the ledger names what is gone after 30 | step 1 of the text below |
+| 13 | §5.1 "Packing": "it prunes nothing, but for `repair --nothing-running`" | only its gc under the lock file may drop something; the one of "the rest of `repair`" runs beside others | "[...] but for the one that `repair --nothing-running` runs under `ledger.lock`" |
+| 14 | D89 point 3: "It holds with locks too, by the same reasoning" | it holds, for another reason: with locks a gc that outlived its command still has the lock, so the command would not get it. There removing `gc.pid` on the word breaks nothing (14,210 states), and leaving it costs up to 12 hours without packing | either keep it and say that, or let the word remove it where there are locks. I would keep it: one rule |
+| 15 | §5.1: "A removal does not give way at once", and `repair` "ends as one that meets a busy lock" | part A | "A removal and `repair` do not give way at once: each keeps its directory and waits [...]" |
+| 16 | §5.6: "first those in `events/` and then those in `events/failed/` (a drain that lost its directory can still move one into the second while the removal is in the first)" | the right way round for a drain (43 states the other way). `repair` moves events the other way; the order cannot help there, decision 1 does | add: "(`repair` moves them the other way: that is one reason why only `repair --nothing-running` ends a removal)" |
+| 17 | §5.1: "The directory, the rename out of it and the announcement of `repair` and `purge` are to be built by packet `M3-22`" | that of a removal is in M4-8, or nowhere with decision 1 | "[...] the announcement of `repair` are to be built by packet `M3-22`" |
+| 18 | §5.1 "Packing": "`purge` and `scrub` prune on their own (§5.6)" | only with locks | "with locks" |
+| 19 | §5.6: "The same holds for every `sync` and `fetch` that does the removal here, and for a scrub" | right for `sync` and `fetch`. For a scrub it is right about objects and says too little: `repair` cannot finish a scrub's file whose tombstones are missing (D89 says so, step 3 does not), and no sentence says which state files a scrub removes | "[...] and for a scrub once its tombstones are written; before that `repair` leaves its file alone and names it" |
+| 20 | D89 "Not closed": "or an `import` that begins before the lock file is there" | the same holds for `link`, `sync` and `fetch` | "or any command" |
+| 21 | M2-9 design 1: "`repair --nothing-running` removes the file" (`gc.pid`) | D89 point 3 took it back | strike it; and design 1 of the round after D80, "does not ask": row 3 |
+| 22 | M4-8 design 1: "`purging/<session id>` is read again right before `here` is taken out" | enough for the trace that I saw (a `sync` notes a remote while the removal is at work). Two replacements that cross after that read still lose one, a smaller window. With decision 1 it moves to `repair --nothing-running`, which nobody is beside | |
+| 23 | nothing says it | when somebody kills the `git gc` process alone, its `git repack` goes on, with both Gits, and `gc.pid` then names an ended process. No look sees that. With locks the child still has the lock | D89 "Not closed", one sentence |
+| 24 | §5.5, step 4: a purge tombstone "gets its file before any ref moves, unless this clone has nothing of the session"; §5.6, "A clone needs no file" | without locks an `import` of that very session (or a hook's drain that captures it here for the first time) can be at work, and nobody sees it. Its objects stay, and no file says so: 17 states, no kill. It takes a clone that hears of the session and of its purge in the same merge, at that moment | I would accept it and say it in M7-5: a file for every purge that a new clone hears of costs more |
+
+Right as they stand: D89 points 2 (that the file is needed), 5, 6, 7 and 8, D87 point 2, D90, and in §5.6 "whoever writes to it holds its lock or keeps what it writes under a ref of its own", because the paragraph says at its end that it does not hold without locks.
+
+## For packet M4-8
+
+Its "Model" section, to replace the one that is there (it has decision 1 and the new order in it):
+
+> The files: `verification/models/drain/Announce.tla` (`Announce.purge.cfg`, `Announce.ends.cfg`, `Announce.purge.full.cfg`). Steps: `Buries`, `RemovesState`, `RemovesEvents` for every command that does the removal here; `Announces`, `LooksAround`, `Waits`, `TakesTheRestAway`, `LooksAtItsOwn` and `SaysFinished` for `repair --nothing-running` alone. The objects: `verification/models/store/Store.tla` (`Store.purge.cfg`, `Store.ends.cfg`, `Store.purge.full.cfg`). Steps, in the order of the code: `Probes`, `Look`, `Remove`, `Read` and `Forgets` once for each file with `here`, `MakesItsLock`, `StartGc` to `GcEnds`, `AsksStore`, `TakesItsLockAway`; and the look for a lock file of Git in `StartImport` (that of `transcript --fetch` too, world `NoLocksFetch`) and `StartFetch`. Each promise below has a property test marked `// model: <Module>.<Promise>`, which `verification/models/README.md` names. If the code needs a step that is in neither model, stop and report.
+
+What each test carries. Three stand-ins do for all of them: the file system without locks of M3-22; a `git` on the `PATH` that stops at a chosen call until the test lets it go; the clock of `drain/announce.rs`. "Everywhere" is each call of Git and each file that the command replaces or removes.
+
+| Promise | The case that needs it | The test |
+|---|---|---|
+| `Store.RefsNameWhatIsThere` | a writer comes while `repair --nothing-running` is at work | `a_writer_beside_the_end_of_a_removal_loses_nothing`: an `import`, a `link`, a `sync` that has something to fetch and a hook's drain, each begun everywhere in that command, in a store that has the writer's content with no ref to it (an earlier run that was cut short). Each ends with its record there and `git fsck --connectivity-only` clean, or with status 2 and no new object, and then works when it is run again |
+| the same, `Store.NoTwoGcAtOnce` | a `git gc` outlived its command: that of a drain, of a plain `repair`, of a killed `repair --nothing-running` | `nothing_is_removed_beside_a_gc_that_outlived_its_command`: the command is killed while its gc is held. `repair --nothing-running` ends with status 2, and every file of the store is as before, a pack without its index and `gc.pid` too. The gc goes on and ends. The next run ends with 0 |
+| `Store.OnlyLeftoversAreRemoved` | others work once the lock file is there | `the_word_ends_with_the_lock_file`: an `import` that begins after `repair` has taken its lock file away and is held between its objects and its ref keeps its temporary ref and its unfinished files |
+| the same | a hook's drain began before the command | `the_word_waits_for_a_drain_that_began_before`: the drain is held between its objects and its ref when `repair --nothing-running` begins, and goes on within the 10 seconds. Its record is there, and nothing of it was removed |
+| `Store.FinishedHereIsGone` | what a killed writer or a killed gc left has the content | `what_ends_a_removal_left_nothing_of_the_session`: a temporary ref, an unfinished pack, a crash report, a pack without its index and single objects, each with a known word of the transcript. When `here` is gone, no file of the store has that word, packs read with Git. With locks too (M4-4a): an unfinished pack that is put there after the purge has looked for leftovers keeps `here` |
+| the same, if `transcript --fetch` fetches there (D93, point 4) | it asked the ledger before the purge began | `a_fetch_that_a_purge_overtakes_is_not_forgotten`: `--fetch` held after its question, the whole purge, then the fetch, which goes on or is killed. `here` is still in the file, and after `repair --nothing-running` no file of the store has the word |
+| `Store.APurgeIsFinished`, `Announce.ARemovalIsFinished` | everything that a kill leaves | the end of each run of the generated test below, and a kill everywhere in `repair --nothing-running`: one more run of it, with nobody else at work, ends with 0, and no file has `here`. One case by hand: a killed Git left the lock file of the session's ref |
+| `Store.WhatIsNeededIsNeverDeleted` | D90 | `a_pack_that_a_ref_needs_stays` : the only pack without its index, and a limit on the size of a file in place of a full disk. The pack stays and is named, status 2; without the limit the next run gives it its index |
+| `Announce.FinishedHereIsGoneHere` | a drain, a plain `repair` and a late event beside the removal | `a_removal_that_was_ended_left_no_file_of_the_session`: generated runs of `purge`, `sync`, `fetch`, a hook's drain and `repair`, one inside the other everywhere, with kills and with hours that pass, and `repair --nothing-running` at last. No state file and no event of the session is there but what came with an event after the tombstone |
+| the same, by hand | the trace of decision 1 | `an_event_that_repair_moves_back_does_not_outlive_a_purge`: a plain `repair` held before its rename, a clock an hour on, the whole `purge`, then the rename. `here` is still in the file |
+| the same, by hand | the look at its own directory | `the_end_of_a_removal_that_lost_its_directory_leaves_here` |
+| `Announce.WhoGivesWayTouchesNothing` | the wait ends | `repair` beside a drain that is held for longer than the wait: status 2, nothing written, its directory gone. Beside one that ends in time: it goes on |
+| (`import` without locks) | D89 point 5 | acceptance 4 as it is |
+
+With decision 1, design 1 of the packet becomes: "The removal here (`purge`, `scrub`, `sync`, `fetch`) without locks deletes refs, state files and events, runs no `git gc`, leaves `here` in the file, ends with status 2 and names `repair --nothing-running`. It announces nothing." The wait goes to `repair`, whose announcement is in M3-22. The look at its own directory and the second read of `purging/<session id>` go to `repair --nothing-running`. Acceptance 2 and 3 stay. In acceptance 3, "finds `ledger.lock`, runs `git gc` first" becomes "finds a `gc.pid`". The section "From the audit of M4-5a" becomes: with decision 1 `transcript --fetch` fetches without locks too (`MODEL-store.md`, the third question, way 1).
+
+## Not done / known gaps
+
+- **Two copies were refused.** The guard hook refused to let me copy `docs/spec/` and `docs/plan/tasks/M4-8-removal-without-locks.md` into my copy ("This command would change a protected path (scope and quality files belong to the architect)"). I read them in the main tree instead, and my copy still has the older ones. `verification/models` is up to date.
+- For some minutes two TLC of mine ran at the same time, against the rule. A lock keeps that from happening since.
+- Two writers of `purging/<session id>` are still in no model, as you said, and neither are a scrub's own steps and the state files that a scrub removes.
+- Two cases that no rule closes: an hour that passes for `repair --nothing-running` before its lock file is there, and a hook's drain that is still at work after the 10 seconds. A drain then works beside that command in the store. The state files are safe (this model has both); `Store.tla` names the two under "What no rule closes".
+- The model is bounded: one session that is purged, one event of each kind, one kill and one hour in `Announce.purge.full.cfg`.
+
+## Out-of-scope observations
+
+- `crates/cli/src/doctor/checks.rs` says that two commands at once "are safe but do some work twice" where there are no locks. M4-8 has it already.
+- Nobody wrote down which state files a scrub removes here (row 19).
+
+---
+
+The report of round 6, as it was. Its decisions are taken as D89.
+
+MODEL: announce
+
 STATUS: done (round 6: a purge on a file system without locks). Decision 1 has to come before a purge is built for such a file system (M4-4a, and the removal half of M3-22).
 REQS: REQ-CAPTURE-009, REQ-STORE-007, REQ-PRIV-002
 

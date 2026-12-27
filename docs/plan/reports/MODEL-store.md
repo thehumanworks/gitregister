@@ -1,5 +1,147 @@
 MODEL: store
 
+STATUS: done (round 7, part B: a purge, writers that come late, the ledger's lock file and `repair --nothing-running` without locks). The gated text has eight proposed rules. They are decisions 1 and 2 in `MODEL-announce.md`, and M4-8 needs both.
+REQS: REQ-STORE-007, REQ-LEDGER-001, REQ-CAPTURE-008, REQ-PRIV-002
+
+**In short**
+
+- **The design of D89 holds with eight changes, most of them words.** With them every promise holds in 28 worlds with a purge or that command, with one kill and with two.
+- **D80 and D89 point 3 do not fit where there are no locks** (your first question). An index that `repair --nothing-running` gives beside a `git gc` that outlived its command can cost a record: 18 states. The smallest rule: when there is a `gc.pid`, the command first runs a `git gc` that drops nothing, and goes on only when no `gc.pid` is left. With locks the two fit.
+- **The rule of D90 holds** (your second question). The model now has that removal. Beside such a gc it needs the same rule as above: without it the whole store can go, 9 states.
+- **The purge cannot end itself without locks**, whatever the store answers: 20 states, and the program that M4-4a has built does it. That is decision 1 in `MODEL-announce.md`.
+- **Decision 1 also closes the case of `transcript --fetch`** (your third question). The purge's own file is the note, and the refusal of D93 can go when decision 1 is taken. A note that every later command finishes does not hold.
+
+The sentences to change, the text for §5.1 and what M4-8 needs are in `MODEL-announce.md`, on top.
+
+## What changed
+
+- `verification/models/store/Store.tla`: the program `purge` (it stands for every command that does the removal here), `repair --nothing-running` without locks as a part of its own, a `git gc` that nobody sees (`stray`), `git gc --prune=now` with its `git prune`, D90, `transcript --fetch`, and 28 new worlds. Four new promises: `FinishedHereIsGone`, `NoTwoGcAtOnce`, `WhatIsNeededIsNeverDeleted`, `APurgeIsFinished`. The old worlds have as many states as before, but for those in which a `gc` can now go on without its command.
+- Two old promises are said in another way, because the person's word now ends in the middle of the command (P4). `RepairSaysInOrderOnlyWhenItIs` is claimed without locks until somebody else has begun; before, it was claimed for the whole command. `RepairOfAnOrderedStoreWritesNothing` is claimed everywhere now, but for a plan that is out of date by then (Git's check of the old values stops that write).
+- New: `Store.purge.cfg` (fast) and `Store.purge.full.cfg` (full). `Store.ends.cfg` and `Store.ends.full.cfg` have two and nineteen more worlds.
+- `verification/models/README.md`: rows for the new promises.
+
+## The first question: an index beside a gc that nobody sees
+
+With locks D80 and D89 point 3 fit. A gc of ours that outlived its command still has the lock, so `repair --nothing-running` does not get it, and a person's gc is what the word excludes.
+
+Without locks, as steps of the product (18 states):
+
+1. A `git gc` was cut short long ago and left a pack without its index. It holds content that no ref names, for example of an `import` that was killed.
+2. A hook's drain runs its `git gc`, of an older Git (2.34.8). That lists the packs, this one too, to delete them at its end.
+3. The drain is killed. Its gc goes on. The person sees nothing at work and types `repair --nothing-running`, which gives the pack its index.
+4. The person runs the `import` again. It finds the content in the pack and does not write it again.
+5. The gc deletes the pack. The `import` moves the ledger, says "written", and the ledger names what is gone.
+
+There is no `refs/register/ledger.lock` in this trace, so step (2) of D89 does not look for a gc. The step with real Git, from round 3: a pack that gets its index while a gc of 2.34.8 is at work is deleted with what an `import` found in it, in 20 of 20 rounds.
+
+The same look saves more than a record. When the disk is full, a pack that such a gc has just named looks like one that can get no index. `repair --nothing-running` removes it by its name, while the gc deletes the old packs: 9 states (30 from a store in order), and nothing is left of the store.
+
+**The rule (P2 in the model).** Where there are no locks, `repair --nothing-running` does this after its announcement and before it removes anything:
+
+- A `gc.pid.lock` goes on the person's word, as today.
+- When there is a `gc.pid`, it runs `git -c gc.packRefs=false -c gc.pruneExpire=never gc`. Git takes over the file of a process that has ended and refuses beside one that lives.
+- When a `gc.pid` is there afterwards, it ends with status 2 and has removed nothing. The exit status of that gc says nothing: in a store in which a needed pack has lost its index it is 128 too.
+
+I tried it with both Gits in seven states of a store (the process ended, alive, on another machine, older than 12 hours; a needed pack without its index; a spare one). Whether `gc.pid` is gone was the right answer each time, and nothing that a ref needs was lost. It costs one more `git gc`, and only when there is a `gc.pid`.
+
+## The second question: D90
+
+The model has a step for it (`Remove`): the look asks whether every ref can be walked without the pack, and the pack goes a moment later by its name. Three worlds have a pack that has lost its index, two of them with a full disk. The rule holds. Taken back, `WhatIsNeededIsNeverDeleted` fails after 9 states, and with locks after 8. Beside a gc that nobody sees it is not enough by itself, because the look and the removal are two steps; with P2 it is.
+
+## The third question: `transcript --fetch` without locks (D93, point 4)
+
+**There is a rule, and it is decision 1. No note is needed.** It was cheap. For the store `--fetch` is a writer like `import`: it asks the ledger, brings objects with a `git fetch`, and moves one ref in a transaction that names the ledger. The model has it now, with locks (`PurgeFetch`) and without (`NoLocksFetch`).
+
+- *With the text of D89* the case of the audit fails after 20 states, and it needs no kill: Git refuses the transaction of the late `--fetch`, and what it has brought stays.
+- *With decision 1* every promise holds, with two kills too (74,876 states). The purge's own file is the note. `here` stays in it whatever the store answers at the moment of the purge, no `sync` can take it out, and `repair --nothing-running` removes the transcript. The same holds for a tombstone that arrives: a clone in which somebody can type `--fetch` has the entry of the session, so the file is written (§5.6, "A clone needs no file when it has nothing of the session at all").
+- *With locks* it holds as it is (154,742 states with two kills), also when `git fetch` alone is killed and its `index-pack` goes on. The purge then finds the unfinished file and takes it away, or finds what has come.
+
+**The candidate, a note that every later command finishes, does not hold.** When a later command removes what no ref reaches, under the ledger's lock file but without the person's word, a writer beside it loses a record: an `import` finds content there that an earlier run had left, does not write it again, and the gc drops it (`RefsNameWhatIsThere`, 27 states). So a note too could only be finished by `repair --nothing-running`, and it would say what the purge's file says already.
+
+**So it holds only with `repair --nothing-running`.** You wrote that the refusal is then probably the better product. With decision 1 I see it the other way: a clone without locks needs that command after each purge anyway, so `--fetch` asks for nothing new. What is left is a tree that the command brings and refuses. Without locks it may delete no object, and D93 has it removed before the command ends. Three ways:
+
+1. *Lift the refusal, with decision 1.* The command says that what it refused stays in the store until `repair --nothing-running`. That command then has to drop what no ref reaches at once (`--prune=now`) also when no file has `here`, in place of after two weeks (step 5 of the text for §5.1 then has `--prune=now` alone). The model holds with that (all worlds with a purge or that command but one, one kill, 587,582 states; not in the gate). **I lean to this.**
+2. *Keep the refusal.* Right without decision 1.
+3. *Fetch into a directory of its own*, with the store and the code repository as alternates, read from there, and remove it at the end. The store never has an object of it, and any later command may remove an old one, so no person is needed. But the transcript is not kept. I tried it with both Gits: nothing reached the store or the code repository. It is in no model.
+
+## The eight proposed rules
+
+| | Rule | Without it |
+|---|---|---|
+| P1 | Only `repair --nothing-running` takes `here` out, whatever the store answers | `NoLocksSame`: `FinishedHereIsGone` 20; `NoLocksLeft`: `FinishedHereIsGone` 14; `NoLocksFetch`: `FinishedHereIsGone` 20 |
+| P2 | It first makes sure that no `git gc` is at work, whenever there is a `gc.pid` | `UnseenHalf`: `RefsNameWhatIsThere` 18, `RepairOfAnOrderedStoreWritesNothing` 10, `RepairSaysInOrderOnlyWhenItIs` 28; `UnseenFull`: `RefsNameWhatIsThere` 9, `OnlyLeftoversAreRemoved` 7, `RepairOfAnOrderedStoreWritesNothing` 11, 1 more; `NoLocksFull`: `RefsNameWhatIsThere` 30, `OnlyLeftoversAreRemoved` 28, `RepairOfAnOrderedStoreWritesNothing` 32 |
+| P3 | It takes away what killed writers left before it does the removal, and not last | `NoLocksLeft`: `FinishedHereIsGone` 27, `RepairSaysInOrderOnlyWhenItIs` 16 |
+| P4 | Once its own lock file is there, it does nothing more on the person's word | `WordImport`: `OnlyLeftoversAreRemoved` 39; `WordSync`: `OnlyLeftoversAreRemoved` 38; `WordHook`: `OnlyLeftoversAreRemoved` 41, `NoTwoGcAtOnce` 51 |
+| P5 | `sync` and `fetch` look for a lock file of Git before they fetch | `WordSync`: `RefsNameWhatIsThere` 31 |
+| P6 | An unfinished file of Git keeps a purge open, with locks too | `PurgePerson`: `FinishedHereIsGone` 28 |
+| P7 | A missing tombstone is written first, also when it is `repair` that finishes the purge | `WordImport`: `AnEntryHasItsSnapshot` 7 |
+| P8 | It waits for the drains that it sees, and takes announcements away after that | `WordHook`: `RefsNameWhatIsThere` 30, `TheLedgerOnlyMovesForwards` 26, `OnlyLeftoversAreRemoved` 16, 6 more |
+
+P1, P2, P4 and P8 change what the command does. P3 is an order. P5 is one look more in `sync` and `fetch`. P6 and P7 are words that an implementer could miss.
+
+## Evidence
+
+On the final bytes, no error in any (two workers, beside the work of other agents):
+
+| Configuration | Gate | Distinct states | Depth | Time |
+|---|---|---|---|---|
+| `Store.cfg` | fast | 189,826 | 83 | 13 s |
+| `Store.purge.cfg` | fast | 186,330 | 95 | 12 s |
+| `Store.ends.cfg` | fast | 25,236 | 77 | 32 s |
+| `Store.full.cfg` | full | 2,747,663 | 101 | 153 s |
+| `Store.purge.full.cfg` | full | 4,732,838 | 118 | 254 s |
+| `Store.ends.full.cfg` | full | 521,289 | 112 | 885 s |
+
+The lines for `verification/models.txt` are in `MODEL-announce.md`, together with those of `Announce.tla`.
+
+**Each part bites.** I measured both tables of the header again: every rule of D72, D76, D80, D85, D89, D90 and P1 to P8 taken back alone, with all promises that fail, and one change for each other promise. What is new in this round, besides the table above:
+
+| Taken back | What fails, in states |
+|---|---|
+| D85: a drain does not heed the announcement of `repair --nothing-running` | `WordHook`: `RefsNameWhatIsThere` 30, `TheLedgerOnlyMovesForwards` 26, `OnlyLeftoversAreRemoved` 16, 6 more |
+| D89, point 1: a purge without locks runs its `git gc --prune=now` itself | `NoLocksSame`: `RefsNameWhatIsThere` 29, `FinishedHereIsGone` 30 |
+| D89, point 2: that gc runs without `ledger.lock` | `WordImport`: `RefsNameWhatIsThere` 28; `WordHook`: `RefsNameWhatIsThere` 30; `WordSync`: `RefsNameWhatIsThere` 29 |
+| D89, point 3: the person's word removes `gc.pid` | `UnseenOld`: `RefsNameWhatIsThere` 19, `NoTwoGcAtOnce` 21, `RepairSaysInOrderOnlyWhenItIs` 18, 2 more; `UnseenHere`: `RefsNameWhatIsThere` 17, `NoTwoGcAtOnce` 16, `APackWithoutItsIndexStays` 27, 2 more; `UnseenFull`: `RefsNameWhatIsThere` 10, `OnlyLeftoversAreRemoved` 8, `NoTwoGcAtOnce` 10, 2 more |
+| D90: a pack goes on the word alone | `LostPackFull`: `WhatIsNeededIsNeverDeleted` 9; `PurgeLost`: `WhatIsNeededIsNeverDeleted` 8 |
+| nobody runs the purge again | `PurgeLeft`: `APurgeIsFinished` 12 |
+| nobody says that nothing else is running | `NoLocksPurge`: `APurgeIsFinished` 25 |
+| without locks, `repair` removes leftovers last (D89) | `NoLocksImport`: `APurgeIsFinished` 27 |
+
+**With the real thing**, in temporary stores, each with Git 2.56.1 and 2.34.8:
+
+- `git gc --prune=now` under a `ledger.lock` ends with 0 and drops what nothing reaches. Git refuses every transaction that names the ledger meanwhile, also as a check. The `pack-refs` of that gc fails there; 2.34.8 then ends with 128 beside a stale `packed-refs.lock` and removes nothing. With `gc.packRefs=false` both work.
+- A `git fetch` into the store while `git prune --expire=now` is at work, and then the transaction: in 6 of 13 rounds the ledger named what was gone, in 7 Git refused. So the rule that Git refuses is not enough by itself (P5).
+- SIGKILL to the `git gc` alone: its `git repack` goes on, and `gc.pid` stays with the number of an ended process.
+- The program of M4-4a, for decision 1: `MODEL-announce.md`.
+
+## Needs a decision
+
+The two in `MODEL-announce.md`, and with the first one what becomes of the refusal of `transcript --fetch` (above, the third question: three ways, I lean to the first).
+
+## The sentences against the model
+
+In `MODEL-announce.md`, one table for both models.
+
+## Not done / known gaps
+
+- A scrub is only what it is for the store: a writer, and the same removal. Its own steps and two writers of `purging/<session id>` are in no model.
+- The model has one ref for the purged session and one object for all that the store has of it.
+- "What no rule closes" in the header has the cases that no rule closes. New there: a wrong word; a `git gc` whose process alone is killed; a `repair --nothing-running` that stands still for an hour before its lock file is there, and a hook's drain that is still at work after the 10 seconds.
+- `Store.purge.full.cfg` has two kills in all worlds but one (`NoLocksDrainGc`: one).
+- It is bounded, as before.
+
+## Out-of-scope observations
+
+- The purge of M4-4a (`.work/accept-m44a`) ends with status 0 and no file where there are no locks and the session is not here: `without_locks_a_purge_of_what_is_not_here_is_finished` (`crates/cli/tests/cli/purge/lockless.rs`) expects that. With decision 1 that expectation changes.
+- `a_killed_drain_is_not_in_the_way_when_nothing_is_running` (M2-9): with P8 one run is still enough, and it takes the 10 seconds of the wait. The test needs the clock of `drain/announce.rs`.
+- `scrub` and `check --policy transcripts --fetch` fetch a transcript in the same way (§5.6, §5.7). D93, point 4, says what `transcript --fetch` does without locks, and nothing about those two.
+
+---
+
+The report of round 3, as it was. Its decision is taken as D80.
+
+MODEL: store
+
 STATUS: done (round 3: D76, and point 7 of D78, are the model's text)
 REQS: REQ-STORE-007, REQ-LEDGER-001, REQ-CAPTURE-008, REQ-INST-001, REQ-INST-004, REQ-INST-006, REQ-NFR-004, REQ-VER-007
 

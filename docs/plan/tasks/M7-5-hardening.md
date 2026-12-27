@@ -193,5 +193,7 @@ Must not change: formats (`docs/spec/FORMATS.md` is the architect's: a format qu
 
 110. **A run on the build machine goes on when `scripts/remote` is stopped here** (seen 2026-12-27 with a gate that an implementer stopped): the command there has no terminal and hears nothing, the next run of that tree waits for cargo's lock behind it, and the architect had to stop it by process ID. Done the same day: the far command notes its process group, and the script stops that group when it is stopped itself (INT, TERM, HUP) or when its connection ends with status 255; tried with a scratch tree, both ways. Not covered: a script that is killed with KILL.
 
+111. **A purge that a new clone hears of, beside a first capture of that session, without locks** (store model round 7, row 24; DECISIONS D94 "Not closed"): a clone that learns of a session and of its purge in the same merge writes no `purging/` file, and an `import` or a hook's drain that captures that very session there at that moment leaves its objects with no file that says so (17 states, no kill). Accepted: a file for every purge that a new clone hears of would make each such clone need `repair --nothing-running`. To do: say it in the guide, or let the capture look for the tombstone once more after its objects.
+
 ## Out of scope
 New commands or flags. Performance work (M7-1). Linux (M7-4).
