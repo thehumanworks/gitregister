@@ -62,7 +62,8 @@ pub fn void_record(commit: &str, session: &str, at: u64) -> (String, Vec<u8>) {
     record("voids", commit, &json)
 }
 
-fn record(class: &str, key: &str, json: &str) -> (String, Vec<u8>) {
+/// The path and the canonical bytes of any record.
+pub(crate) fn record(class: &str, key: &str, json: &str) -> (String, Vec<u8>) {
     let bytes = Json::parse(json)
         .expect("a record is JSON")
         .canonical()

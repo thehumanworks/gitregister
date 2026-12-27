@@ -37,7 +37,7 @@ May create or change: `crates/cli/src/check.rs`, `crates/cli/src/check/**`, `cra
 8. The footprint test covers `check` without `--fetch`. `scripts/gate fast` and the e2e package pass.
 
 ## The black-box tests are written (M5-6, 2026-12-27)
-`tests/e2e/tests/reading_check.rs` (19 tests, written from the specification without the code; patch `.work/_architect/m56-r1.patch` until this packet lands them). They pass against a stand-in that their author wrote, so one program can satisfy all of them. Where the specification left two readings, these are decided, and the tests hold them:
+`tests/e2e/tests/reading_check.rs` (19 tests, written from the specification without the code; patch `.work/_architect/m56-r2-check.patch` until this packet lands them; their helpers are on dev in `tests/e2e/src/reading.rs`). They pass against a stand-in that their author wrote, so one program can satisfy all of them. Where the specification left two readings, these are decided, and the tests hold them:
 - A `manual` link satisfies `linked` (REQ-FORGE-003 now says "of any kind").
 - Links over the size limit of §7.2: `check` gives a verdict document with the reason `links not read`, not `{error}` alone.
 - The text names the result, each reason and each fixed sentence word for word, whatever the line breaks.

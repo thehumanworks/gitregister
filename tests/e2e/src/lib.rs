@@ -27,6 +27,7 @@ pub mod json;
 pub mod killing;
 mod picture;
 mod program;
+pub mod reading;
 mod repo;
 mod run;
 mod sandbox;
