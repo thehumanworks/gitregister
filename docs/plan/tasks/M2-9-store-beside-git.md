@@ -19,6 +19,15 @@ ARCHITECTURE §5.1 "Leftovers", "Packing", "The order of `repair`"; §5.6 for wh
 5. A purge whose `gc` Git refuses because of a `gc.pid` stays open and names it.
 The implementer's choice: where the keys are written, and how the stand-in for a person's gc is stopped.
 
+## After round 2 of the model (2026-12-27, DECISIONS D76)
+1. `gc.pid.lock` is left to Git like `gc.pid`: only `repair --nothing-running` removes it; `repair` and `doctor` name it. (Design 1 said one hour.)
+2. A drain that is about to pack first writes the two keys into a store that lacks them and gives a pack without its index its index; nobody packs, `repair` neither, while a pack is there that could get no index. (Design 3 said that the drain packs nothing beside any such pack.)
+3. The keys are written by reading `config`, changing it and replacing it whole by a rename, not by `git config`; a `config.lock` that stays is named by `doctor` and removed by `repair --nothing-running`.
+4. `repair` and `doctor` name a remote whose merge was cut short (the store's copy of its ledger is ahead of the ledger), with the command that finishes it (§4.3). `repair`'s last look is a listing of the leftovers and of such remotes, not a second check of the store.
+5. With `--nothing-running`, `repair` removes a stale `lock` file before its drain, so that one run is enough without locks.
+6. More promises for the property tests: `Store.APackWithoutItsIndexStays`, `Store.TheStateSaysNoMoreThanTheStore`, `Store.QueuedIsNeverLost`.
+The four traces beside a person's `git gc` (report, with the place where the stand-in for that gc stops) are the tests of acceptance; the fourth needs Git 2.34.8 or a stand-in.
+
 ## Files
 May create or change: `crates/host/src/store/**`, `crates/host/tests/**`, `crates/cli/src/repair.rs`, `crates/cli/src/drain.rs`, `crates/cli/src/purge/**` (point 5 only), `crates/cli/tests/cli/**`, `tests/e2e/tests/repair.rs`, `docs/plan/reports/M2-9-store-beside-git.md`.
 Must not change: the plan of refs in `crates/core/src/plan/` (rule 5 of D72 is `M2-10`), the transport.

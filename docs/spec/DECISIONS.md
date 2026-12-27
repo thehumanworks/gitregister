@@ -889,3 +889,17 @@ The text is corrected where the model showed it to say something else than the d
 **What it costs.** One field in each entry. One look at the ledger after a push without an answer. One more reason to write a file.
 
 **Alternatives.** The last look in the hold of the lock in which the remote leaves the file (holds, with FORMATS unchanged; a remote that does not answer then keeps every other command of the clone waiting). A time in whole seconds, a number that each note raises, or the time of the last note alone as the stamp (traces of 27 and 24 states). One `isOrdered` for the whole file (the model has all entries alike; not worth a change of format in round 4).
+
+## D76. The store beside a person's Git, after the model's second round (2026-12-27) — refines D72
+
+**Context.** With the six rules of D72 as its text the model `store` keeps its 26 promises, with one assumption: that a live `git gc` does not stand still for an hour in the instant in which it has `gc.pid.lock`. D72 removed that file after an hour. A machine that goes to sleep in that instant and wakes later breaks the assumption: a writer removes the file, the gc goes on without a `gc.pid`, gitregister's own packing starts beside it, and each can delete the pack that the other relies on (`RefsNameWhatIsThere`, 26 states). Three smaller points: with Git 2.34.8 the `gc` of `repair` deletes a pack that could get no index; a store that an older version made has neither of the two keys until a person runs `init` or `repair`; and a `git config` that is killed leaves `config.lock`, after which neither key can be written with `git config`.
+
+**Decision.** ARCHITECTURE §5.1:
+1. `gc.pid.lock` is left to Git, as `gc.pid` is. Only `repair --nothing-running` removes it; `repair` and `doctor` name it.
+2. A drain that is about to pack gives a pack without its index its index first. Nobody packs, `repair` neither, while a pack is there that could get none.
+3. A drain that is about to pack writes the two keys into a store that lacks them, as `init` and `repair` do. The keys are written by replacing `config` whole by a rename.
+4. `init` reads its section back after its last write (M7-5 item 67).
+
+**What it costs.** After a `git gc` that was killed while it had `gc.pid.lock`, nothing packs until a person runs `repair --nothing-running`; the store grows and loses nothing. One `index-pack` in a drain after a `gc` that was killed between its two names.
+
+**Alternatives.** The hour (can cost the store after a sleep). The drain packs nothing beside any pack without its index (holds too; then nothing packs until a person runs `repair`, and only `doctor` says so). The keys by `git config` (a leftover `config.lock` then needs a rule of its own).
