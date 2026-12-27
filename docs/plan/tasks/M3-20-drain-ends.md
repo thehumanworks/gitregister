@@ -22,7 +22,7 @@ Your choice: the names, where the count of what a round settled is kept, how the
 Not wanted: a limit on the time of a drain, a limit on the number of rounds as a plain number, a change to the room (`MAX_HELD`), a change to what is linked.
 
 ## Files
-May create or change: `crates/core/src/drain/**`, `crates/core/tests/drain/**`, `crates/cli/src/drain.rs`, `crates/cli/src/drain/**`, `crates/cli/tests/cli/drain/**`, `crates/cli/tests/cli/drain.rs`, the file that names the log's kinds and the one that gives `status` its words for them (name both in the report), one new file under `tests/e2e/tests/`, `docs/plan/reports/M3-20-drain-ends.md`.
+May create or change: `crates/core/src/capture/rules.rs` and `crates/core/src/detect/custom.rs` (a derived equality only, accepted on 2026-12-27: the secrets cannot be compared without it), `crates/core/src/drain/**`, `crates/core/tests/drain/**`, `crates/cli/src/drain.rs`, `crates/cli/src/drain/**`, `crates/cli/tests/cli/drain/**`, `crates/cli/tests/cli/drain.rs`, the file that names the log's kinds and the one that gives `status` its words for them (name both in the report), one new file under `tests/e2e/tests/`, `docs/plan/reports/M3-20-drain-ends.md`.
 Must not change: the specification, `crates/cli/src/place.rs`, the hooks' installation, any existing test's expectation without naming it and its reason in the report.
 
 ## Acceptance
