@@ -1,8 +1,377 @@
+# Round 7c, part 2: the packing (2026-12-28)
+
+MODEL: store
+
+STATUS: partial. The rule is settled, and it is the text of `Store.tla` and of the new `Due.tla`. All nine configurations hold, `Store.purge.full.cfg` on a text that lacked two older worlds, which ran apart and hold too. What is left is the architect's: D102 with its words, and the lines of `verification/models.txt`, without which `scripts/qa/tla.sh fast` is red. A second pass by a modeler with a fresh context follows.
+REQS: REQ-STORE-007, REQ-CAPTURE-008, REQ-NFR-004, REQ-INST-006
+
+**The answer**
+
+- **Every `git gc` of gitregister packs everything, that of a drain too.** None has `--auto`, and each has `repack.packKeptObjects=true`. In every other form some pack stays as it is. Git leaves out by name what that pack has, and at its end it deletes the loose copy of every object that a pack has. Where the copy in the pack is the damaged one, that was the last whole copy (11 states beside a pack with a `.keep`, 24 states for a drain with `--auto`).
+- **A drain packs by what has come since a drain last began to pack, not by what lies there.** It is due when more than 6,700 loose objects have come, or more than 50 packs, or loose objects of more than 100 MiB together that are also more than a quarter of all packs. It sees this from the time and the size of the files, without starting Git.
+- **The size that `git count-objects -v` reports does not do as the measure.** With Git 2.34 whatever no ref reaches stays loose for two weeks, and in a session that grows this is nearly everything. So the store is due again right after each packing: 94 packings in 100 captures, where the rule above needs 18. With Git 2.56 the same happens as soon as every `git gc` stops at some damage.
+- **The rule needs no new file and no new format.** The drain notes the time by writing the store's `config` anew, which it has to do anyway for the keys, and it does so before anything that can fail or be killed.
+- **How long the lock is held.** In a session of 100 captures of 30 to 45 MiB a drain packs 23 times, for 3 to 7 seconds each, with Git 2.56. The store has 175 MiB at the most. Without a measure by size it would have more than 2 GB, because each copy has 22 MiB and more. Packing everything takes about 7 seconds with 300 MiB of packs, 10 to 12 with 1 GiB, and 16 to 24 with 2.5 GB. The quarter keeps it rare in a large store.
+- **`--auto` as long as `prune-packable` is 0 holds in the model, and it does not answer the question of size.** It packs only what a ref reaches. After ten captures of 30 MiB it left 200 of 223 MiB loose. So there is one form and not two.
+- **That a drain removes the files that are no object (D96, point 9 c) saves no object.** You expected that it does not bite. It bites in one place: without it a store with such a file is not packed again with Git 2.56 until a person runs `repair`. I have kept it for that promise, which you asked for; you can drop both together.
+- **Empty files have to go before each kind of write and before every `git fetch`** (D96, point 10). Without that a capture is written over one and cannot be read (8 states), or a `sync` fails each time (4 states).
+- **All four new keys are needed.** Without any one of them an ordinary command of a person deletes the last whole copy, 3 of 3 times. Six more commands go by names whatever `config` says, one of them only with the newer Git; the text has to name them.
+- **`Store.ends.full.cfg` is split.** It took 3,669 s on this machine, and a line of the full gate has 3,600. There are three configurations now, with the same ten promises in each, and no world is lost. They took 1,207 s, 1,203 s and 272 s, with little else at work.
+
+## The rule
+
+1. **One form.** Each `git gc` that gitregister starts is that of `Store::pack`, with `repack.packKeptObjects=true` on its command line. The other values stay as §5.1 has them.
+2. **When.** The drain of a hook asks whether the store is due when it has written and when no command waits for the lock. It counts the files under `objects/` whose time is later than the mark. The mark is the time at which a drain last began to pack. The limits are 6,700 loose objects, 50 packs, and 100 MiB of loose objects; the last one only counts when it is also more than a quarter of the size of all packs. A time that is more than a day later than now counts as none, for a file and for the mark.
+3. **What it does then, in this order.** It writes the mark. When that fails, it packs nothing. It gives packs without an index their index, and packs nothing beside one that can get none (as before). It removes the loose files that are no object. It runs the one `git gc`. When something fails, or the drain is killed, the next try comes when the store is due again.
+4. **What stops it from packing again and again** is the mark, because it is made first. What cannot be packed came before the mark and does not count again: what no ref reaches with Git 2.34, everything beside damage at which each `gc` stops, and what is large and already packed.
+5. **Before each write** whoever holds the lock removes the empty files under `objects/xx/` with the other leftovers, and also before every `git fetch` into the store.
+6. **Six keys** stand in the store's own `config`: `gc.pruneExpire=never`, `gc.packRefs=false`, `repack.packKeptObjects=true`, `gc.bigPackThreshold=0`, `gc.auto=0`, `maintenance.strategy=gc`.
+
+## What each part is needed for
+
+Each part was taken back alone, and everything else stayed. The number is the length of the trace that TLC found, in states. With two workers that can be one to three more than the shortest.
+
+| Taken back | What fails, after how many states | World | With real Git |
+|---|---|---|---|
+| `repack.packKeptObjects=true` for our own `gc` | `RefsNameWhatIsThere` 11, `WhatIsNeededIsNeverDeleted` 11 | `RottenDrain`, `RottenSync`, `RottenPurge`, `RottenPerson` | the last whole copy was gone in 14 of 14 cases (round 7b) |
+| A drain packs with `--auto` | the same two, 24 | `RottenDrain` | 14 of 14 (round 7b) |
+| A drain leaves files that are no object | no object is lost. `ADrainCanPack` 20; in `Due.tla` `AStoreThatGrowsIsPacked` 10 | `DrainDamaged` | 2.56.1 ends each such `gc` with 128; 2.34.8 does while the file is younger than two weeks and no ref needs its object |
+| Empty files stay when a writer cleans | `RefsNameWhatIsThere` 8, `ACommandFailsForAReason` 9 | `EmptyImport` | the capture is called written and cannot be read (round 7b, `pp21.py`) |
+| | `WhatIsNeededIsNeverDeleted` 9, 9 and 11 | `EmptyDrain`, `EmptyWord`, `EmptyPurge` | |
+| | `RefsNameWhatIsThere` 11, `OneRepairIsEnough` 29 | `EmptyAside` | |
+| Empty files stay before a `git fetch` | `ACommandFailsForAReason` 4 | `EmptySync` | Git ends with 128 in 18 of 18 cases; with the empty file removed first 6 of 6 get through |
+| The key `repack.packKeptObjects=true` | `WhatIsNeededIsNeverDeleted` 7 | `RottenPerson` | `git gc` beside a pack with a `.keep`: lost, 3 of 3, both Gits |
+| The key `gc.bigPackThreshold=0` | the same, 7 | `RottenPerson` | `git gc` of a person who has such a threshold: lost, 3 of 3, both Gits |
+| The key `gc.auto=0` | the same, 7 | `RottenPerson` | `git gc --auto`, `git maintenance run --auto` and a typed `git fetch`: lost, 3 of 3, both Gits |
+| The key `maintenance.strategy=gc` | `OnlyLeftoversAreRemoved` 7, `WhatIsNeededIsNeverDeleted` 9 | `RottenPerson` | `git maintenance run`, with and without `--auto`: lost, 3 of 3, 2.56.1 only. The one without `--auto` packs the refs too |
+
+`EmptySync` needs only the second of the two rules for empty files: when the first is taken back there, nothing fails. A `sync` fetches before it writes anything else.
+
+`ACommandFailsForAReason` is a new promise: with the lock, a command does not fail because of anything that a killed writer or a power cut has left, unless a file with something in it is damaged or a ref of somebody else is in the way. The clause about the ref is needed (without it the promise fails after 9 states, in `OthersImport`), because D101 lets an `import` fail there.
+
+## When a drain is due: what was tried
+
+A small model of its own, `Due.tla`, has this question. Two promises say what you asked for. `NothingIsPackedForNothing`: a drain begins to pack only when as much as the limit has come since a drain last began to. `AStoreThatGrowsIsPacked`: whatever came is packed at last, unless there is something that only a person can put right. Hooks go on, some drain meets no waiting command, and some `gc` is not killed; nothing else is assumed. The rule holds with both Gits, with a clock that was ahead for a while, with a file that is no object, with an object that has no whole copy, with a `gc` that ends or is killed at any time, with a `repair` or a person who packs in between, and with somebody who writes `config` once (56,811 states, depth 17; with a limit of 1 as well, and with 3 and 4 in the worlds without that clock).
+
+In place of the rule, each alone:
+
+| What counts, or when the mark is made | The promise that fails | States | Remarks |
+|---|---|---|---|
+| Everything that lies there, as `git count-objects -v` says it | `NothingIsPackedForNothing` | 7 | With the older Git it fails also when nothing goes wrong. With the newer one it needs damage, or a `gc` that is killed. |
+| What came since the last `gc` that got through | the same | 7 | The time of the oldest pack without a `.keep` could say this, and no mark would be needed. It holds as long as nothing goes wrong. |
+| The mark is made when a `gc` got through | the same | 7 | |
+| The mark is made at the end, also of a `gc` that stopped with an error | the same | 7 | It fails when a drain is killed. |
+| No mark: a drain packs when what it wrote takes the total over another multiple of the limit | the same | 7 | With the older Git it fails also when nothing goes wrong: its `gc` drops what is two weeks old, the total falls, and the same multiple is passed again. |
+| A drain leaves the files that are no object | `AStoreThatGrowsIsPacked` | 10 | Only with the newer Git. |
+| A mark that is later than now counts like any other | the same | 10 | |
+| A file that is later than now counts | `NothingIsPackedForNothing` | 9 | With both Gits. |
+| A drain packs whenever it has written | the same | 3 | |
+| A drain never packs | `AStoreThatGrowsIsPacked` | 5 | |
+
+The assumptions are needed too. `AStoreThatGrowsIsPacked` fails when a command waits at the end of every drain (6 states), when every `gc` is killed (6), and when somebody writes `config` again and again for ever (8).
+
+The rule is not exact in one place, and the promise says so. With the older Git a `gc` takes out of the packs what no ref reaches any more, and these single objects get the time of their pack (tried with 2.34.8; 2.56.1 does not do it). After a drain's own `gc` they are older than its mark and do not count. After a `gc` that no drain ran (`repair`, or one that a person types) they are later than the mark. So the next drain can pack once before as much as the limit has come. If `repair` made the mark as well, only the `gc` of a person would have this. I left it, because it is one packing.
+
+## Trials with real Git
+
+Synthetic text only, in temporary stores that are gone, with Git 2.56.1 and 2.34.8. While times were taken the machine was busy (a load of 5 to 11 on 4 cores), so they are up to about twice those of a quiet one. No store was larger than 2.5 GB.
+
+**A session that grows from 30 to about 45 MiB in 100 captures.** One loose copy has 16 MiB and more with 2.34.8, and 22 MiB and more with 2.56.1.
+
+| Git | What counts, and the limit | Packings | Each | Together | Largest process | The store at its peak, and at the end |
+|---|---|---|---|---|---|---|
+| 2.56.1 | what came since, 100 MiB (here the same as everything that lies there) | 23 | 3.3 to 6.9 s | 108 s | 521 MiB | 175 MiB, 112 MiB |
+| 2.56.1 | what came since, 50 MiB | 45 | 2.4 to 5.0 s | 171 s | 358 MiB | 111 MiB, 47 MiB |
+| 2.34.8 | what came since, 100 MiB | 18 | 1.6 to 4.0 s | 55 s | 337 MiB | 1,998 MiB, 1,998 MiB |
+| 2.34.8 | everything that lies there, 100 MiB | 94 | 1.7 to 4.4 s | 290 s | 337 MiB | 1,998 MiB, 1,998 MiB |
+
+With 2.34.8 no rule makes the store smaller before two weeks are over, because that Git keeps what no ref reaches as loose objects. "What needs your word", point 5, is about that.
+
+**The whole rule as a script** (`real/rule.py`), with the time of `config` as the mark and all three limits, but 10 MiB in place of 100 and captures of about 1 MiB. 120 captures brought 142 MiB of new files with 2.56.1 and 104 MiB with 2.34.8.
+
+| Case | Packings with 2.56.1 | Packings with 2.34.8 |
+|---|---|---|
+| nothing goes wrong | 13 | 10 |
+| from capture 20 on a needed object has no whole copy, so each `gc` ends with 128 | 13, of which 12 failed | 10, of which 9 failed |
+| from capture 16 on two of three `gc` are killed | 13, of which 8 were killed | 10, of which 6 were killed |
+| two `gc` like that of `repair` in between | 12 | 9 |
+| the clock was three days ahead for 12 captures, and a drain packed then | 12 | 9 |
+
+In each case at least 10.0 MiB had come before each packing, also where every `gc` failed.
+
+**How long the lock is held** by one packing of everything:
+
+| Loose objects and packs before | 2.56.1 | 2.34.8 |
+|---|---|---|
+| about 100 MiB and 300 MiB | 6.6 to 6.7 s | 3.7 to 4.2 s |
+| about 100 MiB and 1,050 to 1,100 MiB | 10.3 to 11.8 s | 10.3 to 10.4 s |
+| 824 MB and 870 MB of packs (round 7c before the pause, on a Mac) | 6.2 to 7.6 s | 6.7 to 8.2 s |
+| 2,473 MB of packs (the same) | 15.9 to 23.7 s | not run |
+| 1,490 MiB of loose objects, never packed | 47.2 s | 3.4 s |
+
+The last row is what the first drain that is due after the update meets in a store in which a session has grown for long. Its largest process had 2,376 MiB with 2.56.1. With `pack.windowMemory=100m` the same packing took 27.1 s and 428 MiB, and the pack was no larger (76 MiB in place of 75).
+
+**Memory.** Git holds several versions of a large transcript at once. With `pack.windowMemory=100m` the packing after some captures needed 256 MiB in place of 563, took half a second longer, and left packs of 51 MiB in place of 33. A limit on the threads did not help. With 2.34.8 there was no difference.
+
+**`--auto`, once it is due.** Ten captures of 30 MiB: 2.56.1 left 200 of 223 MiB loose, and 2.34.8 left 147 of 164. It packs only what a ref reaches. Packing everything left nothing loose with 2.56.1, and packs of 31 MiB.
+
+**By the number of objects,** with more than 6,700 young ones that no ref reaches (from before the pause): by Git's own measure the store is due again at once after `--auto` with both Gits, and after packing everything with 2.34.8.
+
+**To see whether the store is due.** The time and the size of 6,700 files took 19 to 24 ms in Python, those of 20,000 files 65 to 92 ms. `git count-objects -v` takes 12 to 18 and 34 to 47 ms.
+
+**Damage.** Beside a needed object that is missing, cut or no object, a `gc` ends with 128 after at most 0.1 s with 2.56.1 and after at most 1.3 s with 2.34.8 (stores of about 170 and 420 MiB). Beside a file of zeros of which nobody needs the object 2.56.1 needs 0.9 to 1.2 s. So a drain that tried again after every answer would hold the lock only for a moment in a store of this size. It would still write a line in the log each time, and in a large store it would leave an unfinished pack each time (D96, point 7.5).
+
+**A file that is no object, with the older Git.** §5.1 names only Git 2.56. Git 2.34.8 stops there as well, with the two weeks of a drain, as long as the file is younger than that and no ref needs the object (24 cases with each Git). When a ref needs the object and a pack has it, it gets through and deletes the file.
+
+**The keys.** An object lay whole as a loose file, and its copy in a pack was damaged; a blob, a tree and a commit, with each Git. In a store with all six keys nothing was lost by `git gc`, also beside a `.keep` and with a threshold in the person's own configuration, by `git gc --auto`, by `git maintenance run` with and without `--auto`, nor by a `git fetch` that a person types. What each key is needed for is in the table above.
+
+**What no key reaches.** With all six keys these delete the last whole copy too, 3 of 3 with each Git: `git gc --keep-largest-pack`, `git repack -d`, `git repack --geometric=2 -d`, `git prune-packed`, and `git maintenance run --task=loose-objects`. With 2.56.1 `--task=geometric-repack` does as well (3 of 3, and beside a `.keep` 1 of 3); 2.34.8 does not know it. These kept it: `git gc --prune=now`, `git repack -a -d`, `git repack -A -d`, `git maintenance run --task=incremental-repack`, `--schedule=weekly`, and `git multi-pack-index repack`. A person's own `git repack -a -d` is still not to be typed beside a writer (D72).
+
+## For the architect
+
+I changed none of these files; they are protected. The words fit the text of commit `17a517ef`, with or without the words of part 1.
+
+### ARCHITECTURE §5.1, "Leftovers"
+
+Five changes inside the paragraph.
+
+1. In its first sentence, after "the `.tmp-*` files that a killed `git gc` left beside the packs,": "the empty files under `objects/xx/` (below),".
+2. In the place of "a drain that is about to pack, which is before every `git gc --auto` of the detached drain, gives it its index first in the same way": "a drain that is about to pack gives it its index first in the same way".
+3. In the place of the two sentences from "Beside one Git 2.56 ends a `git gc` with an error" to "And no Git writes a blob or a tree again whose name it has.":
+
+   > Beside one Git 2.56 ends a `git gc` with an error: one that drops what is two weeks old always, and one with `--prune=now` when no ref reaches the object whose name the file has. Git 2.34 does so with the first of the two, as long as the file is younger than two weeks and no ref reaches that object. And no Git writes a blob or a tree again whose name it has. *An empty one* shows it by its size. So whoever holds `lock` removes it with the other leftovers before it writes, and also before every `git fetch` into the store (`sync`, `fetch`, `transcript --fetch`). Otherwise a capture over it is called written and cannot be read, and Git ends the fetch with an error, each time again (DECISIONS D96, point 10).
+
+4. In the place of "and each removal that takes objects away, right before its `git gc`, remove such a file": "each removal that takes objects away and each drain that packs, right before their `git gc`, remove such a file". And after "When Git cannot be asked at all, the command ends there with status 2": "(a drain packs nothing then, and the log gets a line)".
+5. In the place of "the `gc` of a plain `repair` prunes nothing there and gets through beside it": "the `gc` of a plain `repair` and that of a drain prune nothing there and get through beside it". It holds for an empty file too: without locks no other writer removes one.
+
+### ARCHITECTURE §5.1, "Packing"
+
+It replaces both paragraphs, from "**Packing** (DECISIONS D30)." to "the documentation of the store says so (M7-3).".
+
+> **Packing** (DECISIONS D30, D96, D102; models `store/Store.tla` and `store/Due.tla`). Git's automatic maintenance is off in the store (§7.1), so that no Git starts a background process inside somebody's commit, and each write adds a few loose objects (six for one link). The detached drain packs (the one a hook starts; a drain that a command runs before it reads does not): after it has written, while it holds `lock`, and only when no command waits for that. It packs when the store is *due*: when since a drain last began to pack more than 6,700 loose objects have come, or more than 50 packs, or loose objects of more than 100 MiB together that are also more than a quarter of what all packs have. It sees this from the time and the size of the files under `objects/`, and starts no Git for it. The size counts because a transcript is one object, and each capture of a session that grows stores all of it again. What was there before does not count, because much of it can stay loose whatever is done: with Git 2.34 all that no ref reaches, for two weeks, and with any Git everything as long as a `git gc` stops at some damage. A drain that went by all that lies there would pack after every answer of an agent.
+>
+> A drain that packs does this, all under `lock`. (1) It writes the store's own `config` anew, with the keys below. The time of that file is what the next drain counts from. It is written first, so that a `git gc` that fails or is killed is tried again when the store is due again, and not after the next answer. When the file cannot be written, nothing is packed. (2) It gives a pack without its index its index, and packs nothing beside one that can get none ("Leftovers"). (3) It removes the loose files that are no object ("Leftovers"). (4) It runs the same `git gc` as `repair`, in its own foreground. When one of these fails, the log gets a line. A time that is more than a day later than now is none: such a file does not count, and when `config` has such a time, all others count (the clock was ahead and somebody has put it right). `repair` packs whenever there is something to pack, whether the store is due or not. No command that a person waits for packs, and with locks every removal here prunes on its own (§5.6), and so does `transcript --fetch` for what it brought and does not keep (§5.5).
+>
+> Every `git gc` of gitregister puts everything into one pack, and what no ref reaches into a second one, where it stays for two weeks (Git 2.34 leaves that as loose objects). None has `--auto`, and each has `repack.packKeptObjects=true` on its command line. In every other form Git goes by names: it leaves out what a pack with a `.keep` file has, or with `--auto` what any pack has, and at its end it deletes the loose copies of all that a pack has. Where the copy in the pack is a damaged one, that was the last whole one (DECISIONS D96, point 9). So the time under `lock` grows with the store: two to seven seconds with up to 300 MiB of packs, and about ten for each GiB on a busy machine. Hooks never wait for it. A command that comes then waits its 10 seconds and can end with "another gitregister command is running; try again". The quarter keeps this rare in a large store.
+>
+> The store's own `config` has six keys for a Git that gitregister does not start (DECISIONS D72, D96 point 10, D102; D27 stays for the commands it does start). `gc.pruneExpire=never`: a person's `git gc` beside a writer drops no object that the writer found and did not write again (an import that runs a second time, more than two weeks after it was killed, would otherwise move the ledger to a commit that is gone). `gc.packRefs=false`: it does not pack the refs (its `pack-refs` holds the lock file of a ref that a writer removes as a leftover, and then puts the ledger back to its old value after the writer said "written"). The other four keep a person's Git from packing by names: `repack.packKeptObjects=true` for a `git gc` beside a pack with a `.keep` file; `gc.bigPackThreshold=0` for one of a person whose own configuration has such a threshold; `gc.auto=0` for `git gc --auto`, `git maintenance run --auto` and the `gc` that Git starts by itself after a `git fetch` typed in the store; `maintenance.strategy=gc` for the `git maintenance run` of a newer Git, which would pack the refs as well. gitregister's own `gc` gives its values on the command line: `repack.packKeptObjects=true`, the two weeks and `gc.packRefs=true`, and `false` for the two that `repair --nothing-running` runs without locks (under `refs/register/ledger.lock` the `pack-refs` of a gc fails, and Git 2.34.8 then removes nothing); on a file system without locks it prunes nothing, but for the one that `repair --nothing-running` runs under `refs/register/ledger.lock`, which prunes at once. The keys are written when the store is made, by `init` and `repair` into a store that lacks one of them (a store that an older version made would otherwise have none until a person ran one of the two), and by a drain each time that it is about to pack. They are written by gitregister itself: the `config` file is read, changed and replaced whole by a rename, under `lock`. A `git config` that is killed leaves `config.lock` and then refuses every later one; `doctor` names such a file and `repair --nothing-running` removes it.
+>
+> What a person must not type in the store, and the documentation of the store says so (M7-3): `git repack` in any form, `git prune-packed`, `git gc --keep-largest-pack` and `git maintenance run --task=…`, because they go by names whatever `config` says, or look at no `gc.pid` (`git repack -a -d`). And, while gitregister can be at work, `git pack-refs`, which looks at no `gc.pid` either, and `git gc --prune=now`, which drops young objects too.
+
+### Packet M7-3
+
+The packet that writes the documentation of the store gets the longer list of commands that a person must not type there (the last paragraph above). "The lock covers Git" and "The order of `repair`" in §5.1 stay as they are.
+
+### DECISIONS D30
+
+After "runs `git gc --auto` in the store with fixed thresholds and no detaching.": "(Replaced by D102: one form of `git gc` for all, and the drain sees for itself when the store is due.)"
+
+### DECISIONS D96, point 7.2
+
+In the place of "A drain leaves such a file; `doctor` names it.": "So does a drain that packs, right before its `git gc`, where it has the lock (point 9 c; D102). Any other writer leaves such a file, unless it is empty (point 10), and `doctor` names it."
+
+### DECISIONS D102
+
+> ## D102. One form of `git gc` for all, and a drain packs by what has come since it last packed (2026-12-28) — takes the place of the measures of D30, and builds D96, points 9 and 10
+>
+> **Context.** A drain packs with `git gc --auto`. D96, point 9, found that this form goes by names and can delete the last whole copy of an object, and left open by what a drain then sees that packing is due. "Git's own measures" are a number of objects and a number of packs. They say nothing about size, and each capture of a session that grows stores a whole new copy: 13 captures of 30 MiB left 190 MB (M7-1, finding 9), and an agent's Stop hook captures after every answer. Against packing by size stands the time: packing everything held the lock for 16 to 24 seconds at 2.5 GB, and a command gives up after 10.
+>
+> **Decision** (round 7c, part 2, of the model `store`; the rule is the text of `Store.tla` and of the new `Due.tla`).
+> 1. *One form.* Every `git gc` of gitregister packs everything and has `repack.packKeptObjects=true` on its command line. A drain never uses `--auto`.
+> 2. *When a drain is due.* When it has written, no command waits for the lock, and since a drain last began to pack more than 6,700 loose objects have come, or more than 50 packs, or loose objects of more than 100 MiB together that are also more than a quarter of what all packs have. The time and the size of the files say it, and no Git is started for it.
+> 3. *The mark is made first.* "Last began to pack" is the time of the store's own `config`, which a drain that is due writes anew with its keys before anything else that belongs to packing. When it cannot be written, nothing is packed. So a `gc` that fails, that is killed, or that leaves much as it was is not tried again after the next answer. It is tried again when the store is due again.
+> 4. *A time more than a day later than now is none,* that of a file and that of the mark. Otherwise a store that was written while the clock was ahead is packed at every drain with Git 2.34, or by no drain any more. A day, and not an hour, so that a file system whose clock or time zone is another one does no harm.
+> 5. *What goes first.* Whoever holds the lock removes empty files under `objects/xx/` before it writes, and before every `git fetch` into the store (D96, point 10). A drain that packs removes the files that are no object right before its `gc` (D96, point 9 c).
+> 6. *Six keys in the store's own `config`:* the two of D72, the two of D96, point 10, and `gc.auto=0` and `maintenance.strategy=gc`.
+>
+> **Numbers** (synthetic sessions, real Git, a busy machine). In 100 captures of a session that grows from 30 to 45 MiB a drain packs 23 times with Git 2.56, for 3.3 to 6.9 s each, and the store has 175 MiB at the most. With Git 2.34 it packs 18 times, for 1.6 to 4.0 s. The quarter is computed and not measured: in a store with 2.5 GB of packs such a session brings about 2.7 GB of new files, so the lock would be held for about 20 s 27 times without it, and 4 to 5 times with it.
+>
+> **What it costs.** The time under the lock, in the background. A command that comes beside a packing in a store of about 1 GB or more can end with status 2; running it again is always safe. A store may have up to a quarter of its packs in loose objects. Git 2.34 keeps what no ref reaches as loose objects for two weeks, so there a growing session still leaves about 2 GB, whatever a drain does. The first drain that is due after the update packs all that an old store has, and that can take long (47 s for 1.5 GB of loose objects).
+>
+> **Alternatives.** (The first four and the last were run as changes of the model, the first and the last with real Git too.) *The size that `git count-objects -v` reports, above a limit:* with Git 2.34 the store is due again right after each packing (94 packings in 100 captures), and with any Git when each `gc` stops at some damage. *What came since the last `gc` that got through* (the time of the oldest pack without a `.keep` could say it, without any mark): holds as long as nothing goes wrong, and packs at every drain beside damage. *The mark at the end, or only after success:* the same, or after a kill. *No mark: a drain packs when what it wrote takes the total over another multiple of the limit:* the `gc` of the older Git drops what is two weeks old, the total falls, and the same multiple is passed again. *A file of its own for the mark* (an empty `state/packed`): holds as well. It is one more file in §4.5 and FORMATS, and says more plainly what it is for. *The time of the lock file, or a line of the log:* nobody writes the first, and the second goes when the log is cut. *`git gc --auto` as long as `git count-objects -v` says `prune-packable: 0`:* holds in the model (232,935 states in the small worlds, 30,101 in those of damage). It packs only what a ref reaches, so ten captures of 30 MiB left 200 of 223 MiB loose, and it would be a second form to keep right.
+>
+> **Not closed.** A drain's round of 100 objects or more makes a pack at once. Its size does not count, only the number of such packs does. Commands that a person types and that go by names whatever `config` says (§5.1). A person who writes `config` again and again keeps the drains from packing. With Git 2.34 a `gc` that no drain ran (`repair`, or one that a person types) takes out of the packs what no ref reaches any more, as single objects that are later than the mark; so the next drain can pack once before the limit has come. A drain that ends its own `gc` when a command begins to wait would save that command from status 2; the model allows it, because a `gc` can be killed at any time, but a store with many commands would then never be packed.
+
+### `verification/models.txt`
+
+Three configurations have no line yet, and until they have one `scripts/qa/tla.sh fast` stops ("configurations without a line"). The nine lines below are for all configurations in `verification/models/store`. They replace the six that are there, those of part 1 too, if you have put them in: the promise `ACommandFailsForAReason` is new in the four without `.ends`, and the least number of `Store.ends.full.cfg` goes *down* because its worlds are now in three files. The least numbers are a little below what the runs found.
+
+```
+fast verification/models/store/Store.tla Store.cfg 190000 TypeOK RefsNameWhatIsThere WhatIsNeededIsNeverDeleted TheRemoteOfARecordIsKnown ReportedIsThere WhoGaveUpWroteNothing ACommandFailsForAReason AHookNeverWaits QueuedIsNeverLost TheHolderIsAlone NoReaderBesideItsWriter OnlyLeftoversAreRemoved NoTwoGcAtOnce TheStateSaysNoMoreThanTheStore RepairSaysInOrderOnlyWhenItIs AnEntryHasItsSnapshot NoEventKeyWithoutItsCommand ADrainCanPack TheLedgerOnlyMovesForwards ARefOfOthersIsLeftToThem APackWithoutItsIndexStays GcPidIsLeftToGit RepairOfAnOrderedStoreWritesNothing
+fast verification/models/store/Store.tla Store.purge.cfg 391000 TypeOK RefsNameWhatIsThere WhatIsNeededIsNeverDeleted WhatOthersNamedIsNeverDeleted FinishedHereIsGone WhatIsRefusedIsGone TheRemoteOfARecordIsKnown ReportedIsThere WhoGaveUpWroteNothing ACommandFailsForAReason AHookNeverWaits QueuedIsNeverLost TheHolderIsAlone NoReaderBesideItsWriter OnlyLeftoversAreRemoved NoTwoGcAtOnce TheStateSaysNoMoreThanTheStore RepairSaysInOrderOnlyWhenItIs OneRepairIsEnough RepairLeavesNothingUnfinished TheLastTraceStays AnEntryHasItsSnapshot NoEventKeyWithoutItsCommand ADrainCanPack TheLedgerOnlyMovesForwards ARefOfOthersIsLeftToThem APackWithoutItsIndexStays GcPidIsLeftToGit RepairOfAnOrderedStoreWritesNothing
+fast verification/models/store/Store.tla Store.ends.cfg 30600 TypeOK AHookEnds TheLockComesFree RepairEnds NothingTemporaryStays NoLeftoverStays TheLedgerCatchesUp APurgeIsFinished AWaitingCommandGetsItsTurn AStoppedCommandKeepsNobodyAway AnEventKeyIsNotLeftAlone
+fast verification/models/store/Due.tla Due.cfg 56800 TypeOK NothingIsPackedForNothing AStoreThatGrowsIsPacked
+full verification/models/store/Store.tla Store.full.cfg 2760000 TypeOK RefsNameWhatIsThere WhatIsNeededIsNeverDeleted TheRemoteOfARecordIsKnown ReportedIsThere WhoGaveUpWroteNothing ACommandFailsForAReason AHookNeverWaits QueuedIsNeverLost TheHolderIsAlone NoReaderBesideItsWriter OnlyLeftoversAreRemoved NoTwoGcAtOnce TheStateSaysNoMoreThanTheStore RepairSaysInOrderOnlyWhenItIs AnEntryHasItsSnapshot NoEventKeyWithoutItsCommand ADrainCanPack TheLedgerOnlyMovesForwards ARefOfOthersIsLeftToThem APackWithoutItsIndexStays GcPidIsLeftToGit RepairOfAnOrderedStoreWritesNothing
+full verification/models/store/Store.tla Store.purge.full.cfg 11200000 TypeOK RefsNameWhatIsThere WhatIsNeededIsNeverDeleted WhatOthersNamedIsNeverDeleted FinishedHereIsGone WhatIsRefusedIsGone TheRemoteOfARecordIsKnown ReportedIsThere WhoGaveUpWroteNothing ACommandFailsForAReason AHookNeverWaits QueuedIsNeverLost TheHolderIsAlone NoReaderBesideItsWriter OnlyLeftoversAreRemoved NoTwoGcAtOnce TheStateSaysNoMoreThanTheStore RepairSaysInOrderOnlyWhenItIs OneRepairIsEnough RepairLeavesNothingUnfinished TheLastTraceStays AnEntryHasItsSnapshot NoEventKeyWithoutItsCommand ADrainCanPack TheLedgerOnlyMovesForwards ARefOfOthersIsLeftToThem APackWithoutItsIndexStays GcPidIsLeftToGit RepairOfAnOrderedStoreWritesNothing
+full verification/models/store/Store.tla Store.ends.full.cfg 261000 TypeOK AHookEnds TheLockComesFree RepairEnds NothingTemporaryStays NoLeftoverStays TheLedgerCatchesUp APurgeIsFinished AWaitingCommandGetsItsTurn AStoppedCommandKeepsNobodyAway AnEventKeyIsNotLeftAlone
+full verification/models/store/Store.tla Store.ends.purge.full.cfg 288000 TypeOK AHookEnds TheLockComesFree RepairEnds NothingTemporaryStays NoLeftoverStays TheLedgerCatchesUp APurgeIsFinished AWaitingCommandGetsItsTurn AStoppedCommandKeepsNobodyAway AnEventKeyIsNotLeftAlone
+full verification/models/store/Store.tla Store.ends.damage.full.cfg 98000 TypeOK AHookEnds TheLockComesFree RepairEnds NothingTemporaryStays NoLeftoverStays TheLedgerCatchesUp APurgeIsFinished AWaitingCommandGetsItsTurn AStoppedCommandKeepsNobodyAway AnEventKeyIsNotLeftAlone
+```
+
+### What needs your word
+
+1. **D102, and where the mark stands.** I recommend the time of `config`: no new file, no format, no call that the host does not have yet, and a drain that packs writes that file anyway (D76). Its price is that a person who reads the code has to be told, and that whoever else writes `config` moves the mark, which costs one late packing. The other way is an empty file `state/packed`, with one line in §4.5 and in FORMATS. The model holds with either.
+2. **The numbers.** 100 MiB, the quarter and the day are mine. 50 MiB packs twice as often and keeps the store at 111 MiB in place of 175. The quarter is computed and was not measured in a store of 2.5 GB.
+3. **Whether a drain clears files that are no object** (D96, point 9 c). It saves no object. Without it no drain packs a store with such a file with Git 2.56 until a person runs `repair`, and the log gets a line each time that it is due. `doctor` names the file. I recommend to keep it, because the purge already builds the question to Git; if you drop it, `AStoreThatGrowsIsPacked` and the second part of `ADrainCanPack` get an exception for such a file.
+4. **`pack.windowMemory=100m` on the command line of `Store::pack`.** I recommend it. The packing of a store that was never packed took 2.4 GB of memory without it, on a machine or in a container on which an agent is at work, and 0.4 GB with it, in less time. It can cost larger packs (51 MiB in place of 33 in one trial). It is the `gc` of `repair` too, so it is not only a matter of M3-23. For the model it is nothing new.
+5. **Two weeks with a Git that has no `gc.cruftPacks`** (before 2.37). There finding 9 of M7-1 stays as it is: 100 captures leave 2 GB for two weeks, because Git keeps each replaced copy as a loose object. A shorter time for the drain's `gc` with such a Git, a day for example, would end that. With the lock nobody else needs these objects, and `purge` drops them at once today. But D30 promises a person two weeks, so it is your decision, and I have not put it into the words.
+6. **What `doctor` says of loose objects.** It warns from 27 files in `objects/17` and advises `repair`. With Git 2.34 that advice can be of no use for two weeks. I recommend that it uses the drain's measure and says that the next drain packs. That is a change of what a command prints, so it needs your word; the packet below has it as an option.
+
+## For packet M3-23
+
+*A drain packs by size, and reads what it packs.* The packet does not exist yet; this is what it needs. It comes after `M4-4a` (its point 10 has the question which loose files are no object, and `repack.packKeptObjects=true` in `Store::pack`). It needs the function of `M2-9` that replaces the store's `config`; whichever packet comes first builds it.
+
+**What is built**
+
+1. *The rule, pure, in `core`* (a new file beside `crates/core/src/drain/progress.rs`): from the number and the size of the loose objects that came, the number of the packs that came, and the size of all packs, it says whether the store is due. "More than" means more than: 6,700 objects, 50 packs or 100 MiB exactly are not enough. The size counts only when it is also more than a quarter of the size of all packs.
+2. *The look, in `host`* (`store_io/pack.rs`): the time and the size of each file under `objects/xx` that has the name of a loose object, and of each `pack-*.pack`. A file has come when its time is later than that of the store's `config` and not more than a day later than now. When the time of `config` is more than a day later than now, it counts as none. A file that is gone at the second look (a person's `git gc`) is none. Any other error: nothing is packed, and the log gets a line. No Git is started for this. The pack that the last drain's own `gc` made is later than the mark, so it counts as one that came (two with Git 2.56); beside a limit of 50 that does no harm.
+3. *`pack` in `crates/cli/src/drain.rs`*, where it is called today (after a write, once in a turn, not when a command waits, and never in a drain that a command runs): is the store due? Then, in this order: write `config` anew, also when all keys are there; give packs without an index their index, and stop beside one that can get none (`M2-9`); remove the loose files that are no object, with the function of `M4-4a`, point 10, where there are locks; `Store::pack`. Whatever fails ends it there with one `drain-pack` line in the log, as today. The arguments with `--auto` go.
+4. *Empty files* (`store_io/leftovers.rs`): a file under `objects/xx` with the name of a loose object and a size of 0 is a new kind of leftover, and goes in `tidy` before anything is written. It has a fixed name, so without locks it stays, and only `tidy_undisturbed` removes it. It is not one of the lock files for which a write without locks stops (`stays` in `tidy_and_find`).
+5. *Before every `git fetch` into the store* the same `tidy` runs, under the lock (`crates/host/src/transport/fetch.rs`; `sync`, `fetch` and `transcript --fetch` call it). Today nothing tidies there.
+6. *If you decide point 6 of "What needs your word"*: `doctor` asks the rule of 1 and 2 in place of the number of files in `objects/17`.
+
+**The words.** `repair` and `doctor` count an empty file under "unfinished file", so nothing new is printed. The log keeps its one word, `drain-pack`. With point 6, `doctor` says: "about 210 MiB of loose objects have come since the store was last packed; the next capture packs them" and advises nothing; "packed well enough" stays.
+
+**Files.** `crates/core/src/drain/` (the rule), `crates/host/src/store_io/{pack,leftovers,apply}.rs`, `crates/host/src/transport/fetch.rs`, `crates/cli/src/drain.rs`, with point 6 `crates/cli/src/doctor/{facts,checks}.rs`; the tests named below; the report.
+
+**Tests that change**
+
+| Test | Why |
+|---|---|
+| `a_store_with_many_loose_objects_is_packed` (`crates/cli/tests/cli/drain/leftovers.rs`) | It plants 30 objects in `objects/17`, because Git takes that directory for the 256th part. Now all are counted, and only those that came since the mark. |
+| `a_store_is_not_packed_while_a_command_waits` (the same file) | The same helper, `plant_many`. |
+| `a_failure_to_pack_is_logged_and_changes_nothing_else` (the same file) | The drain starts no `gc` when the store is not due, so the store has to be due. |
+| `crates/host/tests/store/commands.rs`, the arguments of `Store::pack` | Changed by `M4-4a`, point 10. Here only if you take `pack.windowMemory`. |
+
+**New tests, by name.** All that start Git run with both Gits.
+
+| Test | Where | What it holds |
+|---|---|---|
+| `a_store_is_due_by_each_limit_alone` | `crates/core/tests/drain/due.rs` | each limit at its edge, and the quarter |
+| `a_drain_packs_again_only_when_as_much_has_come` | the same file, generated: captures, packings that fail, are killed or get through, both kinds of Git, a `repair` in between, a clock that was ahead, in any order | `NothingIsPackedForNothing` |
+| `a_store_that_grows_is_packed_at_last` | the same runs; at the end hooks go on | `AStoreThatGrowsIsPacked` |
+| `a_session_that_grows_is_packed_by_its_size` | `crates/cli/tests/cli/drain/leftovers.rs` | the same with real Git: few objects, more than 100 MiB (the test machine can answer larger sizes) |
+| `a_gc_that_fails_is_not_tried_after_the_next_answer` | the same file | `NothingIsPackedForNothing` beside a needed object that is gone: one try, one line in the log, and none after the next capture |
+| `what_stays_loose_does_not_make_the_store_due` | the same file | `NothingIsPackedForNothing` with the older Git |
+| `without_a_mark_nothing_is_packed` | the same file | `config` cannot be written: no `gc`, one line in the log |
+| `a_time_later_than_now_counts_as_none` | the same file | both promises, for a loose file and for `config` |
+| `a_drain_with_nothing_to_pack_starts_no_git_for_it` (round 7b) | the same file | no `git` for the look, and no write of `config` |
+| `a_drain_that_packs_keeps_the_last_whole_copy` (round 7b) | the same file | `WhatIsNeededIsNeverDeleted`, `RefsNameWhatIsThere`: a damaged copy in a pack, a whole loose one |
+| `a_drain_that_packs_removes_what_is_no_object` (round 7b) | the same file | the second part of `ADrainCanPack` |
+| `a_kept_pack_costs_no_whole_copy`, its half for a drain (round 7b) | `crates/cli/tests/cli/repair.rs` | `WhatIsNeededIsNeverDeleted` |
+| `a_write_over_an_empty_file_can_be_read` | `crates/host/tests/store/leftovers.rs`, and once for each program in `crates/cli/tests/cli/`: `import`, `link`, a hook's drain, the drain of `repair`, `purge` | `RefsNameWhatIsThere`: the empty file has the name of the blob, the tree or the commit that is written next |
+| `a_fetch_beside_an_empty_file_gets_through` | `crates/cli/tests/cli/fetch/`, `sync/`, and for `transcript --fetch` | `ACommandFailsForAReason` |
+| `an_empty_file_waits_for_the_word_without_locks` | `crates/host/tests/store/leftovers.rs` | it stays for every other writer, and that writer goes on |
+| `no_kill_makes_a_later_command_fail` | `crates/cli/tests/cli/interrupted.rs` | `ACommandFailsForAReason`: a command killed at each step, then each command once |
+
+**What stays open in it.** One packing is as long as the store is large. An event that comes meanwhile waits for the next drain, as today.
+
+## For packet M2-9
+
+Its section "After round 7b" speaks of two more keys and waits for this round. In its place:
+
+> ## After round 7c of the model (2026-12-28): six keys (DECISIONS D96 point 10, D102)
+> The store's own `config` gets four keys beside the two of D72: `repack.packKeptObjects=true`, `gc.bigPackThreshold=0`, `gc.auto=0` and `maintenance.strategy=gc`. They are written where the two are written, all in one replacement of the file. A store that lacks any of the six gets all of them from `init` and `repair`. The function has a second form that writes the file also when nothing is missing: packet `M3-23` uses it before a drain packs, because the time of that file is what a drain counts from. No other program may use that form. Other lines of the file stay as they are.
+
+And three places above it:
+
+- *Design 2*: "gets `gc.pruneExpire=never` and `gc.packRefs=false`" becomes "gets the six keys of §5.1, "Packing"".
+- *"After round 2", point 2*: "first writes the two keys into a store that lacks them" becomes "first writes the store's `config` with the keys".
+- *Acceptance 3*: "gets the two keys" becomes "gets the six keys", and "(also when its `gc --auto` then has nothing to do)" goes. A drain writes them only when the store is due, so the test has to make it due. Until `M3-23` has landed, a drain writes them before each `gc --auto`, as the packet says today.
+
+New tests, both Gits, in `crates/cli/tests/cli/repair.rs`:
+
+| Test | What it holds |
+|---|---|
+| `a_persons_git_keeps_the_last_whole_copy` | `WhatIsNeededIsNeverDeleted` beside a damaged copy in a pack and a whole loose one: `git gc`, that beside a `.keep`, that with `gc.bigPackThreshold` in the person's own configuration, `git gc --auto`, `git maintenance run` with and without `--auto`, a typed `git fetch`. Without the key that it is for each case has to fail. |
+| `a_store_that_lacks_one_key_gets_it` | each key taken out in turn; the other lines of the file stay |
+| `a_persons_maintenance_packs_no_refs` | rule 4 of D72 with `git maintenance run` of the newer Git |
+
+`git maintenance register`, typed in the store, leaves our key as it is (tried with both Gits), so a machine with scheduled maintenance keeps the whole copy too.
+
+## The long configuration is split, and no world is lost
+
+`Store.ends.full.cfg` took 3,669 s with the text of part 1, and a line of the full gate has 3,600. There are three now, each with `TypeOK` and the same ten promises over time:
+
+| Configuration | Its worlds | How many | Distinct states | Time |
+|---|---|---|---|---|
+| `Store.ends.full.cfg` | `LongWorlds`: all small worlds, two without locks, three with two kills | 18 | 261,222 | 1,207 s |
+| `Store.ends.purge.full.cfg` | `LongRemovals`: the removals | 23 | 288,683 | 1,203 s |
+| `Store.ends.damage.full.cfg` | `LongDamage`: damaged copies, refs of others, and the removals that `Store.ends.cfg` has as well | 46 | 98,210 | 272 s |
+
+*Why the three promise what the one promised.* No step leads from one world into another: `Next` begins with `w' = w`, and each fairness condition is about steps with `w' = w`. So whatever a run over many worlds finds, a run over the one world of that trace finds too.
+
+*How I checked that no world is lost.* TLC printed every world of the old set (`LongOfAll` at commit `17a517ef`) and of the three new ones, and a script compared them field by field. The old set has 75 worlds. Each of them is in exactly one of the three, with the same value in each field. The one field that is new, `kept`, is `FALSE` in all 75. The other 12 worlds are the new ones of the packing. No world is in two of the three.
+
+## What changed
+
+- `verification/models/store/Store.tla`. How a `git gc` packs is there now: "all" reads whichever copy is whole; the other forms leave out by name what a pack has. gitregister's own `gc` packs all, and that of a person does so when the store has the keys. A drain that packs removes the files that are no object right before its `gc`. The holder of the lock removes empty files before it writes, and before a `git fetch`. New are the promise `ACommandFailsForAReason`, a second part of `ADrainCanPack`, 12 worlds (`RottenWorlds`, `EmptyWorlds`), and the sets for the split. The header has the rule and the table of what each part is needed for. "Not exact here, and it hides a fault" is gone from it, because the model has that fault's cure now.
+- `verification/models/store/Due.tla` and `Due.cfg`: new. When a drain packs.
+- `Store.cfg`, `Store.full.cfg`, `Store.purge.cfg`, `Store.purge.full.cfg`: the new promise. `Store.ends.full.cfg`: only the small worlds now. `Store.ends.purge.full.cfg` and `Store.ends.damage.full.cfg`: new.
+- `verification/models/README.md`: a row for `ACommandFailsForAReason`, three for `Due.tla`, and new clauses or tests in the rows that points 7, 9 and 10 of D96 touch.
+- This report. Taken out of it: "State at the pause", the unfinished patch in the appendix, and the lines of part 1 for `verification/models.txt`, which the ones above replace. The report of round 7b is as it was. Its sentences about D96, points 9 and 10, are settled by this round. `docs/plan/HANDOFF.md` and `docs/plan/kit/README.md` still point to the parts that are gone, and nothing in `docs/plan/kit/model-store-r7c/` is needed any more. Part 1 is here as you committed it last (`d9d67256`), but for its lines for the gate and three gaps that are closed.
+
+Nothing else in the tree: no product code, no test, nothing under `docs/spec`, and not `verification/models.txt`.
+
+## Evidence
+
+TLC 2.19 from the dev shell, through `scripts/qa/tla.sh one`, two workers, on the cloud machine (4 cores), one run of mine at a time. Other work ran beside it for the most part.
+
+**The configurations** on the text that is in the tree (`Store.tla` without its comments: sha256 `326914118b1b`; `Due.tla`: `affc7913d141`):
+
+| Configuration | Gate | Distinct states | Depth | Time | Result |
+|---|---|---|---|---|---|
+| `Store.cfg` | fast | 190,137 | 83 | 30 s | no error |
+| `Store.purge.cfg` | fast | 391,316 | 101 | 50 s | no error |
+| `Store.ends.cfg` | fast | 30,614 | 77 | 86 s | no error |
+| `Due.cfg` | fast | 56,811 | 17 | 43 s | no error |
+| `Store.full.cfg` | full | 2,766,077 | 101 | 370 s | no error |
+| `Store.purge.full.cfg` | full | 11,204,072 | 151 | 2,979 s, of which it stood still for 1,501 | no error (1) |
+| `Store.ends.full.cfg` | full | 261,222 | 83 | 1,207 s | no error |
+| `Store.ends.purge.full.cfg` | full | 288,683 | 112 | 1,203 s | no error |
+| `Store.ends.damage.full.cfg` | full | 98,210 | 99 | 272 s | no error |
+
+(1) On a text that differs from this one only in its worlds: two were not yet there in that run, `EmptyHalf` and `DrainUnneeded`, which part 1 had and I had left out. They ran apart on the text that is in the tree, with two kills and all promises about states and steps: 18,907 states, depth 62, no error. No step leads from one world into another, so this comes to the same as one run with 11,222,979 states.
+
+The long runs stood still while shorter ones of mine worked, so that one TLC was at work at a time.
+
+**Worlds run apart**, each time with every promise about states and steps: the 12 new worlds (28,311 states, depth 64), the same with two kills (191,535, depth 77), and over time (no error). `ACommandFailsForAReason` alone in all worlds of the module without a kill (488,393 states, depth 112).
+
+**What was taken back** is in the tables above. Measured again, because their steps changed in this round, were also these older rows of the header: a removal or `repair` that leaves the files that are no object (`OneRepairIsEnough` 9, `NoLeftoverStays` 37 in `EmptyCopy`; `WhatIsRefusedIsGone` 17 in `RefusedDamaged`; `APurgeIsFinished` 42 in `WordDamaged`), one that removes all of them (`TheLastTraceStays` 6 in `LostBytes`), and a `repair` that asks Git only after it has written (`RefsNameWhatIsThere` 8 in `ZerosHalf`). The other rows of the header's tables are from the rounds before and were not run again.
+
+**The trials with Git** are in `.work/_scratch/store-r7c2/real/` (scripts and output), which Git does not track. Their stores are gone.
+
+## For M4-8 and M3-22
+
+- *M4-8 (removal without locks).* Nothing of the packing changes such a removal, and its `git gc` has the one form already. One thing to carry over: without locks nobody but `repair --nothing-running` removes an empty file. So a capture over one is still called written there and cannot be read (8 states, `NoLocksHalf` with an empty file).
+- *M3-22 (drains without locks).* It gets harder in one point: a drain that packs everything holds its place in `state/drains/` for seconds and not for tenths, and others give way that long. The mark itself does no harm there. It is written by a rename, so two drains that do it at once leave one whole file.
+
+## Not done, and known gaps
+
+- **No program was run, no cargo, no test.** What the code does is from reading it. Not run either: `scripts/gate`, and `scripts/qa/tla.sh fast`, which is red until the lines are in.
+- **The quarter was computed and not tried** in a store of 2.5 GB. The numbers in KiB are from two synthetic sessions, one with each Git.
+- **A file of zeros, or a cut one, under the name of what is written next.** `import` (8 states), the drain that `repair` starts (11) and `repair` without locks (8) can still call a capture written that cannot be read; round 7b has this as an open point for M7-5, item 124. I tried a rule against it: every writer that has the lock asks Git first which files are no object. Then nothing fails beside a file of zeros (779 and 482 states). It costs a question to Git in each write (34 ms with 100 loose files) and does not help beside a cut file (8 states). It is not in the model's text, because you did not ask for it.
+- **`Due.tla` knows one limit and not three,** and nothing of sizes. How much can come while drains give way to commands is in no model.
+- **Two weeks do not pass in `Store.tla` while a program runs.** So a young file without an object, at which only a `gc` of Git 2.34 stops, is in `Due.tla` and in the trials.
+- **The other rows of the header's tables** are from the rounds before (see "Evidence").
+- **Two versions of Git were tried and none between them.** `gc.cruftPacks` and the strategy that `git maintenance` has when nobody sets one came in between.
+- **For the second pass,** the places where I would look first: whether one unit in `Due.tla` can stand for the number and for the size; the pack that a drain's own `gc` makes, which is later than its mark; the look at the files on a slow disk (timed only in Python, on a fast one); and the guard in the second part of `ADrainCanPack` ("where Git can walk every ref").
+
+## Out-of-scope observations
+
+- `git maintenance register`, typed in the store, leaves our key `maintenance.strategy` as it is (tried with both Gits).
+- `Store.ends.cfg` is the slowest line of the store in the fast gate. It took 86 s at the end of this round, and 178 s in an earlier run while the machine was busy. The gate allows 180. If it fails there some day, a second line with half of `SmallestOfAll` does what the split above does.
+- A trial that was stopped before the pause left 3.8 GB on the Mac, in `/private/tmp/claude-501/s/316734722964/scratchpad/r7c-wdqyd0jp`. Nothing in it is needed.
+
+GATE-BLOCKED: `verification/models.txt` has no line for `Due.cfg`, `Store.ends.purge.full.cfg` and `Store.ends.damage.full.cfg`, so `scripts/qa/tla.sh fast` stops with "configurations without a line". The lines are under "For the architect". The file is the architect's. The rest of `scripts/gate fast` was not run, because no cargo build was allowed here, and nothing outside the models changed.
+
+---
+
 # Round 7c, part 1: the ref in the way (2026-12-28)
 
 MODEL: store
 
-STATUS: partial. The rule is decided, and the model in the tree has it. On its text the three fast configurations, `Store.purge.full.cfg` and `Store.full.cfg` hold; `Store.ends.full.cfg` held on the text of the first pass. Two things are left, and both are the architect's: a run of `Store.ends.full.cfg`, and the lines of `verification/models.txt`, without which `scripts/gate fast` stays red.
+STATUS: partial. The rule is decided, and the model in the tree has it. On its text all six configurations hold. One thing is left, and it is the architect's: the lines of `verification/models.txt`, without which `scripts/gate fast` stays red.
 REQS: REQ-STORE-007, REQ-PRIV-002, REQ-INST-003, REQ-INST-006
 
 **The answer**
@@ -154,16 +523,7 @@ After "and removed on the person's word.": "(Taken back by D101: gitregister rem
 
 ### `verification/models.txt`
 
-Four lines have to change with the model, because they name the promise that is gone. Until then `scripts/qa/tla.sh fast` fails for `Store.cfg` and `Store.purge.cfg` ("the configuration does not check: AStrangeRefStaysWithoutTheWord"), and `full` for these and the two others. The two lines with `.ends` get a higher least number only. The least number of `Store.full.cfg` goes *down*, from 2,790,000 to 2,760,000; the reason stands under the table of the configurations.
-
-```
-fast verification/models/store/Store.tla Store.cfg 190000 TypeOK RefsNameWhatIsThere WhatIsNeededIsNeverDeleted TheRemoteOfARecordIsKnown ReportedIsThere WhoGaveUpWroteNothing AHookNeverWaits QueuedIsNeverLost TheHolderIsAlone NoReaderBesideItsWriter OnlyLeftoversAreRemoved NoTwoGcAtOnce TheStateSaysNoMoreThanTheStore RepairSaysInOrderOnlyWhenItIs AnEntryHasItsSnapshot NoEventKeyWithoutItsCommand ADrainCanPack TheLedgerOnlyMovesForwards ARefOfOthersIsLeftToThem APackWithoutItsIndexStays GcPidIsLeftToGit RepairOfAnOrderedStoreWritesNothing
-fast verification/models/store/Store.tla Store.ends.cfg 30600 TypeOK AHookEnds TheLockComesFree RepairEnds NothingTemporaryStays NoLeftoverStays TheLedgerCatchesUp APurgeIsFinished AWaitingCommandGetsItsTurn AStoppedCommandKeepsNobodyAway AnEventKeyIsNotLeftAlone
-full verification/models/store/Store.tla Store.full.cfg 2760000 TypeOK RefsNameWhatIsThere WhatIsNeededIsNeverDeleted TheRemoteOfARecordIsKnown ReportedIsThere WhoGaveUpWroteNothing AHookNeverWaits QueuedIsNeverLost TheHolderIsAlone NoReaderBesideItsWriter OnlyLeftoversAreRemoved NoTwoGcAtOnce TheStateSaysNoMoreThanTheStore RepairSaysInOrderOnlyWhenItIs AnEntryHasItsSnapshot NoEventKeyWithoutItsCommand ADrainCanPack TheLedgerOnlyMovesForwards ARefOfOthersIsLeftToThem APackWithoutItsIndexStays GcPidIsLeftToGit RepairOfAnOrderedStoreWritesNothing
-full verification/models/store/Store.tla Store.ends.full.cfg 603000 TypeOK AHookEnds TheLockComesFree RepairEnds NothingTemporaryStays NoLeftoverStays TheLedgerCatchesUp APurgeIsFinished AWaitingCommandGetsItsTurn AStoppedCommandKeepsNobodyAway AnEventKeyIsNotLeftAlone
-fast verification/models/store/Store.tla Store.purge.cfg 362000 TypeOK RefsNameWhatIsThere WhatIsNeededIsNeverDeleted WhatOthersNamedIsNeverDeleted FinishedHereIsGone WhatIsRefusedIsGone TheRemoteOfARecordIsKnown ReportedIsThere WhoGaveUpWroteNothing AHookNeverWaits QueuedIsNeverLost TheHolderIsAlone NoReaderBesideItsWriter OnlyLeftoversAreRemoved NoTwoGcAtOnce TheStateSaysNoMoreThanTheStore RepairSaysInOrderOnlyWhenItIs OneRepairIsEnough RepairLeavesNothingUnfinished TheLastTraceStays AnEntryHasItsSnapshot NoEventKeyWithoutItsCommand ADrainCanPack TheLedgerOnlyMovesForwards ARefOfOthersIsLeftToThem APackWithoutItsIndexStays GcPidIsLeftToGit RepairOfAnOrderedStoreWritesNothing
-full verification/models/store/Store.tla Store.purge.full.cfg 11030000 TypeOK RefsNameWhatIsThere WhatIsNeededIsNeverDeleted WhatOthersNamedIsNeverDeleted FinishedHereIsGone WhatIsRefusedIsGone TheRemoteOfARecordIsKnown ReportedIsThere WhoGaveUpWroteNothing AHookNeverWaits QueuedIsNeverLost TheHolderIsAlone NoReaderBesideItsWriter OnlyLeftoversAreRemoved NoTwoGcAtOnce TheStateSaysNoMoreThanTheStore RepairSaysInOrderOnlyWhenItIs OneRepairIsEnough RepairLeavesNothingUnfinished TheLastTraceStays AnEntryHasItsSnapshot NoEventKeyWithoutItsCommand ADrainCanPack TheLedgerOnlyMovesForwards ARefOfOthersIsLeftToThem APackWithoutItsIndexStays GcPidIsLeftToGit RepairOfAnOrderedStoreWritesNothing
-```
+The lines are in part 2, above. They take the place of the six that stood here.
 
 ### What needs your word
 
@@ -327,11 +687,11 @@ TLC 2.19 from the dev shell, through `scripts/qa/tla.sh one`, two workers, on th
 | `Store.ends.cfg` | 27,583, 77, 57 s | 30,614, 77, 79 s | no error |
 | `Store.full.cfg` | 2,794,335, 101, 178 s (on the Mac) | 2,766,101, 101, 327 s | no error |
 | `Store.purge.full.cfg` | 5,073,542, 151, 314 s (on the Mac) | 11,032,349, 151, 1,555 s, about 200 s of which it stood still for shorter runs | no error |
-| `Store.ends.full.cfg` | 579,174, 112, 1,156 s (on the Mac) | 603,013, 112, 2,348 s, on the text of the first pass and beside other runs | no error; **not run on this text**, which has two worlds more there |
+| `Store.ends.full.cfg` | 579,174, 112, 1,156 s (on the Mac) | 619,845, 112, 3,669 s, beside a gate and the runs of a second modeler (the text of the first pass: 603,013, 112, 2,348 s, beside fewer) | no error |
 
 `Store.full.cfg` has 28,234 states fewer than before, and no world was taken out or made smaller. A strange ref lies in two of its worlds, and `repair` no longer deletes it. So the states are gone in which that ref is gone: `NoLocksRepair` with two kills has 145,845 in the place of 174,077, and `Strangers` 229 in the place of 231. That is the whole difference.
 
-**The limits of the gate.** `Store.ends.full.cfg` is the nearest to the 3,600 s of a line, with 2,348 s beside other work. `Store.purge.full.cfg` took 1,555 s. If the first comes nearer, it can be split without losing anything: `LongWorlds` and `LongRemovals` are two sets already, and no behaviour goes from one world to another, so two configurations check the same as the one.
+**The limits of the gate.** `Store.ends.full.cfg` is the nearest to the 3,600 s of a line. Its last run took 3,669 s on the shared machine, with a longer limit; that would have failed in the full gate. The same model took 2,348 s with less beside it. Part 2, above, has split it. `Store.purge.full.cfg` took 1,555 s. The split loses nothing: `LongWorlds` and `LongRemovals` are two sets already, and no behaviour goes from one world to another, so two configurations check the same as the one.
 
 **`APackWithoutItsIndexStays` asks who took the pack.** Only `repair --nothing-running` removes a pack that gets no index, itself or with the `git gc` that it has started, and that `gc` can outlive the command. In the long configuration a person types `repair` without the word while such a `gc` is still at work, and an older Git deletes the packs in that moment (25 states, without locks, two kills). Nothing that a ref needs can go that way, because such a `gc` stops before that when it cannot read all that the refs lead to. So the promise asks with which word that `gc` was started, and not which `repair` is there now. It also lets a `gc` that nobody sees delete the very pack that a person has put back. Each of its clauses is needed: without the one for the pack that was put back it fails after 30 states (`OthersMoved` (session, refused), without locks), without the one for the unseen `gc` after 6 (`UnseenHalf`).
 
@@ -412,7 +772,6 @@ A second modeler with a fresh context took the text of the first pass as a draft
 
 ## Not done, and known gaps
 
-- **`Store.ends.full.cfg` has not run on this text,** only on that of the first pass. The two worlds that are new in it ran one by one and hold.
 - **Trials not finished in the first pass:** `OthersSync` without locks (stopped at 2.5 million states, no error until then), and the person who moves the pack out beside a hook.
 - **Not run:** the program, `d35.sh`, cargo, and any test. What the code does is from reading it.
 - **In the model a ref of others leads to one object.** So a ref whose commit is missing *and* whose blob has a damaged file beside it is not there. By the rule there is no command as long as that file is there.
@@ -420,8 +779,6 @@ A second modeler with a fresh context took the text of the first pass as a draft
 - **Words, names and quoting are in no model.** The test `the_command_for_a_ref_works_as_it_is_printed` has to hold them.
 - **Not in the model,** and by the same rule: a copy of a remote's ref that is damaged or in the way, a temporary ref of gitregister's own that holds no ID, and an index in which only one ID or place is wrong.
 - **A new ref of others that comes while `repair` works** is not in the model. gitregister deletes none, so there is nothing that it could do to it, but the run can say "in order" a moment too early.
-- **The patch of the unfinished packing** (the appendix) no longer goes onto `Store.tla` as it is. 17 of its 24 parts do, five of them only loosely, so read those. Seven have to be merged by hand: a field each in `NoJob`, the packs and single objects at the start (`Init`), `Remove`, `GcWrites`, the condition in `RepairOfAnOrderedStoreWritesNothing`, and two about the fields of a world. `w.mine` has become `w.theirs`, a set of refs.
-- The comments "proposed for D96, point 7" and "the two keys" in the text are as they were. They belong to the packing round.
 
 ## Out-of-scope observations
 
@@ -430,91 +787,11 @@ A second modeler with a fresh context took the text of the first pass as a draft
 - The name of a ref is printed without quotes in today's advice (`leftovers.rs:103`), and Git allows a name that a shell would run.
 - When only the end of a pack is damaged or cut, Git reads nothing of it, although each object in it can be whole. The advice "whatever is whole in it is read as before" is not true there. The words above say "whatever Git can still read".
 
-GATE-BLOCKED: `verification/models.txt` names the promise `AStrangeRefStaysWithoutTheWord`, which the model no longer has. The lines that it needs are under "For the architect". Nothing outside the models changed, so the rest of `scripts/gate fast` was not run.
+GATE-BLOCKED: `verification/models.txt` names the promise `AStrangeRefStaysWithoutTheWord`, which the model no longer has. The lines that it needs are in part 2, above. Nothing outside the models changed, so the rest of `scripts/gate fast` was not run.
 
 ---
 
-## State at the pause (2026-12-28), round 7c unfinished
-
-The owner paused the project while round 7c was in work. This section says where it stands. Below it is the report of round 7b, unchanged.
-
-**The model files are those of round 7b.** (They were at the pause. Round 7c, part 1, has changed them since.) Everything under `verification/models` in my copy (`.work/model-store`) is the same, byte for byte, as in the main tree at `b1719b2` (`Store.tla`: sha256 `72c1c7afb46f`). No model file is half written, and there is nothing to take from round 7c but this section and the appendix.
-
-### What is written
-
-The new text of `Store.tla` is a draft beside the model. The appendix at the end of this file has it as a patch. It applies to the `Store.tla` of round 7b and was made with the scripts `e1.py` and `e2.py` in `.work/_scratch/model-store/round7c/`, which Git does not track. **Do not land it:** its header is still that of round 7b, and it has not been through the fast gate. What it changes:
-
-- **How a `git gc` packs** (`Forms`, `Stay`, `LeftOut`, `NamesIn`). "all" reads the copy that is whole. "usual", "big" and "auto" go by names, as Git does beside a `.keep`, over a person's `gc.bigPackThreshold`, and with `--auto`. gitregister's own `gc` has "all" (D96, point 9). A person's has it only when the store has the keys.
-- **A drain removes the files that are no object right before its `gc`** (`Clears`, `MustAsk`; D96, point 9 c).
-- **Empty files go before a write** with the lock, and also before the `git fetch` of a `sync` (`IsEmpty`, `Look`, `Remove`, `StartFetch`; D96, point 10). `FetchEnds` fails beside a damaged single file, as Git does.
-- **Promises:** `ACommandFailsForAReason` is new, and `ADrainCanPack` has a second part, for the drain's clearing.
-- **Worlds:** `RottenWorlds` (a damaged copy in a pack beside a whole single file, with a drain, a `sync`, a purge or a person's `gc` at work) and `EmptyWorlds` (an empty file with the name of what is written next). `EmptyHalf` is now one of these, and its old case is `ZerosHalf`.
-
-### What was checked
-
-Two runs of TLC on the draft, both finished before the pause, with every invariant and step property of the module and the new one. I made the configurations for them; they are not the `.cfg` files.
-
-| Worlds | Distinct states | Depth | Result |
-|---|---|---|---|
-| `SmallWorlds`, those of `Store.cfg` | 190,139 | 83 | no error |
-| The 13 worlds that are new or changed | 29,685 | 64 | no error |
-
-**This does not show that the new rules are needed.** No rule was taken back yet, so nothing shows that the new text bites. Not run on the draft: `SmallRemovals` (`Store.purge.cfg`), any promise over time (`Store.ends.cfg`), two kills, and the full gate.
-
-### What is only planned
-
-- Each rule taken back alone (part c of the order), the cost for the promises about hooks (d), the tests, the README rows and the lines for `models.txt` (e), the sentences for ARCHITECTURE 5.1 and D96 point 7.2 (e), and what packet `M3-23` needs (f).
-- The header: "Not exact here, and it hides a fault" goes, the tables get rows for points 9 and 10, and every row and bite is measured again. In the body, "the two keys" and "proposed for D96, point 7" are out of date in several comments.
-- The whole case of the ref in the way.
-
-### Tried with real Git
-
-Both Gits (2.56.1 and 2.34.8), in temporary stores. Scripts and outputs are in `round7c/real/`.
-
-- **A `git fetch` beside a damaged single file of an object that it brings** (empty, zeros or other bytes, cut; blob, tree, commit) ends with 128 in 18 of 18 cases, and leaves an unfinished pack when it is a blob or a tree. With the empty file removed first, 6 of 6 get through. When a pack has the object whole, 18 of 18 do. So "before a write" has to include every `git fetch` into the store. In the code that I read (`.work/accept-m44a`) nothing tidies before `Transport::fetch` (`crates/host/src/transport/fetch.rs`).
-- **A person in a store with the four keys** of D72 and D96 point 10: `git gc` keeps the last whole copy. `git gc --auto`, `git maintenance run --auto` and a typed `git fetch` lose it, 3 of 3 with each Git; `git maintenance run` loses it with 2.56.1. With `gc.auto=0` as well, only `git maintenance run`, with and without `--auto`, still loses it, and only with 2.56.1. With `maintenance.strategy=gc` on top, that one is safe too.
-- **`git maintenance run` of 2.56.1 packs the refs** although the store has `gc.packRefs=false` (against rule 4 of D72). With `maintenance.strategy=gc` it does not.
-- **More than 6,700 young single objects that nothing reaches:** after a `gc` that packs everything the store is due again at once with 2.34.8, and not with 2.56.1. With `--auto`, as today, it is due again with both.
-- **Time under the lock**, on a busy machine. The run with 2.34.8 at 3,000 MB was stopped at the pause.
-
-| Packs | Git | Only what is new | Everything |
-|---|---|---|---|
-| 824 MB | 2.56.1 | 2.3 to 2.7 s | 6.2 to 7.6 s |
-| 870 MB | 2.34.8 | 3.4 to 4.3 s | 6.7 to 8.2 s |
-| 2,473 MB | 2.56.1 | 3.8 to 4.8 s | 15.9 to 23.7 s |
-
-### Thoughts on the packing rules (not checked by the model)
-
-- `AHookNeverWaits` should not change, because a hook never looks at the lock. The cost is with commands: they give up after 10 seconds, so beside a drain that packs everything in a store of about 2.5 GB one can end with status 2.
-- That makes the alternative of D96 point 9 worth another look for large stores: `--auto` as long as `git count-objects -v` says `prune-packable: 0`. It held as a variant in round 7b.
-- A drain can pack everything again and again: with 2.34.8 (above), or beside damage at which each `gc` stops. One idea is that a drain does not try again for a day, and `repair` always does. That needs a place to keep the time, so it is the architect's decision.
-- Two more keys for a person's Git would close what the trials show: `gc.auto=0` and `maintenance.strategy=gc`. The draft has the first in a comment, marked as proposed.
-- Point 9 c, the drain's clearing, is the rule most likely not to bite. The second part of `ADrainCanPack` was written to hold it.
-
-### Thoughts on the ref in the way (not checked by the model, and nothing for an implementer yet)
-
-*Round 7c, part 1, has checked them: see the section on top. The second way is real, and the fourth candidate is the rule, with four additions.*
-
-Nothing of this case is in the draft. It comes from `docs/plan/reviews/M4-4a-purge-audit-round6b.md`, finding 2, and packet `M4-4a` point 14c waits for it. All of this is from reading the model and the code, and none of it from a run:
-
-- **The model cannot see the loss today.** `Remove` has the step for a strange temporary ref: it goes on the person's word, in the same step in which the pack stays because `seen.walks` counts that ref. But the only such ref in the worlds (`Strange`) names nothing. And once a ref is gone, `Held` no longer has its objects, so `WhatIsNeededIsNeverDeleted` says nothing about them. A ref in the way has no step. For the store it seems to be the same as a strange ref.
-- **What is missing** is a promise that whatever such a ref led to at the beginning, and had a whole copy, is never deleted; and worlds in which it leads into a refused pack, into a pack with its index, and into a damaged one, with locks and without.
-- **With locks and without the word** neither the ref nor the pack should go, and a removal leaves both.
-- **I expect a second way to the same loss, through a pack that has its index.** When the ref is gone, the next removal prunes its objects at once. Without locks step 5 of the same `repair --nothing-running` would do it, and with locks the `gc` of the same run, when the objects are older than two weeks. If that is so, none of the three candidates closes it, because all of them still delete the ref: (A) no such ref goes while a refused pack stays, (B) none goes that leads into a pack without an index, (C) they go and the pack is remembered. (C) also needs a file and a format.
-- **A fourth candidate:** gitregister deletes no ref whose name it does not give, with the word either. `repair` names it, with the ID that it holds and the command that deletes it. That is what §5.6 does for the refs of others. It would cost the person one command more, change what D35 says, and change the tests that pin it (`a_ref_in_the_way_goes_only_on_the_word_of_a_person` and `strange_refs_go_only_on_the_word_of_a_person` in `crates/cli/tests/cli/repair.rs`, and others in `crates/host/tests/store/`).
-
-### The next three steps
-
-1. **Done in round 7c, part 1 (the section on top).** *What stood here:* **The ref in the way, if the purge is to land first;** it does not depend on the packing. Write the worlds and the promise named above. Run today's rule and see it fail. Then run (A), (B), (C) and the fourth, each as a change of the text. Only then write the sentence for ARCHITECTURE 5.1 and for D35 or D96, and the tests for point 14c.
-2. **The packing.** Apply the patch of the appendix. (`Store.tla` has changed since: 17 of the 24 parts go in, seven have to be merged by hand; see "Not done, and known gaps" on top.) Run it with the worlds of `Store.purge.cfg` and `Store.ends.cfg`, and the new worlds with two kills. Then take back each rule alone, and note the promise and the number of states: a drain with "auto"; our own `gc` with "usual"; the drain's clearing; empty files before the write of an `import`, of a drain, of `repair`, before a fetch and with the word; each key of a person. A rule that breaks nothing is to be reported and not kept.
-3. **Then the rest of a round:** the header, all rows and bites again on the new text, `ACommandFailsForAReason` in the `.cfg` files, the six configurations, the README rows, the lines for `models.txt`, the sentences for the specification, and what `M3-23` needs. That packet touches `pack` in `crates/cli/src/drain.rs`; `pack.rs`, `leftovers.rs` and `apply.rs` in `crates/host/src/store_io/`; and `Transport::fetch`.
-
-### Stopped and left
-
-- Stopped: the timing trial `q4.py` (process 79916) and the `git fast-import` that it had started (33971). Both were mine. No TLC was running.
-- Left on disk, because nothing was to be deleted: `/private/tmp/claude-501/s/316734722964/scratchpad/r7c-wdqyd0jp`, 3.8 GB, the temporary directory of that trial. Nothing in it is needed.
-
----
+# Round 7b
 
 MODEL: store
 
@@ -1239,352 +1516,3 @@ One question of words is open: `doctor` names a `config.lock`, and nothing says 
 ## Out-of-scope observations
 
 None in this round.
-
----
-
-## Appendix: the unfinished text of round 7c, as a patch
-
-From the pause on 2026-12-28; see the first section. It applies to the `Store.tla` of round 7b, for example with `patch -p0` in the root of the repository. The result parses, and two sets of worlds were run on it. It is not to be landed as it is.
-
-~~~diff
---- verification/models/store/Store.tla (round 7b, sha256 72c1c7afb46f)
-+++ verification/models/store/Store.tla (round 7c, unfinished)
-@@ -719,5 +719,5 @@
-   reflocks,   \* the lock files of refs (`*.lock` under refs/register, `packed-refs.lock`, `packed-refs.new`)
-   files,      \* what else a writer has while it works: see `Kinds`
--  guarded,    \* the store's own `config` has the two keys for a Git that gitregister does not start (5.1, "Packing")
-+  guarded,    \* the store's own `config` has the keys for a Git that gitregister does not start (5.1, "Packing"; `Forms`)
-   \* Beside the store
-   queue, aside,   \* the events that wait, and those in `events/failed/`
-@@ -743,6 +743,6 @@
- \* left: the refs that a transaction still has to move. found: what a `fast-import` found and does not write again. old, new:
- \* the packs that a `gc` found, and those that it makes. drops: what it drops of that which nothing reaches: "nothing", what
--\* is "old" (two weeks), or "all" (`--prune=now`).
--NoJob  == [does |-> "none", at |-> "", left |-> {}, found |-> {}, old |-> {}, new |-> {}, drops |-> "nothing"]
-+\* is "old" (two weeks), or "all" (`--prune=now`). form: how it packs (`Forms`).
-+NoJob  == [does |-> "none", at |-> "", left |-> {}, found |-> {}, old |-> {}, new |-> {}, drops |-> "nothing", form |-> "all"]
- Job(does, at, left) == [NoJob EXCEPT !.does = does, !.at = at, !.left = left]
- File(what, of, p) == [what |-> what, of |-> of, by |-> p, old |-> FALSE]
-@@ -770,9 +770,13 @@
-   /\ lock = Nobody /\ copy = FALSE
-   /\ sign = IF w.stopped = {} THEN Nobody ELSE CHOOSE p \in w.stopped : TRUE
--  /\ packs = ({OfLedger(refs.ledger) \cup (IF w.packed THEN OfSession(refs.session) ELSE {}) \cup (refs.other \ w.nowhere)
--                \cup {Bad(x) : x \in w.rotten}}
--               \cup (IF w.unreached = {} THEN {} ELSE {w.unreached \cup {Times}})) \ {x.of : x \in w.files}
-+  /\ packs = LET bad  == {Bad(x) : x \in w.rotten}
-+                 pack == (OfLedger(refs.ledger) \ w.rotten) \cup (IF w.packed THEN OfSession(refs.session) ELSE {})
-+                         \cup (refs.other \ w.nowhere)
-+             IN ((IF w.kept THEN {pack, bad \cup {Keep}} ELSE {pack \cup bad})
-+                 \cup (IF w.unreached = {} THEN {} ELSE {w.unreached \cup {Times}})) \ ({x.of : x \in w.files} \cup {{}})
-   /\ broken = w.broken
--  /\ single = (IF w.packed THEN {} ELSE OfSession(refs.session)) \ ({x.of : x \in w.broken} \cup w.nowhere)
-+  \* What the pack has damaged of the ledger is there as a single object too, or `w.lost`.
-+  /\ single = ((IF w.packed THEN {} ELSE OfSession(refs.session)) \cup (w.rotten \cap OfLedger(refs.ledger)))
-+              \ ({x.of : x \in w.broken} \cup w.nowhere)
-   /\ temps = w.temps /\ guarded = w.guarded
-   \* Without locks a `git gc` of ours that drops something runs under a lock file that `repair` made (5.1).
-@@ -830,4 +834,6 @@
- Reads  == There \ {x.of : x \in {y \in broken : y.is = "cut"}}
- Kept  == {x \in packs : Keep \in x}                    \* the packs that Git keeps whole
-+\* What the packs of S have, by name. A name does not say whether the copy is whole.
-+NamesIn(S) == UNION S \cup {x \in w.rotten : Bad(x) \in UNION S}
- \* What the refs of gitregister reach, of the temporary ones those in T.
- ReachedWith(T) == OfLedger(refs.ledger) \cup OfLedger(refs.remote) \cup OfSession(refs.session) \cup refs.other
-@@ -863,10 +869,13 @@
- GetsNoIndex(x) == x.of = {} \/ w.full
- GetsIndex(p, x, damage) == ~GetsNoIndex(x) /\ (p = "repair" \/ x.of \cap {y.of : y \in damage} = {})
--\* Proposed for D96, point 7. Git 2.56 stops its `gc` beside a file that has the name of a single object and is none ("empty",
-+\* D96, points 7 and 9. Git 2.56 stops its `gc` beside a file that has the name of a single object and is none ("empty",
- \* "nothing"), and a write of that object leaves the file as it is. So `repair` looks for such files before it reads and writes
--\* anything, and each removal that takes objects away before its `gc` (`AsksFiles`). They have fixed names, so without locks
--\* that is for `repair --nothing-running`.
--Clears(p) == (IsRepairing(p) /\ w.locks) \/ TakesObjects(p)
-+\* anything, and each removal that takes objects away and each drain that packs right before its `gc` (`AsksFiles`). They have
-+\* fixed names, so without locks that is for `repair --nothing-running`.
-+Clears(p) == ((IsRepairing(p) \/ p = "drain") /\ w.locks) \/ TakesObjects(p)
- IsNothing(x) == x.is \in {"empty", "nothing"}
-+\* An empty one can be told by its size alone, without Git. So "whoever holds the lock removes the empty files under
-+\* `objects/xx/` before it writes" (D96, point 10), with the other leftovers (`Look`), and a `sync` before its `git fetch`.
-+IsEmpty(x) == x.is = "empty"
- \* What stays until somebody runs `repair --nothing-running`, with locks too. (A `gc.pid` goes with the next `git gc`.)
- OnlyTheWordRemoves(x) == x.what = "gc.pid.lock" \/ (x.what = "pack" /\ GetsNoIndex(x))
-@@ -1071,5 +1080,5 @@
-   /\ plan' = [plan EXCEPT ![p].seen = [files |-> {Name(x) : x \in {y \in files : Takes(p, y)}},
-                                        locks |-> IF IsSure(p) THEN {x.ref : x \in reflocks} ELSE {},
--                                       none |-> {},
-+                                       none |-> IF IsSure(p) THEN {x.of : x \in {y \in broken : IsEmpty(y)}} ELSE {},
-                                        walks |-> ReachedWith({x \in temps : x.by = Newer}) \cup w.mine \subseteq Reads]]
-   /\ Goto(p, "remove")
-@@ -1111,9 +1120,11 @@
-         \* The one Git that can be at work without the lock is the `index-pack` of a `git fetch` that was killed alone (D51).
-         /\ robbed' = robbed \cup {x \in taken : x.from \in Programs /\ job[x.from].does # "index"}
-+  /\ LET names == plan[p].seen.none
-+     IN broken' = {x \in broken : x.of \notin names} /\ single' = single \ names
-   /\ plan' = [plan EXCEPT ![p].seen = NoneSeen]
--  /\ Goto(p, IF IsRepairing(p) /\ Clears(p) /\ HasNothing THEN "files" ELSE Cleaned(p))
--  /\ UNCHANGED <<job, reader, run, said, locks, refs, single, broken, events, others, mistaken>>
-+  /\ Goto(p, IF IsRepairing(p) /\ Clears(p) /\ (\E x \in broken' : IsNothing(x)) THEN "files" ELSE Cleaned(p))
-+  /\ UNCHANGED <<job, reader, run, said, locks, refs, events, others, mistaken>>
- 
--\* The files that have the name of a single object and are none (proposed for D96, point 7). Git says which they are: shown the
-+\* The files that have the name of a single object and are none (D96, point 7). Git says which they are: shown the
- \* single files alone, it calls them missing. Such a file goes when there is nothing in it, when the store by itself has its
- \* object whole in a pack, or when no ref needs that object. Any other stays: it is all that there is of what a ref needs, and
-@@ -1125,5 +1136,5 @@
-   /\ MustAsk(p) /\ Runs(p)
-   /\ \E answers \in IF Held \subseteq There THEN {TRUE} ELSE BOOLEAN :
--       LET Goes(x) == IsNothing(x) /\ (x.is = "empty" \/ x.of \in There \/ (answers /\ x.of \notin Held))
-+       LET Goes(x) == IsNothing(x) /\ (IsEmpty(x) \/ x.of \in There \/ (answers /\ x.of \notin Held))
-        IN plan' = [plan EXCEPT ![p].seen.none = {x.of : x \in {y \in broken : Goes(y)}}]
-   /\ Goto(p, "clear")
-@@ -1351,4 +1362,21 @@
-               [] OTHER                      -> "nothing"
- 
-+\* How it packs. "all": what the refs reach goes into one new pack, and of each object Git reads the copy that is whole, single
-+\* or in a pack. In the other forms it goes by names, and does not see whether that copy is whole (all tried with both Gits).
-+\*   "usual"  `git gc` as it comes. A pack that has a `.keep` stays as it is, and what it has is left out of the new one.
-+\*   "big"    The same for each pack over the `gc.bigPackThreshold` that a person can have in a configuration of their own.
-+\*   "auto"   `git gc --auto` when there are too many single objects: every pack stays, and only the single objects that none
-+\*            of them has go into the new one. Git starts one by itself after a `git fetch` that a person types.
-+\* At its end each of them deletes every single object that any pack has, by name again (`GcDropsIndexes`): where the copy in
-+\* the pack is the damaged one, that was the last whole copy. "Each `git gc` of gitregister has `repack.packKeptObjects=true` on
-+\* its command line", and a drain packs everything too, and not with `--auto`: it "sees for itself whether that is due" (D96,
-+\* point 9). A person's one reads the store's `config`, which has that key as well, `gc.bigPackThreshold=0` (point 10) and
-+\* `gc.auto=0` (proposed).
-+Forms(p)   == IF p # "person" \/ guarded THEN {"all"} ELSE {"usual", "big", "auto"}
-+Stay(form) == CASE form = "auto" -> packs                              \* the packs that it leaves as they are
-+                [] form = "big"  -> Kept \cup {x \in packs : ~Rest(x)}
-+                [] OTHER         -> Kept
-+LeftOut(form) == IF form = "all" THEN {} ELSE NamesIn(Stay(form))      \* what it does not pack, because one of these has it
-+
- \* The store has a `gc.pid` that Git still respects.
- MustProbe == /\ \E x \in files : x.what = "gc.pid" /\ ~x.old
-@@ -1364,5 +1392,6 @@
-         /\ UNCHANGED <<job, files>>
-      \/ /\ \A x \in files : x.what # "gc.pid.lock" /\ (x.what = "gc.pid" => x.by = Gone)
--        /\ job' = [job EXCEPT ![p] = [NoJob EXCEPT !.does = "gc", !.at = "locked", !.drops = Drops(p)]]
-+        /\ \E form \in Forms(p) :
-+             job' = [job EXCEPT ![p] = [NoJob EXCEPT !.does = "gc", !.at = "locked", !.drops = Drops(p), !.form = form]]
-         /\ files' = files \cup {File("gc.pid.lock", {}, p)}
-         /\ Goto(p, "packing") /\ UNCHANGED <<run, said>>
-@@ -1375,5 +1404,5 @@
- CannotHelp == \E x \in Reached \ Reads : x \notin {y.of : y \in {z \in broken : ~IsNothing(z)}}
- SkipGc(p) ==
--  /\ pc[p] \in {"pack", "pack now"} /\ ~MustAsk(p) /\ Runs(p)
-+  /\ pc[p] \in {"pack", "pack now"} /\ (p = "drain" \/ ~MustAsk(p)) /\ Runs(p)
-   /\ (IsRepairing(p) => ~HasWork \/ ~MayPack \/ CannotHelp) /\ (TakesObjects(p) => ~MayPack)
-   /\ IF IsAlone(p) THEN Fail(p)
-@@ -1411,18 +1440,19 @@
- 
- \* Where a ref names what has no whole copy, whoever made that ref, it stops here and drops nothing (`GcFails`; tried with both
--\* Gits). It reads the copy that is whole, wherever that lies (tried; what Git leaves out by name beside a `.keep`, and in the
--\* `--auto` of a drain, is not here: header, "Not exact here"). It lists the packs that are there: Git 2.34 also those without
--\* an index, which it will delete with the others; a newer one does not see them (tried with both). Then it writes a pack of
--\* all that the refs reach and one of the rest, and their indexes, all under temporary names. (Git 2.34 leaves the rest as
--\* single objects: there as well, and so in one world, `w.loosens`.) What the world calls `unreached` is older than two weeks.
-+\* Gits). It lists the packs that are there: Git 2.34 also those without an index, which it will delete with the others; a newer
-+\* one does not see them (tried with both). Then it writes a pack of all that the refs reach and one of the rest, and their
-+\* indexes, all under temporary names (`Forms`). (Git 2.34 leaves the rest as single objects: there as well, and so in one
-+\* world, `w.loosens`. So does the form "auto".) What the world calls `unreached` is older than two weeks.
- GcWrites(p) ==
-   /\ IsAt(p, "list") /\ Held \subseteq There
-   /\ \E listed \in {packs, packs \cup {x.of : x \in {y \in files : y.what = "pack"}}} :
--       LET stays == (There \ UNION Kept) \ (CASE job[p].drops = "old" -> w.unreached \ Held
--                                               [] job[p].drops = "all" -> There \ Held
--                                               [] OTHER                -> {})
-+       LET form  == job[p].form
-+           stays == (There \ LeftOut(form)) \ (CASE job[p].drops = "old" -> w.unreached \ Held
-+                                                 [] job[p].drops = "all" -> There \ Held
-+                                                 [] OTHER                -> {})
-            other == stays \ Held
--       IN /\ job' = [job EXCEPT ![p] = [@ EXCEPT !.at = "written", !.old = listed \ Kept,
--                       !.new = {stays \cap Held} \cup (IF other = {} \/ w.loosens THEN {} ELSE {other \cup {Times}})]]
-+           spare == IF other = {} \/ w.loosens \/ form = "auto" THEN {} ELSE {other \cup {Times}}
-+       IN /\ job' = [job EXCEPT ![p] = [@ EXCEPT !.at = "written", !.old = listed \ Stay(form),
-+                                                 !.new = ({stays \cap Held} \ {{}}) \cup spare]]
-           /\ single' = IF w.loosens THEN single \cup (other \ {x.of : x \in broken}) ELSE single
-           /\ files' = files \cup {File("unfinished", stays \cap OfOther, p)}
-@@ -1449,15 +1479,15 @@
- \* It deletes the packs that it found at the beginning, but for one with the name of a new one. 2.56.1 deletes of each the index
- \* first, as here; 2.34.8 the pack first, and an index without its pack harms nothing (tried). It does not look whether its own
--\* packs can be read (tried with both Gits: the store is lost). A single object goes when it is in a pack that can be read, and
--\* a damaged one too: it goes by its name, and the pack was made a moment ago from what is whole. What is dropped because it is
--\* old goes in every form that it has (tried).
-+\* packs can be read (tried with both Gits: the store is lost). A single object goes when any pack with an index has its name,
-+\* also one that stays, and whatever the two copies are like (tried). What is dropped because it is old goes in every form that
-+\* it has (tried).
- GcDropsIndexes(p) ==
-   /\ IsAt(p, "indexed")
--  /\ LET gone == (job[p].old \ job[p].new) \cap packs
-+  /\ LET gone  == (job[p].old \ job[p].new) \cap packs
-+         names == NamesIn(packs \ gone)
-      IN /\ packs' = packs \ gone
-         /\ files' = files \cup {File("pack", x, p) : x \in gone}
--        /\ single' = single \ UNION (job[p].new \cap packs)
--        /\ broken' = {x \in broken : /\ x.of \notin UNION (job[p].new \cap packs)
--                                     /\ job[p].drops = "old" => x.of \notin w.unreached \ Held}
-+        /\ single' = single \ names
-+        /\ broken' = {x \in broken : x.of \notin names /\ (job[p].drops = "old" => x.of \notin w.unreached \ Held)}
-   /\ job' = [job EXCEPT ![p].at = "dropping"]
-   /\ UNCHANGED <<pc, plan, reader, run, said, locks, refs, temps, reflocks, events, others, ghosts>>
-@@ -1617,20 +1647,26 @@
-   /\ pc[p] = "fetch" /\ Runs(p)
-   /\ IF ~w.locks /\ reflocks # {}
--       THEN Fail(p) /\ UNCHANGED <<job, files>>
-+       THEN Fail(p) /\ UNCHANGED <<job, files, broken>>
-        ELSE /\ job' = [job EXCEPT ![p] = Job("fetch", "", {})]
-             /\ files' = files \cup {File("unfinished", {}, p)}
-+            \* It has not looked for leftovers yet. With the lock nobody else makes or takes such a file, so this is one step.
-+            /\ broken' = IF w.locks THEN {x \in broken : ~IsEmpty(x)} ELSE broken
-             /\ Goto(p, "fetching") /\ UNCHANGED <<run, said>>
-   /\ reader' = reader \ {p}
--  /\ UNCHANGED <<plan, locks, store, temps, reflocks, events, others, ghosts>>
-+  /\ UNCHANGED <<plan, locks, refs, single, packs, temps, reflocks, events, others, ghosts>>
- 
- \* "The objects go to the store and no ref is written." Of an `index-pack` that goes on alone nobody hears, and the `.keep` of
- \* its pack stays, because the `git fetch` that would have removed it is gone. What `transcript --fetch` has brought and the
- \* checks refuse it removes at once with locks, as a purge does. Without them it says that it stays, and ends (5.5).
-+\* `index-pack` compares each object with the copy that the store has. Where that one is damaged, and no pack has it whole, it
-+\* stops, and leaves its unfinished pack (tried with both Gits).
-+Brings(p) == IF p = "sync" THEN OfLedger(OfRemote) ELSE OfOther
- FetchEnds(p) ==
-   /\ job[p].does \in {"fetch", "index"}
--  /\ IF Mine(files, p) # {}
--       THEN /\ LET brings == IF p = "sync" THEN OfLedger(OfRemote) ELSE OfOther
--               IN IF job[p].does = "index" THEN packs' = packs \cup {brings \cup {Keep}} /\ UNCHANGED single
--                                           ELSE single' = single \cup (brings \ There) /\ UNCHANGED packs
-+  /\ LET stops == \E x \in broken : x.of \in Brings(p) \ There
-+     IN IF Mine(files, p) # {} /\ ~stops
-+       THEN /\ IF job[p].does = "index" THEN packs' = packs \cup {Brings(p) \cup {Keep}} /\ UNCHANGED single
-+                                         ELSE single' = single \cup (Brings(p) \ There) /\ UNCHANGED packs
-+            /\ files' = Not(files, p)
-             /\ IF job[p].does = "index" \/ ~IsAlive(p) THEN UNCHANGED <<pc, said>>
-                ELSE IF ~(Fetches(p) /\ w.refused) THEN Goto(p, IF p = "sync" THEN "read" ELSE "move") /\ UNCHANGED said
-@@ -1638,8 +1674,7 @@
-                ELSE Goto(p, "free") /\ said' = [said EXCEPT ![p] = "something remains"]
-             /\ UNCHANGED run
--       ELSE \* Its unfinished pack was removed: Git fails.
-+       ELSE \* Git fails, there or because its unfinished pack was removed.
-             /\ IF job[p].does = "fetch" /\ IsAlive(p) THEN Fail(p) ELSE UNCHANGED <<pc, run, said>>
--            /\ UNCHANGED <<single, packs>>
--  /\ files' = Not(files, p)
-+            /\ files' = Left(files, p) /\ UNCHANGED <<single, packs>>
-   /\ job' = [job EXCEPT ![p] = NoJob]
-   /\ plan' = [plan EXCEPT ![p] = IF ~IsAlive(p) THEN NoPlan ELSE IF Fetches(p) /\ w.refused THEN [@ EXCEPT !.adds = {}] ELSE @]
-@@ -1833,5 +1868,5 @@
-   /\ pc \in [Programs -> Steps]
-   /\ \A p \in Programs : job[p].does \in {"none", "import", "move", "gc", "fetch", "index"}
--                         /\ job[p].drops \in {"nothing", "old", "all"}
-+                         /\ job[p].drops \in {"nothing", "old", "all"} /\ job[p].form \in {"all", "usual", "big", "auto"}
-   /\ reader \subseteq Programs
-   /\ run.part \in 0..3 /\ run.word \in {"no", "yes", "was"} /\ run.bad \in BOOLEAN
-@@ -1881,4 +1916,10 @@
-   /\ said["link"] = "busy" => ~IsRecorded("l")
- 
-+\* 2. With the lock a command does not fail for something that a killed writer or a power cut left there, but where a file with
-+\* something in it is damaged. (A Git of a person in the store can take an unfinished file from it.)
-+ACommandFailsForAReason ==
-+  w.locks /\ (\E p \in Commands : said[p] = "failed") =>
-+    kills # w.kills \/ "person" \in w.cast \/ \E x \in w.broken : ~IsEmpty(x)
-+
- \* 3. A hook's next step is there to be taken in every state of the world (REQ-CAPTURE-008, REQ-NFR-004).
- AHookNeverWaits == pc["hook"] \in {"begin", "queued"} => ENABLED HookStep
-@@ -1919,10 +1960,12 @@
- \* 5. "A `gc` which was killed between its two names is healed without a person" (5.1): when a drain is about to pack and no
- \* other Git is at work, nothing keeps it from it but what only the word of a person removes, and for 12 hours the `gc.pid` of a
--\* `gc` that was killed and left such a pack (`AGcCanBeAtWork`).
-+\* `gc` that was killed and left such a pack (`AGcCanBeAtWork`). And where all that the refs need has a whole copy, no file that
-+\* is no object stops the `gc` that it has begun: it would stop there each time that the store is due (D96, point 9).
- ADrainCanPack ==
--  /\ pc["drain"] = "pack" /\ \A q \in Cast \ {"drain"} : ~IsAtWork(q)
--  /\ \A x \in files : ~OnlyTheWordRemoves(x) /\ (x.what = "pack" => GetsIndex("drain", x, broken))
--  /\ MayPack \/ ~AGcCanBeAtWork
--  => ENABLED (GiveIndexes \/ (StartGc("drain") /\ job' # job))
-+  /\ /\ pc["drain"] = "pack" /\ \A q \in Cast \ {"drain"} : ~IsAtWork(q)
-+     /\ \A x \in files : ~OnlyTheWordRemoves(x) /\ (x.what = "pack" => GetsIndex("drain", x, broken))
-+     /\ MayPack \/ ~AGcCanBeAtWork
-+     => ENABLED (GiveIndexes \/ AsksFiles("drain") \/ (StartGc("drain") /\ job' # job))
-+  /\ IsAt("drain", "list") /\ Held \subseteq There => ~IsBeside("drain")
- 
- \* 2. Objects, then refs, then state (5.1): so a state file never says more than the store has.
-@@ -1946,5 +1989,5 @@
- \* two runs with nobody else at work writes nothing. (Its second part is a drain, for the events that wait. Where others can be
- \* at work, it can have planned to complete what one of them has completed since. The old values stop that write, so it is not
--\* counted here: `PlanHolds`.)
-+\* counted here: `PlanHolds`. And `repair --nothing-running` without locks takes every `.keep` file away.)
- IsQuietAround(p) == \A q \in Cast \ {p} : ~IsAtWork(q)
- PlanHolds(p) == plan[p].ledger = refs.ledger /\ plan[p].session = refs.session /\ plan[p].remote = refs.remote
-@@ -1952,5 +1995,5 @@
-   [][(/\ pc'["repair"] # pc["repair"] /\ ~IsAtWork("repair") /\ run.part # 2 /\ aside = {}
-       /\ IsMended /\ IsPacked /\ ~here /\ IsQuietAround("repair") /\ Mine(reflocks, "repair") = {}
--      /\ (run.part = 0 => ~HasUnreached)
-+      /\ (run.part = 0 => ~HasUnreached /\ Kept = {})
-       /\ (pc["repair"] \in {"make", "move"} => PlanHolds("repair")))
-      => UNCHANGED <<store, rest, guarded, events, job>>]_vars
-@@ -2027,8 +2070,9 @@
- \* --fetch`, and the clone knows the entry of the session and has not its content. refused: the checks refuse what it brings.
- \* ahead: see `OfRemote`. full, lost: the damage that D90 is about. broken, rotten: the damaged copies of single objects and in
--\* the pack (D96). half: the captures that have no entry yet, because their writer was killed between its two transactions.
--\* nowhere: the objects that have no whole copy from the beginning. loosens: every `git gc` leaves what nothing
--\* reaches as single objects, as Git 2.34 does. mine: what a ref names that is not gitregister's, or `HEAD`. unseen: a `git gc`
--\* whose command was killed before is still at work, and what it drops.
-+\* the pack (D96). kept: these last are in a pack of their own, and it has a `.keep`. half: the captures that have no entry
-+\* yet, because their writer was killed between its two transactions. nowhere: the objects that have no whole copy from the
-+\* beginning. loosens: every `git gc` leaves what nothing reaches as single objects, as Git 2.34 does. mine: what a ref names
-+\* that is not gitregister's, or `HEAD`. unseen: a `git gc` whose command was killed before is still at work, and what it
-+\* drops.
- 
- World(cast) == [cast |-> cast, locks |-> TRUE, slept |-> FALSE, kills |-> 0, older |-> {}, aside |-> {}, temps |-> {},
-@@ -2036,5 +2080,6 @@
-                 signs |-> FALSE, endless |-> FALSE, stopped |-> {}, later |-> {}, alone |-> FALSE, other |-> {}, here |-> FALSE,
-                 same |-> FALSE, fetches |-> FALSE, refused |-> FALSE, ahead |-> FALSE, full |-> FALSE, lost |-> FALSE,
--                half |-> {}, broken |-> {}, rotten |-> {}, nowhere |-> {}, loosens |-> FALSE, mine |-> {}, unseen |-> ""]
-+                half |-> {}, broken |-> {}, rotten |-> {}, kept |-> FALSE, nowhere |-> {}, loosens |-> FALSE, mine |-> {},
-+                unseen |-> ""]
- 
- Crashes   == [World({"hook", "drain", "import", "repair"}) EXCEPT !.kills = 1, !.copies = TRUE]
-@@ -2187,11 +2232,32 @@
- LostEmpty   == [LostCopy EXCEPT !.broken = Damaged(Before, "empty")]
- LostBytes   == [LostCopy EXCEPT !.broken = Damaged(Before, "nothing")]
--\* `repair` writes a commit of the ledger again, of which a part is an empty file: it wrote it before, and the power went.
--EmptyHalf   == [RepairAlone EXCEPT !.half = {"i"}, !.broken = Damaged({[of |-> "ledger", set |-> {"i"}]}, "empty")]
-+\* `repair` writes a commit of the ledger again, of which a part is a file of zeros: it wrote it before, and the power went.
-+ZerosHalf   == [RepairAlone EXCEPT !.half = {"i"}, !.broken = Damaged({[of |-> "ledger", set |-> {"i"}]}, "nothing")]
- LostRotten  == [RottenPack EXCEPT !.lost = TRUE, !.nowhere = OfSession({}), !.files = {File("gc.pid", {}, Gone)}]
- NoLocksDamage == {[x EXCEPT !.locks = FALSE] : x \in {EmptyCopy, CutCopy, RottenPack}}
- \* The `git gc` of a drain beside such files, and that of a person who has the older Git.
--DrainDamaged  == [World({"hook", "drain", "repair"}) EXCEPT !.broken = Damaged(Before, "nothing")]
-+DrainDamaged  == [World({"hook", "drain", "repair"}) EXCEPT !.broken = Damaged(OfSession({}) \cup Before, "nothing")]
- OlderGit      == [World({"import", "person", "repair"}) EXCEPT !.unreached = Before, !.loosens = TRUE]
-+\* What a `git gc` that goes by names would lose (`Forms`): a single object is whole, and the copy in a pack is not. A drain
-+\* packs beside it. Or that pack has a `.keep`, and a `sync` fetches, a purge takes objects away, or a person packs.
-+Rotten(cast) == [World(cast) EXCEPT !.kills = 1, !.packed = FALSE, !.rotten = OfSession({})]
-+RottenDrain  == Rotten({"hook", "drain", "repair"})
-+RottenKept(cast) == [Rotten(cast) EXCEPT !.kept = TRUE]
-+RottenSync   == RottenKept({"sync", "repair"})
-+RottenPurge  == [RottenKept({"purge", "repair"}) EXCEPT !.other = OfOther]
-+RottenPerson == RottenKept({"person", "repair"})
-+RottenWorlds == {RottenDrain, RottenSync, RottenPurge, RottenPerson}
-+\* An empty file has the name of what is written next: by an `import`, by a hook's drain, by that of `repair`, by `repair`
-+\* itself, by a purge, by a `git fetch`, and by `repair --nothing-running` without locks (D96, point 10).
-+Empty(x, S)  == [x EXCEPT !.kills = 1, !.broken = Damaged(S, "empty")]
-+LedgerOf(x)  == {[of |-> "ledger", set |-> x]}
-+EmptyImport  == Empty(World({"import", "repair"}), OfSession({"i"}))
-+EmptyDrain   == Empty(World({"hook", "drain", "repair"}), OfSession({"e"}))
-+EmptyAside   == Empty([RepairAlone EXCEPT !.aside = {"a"}], OfSession({"a"}))
-+EmptyHalf    == Empty([RepairAlone EXCEPT !.half = {"i"}], LedgerOf({"i"}))
-+EmptyPurge   == Empty(Removal({"purge", "repair"}), LedgerOf({"p", "t"}))
-+EmptySync    == Empty(World({"sync", "repair"}), LedgerOf({"r"}))
-+EmptyWord    == Empty(Word({}, {}), LedgerOf({"p", "t"}))
-+EmptyWorlds  == {EmptyImport, EmptyDrain, EmptyAside, EmptyHalf, EmptyPurge, EmptySync, EmptyWord}
- \* A removal beside such a file, and one of the purged session is cut: the purge, `transcript --fetch`, the person's word. In
- \* `PurgeNeedsRepair` the pack has lost its index, and beside a damaged copy only `repair` can give it one (D96, point 6).
-@@ -2207,5 +2273,6 @@
- NothingWhole  == {LostCopy, LostEmpty, LostBytes, LostRotten} \cup PurgeRuined
- DamagedWorlds == {EmptyCopy, CutCopy, RottenPack, CutImport, DrainDamaged, OlderGit, PurgeDamaged, RefusedDamaged,
--                  WordDamaged, DamagedBytes, EmptyHalf} \cup PurgeNeedsRepair \cup NoLocksDamage \cup NothingWhole
-+                  WordDamaged, DamagedBytes, ZerosHalf} \cup PurgeNeedsRepair \cup NoLocksDamage \cup NothingWhole
-+                 \cup RottenWorlds \cup EmptyWorlds
- 
- SmallRemovals == {PurgeImport, PurgeSame, PurgeFetch, PurgeRefused, PersonRefused, PurgeLeft, PurgeLost, NoLocksSame,
-~~~
