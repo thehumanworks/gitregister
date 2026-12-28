@@ -26,6 +26,7 @@ use register_core::sync::Level;
 use register_core::sync::sign::{ToSign, parse_place, place};
 use register_core::sync::transport::{Command, Operation};
 
+use crate::reader::{CONTENT, FACTS};
 use crate::{HostError, Repo};
 
 /// The subcommands that [`Repo::Code`] accepts. Each only reads; `config` only with one of [`CONFIG_READS`].
@@ -378,7 +379,7 @@ pub(crate) enum OfSignature {
 
 /// Which command about a signature this is, if it is one.
 pub(crate) fn of_signature(repo: Repo, args: &[&str]) -> Option<OfSignature> {
-    if repo == Repo::Store {
+    if repo != Repo::Code {
         return None;
     }
     let commit = match args.strip_prefix(&CHECK_SIGNATURE[..]) {
@@ -402,6 +403,13 @@ pub(crate) fn writes(args: &[&str]) -> bool {
 /// stand before it, unless the whole command is one that is built here or in the core.
 pub(crate) fn check(repo: Repo, args: &[&str]) -> Result<(), HostError> {
     let command = args.first().copied().unwrap_or_default();
+    if matches!(repo, Repo::Loose | Repo::Packs) {
+        // Whatever else could write through the links.
+        let reads = args == FACTS || args == CONTENT;
+        return reads.then_some(()).ok_or(HostError::NotReading {
+            command: command.to_string(),
+        });
+    }
     let reads = match command {
         "config" => args
             .get(1)

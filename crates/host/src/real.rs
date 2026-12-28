@@ -390,6 +390,8 @@ impl RealHost {
         let (git, layout) = self.find()?;
         let mut command = Command::new(git);
         let mut lent = Lent::Nothing;
+        // Its directory goes with it, so it stays until Git has ended.
+        let mut part = None;
         let mut printed = None;
         match repo {
             Repo::Code => {
@@ -431,6 +433,14 @@ impl RealHost {
                     .arg(git_dir_option(&layout.git_dir))
                     .current_dir(layout.worktree.as_ref().unwrap_or(&layout.git_dir));
             }
+            Repo::Loose | Repo::Packs => {
+                self.require_store(&layout)?;
+                let made = part.insert(store::Part::make(&layout, repo == Repo::Packs)?);
+                self.environment.for_store(&mut command);
+                command
+                    .args(store_options(made.path()))
+                    .current_dir(made.path());
+            }
             Repo::Store => {
                 self.require_store(&layout)?;
                 let environment = &self.environment;
@@ -462,13 +472,18 @@ impl RealHost {
                 if code_commands::writes(args) {
                     self.end_readers();
                     if let Some(lock) = self.lock_of_store(&layout)? {
-                        lent = Lent::Errors(lock);
+                        // This one starts no program and reads no input, and why it ended is needed.
+                        lent = match args.contains(&"index-pack") && stdin.is_empty() {
+                            true => Lent::Input(lock),
+                            false => Lent::Errors(lock),
+                        };
                     }
                 }
             }
         }
         command.args(args);
         let ended = capture_into(command, "git", stdin, lent, late, stdout)?;
+        drop(part);
         if let Some(path) = printed {
             *stdout = files::read(Path::new(&path), &path, MAX_OUTPUT_BYTES)?;
         }

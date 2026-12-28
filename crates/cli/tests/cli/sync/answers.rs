@@ -5,7 +5,6 @@ use std::rc::Rc;
 
 use super::races::{after_reading, on_consent};
 use super::*;
-use crate::recorded::tombstone;
 
 /// A program for the remote's side of a push that ends at once from the `from`th push on.
 fn cut_pushes(two: &Two, from: usize) {
@@ -92,7 +91,7 @@ fn a_push_without_an_answer_that_is_there_was_taken() {
     assert_eq!(transcripts(&one), ["codex:1"]);
     assert_eq!((two.refs().len(), two.a.kept()), (2, two.refs()));
     // A ref that is gone was deleted.
-    two.a.add(vec![tombstone("codex:1", None)]);
+    two.a.learns_of_purge("codex:1");
     let one = two.sync(&two.a, &[], 0);
     assert_eq!((list(&one, "refs").len(), number(&one, "tries")), (1, 1));
     assert_eq!((two.refs().len(), two.a.kept()), (1, two.refs()));

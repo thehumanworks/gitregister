@@ -14,7 +14,7 @@ pub(super) fn in_step(git_program: PathBuf) -> Two {
 }
 
 /// Removes everything of the register from the remote, as `git push --mirror` from a clone without the store's refs does.
-pub(super) fn mirror(two: &Two) {
+pub fn mirror(two: &Two) {
     git(&two.b.code, &["push", "-q", "--mirror", &two.remote]);
     assert!(two.refs().is_empty());
 }

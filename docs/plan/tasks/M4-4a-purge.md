@@ -120,6 +120,8 @@ a. *Finding 1*: the advice for a pack that only others need (`crates/cli/src/rep
 b. *Finding 3*: a test for the sentence that is left out when only others need the pack ("which then says what is lost, if anything is"): the auditor's break `says-verify` must die.
 c. *Finding 2* (**held open, build nothing yet**): two runs of `repair --nothing-running` delete a commit that a ref in the way (D35) or a strange ref under `refs/register/tmp/` named, when the pack that holds it was refused. The rule comes from round 7c of the model `store` and is sent as a follow-up. The auditor's reproduction is `.work/_scratch/audit-m44a-r6/d35.sh` (read it, do not change it).
 
+Point 14b is taken back by DECISIONS D101.
+
 ## Out of scope
 
 `scrub` (M4-4b), removing anything from a forge's own storage, the agent's session file, `status` and `doctor` beyond the one count.
