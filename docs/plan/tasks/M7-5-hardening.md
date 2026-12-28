@@ -224,6 +224,7 @@ Must not change: formats (`docs/spec/FORMATS.md` is the architect's: a format qu
 131. **`forge comment` that created its comment and then cannot list the comments again** ends with status 2 and does not say that it created one (M5-10a, second pass). The next run finds it.
 132. **The advice about a forge names one key** (report of M7-5b). Two sentences in `crates/host/src/forge.rs` (an answer or headers that are too large) say "Check with register.forge"; they are to name the key that holds for that remote.
 133. **`shown_url` and a `/` too many** (report of M7-5a, read in the code only). `https:///ada:pw@host/x` is shown whole. What a person types is safe; the URL of a configured remote in `share` and `sync` is not. A test first.
+134. **A ref in the way of one session holds back a whole round of the drain** (model `store`, round 7c, read and not run). A round is one transaction, so when Git refuses one ref every event of the round that needs a record counts as failed, and after three drains they are set aside until the next `repair`. Nothing is lost and `status` shows it. A drain could look for the refs in the way before it plans, and leave out only what they block.
 
 ## Out of scope
 New commands or flags. Performance work (M7-1). Linux (M7-4).
