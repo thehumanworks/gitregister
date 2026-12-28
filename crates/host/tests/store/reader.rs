@@ -445,6 +445,60 @@ fn a_reader_that_ends_is_followed_by_another() {
     }
 }
 
+// REQ-NFR-005, REQ-NFR-008: a Git that ends within an answer, or closes its output there, gives what it printed and its status,
+// whether the answer is small or so large that the reader pauses in it. It is not asked again.
+#[test]
+fn an_answer_that_is_not_whole_is_told_with_the_status() {
+    const COUNT: usize = 60_000;
+    let git = &gits()[0];
+    for lines in [0, 1, 100, 1_000, 50_000] {
+        for (end, status) in [
+            ("exit 3", Ok(3)),
+            ("exit 0", Ok(0)),
+            ("kill -s KILL $$", Err(9)),
+            ("exec >&-; sleep 0.1; exit 4", Ok(4)),
+        ] {
+            let noted = Noted::new("sha1", git);
+            let blob = noted.blob("x");
+            let line = format!("{blob} blob 1\n");
+            let been = noted.fixture.dir.at("been");
+            let bin = noted.path.split(':').next().unwrap();
+            // The first one that is asked about objects prints some lines and a part of one, a few at a time.
+            let script = format!(
+                "#!/bin/sh
+                case \"$*\" in *' cat-file '*)
+                    if [ ! -e '{been}' ]; then
+                        : > '{been}'; yes '{}' | head -n {lines}; printf 01234567; {end}
+                    fi;;
+                esac
+                exec '{}' \"$@\"
+                ",
+                line.trim_end(),
+                git.display()
+            );
+            put_program(format!("{bin}/git"), script, 0o755);
+            let mut host = noted.host();
+            let output = ask(&mut host, FACTS, &format!("{blob}\n").repeat(COUNT));
+            match status {
+                Ok(status) => {
+                    let stdout = [line.repeat(lines), "01234567".to_string()].concat();
+                    let expected = Output {
+                        status,
+                        stdout: stdout.into_bytes(),
+                        stderr: Vec::new(),
+                    };
+                    assert!(output == Ok(expected), "{lines} lines, then {end}");
+                }
+                Err(signal) => {
+                    let program = "git".to_string();
+                    assert_eq!(output, Err(HostError::Killed { program, signal }));
+                }
+            }
+            assert_eq!(answer(&mut host, FACTS, &blob), line);
+        }
+    }
+}
+
 // REQ-NFR-008: a Git that gave every answer and then ended, without having taken the question whole, is not asked again.
 #[test]
 fn a_reader_that_lost_its_input_is_followed_by_another() {

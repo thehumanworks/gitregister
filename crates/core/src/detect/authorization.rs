@@ -9,7 +9,7 @@ const MAX_SCHEME: usize = 20;
 
 pub(super) fn find(unit: &Unit) -> Vec<Finding> {
     let mut found = Vec::new();
-    for gap in &unit.gaps {
+    for gap in unit.gaps() {
         let mut stop = Memo::new();
         // The last stop that was seen, and where a value ends that stops there.
         let mut known = None;
@@ -62,7 +62,7 @@ fn value_end(gap: &Gap, stop: usize) -> usize {
 
 /// The credential in the string that a JSON object holds under `authorization`.
 pub(super) fn find_in_member(unit: &Unit) -> Option<Finding> {
-    let gap = unit.gaps.first()?;
+    let gap = &unit.first;
     credential(gap, Value::new(gap, 0, gap.text.len()))
 }
 

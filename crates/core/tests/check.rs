@@ -577,6 +577,27 @@ fn signed_by_the_outcome_of_each_published_commit() {
     assert_eq!((verdict.checked, verdict.result()), (0, NotChecked));
 }
 
+// REQ-FORGE-003, REQ-LEDGER-006: what one remote leaves out is neither counted nor wrong there, and is judged for another one.
+#[test]
+fn signed_asks_nothing_of_a_commit_that_is_left_out() {
+    let ledger = |remote: &str, first: Signature| RemoteLedger {
+        remote: remote.to_string(),
+        history: History::Whole(vec![(commit(2), Signature::Accepted), (commit(1), first)]),
+    };
+    let origin = ledger("origin", Signature::LeftOut);
+    let verdict = signed(&range(vec![]), std::slice::from_ref(&origin));
+    assert_eq!((verdict.checked, verdict.result()), (1, Holds));
+    let verdict = signed(
+        &range(vec![]),
+        &[origin, ledger("fork", Signature::NotSigned)],
+    );
+    assert_eq!((verdict.checked, verdict.result()), (3, Violated));
+    let [failure] = &verdict.failures[..] else {
+        panic!("{:?}", verdict.failures);
+    };
+    assert_eq!(failure.remote.as_deref(), Some("fork"));
+}
+
 // REQ-FORGE-003: a part of a history gives no verdict, and a list without any commit is not the whole of one.
 #[test]
 fn signed_does_not_judge_a_history_that_was_not_read() {

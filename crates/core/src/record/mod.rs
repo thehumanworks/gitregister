@@ -25,7 +25,6 @@ pub use session::{
 
 use register_kernel::canonical::{self, Value};
 use register_kernel::names::{self, LedgerPath};
-use register_kernel::sha256::hex_digest;
 
 use crate::ids::{CommitId, RecordId, SessionKey};
 use fields::{Fields, int, parsed, text};
@@ -58,7 +57,12 @@ impl Record {
             Body::Tombstone(tombstone) => tombstone.to_value(),
         };
         let bytes = canonical::encode(&value).map_err(|_| RecordError::NO_CANONICAL_FORM)?;
-        let id = RecordId::new(&hex_digest(&bytes)).ok_or(RecordError::NO_CANONICAL_FORM)?;
+        Record::of(body, bytes)
+    }
+
+    /// The record of `body`, which `bytes` is the canonical form of.
+    fn of(body: Body, bytes: Vec<u8>) -> Result<Record, RecordError> {
+        let id = RecordId::of(&bytes);
         let record = id.as_str();
         let path = names::ledger_path(match &body {
             Body::Link(link) => LedgerPath::Link {
@@ -156,7 +160,8 @@ pub fn parse(bytes: &[u8]) -> Result<Parsed, RecordError> {
             return Ok(Parsed::Unknown { t, v, key });
         }
     };
-    Record::new(body).map(Parsed::Known)
+    // `decode` takes only canonical bytes, and what `read` takes of a value is all of it. So they need not be made again.
+    Record::of(body, bytes.to_vec()).map(Parsed::Known)
 }
 
 /// What every record of every type and version has.

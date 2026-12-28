@@ -1,6 +1,8 @@
 //! `verify` and the signatures of what was published. The commits are made with plain Git and keys of the test, and each
 //! check runs with both versions of Git.
 
+mod from;
+
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -8,6 +10,8 @@ use std::process::{Command, Output};
 use register_core::ids::CommitId;
 use register_core::json::Json;
 use register_kernel::names::{LEDGER_REF, remote_ledger_ref};
+
+use from::{advice, after_signed};
 
 use super::{Planted, below, of, results};
 use crate::disturbed::Disturbed;
@@ -35,6 +39,8 @@ struct Signed {
 struct Looked {
     ran: Ran,
     asked: Vec<String>,
+    /// Every command of Git.
+    commands: Vec<String>,
 }
 
 impl Looked {
@@ -177,7 +183,12 @@ impl Signed {
         }
         let mut asked: Vec<String> = asked.collect();
         asked.sort();
-        Looked { ran, asked }
+        let commands = machine.git;
+        Looked {
+            ran,
+            asked,
+            commands,
+        }
     }
 
     fn note(&self) -> String {
@@ -300,6 +311,8 @@ fn an_unsigned_commit_fails_until_it_is_gone() {
                 stranger.as_str()
             ),
             FOR_GOOD.to_string(),
+            after_signed("fork", &bare),
+            after_signed("origin", &bare),
             format!("  To see why Git does not accept one, run here: {command}"),
         ];
         for _ in 0..2 {
@@ -336,7 +349,13 @@ fn an_unsigned_commit_fails_until_it_is_gone() {
         let looked = signed.run(&["verify", "--require-signed"]);
         assert_eq!(
             below(&looked.ran),
-            ["signatures: 1 problem", &lines[1], &lines[3]]
+            [
+                "signatures: 1 problem",
+                &lines[1],
+                &lines[3],
+                &lines[4],
+                &lines[5]
+            ]
         );
         for remote in ["origin", "fork"] {
             signed.publish(remote, &first);
@@ -494,6 +513,7 @@ fn a_signature_program_that_is_missing_is_no_verdict() {
                 first.as_str()
             ),
             FOR_GOOD.to_string(),
+            advice("fork", &bare),
         ];
         assert_eq!(below(&looked.ran), lines);
     });
@@ -568,12 +588,14 @@ fn ten_commits_are_named_and_the_rest_is_counted() {
     for _ in 0..12 {
         last = Some(signed.commit(None, last.as_ref()));
     }
-    signed.publish("origin", &last.unwrap());
+    let last = last.unwrap();
+    signed.publish("origin", &last);
     let ran = signed.run(&["verify", "--require-signed"]).ran;
     let lines = below(&ran);
-    assert_eq!(lines.len(), 13, "{}", ran.out);
+    assert_eq!(lines.len(), 14, "{}", ran.out);
     assert_eq!(lines[0], "signatures: 12 problems");
-    assert_eq!(lines[11..], ["  and 2 more", FOR_GOOD]);
+    let advice = advice("origin", &last);
+    assert_eq!(lines[11..], ["  and 2 more", FOR_GOOD, &advice]);
     let document = signed
         .run(&["verify", "--require-signed", "--json"])
         .ran

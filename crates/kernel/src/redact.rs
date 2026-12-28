@@ -108,27 +108,19 @@ pub fn replace(text: &str, spans: &[Span<'_>]) -> Result<Redacted, SpanError> {
             return Err(SpanError { index, problem });
         }
     }
-    let mut spans = merge(spans).into_iter();
-    let mut next = spans.next();
     let mut bytes = Vec::new();
     let mut count: u32 = 0;
-    for (at, &byte) in text.as_bytes().iter().enumerate() {
-        // Merged spans do not touch, so the one after a span that ends here starts later.
-        if next.is_some_and(|span| span.end == at) {
-            next = spans.next();
-        }
-        match next {
-            Some(span) if span.start <= at => {
-                if span.start == at {
-                    bytes.extend(b"[REDACTED:");
-                    bytes.extend(span.kind.as_bytes());
-                    bytes.push(b']');
-                    count = count.saturating_add(1);
-                }
-            }
-            _ => bytes.push(byte),
-        }
+    // What follows the last marker. Merged spans come in order and lie in the text, so there always is a part to copy.
+    let mut from = 0;
+    for span in merge(spans) {
+        bytes.extend_from_slice(text.as_bytes().get(from..span.start).unwrap_or_default());
+        bytes.extend_from_slice(b"[REDACTED:");
+        bytes.extend_from_slice(span.kind.as_bytes());
+        bytes.push(b']');
+        count = count.saturating_add(1);
+        from = span.end;
     }
+    bytes.extend_from_slice(text.as_bytes().get(from..).unwrap_or_default());
     Ok(Redacted { bytes, count })
 }
 
@@ -252,7 +244,14 @@ impl Assembler {
     /// Appends the string of `json_string` up to the first part that has no room.
     fn quoted(&mut self, piece: &Redacted) -> Result<(), AssembleError> {
         self.append(b"\"", 0)?;
-        for &byte in &piece.bytes {
+        let mut rest = piece.bytes.as_slice();
+        // Everything up to the next byte that needs an escape stands for itself.
+        while let Some(at) = rest.iter().position(|&byte| must_escape(byte)) {
+            let (plain, others) = rest.split_at_checked(at).unwrap_or((rest, &[]));
+            self.append(plain, 0)?;
+            let Some((&byte, after)) = others.split_first() else {
+                break;
+            };
             match byte {
                 b'"' => self.append(b"\\\"", 0)?,
                 b'\\' => self.append(b"\\\\", 0)?,
@@ -261,13 +260,14 @@ impl Assembler {
                 b'\n' => self.append(b"\\n", 0)?,
                 b'\r' => self.append(b"\\r", 0)?,
                 b'\t' => self.append(b"\\t", 0)?,
-                0x00..=0x1f => {
+                _ => {
                     self.append(b"\\u00", 0)?;
                     self.append(hex::encode(&[byte]).as_bytes(), 0)?;
                 }
-                _ => self.append(&[byte], 0)?,
             }
+            rest = after;
         }
+        self.append(rest, 0)?;
         self.append(b"\"", piece.count)
     }
 
@@ -280,6 +280,11 @@ impl Assembler {
         self.output.count = self.output.count.saturating_add(count);
         Ok(())
     }
+}
+
+/// True for a byte that a JSON string holds only behind a backslash.
+fn must_escape(byte: u8) -> bool {
+    matches!(byte, b'"' | b'\\' | 0x00..=0x1f)
 }
 
 /// True for a byte that JSON has outside its strings, but for spaces.

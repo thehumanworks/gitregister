@@ -5,11 +5,9 @@
 mod show;
 mod signatures;
 
-use std::collections::BTreeSet;
-
 use register_core::ids::CommitId;
 use register_core::verify::{
-    Contents, History, Outcome, Reason, Signatures, StateFile, Structure, Verified, is_verified,
+    Contents, History, Outcome, Reason, StateFile, Structure, Verified, is_verified,
 };
 use register_host::{Earlier, Host, Layout, Limits, Store, StoreError};
 use register_kernel::limits::MAX_CANONICAL_BYTES;
@@ -19,6 +17,7 @@ use crate::advice;
 use crate::machine::Machine;
 use crate::output::Answer;
 use crate::place::enter_store;
+use signatures::Looked;
 
 /// What the person asks for.
 pub struct Asked {
@@ -62,7 +61,7 @@ struct Report<'r> {
     since: &'r Since,
     /// Whether it could be noted up to where everything was good.
     is_noted: bool,
-    signatures: &'r Signatures,
+    signatures: &'r Looked,
     content: &'r Contents<'r>,
     layout: &'r Layout,
     /// What could not be found out, and what to do about it.
@@ -91,9 +90,8 @@ fn verify(machine: &mut impl Machine, asked: &Asked, program: &str) -> Result<An
         Some(StateFile::Known(known)) => Some(known),
         _ => None,
     };
-    let accepted = known.map(|known| known.signed.clone()).unwrap_or_default();
     let of_signatures = match asked.needs_signatures {
-        true => signatures::Asked::Yes,
+        true => signatures::asked_for(machine, program),
         false => signatures::asked(machine, program),
     };
 
@@ -127,13 +125,10 @@ fn verify(machine: &mut impl Machine, asked: &Asked, program: &str) -> Result<An
         (_, reason) => History::without_ledger(reason.unwrap_or(Reason::NothingRecorded)),
     };
 
-    let earlier = match asked.is_full {
-        true => BTreeSet::new(),
-        false => accepted.clone(),
-    };
-    let looked = signatures::look(&mut store, of_signatures, &earlier).map_err(of_store)?;
+    let earlier = known.filter(|_| !asked.is_full);
+    let looked = signatures::look(&mut store, of_signatures, earlier, program);
+    let looked = looked.map_err(of_store)?;
     let problem = looked.problem(&layout, program);
-    let signatures = looked.found;
 
     let is_ours = note.as_ref().is_some_and(|note| *note != StateFile::Newer);
     let outcomes = [structure.outcome(), history.outcome(), content.outcome()];
@@ -148,17 +143,27 @@ fn verify(machine: &mut impl Machine, asked: &Asked, program: &str) -> Result<An
         // Without the ledger nothing is noted, and what is noted of it stays with the signatures of today.
         false => known.filter(|_| !is_lost).map(|known| &known.commit),
     };
-    let signed = match signatures.outcome() {
+    let (signed, signed_from) = match looked.found.outcome() {
         // Only what this check began from, so that the note does not grow and a remote that is gone leaves it.
-        Outcome::Pass | Outcome::NotChecked(Reason::NothingPublished) => looked.published,
+        Outcome::Pass | Outcome::NotChecked(Reason::NothingPublished) => {
+            (looked.published.clone(), looked.from.clone())
+        }
         // The next check says it again: a plain one because it begins where this one did, a full one because it begins at
         // the start.
-        Outcome::Fail if asked.is_full => BTreeSet::new(),
-        Outcome::Fail | Outcome::NotChecked(_) => accepted,
+        Outcome::Fail if asked.is_full => Default::default(),
+        // The two belong together, whatever is left out now.
+        Outcome::Fail | Outcome::NotChecked(_) => known
+            .map(|known| (known.signed.clone(), known.signed_from.clone()))
+            .unwrap_or_default(),
     };
     // What a newer version wrote is not replaced.
     let commit = commit.filter(|_| note != Some(StateFile::Newer)).cloned();
-    let new = commit.and_then(|commit| Verified { commit, signed }.encode());
+    let new = commit.map(|commit| Verified {
+        commit,
+        signed,
+        signed_from,
+    });
+    let new = new.and_then(|new| new.encode());
     let is_noted = match new.filter(|new| read.as_ref().ok() != Some(new)) {
         // Without the lock: two runs at once can only note commits that were checked.
         Some(bytes) => machine.write_file_atomic(&path, &bytes).is_ok(),
@@ -169,7 +174,7 @@ fn verify(machine: &mut impl Machine, asked: &Asked, program: &str) -> Result<An
         history: &history,
         since: &since,
         is_noted,
-        signatures: &signatures,
+        signatures: &looked,
         content: &content,
         layout: &layout,
         problem,

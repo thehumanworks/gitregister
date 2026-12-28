@@ -29,35 +29,41 @@ pub struct Verified {
     /// The ledger commits of remotes whose signatures were accepted, with those of every commit before them: at most one
     /// for each remote.
     pub signed: BTreeSet<CommitId>,
+    /// The commits up to which none was asked for then (REQ-LEDGER-006). What is said of `signed` is not said of these and
+    /// those before them, and it counts only while the same ones are named.
+    pub signed_from: BTreeSet<CommitId>,
 }
 
 /// The keys of the file.
-const KEYS: [&str; 4] = ["commit", "signed", "t", "v"];
+const KEYS: [&str; 5] = ["commit", "signed", "signedFrom", "t", "v"];
 
 impl Verified {
-    /// The canonical bytes of the file. There are always some: the kernel refuses no object of three short values, and the
-    /// signed commits are left out when there are more than a file can have.
+    /// The canonical bytes of the file. There are always some: the kernel refuses no object of three short values, and what
+    /// was signed is left out when there is more of it than a file can have.
     pub fn encode(&self) -> Option<Vec<u8>> {
-        self.bytes(&self.signed)
-            .or_else(|| self.bytes(&BTreeSet::new()))
+        let empty = BTreeSet::new();
+        self.bytes(&self.signed, &self.signed_from)
+            .or_else(|| self.bytes(&empty, &empty))
     }
 
-    fn bytes(&self, signed: &BTreeSet<CommitId>) -> Option<Vec<u8>> {
+    fn bytes(&self, signed: &BTreeSet<CommitId>, from: &BTreeSet<CommitId>) -> Option<Vec<u8>> {
         let text = |text: &str| Value::Str(text.to_string());
         let mut members = BTreeMap::from([
             ("t".to_string(), text("verified")),
             ("v".to_string(), Value::Int(1)),
             ("commit".to_string(), text(self.commit.as_str())),
         ]);
-        if !signed.is_empty() {
-            let ids = signed.iter().map(|id| text(id.as_str()));
-            members.insert("signed".to_string(), Value::Array(ids.collect()));
+        // Without the first the second says nothing.
+        let lists = [("signed", signed), ("signedFrom", from)];
+        for (key, ids) in lists.into_iter().take_while(|(_, ids)| !ids.is_empty()) {
+            let ids = ids.iter().map(|id| text(id.as_str()));
+            members.insert(key.to_string(), Value::Array(ids.collect()));
         }
         canonical::encode(&Value::Object(members)).ok()
     }
 
-    /// What the bytes of the file say. A list of signed commits that is not in order says that none is accepted yet, and
-    /// takes nothing from the rest.
+    /// What the bytes of the file say. A list that is not in order says that no signature is accepted yet, and takes nothing
+    /// from the rest.
     pub fn parse(bytes: &[u8]) -> StateFile<Verified> {
         let read = |value: &Value| {
             let Value::Object(members) = value else {
@@ -65,10 +71,16 @@ impl Verified {
             };
             let is_known = members.keys().all(|key| KEYS.contains(&key.as_str()));
             let commit = CommitId::new(value.get("commit")?.as_str()?)?;
-            let signed = value.get("signed").and_then(read_signed);
-            is_known.then(|| Verified {
+            let from = match value.get("signedFrom") {
+                Some(from) => read_ids(from),
+                None => Some(BTreeSet::new()),
+            };
+            let signed = value.get("signed").and_then(read_ids).zip(from);
+            let (signed, signed_from) = signed.unwrap_or_default();
+            is_known.then_some(Verified {
                 commit,
-                signed: signed.unwrap_or_default(),
+                signed,
+                signed_from,
             })
         };
         open(bytes, "verified", read)
@@ -76,7 +88,7 @@ impl Verified {
 }
 
 /// Commit IDs that are sorted and without doubles.
-fn read_signed(value: &Value) -> Option<BTreeSet<CommitId>> {
+fn read_ids(value: &Value) -> Option<BTreeSet<CommitId>> {
     let Value::Array(items) = value else {
         return None;
     };

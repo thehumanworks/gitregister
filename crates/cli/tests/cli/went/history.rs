@@ -1,4 +1,4 @@
-//! The same for `blame`, `why` and `resolve`. None of them is one of the commands that make a register, also not when
+//! The same for `blame`, `why`, `stats`, `export` and `resolve`. None of them is one of the commands that make a register, also not when
 //! `resolve` has something to write (ARCHITECTURE section 4.1).
 
 use std::cell::Cell;
@@ -11,11 +11,14 @@ use crate::drain::{CLAUDE, CLAUDE_ID, claude};
 use crate::{real, resolve, run_on};
 
 /// `resolve --write` has a session to record here, and with `--accept-candidates` two.
-const COMMANDS: [&[&str]; 9] = [
+const COMMANDS: [&[&str]; 12] = [
     &["blame", "f"],
     &["blame", "HEAD", "f", "--json"],
     &["why", "f:1"],
     &["why", "HEAD", "f:1", "--json"],
+    &["stats"],
+    &["stats", "--json"],
+    &["export", "--format", "agent-trace"],
     &["resolve", "HEAD"],
     &["resolve", "HEAD", "--json"],
     &["resolve", "HEAD", "--write"],
