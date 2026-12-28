@@ -29,13 +29,13 @@ pub use discover::{GitVersion, HookPlace, Layout, OLDEST_GIT, ObjectFormat};
 pub use environment::{LOCAL_ENV_VARS, Mode, OWN_GIT};
 pub use error::HostError;
 pub use files::MAX_DIR_ENTRIES;
-pub use host::{DirEntry, EntryKind, Host, Listing, Locked, Metadata, Output, Repo};
+pub use host::{DirEntry, EntryKind, Host, Listing, Locked, Metadata, Output, PATIENCE, Repo};
 pub use process::MAX_OUTPUT_BYTES;
 pub use random::random_bytes;
 pub use real::RealHost;
 pub use store::Removal;
 pub use store_io::{
     Applied, Damage, Drafted, Earlier, Heads, HeldSnapshot, InTheWay, LedgerPart, Leftover,
-    Leftovers, Limits, Object, ObjectKind, OfRemote, Packed, ReadSession, SessionContent,
-    SessionManifests, SnapshotFiles, Store, StoreError, Tidied,
+    Leftovers, Limits, NotSigned, Object, ObjectKind, OfRemote, Packed, Published, ReadSession,
+    SessionContent, SessionManifests, Signed, SnapshotFiles, Store, StoreError, Tidied,
 };

@@ -12,7 +12,7 @@ use crate::import::EXAMPLE;
 use crate::{Fixture, everything, real, run_on, write};
 
 /// The names, and whether each is a directory. The empty one is `register` itself.
-const NAMES: [(&str, bool); 10] = [
+const NAMES: [(&str, bool); 11] = [
     ("", true),
     ("store.git", true),
     ("state", true),
@@ -20,6 +20,7 @@ const NAMES: [(&str, bool); 10] = [
     ("state/sessions", true),
     ("events", true),
     ("events/failed", true),
+    ("signing", true),
     ("lock", false),
     ("log", false),
     ("log.1", false),
@@ -40,7 +41,12 @@ fn linked(name: &str, is_directory: bool, leads: Leads) -> (Fixture, String) {
     let fixture = Fixture::with_store("sha1");
     fixture.put(EXAMPLE);
     let register = fixture.register();
-    for directory in ["state/captured", "state/sessions", "events/failed"] {
+    for directory in [
+        "state/captured",
+        "state/sessions",
+        "events/failed",
+        "signing",
+    ] {
         fs::create_dir_all(format!("{register}/{directory}")).unwrap();
     }
     let link = format!("{register}/{name}");

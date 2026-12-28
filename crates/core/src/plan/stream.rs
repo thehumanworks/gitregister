@@ -12,7 +12,7 @@ use super::{File, Run, SessionCommit, StorePlan, TempRef, Transcript};
 use crate::ids::CommitId;
 
 /// The author and the committer of a ledger commit (FORMATS section 3, "The commit").
-const WRITER: &str = "gitregister <gitregister@localhost>";
+pub(crate) const WRITER: &str = "gitregister <gitregister@localhost>";
 
 /// The objects of a plan on their way into the store. It has no `Debug`, because it holds transcripts.
 #[derive(Clone)]

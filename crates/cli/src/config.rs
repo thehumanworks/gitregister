@@ -53,7 +53,7 @@ pub enum ConfigError {
 }
 
 impl ConfigError {
-    fn unusable(key: &str, problem: impl ToString) -> ConfigError {
+    pub fn unusable(key: &str, problem: impl ToString) -> ConfigError {
         let (key, problem) = (key.to_string(), problem.to_string());
         ConfigError::Unusable { key, problem }
     }
@@ -114,8 +114,8 @@ fn setting_of(key: &str, printed: &[u8]) -> Result<Option<Setting>, ConfigError>
     found
 }
 
-/// What Git prints of the keys that match: see [`from_entries`].
-fn entries(host: &mut impl Host, keys: &str) -> Result<Vec<u8>, ConfigError> {
+/// What Git prints of the keys that match: each entry is the key, a line feed and the value, or the key alone, and a NUL.
+pub fn entries(host: &mut impl Host, keys: &str) -> Result<Vec<u8>, ConfigError> {
     printed(host, &["config", "--get-regexp", "-z", keys])
 }
 

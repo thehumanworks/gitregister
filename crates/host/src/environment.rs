@@ -7,6 +7,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use register_core::ids::Time;
+use register_core::sync::sign::writer;
 use register_core::sync::transport::Operation;
 
 use crate::Layout;
@@ -58,6 +60,9 @@ const PATHS_MEAN: [&str; 4] = [
     "GIT_NOGLOB_PATHSPECS",
     "GIT_ICASE_PATHSPECS",
 ];
+
+/// Names the directory in which Git has its objects.
+const OBJECTS: &str = "GIT_OBJECT_DIRECTORY";
 
 /// Names directories that Git also looks for objects in.
 const ALTERNATES: &str = "GIT_ALTERNATE_OBJECT_DIRECTORIES";
@@ -122,16 +127,62 @@ impl Environment {
     }
 
     /// The same for a transport command (ARCHITECTURE section 5.5), which has the objects of the store within reach. The
-    /// variables for the object directories are set here and in [`Environment::for_store_and_code`], and nowhere else, to
-    /// the two directories of the repository that was found.
+    /// variables for the object directories are set here, for the commands about a signature and in
+    /// [`Environment::for_store_and_code`], and nowhere else, to the two directories of the repository that was found and to that
+    /// of a run that signs.
     pub(crate) fn for_transport(
         &self,
         command: &mut Command,
         operation: Operation,
         layout: &Layout,
     ) {
+        self.without_traces(command);
+        // Why a remote gave no answer is in Git's message.
+        command.env("LC_ALL", "C");
+        if operation == Operation::Look {
+            return;
+        }
+        // Git reads the objects of both, and writes to the store alone. A push writes none, but for an old Git in a partial
+        // clone: it does not know `GIT_NO_LAZY_FETCH`, and fetches what it lacks of the old value of a ref.
+        with_objects(command, &store_objects(layout));
+        if operation != Operation::FetchAlone {
+            command.env(ALTERNATES, one_path(&code_objects(layout)));
+        }
+    }
+
+    /// For the command that makes the signed commit (ARCHITECTURE section 5.5, "Signing"). Everything that the user's Git
+    /// signs with stays: `HOME`, `GNUPGHOME`, `GPG_TTY`, `SSH_AUTH_SOCK`, `SSH_ASKPASS`, `DISPLAY`, the language of a
+    /// question, and whatever an agent of the user reads. What goes is what ties Git to a repository. The author and the
+    /// committer are fixed, so nothing of the user gets into the commit but the signature. `directory` is that of the run: the
+    /// one place where Git finds the tree and the parent, and where the commit goes. Nobody else writes or tidies there, so what
+    /// happens in the store while a key waits is no failure of the key (DECISIONS D99).
+    pub(crate) fn for_signing(&self, command: &mut Command, directory: &str, at: Time) {
+        self.without_traces(command);
+        with_objects(command, directory);
+        let (name, email) = writer();
+        for who in ["AUTHOR", "COMMITTER"] {
+            command
+                .env(format!("GIT_{who}_NAME"), name)
+                .env(format!("GIT_{who}_EMAIL"), email)
+                .env(
+                    format!("GIT_{who}_DATE"),
+                    format!("@{} +0000", at.seconds()),
+                );
+        }
+    }
+
+    /// For the command that checks a signature: the user's keys and trust, and the commits of the store alone.
+    pub(crate) fn for_signature_check(&self, command: &mut Command, layout: &Layout) {
+        self.without_traces(command);
+        with_objects(command, &store_objects(layout));
+        // That the program could not be run is in Git's message.
+        command.env("LC_ALL", "C");
+    }
+
+    /// For a command on the code repository whose standard error is shown, stored or read: like the others there, and without
+    /// the traces of Git, which go there too. A trace has the headers of a request in it.
+    fn without_traces(&self, command: &mut Command) {
         self.for_code(command);
-        // What such a command writes to standard error is shown and stored, and a trace has the headers of a request in it.
         let traces = self.given.keys().filter(|name| {
             *name == "GIT_CURL_VERBOSE" || name.as_encoded_bytes().starts_with(b"GIT_TRACE")
         });
@@ -143,29 +194,22 @@ impl Environment {
         for trace in ["GIT_TRACE2", "GIT_TRACE2_EVENT", "GIT_TRACE2_PERF"] {
             command.env(trace, "0");
         }
-        // Why a remote gave no answer is in Git's message.
-        command.env("LC_ALL", "C");
-        if operation == Operation::Look {
-            return;
-        }
-        // Git reads the objects of both, and writes to the store alone. A push writes none, but for an old Git in a partial
-        // clone: it does not know `GIT_NO_LAZY_FETCH`, and fetches what it lacks of the old value of a ref.
-        command.env(
-            "GIT_OBJECT_DIRECTORY",
-            format!("{}/objects", layout.store()),
-        );
-        if operation != Operation::FetchAlone {
-            command.env(ALTERNATES, one_path(&code_objects(layout)));
-        }
-        // The shallow file of a clone can name a commit of the ledger, when somebody fetched it by hand. Git then takes its
-        // history for absent. An empty name stands for no such file.
-        command.env("GIT_SHALLOW_FILE", "");
     }
 
     /// For the store, with the objects of the code repository within reach.
     pub(crate) fn for_store_and_code(&self, command: &mut Command, layout: &Layout) {
         self.for_store(command);
         command.env(ALTERNATES, one_path(&code_objects(layout)));
+    }
+
+    /// For the store, with the directory of a run that signs as the place for objects. With `from` those of the store are within
+    /// reach, to be copied.
+    pub(crate) fn for_own(&self, command: &mut Command, directory: &str, from: Option<&Layout>) {
+        self.for_store(command);
+        command.env(OBJECTS, directory);
+        if let Some(layout) = from {
+            command.env(ALTERNATES, one_path(&store_objects(layout)));
+        }
     }
 
     /// For other programs and for this binary in the background: as given, without what ties it to a repository and without
@@ -216,6 +260,20 @@ impl Environment {
             .map(|dir| dir.join(program))
             .find(|path| is_executable(path))
     }
+}
+
+/// Has a Git on the code repository read and write its objects in another directory.
+fn with_objects(command: &mut Command, directory: &str) {
+    command
+        .env(OBJECTS, directory)
+        // The shallow file of a clone can name a commit of the ledger, when somebody fetched it by hand. Git then takes its
+        // history for absent. An empty name stands for no such file.
+        .env("GIT_SHALLOW_FILE", "");
+}
+
+/// Where the store has its objects.
+fn store_objects(layout: &Layout) -> String {
+    format!("{}/objects", layout.store())
 }
 
 /// Where the code repository has its objects.
