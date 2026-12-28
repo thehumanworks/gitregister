@@ -885,6 +885,19 @@ fn a_dry_run_writes_nothing() {
         one.forge.take_writes();
         let json = one.json(&["7", "--dry-run"]);
         assert_eq!(json.at("action").text(), "replaced");
+        let without = "The same command without --dry-run writes.";
+        one.run(&["7", "--dry-run"]).ok().says(without);
+        // Where nothing is to be written, nothing says that the command would write.
+        one.run(&["7"]).ok();
+        let run = one.run(&["7", "--dry-run"]);
+        run.ok().says("has this text already.").hides(without);
+        // Only a second comment is to go.
+        one.forge.post(ACCOUNT, false, FIRST_LINE);
+        one.forge.take_writes();
+        let run = one.run(&["7", "--dry-run"]);
+        run.ok()
+            .says("It would delete 1 further comment of its own there.")
+            .says(without);
         assert_eq!(one.forge.take_writes(), [""; 0]);
     }
 }
@@ -1331,6 +1344,29 @@ fn a_withdrawal_counts_when_the_remote_is_shared_with() {
     assert_eq!(records(), 3);
     one.repo.register(&["share", "origin", "none"]).ok();
     assert_eq!(records(), 1);
+}
+
+// REQ-FORGE-001, REQ-FORGE-002, REQ-SYNC-001, DECISIONS D91 point 3: a tombstone goes to a remote that has any record of its session,
+// also one about a commit that is not of the request. The number is the same whether the comment that is there makes the run
+// read more of the ledger or not. Otherwise a run would leave its own text for a larger number that it had itself.
+#[test]
+fn a_tombstone_counts_whatever_else_is_read() {
+    let one = Request::new(OWN[1]);
+    let elsewhere = "9".repeat(40);
+    let link = link_record(&elsewhere, NAMED, AT, AGENT);
+    one.repo.store().add_records(&[link]);
+    is_shared(&one.repo);
+    one.repo.register(&["share", "origin", "ledger"]).ok();
+    one.repo.store().add_records(&[tombstone(NAMED, None)]);
+    one.repo.register(&["private", NAMED]).ok();
+    // The link of the first commit, and the tombstone.
+    assert_eq!(one.json(&["7", "--dry-run"]).at("records").number(), 2);
+    let changed = format!("{}\nchanged", one.dry_body());
+    one.forge.post(ACCOUNT, false, &changed);
+    let json = one.json(&["7"]);
+    assert_eq!(json.at("action").text(), "replaced");
+    assert_eq!(json.at("records").number(), 2);
+    assert_eq!(one.action(), did("unchanged", 0));
 }
 
 // REQ-FORGE-001, REQ-FORGE-002, REQ-PRIV-004, DECISIONS D91 point 5: both comments that stay show the link, and a third is of a newer

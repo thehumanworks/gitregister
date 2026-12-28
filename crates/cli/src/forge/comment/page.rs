@@ -51,7 +51,15 @@ pub fn lines(done: &Done, asked: &Asked<'_>, program: &str) -> Vec<Safe> {
         ));
     }
     if asked.is_dry {
-        lines.push("Nothing was written. The same command without --dry-run writes.".to_string());
+        let would_write = match done.end.action {
+            Action::Created | Action::Replaced => true,
+            Action::Unchanged | Action::Left => done.end.deleted > 0,
+        };
+        let more = match would_write {
+            true => " The same command without --dry-run writes.",
+            false => "",
+        };
+        lines.push(format!("Nothing was written.{more}"));
     }
     if done.has_unknown_classes {
         lines.push(UNKNOWN_CLASSES.to_string());

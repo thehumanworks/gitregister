@@ -1589,6 +1589,30 @@ fn the_pages_are_read_back() {
     assert_eq!(end.found.unwrap().id, 101);
 }
 
+// REQ-FORGE-001, REQ-FORGE-002: the way to the last page only counts them. The comment that it saw there is deleted before the
+// reading that counts, so a new one is created, and none is said to have the text already.
+// model: Comment.ACommentIsThere
+#[test]
+fn a_comment_that_goes_between_the_two_readings_is_not_there() {
+    let mut there: Vec<Comment> = (1..=101).map(|id| posted(id, "x")).collect();
+    there[0].body = made().body;
+    let pages = [&there[..100], &there[100..], &[], &there[1..]];
+    let mut next = begin(7, Bounds::OF_A_RUN);
+    for one in pages {
+        let Next::Read(reading) = next else {
+            panic!("it reads on");
+        };
+        next = reading.read(page(one.to_vec()));
+    }
+    let Next::Make(making) = next else {
+        panic!("it has read all");
+    };
+    let Next::Send(sending) = making.made(made()) else {
+        panic!("nothing is sent");
+    };
+    assert_eq!(sending.write(), Write::Create);
+}
+
 // REQ-FORGE-001, REQ-FORGE-002, DECISIONS D81 point 4: a list goes on while the forge names a next page, also after a page that
 // is not full, and ends when it names none, also after a full one.
 #[test]

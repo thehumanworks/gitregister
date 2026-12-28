@@ -886,6 +886,53 @@ fn fetch_is_advised_only_when_a_record_is_missing() {
     assert!(ways.iter().all(|count| *count > 100), "{ways:?}");
 }
 
+// REQ-FORGE-001, REQ-FORGE-002, REQ-PRIV-004, DECISIONS D95 point 4: a person does to the letter what the end of a run says. Who deletes
+// the comments that are named and runs again comes to the text of this clone, or to a text with a record that it lacks, and no
+// comment shows anything more of a session that it holds back.
+// model: Comment.ACommentIsThere
+#[test]
+fn the_advice_to_delete_works() {
+    let mut followed = [0; 2];
+    for (world, starts) in [
+        (WITH_HELD, has_grown_apart as Start),
+        (WITH_HELD, has_shown_its_entry),
+        (ANYTHING_WITH_HELD, has_grown_apart),
+    ] {
+        let followed = std::cell::RefCell::new(&mut followed);
+        after_all_from(world, starts, |field| {
+            field.late.clear();
+            for clone in 0..CLONES {
+                let mut end = field.runs_alone(clone);
+                if !end.showing_held.is_empty() {
+                    for id in &end.showing_held {
+                        field.changes(*id, None);
+                    }
+                    end = field.runs_alone(clone);
+                    followed.borrow_mut()[0] += 1;
+                }
+                // By the words of the texts, and not by what the run says of them.
+                let texts = field.texts(account(clone)).into_values();
+                let mut unchanged = texts.filter(|text| !text.is_changed);
+                assert!(!field.holds[clone] || unchanged.all(|text| text.shows() == 0));
+                // Each time one comment less is there.
+                while let Some((newest, records)) = end.newest_left()
+                    && end.way_past(records) == Way::Delete
+                {
+                    let id = newest.id;
+                    field.changes(id, None);
+                    end = field.runs_alone(clone);
+                    followed.borrow_mut()[1] += 1;
+                }
+                let own = made(field.list, field.knows(clone)).body;
+                let is_there = field.ours(account(clone)).values().any(|one| *one == own);
+                assert!(is_there || end.newest_left().is_some(), "{end:?}");
+            }
+            true
+        });
+    }
+    assert!(followed.iter().all(|count| *count > 100), "{followed:?}");
+}
+
 // REQ-FORGE-001, REQ-FORGE-002, DECISIONS D91 points 4 and 5: clones whose ledgers have grown apart, of which some hold a
 // session back, run on and on while nothing else changes. At last none of them sends anything.
 // model: Comment.ComesToRest

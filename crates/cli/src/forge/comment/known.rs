@@ -70,14 +70,27 @@ pub fn known(
         about.extend(commits_of(&ledger, &held).cloned());
         sessions.extend(held.iter().cloned());
         let (about, sessions) = (Vec::from_iter(about), Vec::from_iter(sessions));
+        // A tombstone goes to a remote that has any record of its session, about whatever commit. This clone need not know that
+        // commit here, so the part would not tell.
+        let needs_all = bodies(&ledger).any(|body| match body {
+            Body::Tombstone(tombstone) => held.contains(tombstone.session().id()),
+            Body::Link(_) | Body::Void(_) | Body::Session(_) => false,
+        });
         let copies = open(machine, layout).remotes().map_err(of_store)?;
         for (name, kept) in copies {
             let Some(commit) = &kept.ledger else {
                 continue;
             };
-            let part = open(machine, layout).read_ledger_part(commit, &about, &sessions);
+            let mut store = open(machine, layout);
+            let there = match needs_all {
+                true => store.read_ledger(commit),
+                false => {
+                    let part = store.read_ledger_part(commit, &about, &sessions);
+                    part.map(|part| part.ledger)
+                }
+            };
             remotes.push(RemoteCopy {
-                ledger: part.map_err(of_store)?.ledger,
+                ledger: there.map_err(of_store)?,
                 // Only what is held back asks for it.
                 is_shared_with: !held.is_empty()
                     && RemoteName::new(&name)

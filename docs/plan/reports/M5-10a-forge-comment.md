@@ -1,3 +1,77 @@
+# Second pass
+
+2026-12-28, a fresh agent on the checkpoint `b8bc138`, on Linux. I read parts A to D against §5.11, FORMATS §8, D91, D95 and the model, broke the rules one at a time, and used the program by hand. I found two faults and two missing tests, and I fixed them. The rules of the decision (`crates/core/src/forge`) did not change.
+
+## What I found and changed
+
+**1. The number of records depended on how much of the ledger the run had read.** `sync` sends a tombstone of a held session to a remote that has any record of that session, about whatever commit (§5.5). The comment read of the remote's copy only what the request is about, unless a comment on the page made it read everything.
+- **To see it before the fix:** the remote has a link of session S to a commit outside the request. A message of the request names S, S is private and has a tombstone here. `forge comment 7 --dry-run --json` says `records` 1. With a comment on the page that a person changed, it says 2.
+- **What it does to a person** (from reading, not tried): a run writes its text with the larger number, the next run counts one fewer and leaves that text, with advice to delete it. No clones take turns, because a larger number is left.
+- **Fix:** `known.rs` reads the whole copy of each remote when a session that is held back has a tombstone. Nothing else is read more often. The known gap about this in part D is closed.
+- **Test:** `a_tombstone_counts_whatever_else_is_read` (end to end, red before).
+- No command makes tombstones yet; `purge` will.
+
+**2. `--dry-run` promised a write that would not come.** Where the comment has the text already, or is left, it said "Nothing was written. The same command without --dry-run writes." It says "Nothing was written." there now. The second sentence stays when a comment would be created, replaced or deleted. `page.rs`; test: `a_dry_run_writes_nothing` (wider, red before).
+
+**3. A rule without a test.** "New comments are learnt on the way back alone" could be taken out of `keeping.rs` and all 66 tests of the core passed. Without it a run says `unchanged` about a comment that somebody deleted between the two readings, and no comment is there. The code was right. New: `a_comment_that_goes_between_the_two_readings_is_not_there` (core).
+
+**4. The advice, followed to the letter.** `the_advice_to_delete_works` (new property) does in the small forge what the end of a run says. After the named comments are deleted and the command has run again, no unchanged text shows anything of a session that the clone holds back, and the text of the clone is there or a text for which other advice is given.
+
+## What I tried and found right
+
+- **The two ways of reading the ledger.** I made a program that always reads everything, and compared its whole `--json` with the built one on 400 random states (4 sessions, 5 commits, links, withdrawals, entries, tombstones of both kinds, a newer format, a remote with a part of it, a changed list of commits, changed texts, one or two sessions held back): no difference. The checkpoint differs in 2 of the 400, both the fault above. The end-to-end tests of `forge comment` also pass when the clone's own ledger is always read whole.
+- **What `shown.rs` reads out of a text:** words that look like a line inside the model's name, other line ends, a line cut short. A cut text ends at a commit, and white space at a line's end cannot change what is read, because no line ends with a link.
+- **Which capture:** the one that `session_facts` shows, which only the ledger decides. By reading, a purged, scrubbed or never captured session, or one with an entry of a newer format only, has none.
+- **The digits of a held session:** nothing beyond them in the body, the sentences or `--json`. The errors name no session.
+- **`createdId`, `isOfThisRun`, `found`, `showingHeld`, `deleted`** on every path, by reading, with the exception under "Needs a decision", point 2.
+- **The code against `Decision`, `Newer`, `Removal`, `After`, `Makes` and `Lands`** of the model: the same steps.
+- **By hand**, with the built program and a stand-in for `gh` on `github.test`: created, private, shared and then private, two and three comments, a newer format, a changed text, `allow`, and a SHA-256 repository.
+- **Cost, measured with 10,000 sessions** (20,000 records in one pack, the stand-in included):
+
+| Run | Seconds |
+|---|---|
+| The request's part of the ledger | 0.11 |
+| The same with a held session and a remote | 0.11 |
+| The whole ledger | 0.76 to 0.81 |
+| `sessions`, for comparison | 1.5 |
+
+  I changed nothing for it. The whole copy of a remote, after fault 1, was not timed by itself.
+
+## Evidence
+
+- gate: `scripts/gate fast` with `setpriv`, once, after the last edit of code and tests, on Linux: `RESULT: PASS` (12 minutes; only this report was written after it)
+- Filtered, all without root's way past file modes (`setpriv`), so the rows of `shared_with.rs` for unreadable files checked what they name: core `forge_comment` 42 (41 before) and properties 26 (25), render `comment` 8, cli `forge::`, `sync::`, `table::` and help 123, e2e `forge_comment` 41 (40) and `forge` 28. Clippy over the workspace, the format check and the four `scripts/qa` checks pass.
+- The new property with 200,000 cases for each of its three starts: passed (217 s). The others did not run again so, because no rule changed.
+- **Mutations: 55 by hand in a copy, 50 killed.** One of the 50 lived until the new test (finding 3). Of the other five, three only read more and change no output (the whole ledger always, all of a remote for any tombstone, sharing asked with nothing held back), and two were bad mutations of mine (an arm that is never reached, and one that did not compile).
+- The changed lines, each broken: the tombstone rule in `known.rs`, and the three cases of the dry run in `page.rs`; each turned its test red.
+
+## Not verified
+
+- The whole end-to-end package on this tree, a real forge, `cargo-mutants`, the full gate, TLC, macOS.
+- `fetch` followed by hand: the stand-in has no Git remote behind it.
+- Loose objects in the cost trial.
+
+## Known gaps
+
+Those of part D stay, but for the tombstone and the cost, which was measured. One more: a run that created its comment and then cannot list again ends with status 2 and does not say that the comment was created. The next run finds it.
+
+## For the architect
+
+**Needs a decision**
+
+1. **After `private` and then `allow`, the advice leads nowhere.** S is at a remote, the comment was made while S was held back (digits only), then `allow S`. The clone has as many records as the text, so the comment is left with "'gitregister fetch origin' can bring more, and then this command replaces the text". Nothing is missing, and the lines of S come back only with a new record. D95 lists "a clone that stops holding a session back" as not modelled. I would name the way out in the third case. For §5.11, in place of "it says that `fetch` can bring more":
+
+   > it says that `fetch` can bring more, and that deleting the comment on the request and running the command again puts this clone's text there
+
+   The cost: two clones could be told to delete each other's text. Nothing loops by itself.
+2. **`createdId` of a comment that the forge does not list.** The text says "but GitHub does not list it"; the document has `createdId` as for any other. FORMATS §8 says "a comment that stays". I left it, because the list can be late. If it is to stay, for FORMATS §8 after "and is its ID as the forge gives it":
+
+   > (also when the forge does not list the comment yet, or somebody deleted it at once)
+
+**For `docs/plan/STATUS.md`:** nothing beyond the usual line for the packet.
+
+---
+
 PACKET: M5-10a-forge-comment
 STATUS: paused by the owner. Part D (points 33 to 39) is written and passes the filtered tests on macOS; the Linux gate and the end-to-end package have not passed. Point 11 waits for `purge`.
 REQS: REQ-FORGE-001, REQ-FORGE-002, REQ-PRIV-001, REQ-PRIV-004, REQ-SYNC-001, REQ-NFR-004, REQ-NFR-008
