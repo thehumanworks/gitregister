@@ -868,6 +868,7 @@ pub const COMMANDS: &[Command] = &[
             "Prints four results, each pass, fail or not checked. Structure: every record is valid and at its place. History: no commit of the ledger removed or changed a record. Signatures: Git accepts the signature of every commit in the ledgers of the remotes, as last seen here. Content: every transcript here is the one that was recorded.",
             "Below them stands a line for each problem, at most 50 for a result and 10 for signatures; --json has up to 10,000. A session whose transcript is not here is counted and not checked.",
             "Signatures are checked when signing is required: register.sign is true, or it is not set and commit.gpgSign is true. --require-signed asks for it once. Git decides with your keys and your trust. After a change of these --full asks again about commits that an earlier check accepted.",
+            "A commit that was published cannot be signed afterwards. When your team began to sign later, name the last commit from before that in register.<remote>.signedFrom, with 'git config --local': no signature is asked for on it and on those before it, and the line says how many these are.",
             "The exit status is 0 when nothing failed, 1 when something did, and 2 when the check could not be made.",
             "It looks at what came since the last check that found nothing wrong, and each line says so. The first check and --full look at everything, so --full also finds damage to what is older. Nothing changes but the note about the last good check.",
         ],

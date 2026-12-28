@@ -141,6 +141,100 @@ fn verify_can_require_signatures() {
     assert_eq!(result(&run, "signatures"), "fail");
 }
 
+// REQ-LEDGER-006: a team that began to sign later would have a red check for good, or one that is green because it forgot to look:
+// the note of a good check must not hold when the setting is gone, and nobody but the repository may say what is left out.
+#[test]
+fn verify_leaves_out_what_was_published_before_the_team_signed() {
+    for format in [Format::Sha1, Format::Sha256] {
+        let sandbox = Sandbox::new();
+        let repo = sandbox.repo_with("code", format);
+        repo.register(&["init"]).ok();
+        repo.store()
+            .add_records(&[link_record(&repo.head(), SESSION, 1_766_430_000, AGENT)]);
+        let (key, line) = signing_key(&sandbox, "good");
+        let signers = sandbox.file("signers", line);
+        repo.git(&["config", "gpg.ssh.allowedSignersFile", &signers]);
+        repo.git(&["config", "register.sign", "true"]);
+        let publish = |key: Option<&Path>, parent: Option<&String>| {
+            let commit = published(&repo, key, parent.map(String::as_str));
+            repo.store().git(&["update-ref", COPY, &commit]);
+            commit
+        };
+        let mut line: Vec<String> = Vec::new();
+        for key in [None, None, None, Some(&key), Some(&key)] {
+            line.push(publish(key.map(|key| key.as_path()), line.last()));
+        }
+        let verify = |expected: i32| {
+            let run = repo.register_watched(&["verify"]);
+            assert_eq!(run.status, Some(expected), "{}", run.describe());
+            run
+        };
+        let named = |run: &Run, commits: &[String]| {
+            for commit in &line {
+                let is_named = run.out().contains(&format!("  {commit} (origin)"));
+                assert_eq!(is_named, commits.contains(commit), "{}", run.describe());
+            }
+        };
+
+        let red = verify(1);
+        named(&red, &line[..3]);
+        let out = red.out();
+        let command = out.lines().find_map(|line| line.split_once("check: "));
+        let command = command.expect("a command that sets the key").1;
+        assert!(command.starts_with("git config --local "), "{command}");
+        assert!(command.ends_with(&line[2]), "{command}");
+        let mut shell = repo.env.command("sh", &repo.dir);
+        shell.args(["-c", command]);
+        Started::new(shell, b"").wait().ok();
+        let green = verify(0);
+        assert_eq!(result(&green, "signatures"), "pass");
+        assert!(
+            green.out().contains("; 3 left out by signedFrom\n"),
+            "{}",
+            green.describe()
+        );
+        let document = repo.register_watched(&["verify", "--json"]).ok().json();
+        assert_eq!(document.at("signatures").at("leftOut").number(), 3);
+
+        // Gone, moved, of no use, and from somewhere else.
+        let setting = "register.origin.signedFrom";
+        repo.git(&["config", "--local", "--unset", setting]);
+        named(&verify(1), &line[..3]);
+        repo.git(&["config", "--local", setting, &line[0]]);
+        let run = verify(1);
+        named(&run, &line[1..3]);
+        // Who has named a commit is not told to name a later one.
+        assert!(!run.out().contains("git config"), "{}", run.describe());
+        repo.git(&["config", "--local", setting, &repo.head()]);
+        let run = verify(2);
+        assert_eq!(result(&run, "signatures"), "not checked");
+        assert!(run.err().contains(setting), "{}", run.describe());
+        repo.git(&["config", "--local", "--unset", setting]);
+        // That signing is required comes from the same file, so it was read. It is no `git config --global`: the file of the
+        // user is `/dev/null` in the sandbox, and Git would put another file in its place.
+        repo.git(&["config", "--local", "--unset", "register.sign"]);
+        let last = &line[2];
+        let user = format!("[register]\n\tsign\n[register \"origin\"]\n\tsignedFrom = {last}\n");
+        let user = sandbox.file("user", user);
+        let variables = [("GIT_CONFIG_GLOBAL", user.as_str())];
+        let run = repo.env.register_with(&repo.dir, &["verify"], &variables);
+        assert_eq!(run.status, Some(1), "{}", run.describe());
+        named(&run, &line[..3]);
+        repo.git(&["config", "register.sign", "true"]);
+
+        // Somebody publishes without a key on top of what is signed: nobody is told to wave it through.
+        repo.git(&["config", "--local", setting, &line[2]]);
+        verify(0);
+        let bare = publish(None, line.last());
+        let run = verify(1);
+        assert!(
+            run.out().contains(&bare) && !run.out().contains("git config"),
+            "{}",
+            run.describe()
+        );
+    }
+}
+
 // REQ-LEDGER-003, REQ-STORE-003: an auditor would need a working tree, or another object format would break the check.
 #[test]
 fn verify_works_in_every_kind_of_repository() {

@@ -6,12 +6,13 @@ use std::fs;
 use register_core::check::{History, Signature};
 use register_core::ids::CommitId;
 use register_core::sync::sign::Key;
+use register_core::verify::NotInLedger;
 
 use crate::signing::named;
 use crate::support::git;
 use crate::{Clone, Field, each_git, script};
 
-use Signature::{Accepted, CannotVerify, NotAccepted, NotSigned};
+use Signature::{Accepted, CannotVerify, LeftOut, NotAccepted, NotSigned};
 
 fn heads(of: &[(&str, &CommitId)]) -> BTreeMap<String, Option<CommitId>> {
     let heads = of.iter();
@@ -30,7 +31,10 @@ fn look(
     accepted: &[&CommitId],
 ) -> (Vec<Judged>, BTreeSet<CommitId>) {
     let accepted = accepted.iter().map(|id| (*id).clone()).collect();
-    let found = clone.store().signatures(&heads(at), &accepted).unwrap();
+    let found = clone
+        .store()
+        .signatures(&heads(at), &BTreeMap::new(), &accepted);
+    let found = found.unwrap().unwrap();
     let names: Vec<&str> = found
         .ledgers
         .iter()
@@ -247,7 +251,10 @@ fn a_ledger_with_a_damaged_ref_is_not_read() {
         let expected = [("bad", None), ("empty", None), ("good", Some(one.clone()))];
         let expected = expected.map(|(remote, id)| (remote.to_string(), id));
         assert_eq!(ledgers, BTreeMap::from(expected));
-        let found = a.store().signatures(&ledgers, &BTreeSet::new()).unwrap();
+        let found = a
+            .store()
+            .signatures(&ledgers, &BTreeMap::new(), &BTreeSet::new());
+        let found = found.unwrap().unwrap();
         let is_read = found
             .ledgers
             .iter()
@@ -263,4 +270,63 @@ fn without_a_ledger_there_is_nothing_to_judge() {
     let mut a = Counted::new(&field);
     let (found, earlier) = look(&mut a.clone, &[], &[]);
     assert_eq!((found.len(), earlier.len(), a.asked().len()), (0, 0, 0));
+}
+
+// REQ-LEDGER-006: Git is not asked about what a remote leaves out, unless another one that has the same commits does not. An
+// earlier check says nothing of such a commit: it may have been left out for both of them then.
+#[test]
+fn what_is_left_out_is_not_asked_about() {
+    each_git(|program| {
+        for format in ["sha1", "sha256"] {
+            let field = Field::new(program, format);
+            field.sign_with_ssh();
+            let good = named(&field.accepted_key("good"));
+            let other = named(&field.key("other"));
+            let mut a = Counted::new(&field);
+            let first = a.clone.commit(&[("one", "1\n")], &[]);
+            let second = a.clone.signed(&first, Some(&first), other);
+            let third = a.clone.signed(&first, Some(&second), good.clone());
+            let tree = a.clone.commit(&[("two", "2\n")], &[]);
+            let side = a.clone.signed(&tree, Some(&second), good);
+            let all = heads(&[("fork", &side), ("origin", &third)]);
+            let from = |remotes: &[&str], commit: &CommitId| {
+                let named = remotes.iter();
+                BTreeMap::from_iter(named.map(|remote| (remote.to_string(), commit.clone())))
+            };
+            let accepted = BTreeSet::from([side.clone(), third.clone()]);
+            let left = [(second.clone(), LeftOut), (first.clone(), LeftOut)];
+            let judged = [(second.clone(), NotAccepted), (first.clone(), NotSigned)];
+            let history = |head: &CommitId, rest: &[(CommitId, Signature)]| {
+                History::Whole([&[(head.clone(), Accepted)], rest].concat())
+            };
+
+            let both = from(&["fork", "origin"], &second);
+            let mut look = |from: &BTreeMap<String, CommitId>, accepted: &BTreeSet<CommitId>| {
+                let found = a.clone.store().signatures(&all, from, accepted).unwrap();
+                (found, a.asked())
+            };
+            let (found, asked) = look(&both, &BTreeSet::new());
+            let found = found.unwrap();
+            assert_eq!(found.ledgers[0].history, history(&side, &left));
+            assert_eq!(found.ledgers[1].history, history(&third, &left));
+            assert_eq!(asked, [side.as_str(), third.as_str()]);
+            let (found, asked) = look(&both, &accepted);
+            assert_eq!(found.unwrap().accepted_earlier, accepted);
+            assert!(asked.is_empty());
+
+            let (found, asked) = look(&from(&["origin"], &second), &accepted);
+            let found = found.unwrap();
+            assert_eq!(found.ledgers[0].history, history(&side, &judged));
+            assert_eq!(found.ledgers[1].history, history(&third, &left));
+            assert_eq!(asked, [second.as_str()]);
+
+            // Not one of that ledger, and one that is nowhere.
+            let absent = CommitId::new(&"5".repeat(first.as_str().len())).unwrap();
+            for commit in [&side, &absent] {
+                let (found, asked) = look(&from(&["origin"], commit), &BTreeSet::new());
+                assert_eq!(found, Err(NotInLedger("origin".to_string())));
+                assert!(asked.is_empty());
+            }
+        }
+    });
 }
