@@ -1284,3 +1284,11 @@ Whether the step is right without locks beside a writer is the model's to say (r
 **Alternatives.** Following Git's attributes and saying so in the record: a record would then depend on files that are not in the commit, and differ between two clones of the same history. A warning in place of leaving a private session out: the person who pipes the output into a file has given the name away before reading the warning. Counting failures that halving spends apart from the others: more to get wrong for the same effect.
 
 **Not closed.** Why the memory of `export` grows with the range when the register is over its size limit, and its 26 ms for a linked commit (M7-5 item 117). A session that was scrubbed was never exported in a trial.
+
+## D98. A complex change is worked on again by a fresh agent, in the place of a review agent (2026-12-28)
+
+**Decision (the owner's, 2026-12-28).** In the owner's words: "If a change is complex, prefer to run more than one pass on the change using agents with a fresh context instead of having a review agent. Ie agent 1 claims to be done - you run a fresh agent from that checkpoint to further improve, fix bugs… (max 3 changes). Simple changes likely just need proof of correctness and scope alignment. Complex arch decisions benefit from TLA+ specs ahead of implementation so the right architecture decisions are made". Read as: at most three passes on one change, the first implementation counted. The checkpoint is a commit; the fresh agent gets the packet and the code, not the claims of the one before. D66 (the model before the protocol) stays as it is.
+
+**Why.** An audit names a fault and sends it back to the context that made it; the packets of M4 and M5 took up to six rounds that way. A fresh agent that may write corrects what it finds.
+
+**What it costs.** Nobody who only reads looks at the last pass. The gate, the property tests that carry the model's promises, the trial by hand and the architect's own reading of the diff are what is left there. The closing review of a milestone by a second model (ROADMAP) is not changed by this.
