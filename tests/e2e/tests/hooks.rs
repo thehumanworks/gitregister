@@ -1378,10 +1378,11 @@ fn a_git_that_never_answers_ends_with_the_group_of_its_hook() {
         || read().ends_with('\n').then_some(()),
         read,
     );
-    let mut kill = std::process::Command::new("/bin/sh");
+    // The program and not a shell's own `kill`: shells do not agree on how a group is written.
     let group = format!("-{}", hook.id());
-    kill.args(["-c", "kill -s KILL -- \"$1\"", "sh", &group]);
-    assert!(kill.envs([e2e::ceiling()]).status().unwrap().success());
+    let mut kill = std::process::Command::new("kill");
+    kill.args(["-s", "KILL", "--", &group]);
+    assert!(kill.status().expect("`kill` starts").success());
     hook.wait();
     assert_all_ended(&stalled, 1);
 }
