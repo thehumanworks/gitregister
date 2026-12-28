@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use register_core::ids::CommitId;
 use register_core::plan::StorePlan;
 use register_core::sync::sign::Settings;
 use register_core::verify::Contents;
@@ -20,6 +21,10 @@ fn shape(args: &[String]) -> String {
             "^<id>".to_string()
         } else if arg.starts_with("refs/register/sessions/") {
             "<session ref>".to_string()
+        } else if arg.contains("/objects/pack/tmp_idx_pack-7-") {
+            "<new index>".to_string()
+        } else if arg.contains("/objects/pack/pack-") && arg.ends_with(".pack") {
+            "<pack>".to_string()
         } else if arg.starts_with("gitregister.in=") {
             "gitregister.in=<run>".to_string()
         } else if arg.starts_with("../signing/") {
@@ -55,6 +60,9 @@ fn the_store_runs_these_commands_and_no_other() {
     store.ledger_head().unwrap();
     store.session_refs().unwrap();
     store.ledger_paths(&first).unwrap();
+    let packs = format!("{}/objects/pack", layout.store());
+    std::fs::create_dir_all(&packs).unwrap();
+    std::fs::write(format!("{packs}/pack-7.pack"), "PACK").unwrap();
     store.tidy(Locked::Unsupported).unwrap();
     store.tidy_undisturbed().unwrap();
     store.leftovers(Locked::Held).unwrap();
@@ -76,6 +84,13 @@ fn the_store_runs_these_commands_and_no_other() {
     store.earlier(&head, &head).unwrap();
     store.check_history(&head, None).unwrap();
     store.check_history(&head, Some(&head)).unwrap();
+    store.strangers().unwrap();
+    // A file that is no object, in the place of one that nothing needs.
+    let single = format!("{}/objects/12/{}", layout.store(), "3".repeat(38));
+    std::fs::create_dir_all(format!("{}/objects/12", layout.store())).unwrap();
+    std::fs::write(single, "garbage").unwrap();
+    assert_eq!(store.remove_no_objects().unwrap().removed, 1);
+    store.unreadable(&mut BTreeSet::new()).unwrap();
     let published = BTreeMap::from([("origin".to_string(), Some(head.clone()))]);
     let accepted = BTreeSet::from([head.clone()]);
     for from in [
@@ -88,33 +103,56 @@ fn the_store_runs_these_commands_and_no_other() {
             .unwrap();
     }
     store.published_ledgers().unwrap();
-    store.in_the_way().unwrap();
-    store.clear_the_way().unwrap();
     store.pack(Locked::Unsupported).unwrap();
-
     // The commands after this one need a key: `signing/commands.rs` of the tests of the transport has them.
     let tree = store.tree_id(&head).unwrap();
     let key = Settings::read(b"").key();
     store
         .prepare_to_sign(tree, Some(head), at(0), key, Locked::Held)
         .unwrap();
+    // The packs are asked when an object is lost.
+    let lost = format!("{}/refs/heads/lost", layout.store());
+    std::fs::create_dir_all(format!("{}/refs/heads", layout.store())).unwrap();
+    std::fs::write(lost, format!("{}\n", "4".repeat(40))).unwrap();
+    let mut whole = BTreeSet::new();
+    let unread = store.unreadable(&mut whole).unwrap();
+    assert_eq!(unread.objects.len(), 1);
+    let lost = CommitId::new(&"4".repeat(40)).unwrap();
+    let ids = BTreeSet::from([lost.as_str().to_string()]);
+    assert_eq!(store.lost_below(&lost, &ids), Ok(ids.clone()));
+    std::fs::write(format!("{packs}/pack-7.pack"), "PACK").unwrap();
+    std::fs::write(format!("{packs}/pack-7.idx"), "").unwrap();
+    assert_eq!(store.bad_packs(&ids).unwrap().indexes.len(), 1);
+    for entry in std::fs::read_dir(&packs).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().unwrap() == "pack" {
+            std::fs::remove_file(&path).unwrap();
+            std::fs::write(&path, "PACK").unwrap();
+        }
+    }
+    store.bad_packs(&ids).unwrap();
 
     let seen: BTreeSet<String> = watched.git.iter().map(|(args, _)| shape(args)).collect();
     let expected = [
         "-c core.filesRefLockTimeout=1000 -c core.packedRefsTimeout=1000 update-ref --stdin",
+        "-c core.commitGraph=false rev-list --objects --no-object-names --stdin",
         "-c core.commitGraph=false rev-list --max-count=1 <id> ^<id>",
         "-c core.commitGraph=false rev-list --parents <id>",
         "-c core.commitGraph=false rev-list <id>",
         "-c core.commitGraph=false rev-list <id> ^<id>",
         "-c core.commitGraph=false rev-list --parents <id> ^<id>",
         "-c core.fsync=loose-object -c pack.compression=1 fast-import --depth=0 --quiet",
-        "-c gc.cruftPacks=true -c rerere.enabled=false -c gc.writeCommitGraph=false gc --quiet --prune=2.weeks.ago",
+        "--git-dir=/dev/null index-pack --object-format=sha1 --no-rev-index -o <new index> <pack>",
+        "--git-dir=/dev/null index-pack --verify --object-format=sha1 --no-rev-index <pack>",
+        "-c gc.cruftPacks=true -c rerere.enabled=false -c gc.writeCommitGraph=false -c repack.packKeptObjects=true gc --quiet --prune=2.weeks.ago",
+        "Loose: cat-file --batch-check --buffer",
+        "Packs: cat-file --batch-check --buffer",
         "cat-file --batch --buffer",
         "cat-file --batch-check --buffer",
         "count-objects -v",
         "diff-tree --stdin --always -r -z --no-renames --name-status --diff-filter=a",
         "diff-tree -r -z --raw --no-renames <id> <id>",
-        "for-each-ref --format=%(refname) %(objectname) refs/register",
+        "for-each-ref --format=%(refname) %(objectname) refs",
         "for-each-ref --format=%(objectname) %(objecttype) <session ref>",
         "for-each-ref --format=%(objectname) %(objecttype) refs/register/ledge[r]",
         "for-each-ref --format=%(refname) %(objectname) refs/register/remotes",
@@ -122,8 +160,10 @@ fn the_store_runs_these_commands_and_no_other() {
         "for-each-ref --format=%(refname) %(objectname) refs/register/tmp",
         "for-each-ref --format=%(refname) %(objectname) refs/register/tmp refs/register/ledger",
         "for-each-ref --format=%(refname) %(objectname) refs/register/tmp refs/register/ledger <session ref>",
+        "index-pack --no-rev-index -o <new index> <pack>",
         "ls-tree -r -z -l <id>",
         "ls-tree -r -z <id>",
+        "show-index --object-format=sha1",
         "pack-objects -q ../signing/<run>/pack/pack",
     ];
     assert_eq!(seen, expected.map(str::to_string).into());

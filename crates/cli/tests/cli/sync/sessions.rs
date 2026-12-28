@@ -63,7 +63,7 @@ fn what_is_no_longer_current_leaves_the_remote() {
             assert_eq!(fetched.status, 0);
             assert!(two.b.kept().iter().all(|(name, _)| name == LEDGER_REF));
 
-            two.a.add(vec![tombstone("codex:1", None)]);
+            two.a.learns_of_purge("codex:1");
             let one = two.sync(&two.a, &[], 0);
             assert_eq!(refs_changed(&one), ["codex:1 deleted"]);
             assert_eq!((two.refs().len(), two.a.kept()), (1, two.refs()));
@@ -232,7 +232,7 @@ fn a_tree_of_a_newer_format_stays_until_a_purge() {
         (sent(&one), two.session_on_remote("codex:1")),
         ([1, 1, 0, 0], before)
     );
-    two.a.add(vec![tombstone("codex:1", None)]);
+    two.a.learns_of_purge("codex:1");
     let one = two.sync(&two.a, &[], 0);
     assert_eq!(refs_changed(&one), ["codex:1 deleted"]);
     assert_eq!(two.session_on_remote("codex:1"), None);

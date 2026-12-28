@@ -131,9 +131,17 @@ impl Signer {
 
     /// Ends the wait of the program for this number.
     pub fn answer(&self, number: usize, says: Says) {
-        let answer = self.at(&format!("answers/{number}"));
-        fs::write(format!("{answer}.new"), says.word()).unwrap();
-        fs::rename(format!("{answer}.new"), answer).unwrap();
+        self.answers()(number, says);
+    }
+
+    /// The same for somebody who does not have the key itself.
+    pub fn answers(&self) -> impl Fn(usize, Says) + 'static {
+        let dir = self.at("answers");
+        move |number, says| {
+            let answer = format!("{dir}/{number}");
+            fs::write(format!("{answer}.new"), says.word()).unwrap();
+            fs::rename(format!("{answer}.new"), answer).unwrap();
+        }
     }
 
     /// Lets the program wait for an answer from now on.

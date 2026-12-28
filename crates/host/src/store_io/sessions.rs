@@ -13,19 +13,16 @@ use register_kernel::sha256::hex_digest;
 
 use super::check::{Heads, lost};
 use super::ledger::readable;
-use super::objects::{Object, TreeFile, tree_of};
+use super::objects::{MAX_CONTENT, Object, TreeFile, tree_of};
 use super::refs::damaged;
 use super::session::{SessionManifests, Sizes, build, problem};
 use super::walk::{Entry, Top, Visitor, Walk};
 use super::{Damage, ObjectKind, Store, StoreError};
-use crate::{Host, MAX_OUTPUT_BYTES};
+use crate::Host;
 
 /// The most sessions, and the most bytes of their manifests, that are read together.
 const SESSIONS: usize = 256;
 const BYTES: u64 = 64 * 1024 * 1024;
-
-/// The most bytes of a transcript that can be read: an answer of Git, without the line before the content.
-const MAX_TRANSCRIPT: u64 = MAX_OUTPUT_BYTES - 1024;
 
 /// A session, or why it cannot be used.
 pub type ReadSession = Result<SessionManifests, StoreError>;
@@ -212,9 +209,7 @@ impl<H: Host> Store<'_, H> {
                     let found = match manifests.transcript(snapshot) {
                         None => Transcript::Lost(Lost::Missing),
                         Some(blob) if blob.size != stated => Transcript::OtherSize,
-                        Some(blob) if blob.size > MAX_TRANSCRIPT => {
-                            Transcript::Lost(Lost::TooLarge)
-                        }
+                        Some(blob) if blob.size > MAX_CONTENT => Transcript::Lost(Lost::TooLarge),
                         Some(blob) => {
                             wanted.push((session, manifests, manifest));
                             objects.push(blob.clone());

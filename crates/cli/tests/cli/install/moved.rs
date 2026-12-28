@@ -157,8 +157,10 @@ fn begins_before_a_move(is_theirs_too: bool, pauses: usize) {
     }
     world.ok(&["init", "--no-agents", "--hooks", "files"]);
     let (began, may_go) = (world.dir.at("began"), world.dir.at("may-go"));
-    let script =
-        format!("#!/bin/sh\ntouch '{began}'\nwhile ! test -e '{may_go}'; do sleep 0.02; done\n");
+    // After five minutes it gives up, so it does not stay when the test ended early.
+    let script = format!(
+        "#!/bin/sh\ntouch '{began}'\nn=0; while ! test -e '{may_go}'; do n=$((n + 1)); [ $n -gt 15000 ] && exit 1; sleep 0.02; done\n"
+    );
     world.put(&world.hook("pre-commit"), script.as_bytes(), 0o755);
     let mut commit = world.command("git", &["commit", "-q", "--allow-empty", "-m", "x"]);
     let mut commit = Running::start(&mut commit);

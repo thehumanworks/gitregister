@@ -22,7 +22,7 @@ use crate::{DirEntry, EntryKind, HostError, Listing, Locked, Metadata};
 pub const MAX_DIR_ENTRIES: usize = 100_000;
 
 /// The name under which a new content is written. A listing leaves out every name that starts with it.
-const TEMPORARY: &str = ".gitregister.tmp";
+pub const TEMPORARY: &str = ".gitregister.tmp";
 
 /// How long a writer waits for another one in the same directory. A hook may be waiting for it.
 const PATIENCE: Duration = Duration::from_millis(250);

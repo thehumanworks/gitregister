@@ -12,7 +12,7 @@ use register_kernel::names::{self, FORMAT_PATH, SESSION_FORMAT, SessionPath};
 use register_kernel::sha256::hex_digest;
 
 use super::ledger::{NOT_READ, is_newer, readable};
-use super::objects::{Object, TreeFile};
+use super::objects::{MAX_CONTENT, Object, TreeFile};
 use super::refs::damaged;
 use super::{Damage, ObjectKind, Store, StoreError};
 use crate::Host;
@@ -58,14 +58,17 @@ impl SessionManifests {
         self.transcripts.get(snapshot)
     }
 
-    /// The same, unless its size is not the one that its manifest states, which is `bytes`.
+    /// The same, unless its size is not the one that its manifest states, which is `bytes`, or more than this version can read.
     pub fn check_size(&self, snapshot: &SnapshotId, bytes: u64) -> Result<&Object, StoreError> {
         let Some(blob) = self.transcript(snapshot) else {
             return Err(damaged(&transcript_path(snapshot), None, Damage::Missing));
         };
-        match blob.size == bytes {
-            true => Ok(blob),
-            false => Err(self.refuse(snapshot, SessionTreeProblem::Size)),
+        if blob.size != bytes {
+            Err(self.refuse(snapshot, SessionTreeProblem::Size))
+        } else if blob.size > MAX_CONTENT {
+            Err(self.refuse(snapshot, SessionTreeProblem::TooLarge))
+        } else {
+            Ok(blob)
         }
     }
 

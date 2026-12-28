@@ -12,7 +12,8 @@ use register_core::sync::{
 };
 use register_host::transport::{End, Transport};
 
-use super::gate::Basis;
+use super::gate::{Basis, Rests};
+use super::late::brought;
 use super::pushed::Refused;
 use super::receive::{Outcome, Run};
 use super::sent::{Action, Sent};
@@ -25,9 +26,15 @@ use crate::machine::Machine;
 pub(super) const REFS_AT_ONCE: usize = 200;
 
 /// What happens to the ref of a session on the remote.
-struct Decided {
+pub(super) struct Decided {
     session: SessionKey,
     push: Push,
+}
+
+impl Decided {
+    pub(super) fn push(&self) -> &Push {
+        &self.push
+    }
 }
 
 impl Run<'_> {
@@ -96,9 +103,10 @@ impl Run<'_> {
             return Ok(());
         }
         let mut has_moved = false;
+        let rests = Rests::Consent(basis);
         for some in decided.chunks(REFS_AT_ONCE) {
             has_moved |=
-                self.push_sessions(machine, basis, some, base, selection, &there, own, done)?;
+                self.push_sessions(machine, rests, some, base, selection, &there, own, done)?;
         }
         match has_moved {
             true => Err(Ended::Moved),
@@ -108,10 +116,10 @@ impl Run<'_> {
 
     /// Changes the refs of some sessions on the remote. True when one of them had moved.
     #[allow(clippy::too_many_arguments)] // allow: each is a result of a step before
-    fn push_sessions<M: Machine>(
+    pub(super) fn push_sessions<M: Machine>(
         &self,
         machine: &mut M,
-        basis: &Basis,
+        rests: Rests<'_>,
         decided: &[Decided],
         base: &Base,
         selection: &Selection,
@@ -121,6 +129,7 @@ impl Run<'_> {
     ) -> Result<bool, Ended> {
         let here = Ended::here;
         let mut draft = Draft::sessions(self.now(machine).map_err(here)?);
+        let mut with_content = Vec::new();
         for one in decided {
             let Push::Write { snapshots, .. } = &one.push else {
                 continue;
@@ -143,8 +152,11 @@ impl Run<'_> {
             draft
                 .add_session(&one.session, content)
                 .map_err(|error| here(Stop::for_now(Outcome::Incomplete, error.to_string())))?;
+            with_content.push(id.clone());
         }
-        let made = self.make(machine, &draft).map_err(here)?.sessions;
+        let known = base.head.as_ref();
+        let made = self.make(machine, &draft, known, &with_content)?.sessions;
+        done.made(made.values());
         let mut changes = Vec::new();
         for one in decided {
             let id = one.session.id();
@@ -166,10 +178,15 @@ impl Run<'_> {
         if changes.is_empty() {
             return Ok(false);
         }
-        let ends = self.push(machine, &changes, basis)?;
+        let ends = match self.push(machine, &changes, rests) {
+            Ok(ends) => ends,
+            Err(not_pushed) => {
+                return Err(self.after_no_end(machine, known, &changes, not_pushed, done));
+            }
+        };
         let mut now = BTreeMap::new();
         let (mut has_moved, mut is_unclear) = (false, false);
-        let mut refused = None;
+        let mut refused: Option<(RemoteRef, &Decided)> = None;
         for one in decided {
             let id = one.session.id();
             let Some(name) = RemoteRef::session(id) else {
@@ -181,14 +198,26 @@ impl Run<'_> {
                     done.sent.add(sent_by(one, selection));
                 }
                 Some(End::Moved) => has_moved = true,
-                Some(End::Refused) => refused = refused.or(Some((name, &one.session))),
+                Some(End::Refused) => refused = refused.or(Some((name, one))),
                 Some(End::NotKnown) => is_unclear = true,
                 None => {}
             }
         }
-        self.keep_sessions(machine, &now).map_err(here)?;
-        if let Some((name, session)) = refused {
-            let what = format!("the transcripts of {}", session.as_str());
+        let sent = brought(&changes, |name| ends.can_have(name));
+        let kept = self.keep_sessions(machine, known, &now, &sent);
+        let kept = kept.map_err(here)?;
+        // The next try finds the purge that came between, and deletes what this one sent.
+        has_moved |= kept.was_purged;
+        if !kept.notes.is_empty() {
+            done.notes.extend(kept.notes);
+            return Ok(true);
+        }
+        if let Some((name, one)) = refused {
+            let what = match &one.push {
+                Push::Delete => "the deletion of the transcripts of",
+                _ => "the transcripts of",
+            };
+            let what = format!("{what} {}", one.session.as_str());
             let refused = Refused {
                 name: &name,
                 what,
@@ -203,7 +232,7 @@ impl Run<'_> {
     }
 }
 
-fn decide(
+pub(super) fn decide(
     visits: &[SessionKey],
     base: &Base,
     selection: &Selection,
