@@ -22,7 +22,7 @@ The owner's standing instructions, in their words:
 
 What follows from them:
 
-- **Push without asking**: `dev`, and the same commit to `main`, on the owner's private GitLab remote `origin`. Nothing else leaves the machine. The repository and the two artifacts stay private; sharing is the owner's own act.
+- **Push without asking**: `dev`, and the same commit to `main`, on the owner's private GitLab remote `origin`; then the same commit to `main` on the owner's private GitHub remote `gh` (the owner, 2026-12-28: "push to both every time and record it"). GitHub `main` must always equal GitLab `dev`. Nothing else leaves the machine. The repository and the two artifacts stay private; sharing is the owner's own act.
 - **Model first (DECISIONS D66)**: a protocol gets its TLA+ model reviewed, changed or added before it is implemented; property tests then carry the model's promises. **Nothing goes to an implementer on a modeler's early notice; only on the round's report.** (Learned the hard way: D96 point 5.)
 - **Report to the owner when all ROADMAP milestones are done.** Status reports use the owner's `decision-report` skill.
 
@@ -31,12 +31,13 @@ What follows from them:
 | Approved by the owner | Limit |
 |---|---|
 | Pushing `dev` and `main` to `origin` | Standing |
+| Pushing the commit of GitLab `dev` to `main` on `gh` (`https://github.com/thehumanworks/gitregister`, private), with every push to `origin` | Standing since 2026-12-28. Only `main`: no tags, no `wip/` branches. Never forced: if it is refused, tell the owner |
 | Runs on the NixOS Beelink through `scripts/remote` | One command at a time (the script enforces it) |
 | One real Claude Code and one real Codex session in a scratch repository (done 2026-12-24) | A repeat after a fix is covered; nothing else |
 | A private GitLab scratch project for `forge sync` and `forge comment` | Exactly `nothumanlab/gitregister-forge-trial` (id 90775987). `forge sync` part done. **Still owed: the `forge comment` hand trial there, then deleting the project and telling the owner** |
 | The GitLab project setting "Allow Git push requests to the repository" | Done |
 
-**Needs the owner's yes each time:** anything on GitHub; any other GitLab project; creating tokens, keys or accounts; changing account or project settings; making anything visible to others; Nix garbage collection (Mac or Beelink); the Beelink's system configuration; Modal; creating issues in Linear or GitLab (the owner was asked on 2026-12-27 whether they want the open work mirrored there and **has not answered**).
+**Needs the owner's yes each time:** anything on GitHub other than that push to `main`; any other GitLab project; creating tokens, keys or accounts; changing account or project settings; making anything visible to others; Nix garbage collection (Mac or Beelink); the Beelink's system configuration; Modal; creating issues in Linear or GitLab (the owner was asked on 2026-12-27 whether they want the open work mirrored there and **has not answered**).
 
 **Never, even if asked:** typing or copying a token, key or password; copying the owner's private keys to another machine; reading the owner's token out of `glab` (so the `curl` path of the forge commands with `GITLAB_TOKEN` is not tried live); touching the owner's real `~/.claude`, `~/.codex`, `~/.gitconfig`, `~/.ssh/config`; opening real transcripts under `~/.claude/projects`, `~/.codex/sessions` and the like (key names, types and counts only).
 
@@ -105,7 +106,7 @@ Agents of the old session cannot be resumed from a new session. For each item, s
 
 **Landing:** main tree clean; `git fetch -q .work/accept-<x> HEAD`; `git diff --binary <base> <commit> > .work/_architect/land-<name>.patch && git apply --cached --3way …`; **`git checkout -- .` first, then commit** (a plain `git commit` takes everything staged: look at `git status --short` before and after); `git diff --stat FETCH_HEAD HEAD -- crates Cargo.toml Cargo.lock tests` must be empty; after any join: `cargo fmt --check`, `cargo check --workspace --tests` and the CLI `table` tests (help pages under 40 lines, lines under 80 characters).
 
-**Push:** `nix develop -c git -c credential.helper= -c credential.helper='!glab auth git-credential' push -q origin dev dev:refs/heads/main 2>&1 | grep -c remote` prints `12` when it went. No attribution lines in commit messages. Never print a token; never `cat` glab's configuration.
+**Push:** `nix develop -c git -c credential.helper= -c credential.helper='!glab auth git-credential' push -q origin dev dev:refs/heads/main 2>&1 | grep -c remote` prints `12` when it went. **Then GitHub, every time** (with the host's `gh` login, outside the dev shell): `git -c credential.helper= -c credential.helper='!gh auth git-credential' push gh dev:refs/heads/main`; the two are in step when `ls-remote` shows one commit for `refs/heads/dev` of `origin` and `refs/heads/main` of `gh`. No attribution lines in commit messages. Never print a token; never `cat` glab's configuration.
 
 **Editing the plan and the specification:** with a `python3 -I` script that reads every file, asserts that every anchor occurs exactly once, and only then writes; chained on the same line with `req-trace.sh`, `git add docs`, the commit and the push. STATUS rows go right after `| Item | State |\n|---|---|\n`. Packet files end with `\n## Out of scope\n`. New M7-5 items go before `\n\n## Out of scope\nNew commands or flags.` as `NN. **Title** (source): text`. `models.txt` lines: `fast|full <path of .tla> <cfg name> <state number> <promises…>`; a new `.cfg` needs `git add -N`; `tla.sh fast` remembers passes in `~/.cache/gitregister/tla/` (`TLA_NO_CACHE=1` turns that off). A script that may be running (`scripts/remote`, `scripts/qa/tla.sh`, `scripts/qa/test.sh`) is replaced only by writing a new file and renaming it.
 
