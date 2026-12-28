@@ -1211,7 +1211,7 @@ Item 86 is the code's alone (a failure is remembered for the whole drain, where 
 1. *A link counts as this clone's own whatever its commit.* D91 point 5 as built looked at the links of the request's present commits only. After a push that took the commit away the link stayed on the page beside a newer second comment (16 states).
 2. *The line of a session names its capture* by the first 12 digits of the ID of the snapshot that the line was made from, and a capture that this clone has and no remote has is a sign like a link. D91 point 5 is right that the name of the AI model is none: two clones in which one session goes on have captures that read the same, and take turns (12 states). With the digits, the name of the model stays on the page only when a remote has that capture or another clone wrote the text.
 3. *A text that a person changed goes when it has the digits of a held session* of which this clone has a link or a capture that no remote has, whatever its lines say, and also beside a newer second comment. Not every changed text: that loses a newer text without any held session (22 states).
-4. *The sentence of `left` says to run `fetch` only when this clone surely lacks a record*: that text was made from more records than this clone has about the request, those that it holds back included. Otherwise a clone that holds back a session of these commits is told to delete the comment and to run again, and any other that `fetch` can bring more.
+4. *The sentence of `left` says to run `fetch` only when this clone surely lacks a record*: that text was made from more records than this clone has about the request, those that it holds back included. Otherwise a clone that holds back a session of these commits is told to delete the comment and to run again, and any other that `fetch` can bring more. Where nothing surely lacks, the sentence also names the deletion of the comment as the way to this clone's text, because after `private` and `allow` no `fetch` brings a record more. Two clones with as many records can each be told so; a person has to do it, so nothing loops by itself (2026-12-28).
 5. *Not from the model, decided with it:* `--json` names a comment that this run created and that stays beside the one it is about (`createdId`, FORMATS §8), because the text says so and the document could not (audit of part C2, finding 3).
 
 `format` stays 1: no version that writes the comment is on `dev`.
@@ -1292,3 +1292,19 @@ Whether the step is right without locks beside a writer is the model's to say (r
 **Why.** An audit names a fault and sends it back to the context that made it; the packets of M4 and M5 took up to six rounds that way. A fresh agent that may write corrects what it finds.
 
 **What it costs.** Nobody who only reads looks at the last pass. The gate, the property tests that carry the model's promises, the trial by hand and the architect's own reading of the diff are what is left there. The closing review of a milestone by a second model (ROADMAP) is not changed by this.
+
+## D99. (kept for signing outside the lock, `M4-3`: the text comes with its landing)
+
+## D100. Small decisions from the hardening list (2026-12-28)
+
+From the sorted list of `M7-5` (`docs/plan/reports/M7-5-hardening.md`).
+
+1. *Item 49.* `show` prints one row for a session of a commit, with the decision that counts; `--all` prints every record. JSON keeps all.
+2. *Item 50.* At least 8 characters of the agent's own session ID name a session too, when exactly one session fits among those that the key or the digits could mean; when several fit, the refusal lists their keys (REQ-QUERY-010). The person has that ID in front of them; today they are told that nothing is recorded.
+3. *Item 51.* A command that a person typed says once on standard error, after one second, that it waits for another gitregister command. Never `hook` or `drain`, never on standard output.
+4. *Item 65.* `register.<remote>.forge` says the forge of one remote. `register.forge` holds only while the remotes of the clone name one host that is not public; with more than one it is refused and the message names the new key. Before, a token could go to a host that the person did not mean (REQ-FORGE-005).
+5. *Item 66* is not built: one question more for each request, for a case in which `resolve` already offers the right candidate.
+6. *Item 74.* The readings that the tests of `M5-6` took are the specification.
+7. *Item 24.* One time limit for the lookups of Antigravity's hook, as a packet of its own after `M4-3`.
+
+**What it costs.** Point 4 refuses a setting that worked by chance in a clone with two such hosts. Point 2 makes two kinds of names for one thing; a key is still what the program prints.

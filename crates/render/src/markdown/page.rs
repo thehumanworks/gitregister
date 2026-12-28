@@ -18,29 +18,29 @@ use crate::words::Words;
 const MAX_RUN: usize = 79;
 
 /// A Markdown page that is being written.
-pub(super) struct Page<'o, W> {
+pub(crate) struct Page<'o, W> {
     out: &'o mut W,
     max_text: Option<usize>,
 }
 
 impl<'o, W: Write> Page<'o, W> {
     /// A page that shows at most `max_text` bytes of one untrusted text.
-    pub(super) fn new(out: &'o mut W, max_text: Option<usize>) -> Page<'o, W> {
+    pub(crate) fn new(out: &'o mut W, max_text: Option<usize>) -> Page<'o, W> {
         Page { out, max_text }
     }
 
     /// Writes Markdown of ours.
-    pub(super) fn ours(&mut self, markdown: &'static str) -> fmt::Result {
+    pub(crate) fn ours(&mut self, markdown: &'static str) -> fmt::Result {
         self.out.write_str(markdown)
     }
 
     /// Writes words of ours.
-    pub(super) fn words(&mut self, words: &Words) -> fmt::Result {
+    pub(crate) fn words(&mut self, words: &Words) -> fmt::Result {
         self.out.write_str(words.as_str())
     }
 
     /// Writes untrusted text as a code span, on one line.
-    pub(super) fn span(&mut self, text: &str) -> fmt::Result {
+    pub(crate) fn span(&mut self, text: &str) -> fmt::Result {
         let (shown, left_out) = cut(text, self.max_text);
         if let Some(word) = blank_word(shown) {
             if !shown.is_empty() || left_out == 0 {
