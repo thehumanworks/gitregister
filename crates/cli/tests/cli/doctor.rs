@@ -513,13 +513,14 @@ fn the_lock_is_free_or_held_or_not_supported() {
 
 /// What is found in the store when there is only this, and its count: temporary refs, locks, crash reports, files, and
 /// signatures, which are beside it.
-pub const LEFTOVERS: [(&str, [usize; 5]); 13] = [
+pub const LEFTOVERS: [(&str, [usize; 5]); 14] = [
     ("refs/register/ledger.lock", [0, 1, 0, 0, 0]),
     ("refs/register/sessions/ab/codex_1.lock", [0, 1, 0, 0, 0]),
     ("packed-refs.lock", [0, 1, 0, 0, 0]),
     ("packed-refs.new", [0, 1, 0, 0, 0]),
     ("gc.pid", [0, 1, 0, 0, 0]),
     ("gc.pid.lock", [0, 1, 0, 0, 0]),
+    ("config.lock", [0, 1, 0, 0, 0]),
     ("fast_import_crash_12", [0, 0, 1, 0, 0]),
     ("objects/pack/tmp_pack_x", [0, 0, 0, 1, 0]),
     ("objects/pack/.tmp-7-pack-1.pack", [0, 0, 0, 1, 0]),
@@ -555,13 +556,15 @@ fn leftovers_are_counted_by_kind() {
     };
     for (path, count) in LEFTOVERS {
         leave(&store, path);
-        let file = match path.starts_with("gc.pid") {
-            true => format!(
-                "; the file {:?} is of a `git gc` that is at work or was interrupted",
-                format!("{store}/{path}")
-            ),
-            false => String::new(),
+        let whose = match path {
+            "gc.pid" | "gc.pid.lock" => Some("a `git gc`"),
+            "config.lock" => Some("a `git config`"),
+            _ => None,
         };
+        let file = whose.map_or(String::new(), |whose| {
+            let path = format!("{store}/{path}");
+            format!("; the file {path:?} is of {whose} that is at work or was interrupted")
+        });
         warns(&(leftovers_say(count) + &file));
         if path.contains("/tmp/") {
             git(&store, &["update-ref", "-d", path]);
@@ -576,10 +579,11 @@ fn leftovers_are_counted_by_kind() {
         leave(&store, path);
     }
     let files = format!(
-        "; the file {:?} is of a `git gc` that is at work or was interrupted",
-        format!("{store}/gc.pid.lock")
+        "; the file {:?} is of a `git gc` that is at work or was interrupted; the file {:?} is of a `git config` that is at work or was interrupted",
+        format!("{store}/gc.pid.lock"),
+        format!("{store}/config.lock")
     );
-    warns(&(leftovers_say([1, 6, 1, 4, 1]) + &files));
+    warns(&(leftovers_say([1, 7, 1, 4, 1]) + &files));
 }
 
 // REQ-INST-003, DECISIONS D80: a pack without its index is named, and so is the file of the `git gc` that it waits for.

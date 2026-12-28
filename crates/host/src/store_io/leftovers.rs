@@ -34,6 +34,9 @@ pub(super) const GC_PID: &str = "gc.pid";
 /// The file that Git makes that one from. While it is there no `gc` begins, however old it is.
 pub(super) const GC_LOCK: &str = "gc.pid.lock";
 
+/// The file that a `git config` makes that one from. While it is there no other changes the settings of the store.
+const CONFIG_LOCK: &str = "config.lock";
+
 /// The start of the names of unfinished packs, and of what belongs to one: those of `fast-import`, and those of `gc`.
 const UNFINISHED_PACKS: [&str; 2] = ["tmp_", ".tmp-"];
 const UNFINISHED_OBJECT: &str = "tmp_obj_";
@@ -65,6 +68,9 @@ pub enum Leftover {
     /// `gc.pid.lock`. No writer removes it, at any age: it can be the one of a `git gc` that a person starts (DECISIONS D76).
     /// Only the person who says that nothing else is running has it removed.
     GcLock,
+    /// `config.lock`. It is not of ours: gitregister changes the settings of the store without that file. So it stays like the one
+    /// before (DECISIONS D76), and it is in nobody's way but that of a `git config` that a person types.
+    ConfigLock,
     /// A pack, or a file that belongs to one, that was not finished.
     UnfinishedPack,
     /// A pack that has its name and no index. Git reads none like that. No writer removes it, at any age: it can be the one
@@ -91,7 +97,11 @@ impl Leftover {
     pub fn has_fixed_name(self) -> bool {
         matches!(
             self,
-            Leftover::RefLock | Leftover::PackedRefsLock | Leftover::GcPid | Leftover::GcLock
+            Leftover::RefLock
+                | Leftover::PackedRefsLock
+                | Leftover::GcPid
+                | Leftover::GcLock
+                | Leftover::ConfigLock
         )
     }
 }
@@ -110,7 +120,7 @@ impl Leftovers {
         self.counts.get(&kind).copied().unwrap_or_default()
     }
 
-    /// The path in the store of the first pack without its index, or of a file of a `git gc`, that is among them. The other
+    /// The path in the store of the first pack without its index, or of a file of a Git that is not ours, that is among them. The other
     /// kinds have none: the next writer removes them.
     pub fn first(&self, kind: Leftover) -> Option<&str> {
         self.first.get(&kind).map(String::as_str)
@@ -128,6 +138,17 @@ impl Leftovers {
         self
     }
 
+    /// Takes over what others are, as when one run removes some twice.
+    pub fn add_all(&mut self, others: Leftovers) {
+        for (kind, count) in others.counts {
+            let own = self.counts.entry(kind).or_default();
+            *own = own.saturating_add(count);
+        }
+        for (kind, path) in others.first {
+            self.first.entry(kind).or_insert(path);
+        }
+    }
+
     fn add(&mut self, kind: Leftover) {
         *self.counts.entry(kind).or_default() += 1;
     }
@@ -136,7 +157,7 @@ impl Leftovers {
         self.add(kind);
         if matches!(
             kind,
-            Leftover::GcPid | Leftover::GcLock | Leftover::PackWithoutIndex
+            Leftover::GcPid | Leftover::GcLock | Leftover::ConfigLock | Leftover::PackWithoutIndex
         ) {
             self.first.entry(kind).or_insert(path);
         }
@@ -211,8 +232,8 @@ impl Seen {
 impl<H: Host> Store<'_, H> {
     /// Removes what killed writers left. `lock` is what [`Host::try_lock`] answered for the lock of the store. Every
     /// Git that we start has that lock until it ends, so whoever holds it knows that nothing here is in use. On a filesystem
-    /// without locks only what is older than an hour goes, and nothing that has a fixed name. The files of a `git gc` stay with
-    /// locks too. A pack without its index gets it, with and without locks, unless a `git gc` can be at work, and one that Git
+    /// without locks only what is older than an hour goes, and nothing that has a fixed name. The files of a `git gc` and that of a
+    /// `git config` stay with locks too. A pack without its index gets it, with and without locks, unless a `git gc` can be at work, and one that Git
     /// refuses is tried a second time: this is the tidying of a repair (DECISIONS D96).
     ///
     /// The error is that the refs of the store cannot be read, or that somebody else holds the lock.
@@ -240,7 +261,7 @@ impl<H: Host> Store<'_, H> {
     }
 
     /// The same without the lock and at any age, for a person who says that no other gitregister and no Git is at work
-    /// in the store. `gc.pid.lock` goes too. `gc.pid` stays: Git says whose it is.
+    /// in the store. `gc.pid.lock` and `config.lock` go too. `gc.pid` stays: Git says whose it is.
     pub fn tidy_undisturbed(&mut self) -> Result<Tidied, StoreError> {
         let (_, swept, _) = self.tidy_and_find(Others::Nobody, &[])?;
         Ok(self.with_indexes(swept, Others::Nobody, Giver::Repair))
@@ -248,7 +269,7 @@ impl<H: Host> Store<'_, H> {
 
     /// What killed writers left, as far as that can be known: without locks, only what is older than an hour, but for a pack
     /// without its index, which counts at any age.
-    /// [`Store::tidy`] removes it, except for such packs, the strange refs, the files of a `git gc` and, without locks, the other
+    /// [`Store::tidy`] removes it, except for such packs, the strange refs, the files of a Git that is not ours and, without locks, the other
     /// kinds with a fixed name. When the lock is busy, this is what would be left if whoever holds it were gone. The error is the
     /// first thing that cannot be looked at.
     pub fn leftovers(&mut self, lock: Locked) -> Result<Leftovers, StoreError> {
@@ -288,7 +309,7 @@ impl<H: Host> Store<'_, H> {
         // They keep no ref from being written, so whoever writes one need not hear of them.
         seen.files.retain(|(kind, _)| match kind {
             Leftover::GcPid => false,
-            Leftover::GcLock => others == Others::Nobody,
+            Leftover::GcLock | Leftover::ConfigLock => others == Others::Nobody,
             _ => true,
         });
         let mut removed = Leftovers::default();
@@ -393,6 +414,8 @@ impl<H: Host> Store<'_, H> {
                 seen.files.push((Leftover::GcPid, name));
             } else if name == GC_LOCK {
                 seen.files.push((Leftover::GcLock, name));
+            } else if name == CONFIG_LOCK {
+                seen.files.push((Leftover::ConfigLock, name));
             }
         }
 

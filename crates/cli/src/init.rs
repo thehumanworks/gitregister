@@ -14,7 +14,7 @@ use crate::install::step::{Done, Step};
 use crate::install::{File, Manner, own_program, take_lock_to_install};
 use crate::machine::Machine;
 use crate::output::{Answer, Status, object};
-use crate::place::{StoreState, enter, in_the_way, store_state};
+use crate::place::{StoreState, enter, in_the_way, open, store_state, take_lock};
 use crate::view::text;
 use crate::words::repeated;
 
@@ -224,6 +224,35 @@ fn store(
         ("result", text(result)),
     ]);
     report.member("store", store);
+    match is_new {
+        true => Ok(()),
+        false => settings(machine, layout, is_plan, report, program),
+    }
+}
+
+/// Gives a store that an older version made the settings that a new one has from the start (DECISIONS D102).
+fn settings(
+    machine: &mut impl Machine,
+    layout: &Layout,
+    is_plan: bool,
+    report: &mut Report,
+    program: &str,
+) -> Result<(), String> {
+    let of_store = |error| advice::of_store(&error, program);
+    if !open(machine, layout).lacks_keys().map_err(of_store)? {
+        return Ok(());
+    }
+    if is_plan {
+        report.line("Would give the register the settings that it lacks.");
+        return Ok(());
+    }
+    take_lock(machine, layout, program)?;
+    let written = open(machine, layout).write_keys();
+    // The system releases it when this program ends, if this fails.
+    let _ = machine.unlock(&layout.lock());
+    if written.map_err(of_store)? {
+        report.line("Gave the register the settings that it lacked.");
+    }
     Ok(())
 }
 

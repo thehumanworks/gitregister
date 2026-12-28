@@ -9,6 +9,7 @@ use register_host::fake::FakeHost;
 
 use crate::disturbed::Disturbed;
 use crate::machines::{fake, layout};
+use crate::repair::beside_git::{lacking, take_all_out};
 use crate::{Fixture, Footprint, TempDir, everything, git, make_repository, real, run_as, run_on};
 
 // REQ-STORE-001, REQ-STORE-003: the store and the hooks of Git and nothing else, in both object formats; the second time
@@ -68,6 +69,41 @@ fn init_creates_the_store_and_says_what_is_next() {
                 .replace("{hooks}", &hooks("in place"))
         );
         assert_eq!(fixture.everything(), after);
+    }
+}
+
+// REQ-STORE-007, DECISIONS D102: a store that an older version made gets the settings that a new one has. A plan says so and writes
+// nothing, and where none is missing nobody asks for the lock because of it.
+#[test]
+fn a_store_of_an_older_version_gets_the_settings() {
+    let dir = TempDir::new();
+    let (code, bare) = (dir.at("code"), dir.at("bare.git"));
+    make_repository(&code, "sha256");
+    git("/", &["clone", "-q", "--bare", &code, &bare]);
+    for repository in [&code, &bare] {
+        let run = |arguments: &[&str]| run_on(arguments, real(repository));
+        let first = run(&["init"]);
+        assert_eq!(first.status, 0, "{}", first.err);
+        assert!(!first.out.contains("settings that"), "{}", first.out);
+        let register = match repository == &code {
+            true => format!("{code}/.git/register"),
+            false => format!("{bare}/register"),
+        };
+        let store = format!("{register}/store.git");
+        assert_eq!(lacking(&store), [""; 0]);
+        take_all_out(&store);
+        let config = std::fs::read(format!("{store}/config")).unwrap();
+        let plan = run(&["init", "--dry-run"]);
+        let line = "Would give the register the settings that it lacks.\n";
+        assert!(plan.out.contains(line), "{}", plan.out);
+        assert_eq!(std::fs::read(format!("{store}/config")).unwrap(), config);
+
+        let ran = run(&["init"]);
+        assert_eq!(ran.status, 0, "{}", ran.err);
+        let line = "Gave the register the settings that it lacked.\n";
+        assert!(ran.out.contains(line), "{}", ran.out);
+        assert_eq!(lacking(&store), [""; 0]);
+        assert!(!run(&["init"]).out.contains("settings that"));
     }
 }
 

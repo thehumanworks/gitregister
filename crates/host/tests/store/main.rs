@@ -1,11 +1,13 @@
 //! The store against real Git: reading it, what it refuses, writing to it, interruptions and races.
 
 mod apply;
+mod beside_gc;
 mod check;
 mod commands;
 mod crash;
 mod held;
 mod index;
+mod keys;
 mod killed;
 mod leftovers;
 mod make;
@@ -13,6 +15,8 @@ mod measure;
 mod names;
 mod part;
 mod passing;
+#[path = "../support/person.rs"]
+mod person;
 mod plant;
 mod race;
 mod read;

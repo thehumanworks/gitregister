@@ -9,6 +9,7 @@ mod check;
 mod error;
 mod held;
 mod index;
+pub(crate) mod keys;
 mod ledger;
 mod leftovers;
 mod loose;

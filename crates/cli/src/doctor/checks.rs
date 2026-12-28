@@ -299,6 +299,7 @@ pub fn leftovers(
         Leftover::PackedRefsLock,
         Leftover::GcPid,
         Leftover::GcLock,
+        Leftover::ConfigLock,
     ]);
     let crash_reports = of(&[Leftover::CrashReport]);
     let files = of(&[
@@ -387,8 +388,8 @@ fn disorder(left: &Left) -> Option<String> {
     })
 }
 
-/// What no write removes and a person has to know of (DECISIONS D76, D80): a pack without its index, and the file that it waits
-/// for.
+/// What no write removes and a person has to know of (DECISIONS D76, D80): a pack without its index, the file that it waits for,
+/// and the one that keeps a `git config` away.
 fn named(left: &Leftovers, layout: &Layout) -> String {
     let path = |kind| {
         let path = left.first(kind)?;
@@ -408,6 +409,11 @@ fn named(left: &Leftovers, layout: &Layout) -> String {
     if let Some(file) = path(Leftover::GcLock).or_else(|| path(Leftover::GcPid)) {
         named.push_str(&format!(
             "; the file {file} is of a `git gc` that is at work or was interrupted"
+        ));
+    }
+    if let Some(file) = path(Leftover::ConfigLock) {
+        named.push_str(&format!(
+            "; the file {file} is of a `git config` that is at work or was interrupted"
         ));
     }
     named

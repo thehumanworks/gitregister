@@ -104,6 +104,8 @@ fn the_store_runs_these_commands_and_no_other() {
     }
     store.published_ledgers().unwrap();
     store.pack(Locked::Unsupported).unwrap();
+    crate::plant::object(&layout.store(), "blob", b"one more");
+    store.pack(Locked::Held).unwrap();
     // The commands after this one need a key: `signing/commands.rs` of the tests of the transport has them.
     let tree = store.tree_id(&head).unwrap();
     let key = Settings::read(b"").key();
@@ -144,7 +146,8 @@ fn the_store_runs_these_commands_and_no_other() {
         "-c core.fsync=loose-object -c pack.compression=1 fast-import --depth=0 --quiet",
         "--git-dir=/dev/null index-pack --object-format=sha1 --no-rev-index -o <new index> <pack>",
         "--git-dir=/dev/null index-pack --verify --object-format=sha1 --no-rev-index <pack>",
-        "-c gc.cruftPacks=true -c rerere.enabled=false -c gc.writeCommitGraph=false -c repack.packKeptObjects=true gc --quiet --prune=2.weeks.ago",
+        "-c gc.cruftPacks=true -c rerere.enabled=false -c gc.writeCommitGraph=false -c repack.packKeptObjects=true -c gc.packRefs=true gc --quiet --prune=2.weeks.ago",
+        "-c gc.cruftPacks=true -c rerere.enabled=false -c gc.writeCommitGraph=false -c repack.packKeptObjects=true -c gc.packRefs=true gc --quiet --prune=never",
         "Loose: cat-file --batch-check --buffer",
         "Packs: cat-file --batch-check --buffer",
         "cat-file --batch --buffer",

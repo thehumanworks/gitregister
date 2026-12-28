@@ -1,5 +1,6 @@
 //! Packing the store on request (ARCHITECTURE section 5.1, "Packing"; DECISIONS D30).
 
+use super::index::Giver;
 use super::leftovers::{GC_LOCK, GC_PID, Others};
 use super::{Store, StoreError};
 use crate::{Host, HostError, Locked};
@@ -24,7 +25,8 @@ pub enum Packed {
 
 impl<H: Host> Store<'_, H> {
     /// Packs the store, unless there is nothing to pack: a second call changes no file. Objects that nothing reaches are kept
-    /// for two weeks, because a person may want them back; they go into a pack of their own. `lock` is what
+    /// for two weeks, because a person may want them back; they go into a pack of their own. Without locks they stay, because a
+    /// writer that nobody sees can have found one and not written it again (DECISIONS D72). `lock` is what
     /// [`Host::try_lock`] answered for the lock of the store. While there is a pack without an index it is an error: an
     /// older Git deletes such a pack, and it can be one that lost its index. [`Store::tidy`] gives it the index.
     ///
@@ -40,6 +42,7 @@ impl<H: Host> Store<'_, H> {
                 operation: COUNT_OBJECTS,
             })?;
         let (packs, unreachable, without_index) = self.packs()?;
+        let without_index = without_index.into_iter().next();
         let is_packed = loose == 0 && packs <= 1 && unreachable <= 1;
         if is_packed && self.file_of_gc()?.is_none() {
             return Ok(Packed::Before);
@@ -51,11 +54,31 @@ impl<H: Host> Store<'_, H> {
             });
         }
         // From Git 2.41 on this is so without a word. An older one would leave what nothing reaches as it is.
-        self.gc("gc.cruftPacks=true", "--prune=2.weeks.ago", others)?;
+        let prune = match others {
+            Others::Possible => "--prune=never",
+            Others::Excluded | Others::Nobody => "--prune=2.weeks.ago",
+        };
+        self.gc("gc.cruftPacks=true", prune, others)?;
         Ok(match is_packed {
             true => Packed::Before,
             false => Packed::Now { loose, packs },
         })
+    }
+
+    /// Gives each pack without an index its index, for a command that is about to pack and is not a repair. The error is that one
+    /// stays without, and then nobody may pack: an older Git deletes such a pack. The answer is how many got one. `lock` is as for
+    /// [`Store::pack`].
+    pub fn index_packs(&mut self, lock: Locked) -> Result<usize, StoreError> {
+        let others = Others::with(lock)?;
+        let (_, _, without_index) = self.packs()?;
+        let indexed = self.give_indexes(without_index, others, Giver::Other);
+        if let Some(error) = indexed.problem {
+            return Err(error);
+        }
+        match indexed.without_index.into_iter().next() {
+            Some(pack) => Err(pack.into()),
+            None => Ok(indexed.given),
+        }
     }
 
     /// Runs `git gc`. `cruft` is the setting that says whether what nothing reaches gets a pack of its own. When Git refuses
@@ -80,6 +103,9 @@ impl<H: Host> Store<'_, H> {
             // pack is damaged (DECISIONS D96, point 9).
             "-c",
             "repack.packKeptObjects=true",
+            // The store's own `config` says no, for a Git that is not ours.
+            "-c",
+            "gc.packRefs=true",
             GC,
             "--quiet",
             prune,
@@ -129,8 +155,8 @@ impl<H: Host> Store<'_, H> {
     }
 
     /// How many packs Git would put together, and how many there are of objects that nothing reaches. One that has a file
-    /// that keeps it stays as it is. Last the path in the store of one that has no index.
-    fn packs(&mut self) -> Result<(u64, u64, Option<String>), StoreError> {
+    /// that keeps it stays as it is. Last the paths in the store of those that have no index.
+    fn packs(&mut self) -> Result<(u64, u64, Vec<String>), StoreError> {
         let path = format!("{}/{PACKS}", self.directory);
         let names = match self.host.list_dir(&path) {
             Ok(listing) => listing.entries,
@@ -142,7 +168,7 @@ impl<H: Host> Store<'_, H> {
                 .binary_search_by(|entry| entry.name.cmp(&name))
                 .is_ok()
         };
-        let (mut packs, mut unreachable, mut without_index) = (0, 0, None);
+        let (mut packs, mut unreachable, mut without_index) = (0, 0, Vec::new());
         for entry in &names {
             let Some(pack) = entry.name.strip_suffix(".pack") else {
                 continue;
@@ -154,7 +180,7 @@ impl<H: Host> Store<'_, H> {
             }
             // An unfinished one, which has another name, gets none.
             if pack.starts_with("pack-") && !has(format!("{pack}.idx")) {
-                without_index.get_or_insert(format!("{PACKS}/{}", entry.name));
+                without_index.push(format!("{PACKS}/{}", entry.name));
             }
         }
         Ok((packs, unreachable, without_index))
