@@ -215,6 +215,8 @@ impl Comparison {
     ) -> Result<Listed, String> {
         let mut alike = BTreeMap::new();
         let mut lacks_directories = false;
+        // Whether they were asked for, of the commits on which Git failed.
+        let mut failed = BTreeSet::new();
         let (mut first, others): (Vec<_>, Vec<_>) =
             ids.iter().cloned().partition(|id| asked.contains(id));
         // In a partial clone Git fails for the directories that nobody fetched, and not for one damaged commit.
@@ -222,7 +224,6 @@ impl Comparison {
             command: &CHANGED_FILES,
             reached: reached_in_changes,
             most_failures: if is_partial { 1 } else { MOST_FAILURES },
-            looks_for_refusal: !is_partial,
         };
         loop {
             let ended = ask.each(code, &first, &others, &mut |_, ids, answer| {
@@ -233,7 +234,10 @@ impl Comparison {
                         return Ok(());
                     }
                     Err(why) => {
-                        self.has_list |= why == Obstacle::TooLarge;
+                        match why {
+                            Obstacle::TooLarge => self.has_list = true,
+                            _ => failed.extend(ids.iter().map(|id| asked.contains(id))),
+                        }
                         ids.iter().for_each(|id| self.leave(id.clone(), why, None));
                         return Ok(());
                     }
@@ -250,23 +254,17 @@ impl Comparison {
                 Ok(())
             })?;
             match ended {
-                _ if lacks_directories => return Ok(Listed::LacksDirectories),
                 Ended::Refused => return Ok(Listed::Nothing),
+                _ if lacks_directories => return Ok(Listed::LacksDirectories),
                 Ended::All => break,
                 Ended::WithoutTheOthers => first.clear(),
             }
         }
         // Git has listed nothing when it failed on those asked about and on others, and not when they change nothing.
-        let has_failed = |id: &&CommitId| {
-            let why = self.obstacle(id);
-            matches!(why, Some(Obstacle::NoPatch | Obstacle::NotReached))
-        };
-        let is_asked = |id: &&CommitId| asked.contains(*id);
-        let (first, others): (Vec<_>, Vec<_>) = ids.iter().filter(has_failed).partition(is_asked);
-        if !self.has_list && !first.is_empty() && !others.is_empty() {
-            return Ok(Listed::Nothing);
-        }
-        Ok(Listed::Changes(alike))
+        Ok(match self.has_list || failed.len() < 2 {
+            true => Listed::Changes(alike),
+            false => Listed::Nothing,
+        })
     }
 
     /// Reads the patches of `alike`, and of the commits asked for that have none yet and may have one equal to that of a linked
@@ -311,12 +309,10 @@ impl Comparison {
         first.retain(|id| alike.contains_key(id));
         others.retain(|id| alike.contains_key(id));
         let is_none = first.is_empty() && others.is_empty();
-        // Git has listed files, so it does not refuse every commit.
         let ask = Ask {
             command: &PATCHES,
             reached: reached_in_patches,
             most_failures: MOST_FAILURES,
-            looks_for_refusal: false,
         };
         while ask.each(
             code,

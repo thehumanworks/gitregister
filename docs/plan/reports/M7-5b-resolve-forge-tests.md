@@ -1,4 +1,71 @@
 PACKET: M7-5b-resolve-forge-tests
+STATUS: done (second pass on points 1 to 4 and item 133; the report on the first pass is below)
+REQS: REQ-LINEAGE-003, REQ-NFR-005, REQ-NFR-006, REQ-NFR-009, REQ-FORGE-001, REQ-FORGE-002, REQ-PRIV-001
+
+# Second pass
+
+## Found and fixed
+
+1. **A partial clone gave the wrong reason for a refused setting.** With `diff.renameLimit=bad` and a remote with `promisor`, `resolve` said "this partial clone lacks directories of the history". The first pass left partial clones out of the question whether Git refuses the setting. The question is now asked there too, and the answer is "Git makes no patch of the commits that would be compared. 'git show' of one of them says why". A partial clone that lacks directories pays one more start of Git. Failed before: `a_refused_setting_is_told_from_damaged_commits`, which now goes through each setting with and without a partial clone.
+2. **"On 250 commits or more" was not true.** Where commits that change nothing (merges, empty ones) stand among those without directories, Git can fail three times or more on one commit. In the test the limit was reached after 227 commits. Now only the first failure and the one that finds the commit count, so a commit counts twice at most and the sentence holds. Failed before: `the_search_ends_when_git_fails_too_often`, with the lower bound that the sentence promises.
+
+One expectation changed for point 1: `a_search_that_ended_is_not_begun_again` expects two starts in a partial clone and not one. The second is the question about the setting.
+
+## Made simpler
+
+- `Ask::looks_for_refusal` is gone. The question is asked whenever the first failure comes without a word. For patches Git prints the ID of the commit first, so there it costs nothing.
+- `Ask::each` had a count of commits at the end that are not asked about, and took it off in four places. It now cuts the list once.
+- Whether Git failed on both groups is noted while the answers come in. It was worked out afterwards from the obstacles.
+
+I kept the two rounds. Two separate calls from the start would need less code, but would start Git twice for every search that goes well, where ARCHITECTURE section 5.7 promises one `diff-tree` over all commits.
+
+## Looked at and found right
+
+- **Each commit exactly once.** The new test `whatever_git_fails_on_nothing_else_is_missed` makes damage at random on both sides, with answers that are too large, and compares every member of the answer with what has to come out. It passed 3,000 cases on the code with both fixes and again 3,000 after the simplification; 120 stay in the test. A mutation of `failed.len() < 2` was caught by nothing, so `one_damaged_commit_is_no_refusal` has a new last part for it.
+- **`candidatesNotSearched`.** It is false when only the commit asked about is damaged; that commit then says so itself. It is true when Git fails on a commit and on every one that it would be compared with. See "Still open" for the one case that can surprise.
+- **How often Git is started.** At most about 500 times for the files and 500 for the patches, for each of the two groups, and `patch-id` up to once for each failure on a patch: about 3,000 in the worst case. Measured with 1,000 commits and 1,000 originals (unoptimised build, small repository): 0.3 s and 15 starts when all is well; 2.2 s and 766 starts when Git refuses half of the patches; 2.3 s and 1,015 starts when half of the directories are lost. With an index of 100,000 files one start took 6 ms, so the worst case there is about 20 s (calculated, not measured).
+- **What a stopped `forge comment` says.** I went through each stop and found no false sentence. The stops that had no test have one now, `a_run_says_what_it_did_whatever_stops_it`: the commits cannot be read again, the ledger cannot be read again, and a replacement or a deletion gets no answer after a write that landed. It passes on the code of the first pass. No product code changed here.
+- **URLs with a login (item 133).** No shape was found that Git or curl takes and that shows a login. I tried about 55 URLs with Git 2.56.1, 21 of them with 2.34.8 too, against a proxy on this machine that writes down the login that it gets. Tried were capital letters, helpers, `ftp` and `ftps`, one to four slashes, backslashes, and empty hosts. Every URL with which Git logged in is shown without the login. What is still shown whole is refused by Git before it asks anybody: `http::token@host/x` and `http::/ada:pw@host/x` ("url has no scheme"), and `http://:/ada:pw@host/x` ("No host present"). The first is the known limit of ARCHITECTURE section 5.5. Four rows were added to `a_url_is_shown_without_what_is_private`. No product code changed here.
+
+## Evidence
+
+- `scripts/gate fast`: `RESULT: PASS`, first run, on the final code.
+- End-to-end targets on the final code: `resolve` 36, `forge` 32, `forge_comment` 43, `queries` 32, `hooks` 26, `messages` 4: 173 passed, 0 failed. The other targets were not run in this pass.
+
+Broken on purpose, each put back:
+
+| What I broke | Red |
+|---|---|
+| each failure counts (`ask.rs`) | `the_search_ends_when_git_fails_too_often` |
+| the setting is never asked about (`ask.rs`) | `a_refused_setting_is_told_from_damaged_commits`, `a_search_that_ended_is_not_begun_again` |
+| the list is cut one commit too short (`ask.rs`) | six tests, `whatever_git_fails_on_nothing_else_is_missed` among them |
+| the second round is left out (`compare.rs`) | four tests, that one among them |
+| `failed.len() < 2` as `failed.is_empty()` (`compare.rs`) | `one_damaged_commit_is_no_refusal` |
+| what was written is forgotten when the text cannot be made (`comment.rs`) | `a_run_says_what_it_did_whatever_stops_it` |
+| slashes are taken away for `http`, `https`, `ssh` and `git` alone (`url.rs`) | `a_url_is_shown_without_what_is_private` |
+
+## Still open
+
+- When a range has only one commit with a linked one on the same paths, and Git can make the patch of neither (a lost file that a commit and its cherry-pick share), the whole answer has `candidatesNotSearched`, and `--accept-candidates` ends with status 2 for the other commits too. FORMATS section 8 says so ("Git makes no patch at all"), and it was like that before this packet. A refused `xfuncname` looks the same, so I left it.
+- When Git makes no patch of any commit asked about, all linked commits with the same paths are still asked about, although the first good one would settle it. It costs time and changes no answer. An early end would need another way out of `Ask::each`.
+
+## Sentences for the specification
+
+In ARCHITECTURE section 5.7, in place of the first paragraph that the first pass proposes:
+
+> After a first failure of Git without a word, Git is asked the same without any commit, in a partial clone too. If it fails there as well, it refuses a setting: nothing more is asked, no candidate is looked for, and the answer has `candidatesNotSearched`. The same holds when Git makes no patch of any commit, of those asked about and of the linked ones. The commits asked about and the linked ones have a limit of 500 failures each. A commit counts once, or twice when Git says nothing of it (its directories are lost), however often Git is started to find it, so the limit stands for 250 commits or more. When Git failed on a commit asked about and has made a patch of another, a linked commit is asked for its patch only if one asked about with the same paths has one.
+
+The other sentences of the first pass stay as they are.
+
+## Needs a decision
+
+none
+
+---
+
+# First pass
+
+PACKET: M7-5b-resolve-forge-tests
 STATUS: done (step 2, points 1 to 9 and the items 132 and 133; the report on step 1 is below)
 REQS: REQ-PRIV-001, REQ-NFR-006, REQ-LINEAGE-002, REQ-LINEAGE-003, REQ-LINK-004, REQ-FORGE-001, REQ-FORGE-002, REQ-FORGE-005, REQ-SYNC-002, REQ-SYNC-003, REQ-SYNC-007, REQ-INST-004, REQ-SERVE-003, REQ-CAPTURE-010, REQ-NFR-005, REQ-NFR-008
 
