@@ -46,12 +46,13 @@
 \*     `SomebodysPack`, `WritersPack`), also beside a full disk, so that no index can be made of any pack; that pack beside a
 \*     damaged single copy of what it has (`DamagedCopy`); and, where each pack has its index, a file that has the name of a
 \*     single object and is none, one that was cut, and a damaged copy in the pack, each beside a whole copy and without one
-\*     (`DamagedWorlds`). It is there from the beginning, and nothing is damaged later. In no configuration anybody but
+\*     (`DamagedWorlds`). Of an index that Git cannot read there is one kind of world, about a ref that is not gitregister's.
+\*     All of it is there from the beginning, and nothing is damaged later. In no configuration anybody but
 \*     `repair` writes an object again of which there is only a damaged file (EmptyHalf; "What no rule closes"). Here `repair`
 \*     notices each object that a ref needs and that it cannot read. The product reads what it plans with, and of a transcript
 \*     no more than the size; `verify` reads all. What `repair` says that a person should do is advice, and no step here (D96,
-\*     point 8), but for what only a ref needs that is not gitregister's. There the person moves the pack or the damaged file
-\*     out, can put the pack back, and deletes the ref (`MovesOut`, `PutsBack`, `DeletesTheirRef`).
+\*     point 8), but for what only a ref needs that is not gitregister's. There the person moves the pack, its index or the
+\*     damaged file out, can put the pack back, and deletes the ref (`MovesOut`, `PutsBack`, `DeletesTheirRef`).
 \*   - Bytes, hashes, two observations that are one record: the proofs of the kernel and the tests have those.
 \*   - What else can happen to the store's own `config`. It is "replaced whole by a rename" (5.1), so a writer that is killed
 \*     leaves it as it was. The `config.lock` of a killed `git config` is in the way of no program of gitregister; `repair
@@ -70,10 +71,11 @@
 \*     store each try that brings what is not kept is like a tree that is refused. Here the world says whether the checks
 \*     refuse what it brings (`w.refused`).
 \*   - Of what is not gitregister's and can keep an object (5.6, "What the store is asked") there are refs (`w.theirs`), which
-\*     stand for the `HEAD` of the store too. A reflog that somebody made and a `.promisor` file keep an object in the same way.
-\*     Such a ref is there from the beginning, and nobody moves it. It leads to one object, so one that lacks its commit and has
-\*     a damaged file beside that is not here. A symbolic ref that leads nowhere can be in the way as well. Git goes on beside
-\*     it, and nothing is lost with it (tried), so it is like a ref that leads to nothing.
+\*     stand for the `HEAD` of the store too. A reflog that somebody made and a `.promisor` file keep an object in the same
+\*     way. Such a ref is there from the beginning, and nobody moves it. It leads to one object. Where a commit is missing
+\*     nobody can list what lies behind it, so `repair` says that this goes too, whatever it is. A symbolic ref that leads
+\*     nowhere can be in the way as well. Git goes on beside it, and nothing is lost with it (tried), so it is like a ref that
+\*     leads to nothing.
 \*
 \* WHAT THE LOCK RELIES ON (4.1, 5.1, D26, D31).
 \*   - It belongs to an open file, and the system frees it when the last copy of that open file is closed, however its owners
@@ -142,7 +144,10 @@
 \*   - The ref of a purged session goes: one transaction with one change.
 \*   - A person deletes a ref that is not gitregister's. The command names the ID that the ref held when `repair` spoke of it,
 \*     and Git refuses when it holds another one by then (tried), so what goes is what was said. What such a ref leads to
-\*     `repair` reads in the step in which it says it. (The product: after its `gc`.)
+\*     `repair` reads in the step in which it says it. The product reads it after its `gc` and when it has given the lock back.
+\*     With that as a step of its own, and the look for packs, indexes and damaged files still from under the lock, every
+\*     promise holds as well: tried beside a purge, a person's `gc` and a pack that comes back, with two kills. That look
+\*     has to be one of this very run: one that ended before it does not know, and that counts as if there were a pack.
 \*   - Two writes are not one here: `repair` ends a merge first and completes captures then. The other order holds as well
 \*     (tried).
 \*
@@ -155,12 +160,12 @@
 \*   - One kill. It leaves every state that a crash leaves, between any two steps. With two (the larger worlds) the second
 \*     comes while the first is being cleaned up.
 \*   - One old object that nothing reaches (`unreached`), one event that was set aside, one older capture of the session, one
-\*     ref that is not gitregister's (with two at once every promise holds too: tried), one pack that gets no index: one of each
-\*     kind. One session that is purged; it is another one than that of the captures, and all that the store has of it is two
-\*     objects, the commit that its ref names and what that commit needs, because a purge takes it as a whole. In some worlds an
-\*     `import` records that very session (`w.same`), and in some of these it is `transcript --fetch` that brings its content
-\*     (`w.fetches`), which the checks can refuse (`w.refused`). The ref that is not gitregister's leads to one object that
-\*     nothing else has, or to that session.
+\*     ref that is not gitregister's (two in `OthersBoth`), one pack that gets no index: one of each kind. One session that is
+\*     purged; it is another one than that of the captures, and all that the store has of it is two objects, the commit that
+\*     its ref names and what that commit needs, because a purge takes it as a whole. In some worlds an `import` records that
+\*     very session (`w.same`), and in some of these it is `transcript --fetch` that brings its content (`w.fetches`), which
+\*     the checks can refuse (`w.refused`). The ref that is not gitregister's leads to one object that nothing else has, or to
+\*     that session.
 \*   - Where `repair --nothing-running` is at work without locks, everybody else comes later (`w.later`): that is what the
 \*     person's word means. A hook comes at any time. In the worlds about a ref that is not gitregister's `repair` comes at any
 \*     time, as often as it likes, with that word and without it (`w.anyhow`).
@@ -331,8 +336,12 @@
 \*   D101 3  what goes with it is not said             (session, packed): WhatOthersNamedIsNeverDeleted 22
 \*           the same of a removal that names it       SomebodyKeeps: WhatOthersNamedIsNeverDeleted 42
 \*           nor that what is missing goes too         OthersMoved (session, refused): WhatOthersNamedIsNeverDeleted 24
+\*           nor that what is damaged in a pack does   OthersMoved (session, ruined refused): the same promise, 24
 \*           "nothing is lost" with one without an ID  NoId (session, packed): WhatOthersNamedIsNeverDeleted 22
 \*   D101 4  a command beside a pack without an index  (session, refused): WhatOthersNamedIsNeverDeleted 14
+\*           the same of a ref without an ID           NoId (tmp, refused): WhatOthersNamedIsNeverDeleted 14
+\*           one beside an index that Git cannot read  OthersPurge (session, index): WhatOthersNamedIsNeverDeleted 29
+\*           a run that did not look takes it for none OthersMoved (session, refused), no locks: the same promise, 29
 \*           a command beside a damaged file           (session, cut), no locks: WhatOthersNamedIsNeverDeleted 23
 \*                                                     OthersPerson (session): WhatOthersNamedIsNeverDeleted 25
 \*                                                     OthersTwo (session): WhatOthersNamedIsNeverDeleted 29
@@ -340,6 +349,7 @@
 \*                                                     RefsNameWhatIsThere 59
 \*   D101 5  step 5 counts what these refs lead to     (tmp, packed), no locks: OneRepairIsEnough 22,
 \*                                                     RepairOfAnOrderedStoreWritesNothing 23
+\*   D101 6  no second purge when a pack comes back    MovedPurge: FinishedHereIsGone 25
 \*   - What a removal of a pack without its index costs is the whole store: a pack is named after its content, so what goes
 \*     can be the new pack of a `gc` at work. Without locks (NoLocksRepair) no Git of a person is needed for it: two writers
 \*     see the same old pack, `repair` removes it and packs, and then the other one removes the new pack by its name.
@@ -443,17 +453,23 @@
 \*     enough either, because that ref goes with a purge (tried in OthersKeep, 32 states). When the ref gets another name in
 \*     place of being deleted, nothing is lost (tried). But that name is a format, and the ref is taken from where its owner
 \*     looks for it.
-\*   - D101, points 3 and 4: then it matters what `repair` says, because a person deletes what it names. It gives no command
-\*     while something in the store can have what the ref leads to and cannot be read: a pack without its index, a file that
-\*     hides a whole copy. And a pack can be out of the store, where a person has put it because `repair` said so. So of what
-\*     is missing it says that this goes too. What the person moves out is the pack that the newest answer names: a pack is
-\*     named after its content, and by the path of an older answer that person can take the pack that a `git gc` at work is
-\*     making, which nobody sees without locks.
+\*   - D101, points 3 and 4: then it matters what `repair` says, because a person deletes what it names. Where it cannot read
+\*     what the ref leads to it gives no command while something in the store can have that whole: a pack without its index or
+\*     with a damaged one, a file that hides a whole copy. What is damaged in a pack counts as missing. Were it to hold the
+\*     command back too, a person without a backup would have no way on, and no purge would end. And a pack can be out of the
+\*     store, where a person has put it because `repair` said so. So of all that it cannot read it says that this goes too,
+\*     also when such a pack comes back. What the person moves out is the pack that the newest answer names: a pack is named
+\*     after its content, and by the path of an older answer that person can take the pack that a `git gc` at work is making,
+\*     which nobody sees without locks.
 \*   - D101, point 2: a ref that Git cannot walk has to be named wherever it is. Beside it every `gc` fails, so `repair` never
 \*     gets to its last look, and a purge never ends (OthersLost, `NoId`). Before, `repair` healed some of them by deleting
 \*     them.
 \*   - D101, point 5: otherwise `repair --nothing-running` without locks says beside each ref of others that something remains,
 \*     and runs its `gc` each time.
+\*   - D101, point 6: a purge does not reach a pack that a person has moved out of the store, and when it comes back nobody
+\*     knows what is in it. A second purge does all of the removal again, so the person runs it. It would not be enough that
+\*     `repair` takes away what nothing reaches whenever it has given a pack its index after a purge: that `gc` is killed, and
+\*     the next `repair` knows nothing of it (MovedPurge: FinishedHereIsGone, 50 states).
 \* (D94 and the report of round 7 call them P1 to P8: P1 is point 1; P8, P2, P3, P7 and P4 are the steps 1, 2, 3, 4 and 6 of
 \* point 2; P5 is point 4, P6 point 5.)
 \*
@@ -525,6 +541,10 @@
 \*   it names them only when it has come to its last look         NoLeftoverStays                         22  NoId (tmp, packed)
 \*   nobody deletes the ref that it has named                     NoLeftoverStays                         34  (session, packed)
 \*   nobody moves the pack out that it has named                  NoLeftoverStays                         22  OthersMoved
+\*   the same of the index that Git cannot read                   NoLeftoverStays                         20  OthersMoved
+\*   it does not name such an index of a pack that nobody needs   NoLeftoverStays                         22  (no ref)
+\*   no command beside the only copy, damaged in a pack           NoLeftoverStays                         20  (tmp, ruined)
+\*   the same                                                     APurgeIsFinished                        38  OthersPurge
 \*   a removal does not say which ref keeps what is purged        APurgeIsFinished                        50  SomebodyKeeps
 \*
 \* WHAT NO RULE CLOSES. No configuration has these.
@@ -555,7 +575,8 @@
 \*     `git gc` that does not drop everything can stop at it: 2.56.1 when there is no whole copy, 2.34.8 also when there is
 \*     one in a pack, which it has deleted by then. `repair` says each time that the store could not be packed:
 \*     OneRepairIsEnough, 9 states (RepairAlone with `Before` cut). Nothing is lost that a ref needs, and a removal takes it
-\*     away.
+\*     away. The same with both Gits where the only copy is damaged in a pack, until that pack is two weeks old. So it is after
+\*     a person has deleted the ref that led there.
 \*   - A single file whose first bytes name a kind of object that there is not. Shown it, Git does not say `missing` but ends
 \*     with 128, as it does at other faults too. That is no proof, so the file stays and `repair` names it. Git 2.56 stops
 \*     every `gc` of `repair` beside one, and that of a removal when nothing reaches the object. Until the person has taken
@@ -586,9 +607,8 @@
 \*   - Without locks a person puts a pack back into the store beside a `gc` that nobody sees. An older Git deletes it then:
 \*     APackWithoutItsIndexStays without `outside.back`, 30 states (OthersMoved). No ref leads into that pack at that time, or
 \*     that `gc` would have stopped. A person who copies it back still has it.
-\*   - A pack that a person has moved out of the store, as `repair` said, can have what a purge removes: a killed `gc` of that
-\*     purge has left it without its index. The purge ends without it, and when the person puts it back the session is in the
-\*     store again: FinishedHereIsGone, 60 states (OthersPurge (session, refused) with `MovesOut`; found last, not decided).
+\*   - A pack that a person has moved out of the store, as `repair` said, can have what is purged. As long as it is outside no
+\*     purge reaches it and nobody says so, but for the words with which `repair` named it (D101, point 6).
 \*   - `transcript --fetch` beside a ref of others that leads to something of its own. With locks it says that something
 \*     remains when nothing is left of what it brought, because it asks the store as a purge does: WhatIsRefusedIsGone, 20
 \*     states (`Refused` with such a ref). When it asks only for what it brought, the promise holds (tried).
@@ -722,6 +742,15 @@
 \*   - With such a ref all that it leads to is there after two `git gc` of gitregister, in each of 48 cases (single or packed,
 \*     young or old, with two weeks and with `now`, three names). With the ref gone it goes with the next one, or after two
 \*     weeks.
+\*   - Where the only copy of an object is damaged in a pack that has its index, every `git gc` ends with 128 as long as a ref
+\*     leads to it. With the ref deleted one with `--prune=now` gets through and drops it. One that keeps what is younger than
+\*     two weeks gets through when the pack is older, and ends with 128 when it is not (16 of 16).
+\*   - Git finds nothing of a pack whose index is empty, cut, or damaged at its beginning. Beside one a `git gc --prune=now`
+\*     ends with 0 when no ref needs what the pack has, and deletes it. Each other form ends with 128, needed or not and
+\*     however old, and leaves it; `git gc --auto` ends with 0 and leaves it. `git show-index` takes an index that was cut by
+\*     its last 40 bytes, or that has a wrong ID or place in it, for a good one. `git index-pack` beside nothing
+\*     (`--git-dir=/dev/null`, `-o` with another place) accepts the pack of each such index, and the one that it makes names
+\*     what was not found (7 of 7). It refuses each pack that is damaged itself (3 of 3).
 \*   - Beside a `git gc` of gitregister at work the deletion got through in 100 of 100 rounds, the `gc` ended with 0, and
 \*     nothing was gone that another ref led to. Beside a `packed-refs.lock` it ends with 1 after a second, and the ref stays.
 \*
@@ -795,8 +824,9 @@ IsInTheWay(x) == x.at \in {"ledger", "session", "other"}
 \*                            that one run has
 \*   "pack"                   a pack that has its name and no index. One that holds nothing is one that gets no index: `git
 \*                            index-pack` cannot read it
+\*   "index"                  a whole pack beside an index that Git cannot read, so Git finds nothing of what it has
 \*   "gc.pid", "gc.pid.lock"  how one `git gc` keeps a second one out
-Kinds == {"unfinished", "pack", "gc.pid", "gc.pid.lock"}
+Kinds == {"unfinished", "pack", "index", "gc.pid", "gc.pid.lock"}
 
 -----------------------------------------------------------------------------
 VARIABLES
@@ -831,7 +861,8 @@ VARIABLES
   here,           \* a file `purging/<session id>` says that the removal here is not finished (5.6)
   told,           \* the refs that are not gitregister's of which a command has said how a person deletes them, and what goes
   outside,        \* named: the packs that Git refused to the last `repair`, which named them. packs: those that a person has
-                  \* moved out of the store and keeps. back: whether they were put back
+                  \* moved out of the store and keeps. back: those that were put back. passed: so has the reason for which Git
+                  \* refused them. again: that was after a purge, and no purge has begun since
   \* What only the model knows
   kills, noted, robbed, mistaken,
   given           \* what the person knew to go with such a ref, and deleted it
@@ -900,7 +931,7 @@ Init ==
   /\ kills = w.kills
   /\ noted = w.aside
   /\ robbed = {} /\ mistaken = FALSE /\ told = {} /\ given = {}
-  /\ outside = [named |-> {}, packs |-> {}, back |-> FALSE]
+  /\ outside = [named |-> {}, packs |-> {}, back |-> {}, passed |-> FALSE, again |-> FALSE]
 
 -----------------------------------------------------------------------------
 \* Small helpers.
@@ -982,12 +1013,14 @@ IsSure(p) == w.locks \/ HasWord(p)
 Takes(p, x) == CASE x.what = "unfinished"  -> IsSure(p) \/ x.old
                  [] x.what = "pack"        -> IsRepairing(p) \/ TakesObjects(p)
                  [] x.what = "gc.pid.lock" -> HasWord(p)
+                 [] x.what = "index"       -> FALSE                      \* `repair` names it, for a person to move out
                  [] x.what = "gc.pid"      -> FALSE                      \* "nobody removes `gc.pid`" (D89, point 3)
 \* The index "cannot be made either way" (5.1): there is nothing in the pack that Git can read, or the reason lies elsewhere, "a
-\* full disk for one" (D90, `w.full`). A damaged single copy beside the pack is no reason: Git refuses the pack then, and "it is
-\* made once more beside nothing" (D96, point 1). "The second try is `repair`'s", and "another writer leaves a pack that Git
-\* refuses" (point 6). Both tries are one step, so the look for a `gc` at work is after the last one.
-GetsNoIndex(x) == x.of = {} \/ w.full
+\* full disk for one" (D90, `w.full`), which can have passed when a person puts a pack back (`PutsBack`). A damaged single copy
+\* beside the pack is no reason: Git refuses the pack then, and "it is made once more beside nothing" (D96, point 1). "The
+\* second try is `repair`'s", and "another writer leaves a pack that Git refuses" (point 6). Both tries are one step, so the
+\* look for a `gc` at work is after the last one.
+GetsNoIndex(x) == x.of = {} \/ (w.full /\ ~outside.passed)
 GetsIndex(p, x, damage) == ~GetsNoIndex(x) /\ (p = "repair" \/ x.of \cap {y.of : y \in damage} = {})
 \* Proposed for D96, point 7. Git 2.56 stops its `gc` beside a file that has the name of a single object and is none ("empty",
 \* "nothing"), and a write of that object leaves the file as it is. So `repair` looks for such files before it reads and writes
@@ -1039,20 +1072,20 @@ IsRecorded(x) == x \in refs.ledger.recs /\ (x \in WithSnapshot => x \in refs.ses
 IsMerged == IsIn(refs.remote, refs.ledger)
 \* What `repair` puts in order (5.1, 5.5, 5.6; REQ-INST-006): nothing is left of a killed writer, no capture has one half only,
 \* no merge was cut short, and the store's `config` has the two keys. What a program or a Git at work has is no leftover. Every
-\* object that its refs need can be read, and no file is left that is no object (proposed for D96, point 7). And no ref of
-\* somebody else is a disorder (`IsDisorder`): `repair` says what a person has to do about such a one (D101). Where there are no
+\* object that its refs need can be read, and no file is left that is no object (proposed for D96, point 7). Where there are no
 \* locks, `repair --nothing-running` also takes away what `transcript --fetch` has brought and no ref has (5.1, step 5). With
 \* locks that command does it itself, and what is left when it is killed is no disorder that `repair` knows of (header, "What
-\* no rule closes").
-IsMended ==
+\* no rule closes"). That is what is gitregister's own (`OursIsMended`). The store is in order when besides no ref of somebody
+\* else is a disorder (`IsDisorder`): `repair` says what a person has to do about such a one (D101).
+OursIsMended ==
   /\ \A x \in files \cup reflocks : x.by # Gone
   /\ \A x \in temps : x.by # Gone
-  /\ \A x \in refs.theirs : ~IsDisorder(x)
   /\ refs.session = Current(refs.ledger.recs)
   /\ refs.other = {} \/ refs.ledger.recs \cap {"p", "t"} # {}
   /\ IsMerged /\ guarded
   /\ Reached \subseteq Reads /\ \A x \in broken : ~IsNothing(x)
   /\ w.locks \/ ~w.fetches \/ OfOther \cap There \subseteq refs.other
+IsMended == OursIsMended /\ \A x \in refs.theirs : ~IsDisorder(x)
 
 -----------------------------------------------------------------------------
 \* Hooks. 5.1: "Hooks do one thing: write an event file and start `gitregister drain` detached". "A hook writes its event
@@ -1134,17 +1167,23 @@ GiveUp(p) ==
 \* older than an hour, as of the moment of its look.
 SeesAll == w.locks \/ run.word # "no"
 
-\* gitregister deletes no ref that it did not make (D101). It says how a person deletes one, and first what goes with it: all
-\* that it can read of what the ref leads to; and of what is not in the store that this goes too, also when a pack that has it
-\* is put back. Of a ref that holds no ID it says that nobody knows what it led to, and that all goes that no other ref leads
-\* to. It cannot speak of what has a file in the store and cannot be read.
-Unread  == (UNION {y.of : y \in {z \in files : z.what = "pack"}} \cup {y.of : y \in broken}) \ Reads
-Said(x) == [ref |-> x, goes |-> IF x.holds THEN x.names \ Unread ELSE x.names]
-\* So it gives no command for a ref while a pack has no index, whatever the reason: what the ref leads to can be in there, and
-\* with the ref gone nothing needs that pack any more. Nor while an object that it cannot read has a damaged file, because Git
-\* may read it when that file is gone. It names the pack or the file then, and says what to do about that (as D96, points 7.8
-\* and 8, for the refs of gitregister; `MovesOut`).
-MayBeNamed(x) == MayPack /\ (x.holds => x.names \cap Unread = {})
+\* gitregister deletes no ref that it did not make (D101). It says how a person deletes one, and what goes with it: all that the
+\* ref leads to, also what `repair` cannot read now, and also when a pack that has that is put back. Of a ref that holds no ID
+\* it says that nobody knows what it led to, and that all goes that no other ref leads to. This does not cover what something
+\* in the store can have whole while Git does not show it: a pack that has no index or one that Git cannot read, and a damaged
+\* file.
+InAPackUnread  == UNION {y.of : y \in {z \in files : z.what \in {"pack", "index"}}} \ Reads
+InADamagedFile == {y.of : y \in broken} \ Reads
+Said(x) == [ref |-> x, goes |-> x.names \ (InAPackUnread \cup IF x.holds THEN InADamagedFile ELSE {})]
+\* So it gives the command when it can read all that the ref leads to. When it cannot, or when the ref holds no ID, such a
+\* pack and such a file come first. `repair` names the pack, its index or the file then, and says what to do about it (as D96,
+\* points 7.8 and 8, for the refs of gitregister; `MovesOut`). With the ref gone nothing would need that pack any more, and
+\* Git may read the object when the file is gone. What is damaged in a pack counts as what is missing: nobody but a person who
+\* has a backup of that pack can put it right, and until then every `gc` stops at it. Which of the two is damaged, the pack or
+\* its index, `git index-pack` says. Beside nothing it accepts the pack of a damaged index, and refuses a damaged one (tried).
+MayBeNamed(x) == \/ x.holds /\ x.names \subseteq Reads
+                 \/ /\ \A y \in files : y.what \notin {"pack", "index"}
+                    /\ x.holds => x.names \cap InADamagedFile = {}
 
 Release(p) ==
   /\ pc[p] = "free" /\ Runs(p)
@@ -1566,8 +1605,11 @@ GcPrunesRef(p) ==
 \* an index, which it will delete with the others; a newer one does not see them (tried with both). Then it writes a pack of
 \* all that the refs reach and one of the rest, and their indexes, all under temporary names. (Git 2.34 leaves the rest as
 \* single objects: there as well, and so in one world, `w.loosens`.) What the world calls `unreached` is older than two weeks.
+\* Beside an index that it cannot read, one that keeps anything of what nothing reaches stops here, needed or not. One that
+\* drops everything goes on, and deletes that pack with the others (`GcDropsPacks`; tried with both).
+StopsAtAnIndex(p) == job[p].drops # "all" /\ \E x \in files : x.what = "index"
 GcWrites(p) ==
-  /\ IsAt(p, "list") /\ CanBeWalked
+  /\ IsAt(p, "list") /\ CanBeWalked /\ ~StopsAtAnIndex(p)
   /\ \E listed \in {packs, packs \cup {x.of : x \in {y \in files : y.what = "pack"}}} :
        LET stays == (There \ UNION Kept) \ (CASE job[p].drops = "old" -> w.unreached \ Held
                                                [] job[p].drops = "all" -> There \ Held
@@ -1617,7 +1659,7 @@ GcDropsPacks(p) ==
   /\ IsAt(p, "dropping")
   /\ LET gone == job[p].old \ job[p].new
      IN /\ packs' = packs \ gone
-        /\ files' = {x \in files : ~(x.what = "pack" /\ x.of \in gone)}
+        /\ files' = {x \in files : ~(x.what = "pack" /\ x.of \in gone) /\ x.what # "index"}
   /\ job' = [job EXCEPT ![p].at = IF job[p].drops = "all" THEN "prune now" ELSE "deleted"]
   /\ UNCHANGED <<pc, plan, reader, run, said, locks, refs, single, broken, temps, reflocks, events, others, ghosts>>
 
@@ -1654,14 +1696,16 @@ GcEnds(p) ==
   /\ UNCHANGED <<plan, reader, run, said, copy, sign, store, temps, reflocks, events, others, ghosts>>
 
 \* Beside damage a `git gc` stops, and each time in the same way (tried with both Gits; some of it is so with one of them only).
-\* `LacksOne`: an object that it has to put into a pack has no whole copy, or a ref holds no ID. Where that object is a blob, an
+\* `LacksOne`: an object that it has to put into a pack has no whole copy, or a ref holds no ID. (That object can be one that
+\* nothing reaches, in a file or in a pack, as long as it is not two weeks old.) Where it is a blob, an
 \* unfinished pack stays there, which can be nearly as large as the store. (Here one stays each time.) `IsBeside`: there is a
 \* file that is no object, for Git 2.56. One that drops what is old stops before it changes anything, whatever that file is a
 \* copy of. The `git prune` of a `--prune=now` stops when nothing reaches it: the packs are done then, and every single object
 \* is still there. One that drops nothing goes on.
 LacksOne(p) == /\ IsAt(p, "list")
-               /\ \/ ~CanBeWalked
-                  \/ job[p].drops # "all" /\ \E x \in broken : ~IsNothing(x) /\ x.of \notin There
+               /\ \/ ~CanBeWalked \/ StopsAtAnIndex(p)
+                  \/ job[p].drops # "all" /\ (\/ \E x \in broken : ~IsNothing(x) /\ x.of \notin There
+                                              \/ \E x \in w.rotten : Bad(x) \in UNION packs /\ x \notin There)
 IsBeside(p) == \E x \in broken : /\ IsNothing(x)
                                  /\ \/ IsAt(p, "list") /\ job[p].drops = "old"
                                     \/ IsAt(p, "prune now") /\ x.of \notin Held
@@ -1690,9 +1734,10 @@ GcFails(p) ==
 \* "Write `purging/<session id>` with [...] the mark that the removal here is not finished (`here`)", and then the tombstone.
 Marks ==
   /\ pc["purge"] = "mark" /\ Runs("purge")
-  /\ here' = TRUE
+  /\ here' = TRUE /\ outside' = [outside EXCEPT !.again = FALSE]
   /\ Goto("purge", "look")
-  /\ UNCHANGED <<plan, job, reader, run, said, locks, store, rest, events, guarded, keys, kills, ghosts>>
+  /\ UNCHANGED <<plan, job, reader, run, said, locks, store, rest, events, guarded, keys, kills, robbed, mistaken, told,
+                  given>>
 
 \* `repair --nothing-running` without locks "makes sure that no `git gc` is at work, because one goes on when its command is
 \* killed" (5.1, step 2), before it removes anything or gives a pack its index. Its sign is `gc.pid`, and not the lock file of
@@ -1743,7 +1788,7 @@ MakesItsLock ==
 \* asks while its lock file is still there (5.1, step 5): after that an `import` can come, and what it has written, and no ref
 \* reaches yet, would keep `here` for nothing. `transcript --fetch` asks when it has removed what it refuses, and says what it
 \* got to know.
-NoFileKeepsIt == \A x \in files : x.what \notin {"pack", "unfinished"}
+NoFileKeepsIt == \A x \in files : x.what \notin {"pack", "index", "unfinished"}
 IsClean == ~HasUnreached /\ NoFileKeepsIt
 \* When no file has `here`, `repair` counts only what no ref of the store leads to: that somebody else's ref keeps an object is
 \* no disorder (D101). And a removal "names each ref that reaches one and how to delete it" (5.6), and says what goes with it,
@@ -1817,13 +1862,14 @@ Comes ==
        /\ Goto(p, IF p = "hook" THEN "begin" ELSE "ask")
   /\ UNCHANGED <<plan, job, reader, run, said, locks, store, rest, events, others, ghosts>>
 
-\* "The next `purge` of the session, every `sync` and every `fetch` do the removal here again before anything else" (5.6). Where
-\* Git has refused a pack beside a damaged copy, the removal "says `repair`" (D96, point 6), and that comes first: no other
-\* command gives that pack its index.
+\* "The next `purge` of the session, every `sync` and every `fetch` do the removal here again before anything else" (5.6).
+\* Where Git has refused a pack beside a damaged copy, the removal "says `repair`" (D96, point 6), and that comes first: no
+\* other command gives that pack its index. A person who has put a pack back after a purge runs that purge again, as `repair`
+\* said when it named the pack (`PutsBack`). It is the same command: it writes the file again and does the removal again.
 IsRefused(x) == x.what = "pack" /\ ~GetsNoIndex(x) /\ ~GetsIndex("purge", x, broken)
 PurgeAgain ==
   /\ "purge" \in w.cast /\ pc["purge"] \in {"over", "dead"} /\ job["purge"] = NoJob
-  /\ here /\ ~WordHolds /\ \A x \in files : ~IsRefused(x)
+  /\ (here \/ outside.again) /\ ~WordHolds /\ \A x \in files : ~IsRefused(x)
   /\ Goto("purge", "ask")
   /\ UNCHANGED <<plan, job, reader, run, said, locks, store, rest, events, others, ghosts>>
 
@@ -1935,14 +1981,15 @@ DeletesTheirRef ==
   /\ \A x \in reflocks : x.ref # "packed-refs"
   /\ UNCHANGED <<progs, locks, single, packs, broken, rest, events, others, robbed, mistaken, told, outside>>
 
-\* Where `repair` gets no further it says what a person can do: "if you know that the pack is bad, move <path> out of the store,
-\* keep it, and run 'gitregister repair' again" (the words of the program for D96, point 8); and the same of the damaged file
-\* of an object that it cannot read (point 7.8). The person goes by the newest answer (`RepairAgain`), and does it while no
-\* `repair` is at work. Git can have refused the pack for a reason that has passed, so the person can be wrong, and puts it
-\* back, here once. That is when no gitregister or Git command is at work, so far as the person can see: an older Git deletes a
-\* pack without its index when it packs. A pack is named after its content: where one of that name is in the store again, the
-\* one that comes back is the same file. Only in the worlds of `OthersMoved`: where a ref of gitregister needs what is in the
-\* pack, the way out is an `import`.
+\* Where `repair` gets no further it says what a person can do: "if you know that the pack is bad, move <path> out of the
+\* store, keep it, and run 'gitregister repair' again" (the words of the program for D96, point 8). It says the same of the
+\* damaged file of an object that it cannot read (point 7.8), and of an index that Git cannot read, which the next `repair`
+\* makes anew. The person goes by the newest answer (`RepairAgain`), and does it while no `repair` is at work. Git can have
+\* refused the pack for a reason that has passed, so the person can be wrong, and puts it back, here once. That is when no
+\* gitregister or Git command is at work, so far as the person can see: an older Git deletes a pack without its index when it
+\* packs. A pack is named after its content: where one of that name is in the store again, the one that comes back is the same
+\* file. No purge reaches it outside, so one that has ended since is run again (`again`). Only where a world says so
+\* (`w.moves`): where a ref of gitregister needs what is in the pack, the way out is an `import`.
 MovesOut ==
   /\ w.moves /\ pc["repair"] = "over" /\ said["repair"] = "something remains"
   /\ \/ \E x \in files : /\ x.what = "pack" /\ x.of \in outside.named
@@ -1951,11 +1998,14 @@ MovesOut ==
                             /\ UNCHANGED broken
      \/ /\ \E x \in broken : x.of \in Held \ Reads /\ broken' = broken \ {x}
         /\ UNCHANGED <<files, outside>>
+     \/ /\ \E x \in files : x.what = "index" /\ files' = (files \ {x}) \cup {[x EXCEPT !.what = "pack"]}
+        /\ UNCHANGED <<broken, outside>>
   /\ UNCHANGED <<progs, locks, refs, single, packs, temps, reflocks, events, others, robbed, mistaken, told, given>>
 PutsBack ==
-  /\ outside.packs # {} /\ ~outside.back /\ NobodyIsSeen
+  /\ outside.packs # {} /\ outside.back = {} /\ NobodyIsSeen
   /\ files' = files \cup {x \in outside.packs : x.of \notin packs \cup {y.of : y \in {z \in files : z.what = "pack"}}}
-  /\ outside' = [outside EXCEPT !.packs = {}, !.back = TRUE]
+  /\ \E passed \in BOOLEAN :
+       outside' = [outside EXCEPT !.packs = {}, !.back = outside.packs, !.passed = passed, !.again = "t" \in refs.ledger.recs]
   /\ UNCHANGED <<progs, locks, store, temps, reflocks, events, others, robbed, mistaken, told, given>>
 
 \* The person runs `repair` again for as long as something is left that it can put in order (in some worlds at any time,
@@ -2041,7 +2091,7 @@ TypeOK ==
   /\ \A x \in broken : x.is \in {"empty", "nothing", "cut"}
   /\ \A x \in temps \cup files : x.by \in Programs \cup {Gone} /\ x.old \in BOOLEAN
   /\ \A x \in refs.theirs : x.at \in {"refs", "tmp", "ledger", "session", "other"} /\ x.holds \in BOOLEAN
-  /\ (\A x \in outside.packs : x.what = "pack") /\ outside.back \in BOOLEAN
+  /\ (\A x \in outside.packs \cup outside.back : x.what = "pack") /\ {outside.passed, outside.again} \subseteq BOOLEAN
   /\ \A x \in reflocks : x.by \in Programs \cup {Gone} /\ x.ref \in {"ledger", "session", "remote", "other", "packed-refs"}
   /\ queue \subseteq {"e", "a"} /\ aside \subseteq {"a"} /\ captured \subseteq WithSnapshot
   /\ guarded \in BOOLEAN /\ keys \subseteq {"command", "event"} /\ kills \in 0..2
@@ -2056,7 +2106,8 @@ RefsNameWhatIsThere ==
 \* pack can then be the one that holds the ledger" (D90): nobody deletes it. This is about every ref of the store and its
 \* `HEAD`: one that is not gitregister's "is somebody's work, and the product loses nobody's" (D96, point 3). Of two copies, one
 \* of them damaged, the whole one is never the one that goes.
-InAPackWithoutItsIndex == UNION {x.of : x \in {y \in files : y.what = "pack"} \cup outside.packs}      \* or a person keeps it
+InAPackWithoutItsIndex ==                             \* or without one that Git can read, or a person keeps it
+  UNION {x.of : x \in {y \in files : y.what \in {"pack", "index"}} \cup outside.packs}
 WhatIsNeededIsNeverDeleted == Held \ w.nowhere \subseteq There \cup InAPackWithoutItsIndex
 
 \* 5. The same of what a ref led to that is not gitregister's, also when that ref is gone (D101): only a person gives it up, by
@@ -2116,14 +2167,15 @@ OnlyLeftoversAreRemoved ==
 ARefOfOthersIsLeftToThem == [][refs'.theirs = refs.theirs \/ DeletesTheirRef]_vars
 
 \* 5. A pack without its index "is never removed by a writer": it gets its index, or stays, or a `gc` that makes the same pack
-\* again names it anew. An older Git that a person starts can delete it, and the `gc` that no person sees one that a person has
-\* put back beside it. "Only `repair --nothing-running` removes" one that gets no index, itself or with the `git gc` that it
-\* has started, also when that one outlives it.
+\* again names it anew. An older Git that a person starts can delete it. "Only `repair --nothing-running` removes" one that
+\* gets no index, itself or with the `git gc` that it has started, also when that one outlives it. And without locks a `gc` that
+\* no person sees can delete it: beside that command, or when the person has put this very pack back.
 APackWithoutItsIndexStays ==
   [][\A x \in files : x.what = "pack" /\ x.by \in {Gone, "person"} =>
        \/ x.of \in packs' \/ \E y \in files' : y.what = "pack" /\ y.of = x.of
-       \/ run.word # "no" \/ job'["person"] # job["person"] \/ x \in outside'.packs
-       \/ (outside.back \/ job["stray"].worded) /\ job'["stray"] # job["stray"]]_vars
+       \/ run.word # "no" /\ \E p \in {"repair", "stray"} : pc'[p] # pc[p] \/ job'[p] # job[p]
+       \/ job'["person"] # job["person"] \/ x \in outside'.packs
+       \/ (x.of \in {y.of : y \in outside.back} \/ job["stray"].worded) /\ job'["stray"] # job["stray"]]_vars
 
 \* 5. "A `gc` which was killed between its two names is healed without a person" (5.1): when a drain is about to pack and no
 \* other Git is at work, nothing keeps it from it but what only the word of a person removes, and for 12 hours the `gc.pid` of a
@@ -2142,18 +2194,22 @@ TheStateSaysNoMoreThanTheStore == \A x \in captured : IsRecorded(x)
 RepairSaysInOrderOnlyWhenItIs == ~mistaken
 
 \* 5. And one `repair` is enough. When nobody else is at work, nobody is killed meanwhile, every object that a ref needs has a
-\* whole copy somewhere, and no ref is there that a person has to delete (one in the way, or one that holds no ID), all is in
-\* order after its first run, whatever other copies there are (proposed for D96, point 7).
+\* whole copy somewhere, and Git can read every index, all that is gitregister's is in order after its first run, whatever
+\* other copies there are (proposed for D96, point 7). (Without locks some leftovers wait for an hour or for the person's word.)
+\* And it says so, unless there was a ref that a person has to delete: one in the way, or one that holds no ID (D101).
 \* Beside a ref that it cannot read it would say to delete that ref and to import the session again, and that loses what the
 \* store has whole.
 IsUndisturbed == w.cast = {"repair"} /\ w.unseen = "" /\ kills = w.kills
 OneRepairIsEnough ==
-  IsUndisturbed /\ ~here /\ ~w.full /\ Held \cap w.nowhere = {} /\ (\A x \in w.theirs : ~IsInTheWay(x) /\ x.holds)
-    /\ said["repair"] # "" => said["repair"] = "in order"
+  IsUndisturbed /\ ~here /\ ~w.full /\ (Held \cup UNION {x.names : x \in w.theirs}) \cap w.nowhere = {}
+    /\ (\A x \in w.files : x.what # "index") /\ said["repair"] # "" =>
+      /\ w.locks => OursIsMended
+      /\ (\A x \in w.theirs : ~IsInTheWay(x) /\ x.holds) => said["repair"] = "in order"
 \* 5. And whatever it says, nothing is left of a `git gc` that stopped (proposed for D96, point 7).
 RepairLeavesNothingUnfinished == IsUndisturbed /\ w.locks /\ said["repair"] # "" => \A x \in files : x.what # "unfinished"
 
-\* 5. A `repair` of a store that is in order and packed changes nothing in it and starts no Git that writes. So the second of
+\* 5. A `repair` of a store in which all that is gitregister's is in order and packed changes nothing in it and starts no Git
+\* that writes, also beside a ref that a person has to delete. So the second of
 \* two runs with nobody else at work writes nothing. (Its second part is a drain, for the events that wait. Where others can be
 \* at work, it can have planned to complete what one of them has completed since. The old values stop that write, so it is not
 \* counted here: `PlanHolds`.)
@@ -2161,7 +2217,7 @@ IsQuietAround(p) == \A q \in Cast \ {p} : ~IsAtWork(q)
 PlanHolds(p) == plan[p].ledger = refs.ledger /\ plan[p].session = refs.session /\ plan[p].remote = refs.remote
 RepairOfAnOrderedStoreWritesNothing ==
   [][(/\ pc'["repair"] # pc["repair"] /\ ~IsAtWork("repair") /\ run.part # 2 /\ aside = {}
-      /\ IsMended /\ IsPacked /\ ~here /\ IsQuietAround("repair") /\ Mine(reflocks, "repair") = {}
+      /\ OursIsMended /\ IsPacked /\ ~here /\ IsQuietAround("repair") /\ Mine(reflocks, "repair") = {}
       /\ (run.part = 0 => ~HasUnheld)
       /\ (pc["repair"] \in {"make", "move"} => PlanHolds("repair")))
      => UNCHANGED <<store, rest, guarded, events, job>>]_vars
@@ -2174,9 +2230,10 @@ AnEntryHasItsSnapshot ==
   /\ "p" \in refs.ledger.recs /\ "t" \notin refs.ledger.recs => refs.other # {} \/ w.fetches
 
 \* 5.6: `here` leaves the file only when the removal here is finished, and then nothing of the purged session is in this store,
-\* also not in a pack without its index, in an unfinished one or under the temporary ref of a killed writer.
+\* also not in a pack without its index, in an unfinished one or under the temporary ref of a killed writer. A pack that a
+\* person had moved out can bring it back afterwards, and then the purge is run again (`PutsBack`; D101, point 6).
 IsNowhere == OfOther \cap (Listed \cup UNION {x.of : x \in files} \cup UNION {t.names : t \in temps}) = {}
-FinishedHereIsGone == "t" \in refs.ledger.recs /\ ~here => IsNowhere
+FinishedHereIsGone == "t" \in refs.ledger.recs /\ ~here /\ ~outside.again => IsNowhere
 
 \* 5.5: a tree that `transcript --fetch` refuses "gets no ref, its objects are removed from the store before the command ends".
 \* With locks nothing of it is there when the command says "refused", and it says anything else only when a kill or the Git of a
@@ -2426,10 +2483,11 @@ DamagedWorlds == {EmptyCopy, CutCopy, RottenPack, CutImport, DrainDamaged, Older
 \* to lies in a pack without its index that Git refuses ("refused"), in an old pack that has one ("packed"), or there as a
 \* single object. Or it has two copies, and one is damaged: a file that was cut, or that is no object, beside a pack that has
 \* lost its index ("cut", "nothing"; with "cut refused" Git refuses that pack too), or the copy in a pack beside a single one
-\* ("rotten").
+\* ("rotten"). Or that damaged copy is the only one ("ruined"), or a pack that Git refuses has a whole one ("ruined refused").
+\* Or a whole pack has it, and Git cannot read the index ("index").
 AnyTime(x) == [x EXCEPT !.later = @ \cup {"repair"}, !.anyhow = TRUE]
 ItsPack    == {File("pack", OfSomebody, Gone)}
-Places     == {"refused", "packed", "single", "cut", "cut refused", "nothing", "rotten"}
+Places     == {"refused", "packed", "single", "cut", "cut refused", "nothing", "rotten", "ruined", "ruined refused", "index"}
 Lies(where, x) ==
   CASE where = "refused"     -> [x EXCEPT !.files = ItsPack, !.full = TRUE]
     [] where = "packed"      -> [x EXCEPT !.unreached = OfSomebody]
@@ -2438,14 +2496,21 @@ Lies(where, x) ==
     [] where = "cut refused" -> [x EXCEPT !.files = ItsPack, !.broken = Damaged(OfSomebody, "cut"), !.full = TRUE]
     [] where = "nothing"     -> [x EXCEPT !.files = ItsPack, !.broken = Damaged(OfSomebody, "nothing")]
     [] where = "rotten"      -> [x EXCEPT !.rotten = OfSomebody]
+    [] where = "ruined"      -> [x EXCEPT !.rotten = OfSomebody, !.nowhere = OfSomebody]
+    [] where = "index"       -> [x EXCEPT !.files = {File("index", OfSomebody, Gone)}]
+    [] where = "ruined refused" -> [x EXCEPT !.files = ItsPack, !.rotten = OfSomebody, !.full = TRUE]
 With(at, x) == [x EXCEPT !.theirs = {Theirs(at, OfSomebody)}]
 NoId(x)     == [x EXCEPT !.theirs = {[y EXCEPT !.holds = FALSE] : y \in @}]      \* that ref holds no object ID
 \* `repair` alone, and beside a purge of another session. has: there are locks.
 OthersAlone(at, where, has) ==
   Lies(where, With(at, AnyTime([World({"repair"}) EXCEPT !.kills = 1, !.locks = has, !.packed = FALSE])))
 OthersPurge(at, where, has) == Lies(where, With(at, AnyTime([Removal({"purge", "repair"}) EXCEPT !.locks = has])))
-\* The person moves the pack that Git refuses out of the store, and the damaged file, and can put the pack back (`MovesOut`).
+\* The person moves the pack that Git refuses out of the store, the damaged file or the index, and can put the pack back
+\* (`MovesOut`). In the second there are two refs: the one in the way can be read, and the other one leads into that pack.
 OthersMoved(at, where, has) == [OthersAlone(at, where, has) EXCEPT !.moves = TRUE]
+OthersBoth(has)             == [OthersMoved("refs", "refused", has) EXCEPT !.theirs = @ \cup {Theirs("session", OfOther)}]
+\* No ref of others: the pack that is moved out has the session that is purged, and comes back after the purge.
+MovedPurge == [PurgeHalf EXCEPT !.full = TRUE, !.moves = TRUE]
 \* It leads to the session that is purged. In the second an `import` brings that session again.
 OthersKeep(at, has) == [OthersPurge(at, "single", has) EXCEPT !.theirs = {Theirs(at, OfOther)}]
 OthersSame(at, has) == [OthersKeep(at, has) EXCEPT !.cast = @ \cup {"import"}, !.other = {}, !.same = TRUE]
@@ -2467,18 +2532,21 @@ SomeOthers ==
   {OthersAlone(at, where, has) : at \in {"tmp", "session"}, where \in {"refused", "packed", "cut"}, has \in BOOLEAN}
   \cup {NoId(OthersAlone("session", "packed", has)) : has \in BOOLEAN}
   \cup {OthersPerson("tmp", TRUE), OthersKeep("session", TRUE), OthersHook("session", TRUE), OthersLost("tmp", TRUE),
-        OthersMoved("session", "refused", TRUE)}
+        OthersMoved("session", "refused", TRUE), OthersAlone("session", "ruined", TRUE),
+        OthersPurge("session", "index", TRUE), OthersBoth(TRUE), MovedPurge}
 \* Without locks with one kill, because there are many more orders there. One world has two there as well: a person who goes by
 \* an older answer of `repair` needs them (`RepairAgain`).
 MoreOthers ==
   LET all(has) == {OthersAlone(at, where, has) : at \in {"tmp", "session", "ledger", "refs"}, where \in Places}
-                  \cup {OthersPurge(at, where, has) : at \in {"tmp", "session"}, where \in {"refused", "packed", "cut"}}
-                  \cup {OthersMoved(at, where, has) : at \in {"tmp", "session"}, where \in {"refused", "cut refused"}}
+                  \cup {OthersPurge(at, where, has) : at \in {"tmp", "session"},
+                                                      where \in {"refused", "packed", "cut", "ruined", "index"}}
+                  \cup {OthersMoved(at, where, has) : at \in {"tmp", "session"},
+                                                      where \in {"refused", "cut refused", "ruined refused", "index"}}
                   \cup {NoId(OthersAlone("tmp", "refused", has)), NoId(OthersAlone("tmp", "packed", has)),
                         NoId(OthersMoved("refs", "refused", has)),
                         NoId(OthersKeep("refs", has)), OthersKeep("session", has), OthersKeep("ledger", has),
                         OthersPerson("session", has), OthersTwo("session", has), OthersLost("session", has),
-                        OthersImport(has), OthersFetch(has)}
+                        OthersImport(has), OthersFetch(has), OthersBoth(has), [MovedPurge EXCEPT !.locks = has]}
   IN all(FALSE) \cup {OthersHook("ledger", FALSE)}
      \cup {[x EXCEPT !.kills = 2] : x \in all(TRUE) \cup {OthersSync(TRUE), OthersMoved("session", "refused", FALSE)}}
 
@@ -2495,7 +2563,8 @@ LargeRemovals ==
 \* gitregister's goes there when a command has named it. The person says the word where that is needed (`AtLast`).
 AtLast(x) == [x EXCEPT !.anyhow = FALSE]
 SmallestRemovals == {PurgeLeft, NoLocksPurge, NoLocksRefused, DamagedCopy, EmptyCopy, CutCopy, WordDamaged, SomebodyKeeps,
-                     AtLast(OthersAlone("session", "packed", TRUE)), AtLast(NoId(OthersAlone("tmp", "packed", FALSE)))}
+                     AtLast(OthersAlone("session", "packed", TRUE)), AtLast(NoId(OthersAlone("tmp", "packed", FALSE))),
+                     AtLast(OthersAlone("tmp", "ruined", TRUE))}
 LongRemovals == SmallestRemovals \cup (DamagedWorlds \ NothingWhole) \cup
                 {[x EXCEPT !.cast = {"purge"}, !.kills = 0] : x \in PurgeRuined} \cup
                 {PurgeImport, PurgeSame, PurgeHalf, PurgeRefused, NoLocksImport, NoLocksSame, NoLocksFetch, NoLocksBoth,
@@ -2505,6 +2574,7 @@ LongRemovals == SmallestRemovals \cup (DamagedWorlds \ NothingWhole) \cup
                                     OthersAlone("session", "cut", FALSE), NoId(OthersAlone("tmp", "packed", TRUE)),
                                     OthersMoved("session", "cut refused", TRUE), OthersMoved("tmp", "refused", FALSE),
                                     OthersKeep("session", FALSE), OthersLost("tmp", FALSE),
+                                    OthersPurge("session", "ruined", FALSE), OthersMoved("session", "index", FALSE),
                                     [OthersKeep("tmp", TRUE) EXCEPT !.later = {}]}}
 
 LongWorlds == SmallWorlds \cup {NoLocksRepair, ASyncNoLocks} \cup {[x EXCEPT !.kills = 2] : x \in {ADrain, ASync, AGc}}
