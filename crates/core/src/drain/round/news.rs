@@ -15,8 +15,8 @@ impl Applied {
     /// more, and it is written before `captured/` says that the session is unchanged. So when this drain ends in between, the
     /// next one either decides them or finds the same snapshot again.
     pub(super) fn tell_commits(&self, round: &mut Round, unwritten: &BTreeSet<SessionId>) {
-        // Each with the session that it was looked at with, which is itself or the one that started it.
-        let mut new: Vec<[&SessionKey; 2]> = Vec::new();
+        // Each with those above it. A commit waits for the whole family of a session that can have made it, and knows only that one.
+        let mut new: Vec<(&SessionKey, BTreeSet<&SessionKey>)> = Vec::new();
         for (main, family) in &self.round.families {
             for (session, looked) in family.members(main) {
                 if looked.is_new()
@@ -24,7 +24,7 @@ impl Applied {
                 {
                     let snapshot = (session.clone(), captured.snapshot.clone());
                     if round.carried.told.insert(snapshot) {
-                        new.push([main, session]);
+                        new.push((session, family.line(main, session)));
                     }
                 }
             }
@@ -47,9 +47,8 @@ impl Applied {
             let candidates = candidates.sessions.iter().chain(&candidates.search);
             let candidates: BTreeSet<&SessionKey> = candidates.collect();
             let known = round.known.get(&queued.name).unwrap_or(&nobody);
-            let is_news = |[main, session]: &[&SessionKey; 2]| {
-                let is_wanted = candidates.contains(main) || candidates.contains(session);
-                is_wanted && !known.contains(*main) && !known.contains(*session)
+            let is_news = |(session, line): &(&SessionKey, BTreeSet<&SessionKey>)| {
+                !line.is_disjoint(&candidates) && !known.contains(*session)
             };
             if new.iter().any(is_news) {
                 round.fates.insert(queued.name, Fate::Postponed);

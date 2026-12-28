@@ -8,7 +8,7 @@
 //! | [`begin`] | has the lock, and gives the files of the queue |
 //! | [`Begun`] | reads state files of sessions |
 //! | [`Folded`] | looks at the transcripts of the sessions to capture |
-//! | [`Captured`] | reads what the ledger has of the commits, and of those that Git replaced and put in their place |
+//! | [`Captured`] | reads what the ledger has of the commits, and of those that Git replaced and put in their place, and says who started a session that a marker named |
 //! | [`Sorted`] | asks Git how the commits stand |
 //! | [`Matched`] | looks at the transcripts of the other candidates, and for the files of sessions that a marker names |
 //! | [`Weighed`] | asks Git which of the edited paths the commits changed |
@@ -68,7 +68,8 @@ pub struct Opening {
     pub replaced: Replacements,
     /// Of the sessions that markers of the queued commits name, those with news of which no event tells: this clone has
     /// captured one that has no state, as after an `import`, or one is silent ([`SessionState::is_silent`]) and its files are
-    /// not as at its last capture any more ([`crate::capture::Captured::has_changed`]), or nothing says how they were then.
+    /// not as at its last capture any more ([`crate::capture::Captured::has_changed`]), or nothing says how they were then. With
+    /// each of them the sessions above it, as in [`Family::above`]: a commit waits for the whole family of a session.
     pub news: BTreeSet<SessionKey>,
 }
 

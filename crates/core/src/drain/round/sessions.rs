@@ -103,6 +103,19 @@ impl Folded {
             .collect()
     }
 
+    /// The sessions whose transcripts an earlier round of this drain had room for. When a round has not room for all, the shell looks
+    /// first at those that are not among them, of whichever family they are, so that an agent that writes on between two rounds
+    /// does not take the room from the others again and again (DECISIONS D92).
+    pub fn had_room(&self) -> &BTreeSet<SessionKey> {
+        self.round.carried.settled.looked()
+    }
+
+    /// Whether commits are in the queue, so that the shell says what the store has of the sessions whose files cannot be used
+    /// ([`Family::stored`]).
+    pub fn has_commits(&self) -> bool {
+        !self.round.batch.commits.is_empty()
+    }
+
     /// Takes what the shell found, by session.
     pub fn answer(self, mut families: BTreeMap<SessionKey, Family>) -> Captured {
         let mut round = self.round;
@@ -111,6 +124,7 @@ impl Folded {
             let family = family.map(Family::for_capture);
             round.admit(&session, family);
         }
-        Captured { round }
+        let above = BTreeMap::new();
+        Captured { round, above }
     }
 }

@@ -249,6 +249,42 @@ fn a_transcript_that_is_read_again_asks_nothing_of_git_for_commits() {
     }
 }
 
+// REQ-NFR-004 (DECISIONS D92): where a round has room for all, the rules for one that has not cost nothing. These are the numbers of
+// the program before it had them: the commands of Git, the files that were read, and those that were only opened.
+#[test]
+fn a_round_with_room_for_all_asks_for_what_it_needs() {
+    let fixture = Fixture::with_store("sha1");
+    let commits = [60, 61].map(|at| fixture.commit(at, &[&format!("f{at}")]));
+    let session = claude(CLAUDE_ID);
+    let sub = format!("p/{CLAUDE_ID}/subagents/agent-a1b2c3d4e5f60718.jsonl");
+    fixture.place(&sub, CLAUDE_SUB);
+    let transcript = fixture.place(&format!("p/{CLAUDE_ID}.jsonl"), CLAUDE);
+    let mut found = Vec::new();
+    let mut drain = |seconds| {
+        let mut machine = at(&fixture, seconds);
+        fixture.drain_with(&mut machine);
+        assert_eq!((fixture.queued(), fixture.log()), Default::default());
+        found.push((machine.git.len(), machine.read.len(), machine.opened.len()));
+    };
+    let stop = |number| {
+        let here = &fixture.code;
+        let event = spoke(here, BEGIN + 95, Phase::Stop, &session, &transcript);
+        fixture.queue(number, event);
+    };
+    // A turn that ends, a turn with a commit, a commit alone, and a turn in which nothing was written.
+    stop(1);
+    drain(100);
+    stop(2);
+    fixture.queue_commit(3, 60, &commits[0]);
+    drain(101);
+    fixture.queue_commit(4, 61, &commits[1]);
+    drain(102);
+    stop(5);
+    drain(103);
+    let before = [(7, 10, 11), (19, 9, 10), (19, 8, 9), (12, 8, 9)];
+    assert_eq!(found, before);
+}
+
 /// The commands of a drain that decides a commit which was amended, beside another rewrite that leads to the new commit.
 fn after_an_amend(other: How) -> Vec<String> {
     let fixture = Fixture::with_store("sha1");

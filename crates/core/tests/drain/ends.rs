@@ -142,18 +142,21 @@ fn family(subs: usize) -> (World, Vec<String>) {
 
 const STALLED: (Operation, Kind, u64, u64) = (Operation::Queue, Kind::Stalled, 1, 0);
 
-// REQ-CAPTURE-008 (ARCHITECTURE section 5.1): an agent writes to a transcript each time that a round reads it, and there is
-// no room for that of its sub-agent. The drain ends after the round that stored the session a second time, and the event
-// waits without a count. When the agent is quiet the next drain does it.
+// REQ-CAPTURE-008 (ARCHITECTURE section 5.1): an agent and its sub-agent write to their transcripts each time that a round reads one,
+// and a round has room for one. The drain ends after the round that stored the session a second time, and the event waits without a
+// count. When they are quiet the next drain does it.
 // model: Drain.ADrainEnds, Drain.ADrainIsBounded
 #[test]
 fn a_transcript_that_grows_in_every_round_does_not_keep_the_drain_going() {
     let (mut world, subs) = family(1);
     world.growing.insert(transcript_of(ONE));
+    world.growing.insert(transcript_of(&subs[0]));
     let before = world.clone();
     let rounds = world.drain();
-    assert_eq!((rounds.len(), world.reads.len()), (2, 2));
-    let last = &rounds[1];
+    // The second round is that of the sub-agent, for which the first one had no room.
+    assert_eq!(world.reads, [key(ONE), key(&subs[0]), key(ONE)]);
+    assert_eq!(rounds.len(), 3);
+    let last = &rounds[2];
     assert!(last.is_stalled && last.is_unread && !last.more);
     assert!(!rounds[0].is_stalled && !rounds[0].is_unread);
     assert_eq!(kinds(&world), [STALLED]);
@@ -163,7 +166,7 @@ fn a_transcript_that_grows_in_every_round_does_not_keep_the_drain_going() {
     // One that gives way after each round is one drain for this.
     let mut in_turns = before;
     in_turns.drain_in_turns();
-    assert_eq!((in_turns.reads.len(), kinds(&in_turns)), (2, vec![STALLED]));
+    assert_eq!((in_turns.reads.len(), kinds(&in_turns)), (3, vec![STALLED]));
 
     world.growing.clear();
     world.drain();
@@ -338,14 +341,15 @@ fn what_was_read_before_is_not_enough_for_a_link() {
 fn what_was_read_before_is_not_enough_for_a_capture() {
     let (mut world, carried) = judged_again();
     world.write(THREE, &(header(THREE, None) + &moment(160)));
-    // The first by its key has the room.
+    // The first by its key has the room. The other one has it as well, because a commit that no round has judged needs it, and it
+    // is read once more.
     world.write(IDLE, &(header(IDLE, None) + &moment(160)));
     world.add(20, stopped(160, IDLE));
     world.add(21, stopped(160, ONE));
+    world.reads.clear();
     let ended = world.round(carried);
-    assert!(ended.more && !world.has_event(20) && world.has_event(21));
-    world.drain();
-    assert!(!world.has_event(21));
+    assert!(!ended.more && !world.has_event(20) && !world.has_event(21));
+    assert_eq!(world.reads, [key(IDLE), key(ONE)]);
     let text = grown(&world, ONE);
     let mut stored = world.trees[&key(ONE)].values();
     assert!(stored.any(|(_, transcript)| transcript == text.as_bytes()));

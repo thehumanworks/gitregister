@@ -22,11 +22,14 @@ use register_core::json::{self};
 use register_core::ledger::Ledger;
 use register_core::plan::{BlobId, Snapshot, Transcript};
 use register_core::record::{self, Link, Manifest, Record, Scope, Tombstone};
+use register_core::redaction::{Options, redact_transcript};
 
 use crate::events::{HERE, bytes, name, path, time, transcript_of};
 use crate::format::{FORMAT, given, moment, read_facts, read_for_capture};
 
 const SECOND: u64 = 1_000_000_000;
+/// The most bytes of a transcript.
+const MAX_BYTES: usize = 4000;
 
 /// A commit as Git has it.
 #[derive(Clone, Debug)]
@@ -94,6 +97,10 @@ pub struct World {
     pub remembered: Learned,
     /// What was asked for, since the test last looked.
     pub reads: Vec<SessionKey>,
+    /// The sessions of which it was asked who started them.
+    pub asked_above: Vec<SessionKey>,
+    /// Whether a round asked what the store has of the sessions whose files cannot be used.
+    pub asked_stored: bool,
     /// The directories that came with each question about a session.
     pub directories: Vec<Vec<AbsolutePath>>,
     /// What each question said of a place outside.
@@ -193,9 +200,11 @@ impl World {
         }
     }
 
+    /// What `tried` says, or nothing when a later version wrote it.
     pub fn tried(&self) -> Tried {
         match Tried::parse(&self.tried) {
             Ok(Parsed::Known(tried)) => tried,
+            Ok(Parsed::Newer) => Tried::new(),
             other => panic!("{other:?}"),
         }
     }
@@ -283,8 +292,11 @@ impl World {
                 _ => None,
             }
         });
-        let has_news = |session: &SessionKey| self.has_news(session);
-        let news = named.flatten().filter(has_news).collect();
+        let mut news: BTreeSet<SessionKey> = BTreeSet::new();
+        for session in named.flatten().filter(|session| self.has_news(session)) {
+            news.extend(self.above(&session));
+            news.insert(session);
+        }
         let begun = begin(Opening {
             files: files.collect(),
             others: BTreeSet::new(),
@@ -318,9 +330,19 @@ impl World {
         };
         let folded = begun.answer(states);
 
-        let mut held = Held::default();
+        let mut held = Held {
+            had_room: folded.had_room().clone(),
+            says_what_is_stored: folded.has_commits(),
+            ..Held::default()
+        };
+        self.asked_stored |= held.says_what_is_stored;
         let families = self.look_at_all(folded.sessions(), &mut held);
         let captured = folded.answer(families);
+        let above = captured.silent().into_iter();
+        let above = above.map(|ask| (ask.session.clone(), self.above(ask.session)));
+        let above: BTreeMap<_, _> = above.collect();
+        self.asked_above.extend(above.keys().cloned());
+        let captured = captured.with_above(above);
         self.show(&captured);
 
         let ledger = self.ledger.clone();
@@ -362,36 +384,43 @@ impl World {
         }
         let matched = sorted.answer(&standing, here, &reflogs);
 
-        let families = self.look_at_all(matched.sessions(), &mut held);
+        let mut asks = matched.sessions();
         let mut searched = BTreeMap::new();
-        for search in matched.searches() {
+        let mut places = BTreeMap::new();
+        let searches = matched.searches();
+        for search in &searches {
             let place = transcript_of(search.session.as_str());
-            let room = self.room;
-            if search.is_required {
-                self.room = None;
-            }
-            let found = if self.search_fails {
-                Searched::Failed(Fault::Unreadable)
+            if self.search_fails {
+                searched.insert(search.session.clone(), Searched::Failed(Fault::Unreadable));
             } else if self.transcripts.contains_key(&place) {
-                Searched::Found {
-                    family: Box::new(self.family(
-                        search.session,
-                        &place,
-                        (search.at, false),
-                        &mut held,
-                    )),
-                    transcript: path(&place),
-                }
-            } else if let Some((captured, facts)) = self.stored(search.session) {
-                Searched::Stored {
-                    transcript: Some(path(&captured.path)),
-                    family: Box::new(Family::alone(Looked::AsCaptured(facts))),
-                }
+                places.insert(search.session.clone(), path(&place));
             } else {
-                Searched::NotFound
-            };
-            self.room = room;
-            searched.insert(search.session.clone(), found);
+                let found = match self.facts_in_store(search.session) {
+                    Some(facts) => Searched::Stored {
+                        transcript: self.captured_from(search.session),
+                        family: Box::new(Family::alone(Looked::AsCaptured(facts))),
+                    },
+                    None => Searched::NotFound,
+                };
+                searched.insert(search.session.clone(), found);
+            }
+        }
+        for search in &searches {
+            if let Some(transcript) = places.get(search.session) {
+                asks.push(LookAt {
+                    session: search.session,
+                    transcript,
+                    directories: Vec::new(),
+                    is_outside: false,
+                    last: search.at,
+                    is_required: search.is_required,
+                });
+            }
+        }
+        let mut families = self.look_at_all(asks, &mut held);
+        for (session, transcript) in places.clone() {
+            let family = Box::new(families.remove(&session).unwrap());
+            searched.insert(session, Searched::Found { transcript, family });
         }
         let weighed = matched.answer(families, searched);
 
@@ -515,13 +544,111 @@ impl World {
         state.is_silent() && has_changed
     }
 
-    /// What the store and the state files have of the last capture of a session.
-    fn stored(&self, session: &SessionKey) -> Option<(Captured, SessionFacts)> {
+    /// The file that this clone captured a session from.
+    fn captured_from(&self, session: &SessionKey) -> Option<AbsolutePath> {
+        let captured = (Directory::Captured, session.id().clone());
+        match Captured::parse(self.states.get(&captured)?)? {
+            Parsed::Known(captured) => Some(path(&captured.path)),
+            Parsed::Newer => None,
+        }
+    }
+
+    /// The facts of the last capture of a session, if the store has it as a current one: those of `facts/`, or what its transcript
+    /// in the store says.
+    pub fn facts_in_store(&self, session: &SessionKey) -> Option<SessionFacts> {
         let file = |directory| self.states.get(&(directory, session.id().clone()));
-        let captured = Captured::parse(file(Directory::Captured)?)?;
-        match (captured, SessionFacts::parse(file(Directory::Facts)?)) {
-            (Parsed::Known(captured), Ok(Parsed::Known(facts))) => Some((captured, facts)),
+        let captured = match file(Directory::Captured).and_then(|bytes| Captured::parse(bytes)) {
+            Some(Parsed::Known(captured)) => Some(captured.snapshot),
             _ => None,
+        };
+        let state = self.ledger.session(session)?;
+        let current = state.current();
+        let captured = captured.filter(|snapshot| current.contains(snapshot));
+        let snapshot = captured.or_else(|| current.first().cloned())?;
+        if let Some(Ok(Parsed::Known(facts))) =
+            file(Directory::Facts).map(|one| SessionFacts::parse(one))
+            && *facts.snapshot() == snapshot
+        {
+            return Some(facts);
+        }
+        let (_, transcript) = self.trees.get(session)?.get(&snapshot)?;
+        self.facts_of(session, snapshot, transcript)
+    }
+
+    /// What can be known of a session: what its file says and, when that cannot be used, what the store has.
+    pub fn facts(&self, session: &SessionKey) -> Option<SessionFacts> {
+        let place = transcript_of(session.as_str());
+        let is_broken = self.unreadable.contains(&place) || self.missing.contains(&place);
+        match self.transcripts.get(&place).filter(|_| !is_broken) {
+            Some(text) if text.len() <= MAX_BYTES => {
+                let snapshot = SnapshotId::new(&"a".repeat(64)).unwrap();
+                self.facts_of(session, snapshot, text.as_bytes())
+            }
+            _ => self.facts_in_store(session),
+        }
+    }
+
+    fn facts_of(
+        &self,
+        session: &SessionKey,
+        snapshot: SnapshotId,
+        transcript: &[u8],
+    ) -> Option<SessionFacts> {
+        let rules = self.rules();
+        let options = Options {
+            custom: rules.custom(),
+            max_bytes: usize::MAX,
+            line: json::Limits::TRANSCRIPT_LINE,
+        };
+        let redacted = redact_transcript(transcript, &options).unwrap().transcript;
+        SessionFacts::read(snapshot, FORMAT, given(session), &redacted, read_facts)
+    }
+
+    /// The session that started one, as its file says or, when that is gone, the ledger.
+    fn parent(&self, session: &SessionKey) -> Option<SessionKey> {
+        match self.transcripts.get(&transcript_of(session.as_str())) {
+            Some(text) => says(text, "parent").and_then(|parent| SessionKey::new(&parent)),
+            None => self.ledger.session(session)?.parent().cloned(),
+        }
+    }
+
+    /// A session with those below it, by the first lines of the files, each with its transcript.
+    pub fn family(&self, main: &SessionKey) -> Vec<(SessionKey, &String)> {
+        let texts = self.transcripts.values();
+        let named =
+            texts.filter_map(|text| Some((SessionKey::new(&says(text, "session")?)?, text)));
+        named
+            .filter(|(session, _)| session == main || self.above(session).contains(main))
+            .collect()
+    }
+
+    /// The sessions above one.
+    pub fn above(&self, session: &SessionKey) -> Vec<SessionKey> {
+        let mut above: Vec<SessionKey> = Vec::new();
+        while let Some(parent) = self.parent(above.last().unwrap_or(session))
+            && parent != *session
+            && !above.contains(&parent)
+        {
+            above.push(parent);
+        }
+        above
+    }
+
+    /// The sessions below one by the ledger, on every level.
+    pub fn below(&self, main: &SessionKey) -> BTreeSet<SessionKey> {
+        let states = self.ledger.sessions();
+        let mut below = BTreeSet::from([main.clone()]);
+        loop {
+            let count = below.len();
+            for state in &states {
+                if state.parent().is_some_and(|parent| below.contains(parent)) {
+                    below.insert(state.session().clone());
+                }
+            }
+            if below.len() == count {
+                below.remove(main);
+                return below;
+            }
         }
     }
 
@@ -558,63 +685,109 @@ impl World {
         self.log.extend(ended.log.iter().cloned());
     }
 
+    /// Looks at families: first at what is required, then at the transcripts for which no round of this drain had room, and then at
+    /// the others.
     fn look_at_all(
         &mut self,
-        asked: Vec<LookAt<'_>>,
+        asks: Vec<LookAt<'_>>,
         held: &mut Held,
     ) -> BTreeMap<SessionKey, Family> {
-        let mut families = BTreeMap::new();
-        for LookAt {
-            session,
-            transcript,
-            directories,
-            is_outside,
-            last,
-            is_required,
-        } in asked
-        {
-            self.directories
-                .push(directories.into_iter().cloned().collect());
-            self.are_outside.push(is_outside);
-            let room = self.room;
-            if is_required {
-                self.room = None;
+        let relatives: Vec<Relatives> = asks.iter().map(|ask| self.relatives(ask)).collect();
+        let had_room = held.had_room.clone();
+        for pass in 0..3 {
+            for (ask, relatives) in asks.iter().zip(&relatives) {
+                for (session, at) in &relatives.members {
+                    let is_now = match pass {
+                        0 => ask.is_required,
+                        1 => !had_room.contains(session),
+                        _ => true,
+                    };
+                    if is_now {
+                        self.look_for(ask, session, at, held);
+                    }
+                }
             }
-            let family = self.family(session, transcript.as_str(), (last, is_outside), held);
-            self.room = room;
-            assert!(families.insert(session.clone(), family).is_none());
+        }
+        let mut families = BTreeMap::new();
+        for (ask, relatives) in asks.iter().zip(relatives) {
+            let directories = ask.directories.iter();
+            self.directories
+                .push(directories.copied().cloned().collect());
+            self.are_outside.push(ask.is_outside);
+            let main = self.look_for(ask, ask.session, ask.transcript.as_str(), held);
+            let mut family = Family::alone(main);
+            for (level, (session, at)) in relatives.levels.iter().zip(&relatives.members).skip(1) {
+                let looked = self.look_for(ask, session, at, held);
+                family.subs.add(*level, session.clone(), looked);
+            }
+            (0..relatives.left_out).for_each(|_| family.subs.leave_out());
+            family.above = self.above(ask.session);
+            if held.says_what_is_stored {
+                let members = [(ask.session, &family.main)].into_iter();
+                let members = members.chain(family.subs.iter());
+                let of_no_use = members
+                    .filter(|(_, one)| matches!(one, Looked::Failed(_) | Looked::Refused(_)));
+                let mut wanted: BTreeSet<SessionKey> =
+                    of_no_use.map(|(session, _)| session.clone()).collect();
+                wanted.extend(self.below(ask.session));
+                for (session, looked) in family.subs.iter() {
+                    if !matches!(looked, Looked::Failed(_) | Looked::Refused(_)) {
+                        wanted.remove(session);
+                    }
+                }
+                for session in wanted {
+                    if let Some(facts) = self.facts_in_store(&session) {
+                        family.stored.insert(session, facts);
+                    }
+                }
+            }
+            assert!(families.insert(ask.session.clone(), family).is_none());
         }
         families
     }
 
-    fn family(
+    fn look_for(
         &mut self,
-        main: &SessionKey,
+        ask: &LookAt<'_>,
+        session: &SessionKey,
         at: &str,
-        last: (Time, bool),
         held: &mut Held,
-    ) -> Family {
-        let looked = self.look(main, at, last, held);
-        let mut subs = SubSessions::new();
-        let mut parents = vec![main.as_str().to_string()];
+    ) -> Looked {
+        let room = self.room;
+        if ask.is_required {
+            self.room = None;
+        }
+        let looked = self.look(session, at, (ask.last, ask.is_outside), held);
+        self.room = room;
+        looked
+    }
+
+    /// The main session and those that it started, by the first lines of the files.
+    fn relatives(&self, ask: &LookAt<'_>) -> Relatives {
+        let mut found = Relatives {
+            members: vec![(ask.session.clone(), ask.transcript.as_str().to_string())],
+            levels: vec![0],
+            left_out: 0,
+        };
+        let mut room = SubSessions::new();
+        let mut parents = vec![ask.session.as_str().to_string()];
         for level in 1.. {
             let mut children = Vec::new();
-            for (path, text) in self.transcripts.clone() {
-                let line = text.lines().next().unwrap_or_default();
-                let line = json::parse(line.as_bytes(), json::Limits::TRANSCRIPT_LINE).ok();
-                let named = |key| line.as_ref()?.get(key)?.as_str().map(str::to_string);
-                let (Some(session), Some(parent)) = (named("session"), named("parent")) else {
+            for (path, text) in &self.transcripts {
+                let (Some(session), Some(parent)) = (says(text, "session"), says(text, "parent"))
+                else {
                     continue;
                 };
                 if !parents.contains(&parent) {
                     continue;
                 }
-                if subs.has_room(level) {
+                if room.has_room(level) {
                     let session = SessionKey::new(&session).unwrap();
-                    let looked = self.look(&session, &path, last, held);
-                    subs.add(level, session, looked);
+                    room.add(level, session.clone(), Looked::Purged);
+                    found.members.push((session, path.clone()));
+                    found.levels.push(level);
                 } else {
-                    subs.leave_out();
+                    found.left_out += 1;
                 }
                 children.push(session);
             }
@@ -623,7 +796,7 @@ impl World {
             }
             parents = children;
         }
-        Family { main: looked, subs }
+        found
     }
 
     /// The paths without any symbolic link.
@@ -761,7 +934,7 @@ impl World {
             is_outside,
         };
         let limits = Limits {
-            bytes: 4000,
+            bytes: MAX_BYTES,
             lines: 1000,
             line: json::Limits::TRANSCRIPT_LINE,
         };
@@ -820,9 +993,27 @@ impl World {
     }
 }
 
+/// A main session with those that it started, each with its file and its level.
+struct Relatives {
+    members: Vec<(SessionKey, String)>,
+    levels: Vec<usize>,
+    left_out: usize,
+}
+
+/// What the first line of a transcript says.
+fn says(text: &str, key: &str) -> Option<String> {
+    let line = text.lines().next().unwrap_or_default();
+    let line = json::parse(line.as_bytes(), json::Limits::TRANSCRIPT_LINE).ok()?;
+    line.get(key)?.as_str().map(str::to_string)
+}
+
 /// What the shell prepared in a round. It lives as long as the tests.
 #[derive(Default)]
 struct Held {
+    /// The sessions that an earlier round of the drain had room for.
+    had_room: BTreeSet<SessionKey>,
+    /// Whether the round has commits, so that what the store has is asked for.
+    says_what_is_stored: bool,
     prepared: BTreeMap<SessionKey, &'static Prepared<'static>>,
     /// The answers so far.
     seen: BTreeMap<SessionKey, Looked>,
@@ -843,5 +1034,9 @@ pub fn say(link: &Link) -> String {
 
 /// When a file with this text was changed last.
 fn changed_at(text: &str) -> u64 {
-    text.len() as u64 * 100 * SECOND
+    // A file that was deleted and written again can be as long as before, and it has another time all the same.
+    let mark = text
+        .bytes()
+        .fold(0, |mark: u64, byte| (mark * 31 + u64::from(byte)) % SECOND);
+    text.len() as u64 * 100 * SECOND + mark
 }

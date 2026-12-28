@@ -5,7 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::commits::Case;
 use super::decision::Weighed;
 use super::{About, Fate, LookAt, Round};
-use crate::drain::{Family, Fault, Kind, Looked, Operation, Refused, SessionState, is_over};
+use crate::drain::{
+    Family, Fault, Kind, Looked, Operation, Refused, SessionFacts, SessionState, is_over,
+};
 use crate::event::{self, AbsolutePath, Phase};
 use crate::ids::{SessionKey, Time};
 use crate::ledger::Ledger;
@@ -53,10 +55,13 @@ impl<'l> Matched<'l> {
     /// The commit whose transcripts are required, however large they are: the first that no round of this drain has judged. So
     /// every round judges one more, and none that is judged again and again takes the room of those after it.
     fn first(&self) -> Option<&Case> {
+        self.first_new().or(self.cases.first())
+    }
+
+    fn first_new(&self) -> Option<&Case> {
         let settled = &self.round.carried.settled;
         let mut cases = self.cases.iter();
-        let new = cases.find(|case| !settled.has_judged(&case.name));
-        new.or(self.cases.first())
+        cases.find(|case| !settled.has_judged(&case.name))
     }
 
     /// The transcripts of the candidates that were not looked at yet. Those of one commit are required, and come first.
@@ -72,11 +77,19 @@ impl<'l> Matched<'l> {
         sessions
     }
 
+    /// Those of the first commit that no round has judged are looked at once more when their events found no room: commits wait for
+    /// the room of a session only until a round of this drain had it.
     fn to_look_at(&self) -> BTreeSet<&SessionKey> {
+        let families = &self.round.families;
         let candidates = self.cases.iter().flat_map(|case| &case.candidates.sessions);
-        candidates
-            .filter(|session| !self.round.families.contains_key(*session))
-            .collect()
+        let unknown = candidates.filter(|session| !families.contains_key(*session));
+        let has_no_room = |session: &&SessionKey| {
+            let family = families.get(*session);
+            family.is_some_and(Family::has_no_room)
+        };
+        let first = self.first_new().into_iter();
+        let first = first.flat_map(|case| &case.candidates.sessions);
+        unknown.chain(first.filter(has_no_room)).collect()
     }
 
     /// The sessions to look for, each once: for the first commit whose marker names it.
@@ -118,25 +131,31 @@ impl<'l> Matched<'l> {
         let mut failed: BTreeMap<SessionKey, Fault> = BTreeMap::new();
         for session in wanted {
             match searched.remove(&session) {
-                Some(Searched::Found { transcript, family }) => match family.main {
-                    // The adapter decides from the content whether a file is that of the session.
-                    Looked::Refused(Refused::OtherSession | Refused::Begun)
-                    | Looked::Failed(Fault::Missing) => {
-                        absent.insert(session);
-                    }
-                    Looked::Refused(Refused::Outside) => {
+                Some(Searched::Found { transcript, family }) => {
+                    if family.main == Looked::Refused(Refused::Outside) {
                         let about = Some(About::Session(session.id().clone()));
                         round.lines.note(Operation::Capture, Kind::Outside, about);
-                        absent.insert(session);
                     }
-                    Looked::Failed(fault) => {
-                        failed.insert(session, fault);
+                    match family.main {
+                        // The adapter decides from the content whether a file is that of the session.
+                        Looked::Refused(
+                            Refused::OtherSession | Refused::Begun | Refused::Outside,
+                        )
+                        | Looked::Failed(Fault::Missing)
+                            if !family.stored.contains_key(&session) =>
+                        {
+                            absent.insert(session);
+                        }
+                        Looked::Failed(fault) if !family.stored.contains_key(&session) => {
+                            failed.insert(session, fault);
+                        }
+                        // The file is of use, or the store has what it said before.
+                        _ => {
+                            round.admit(&session, Some(*family));
+                            found.insert(session, (Phase::Start, Some(transcript)));
+                        }
                     }
-                    _ => {
-                        round.admit(&session, Some(*family));
-                        found.insert(session, (Phase::Start, Some(transcript)));
-                    }
-                },
+                }
                 Some(Searched::Stored { transcript, family }) => {
                     round.admit(&session, Some(*family));
                     found.insert(session, (Phase::End, transcript));
@@ -152,6 +171,7 @@ impl<'l> Matched<'l> {
                 }
             }
         }
+        let asked = round.asked();
         self.cases.retain_mut(|case| {
             let search = std::mem::take(&mut case.candidates.search);
             if let Some(fault) = search.iter().find_map(|session| failed.get(session)) {
@@ -168,10 +188,14 @@ impl<'l> Matched<'l> {
                     case.candidates.sessions.push(session);
                 }
             }
-            let sessions = case.candidates.sessions.iter().cloned();
-            round.known.insert(case.name, sessions.collect());
-            if let Some(kind) = round.missing(case) {
-                round.fail(case.name, case.failure(kind));
+            // Of a sub-session whose file is gone the round has only what the store has.
+            let families = case.candidates.sessions.iter();
+            let families = families.filter_map(|main| Some((main, round.families.get(main)?)));
+            let members = families.flat_map(|(main, family)| family.members(main));
+            let members = members.map(|(session, _)| session.clone());
+            round.known.insert(case.name, members.collect());
+            if let Some(kind) = round.missing(case, &asked, None) {
+                round.leave_without(case, kind);
                 return false;
             }
             let families = case.candidates.sessions.iter();
@@ -221,10 +245,39 @@ impl Round {
 }
 
 impl Round {
-    /// Why a commit cannot be decided now: a session that can have made it was not read, in this round or an earlier one
-    /// of the drain, and is looked at once more for its own event. Without this the link would be lost, because nobody decides again about a commit whose event is gone. An
-    /// open session is waited for in any case, and one without an event may never be readable again.
-    fn missing(&self, case: &Case) -> Option<Kind> {
+    /// The sessions with an event that asks for a capture and stays in the queue as long as that cannot be made: those of this round,
+    /// also while capture is paused, and those that failed in an earlier one of the drain.
+    pub(super) fn asked(&self) -> BTreeSet<SessionKey> {
+        let failed = self.carried.failed.keys();
+        let told = self.batch.sessions.iter().map(|queued| &queued.event);
+        let told = told.filter(|event| event.phase != Phase::Start);
+        let told = told.map(|event| &event.session);
+        let asked = self.to_store.iter().chain(failed).chain(told);
+        asked.cloned().collect()
+    }
+
+    /// Leaves a commit for which a session is [missing](Round::missing). While capture is paused the event of that one is not tried, so
+    /// the commit waits with it, and no try is counted.
+    pub(super) fn leave_without(&mut self, case: &Case, kind: Kind) {
+        match self.is_paused {
+            true => drop(self.fates.insert(case.name, Fate::Kept)),
+            false => self.fail(case.name, case.failure(kind)),
+        }
+    }
+
+    /// Why a commit cannot be decided now: a session that can have made it cannot be read in this round, and is looked at once more
+    /// for an event of its own, which is among those that `asked`. Without this the link would be lost, because nobody decides again
+    /// about a commit whose event is gone. An open session is waited for in any case, and one without an event may never be readable
+    /// again.
+    ///
+    /// A session whose last capture reaches past the commit is not missing: the store has what it said of it. The time of the
+    /// commit is None as long as Git was not asked for it, and then such a capture counts for the time being.
+    pub(super) fn missing(
+        &self,
+        case: &Case,
+        asked: &BTreeSet<SessionKey>,
+        time: Option<Time>,
+    ) -> Option<Kind> {
         if !self.carried.unread_states.is_empty() {
             return Some(Kind::State);
         }
@@ -234,15 +287,16 @@ impl Round {
             !is_last && state.is_some_and(SessionState::is_open)
         };
         case.candidates.sessions.iter().find_map(|main| {
-            let before = self.carried.failed.get(main).copied();
-            if let Some(kind) = before.filter(|_| !is_waited_for(main)) {
-                return Some(kind);
-            }
-            let family = self.families.get(main);
-            let family = family.filter(|_| self.to_store.contains(main))?;
+            let family = self.families.get(main)?;
             family.members(main).find_map(|(session, looked)| {
                 let fault = looked.failed().filter(|_| !is_waited_for(session))?;
-                Some(Kind::from(fault))
+                let is_asked = asked.contains(main) || asked.contains(session);
+                let is_past = |facts: &SessionFacts| {
+                    let last = facts.last();
+                    time.is_none_or(|time| last.is_some_and(|last| last > time))
+                };
+                let is_stored = family.stored.get(session).is_some_and(is_past);
+                (is_asked && !is_stored).then(|| Kind::from(fault))
             })
         })
     }

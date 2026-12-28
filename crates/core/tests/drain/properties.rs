@@ -16,22 +16,28 @@ use crate::format::{call, edit, header, moment};
 use crate::support::{Rng, check};
 use crate::world::{Learned, World};
 
-const SESSIONS: [&str; 3] = [ONE, TWO, "codex:three"];
+pub const SESSIONS: [&str; 3] = [ONE, TWO, "codex:three"];
 /// The transcript of a session that `ONE` started. No event tells of it, and a marker can name it.
-const SUB: &str = "claude-code:one.sub";
+pub const SUB: &str = "claude-code:one.sub";
+/// The same of one that `SUB` started.
+pub const DEEP: &str = "claude-code:one.sub.deep";
+/// Both, each with the session that started it.
+pub const SUBS: [(&str, &str); 2] = [(SUB, ONE), (DEEP, SUB)];
 /// The second worktree.
-const OTHER: &str = "/work/other";
-const FILES: [&str; 3] = ["src/a.rs", "b.rs", "c/d.rs"];
+pub const OTHER: &str = "/work/other";
+/// One in which no agent works.
+pub const THIRD: &str = "/work/third";
+pub const FILES: [&str; 3] = ["src/a.rs", "b.rs", "c/d.rs"];
 
 /// The commits and the seconds at which they were made.
-fn commits() -> Vec<(CommitId, u64)> {
+pub fn commits() -> Vec<(CommitId, u64)> {
     (0..4)
         .map(|n| (commit_id('a', n), 100 + 20 * n as u64))
         .collect()
 }
 
 /// A world to begin with. About half of them have a second worktree, and about half have room for one transcript in a round.
-fn a_world(rng: &mut Rng) -> World {
+pub fn a_world(rng: &mut Rng) -> World {
     let mut world = World::new(200);
     if rng.below(2) == 0 {
         world.worktrees.push(OTHER.to_string());
@@ -45,7 +51,7 @@ fn a_world(rng: &mut Rng) -> World {
     world
 }
 
-fn a_line(rng: &mut Rng) -> String {
+pub fn a_line(rng: &mut Rng) -> String {
     let at = 80 + rng.below(100) as u64;
     match rng.below(4) {
         0 => moment(at),
@@ -58,15 +64,16 @@ fn a_line(rng: &mut Rng) -> String {
     }
 }
 
-/// One thing that happens: a transcript grows, an event is queued, something breaks or is repaired, or time passes.
-fn step(rng: &mut Rng, world: &mut World, n: u64) {
+/// One thing that happens: a transcript grows, perhaps one of the `subs`, an event is queued, something breaks or is repaired, or
+/// time passes.
+pub fn step(rng: &mut Rng, world: &mut World, subs: &[(&str, &str)], n: u64) {
     let one = *rng.pick(&SESSIONS);
     let at = 80 + rng.below(100) as u64;
     match rng.below(16) {
         0..=2 => {
-            let (one, parent) = match rng.below(4) {
-                0 => (SUB, Some(ONE)),
-                _ => (one, None),
+            let (one, parent) = match subs.get(rng.below(4)) {
+                Some((sub, parent)) => (*sub, Some(*parent)),
+                None => (one, None),
             };
             let place = transcript_of(one);
             let text = world.transcripts.entry(place);
@@ -82,7 +89,15 @@ fn step(rng: &mut Rng, world: &mut World, n: u64) {
         }
         6..=8 => {
             let (id, at) = rng.pick(&commits()).clone();
-            let markers: &[&[&str]] = &[&[], &["claude-code"], &[ONE], &["codex:three"], &[SUB]];
+            let markers: &[&[&str]] = &[
+                &[],
+                &["claude-code"],
+                &[ONE],
+                &["codex:three"],
+                &[SUB],
+                &[DEEP],
+            ];
+            let markers = &markers[..4 + subs.len()];
             let event = event::Commit {
                 worktree: path(rng.pick(&world.worktrees)),
                 ..commit(at, &id, rng.pick(markers))
@@ -217,7 +232,7 @@ fn assert_done(before: &World, world: &World, name: &str) {
                 }
                 let place = transcript_of(pair.session().as_str());
                 let is_readable =
-                    world.transcripts.contains_key(&place) && !world.unreadable.contains(&place);
+                    world.transcripts.contains_key(&place) && !is_broken(world, &place);
                 if is_readable && !world.is_paused {
                     assert_captured(world, pair.session());
                 }
@@ -240,6 +255,11 @@ fn assert_done(before: &World, world: &World, name: &str) {
         }
         other => panic!("{other:?}"),
     }
+}
+
+/// Whether a file that is there cannot be read, or is gone when it is looked at.
+pub fn is_broken(world: &World, place: &str) -> bool {
+    world.unreadable.contains(place) || world.missing.contains(place)
 }
 
 /// That the newest snapshot of the session has its whole transcript.
@@ -280,7 +300,7 @@ fn a_drain_in_turns_leaves_what_one_drain_leaves() {
         let mut rng = Rng::new(*seed);
         let mut world = a_world(&mut rng);
         for n in 0..*size as u64 {
-            step(&mut rng, &mut world, n + 1);
+            step(&mut rng, &mut world, &SUBS[..1], n + 1);
         }
         let before = world.clone();
         let tries = failed(&before);
@@ -316,7 +336,7 @@ fn every_event_is_accounted_for() {
         let mut rng = Rng::new(*seed);
         let mut world = a_world(&mut rng);
         for n in 0..*size as u64 {
-            step(&mut rng, &mut world, n + 1);
+            step(&mut rng, &mut world, &SUBS, n + 1);
         }
         drain(&mut world);
         // When all is well again and every session has ended, nothing waits for more than a day.
@@ -365,11 +385,12 @@ fn found(world: &World) -> impl PartialEq + use<> {
     (waits, failed, tried, world.links(), left(world))
 }
 
-/// The events in which an agent told that its turn or its session ended, each with the session and what the transcript said then.
-type Told = Vec<(String, SessionKey, String)>;
+/// The events in which an agent told that its turn or its session ended, each with a session of the family and what its transcript
+/// said then.
+pub type Told = Vec<(String, SessionKey, String)>;
 
 /// Notes what the event with this number told, if it told something of a transcript.
-fn note(told: &mut Told, world: &World, n: u64) {
+pub fn note(told: &mut Told, world: &World, n: u64) {
     let name = name(n).to_string();
     let Some(Ok(event::Parsed::Known(event))) = world.queue.get(&name).map(|one| event::parse(one))
     else {
@@ -377,14 +398,14 @@ fn note(told: &mut Told, world: &World, n: u64) {
     };
     if let Body::Session(event) = event.body()
         && event.phase != Phase::Start
-        && let Some(text) = world.transcripts.get(event.transcript.as_str())
     {
-        told.push((name, event.session.clone(), text.clone()));
+        let family = world.family(&event.session).into_iter();
+        told.extend(family.map(|(session, text)| (name.clone(), session, text.clone())));
     }
 }
 
 /// Whether an agent wrote the event, about this session.
-fn is_of(bytes: &[u8], session: &SessionKey) -> bool {
+pub fn is_of(bytes: &[u8], session: &SessionKey) -> bool {
     match event::parse(bytes) {
         Ok(event::Parsed::Known(event)) => {
             matches!(event.body(), Body::Session(event) if event.session == *session)
@@ -404,44 +425,56 @@ fn reaches_past(text: &str, at: Time) -> bool {
         .is_some_and(|last| last > at.seconds())
 }
 
-/// Whether a commit waits for a transcript, and rightly so (the `KeptOnPurpose` of the model): a session that is open and can have
-/// made it, or that was started by one that can, stops before it, or cannot be read. Or the session has gone on past it, and nobody has said so: no event did, the
-/// store has nothing of it, and it is none at whose file every drain looks, because a marker names it and its agent is silent.
-/// That `tried` calls the commit decided is no reason.
-fn is_awaited(world: &World, commit: &event::Commit, told: &Told) -> bool {
+/// The commits of the events that are in the queue.
+pub fn queued(world: &World) -> Vec<event::Commit> {
+    let events = world
+        .queue
+        .values()
+        .filter_map(|bytes| event::parse(bytes).ok());
+    let commits = events.filter_map(|event| match event {
+        event::Parsed::Known(event) => match event.body() {
+            Body::Commit(commit) => Some(commit.clone()),
+            _ => None,
+        },
+        event::Parsed::Newer => None,
+    });
+    commits.collect()
+}
+
+/// What the state files say of the sessions.
+pub fn states(world: &World) -> BTreeMap<SessionKey, SessionState> {
     let states = world.states.iter();
     let states = states.filter(|((directory, _), _)| *directory == Directory::Sessions);
     let states = states.filter_map(|(_, bytes)| match SessionState::parse(bytes) {
         Ok(Parsed::Known(state)) => Some((state.session().clone(), state)),
         _ => None,
     });
-    let states: BTreeMap<SessionKey, SessionState> = states.collect();
+    states.collect()
+}
+
+/// Whether a commit waits for a transcript, and rightly so (the `KeptOnPurpose` of the model): a session that is open and can have
+/// made it, or that was started by one that can, stops before it, or cannot be read. Or the session has gone on past it, and nobody
+/// has said so: no event did, the store has nothing of it, and it is none at whose file every drain looks, because the marker of a
+/// commit in the queue names it and its agent is silent.
+/// That `tried` calls the commit decided is no reason.
+fn is_awaited(world: &World, commit: &event::Commit, told: &Told) -> bool {
+    let states = states(world);
     let worktrees: Vec<_> = world.worktrees.iter().map(|one| path(one)).collect();
     let found = candidates(commit, &states, &worktrees);
     let at = world.commits[&commit.commit].time;
-    let named = commit.markers.sessions();
-    let started_by = |session: &SessionKey| {
-        let text = world
-            .transcripts
-            .get(states[session].transcript().as_str())?;
-        let first = json::parse(text.lines().next()?.as_bytes(), Limits::TRANSCRIPT_LINE).ok()?;
-        SessionKey::new(first.get("parent")?.as_str()?)
-    };
+    let named = queued(world).into_iter();
+    let named: BTreeSet<SessionKey> = named.flat_map(|commit| commit.markers.sessions()).collect();
     let can_have = |session: &SessionKey| {
-        found.sessions.contains(session)
-            || started_by(session).is_some_and(|main| found.sessions.contains(&main))
+        let above = world.above(session);
+        let mut line = [session].into_iter().chain(&above);
+        line.any(|one| found.sessions.contains(one))
     };
     let waits_for = |session: &SessionKey| {
         let state = &states[session];
         let place = state.transcript().as_str();
         let text = world.transcripts.get(place);
-        let text = text.filter(|_| !world.unreadable.contains(place));
+        let text = text.filter(|_| !is_broken(world, place));
         if !text.is_some_and(|text| reaches_past(text, at)) {
-            return state.is_open();
-        }
-        // What a sub-session says under its own name, because another commit has its marker, reaches no commit that knows only the
-        // session that started it. Such a commit waits for an event of that one, or for its day's end.
-        if !found.sessions.contains(session) {
             return state.is_open();
         }
         // One whose event was set aside could not be captured, so the commit waits for its next one, or for `repair`.
@@ -498,7 +531,7 @@ fn chain(world: &World, rewrite: &Rewrite) -> BTreeSet<CommitId> {
 }
 
 /// Whether the event stays in the queue on purpose, whatever else is in it.
-fn is_kept(world: &World, name: &str, told: &Told) -> bool {
+pub fn is_kept(world: &World, name: &str, told: &Told) -> bool {
     use register_core::event::Parsed;
     let event = match register_core::event::parse(&world.queue[name]) {
         Ok(Parsed::Known(event)) => event,
@@ -510,6 +543,14 @@ fn is_kept(world: &World, name: &str, told: &Told) -> bool {
     let is_decided = || {
         let name = EventName::parse(name).unwrap();
         world.is_paused || world.states_fail || world.tried().is_decided(&name)
+    };
+    // When a later version wrote the file that would say so: it waits with the commits before it, or for its minute, while Git can
+    // still tell what became of a commit that is not there.
+    let is_newer = world.tried == NEWER;
+    let waits = |id: &CommitId| {
+        let is_gone = world.commits.get(id);
+        let is_gone = is_gone.is_none_or(|made| made.standing == Standing::Gone);
+        is_newer && (is_gone || queued(world).iter().any(|commit| commit.commit == *id))
     };
     // Git still works in its worktree, or nothing reaches the commit, which has a day for that.
     let is_early = |id: &CommitId| {
@@ -526,7 +567,8 @@ fn is_kept(world: &World, name: &str, told: &Told) -> bool {
         }
         Body::Rewrite(event) => {
             // What it passes on is not known before the old commit is decided, and before the rewrites that lead to that one.
-            chain(world, event).iter().any(is_early) || is_decided()
+            let chain = chain(world, event);
+            chain.iter().any(|id| is_early(id) || waits(id)) || is_decided()
         }
     }
 }
@@ -545,9 +587,16 @@ fn every_event_is_decided_by_some_drain() {
         let mut rng = Rng::new(*seed);
         let mut world = a_world(&mut rng);
         let mut told = Told::new();
-        for n in 0..*size as u64 {
-            step(&mut rng, &mut world, n + 1);
-            note(&mut told, &world, n + 1);
+        let is_family = rng.below(2) == 0;
+        if is_family {
+            a_family_at_work(&mut rng, &mut world, &mut told);
+        }
+        for n in 10..10 + *size as u64 {
+            match is_family && rng.below(3) > 0 {
+                true => family_step(&mut rng, &mut world, n),
+                false => step(&mut rng, &mut world, &SUBS, n),
+            }
+            note(&mut told, &world, n);
         }
         // More that the first session started.
         for n in 0..rng.below(4) {
@@ -581,12 +630,117 @@ fn every_event_is_decided_by_some_drain() {
     });
 }
 
+/// What a later version of the program can write into `tried`.
+const NEWER: &[u8] = br#"{"t":"tried","v":2}"#;
+
+/// A session with one that it started, and perhaps one that this one started. It works in the first worktree and those below it in the
+/// second one, where a commit has named them (the scenarios `NewsElsewhere` and `NewsMeanwhile` of the model).
+pub fn a_family_at_work(rng: &mut Rng, world: &mut World, told: &mut Told) {
+    world.worktrees = [HERE, OTHER].map(str::to_string).into();
+    // It is past every commit, or commits wait for it as well.
+    let (last, phase) = *rng.pick(&[(85, Phase::Start), (185, Phase::Stop), (185, Phase::End)]);
+    world.write(ONE, &(header(ONE, None) + &moment(85) + &moment(last)));
+    let started = event::Session {
+        cwd: path(HERE),
+        ..session(last, ONE, phase)
+    };
+    world.add(1, Body::Session(started));
+    for (n, (sub, parent)) in SUBS[..1 + rng.below(2)].iter().enumerate() {
+        world.write(sub, &(header(sub, Some(parent)) + &moment(85)));
+        by_a_sub_session(world, 2 + n as u64, sub, 0);
+    }
+    note(told, world, 1);
+    world.drain();
+}
+
+/// A commit in the second worktree by a sub-session.
+fn by_a_sub_session(world: &mut World, n: u64, sub: &str, commit_at: usize) {
+    let (id, at) = commits()[commit_at].clone();
+    let made = event::Commit {
+        worktree: path(OTHER),
+        ..commit(at, &id, &[sub])
+    };
+    world.add(n, Body::Commit(made));
+}
+
+/// What happens to that family: a person commits where the first session works, a sub-session writes on, commits elsewhere, or tells
+/// of itself there.
+pub fn family_step(rng: &mut Rng, world: &mut World, n: u64) {
+    let sub = SUBS[rng.below(2)].0;
+    match rng.below(5) {
+        0 => {
+            let (id, at) = rng.pick(&commits()[1..]).clone();
+            world.add(n, Body::Commit(commit(at, &id, &[])));
+        }
+        1 => by_a_sub_session(world, n, sub, rng.below(4)),
+        2 => {
+            let phase = *rng.pick(&[Phase::Stop, Phase::End]);
+            let told = event::Session {
+                cwd: path(OTHER),
+                ..session(100 + rng.below(90) as u64, sub, phase)
+            };
+            world.add(n, Body::Session(told));
+        }
+        _ => {
+            if let Some(text) = world.transcripts.get_mut(&transcript_of(sub)) {
+                *text += &moment(100 + rng.below(90) as u64);
+            }
+        }
+    }
+}
+
+/// Something becomes of the files that a drain reads: one of a transcript cannot be read or is gone, or is there again, or a later
+/// version of the program wrote `tried`.
+pub fn trouble(rng: &mut Rng, world: &mut World) {
+    let all = [ONE, TWO, "codex:three", SUB, DEEP];
+    let place = transcript_of(rng.pick(&all));
+    let files = match rng.below(60) {
+        0 => {
+            world.tried = NEWER.to_vec();
+            return;
+        }
+        1..=10 => &mut world.unreadable,
+        11..=20 => &mut world.missing,
+        21..=23 => {
+            // Not even its name is there, as when the agent tidies up.
+            world.transcripts.remove(&place);
+            return;
+        }
+        _ => return,
+    };
+    if !files.remove(&place) {
+        files.insert(place);
+    }
+}
+
+/// Each transcript can be read, each write is made, and Git answers.
+fn all_is_well(world: &mut World) {
+    world.unreadable.clear();
+    world.missing.clear();
+    (world.store_fails, world.states_fail, world.search_fails) = (false, false, false);
+    let sessions = SESSIONS.map(|one| (one, None)).into_iter();
+    for (one, parent) in sessions.chain(SUBS.map(|(sub, parent)| (sub, Some(parent)))) {
+        let text = world.transcripts.entry(transcript_of(one));
+        text.or_insert_with(|| header(one, parent));
+    }
+    for made in world.commits.values_mut() {
+        if matches!(made.standing, Standing::Failed(_)) {
+            made.standing = Standing::Here;
+        }
+    }
+}
+
 /// A drain between two of its turns: what it says to the next one, and what it learned of transcripts.
-type Turned = (Carried, Learned);
+pub type Turned = (Carried, Learned);
 
 /// One turn of a drain that gives way after so many rounds, or of a new drain. None when it came to its end. When events come
 /// during its last round it goes on, also when that round left nothing.
-fn turn(world: &mut World, drain: Option<Turned>, rounds: usize, comes: bool) -> Option<Turned> {
+pub fn turn(
+    world: &mut World,
+    drain: Option<Turned>,
+    rounds: usize,
+    comes: bool,
+) -> Option<Turned> {
     let (mut carried, learned) = drain.unwrap_or_default();
     world.remembered = learned;
     let queue = world.queue.clone();
@@ -606,30 +760,28 @@ fn turn(world: &mut World, drain: Option<Turned>, rounds: usize, comes: bool) ->
 }
 
 // REQ-CAPTURE-008, REQ-LINK-008, REQ-STORE-007 (ARCHITECTURE section 5.1): two drains take turns over one queue while agents work
-// and commits are made, and either can be killed at any write. When all is quiet, what is left is there on purpose. Each transcript
-// can be read, and each write that a drain lives to make is made: a commit that was judged without a transcript, for a fault that
-// passes while drains work, can wait for its day's end, with one drain as well.
-// model: Drain.QuietQueueIsDecided
+// and commits are made, and either can be killed at any write. Between any two rounds a transcript cannot be read, or is gone, or is
+// there again, and a later version can have written `tried`. When all is quiet, what is left is there on purpose.
+// model: Drain.QuietQueueIsDecided, Drain.EveryEventIsDecided (Vanishes, Appears, Newer)
 #[test]
 fn two_drains_that_take_turns_decide_every_event() {
     let case = |rng: &mut Rng, size| (rng.next(), size);
     check(3000, 40, case, |(seed, size)| {
         let mut rng = Rng::new(*seed);
         let mut world = a_world(&mut rng);
-        for (session, parent) in SESSIONS
-            .map(|one| (one, None))
-            .into_iter()
-            .chain([(SUB, Some(ONE))])
-        {
-            world.write(session, &header(session, parent));
-        }
         let mut told = Told::new();
         let mut drains = [None, None];
-        for n in 0..*size as u64 {
-            step(&mut rng, &mut world, n + 1);
-            world.unreadable.clear();
-            (world.store_fails, world.states_fail, world.search_fails) = (false, false, false);
-            note(&mut told, &world, n + 1);
+        let is_family = rng.below(2) == 0;
+        if is_family {
+            a_family_at_work(&mut rng, &mut world, &mut told);
+        }
+        for n in 10..10 + *size as u64 {
+            match is_family && rng.below(3) > 0 {
+                true => family_step(&mut rng, &mut world, n),
+                false => step(&mut rng, &mut world, &SUBS, n),
+            }
+            trouble(&mut rng, &mut world);
+            note(&mut told, &world, n);
             if rng.below(2) == 0 {
                 let one = rng.below(2);
                 world.writes = (rng.below(3) == 0).then(|| rng.below(12));
@@ -648,6 +800,10 @@ fn two_drains_that_take_turns_decide_every_event() {
                 };
             }
             assert!(drain.is_none(), "the drain does not end");
+        }
+        // Where nobody can count what fails, an event is tried for as long as it fails.
+        if world.tried == NEWER {
+            all_is_well(&mut world);
         }
         for _ in 0..=most {
             let before = found(&world);
@@ -672,7 +828,7 @@ fn a_drain_is_bounded_however_the_transcripts_grow() {
         let mut rng = Rng::new(*seed);
         let mut world = a_world(&mut rng);
         for n in 0..*size as u64 {
-            step(&mut rng, &mut world, n + 1);
+            step(&mut rng, &mut world, &SUBS, n + 1);
         }
         for n in 0..rng.below(4) {
             let one = format!("{ONE}.{n}");
