@@ -29,6 +29,8 @@ pub struct Notes {
     pub started_without: BTreeSet<SessionKey>,
     /// The sessions that were left out because this clone keeps them private.
     pub left_out: BTreeSet<SessionKey>,
+    /// How many sessions became private after a record was written that names them.
+    pub too_late: usize,
     /// Whether the register is too large for those that were started to be known.
     pub without_started: bool,
     /// The commits whose lines are not known, those where the search came to its limit, and those that may have more links.
@@ -54,6 +56,13 @@ impl Notes {
             notes.push(format!(
                 "{} {were} left out, with {their}: {they} private here, or one that is started {them}. '{program} allow <session>' brings one back.",
                 things(sessions as u64, "session")
+            ));
+        }
+        if self.too_late > 0 {
+            let them = if self.too_late == 1 { "it" } else { "them" };
+            notes.push(format!(
+                "{} that these records name became private here after they were written: run the command again for records without {them}.",
+                things(self.too_late as u64, "session")
             ));
         }
         let sessions = self.without_transcript.len();

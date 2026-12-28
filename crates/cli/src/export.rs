@@ -19,7 +19,7 @@ use register_host::{Layout, StoreError};
 use register_render::terminal::JsonText;
 
 use crate::advice;
-use crate::code::{Code, Facts, Given, Question, not_understood};
+use crate::code::{Code, Facts, Given, Question, Walk, not_understood};
 use crate::log::Out;
 use crate::machine::Machine;
 use crate::output::{Answer, Status};
@@ -90,15 +90,18 @@ struct Export<'m, 'o, 'p, M> {
     /// What the ledger said when it was last read, and whether it was too large then to be read whole.
     register: Option<Register>,
     is_too_large: bool,
+    /// The sessions that the records name which were written so far.
+    named: BTreeSet<SessionKey>,
     notes: Notes,
 }
 
 /// Writes the records of a range, and gives the answer that is left to print: what is to be said beside them.
 pub fn run<M: Machine>(machine: &mut M, range: &str, out: &mut Out<'_>, program: &str) -> Answer {
-    let (notes, problem) = match write(machine, range, out, program) {
-        Ok(notes) => (notes.in_words(program), None),
-        Err(Stop::Output) => (Vec::new(), None),
-        Err(Stop::Problem(problem)) => (Vec::new(), Some(problem)),
+    let written = write(machine, range, out, program);
+    let (notes, end) = written.unwrap_or_else(|stop| (Notes::default(), Err(stop)));
+    let problem = match end {
+        Ok(()) | Err(Stop::Output) => None,
+        Err(Stop::Problem(problem)) => Some(problem),
     };
     let status = match problem {
         None => Status::Done,
@@ -107,19 +110,21 @@ pub fn run<M: Machine>(machine: &mut M, range: &str, out: &mut Out<'_>, program:
     Answer {
         // All that goes to standard output is there.
         page: Some(Box::new(|_| Ok(()))),
-        notes,
+        notes: notes.in_words(program),
         problem,
         status,
         ..Answer::done(Vec::new())
     }
 }
 
+/// Writes the records, and gives what is to be said beside them with how it ended. The reader has what was written before a
+/// problem, so the notes belong to that. An error alone means that there is no record.
 fn write<M: Machine>(
     machine: &mut M,
     range: &str,
     out: &mut Out<'_>,
     program: &str,
-) -> Result<Notes, Stop> {
+) -> Result<(Notes, Result<(), Stop>), Stop> {
     let layout = enter_store(machine, program)?;
     let mut code = Code::new(machine, &layout, program)?;
     if let Some(problem) = code.would_fetch("the lines that commits add cannot be read here") {
@@ -137,32 +142,42 @@ fn write<M: Machine>(
         question: Question::added_lines(),
         register: None,
         is_too_large: false,
+        named: BTreeSet::new(),
         notes: Notes::default(),
     };
-    while !walk.is_over {
-        let ids = export.code.next(&mut walk, usize::MAX)?;
-        for ids in ids.chunks(AT_ONCE) {
-            let commits = export.code.read(&mut walk, ids)?;
-            if let (None, Some(first)) = (&export.tip, commits.first()) {
-                export.tip = Some(first.commit.id.clone());
-            }
-            let machine = export.code.machine();
-            let answers = read(machine, &layout, &commits, false, Depth::Keys);
-            let answers = answers.map_err(|error| export.of_store(&error))?;
-            export.records(&answers)?;
-            // One was not here, and the walk goes on in another way.
-            if commits.len() < ids.len() {
-                break;
-            }
-        }
-    }
+    let end = match export.all(&mut walk) {
+        Err(stop) if export.named.is_empty() => return Err(stop),
+        end => end.and(export.look_again()),
+    };
     export.notes.cut = why_cut(is_shallow, walk.is_cut);
-    Ok(export.notes)
+    Ok((export.notes, end))
 }
 
 impl<M: Machine> Export<'_, '_, '_, M> {
     fn of_store(&self, error: &StoreError) -> String {
         advice::of_store(error, self.code.program())
+    }
+
+    /// Writes the records of all commits of a range.
+    fn all(&mut self, walk: &mut Walk) -> Result<(), Stop> {
+        while !walk.is_over {
+            let ids = self.code.next(walk, usize::MAX)?;
+            for ids in ids.chunks(AT_ONCE) {
+                let commits = self.code.read(walk, ids)?;
+                if let (None, Some(first)) = (&self.tip, commits.first()) {
+                    self.tip = Some(first.commit.id.clone());
+                }
+                let machine = self.code.machine();
+                let answers = read(machine, self.layout, &commits, false, Depth::Keys);
+                let answers = answers.map_err(|error| self.of_store(&error))?;
+                self.records(&answers)?;
+                // One was not here, and the walk goes on in another way.
+                if commits.len() < ids.len() {
+                    break;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Writes the records of these commits.
@@ -316,6 +331,11 @@ impl<M: Machine> Export<'_, '_, '_, M> {
             sessions: &commit.sessions,
             files,
         };
+        for session in record.named() {
+            if !self.named.contains(session) {
+                self.named.insert(session.clone());
+            }
+        }
         let mut line = String::new();
         record
             .write(&mut JsonText::new(&mut line))

@@ -2,7 +2,10 @@
 //! REQ-NFR-008, REQ-PRIV-004, DECISIONS D97).
 
 use std::collections::BTreeSet;
+use std::ffi::OsString;
+use std::io::{self, ErrorKind, Write};
 
+use register_cli::{Start, run};
 use register_core::ids::CommitId;
 use register_core::json::Json;
 use register_core::record::{Body, Manifest, Record, SessionBody, SessionParts, Void};
@@ -10,7 +13,7 @@ use register_host::Output;
 
 use crate::changes::{EXPORT, LINE, add, facts, many, named, records, started, url, wrote};
 use crate::import::EXAMPLE;
-use crate::machines::watched;
+use crate::machines::{printed, watched};
 use crate::recorded::{at, key, linked};
 use crate::transcript::stored_as;
 use crate::{Fixture, Ran, git, make, plant, real, run_on};
@@ -48,6 +51,76 @@ fn a_register_that_is_too_large_is_tried_once() {
     let calls = machine.calls.iter();
     let whole = calls.filter(|call| call.starts_with("Store") && call.contains("ls-tree -r"));
     assert_eq!(whole.count(), 1, "{:#?}", machine.calls);
+}
+
+/// An output that takes one line, and then fails in this way.
+struct TakesOne(ErrorKind, Vec<u8>);
+
+impl Write for TakesOne {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if !self.1.is_empty() {
+            return Err(self.0.into());
+        }
+        self.1.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+// REQ-NFR-007, REQ-PRIV-004, packet M5-8 round 5: the reader has the records that were written before a problem, so what is to be
+// said beside them is said too. A reader that has gone hears nothing.
+#[test]
+fn an_export_that_ends_midway() {
+    let fixture = Fixture::with_store("sha1");
+    wrote(&fixture, "a:1", 1_000_000_000, "f.txt");
+    let first = add(&fixture, "f.txt", LINE);
+    let second = add(&fixture, "g.txt", LINE);
+    let link = |id: &str, session: &str| linked(id, session, &["env:a"], None);
+    let of_second = ["a:gone", "a:hidden"].map(|session| link(&second, session));
+    let of_first = ["a:1", "a:hidden"].map(|session| link(&first, session));
+    fixture.add(of_first.into_iter().chain(of_second).collect());
+    fixture.ok(&["private", "a:hidden"]);
+    let whole = fixture.run(&EXPORT);
+    assert_eq!((whole.status, whole.out.lines().count()), (0, 2));
+    assert_eq!(whole.err.lines().count(), 2, "{}", whole.err);
+    let line = whole.out.split_inclusive('\n').next().unwrap();
+
+    // Git says nothing that can be understood of what the older commit has.
+    let mut machine = watched(real(&fixture.code));
+    let of_first: &str = format!("ls-tree -z --full-tree {first}").leak();
+    machine.instead = vec![(of_first, printed("nonsense").unwrap())];
+    let ran = run_on(&EXPORT, &mut machine);
+    assert_eq!((ran.status, &*ran.out), (2, line));
+    let problem = ran.err.strip_prefix(&whole.err).unwrap();
+    assert!(problem.contains("gave an answer that gitregister does not understand"));
+    assert_eq!(problem.lines().count(), 1, "{}", ran.err);
+    // Without a record there is nothing to say beside one.
+    let ran = run_on(&[&EXPORT[..], &["HEAD~1"]].concat(), &mut machine);
+    assert_eq!((ran.status, &*ran.out, &*ran.err), (2, "", problem));
+
+    let arguments = EXPORT.map(OsString::from);
+    let start = Start {
+        called: "gitregister".as_ref(),
+        arguments: &arguments,
+        is_terminal: false,
+    };
+    for (kind, status) in [(ErrorKind::StorageFull, 2), (ErrorKind::BrokenPipe, 0)] {
+        let (mut out, mut err) = (TakesOne(kind, Vec::new()), Vec::new());
+        let ended = run(&start, |_| Ok(real(&fixture.code)), &mut out, &mut err);
+        assert_eq!((ended, &*out.1), (status, line.as_bytes()), "{kind}");
+        let err = String::from_utf8(err).unwrap();
+        let problem = err.strip_prefix(&whole.err);
+        let is_said =
+            problem.is_some_and(|it| it.starts_with("gitregister: cannot write the output"));
+        assert_eq!(
+            (is_said, err.is_empty()),
+            (status == 2, status == 0),
+            "{err}"
+        );
+    }
 }
 
 // REQ-NFR-007: links that only a newer version can read could add sessions to the record of their commit.
@@ -209,7 +282,7 @@ fn the_first_commit_of_a_long_range() {
 }
 
 /// An entry of a session that another one started, without a transcript.
-fn entry(session: &str, parent: &str) -> Record {
+pub fn entry(session: &str, parent: &str) -> Record {
     let manifest = make::manifest(&key(session), 0, b"");
     let body = manifest.body();
     let body = SessionBody::new(SessionParts {

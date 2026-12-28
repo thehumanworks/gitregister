@@ -6,8 +6,8 @@ use register_core::ids::{CommitId, SessionKey};
 use register_core::written::Call;
 use register_host::StoreError;
 
-use super::Export;
 use super::private::private_of;
+use super::{Export, Stop};
 use crate::content::Content;
 use crate::machine::Machine;
 use crate::show::Sessions;
@@ -83,6 +83,16 @@ impl<M: Machine> Export<'_, '_, '_, M> {
             self.register = Some(register);
             return Ok((at, looked));
         }
+    }
+
+    /// Looks whether a session became private after a record was written that names it. That record cannot be taken back.
+    pub(super) fn look_again(&mut self) -> Result<(), Stop> {
+        let Some(register) = &self.register else {
+            return Ok(());
+        };
+        let private = private_of(self.code.machine(), self.layout, register, &self.named);
+        self.notes.too_late = private.map_err(|error| self.of_store(&error))?.len();
+        Ok(())
     }
 
     /// Gives each tool call of a session to `take`, and says whether its transcript could be read. One that was here when it was

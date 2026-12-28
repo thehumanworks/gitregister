@@ -20,6 +20,7 @@ use crate::advice;
 use crate::words::{digits, repeated};
 pub use changes::{Facts, Given, MOST_FAILURES, Question, top_paths};
 pub use message::Subject;
+pub use walk::Walk;
 
 /// The oldest Git that knows `GIT_NO_LAZY_FETCH`, which the host sets.
 const NEVER_FETCHES: GitVersion = GitVersion {

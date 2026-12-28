@@ -20,6 +20,7 @@ mod import;
 mod init;
 mod install;
 mod interrupted;
+mod kept_private;
 mod link;
 mod links;
 mod log;

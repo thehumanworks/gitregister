@@ -10,7 +10,7 @@ use std::fmt;
 
 use register_kernel::{hex, sha256};
 
-use crate::ids::{CommitId, SessionKey, Time};
+use crate::ids::{CommitId, SessionId, SessionKey, Time};
 use crate::json::{self, Json};
 use crate::ledger::LogicalLink;
 use crate::patch::{Added, Run};
@@ -164,19 +164,22 @@ impl Record<'_> {
         Ok(())
     }
 
+    /// Every session that the record names.
+    pub fn named(&self) -> BTreeSet<&SessionKey> {
+        let linked = self.sessions.iter().filter(|one| !one.links().is_empty());
+        let started = self.started();
+        let started = started.values().flat_map(|(key, parent)| [*key, *parent]);
+        linked.map(|one| one.key).chain(started).collect()
+    }
+
     /// The sessions with a conversation that have no link, by their IDs, each with the one that started it.
-    fn started(&self) -> Vec<Json> {
+    fn started(&self) -> BTreeMap<&SessionId, (&SessionKey, &SessionKey)> {
         let writers = self.files.iter().flat_map(|(_, writers)| *writers);
         let writers: BTreeSet<usize> = writers.flatten().copied().flatten().collect();
         let sessions = writers.into_iter().filter_map(|at| self.sessions.get(at));
         let started = sessions.filter_map(|one| match one.tie {
             Tie::StartedBy(parent) => Some((one.key.id(), (one.key, parent))),
             Tie::Links(_) => None,
-        });
-        // By their IDs.
-        let started: BTreeMap<_, _> = started.collect();
-        let started = started.into_values().map(|(key, parent)| {
-            object([("session", named(key)), ("of", text(parent.id().as_str()))])
         });
         started.collect()
     }
@@ -204,7 +207,10 @@ impl Record<'_> {
             ("version", text(self.program_version)),
             ("links", Json::Array(links.collect())),
         ];
-        let started = self.started();
+        let started = self.started().into_values().map(|(key, parent)| {
+            object([("session", named(key)), ("of", text(parent.id().as_str()))])
+        });
+        let started: Vec<Json> = started.collect();
         if !started.is_empty() {
             members.push(("startedSessions", Json::Array(started)));
         }

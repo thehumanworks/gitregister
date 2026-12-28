@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use e2e::forge::{Forge, Product};
 use e2e::json::quote;
 use e2e::reading::{AT, agent_link, quiet_with};
 use e2e::transport::with_each_git;
@@ -906,6 +907,83 @@ fn a_mark_that_cannot_be_read_is_one() {
     let (_, run) = export(&repo, &[]);
     run.hides("codex:one");
     run.says("3 sessions were left out");
+}
+
+// REQ-PRIV-004, REQ-FORGE-002, DECISIONS D97: `export` and `forge comment` agree about who is private. The one difference is a session
+// of mixed scope, or one below it, of which the user said nothing: it is exported, and the comment holds it back.
+#[test]
+fn export_and_the_comment_of_a_forge_hold_back_the_same() {
+    const COUNT: usize = 7;
+    let (mut shown, mut mixed, mut private) = (0, 0, 0);
+    for seed in 1..=8 {
+        let mut rng = Rng(0x9e37_79b9_7f4a_7c15_u64.wrapping_mul(seed));
+        let sandbox = Sandbox::new();
+        let repo = sandbox.repo("code");
+        let url = "https://github.com/group/project.git";
+        repo.git(&["remote", "add", "origin", url]);
+        repo.register(&["init"]).ok();
+        let keys: Vec<String> = (0..COUNT).map(|one| format!("my-agent:s{one}")).collect();
+        let mut above: Vec<Option<usize>> = Vec::new();
+        let mut is_mixed = Vec::new();
+        let mut links = Vec::new();
+        let mut commits = Vec::new();
+        for (one, key) in keys.iter().enumerate() {
+            let parent = (one > 0 && !rng.one_in(4)).then(|| rng.below(one));
+            // In half of the registers there is no such session, so the two have to say the same of all.
+            let has_other_scope = seed % 2 == 0 && rng.one_in(4);
+            let dir = match has_other_scope {
+                true => Path::new("/usr/share"),
+                false => &repo.dir,
+            };
+            let mut transcript = Transcript::new("my-agent", &format!("s{one}")).cwd(dir);
+            if let Some(parent) = parent {
+                transcript = transcript.header("parent", &format!("s{parent}"));
+            }
+            let file = transcript.prompt("x").save(&sandbox.path("t.jsonl"));
+            repo.register(&["import", &file]).ok();
+            let id = repo.commit_raw(&[(&format!("{one}.txt"), "x\n")], b"x");
+            let members = r#""kind":"agent","evidence":["tool-commit"]"#;
+            links.push(e2e::link_record(&id, key, AT, members));
+            commits.push(id);
+            above.push(parent);
+            is_mixed.push(has_other_scope);
+        }
+        repo.record(&links);
+        let mut is_marked = [false; COUNT];
+        for (key, is_marked) in keys.iter().zip(&mut is_marked) {
+            let mark = rng.below(5);
+            *is_marked = mark == 0;
+            if let Some(word) = ["private", "allow"].get(mark) {
+                repo.register(&[word, key]).ok();
+            }
+        }
+        let forge = Forge::new(&sandbox, Product::GitHub, "forge", &["gh"]);
+        let commits: Vec<(&str, &str)> = commits.iter().map(|id| (id.as_str(), "")).collect();
+        forge.open_request(7, &commits);
+        let args = ["forge", "comment", "7", "--dry-run", "--json"];
+        let path = forge.path();
+        let comment = repo
+            .env
+            .register_with(&repo.dir, &args, &[("PATH", text(&path))]);
+        let comment = comment.ok().json();
+        let comment = comment.at("body").text();
+        let (_, run) = export(&repo, &[]);
+        for (one, key) in keys.iter().enumerate() {
+            let id = session_id(key);
+            let is_held = comment.contains(&format!("\n  - session `{}`\n", &id[..12]));
+            let mut line = std::iter::successors(Some(one), |one| above[*one]);
+            let can_differ = line.clone().any(|one| is_mixed[one]);
+            let can_be_private = line.any(|one| is_marked[one]);
+            match (run.out().contains(&id), is_held) {
+                (true, false) => shown += 1,
+                (false, true) if can_be_private => private += 1,
+                (true, true) if can_differ => mixed += 1,
+                differ => panic!("seed {seed}, {key}: {differ:?}\n{comment}"),
+            }
+        }
+    }
+    let counts = [shown, mixed, private];
+    assert!(counts.iter().all(|count| *count > 4), "{counts:?}");
 }
 
 /// Numbers that are the same at every run.

@@ -678,13 +678,19 @@ fn a_session_that_a_linked_one_started() {
     let id = commit(ID);
     let of = |writers: [Option<usize>; 3]| {
         let writers = vec![writers.to_vec()];
-        json(&written(&Record {
+        let record = Record {
             commit: &id,
             timestamp: "T",
             program_version: "1",
             sessions: &sessions,
             files: Some((&files, &writers)),
-        }))
+        };
+        let written = written(&record);
+        for key in [&main, &first, &second, &third] {
+            let is_there = written.contains(key.id().as_str());
+            assert_eq!(record.named().contains(key), is_there, "{key:?}");
+        }
+        json(&written)
     };
     let text = |of: &Json| of.as_str().unwrap().to_string();
     let named = |record: &Json| {
@@ -742,6 +748,9 @@ fn a_session_that_a_linked_one_started() {
     });
     assert_eq!(conversations, own);
     assert_eq!(first_link(&sessions), Time::new(7));
+    // The one that started it can be named without a conversation or a link of its own.
+    let (_, one) = named(&of([None, Some(3), None]));
+    assert_eq!(one, Some(vec![(id_of(&second), id_of(&first))]));
     // Only a session with a conversation is named, and a linked one is among the links already.
     let names = ["version", "links", "pathNotUtf8"].map(str::to_string);
     assert_eq!(named(&of([Some(1), None, None])), (names.into(), None));
