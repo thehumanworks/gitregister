@@ -17,6 +17,6 @@ pub mod settings;
 pub mod state;
 mod stop;
 mod synced;
-mod there;
+pub mod there;
 mod trees;
 pub mod view;

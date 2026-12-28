@@ -11,7 +11,7 @@ use register_core::sync::{
     sessions_to_visit,
 };
 use register_host::transport::{Fetched, Transport, TransportError, Wanted};
-use register_host::{EntryKind, SessionManifests, StoreError};
+use register_host::{EntryKind, Host, HostError, Layout, SessionManifests, StoreError};
 
 use super::receive::Run;
 use super::stop::Stop;
@@ -60,32 +60,36 @@ pub(super) struct Own {
     pub manifests: BTreeMap<SessionId, SessionManifests>,
 }
 
-impl Run<'_> {
-    /// What the user set for each session.
-    pub(super) fn states(&self, machine: &mut impl Machine) -> Result<States, Stop> {
-        let of_host = |error| self.of_host(error);
-        let directory = format!("{}/state/sharing", self.layout.register());
-        let entries = list(machine, &directory).map_err(of_host)?;
-        let entries = entries.map_or(Vec::new(), |listing| listing.entries);
-        let mut states = States::new();
-        for entry in entries {
-            let Some(session) = SessionId::new(&entry.name) else {
-                continue;
-            };
-            // What cannot be read counts as private, a link too: nothing is used through one.
-            let bytes = match entry.kind {
-                EntryKind::File => {
-                    let path = format!("{directory}/{}", entry.name);
-                    match there(machine.read_file(&path, MOST_READ)) {
-                        Ok(None) => continue,
-                        read => read.ok().flatten().unwrap_or_default(),
-                    }
+/// What the user set for each session of this clone with `private` and `allow`.
+pub fn states(machine: &mut impl Host, layout: &Layout) -> Result<States, HostError> {
+    let directory = format!("{}/state/sharing", layout.register());
+    let entries = list(machine, &directory)?;
+    let entries = entries.map_or(Vec::new(), |listing| listing.entries);
+    let mut states = States::new();
+    for entry in entries {
+        let Some(session) = SessionId::new(&entry.name) else {
+            continue;
+        };
+        // What cannot be read counts as private, a link too: nothing is used through one.
+        let bytes = match entry.kind {
+            EntryKind::File => {
+                let path = format!("{directory}/{}", entry.name);
+                match there(machine.read_file(&path, MOST_READ)) {
+                    Ok(None) => continue,
+                    read => read.ok().flatten().unwrap_or_default(),
                 }
-                _ => Vec::new(),
-            };
-            states.insert(session, StateFile::state_in(&bytes));
-        }
-        Ok(states)
+            }
+            _ => Vec::new(),
+        };
+        states.insert(session, StateFile::state_in(&bytes));
+    }
+    Ok(states)
+}
+
+impl Run<'_> {
+    /// The same for a run.
+    pub(super) fn states(&self, machine: &mut impl Machine) -> Result<States, Stop> {
+        states(machine, self.layout).map_err(|error| self.of_host(error))
     }
 
     /// Reads the refs of the sessions that matter for the selection, and fetches those that the store does not have: each

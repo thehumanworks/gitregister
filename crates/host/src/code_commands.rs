@@ -8,7 +8,7 @@
 //! `log` reads too, and is not on the list: it runs in the one form that prints a reflog.
 //!
 //! `blame` is no plumbing command and runs in one form alone, which is built to write nothing (section 5.7). `diff-tree`
-//! for `resolve` runs in two forms.
+//! for `resolve` runs in two forms, and in one each for `stats` and `export`.
 //!
 //! There are two exceptions to reading, both in the configuration of the repository: `init` and `uninstall` set and remove
 //! the four hooks of gitregister (ARCHITECTURE section 5.9), and `share` and `fetch` set what gitregister does with a remote
@@ -217,12 +217,31 @@ const PATCHES: [&str; 14] = [
     "--ignore-submodules=none",
 ];
 
-/// Whether a command is one of those two without the settings that belong to it, or makes the patches of many commits in
-/// another way.
+/// How the files and directories of the top directory that each commit on standard input changes are listed for `stats`. The
+/// letter before each name tells a name from the ID of a commit.
+const TOP_PATHS: [&str; 9] = [
+    "-c",
+    "core.fsmonitor=false",
+    "diff-tree",
+    "--stdin",
+    "--root",
+    "-z",
+    "--name-status",
+    "--no-renames",
+    "--ignore-submodules=none",
+];
+
+/// Whether a command compares many commits in one of these forms.
+fn compares_commits(args: &[&str]) -> bool {
+    args == CHANGED_FILES || args == PATCHES || args == TOP_PATHS
+}
+
+/// Whether a command is one of those without the settings that belong to it, or makes the patches of many commits in another
+/// way.
 fn compares_without_settings(args: &[&str]) -> bool {
     let has = |option| args.contains(&option);
     let makes_patches = args.first() == Some(&"diff-tree") && has("--stdin") && has("-p");
-    makes_patches || CHANGED_FILES.ends_with(args)
+    makes_patches || CHANGED_FILES.ends_with(args) || TOP_PATHS.ends_with(args)
 }
 
 /// Options with which some of those commands run programs that the configuration of the repository names.
@@ -231,8 +250,8 @@ const RUN_PROGRAMS: [&str; 3] = ["--textconv", "--ext-diff", "--filters"];
 /// The subcommands that write to the store. A new one has to be added here before it is used.
 pub const STORE_WRITERS: [&str; 4] = ["fast-import", "gc", "index-pack", "update-ref"];
 
-/// The commands on the store that also see the objects of the code repository, to copy what a fetch left out because it is
-/// there. They only read. Nothing but these exact arguments sees both.
+/// The commands on the store that also see the objects of the code repository. They only read, and nothing but these exact
+/// arguments sees both. The first three are to copy what a fetch left out because it is there.
 pub(crate) const LIST_FROM_BOTH: [&str; 7] = [
     "-c",
     "core.commitGraph=false",
@@ -247,10 +266,42 @@ pub(crate) const MEASURE_FROM_BOTH: [&str; 2] =
     ["cat-file", "--batch-check=%(objecttype) %(objectsize)"];
 /// A pack of the objects that standard input names.
 pub(crate) const PACK_FROM_BOTH: [&str; 3] = ["pack-objects", "--stdout", "-q"];
+/// How the lines that each commit on standard input adds are printed for `export`: without the lines around them. On the store
+/// Git reads no attribute and no setting that the user or a commit has, so what a file holds alone says whether it is binary
+/// (DECISIONS D97). The first setting is for the attributes of the user, which Git reads without any configuration too. The
+/// other is for those of a commit, which some versions read in a repository without a worktree.
+const ADDED_LINES: [&str; 23] = [
+    "-c",
+    "core.attributesFile=/dev/null",
+    "-c",
+    "attr.tree=",
+    "diff-tree",
+    "--stdin",
+    "--root",
+    "-r",
+    "-p",
+    "--unified=0",
+    "--inter-hunk-context=0",
+    "--find-renames=50%",
+    "-l1000",
+    "--diff-algorithm=myers",
+    "--indent-heuristic",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-color",
+    "--no-relative",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    "--submodule=short",
+    "--ignore-submodules=none",
+];
 
 /// Whether a command on the store is one that sees the objects of both repositories.
 pub(crate) fn sees_both(args: &[&str]) -> bool {
-    args == LIST_FROM_BOTH || args == MEASURE_FROM_BOTH || args == PACK_FROM_BOTH
+    args == LIST_FROM_BOTH
+        || args == MEASURE_FROM_BOTH
+        || args == PACK_FROM_BOTH
+        || args == ADDED_LINES
 }
 
 /// Which transport command this is, if it is one.
@@ -294,8 +345,7 @@ pub(crate) fn check(repo: Repo, args: &[&str]) -> Result<(), HostError> {
         || sets_own_remote(args)
         || is_blame(args)
         || lists_missing(args)
-        || args == CHANGED_FILES
-        || args == PATCHES
+        || compares_commits(args)
         || transport(repo, args).is_some()
         || (reads && !args.iter().any(is_refused) && !compares_without_settings(args))
     {

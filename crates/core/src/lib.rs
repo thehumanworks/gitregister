@@ -14,6 +14,7 @@
     )
 )]
 
+pub mod agent_trace;
 pub mod blame;
 pub mod capture;
 pub mod check;
@@ -29,12 +30,14 @@ pub mod ledger;
 pub mod link;
 pub mod marker;
 pub mod message;
+pub mod patch;
 pub mod plan;
 pub mod query;
 pub mod record;
 pub mod redaction;
 pub mod resolve;
 pub mod session_tree;
+pub mod stats;
 pub mod sync;
 pub mod tally;
 pub mod trailer;
