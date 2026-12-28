@@ -56,7 +56,7 @@ perimeter or a contract. Only the architect adds entries. Newest last.
 
 ## D10. Local commits, one per accepted packet (2026-12-22)
 
-**Decision.** The architect commits each accepted packet on the branch `dev`. No pushes. Agents do not commit. (Changed by the owner on 2026-12-23: the architect also pushes `dev` to the owner's remote `origin` after each accepted packet, without asking. Nothing else leaves the machine without the owner. Added by the owner on 2026-12-28: every push of `dev` to `origin` is followed by a push of the same commit to `main` on the owner's private GitHub remote `gh`, so that GitHub `main` always equals GitLab `dev`.)
+**Decision.** The architect commits each accepted packet on the branch `dev`. No pushes. Agents do not commit. (Changed by the owner on 2026-12-23: the architect also pushes `dev` to the owner's remote `origin` after each accepted packet, without asking. Nothing else leaves the machine without the owner. Added by the owner on 2026-12-28: every push of `dev` to `origin` is followed by a push of the same commit to `main` on the owner's private GitHub remote `gh`, so that GitHub `main` always equals GitLab `dev`. Where the environment has no GitLab login, the push to GitHub alone is enough, as long as the owner is told that GitLab is behind.)
 **Why.** Approved by the project owner. A commit per packet gives review baselines, rollback and bisection.
 
 ## D11. The local copy is a private store inside `.git` (2026-12-22) — transport replaced by D18

@@ -16,3 +16,5 @@ On 2026-12-23 the user said, after I had asked before each push: "Don't ask. Jus
 My reading: this covers `dev`/`main` on `origin` and `main` on `gh`, without force, not other outward actions (live tests against GitHub or GitLab test repositories still need the user). See [[gitregister-roles]].
 
 Later on 2026-12-28 the user asked for the brain handoffs and "anything else a agent would need" on the remote: `.agents/brain/` and `docs/plan/kit/` are tracked since then, and the `wip/pause-1228-*` branches are on both remotes. Read a new brain file for private content, then commit it with the handoff. Never commit keys, transcripts or the build machine's address.
+
+Also from the user on 2026-12-28: in an environment without a GitLab login the GitHub push is enough, "just needs that transparency with the user": say that GitLab was not pushed and which commit it lacks. My reading: the next session with both logins fast-forwards `dev` to `gh/main` and pushes it to GitLab first.
