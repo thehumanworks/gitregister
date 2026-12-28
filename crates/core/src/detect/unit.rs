@@ -3,8 +3,10 @@
 //! A detector reads one gap at a time, so no finding can hold a byte of a marker, and whatever it reads ends where a
 //! marker starts (rules 1 and 2 of "Stable", DETECTORS section 1).
 
+use std::iter;
 use std::ops::RangeInclusive;
 
+use super::places::Places;
 use super::{Finding, KINDS};
 
 const MARKER_START: &str = "[REDACTED:";
@@ -12,8 +14,10 @@ const MARKER_START: &str = "[REDACTED:";
 /// A text to be searched.
 pub(super) struct Unit<'t> {
     pub(super) text: &'t str,
-    /// The pieces between the markers, in order. There is one more of them than there are markers; some are empty.
-    pub(super) gaps: Vec<Gap<'t>>,
+    /// The piece before the first marker, or all of it. It may be empty.
+    pub(super) first: Gap<'t>,
+    /// The pieces after each of the markers, in order; some are empty.
+    others: Vec<Gap<'t>>,
 }
 
 /// A piece of a unit without markers. Places in it count from its own start.
@@ -27,27 +31,60 @@ pub(super) struct Gap<'t> {
     pub(super) before_marker: bool,
     /// Where a value ends that runs to the end of the gap: before a marker, without the backslashes there.
     pub(super) value_end: usize,
+    /// Where the detectors look.
+    pub(super) places: Places,
 }
 
 impl<'t> Unit<'t> {
     pub(super) fn new(text: &'t str) -> Self {
-        let mut gaps = Vec::new();
+        let mut first = None;
+        let mut others = Vec::new();
         let mut from = 0;
-        for (start, found) in text.match_indices(MARKER_START) {
-            let kind_start = start.saturating_add(found.len());
-            let rest = text.get(kind_start..).unwrap_or_default();
-            let kind = KINDS.iter().find(|kind| {
-                let after = rest.strip_prefix(**kind);
-                after.is_some_and(|after| after.starts_with(']'))
-            });
-            if let Some(kind) = kind {
-                gaps.push(Gap::new(text, from, start, true));
-                from = kind_start.saturating_add(kind.len()).saturating_add(1);
+        for (start, _) in text.match_indices(MARKER_START) {
+            if let Some(end) = marker_end(text, start) {
+                let gap = Gap::new(text, from, start, true);
+                match first {
+                    None => first = Some(gap),
+                    Some(_) => others.push(gap),
+                }
+                from = end;
             }
         }
-        gaps.push(Gap::new(text, from, text.len(), false));
-        Unit { text, gaps }
+        let last = Gap::new(text, from, text.len(), false);
+        let first = match first {
+            None => last,
+            Some(first) => {
+                others.push(last);
+                first
+            }
+        };
+        Unit {
+            text,
+            first,
+            others,
+        }
     }
+
+    /// The pieces between the markers, in order. There is one more of them than there are markers.
+    pub(super) fn gaps(&self) -> impl Iterator<Item = &Gap<'t>> {
+        iter::once(&self.first).chain(&self.others)
+    }
+
+    /// True when no detector has a place to look at.
+    pub(super) fn is_plain(&self) -> bool {
+        self.gaps().all(|gap| gap.places.is_empty())
+    }
+}
+
+/// The end of the marker whose first part stands at `start`, if it is one.
+fn marker_end(text: &str, start: usize) -> Option<usize> {
+    let kind_start = start.saturating_add(MARKER_START.len());
+    let rest = text.get(kind_start..)?;
+    let mut ends = KINDS.iter().filter_map(|kind| {
+        let after = rest.strip_prefix(*kind)?.strip_prefix(']')?;
+        Some(text.len().saturating_sub(after.len()))
+    });
+    ends.next()
 }
 
 impl<'t> Gap<'t> {
@@ -58,13 +95,15 @@ impl<'t> Gap<'t> {
         } else {
             text
         };
+        // No marker starts a unit without ending after its start.
+        let after_marker = start > 0;
         Gap {
             text,
             offset: start,
-            // No marker starts a unit without ending after its start.
-            after_marker: start > 0,
+            after_marker,
             before_marker,
             value_end: value.len(),
+            places: Places::of(text.as_bytes(), after_marker),
         }
     }
 
@@ -110,36 +149,10 @@ impl<'t> Gap<'t> {
         self.byte(at).map_or(self.before_marker, class)
     }
 
-    /// The places at a left boundary whose byte is one of `first`, in order.
+    /// The places at a left boundary where something can start whose first byte is one of `first`, in order.
     pub(super) fn openings(&self, first: &'static [u8]) -> impl Iterator<Item = usize> {
-        let mut before = None;
-        self.bytes()
-            .iter()
-            .enumerate()
-            .filter_map(move |(at, byte)| {
-                let previous = before.replace(*byte);
-                if !first.contains(byte) {
-                    return None;
-                }
-                let is_boundary = match previous {
-                    None => !self.after_marker,
-                    Some(previous) => !previous.is_ascii_alphanumeric() || self.is_escaped(at),
-                };
-                is_boundary.then_some(at)
-            })
-    }
-
-    /// True when the letter or digit before `at` ends an escape such as `\n` or `\u000a`. A JSON line that is
-    /// searched as text, because it is cut off or too long, still has its escapes, and so has a string that was
-    /// escaped twice: there `\nghp_…` is a token on a new line.
-    fn is_escaped(&self, at: usize) -> bool {
-        match self.before(at) {
-            [.., b'\\', b'b' | b'f' | b'n' | b'r' | b't'] => true,
-            [.., b'\\', b'u', a, b, c, d] => {
-                [a, b, c, d].iter().all(|byte| byte.is_ascii_hexdigit())
-            }
-            _ => false,
-        }
+        let places = self.places.openings.iter().copied();
+        places.filter(|at| self.byte(*at).is_some_and(|byte| first.contains(&byte)))
     }
 
     /// The finding from `start` up to `end`.

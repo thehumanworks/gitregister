@@ -26,9 +26,9 @@ fn what_cannot_be_done_is_one_line_and_status_2() {
     };
     let cases: Vec<(&[&str], HostError, &str)> = vec![
         (
-            &["stats"],
+            &["statuz"],
             nowhere(),
-            "there is no command 'stats'. Did you mean 'status'? Run 'gitregister help'.",
+            "there is no command 'statuz'. Did you mean 'status'? Run 'gitregister help'.",
         ),
         (
             &["status", "--jsn"],
@@ -99,7 +99,7 @@ fn what_cannot_be_done_is_one_line_and_status_2() {
         assert_eq!((ran.status, ran.out.as_str()), (2, ""), "{arguments:?}");
         assert_eq!(ran.err, format!("gitregister: {expected}\n"));
         // The same when the machine cannot be opened at all.
-        if arguments.len() == 1 && arguments[0] != "stats" {
+        if arguments.len() == 1 && arguments[0] != "statuz" {
             let ran_too = run_as::<&mut crate::machines::With<FakeHost>>(
                 "gitregister",
                 arguments,

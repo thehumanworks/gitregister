@@ -4,15 +4,15 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use register_core::ids::{CommitId, SessionId};
-use register_core::ledger::{Content, Leaf, Ledger, MODE_FILE};
+use register_core::ledger::{Content, Leaf, Ledger, MODE_FILE, TreeProblem};
 use register_core::record::Record;
-use register_host::{LedgerPart, Limits, Object, ObjectKind, Output, Store, StoreError};
+use register_host::{HostError, LedgerPart, Limits, Object, ObjectKind, Output, Store, StoreError};
 use register_kernel::names::{LEDGER_REF, session_ref};
 
 use crate::make::{self, link, manifest, session, tombstone, void};
 use crate::plant::{self, File, file, ledger_format, record_path};
 use crate::support::collect;
-use crate::watched::Watched;
+use crate::watched::{Fault, Watched};
 use crate::{FORMATS, Fixture, host};
 
 // REQ-NFR-007, REQ-CAPTURE-008 (ARCHITECTURE section 5.1): a newer format is told from damage, and costs one command.
@@ -238,6 +238,117 @@ fn a_reader_stays_with_the_commit_that_it_started_from() {
         assert_eq!(fixture.store().read_ledger(&now).unwrap().len(), 2);
         assert_eq!(files(&store), before);
     }
+}
+
+// REQ-NFR-005, REQ-NFR-008: more records than are asked for at once give the same ledger and the same errors as few.
+#[test]
+fn many_records_are_read_like_few() {
+    let fixture = Fixture::new("sha1");
+    let store = fixture.layout.store();
+    let records: Vec<Record> = (0..2_100).map(|n| link(n, n % 7, 0)).collect();
+    let mut files = files_of(&records);
+    files.extend(newer_files());
+    let good = plant::commit(&store, &files);
+    let read = |commit: &CommitId, arrange: &dyn Fn(&mut Watched)| {
+        let mut watched = Watched::new(host(&fixture.code));
+        arrange(&mut watched);
+        let read = Store::new(&mut watched, &fixture.layout, Limits::default()).read_ledger(commit);
+        (read, watched)
+    };
+
+    let (whole, watched) = read(&good, &|_| {});
+    assert_eq!(whole.unwrap(), ledger_of(&files));
+    let is_content = |(args, _): &&(Vec<String>, Vec<u8>)| args[1] == "--batch";
+    assert!(watched.git.iter().filter(is_content).count() > 1);
+    assert_eq!(watched.asked("--batch").len(), files.len());
+
+    // Whichever call fails, the first and the last question for records among them, and also when an answer is not
+    // whole, which is noticed beside the next question.
+    for at in 1..=watched.calls {
+        let (failed, _) = read(&good, &|watched| watched.fault = Some((at, Fault::Fails)));
+        let error = failed.unwrap_err();
+        assert!(matches!(error, StoreError::Host(_)), "call {at}: {error:?}");
+    }
+    let empty = || Output {
+        status: 0,
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+    };
+    let (failed, _) = read(&good, &|watched| {
+        watched.answer = Some(("--batch", empty()))
+    });
+    let expected = StoreError::Unexpected {
+        operation: "cat-file",
+    };
+    assert_eq!(failed.unwrap_err(), expected);
+    // Also when the next question fails meanwhile: what was wrong first is told.
+    let next = watched.calls - 2;
+    let (failed, watched) = read(&good, &|watched| {
+        watched.answer = Some(("--batch", empty()));
+        watched.fault = Some((next, Fault::Fails));
+    });
+    assert!(watched.calls >= next);
+    assert_eq!(failed.unwrap_err(), expected);
+
+    // The first problem in path order, whichever question it came with.
+    files.sort_by(|one, other| one.path.cmp(&other.path));
+    for bad in [[1_000, 2_000], [2_050, 1_500]] {
+        let mut files = files.clone();
+        for at in bad {
+            files[at].content = b"{}".to_vec();
+        }
+        let commit = plant::commit(&store, &files);
+        let (refused, _) = read(&commit, &|_| {});
+        let Err(StoreError::Ledger { commit: of, error }) = refused else {
+            panic!("a bad record was taken");
+        };
+        assert_eq!(of, commit);
+        assert_eq!(error.path.as_bytes(), files[bad[0].min(bad[1])].path);
+        assert!(matches!(error.problem, TreeProblem::Record(_)), "{error:?}");
+    }
+}
+
+// REQ-NFR-005, REQ-NFR-008: Git ends at an object that is cut off, after it printed those before it. That is told whichever
+// question the object belongs to, the first, one between or the last, and never a ledger without the rest.
+#[test]
+fn git_can_end_within_any_part_of_many_records() {
+    let fixture = Fixture::new("sha1");
+    let store = fixture.layout.store();
+    let records: Vec<Record> = (0..2_100).map(|n| link(n, n % 7, 0)).collect();
+    let commit = plant::commit(&store, &files_of(&records));
+    // Each object in a file of its own, where it can be damaged.
+    let packs = format!("{store}/objects/pack");
+    for entry in std::fs::read_dir(&packs).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|kind| kind == "pack") {
+            let pack = std::fs::read(&path).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            std::fs::remove_file(path.with_extension("idx")).unwrap();
+            plant::git_with(&store, &["unpack-objects", "-q"], &pack);
+        }
+    }
+    let read = || {
+        let mut host = host(&fixture.code);
+        Store::new(&mut host, &fixture.layout, Limits::default()).read_ledger(&commit)
+    };
+    assert_eq!(read().unwrap().len(), records.len());
+    let listed = plant::git_with(&store, &["ls-tree", "-r", commit.as_str()], b"");
+    let ids: Vec<&str> = listed.lines().map(|line| &line[12..52]).collect();
+    for at in [0, 1_023, 1_024, 2_047, 2_048, ids.len() - 1] {
+        let path = format!("{store}/objects/{}/{}", &ids[at][..2], &ids[at][2..]);
+        let good = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&path, &good[..good.len() - 5]).unwrap();
+        let error = read().unwrap_err();
+        let operation = "cat-file";
+        let expected = HostError::GitFailed {
+            operation,
+            status: 128,
+        };
+        assert_eq!(error, StoreError::Host(expected), "{at}");
+        std::fs::write(&path, good).unwrap();
+    }
+    assert_eq!(read().unwrap().len(), records.len());
 }
 
 // REQ-NFR-005, REQ-NFR-008: the names are those of the ledger itself, and the file `format` counts against the limit.

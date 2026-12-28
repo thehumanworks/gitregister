@@ -30,3 +30,6 @@ Must not change: formats, `docs/**` but the report, `crates/cli/src/{sync,drain,
 
 ## Out of scope
 `sync` (M7-8). A link before the capture. Packing by size (M3-23).
+
+## Second pass (2026-12-28)
+By an agent with a fresh context, from the committed first pass (DECISIONS D98). `crates/host/src/reader.rs` and its tests are in the list of files now; the patch at the end of the first report is approved in its idea: inside a large answer the reader lets the pipe fill before it reads, never in a small one, never without a bound, and never after Git has ended or failed. `verification/mutants-accepted.txt` stays as it is.

@@ -93,7 +93,15 @@ fn the_store_runs_these_commands_and_no_other() {
     store.unreadable(&mut BTreeSet::new()).unwrap();
     let published = BTreeMap::from([("origin".to_string(), Some(head.clone()))]);
     let accepted = BTreeSet::from([head.clone()]);
-    store.signatures(&published, &accepted).unwrap();
+    for from in [
+        BTreeMap::new(),
+        BTreeMap::from([("origin".to_string(), head.clone())]),
+    ] {
+        store
+            .signatures(&published, &from, &accepted)
+            .unwrap()
+            .unwrap();
+    }
     store.published_ledgers().unwrap();
     store.pack(Locked::Unsupported).unwrap();
     // The commands after this one need a key: `signing/commands.rs` of the tests of the transport has them.
@@ -131,8 +139,9 @@ fn the_store_runs_these_commands_and_no_other() {
         "-c core.commitGraph=false rev-list --max-count=1 <id> ^<id>",
         "-c core.commitGraph=false rev-list --parents <id>",
         "-c core.commitGraph=false rev-list <id>",
+        "-c core.commitGraph=false rev-list <id> ^<id>",
         "-c core.commitGraph=false rev-list --parents <id> ^<id>",
-        "-c core.fsync=loose-object fast-import --quiet",
+        "-c core.fsync=loose-object -c pack.compression=1 fast-import --depth=0 --quiet",
         "--git-dir=/dev/null index-pack --object-format=sha1 --no-rev-index -o <new index> <pack>",
         "--git-dir=/dev/null index-pack --verify --object-format=sha1 --no-rev-index <pack>",
         "-c gc.cruftPacks=true -c rerere.enabled=false -c gc.writeCommitGraph=false -c repack.packKeptObjects=true gc --quiet --prune=2.weeks.ago",

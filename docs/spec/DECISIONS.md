@@ -1338,3 +1338,10 @@ From the sorted list of `M7-5` (`docs/plan/reports/M7-5-hardening.md`).
 **What it costs.** One command that a person types, for each such ref. Until then a ref in the way keeps the captures of the sessions that it blocks waiting, and one in the way of the ledger all of them. Strange refs of a newer version stay until that version removes them.
 
 **Not closed.** A person who deletes the ref without reading loses what it led to. `repair` says so before. And without locks nobody can see the `git gc` of a killed `repair`: an older Git deletes a pack that is put back beside it. No ref leads into the pack then, else that `gc` would have stopped, and whoever copied the pack back still has it.
+
+## D103: who follows a push whose own sync stepped back (2026-12-28)
+
+The model `AutoSync` (packet M4-5b) showed that both ways of rule 11 of D99 lose a push: leaving the marker for the next automatic sync, and asking once more for a newer marker. Chosen: **rounds**. A run that finished with a remote clears its markers, reads the markers of that remote again, and begins another round there while there is a push that is over and that it did not know of. It costs one reading of the markers at the end of a run. The alternative, that nobody steps back and the second sync waits for the first one's answer with the same reading at the end, holds too and keeps one process for each push for as long as the key waits.
+
+With it: the markers are read before the drain, and a run whose drain did not end clears none; a failure is removed only by the success that disproves it, and nothing is written over a No (FORMATS §6); what a later drain records about a pushed commit goes with the next push; a No to an older question stays (rule 6 of D99); a marker older than one day counts as over (not modelled); a process stops waiting for its Git after the ten minutes of the packet; a further round leaves only a line in `log`. The rules are numbered in `docs/plan/reports/MODEL-auto-sync.md`.
+

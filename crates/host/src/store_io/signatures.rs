@@ -2,9 +2,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use register_core::check::{History, RemoteLedger, Signature};
+use register_core::check::Signature;
 use register_core::ids::CommitId;
 use register_core::sync::sign::has_signature;
+use register_core::verify::{Listed, NotInLedger};
 
 use super::check::{COMMITS_ONLY, REV_LIST, read_ids};
 use super::objects::{Object, unexpected};
@@ -24,13 +25,7 @@ const NOT_STARTED: [&[u8]; 4] = [
 /// How Git begins to say that what stands in the place of a signature has the form of none. It ends with 128 then.
 const NO_SIGNATURE: &[u8] = b"fatal: bad/incompatible signature ";
 
-/// The published ledgers, each with all of its history.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Published {
-    pub ledgers: Vec<RemoteLedger>,
-    /// The commits that an earlier check accepted. Git was not asked about them again, and they stand as accepted.
-    pub accepted_earlier: BTreeSet<CommitId>,
-}
+pub use register_core::verify::Published;
 
 /// What the text of a commit says.
 struct Text {
@@ -40,56 +35,41 @@ struct Text {
 
 impl<H: Host> Store<'_, H> {
     /// What Git says of the signature of every commit in the history of each remote's ledger, by the keys and the trust of
-    /// this user. `heads` is what [`Store::published_ledgers`] gives.
+    /// this user. `heads` is what [`Store::published_ledgers`] gives. `from` has for a remote the commit that its `signedFrom`
+    /// names, up to which its ledger needs no signature ([`Published::judge`]).
     ///
     /// The caller names in `accepted` the commits whose signatures an earlier check accepted, with those of all commits
-    /// before them, and Git is not asked about these again. What was accepted can have become untrue with the user's keys,
-    /// so a verdict for others is asked for with none. Nothing is read here but the store.
+    /// before them but for what `from` left out then as now, and Git is not asked about these again. What was accepted can have
+    /// become untrue with the user's keys, so a verdict for others is asked for with none. Nothing is read here but the store.
     ///
-    /// One Git runs for each commit that has a signature.
+    /// One Git runs for each commit that has a signature and is not left out.
     pub fn signatures(
         &mut self,
         heads: &BTreeMap<String, Option<CommitId>>,
+        from: &BTreeMap<String, CommitId>,
         accepted: &BTreeSet<CommitId>,
-    ) -> Result<Published, StoreError> {
-        let accepted_earlier = self.up_to(accepted)?;
-        let mut known: BTreeMap<CommitId, Signature> = BTreeMap::new();
-        let mut ledgers = Vec::new();
+    ) -> Result<Result<Published, NotInLedger>, StoreError> {
+        let accepted_earlier = self.up_to(accepted, from)?;
+        let mut listed = Vec::with_capacity(heads.len());
         for (remote, head) in heads {
             let commits = match head {
                 Some(head) => self.whole_history(head, &accepted_earlier)?,
                 None => None,
             };
-            let history = match commits {
-                None => History::NotRead,
-                Some(commits) => {
-                    let mut judged = Vec::with_capacity(commits.len());
-                    for (commit, has_signature) in commits {
-                        let signature = match known.get(&commit) {
-                            _ if accepted_earlier.contains(&commit) => Signature::Accepted,
-                            Some(signature) => *signature,
-                            None if has_signature => self.signature(&commit)?,
-                            None => Signature::NotSigned,
-                        };
-                        known.insert(commit.clone(), signature);
-                        judged.push((commit, signature));
-                    }
-                    History::Whole(judged)
-                }
-            };
-            ledgers.push(RemoteLedger {
-                remote: remote.clone(),
-                history,
-            });
+            listed.push((remote.clone(), commits));
         }
-        Ok(Published {
-            ledgers,
-            accepted_earlier,
+        Published::judge(&listed, from, accepted_earlier, |commit| {
+            self.signature(commit)
         })
     }
 
-    /// These commits and all before them. One that is gone counts for nothing, and neither do all when Git cannot list them.
-    fn up_to(&mut self, commits: &BTreeSet<CommitId>) -> Result<BTreeSet<CommitId>, StoreError> {
+    /// These commits and all before them, without what any remote leaves out: another one that has the same commits may no
+    /// longer do so. One that is gone counts for nothing, and neither do all when Git cannot list them.
+    fn up_to(
+        &mut self,
+        commits: &BTreeSet<CommitId>,
+        from: &BTreeMap<String, CommitId>,
+    ) -> Result<BTreeSet<CommitId>, StoreError> {
         let names: Vec<String> = commits.iter().map(|id| id.as_str().to_string()).collect();
         let found = self.measure(&names)?;
         let is_commit = |object: &Object| object.kind == ObjectKind::Commit;
@@ -99,7 +79,12 @@ impl<H: Host> Store<'_, H> {
         if there.is_empty() {
             return Ok(BTreeSet::new());
         }
-        let args = [&COMMITS_ONLY[..], &[REV_LIST], &there].concat();
+        let from: Vec<String> = from
+            .values()
+            .map(|id| format!("^{}", id.as_str()))
+            .collect();
+        let mut args = [&COMMITS_ONLY[..], &[REV_LIST], &there].concat();
+        args.extend(from.iter().map(String::as_str));
         let output = self.git(&args, b"")?;
         if output.status != 0 {
             return Ok(BTreeSet::new());
@@ -108,14 +93,14 @@ impl<H: Host> Store<'_, H> {
         Ok(lines.into_iter().flatten().collect())
     }
 
-    /// Every commit of a history, newest first, and whether it has a signature. None when Git cannot list all of them, or
-    /// leaves out a parent that a commit names, as it does when a file in the store says so (`shallow`, `info/grafts`). The
-    /// text of a commit in `accepted` is not read again, and it counts as signed.
+    /// Every commit of a history, newest first. None when Git cannot list all of them, or leaves out a parent that a commit
+    /// names, as it does when a file in the store says so (`shallow`, `info/grafts`). The text of a commit in `accepted` is
+    /// not read again, and it counts as signed.
     fn whole_history(
         &mut self,
         head: &CommitId,
         accepted: &BTreeSet<CommitId>,
-    ) -> Result<Option<Vec<(CommitId, bool)>>, StoreError> {
+    ) -> Result<Option<Vec<Listed>>, StoreError> {
         let ask = [REV_LIST, "--parents", head.as_str()];
         let output = self.git(&[&COMMITS_ONLY[..], &ask].concat(), b"")?;
         if output.status != 0 {
@@ -128,7 +113,7 @@ impl<H: Host> Store<'_, H> {
             .filter(is_new)
             .flat_map(|line| line.first())
             .collect();
-        let Some(texts) = self.texts(&new)? else {
+        let Some(mut texts) = self.texts(&new)? else {
             return Ok(None);
         };
         let mut commits = Vec::with_capacity(lines.len());
@@ -136,14 +121,21 @@ impl<H: Host> Store<'_, H> {
             let Some((commit, parents)) = line.split_first() else {
                 return Err(unexpected(REV_LIST));
             };
-            let has_signature = match texts.get(commit) {
+            let text = match texts.remove(commit) {
                 Some(text) if text.parents.iter().any(|one| !parents.contains(one)) => {
                     return Ok(None);
                 }
-                Some(text) => text.has_signature,
-                None => true,
+                Some(text) => text,
+                None => Text {
+                    parents: parents.to_vec(),
+                    has_signature: true,
+                },
             };
-            commits.push((commit.clone(), has_signature));
+            commits.push(Listed {
+                commit: commit.clone(),
+                parents: text.parents,
+                is_signed: text.has_signature,
+            });
         }
         Ok(Some(commits))
     }

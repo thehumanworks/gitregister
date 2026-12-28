@@ -138,6 +138,7 @@ fn the_commands_about_a_signature_have_these_variables() {
     // The three on the store: without anything of the user, and one of them alone sees the store beside the directory.
     let of_store = [
         "GITREGISTER_OWN_GIT=1",
+        "GIT_ATTR_NOSYSTEM=1",
         "GIT_CONFIG_COUNT=1",
         "GIT_CONFIG_GLOBAL=/dev/null",
         "GIT_CONFIG_KEY_0=core.fsmonitor",
