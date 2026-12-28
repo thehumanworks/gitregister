@@ -534,6 +534,30 @@ fn arguments_that_are_refused() {
     assert_eq!(run.out(), format!("{{\"error\":\"{says}\"}}\n"));
 }
 
+// REQ-QUERY-007: a repository that was just made has nothing to export, which is no mistake of the person. Standard output has
+// records alone, so it is said beside them, and not of a range without a commit.
+#[test]
+fn a_branch_without_a_commit() {
+    const NOTHING: &str =
+        "gitregister: There is no commit on this branch yet, so there is nothing to export.\n";
+    with_each_git(|git| {
+        let sandbox = Sandbox::plain(git);
+        for format in [Format::Sha1, Format::Sha256] {
+            let repo = sandbox.empty_repo(&format!("{format:?}"), format);
+            repo.register(&["init"]).ok();
+            for range in [&[][..], &["HEAD"]] {
+                let run = repo.register(&[&EXPORT[..], range].concat());
+                assert_eq!((run.ok().out(), run.err()), (String::new(), NOTHING.into()));
+            }
+            repo.commit("One");
+            for range in [&[][..], &["HEAD..HEAD"]] {
+                let run = repo.register(&[&EXPORT[..], range].concat());
+                assert_eq!((run.ok().out(), run.err()), (String::new(), String::new()));
+            }
+        }
+    });
+}
+
 // REQ-QUERY-007, ARCHITECTURE §7.5: a reader that has gone ends it quietly.
 #[test]
 fn a_reader_that_has_gone_ends_the_export() {

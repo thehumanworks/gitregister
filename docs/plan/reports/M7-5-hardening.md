@@ -92,3 +92,4 @@ My proposal stands beside each. **Decided the same day (DECISIONS D100):** 24, 4
 | 132, 133 | Done with the group of M7-5b |
 | new | `a_program_that_lost_its_reader_has_failed_and_was_not_killed` (`crates/host/tests/host/process.rs`) fails where the gate was started as a shell job with `&`, because its children then ignore SIGINT. It is to set the signals for its own shells: in M7-5d |
 | new | A remote with ssh and a GitLab pipeline whose server has another web port: the API is asked on the usual port of the host; the port of the pipeline is the better guess |
+| new | `sessions --path <path>` without a range takes `HEAD`, so on a branch without a commit it is status 2 although nobody typed a name. It is to give an empty list with status 0 (report of M7-5f) |

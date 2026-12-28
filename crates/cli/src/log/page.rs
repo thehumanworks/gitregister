@@ -6,8 +6,8 @@ use register_core::json::Json;
 use register_render::terminal::{Colour, Safe};
 
 use super::column::{Column, Signs};
-use super::{Asked, End, NO_COMMIT, Out};
-use crate::code::Commit;
+use super::{Asked, End, Out};
+use crate::code::{Commit, NO_COMMIT};
 use crate::named::short;
 use crate::show::{Answers, Sessions, commit_document};
 use crate::view::{UNKNOWN_CLASSES, commit_line, present, text};

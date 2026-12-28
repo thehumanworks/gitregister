@@ -512,6 +512,29 @@ impl Squashed {
         }
     }
 
+    /// Checks that every question went to this host, and that there was one.
+    #[track_caller]
+    fn is_asked_at(&self, host: &str) {
+        let (asked, start) = match self.asking.variable {
+            Some(_) => {
+                let inputs = self.asking.forge.inputs().concat();
+                let urls = inputs.lines().filter(|line| line.starts_with("url = "));
+                let urls = urls.map(str::to_string).collect::<Vec<_>>();
+                (urls, format!("url = \"https://{host}/"))
+            }
+            None => {
+                let calls = self.asking.forge.calls();
+                let hosts = calls
+                    .lines()
+                    .filter_map(|call| call.split_once("--hostname"));
+                let hosts = hosts.map(|(_, host)| host.to_string()).collect();
+                (hosts, format!("\t{host}\t"))
+            }
+        };
+        assert!(!asked.is_empty());
+        assert!(asked.iter().all(|one| one.starts_with(&start)), "{asked:?}");
+    }
+
     /// Runs `forge sync` with more arguments, which has to stop with status 2 and leave the store as it is.
     #[track_caller]
     fn refused(&self, args: &[&str], says: &[&str]) -> Run {
@@ -1098,6 +1121,67 @@ fn the_server_of_the_pipeline_is_asked_without_a_setting() {
     one.asking.variable = Some("GH_ENTERPRISE_TOKEN");
     let run = one.asking.run(&one.repo, &["forge", "sync", "HEAD"]);
     run.ok().says(": recorded\n");
+}
+
+// REQ-FORGE-005, REQ-NFR-006, DECISIONS D67, D100 point 4: an address of ssh has no port of the web, so the forge is asked at
+// that of the pipeline whose server it is. A public host is asked where it always is.
+#[test]
+fn a_remote_with_ssh_is_asked_at_the_port_of_the_pipeline() {
+    for way in [WAYS[3], WAYS[4]] {
+        for (url, server, port, host) in [
+            (
+                "ssh://git@code.example.com:2222/group/project.git",
+                "code.example.com",
+                "8443",
+                "code.example.com:8443",
+            ),
+            (
+                "git@code.example.com:group/project.git",
+                "code.example.com",
+                "443",
+                "code.example.com",
+            ),
+            (
+                "git@gitlab.com:group/project.git",
+                "gitlab.com",
+                "8443",
+                "gitlab.com",
+            ),
+        ] {
+            let mut one = Squashed::new(way);
+            one.repo.git(&["remote", "set-url", "origin", url]);
+            one.asking.more = vec![
+                ("CI_SERVER_HOST", server.into()),
+                ("CI_SERVER_PORT", port.into()),
+            ];
+            let run = one.asking.run(&one.repo, &["forge", "sync", "HEAD"]);
+            run.ok()
+                .says(&format!("merge request 7 of GitLab {host}/group/project"));
+            one.is_asked_at(host);
+        }
+    }
+}
+
+// REQ-FORGE-005: `curl`, and so Git, takes an address of the web with one slash too many for the one without it, and refuses one
+// with two too many.
+#[test]
+fn an_address_with_a_slash_too_many_is_read_as_git_reads_it() {
+    for way in [WAYS[0], WAYS[1], WAYS[3], WAYS[4]] {
+        let one = Squashed::new(way);
+        let host = way.0.host();
+        let url = format!("https:////{host}/group/project.git");
+        one.repo.git(&["remote", "set-url", "origin", &url]);
+        one.refused(&["HEAD"], &["has no host"]);
+        assert_eq!(one.asking.forge.calls(), "");
+        let url = format!("https:///{host}/group/project.git");
+        one.repo.git(&["remote", "set-url", "origin", &url]);
+        let run = one.asking.run(&one.repo, &["forge", "sync", "HEAD"]);
+        run.ok().says(&format!(" {host}/group/project"));
+        one.is_asked_at(match way.1 {
+            Some(_) if way.0 == Product::GitHub => "api.github.com",
+            _ => host,
+        });
+    }
 }
 
 // REQ-FORGE-005, DECISIONS D68: a job token cannot read what is needed, so it is not sent, and what to set is said.

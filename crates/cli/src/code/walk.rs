@@ -49,7 +49,7 @@ impl<H: Host> Code<'_, H> {
     /// [`Code::range`] takes.
     pub fn walk(&mut self, range: &str) -> Result<Walk, String> {
         if is_never_asked(range) {
-            return Err(no_commit(range));
+            return Err(self.refused(no_commit(range)));
         }
         // `rev-parse` has no option that keeps an old Git from fetching a commit that a name leads through.
         if self.can_fetch {
@@ -64,7 +64,7 @@ impl<H: Host> Code<'_, H> {
                 return Err(not_understood("rev-parse"));
             }
         }
-        let mut ends = commits.ok_or_else(|| no_commit(range))?;
+        let mut ends = commits.ok_or_else(|| self.refused(no_commit(range)))?;
         // `rev-list A...B` starts from A, which decides the order of commits of the same second. `rev-parse` prints B first.
         if range.contains("...") {
             ends.reverse();
@@ -230,6 +230,6 @@ impl<H: Host> Code<'_, H> {
     /// What `rev-list` prints for the first commit of a range. The error is that it does not take the range.
     fn first(&mut self, range: &str) -> Result<Vec<u8>, String> {
         let listed = self.rev_list(&[NO_FETCH, "--max-count=1"], range, &[])?;
-        listed.ok_or_else(|| cannot_list(range, false))
+        listed.ok_or_else(|| self.refused(cannot_list(range, false)))
     }
 }

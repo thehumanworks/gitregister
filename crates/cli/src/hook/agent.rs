@@ -122,13 +122,13 @@ pub fn report(machine: &mut impl Machine, arguments: &[OsString]) {
 }
 
 /// Writes the event of each session in the repository of its directory. Each says whether the conversation was outside of that
-/// repository, so all are looked for before the first is written.
+/// repository, so all are looked for before the first is written. One that Git did not find in time is outside, like one that
+/// is no repository.
 fn record(machine: &mut impl Machine, each: Vec<Session>, has_others: bool) {
-    let find = |told: Session| {
-        let place = machine.discover_for_hook(Some(told.cwd.as_str()), false);
-        (told, place.ok())
-    };
-    let each: Vec<(Session, Option<HookPlace>)> = each.into_iter().map(find).collect();
+    let directories: Vec<&str> = each.iter().map(|told| told.cwd.as_str()).collect();
+    let places = machine.discover_each_for_hook(&directories);
+    let places = places.into_iter().map(Result::ok);
+    let each: Vec<(Session, Option<HookPlace>)> = each.into_iter().zip(places).collect();
     let common_dirs = each.iter().map(|(_, place)| {
         let place = place.as_ref();
         place.map(|place| place.layout.common_dir.clone())

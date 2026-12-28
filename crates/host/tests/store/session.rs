@@ -115,7 +115,7 @@ fn git_gives_a_session_commit_the_id_of_its_vector() {
             .zip(&transcripts)
             .map(|(manifest, transcript)| Snapshot {
                 manifest: Manifest::parse(manifest.as_bytes()).unwrap(),
-                transcript: Transcript::New(transcript),
+                transcript: Transcript::Hashed(transcript),
             });
         let of = SessionKey::new(&text(case, "session")).unwrap();
         let mut plan = adding(None, vec![]);
