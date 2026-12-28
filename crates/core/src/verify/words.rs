@@ -85,6 +85,10 @@ impl fmt::Display for Reason {
             Reason::NoConfiguration => {
                 "whether signing is required cannot be told, because Git did not give the configuration"
             }
+            Reason::NotInLedger => "signedFrom of a remote names no commit of its ledger",
+            Reason::NoSignedFrom => {
+                "which commits need a signature cannot be told, because Git did not give the configuration"
+            }
         })
     }
 }

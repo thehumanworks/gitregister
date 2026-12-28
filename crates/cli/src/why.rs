@@ -5,33 +5,28 @@
 
 mod page;
 mod search;
-mod tree;
+pub mod sessions;
+pub mod tree;
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use register_core::ids::{CommitId, SessionKey};
 use register_core::json::Json;
-use register_core::ledger::{Ledger, SessionState};
-use register_core::query::{SessionFacts, session_facts};
-use register_core::written::{Block, NEIGHBOURS, Wanted, line_block, with_started};
+use register_core::written::{Block, NEIGHBOURS, Wanted, line_block};
 use register_host::{Host, Layout, StoreError};
 
 use crate::advice;
 use crate::blame::{self, Question, Words};
 use crate::code::{Code, Commit};
-use crate::content::{Content, contents, has_moved};
 use crate::machine::Machine;
-use crate::named::whole_ledger;
 use crate::output::Answer;
-use crate::place::{enter_store, open};
+use crate::place::enter_store;
 use crate::show::{Depth, Entries, Sessions, commit_document, read};
-use crate::view::{Shown, State};
+use crate::view::State;
 use crate::words::{digits, repeated, things};
 use search::{Candidate, Written};
-
-/// How often the store is read again when somebody wrote meanwhile.
-const MAX_RESTARTS: usize = 3;
+use sessions::{Looked, MAX_RESTARTS, Register};
 
 const WORDS: Words = Words {
     with_commit: "why HEAD <file>:<line>",
@@ -116,25 +111,6 @@ const MISSING: [State; 6] = [
     State::Damaged,
     State::Newer,
 ];
-
-/// A session that was looked at.
-struct Looked {
-    facts: SessionFacts,
-    content: Content,
-    is_linked: bool,
-}
-
-impl Looked {
-    fn shown(&self) -> Shown<'_> {
-        Shown {
-            facts: &self.facts,
-            content: &self.content,
-            is_touched: false,
-            // Not said here: it is about the session and not about the line.
-            started: None,
-        }
-    }
-}
 
 /// The commit of the line with what is known of its sessions.
 struct Blamed {
@@ -315,66 +291,26 @@ fn search(
 ) -> Result<(Search, Vec<Candidate>), StoreError> {
     let mut restarts = 0;
     loop {
-        let mut store = open(machine, layout);
-        let head = store.ledger_head()?;
-        let whole = match &head {
-            Some(head) => whole_ledger(&mut store, head)?,
-            None => Some(Ledger::new()),
-        };
-        let without_started = whole.is_none();
-        let (ledger, keys) = match (whole, &head) {
-            (None, Some(head)) => {
-                let ids: Vec<_> = linked.iter().map(|key| key.id().clone()).collect();
-                let part = store.read_ledger_part(head, &[], &ids)?;
-                (part.ledger, linked.clone())
-            }
-            (whole, _) => {
-                let ledger = whole.unwrap_or_default();
-                let states = ledger.sessions();
-                let parent =
-                    |state: &SessionState| Some((state.session().clone(), state.parent()?.clone()));
-                let mut keys = with_started(linked, states.iter().filter_map(parent));
-                // A person said of these that they did not work on the commit.
-                let pairs = ledger.pairs_of_commit(commit);
-                for pair in pairs.iter().filter(|pair| pair.withdrawn()) {
-                    keys.remove(pair.session());
-                }
-                (ledger, keys)
-            }
-        };
-        let facts: Vec<SessionFacts> = keys.iter().map(|key| session_facts(&ledger, key)).collect();
-        let found = contents(machine, layout, &Vec::from_iter(&facts))?;
-        let looked = facts.into_iter().zip(found);
-        let mut looked: Vec<Looked> = looked
-            .map(|(facts, content)| Looked {
-                is_linked: linked.contains(&facts.key),
-                facts,
-                content,
-            })
+        let register = Register::read(machine, layout, linked, false)?;
+        let keys: BTreeSet<SessionKey> = register
+            .looked_at(&[(commit, linked.clone())], &BTreeSet::new())
+            .into_iter()
+            .flatten()
             .collect();
-        looked.sort_by_cached_key(|one| {
-            let start = one
-                .shown()
-                .body()
-                .map(|body| body.started().unwrap_or(body.ended()));
-            (start, one.facts.key.clone())
-        });
+        let mut looked = register.look(machine, layout, &keys, |key| linked.contains(key))?;
         let calls = match wanted.block.can_tell() {
             true => search::calls(machine, layout, &mut looked, wanted)?,
             false => Vec::new(),
         };
-        if let Some(head) = head.filter(|_| restarts < MAX_RESTARTS) {
-            let contents: Vec<Content> = looked.iter().map(|one| one.content.clone()).collect();
-            if has_moved(machine, layout, &head, &contents)? {
-                restarts += 1;
-                continue;
-            }
+        if restarts < MAX_RESTARTS && register.has_moved(machine, layout, &looked)? {
+            restarts += 1;
+            continue;
         }
         let search = Search {
             looked,
             written: None,
-            without_started,
-            has_unknown: ledger.unknown_format() > 0,
+            without_started: !register.is_whole,
+            has_unknown: register.ledger.unknown_format() > 0,
         };
         return Ok((search, calls));
     }

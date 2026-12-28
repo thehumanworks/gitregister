@@ -7,9 +7,9 @@ use super::{
 };
 
 /// One of `prefixes`, then `min` to `max` bytes of `class`.
-struct Token {
+pub(super) struct Token {
     kind: &'static str,
-    prefixes: &'static [&'static str],
+    pub(super) prefixes: &'static [&'static str],
     class: fn(u8) -> bool,
     min: usize,
     max: usize,
@@ -18,7 +18,7 @@ struct Token {
 /// The first bytes of all prefixes.
 const FIRST: &[u8] = b"gsrxnph";
 
-const TOKENS: [Token; 10] = [
+pub(super) const TOKENS: [Token; 10] = [
     Token {
         kind: GITHUB_TOKEN,
         prefixes: &["ghp_", "gho_", "ghu_", "ghs_", "ghr_"],
@@ -124,7 +124,7 @@ impl Token {
 
 pub(super) fn find(unit: &Unit) -> Vec<Finding> {
     let mut found = Vec::new();
-    for gap in &unit.gaps {
+    for gap in unit.gaps() {
         let mut tokens = TOKENS.map(|token| (token, Memo::new()));
         for at in gap.openings(FIRST) {
             // The first kind that matches is the only one: every Anthropic key has the shape of an OpenAI key.
@@ -142,7 +142,7 @@ pub(super) fn find(unit: &Unit) -> Vec<Finding> {
 /// Finds `eyJ….eyJ….…`, the first two parts being JSON objects in Base64.
 pub(super) fn find_jwt(unit: &Unit) -> Vec<Finding> {
     let mut found = Vec::new();
-    for gap in &unit.gaps {
+    for gap in unit.gaps() {
         let mut head = Memo::new();
         let mut body = Memo::new();
         let mut tail = Memo::new();
@@ -174,7 +174,7 @@ fn part(gap: &Gap, run: &mut Memo, at: usize, max: usize) -> Option<usize> {
 /// Finds `AIza` and 35 bytes, and no more.
 pub(super) fn find_google(unit: &Unit) -> Vec<Finding> {
     let mut found = Vec::new();
-    for gap in &unit.gaps {
+    for gap in unit.gaps() {
         for at in gap.openings(b"A") {
             let Some(body) = gap.skip(at, "AIza") else {
                 continue;

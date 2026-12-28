@@ -44,6 +44,7 @@ fn a_damaged_list_of_signed_commits_is_an_empty_one() {
     let plain = Verified {
         commit: commit('a'),
         signed: Default::default(),
+        signed_from: Default::default(),
     };
     for signed in [
         "[]".to_string(),
@@ -72,6 +73,7 @@ fn more_signed_commits_than_the_file_takes_are_left_out() {
     let note = |count| Verified {
         commit: commit('a'),
         signed: ids(count).collect(),
+        signed_from: Default::default(),
     };
     let read = |note: Verified| match Verified::parse(&note.encode().unwrap()) {
         StateFile::Known(read) => read,
@@ -79,6 +81,52 @@ fn more_signed_commits_than_the_file_takes_are_left_out() {
     };
     assert_eq!(read(note(900)), note(900));
     assert_eq!(read(note(1_000)), note(0));
+    // The limit is one for both lists, and neither says anything without the other.
+    let with_from = |signed, from: u64| Verified {
+        signed_from: ids(from).collect(),
+        ..note(signed)
+    };
+    assert_eq!(read(with_from(450, 450)), with_from(450, 450));
+    assert_eq!(read(with_from(500, 500)), note(0));
+    assert_eq!(read(with_from(0, 3)), note(0));
+}
+
+// REQ-LEDGER-006: what the accepted signatures were accepted without stands beside them. When it cannot be read, or when it is
+// alone, no signature is accepted yet.
+#[test]
+fn the_file_can_name_the_commits_up_to_which_nothing_was_asked() {
+    let (one, two) = ("1".repeat(40), "f".repeat(40));
+    let with = |from: &str| {
+        let signed = format!(r#"["{two}"],"signedFrom":{from}"#);
+        with_signed(&signed)
+    };
+    let bytes = with(&format!(r#"["{one}","{two}"]"#));
+    let StateFile::Known(verified) = Verified::parse(bytes.as_bytes()) else {
+        panic!("{bytes}");
+    };
+    assert_eq!(verified.signed, [commit('f')].into());
+    assert_eq!(verified.signed_from, [commit('1'), commit('f')].into());
+    assert_eq!(verified.encode().unwrap(), bytes.as_bytes());
+
+    let plain = Verified {
+        commit: commit('a'),
+        signed: Default::default(),
+        signed_from: Default::default(),
+    };
+    let alone = with("[]").replace(&format!(r#""signed":["{two}"],"#), "");
+    let alone = alone.replace("[]", &format!(r#"["{one}"]"#));
+    for damaged in [
+        with("1"),
+        with("{}"),
+        with(r#"["abc"]"#),
+        with(&format!(r#"["{two}","{one}"]"#)),
+        with(&format!(r#"["{one}","{one}"]"#)),
+        with(&format!(r#"["{one}"]"#)).replace(&format!(r#"["{two}"]"#), "7"),
+        alone,
+    ] {
+        let read = Verified::parse(damaged.as_bytes());
+        assert_eq!(read, StateFile::Known(plain.clone()), "{damaged}");
+    }
 }
 
 // FORMATS section 6: what a newer version wrote is not damaged.
@@ -184,6 +232,8 @@ fn the_words_say_what_is_wrong() {
         Reason::NoSignatureProgram.to_string(),
         Reason::NoBoolean("register.sign").to_string(),
         Reason::NoConfiguration.to_string(),
+        Reason::NotInLedger.to_string(),
+        Reason::NoSignedFrom.to_string(),
     ];
     let mut distinct = words.to_vec();
     distinct.sort();

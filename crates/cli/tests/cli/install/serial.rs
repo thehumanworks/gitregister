@@ -1,14 +1,17 @@
 //! Two programs that change the hooks at the same time (DECISIONS D44).
 
-use std::fs;
-use std::process::Child;
+use std::fs::{self, File};
+use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
+use super::drained::wait_until;
 use super::machine::hold_git;
 use super::passed_by::machine;
 use super::{HOOKS, World};
 use crate::disturbed::Disturbed;
-use crate::{Fixture, Ran, TEN_SECONDS, git, in_the_end, real, run_on};
+use crate::import::EXAMPLE;
+use crate::running::Running;
+use crate::{Fixture, Ran, TEN_SECONDS, WAITS, git, in_the_end, real, run_on};
 
 /// Whether a program ends within a while in which it does when nothing holds it up.
 fn ends(child: &mut Child) -> bool {
@@ -246,5 +249,98 @@ fn no_step_of_init_leaves_an_event_alone_beside_an_uninstall() {
         }
         // Once for each hook, when somebody came between its two keys.
         assert_eq!(set_again, HOOKS.len());
+    }
+}
+
+// REQ-INST-005, REQ-NFR-004, ARCHITECTURE section 7.5: whoever typed a command reads after a second why it does not answer,
+// once and on standard error alone. `show` waits for its drain, `import` and `link` for their own turn. A drain says
+// nothing: a hook started it.
+#[test]
+fn a_command_says_once_that_it_waits() {
+    let world = World::new();
+    world.ok(&["init", "--no-agents"]);
+    world.put(&world.dir.at("run.jsonl"), EXAMPLE.as_bytes(), 0o600);
+    let queue = world.hold_queue();
+    // Its hook queues an event, so that a drain has something to wait for.
+    world.git(&["commit", "-q", "--allow-empty", "-m", "x"]);
+    let said_by = |name: &str| fs::read_to_string(world.dir.at(name)).unwrap();
+    let start = |name: &str, args: &[&str]| {
+        let mut command = world.command(&world.program(), args);
+        let said = File::create(world.dir.at(name)).unwrap();
+        command.stdout(Stdio::piped()).stderr(said);
+        Running::start(&mut command)
+    };
+    let since = Instant::now();
+    let drain = start("drain", &["drain"]);
+    let commands = [
+        ("show", &["show", "HEAD", "--json"][..]),
+        ("import", &["import", "../run.jsonl", "--json"]),
+        ("link", &["link", "HEAD~1", "codex:other", "--json"]),
+        ("uninstall", &["uninstall"]),
+    ];
+    let commands = commands.map(|(name, args)| (name, start(name, args)));
+    for (name, _) in &commands {
+        wait_until("the command says it", || !said_by(name).is_empty());
+    }
+    assert!(since.elapsed() >= Duration::from_secs(1));
+    drop(queue);
+    for (name, running) in commands {
+        let output = Child::from(running).wait_with_output().unwrap();
+        assert!(output.status.success(), "{name}: {}", said_by(name));
+        assert_eq!(said_by(name), WAITS, "{name}");
+        let out = String::from_utf8(output.stdout).unwrap();
+        assert!(!out.contains("waiting for"), "{name}: {out}");
+        let (status, err) = (0, String::new());
+        let ran = Ran { status, out, err };
+        match name {
+            "uninstall" => assert!(!ran.out.is_empty()),
+            _ => assert!(ran.json().as_object().is_some()),
+        }
+    }
+    assert!(Child::from(drain).wait().unwrap().success());
+    assert_eq!(said_by("drain"), "");
+}
+
+// REQ-INST-005, ARCHITECTURE section 7.5: whoever makes the store or deletes it waits for a lock on its directory, and says
+// that too. Standard error that takes nothing stops no command.
+#[test]
+fn a_command_that_makes_or_deletes_the_store_says_that_it_waits() {
+    let init = &["init", "--no-agents"][..];
+    for (args, has_store, takes) in [
+        (init, false, true),
+        (&["uninstall", "--delete-data"], true, true),
+        (init, false, false),
+    ] {
+        let world = World::new();
+        if has_store {
+            world.ok(init);
+        }
+        fs::create_dir_all(world.register()).unwrap();
+        let directory = File::open(world.register()).unwrap();
+        directory.lock().unwrap();
+        let name = world.dir.at("said");
+        let said = match takes {
+            true => File::create(&name).unwrap(),
+            false => File::options().write(true).open("/dev/full").unwrap(),
+        };
+        let mut command = world.command(&world.program(), args);
+        let since = Instant::now();
+        let running = Running::start(command.stdout(Stdio::piped()).stderr(said));
+        match takes {
+            true => wait_until("the command says it", || {
+                !fs::read_to_string(&name).unwrap().is_empty()
+            }),
+            false => std::thread::sleep(Duration::from_millis(1_500)),
+        }
+        assert!(since.elapsed() >= Duration::from_secs(1));
+        drop(directory);
+        let output = Child::from(running).wait_with_output().unwrap();
+        assert!(output.status.success(), "{args:?}");
+        let out = String::from_utf8(output.stdout).unwrap();
+        assert!(!out.is_empty() && !out.contains("waiting for"), "{out}");
+        if takes {
+            assert_eq!(fs::read_to_string(&name).unwrap(), WAITS, "{args:?}");
+        }
+        assert_eq!(fs::exists(world.register()).unwrap(), !has_store);
     }
 }

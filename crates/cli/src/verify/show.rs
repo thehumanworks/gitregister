@@ -30,7 +30,7 @@ pub fn answer(report: &Report<'_>) -> Answer {
         history(report),
         Row {
             name: "signatures",
-            outcome: report.signatures.outcome(),
+            outcome: report.signatures.found.outcome(),
             detail: signatures::detail(report.signatures),
             problems: None,
             below: signatures::below(report.signatures, report.layout),

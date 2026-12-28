@@ -139,3 +139,11 @@ fn the_document_of_why_is_that_of_the_example() {
     let ran = fixture.timed(&["why", "HEAD", "file:1", "--json"]);
     is_like("why", &ran, 0);
 }
+
+// REQ-QUERY-008, REQ-QUERY-006
+#[test]
+fn the_document_of_stats_is_that_of_the_example() {
+    let fixture = fixture();
+    let ran = fixture.timed(&["stats", "named", "--json"]);
+    is_like("stats", &ran, 0);
+}
