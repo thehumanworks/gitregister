@@ -106,6 +106,13 @@ The model is `verification/models/sharing/OnDemand.tla`, on `dev` (read it and s
 Files, more than before: `crates/core/src/sync/transport/command.rs` and its tests where they live; `crates/cli/src/sync/receive.rs` as point 3 says. If another file is needed, stop and say which and why.
 Evidence: filtered tests on macOS, one cargo at a time; `scripts/gate fast` on Linux through `scripts/remote` after the last edit. The rebase onto the purge and onto `M4-7` comes when the architect says so.
 
+## Round 4, to its end (2026-12-28, in a cloud thread; docs/plan/CLOUD.md piece F)
+The report's "State at the pause" says what is there. The files outside the list (`judged.rs`, `served.rs`, `disturbed.rs`, the host tests' `main.rs`) are allowed. Work happens in the main checkout, on Linux; `scripts/gate fast` runs there.
+1. **A tombstone of a session that the look did not ask for** (decided by the architect, ARCHITECTURE §5.6): "the look that brought the tombstone saw no ref of the session" holds only for a look that asked for that session's ref. After a look for two names every other session counts as one whose ref may still be on the remote, so its tombstone writes the file in `purging/` as if the ref had been seen, and the clone goes on from it as from any other such file. Test first, with real Git, seen failing: B knows nothing of session Y; Y's ref is on the remote and the remote's ledger has Y's tombstone; `transcript X --fetch` brings the ledger; B then has the file of Y, and its next `sync` or `fetch` deals with the ref as §5.6 says and takes the file away. A second test: `fetch`, whose look asked for all sessions and saw no ref of Y, still writes none. Where the look records what it asked for is the implementer's choice; a caller must not be able to forget it.
+2. **The breaks 5 to 18** of `docs/plan/kit/m45a/mutate.py` (positions 4 to 17), with the paths set in a scratch copy of the script, and one for point 1. Each turns a test red, or the report says why it cannot and what was added. Files are compared by checksum afterwards.
+3. Clippy with tests; the filters `transcript::`, `fetch::`, `sync::`, `purge::`, `table::`, `counting::` of the command's tests; the host transport tests and the core `sync` tests; the four `nothing_stays_…` and `every_order…` once with `GITREGISTER_TESTS=whole`.
+4. The hand trial of the Acceptance with the built binary and both Gits; `scripts/gate fast`; then the report, "Round 4" rewritten to the state at its end, with the exact sentence for ARCHITECTURE §5.6 under "For the architect".
+
 ## Out of scope
 
 Fetching all transcripts, `show --fetch`, `sync --after-push` (M4-5b), ssh and http(s).
