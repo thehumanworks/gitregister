@@ -265,8 +265,10 @@ fn take_option<'a>(
 ) -> Result<(), UsageError> {
     let bytes = argument.as_bytes();
     let equals = bytes.iter().position(|byte| *byte == b'=');
-    // Only a long option has its value in the same argument.
-    let (name, inside) = match equals.filter(|_| bytes.starts_with(b"--")) {
+    // Only a long option has its value in the same argument. Behind a `://` the sign is a part of a URL, perhaps of the
+    // password in it, and a message needs all of a URL to hide that.
+    let is_of_url = |at: usize| bytes[..at].windows(3).any(|three| three == b"://");
+    let (name, inside) = match equals.filter(|at| bytes.starts_with(b"--") && !is_of_url(*at)) {
         Some(at) => (&bytes[..at], Some(OsStr::from_bytes(&bytes[at + 1..]))),
         None => (bytes, None),
     };

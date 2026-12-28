@@ -4,6 +4,7 @@ use register_core::capture::Refusal;
 use register_host::{HostError, Layout, StoreError};
 
 use crate::config::ConfigError;
+use crate::words::without_login;
 
 /// The words for a failure of the machine. `program` is the name that this program was called by.
 pub fn of_host(error: &HostError, program: &str) -> String {
@@ -38,7 +39,20 @@ pub fn of_host(error: &HostError, program: &str) -> String {
             check_register(program)
         }
     };
-    format!("{error} {next}")
+    format!("{} {next}", without_login_in(error))
+}
+
+/// A failure without the login of a URL that somebody typed where a path is meant (REQ-NFR-006).
+pub fn without_login_in(error: &HostError) -> HostError {
+    let mut error = error.clone();
+    if let HostError::Io { path, .. }
+    | HostError::FileTooLarge { path, .. }
+    | HostError::NotAFile { path }
+    | HostError::TooManyEntries { path, .. } = &mut error
+    {
+        *path = without_login(path);
+    }
+    error
 }
 
 /// The words for a failure of the store.

@@ -45,11 +45,7 @@ pub fn kill(mut child: Running) {
 
 /// The same for the child and everything it started.
 pub fn kill_with_children(mut child: Running) {
-    let kill = format!("kill -s KILL -- -{}", child.id());
-    let done = Command::new("/bin/sh")
-        .envs([crate::support::ceiling()])
-        .args(["-c", &kill])
-        .status();
+    let done = crate::running::kill("KILL", &format!("-{}", child.id())).status();
     assert!(done.unwrap().success());
     child.wait().unwrap();
 }
