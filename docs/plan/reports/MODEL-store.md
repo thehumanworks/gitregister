@@ -1,8 +1,355 @@
+# Round 7c, part 1: the ref in the way (2026-12-28)
+
+MODEL: store
+
+STATUS: done but for the three long configurations, which are running. The rule is found, the model in the tree has it, and the three fast configurations and every world of the tables below hold.
+REQS: REQ-STORE-007, REQ-PRIV-002, REQ-INST-003, REQ-INST-006
+
+**The answer**
+
+- **gitregister deletes no ref that it did not make, with the word of a person either.** This is the fourth candidate, and it holds, with four additions. `repair` names the ref, the ID that it holds and the command, and the person deletes it. The model in the tree has this as its text, and the decision for it is D99, below.
+- **Today's rule loses content in two ways, and both are in the model now.** The first is the auditor's: the ref leads into a pack that Git refused (10 states). The second is the one that the last modeler expected: the pack has its index, the ref goes, and the `git gc` of the same run drops what it led to (13 states). It needs neither a refused pack nor a purge. As I read the code, `repair --nothing-running` on `dev` does it today to content that is older than two weeks. I have not run the program.
+- **(A), (B) and (C) close the first way and not the second,** because each of them still deletes a ref without looking at what it leads to.
+- **I tried two more.** (E): with the word the ref gets another name, so that the objects stay. It holds too, but it needs a new place for refs, which is a format. (F): the ref goes only when a ref of gitregister leads to the same objects. It fails when that session is purged later.
+- **The four additions,** without which the fourth candidate does not hold or is worse than today:
+  1. `repair` names one more kind of ref, wherever it is: one that Git cannot walk, because it holds no ID or leads to something that is missing. Beside such a ref every `git gc` ends with 128, so nothing is packed and no purge ever ends. Today `repair --nothing-running` cures that for some of them by deleting them. If it stopped deleting and said nothing, the purge would stay open for ever.
+  2. `repair` gives no command for a ref while a pack has no index, or while an object that the ref leads to has a damaged file. Then nobody can say what goes with the ref. It names the pack or the file first.
+  3. Of a ref that leads to something missing it says that this goes too. `repair` itself advises to move a bad pack out of the store and to keep it (D96, point 8). What is missing can be in that pack. A person who is not told that deletes the ref, puts the pack back, and the next `repair` drops what only the ref led to.
+  4. Step 5 of `repair --nothing-running` without locks asks which objects *no ref of the store* leads to, where no purge is open. With today's question it ends with "something remains" beside each ref of somebody else, for ever.
+- **For the objects a ref in the way and a strange temporary ref are the same thing, and for the writes they are not.** Git keeps what either leads to, and a purge names either. A strange ref does no other harm. But beside a ref in the way Git refuses every transaction that names the ref it blocks. So captures wait, and `import` and `link` fail, until the person has deleted it. The model has that too, and the promises about ends hold when the person does what `repair` said.
+- The product gets smaller: two functions that delete refs go. `repair` gets one question to Git, and asks it only when the store has a ref that is not gitregister's.
+
+## Today's rule
+
+The new promise is `WhatOthersNamedIsNeverDeleted`: whatever a ref that is not gitregister's led to at the beginning, and had a whole copy of, is there at the end, unless a person who was told that it goes deleted that ref. Without it the model was silent: `WhatIsNeededIsNeverDeleted` speaks of the refs that are there, and this one is gone. Today's rule breaks it in 36 of the 44 worlds that I compared. The two shortest traces, both with locks:
+
+*Through a refused pack (10 states, the auditor's case).*
+
+1. A person runs `repair --nothing-running`. It gets the lock and looks. The pack has no index, and Git refuses to make one, because memory is short.
+2. In its step for the leftovers the pack stays, because a ref needs it. In the same step the ref goes, because it is in the way and the person gave the word.
+3. The run ends. (In the shortest trace it is killed there. In the auditor's reproduction it ends by itself.)
+4. The person types it again. Now no ref needs the pack, so by D90 it is removed. What the ref led to is gone.
+
+*Through a pack that has its index (13 states).*
+
+1. A person runs `repair --nothing-running`. It gets the lock and deletes the ref, as above.
+2. The same run goes on to its packing. `git gc` puts what the refs lead to into a new pack, leaves out what is older than two weeks and has no ref any more, and deletes the old pack. It is gone after one run.
+
+Without locks, step 5 of D94 drops it at once, whatever its age (16 states; 18 when it lies there as single objects). A purge of another session drops it too, also when it is young: with locks the `git gc --prune=now` of the purge takes everything that no ref leads to (39 states).
+
+Today's rule breaks two more promises. The ref is not left to its owner (`ARefOfOthersIsLeftToThem`, 5 to 9 states in all 44 worlds). And beside a strange ref a store counts as in order, and still `repair --nothing-running` writes in it (`RepairOfAnOrderedStoreWritesNothing`, 7 to 23 states).
+
+## The candidates
+
+Each is a change of the same text and ran alone against the same 44 worlds: a ref in the way of a session or a strange temporary ref; what it leads to in one of seven states; with locks and without; `repair` alone, typed at any time, with the word and without it, up to twice in a row and more; beside a purge of another session; and leading to the session that is purged. The numbers are the states of the shortest trace of `WhatOthersNamedIsNeverDeleted` for a ref in the way, with locks / without. For a strange ref they are the same or differ by one. "holds": every promise about states and steps holds.
+
+| What the ref leads to | Today | (A), (B), (C) | (E) | (F) | The rule in the tree |
+|---|---|---|---|---|---|
+| A pack that Git refuses | 10 / 13 | holds | holds | holds | holds |
+| The same, and a cut single file beside it | 10 / 12 | holds | holds | holds | holds |
+| An old pack that has its index | 13 / 16 | **13 / 16** | holds | holds | holds |
+| Single objects | holds / 18 | holds / **18** | holds | holds | holds |
+| A pack that lost its index, and a cut single file | holds / 17 | holds / **17** | holds | holds | holds |
+| The same, and a single file that is no object | holds / 18 | holds / **19** | holds | holds | holds |
+| A damaged copy in a pack, and a whole single file | holds / 18 | holds / **18** | holds | holds | holds |
+| Beside a purge of another session, a refused pack | 15 / 23 | holds | holds | holds | holds |
+| The same, an old pack that has its index | 22 / 18 | **22 / 18** | holds | holds | holds |
+| The same, a pack that lost its index, and a cut file | 35 / 18 | **35 / 18** | holds | holds | holds |
+| The session that is purged | 32 / 25 | **32 / 25** | holds | **32 / 25** | holds |
+
+- **(A) While a refused pack stays, no ref in the way and no strange ref goes.** It fails in 24 of the 44 worlds.
+- **(B) None goes that leads into a pack without an index.** It fails in the same 24.
+- **(C) They go, and the refused pack is remembered.** It fails in the same 24, and it needs a file and a format for what it remembers.
+- **(E) With the word, a ref in the way gets another name in one transaction.** Every promise holds but `ARefOfOthersIsLeftToThem`, which it breaks by what it is. With both Gits such a transaction works where the commit can be read. I did not choose it for four reasons. It needs a place for such refs, which is a format and wants a requirement. It takes the ref of a newer gitregister from where that version looks for it. A purge of what the ref leads to waits for the person all the same. And where the commit cannot be read, Git gives it no new name, so the rule in the tree is needed there anyway.
+- **(F) With the word, one goes when a ref of gitregister leads to all that it leads to.** It fails in 4 of the 44: a purge takes that session away later, and somebody's ref no longer keeps what it kept. It would save a person one command in a few cases, and all the others need the rule in the tree.
+- **The rule in the tree (D99)** holds in all 44, and in 99 more worlds: a ref in the way of the ledger, a ref anywhere else in the store, one without an ID, one that leads to something missing, and one beside a hook, a `sync`, an `import`, a `transcript --fetch` or a person's own `git gc`.
+
+## What the person then does
+
+The model has a step for the person (`DeletesTheirRef`). The command is typed at any later moment, also long after `repair` said it, and beside whoever is at work then. It can only be typed for a ref that a command has named, and what the command said that goes with the ref is noted. The new promise lets exactly that go, and nothing else. So advice that leads to an uninformed deletion breaks it. That gave the rules for the advice:
+
+- **Beside a pack without an index there is no command, whatever the reason that it has none.** This is D96, point 8, for these refs too. With the command the promise fails (14 states with locks, 15 without): the person deletes the ref, and the next run removes the pack.
+- **That is no dead end, and the model has the way out as two more steps of the person** (`MovesOut`, `PutsBack`). The message about the refused pack says today that whoever knows the pack to be bad moves it out of the store, keeps it, and runs `repair` again. That run finds that the ref leads to something missing, and gives the command. Everything ends then (`NoLeftoverStays`; when nobody moves the pack, it does not, 25 states).
+- **But the person can be wrong about the pack,** because Git can have refused it for a reason that has passed, and can put it back. So the message has to say of a ref that leads to something missing that this goes too, also when a pack that has it comes back. Without that sentence the new promise fails (24 states with locks, 26 without): moved out, ref deleted, moved back, index made, and the `git gc` of the same run drops the content.
+- **The words name the pack by its path, and it goes back when no Git is at work in the store.** Both matter in the model. A person who moves out whatever pack has no index can take that of a `git gc` at work, and then the store loses all that its refs lead to (`RefsNameWhatIsThere`, 29 states, without locks). And an older Git deletes a pack without its index when it packs (`APackWithoutItsIndexStays`, 33 states, with locks, beside the `gc` of a killed `repair`), so one that is put back beside it can be gone, though never while a ref leads into it, because Git packs nothing then. Without locks a person cannot see such a `gc` of a killed `repair`. *To copy the pack back* and keep the first copy until `repair` has made the index closes this too, and costs one word.
+- **Beside a damaged file of an object that the ref leads to there is no command either** (D96, point 7.8). Git can read the object from another copy when that file is gone, and until then `repair` cannot say that the ref leads to it. With the command the promise fails (23 states without locks; 25 with locks beside a person's `git gc`, 29 beside a purge that cannot pack).
+- **`repair` names the ref in every run that gets the lock, with the word and without it, and whatever ended the run.** Beside a ref that Git cannot walk its `gc` always fails. If it named the ref only at its last look, it would never come to that, and nobody would ever learn why (`NoLeftoverStays` fails). The same when it names them only with the word: with locks nothing asks the person for `--nothing-running` here.
+- **Of a ref without an ID it does not say that nothing is lost with it,** as `repair` does today ("it names no commit, so nothing is lost with it"). Nobody knows what the file held before, and what it led to can still be there. It says that everything can go that no other ref leads to (22 states).
+- **The command names the ID.** Between the advice and the command a newer gitregister can have moved its ref. Git then refuses the command and the ref stays (tried with both Gits, not in the model).
+- **While a purge or a `git gc` is at work** the command does no harm. In the model the promises hold with the person's step at any moment. With real Git, 100 deletions beside a working `gc` all got through, and nothing that another ref led to was gone.
+- **What the ref led to goes with the next packing.** The advice must not promise two weeks: without locks, and with the next purge, it goes at once. To keep it, the person first writes it into a bundle; the message has that command too. A purge that names a ref has to say what goes with it as well (without that the promise fails, 40 states). Today it only says "Delete each of them with …".
+
+The rule costs a person one command for each such ref. Today's costs one as well, but `--nothing-running` asks the person to stop everything else first, and the new command does not.
+
+## Beside a removal, and what `repair` may say
+
+- **A purge still reaches its end, or says what keeps it.** `FinishedHereIsGone` holds in every world. Where the ref leads to the session that is purged, the purge ends with status 2 and names the ref and the command, as §5.6 has it, and the next one ends after the person's command (`APurgeIsFinished`). When the removal does not say how to delete the ref, that promise fails (50 states, and it goes round for ever).
+- **Beside a ref that Git cannot walk, a purge cannot end, and it cannot say why.** Its own `git gc` fails, so it does not ask the store, and all it has are Git's words, which name an object or nothing. `repair` names the ref; after the command the next purge ends. So the purge has to send the person to `repair`.
+- **`RepairSaysInOrderOnlyWhenItIs` needed a clause:** a store in which a ref is in the way, or in which there is one that Git cannot walk, is not in order. So `repair` ends with status 2 as long as such a ref is there, with `--nothing-running` too. Beside a strange ref that is none of this it still says "in order".
+- **`OneRepairIsEnough` needed one too:** it speaks of stores in which no person has to delete a ref first.
+- **`NothingTemporaryStays` speaks only of gitregister's own temporary refs now.** Nothing in the product removes the others any more.
+- **A capture behind a ref in the way waits, and is written once the ref is gone** (`QueuedIsNeverLost`; as a property of its own over time, "at last no event waits" holds too, for a ref in the way of the session and for one in the way of the ledger). By §5.1 an event that has failed in three drains is set aside, and `repair` takes it back, so it is `repair` that writes it.
+
+## For the architect
+
+I changed none of these files; they are protected.
+
+### ARCHITECTURE §5.1, the paragraph after "Leftovers"
+
+It replaces the whole paragraph "Every ref under `refs/register/tmp/` is the register's, but a writer removes only those whose name is one that this version gives a temporary ref. One with any other name (`refs/register/tmp/other`, a name that is no text) may be a newer version's: no writer removes it, `doctor` and `repair` count and mention it, and `repair --nothing-running` removes it, with or without locks." That paragraph contradicts §5.6, which says that "an unknown name is somebody else's, not one of ours".
+
+> **Refs that are not the register's** (DECISIONS D99; model `store`). Of the refs under `refs/register/tmp/` a writer removes those whose name is one that this version gives a temporary ref, each with the value that it was found with. gitregister deletes no ref that it did not make, with the word of a person either: what such a ref leads to is in the store because of that ref alone, and a newer version or a person can have made it. Two kinds have a name. A ref is *in the way* when Git cannot have it beside a ref of the register, because one of the two names is a directory for the other: `refs/register`, `refs/register/sessions` and `refs/register/tmp` themselves, `refs/register/sessions/<2 hex>`, and everything below `refs/register/ledger/` or below the ref of a session. Git refuses every transaction that names the blocked ref, also one that only checks it, so captures wait and `import` and `link` fail; beside one in the way of the ledger nothing is written at all. A *strange* ref is under `refs/register/tmp/` with a name that this version gives to none. It does no harm as long as Git can walk it.
+>
+> `repair`, with and without `--nothing-running`, looks in each run that gets `lock` at every ref of the store that is not the register's, and at the store's `HEAD`, and names, whatever ended the run, each one that is in the way, that holds no object ID, or that leads to an object that cannot be read. Beside one of the last two kinds, wherever it is in the store, every `git gc` ends with an error, so nothing is packed and no removal ends. For each it says that what only this ref leads to goes with the next packing, and gives the command that deletes it, with the ID that it holds: `git --git-dir='<store>' update-ref --no-deref -d '<ref>' <id>`. The path and the name stand in single quotes, because Git allows `$`, `;`, `` ` `` and `'` in the name of a ref. With the ID Git refuses when the ref has moved since. Of a ref that leads to something missing it says that this goes too, also when it comes back; and that a pack or a file that was moved out of the store can have it, which is copied back first, when no other gitregister or Git command is at work. A ref that holds no ID goes with no Git command: `repair` names its file, which the person moves out of the store and keeps, and says that nobody knows what it led to, and that all can go that no other ref leads to. For a `HEAD` the command is `git --git-dir='<store>' symbolic-ref HEAD refs/heads/main`. `repair` ends with status 2 as long as there is such a ref.
+>
+> It gives none of these commands while a pack has no index, and none for a ref while an object that this ref leads to cannot be read and has a damaged file. Nobody can say then what would go with the ref. It says first what to do about the pack or the file (DECISIONS D96, points 7.8 and 8). `doctor` names the refs that are in the way or hold no ID, and its fix is `repair`. Strange refs that are nothing of this are counted and mentioned by both, without advice.
+
+### ARCHITECTURE §5.1, "The order of `repair`"
+
+- Step (3), for "it removes what killed writers left, Git's lock files, the temporary refs and every `.keep` file too": "it removes what killed writers left, Git's lock files, its own temporary refs and every `.keep` file too (a ref that is not the register's stays, above)".
+- Step (5), for "or the store has an object that no ref of gitregister reaches (asked as in §5.6: a tree that `transcript --fetch` brought and refused can lie in a pack that an earlier `git gc` made, and nothing else shows it)": "or the store has an object that no ref of the store, not its `HEAD` and no reflog leads to (a tree that `transcript --fetch` brought and refused can lie in a pack that an earlier `git gc` made, and nothing else shows it; what somebody else's ref leads to no `gc` takes away, so it does not count, D99)".
+- Step (5), for "when that has ended it asks the store (§5.6), takes `here` out when nothing is left and its own directory is still there": "when that has ended it asks the store: as in §5.6 when there was a file with `here`, and it takes `here` out when nothing is left and its own directory is still there; otherwise only for what no ref of the store leads to".
+
+### ARCHITECTURE §5.6, "What the store is asked"
+
+- For "it names each ref that reaches one and how to delete it (`git --git-dir=<store> update-ref --no-deref -d <ref>`), or the file that keeps it": "it names each ref that reaches one, what goes with it, and how to delete it (the command of §5.1, "Refs that are not the register's", with the ID and the quotes, and not while a pack has no index), or the file that keeps it".
+- New, right after that sentence: "When its `git gc` failed, the store is not asked. The command then says that too, and names `repair`, which finds a ref that Git cannot walk (§5.1)." Without this a person has only Git's own words, which name an object or nothing.
+
+### DECISIONS D35, "Added with M2-2c"
+
+After "and removed on the person's word.": "(Taken back by D99: gitregister removes no ref that it did not make.)"
+
+### DECISIONS D99
+
+> ## D99. gitregister deletes no ref that it did not make, and says how a person does (2026-12-28) — takes back a part of D35, refines D94, step 5, and D96, points 3 and 8
+>
+> **Context.** `repair --nothing-running` deletes two kinds of refs that this version did not make: those under `refs/register/tmp/` with a name that it gives to none (D35), and those that keep Git from writing a ref of the register (packet M2-6; no document said so). It prints how many, and no name and no ID. The audit of M4-4a, round 6b, showed a loss (finding 2): only such a ref leads into a pack that Git refused because memory was short. The first run keeps the pack and deletes the ref, the second finds that nothing needs the pack and removes it. The model `store` (round 7c, part 1) has it in 10 states, and a second way that needs no refused pack: the pack has its index, the ref goes, and the `git gc` of the same run drops what it led to when that is older than two weeks (13 states). Without locks that `gc` drops it at once, and with locks the next purge does, whatever its age. D96, point 3, says that a ref of the store is somebody's work whoever made it. To delete it together with all that it leads to is against that.
+>
+> **Decision.**
+> 1. *gitregister deletes no ref that it did not make*, with the word of a person either. A person deletes it, with a command of Git that `repair` prints.
+> 2. *`repair` names each such ref that is a disorder,* in every run that gets the lock, with and without `--nothing-running`, and whatever ended the run: one that is in the way of a ref of the register, one that holds no object ID, and one that leads to an object that cannot be read. The last two count wherever they are, `HEAD` included, because beside them every `git gc` ends with an error: nothing is packed and no purge ends. The answer is "something remains", status 2. Strange temporary refs that are none of this are mentioned, and nothing is advised.
+> 3. *The command has the ID and the quotes:* `git --git-dir='<store>' update-ref --no-deref -d '<ref>' <id>`. `repair` says that what only this ref leads to goes with the next packing, and how to keep it (`git bundle create`). Of one that leads to something missing it says that this goes too, and that a pack or a file that was moved out of the store can have it and is copied back first. For one that holds no ID it names the file, and says that nobody knows what it led to.
+> 4. *There is no command while something in the store can still have what the ref leads to and cannot be read:* while a pack has no index, whatever the reason, and while an object that the ref leads to has a damaged file. Then the pack or the file comes first, as in D96, points 7.8 and 8. The person moves the pack out that `repair` names by its path, and no other, and keeps it; the next `repair` gives the command.
+> 5. *Step 5 of `repair --nothing-running` without locks* counts what no ref of the store leads to, and not what no ref of gitregister reaches, unless a purge or a scrub is open here. Otherwise it would end with status 2 beside each ref of somebody else, for ever, and run a `gc` each time.
+>
+> **Alternatives** (each run as a change of the model against the same 44 worlds). *(A) No such ref goes while a refused pack stays*, and *(B) none goes that leads into a pack without an index*: both close the first way and not the second (24 of the 44 worlds fail). *(C) They go, and the pack is remembered*: the same 24, and it needs a new file and a format. *(E) With the person's word a ref in the way gets another name in one transaction, so that the objects stay*: it holds, and works with both Gits where the commit can be read. But it needs a place for such refs, which is a format and wants a requirement; it takes a newer version's ref from where that version looks for it; and a purge of what it leads to stays open until a person deletes the ref all the same. *(F) One goes when a ref of gitregister leads to all that it leads to*: that session can be purged later, and then somebody's ref no longer keeps what it kept (4 of the 44); it would save a command in few cases. *To print the name and the ID and then delete it*: the person reads it when the ref is gone, and what it led to can go in the same run.
+>
+> **What it costs.** One command that a person types, for each such ref. Until then a ref in the way keeps the captures of the sessions that it blocks waiting, and one in the way of the ledger all of them. Strange refs of a newer version stay until that version removes them. `repair` reads what the refs of others lead to; a store of gitregister has none unless somebody made one.
+>
+> **Not closed.** A person who deletes the ref without looking loses what it led to. `repair` says so before. And without locks nobody can see the `git gc` of a killed `repair`: an older Git deletes a pack that is put back beside it. No ref leads into the pack then, else that `gc` would have stopped, and whoever copied the pack back still has it.
+
+### `verification/models.txt`
+
+(The lines come with the final numbers of states.)
+
+### What needs your word
+
+1. **D99 itself.** It changes what D35 says, one paragraph of §5.1, and an accepted end-to-end test (point 8).
+2. **A temporary ref of gitregister's own that holds no ID stops every `git gc` too, and nobody names or removes it.** Tried with both Gits: an empty file or one with other bytes at `refs/register/tmp/<run>/ledger` is not listed by `git for-each-ref`, every `git gc` ends with 128 beside it, and `git update-ref -d` refuses it. With the file taken away `gc` gets through. The comment at `refs.rs:25` says "A broken one is harmless, because nothing reads it", and that is not true. I propose that a writer removes such a file as it removes the temporary ref itself: nothing is lost with it, because nothing but the writer that made it ever reads one. Without locks after an hour, or with the word. It is not in the model, where a temporary ref of gitregister always holds an ID.
+3. **What a refused write says.** `import` and `link` beside a ref in the way end with "`git update-ref` failed with status 128. Check the repository with `git fsck`, and its configuration with `git config --list`." (from reading `apply.rs` and `error.rs`). Neither of the two shows the cause. I propose: when nothing has moved and no lock file of Git is there, `apply` looks for a ref in the way of the names in its plan, and says "<ref> is in the way of a ref of the register; run `git register repair`, which says how it goes".
+4. **One ref in the way of one session holds back a whole round of the drain** (from reading, not run). A round is one plan and one transaction. When Git refuses it, every event of the round that needs a record counts as failed, those of other sessions too, and after three drains they are set aside until the next `repair`. Nothing is lost, and `status` shows it. A drain that asks for the refs in the way before it plans could leave out the blocked session alone. In the model the drain has one event.
+5. **`is_in_the_way` does not know the copies under `refs/register/remotes/`.** A ref `refs/register/remotes/origin` would keep a `fetch` from writing its copy, and nothing would name it.
+6. **A false alarm of `transcript --fetch`.** With locks, beside a ref of others that leads to something of its own, it says that something remains of what it refused, although nothing does, because it asks the store as a purge does (`WhatIsRefusedIsGone`, 20 states). When it asks only for what it brought, the promise holds (tried in the model, in three worlds). This is not a fault of D99; the model could not see it before. The worlds are not in the gate, and the header says so.
+7. **The advice for a session of gitregister's own has the same gap** (from reading `captures.rs:309`, not in the model). When a pack or a damaged file was moved out as advised, the next `repair` says of a session that cannot be read: "if you have its transcript file, run '… update-ref --no-deref -d …' and import the file again". It could say there too that what was moved out of the store can have it and is copied back first.
+8. **An acceptance test pins today's rule:** the last part of `repair_removes_temporary_refs_of_another_shape_only_on_the_persons_word` in `tests/e2e/tests/verify_repair.rs` expects that `refs/register/tmp/deep/er` and `refs/register/tmp/ledger` are deleted. The implementer may not change it.
+
+## For packet M4-4a, point 14c
+
+Files and lines are those of the unfinished purge (`.work/purge-read`, branch `wip/pause-1228-m4-4a-purge`).
+
+### What is built
+
+1. **The refs stay.** `Store::clear_the_way` goes, and so does the loop over `found.strange` in `Store::tidy_undisturbed` with the function `delete_strange`. `Tidied.strange_refs` counts all of them, in every form of the call. "strange ref" leaves the list `KINDS` of what `repair` removed, and "N refs in the way" goes from its line.
+2. **`repair` finds the refs that are a disorder.** The host crate gives the refs of the store that are not the register's: their names in bytes, the ID, which of them are in the way, and which hold no ID (`find_in_the_way`, `warned` and `strangers.rs` have the parts), and for each whether everything that it leads to can be read. The walk exists too: `Store::unreadable` reads what all refs need, and today it says only that some ref is broken. It has to say it for one ref of others at a time. It is asked only when there is one, so a normal store pays one listing of the refs, which `repair` does anyway.
+3. **`repair` names them at its end,** also when the `gc` failed or was left out, and also when it stopped at a damaged file. `Place.has_unindexed` and `damaged::Losses` have what the two conditions need (`PACK_FIRST`, `FILE_FIRST`).
+4. **The removal's own words** (`sync/left.rs`, `kept_by`) get the name, the ID and the quotes in place of the placeholder `<ref>`. `Unreached.refs` has to give the ID with the name. When the removal's `gc` failed, the message ends with "run 'gitregister repair', which says why".
+5. **Step 5 without locks** is not in this packet's code (packet M4-8 builds it); it takes the question of D99, point 5.
+
+### Files
+
+`crates/host/src/store_io/{leftovers,refs,strangers,unreached,unreadable}.rs`, `crates/cli/src/repair/leftovers.rs`, `crates/cli/src/repair.rs`, `crates/cli/src/doctor/checks.rs`, `crates/cli/src/sync/left.rs`, and the help of `repair` in `crates/cli/src/table.rs` (about line 796), whose last clause "and anywhere refs that this version did not make and that lie among its temporary ones or in the way of its own" goes.
+
+### The words
+
+Each line that `repair` prints is `remains: <what>; <advice>`. The names are examples. The path of the store has the quoting of `Place::git()`, and the name gets the same one (`'` as `'\''`). A name with bytes that are no text is given to the shell as `"$(printf 'refs/register/sessions/a\377')"`, with every byte that is not a letter, a digit, `/`, `-`, `_` or `.` in octal (tried with both Gits).
+
+| Case | What | Advice |
+|---|---|---|
+| In the way | `refs/register/sessions/cd is in the way of a ref of the register, which Git cannot write; this version of gitregister did not make it and does not remove it` | `if a newer gitregister made it, use that version; if nothing needs it, delete it with: git --git-dir='…' update-ref --no-deref -d 'refs/register/sessions/cd' <id>; what only it leads to then goes with the next packing (to keep that, run first: git --git-dir='…' bundle create <file> 'refs/register/sessions/cd')` |
+| It leads to something that cannot be read | ``<ref> leads to an object that is missing or damaged, so no `git gc` gets through and no purge can end; gitregister did not make it and does not remove it`` | `if a pack or a file was moved out of this store, copy it back while no other gitregister or Git command is at work in it, and run 'gitregister repair' again, because it can have what is missing; or delete the ref with: git --git-dir='…' update-ref --no-deref -d '<ref>' <id>; what it leads to goes then, also what is missing now` (no bundle, which fails there) |
+| It holds no ID | ``<ref> holds no object ID, so nobody can say what it led to, and no `git gc` gets through`` | `when no Git is at work in the store, move the file '…/<ref>' out of it and keep it; what no other ref leads to can then go with a later packing` |
+| `HEAD` leads to something that cannot be read | ``the HEAD of the store leads to an object that is missing or damaged, so no `git gc` gets through`` | the same first sentence; `or give it another name with: git --git-dir='…' symbolic-ref HEAD refs/heads/main` |
+| A symbolic ref that leads nowhere, in the way | as "in the way" | the command without an ID |
+| A pack has no index | as the case is | `see first what is said about the pack that has no index` (`PACK_FIRST`, as today) |
+| A damaged file of an object that it leads to | as the case is | `see first what is said about the damaged file` (`FILE_FIRST`, as today) |
+| Strange, and none of the above | no line of its own; in the line of the leftovers: `2 refs under refs/register/tmp/ not made by this version left, which do no harm` | none |
+
+`doctor`: the refs in the way as today ("the ref … is in the way of one of the register, which Git cannot write until it is gone"), with the fix `gitregister repair`; for one without an ID the same fix. The words "it names no commit, so nothing is lost with it" are not true: what the file held before is not known, and a pack can still have what it led to. For strange refs: "; 2 refs under refs/register/tmp/ that this version did not make, which do no harm", and nothing after that.
+
+A removal that asked the store (`left.rs`): "Refs that gitregister neither reads nor deletes lead to some: <ref>. If nothing needs it, delete it with: git --git-dir='…' update-ref --no-deref -d '<ref>' <id>; everything that only it leads to goes with the next run then, also what is not of this session (to keep that, run first: git --git-dir='…' bundle create <file> '<ref>')", one command for each ref that it names. Today it says "Delete each of them with …" and not what goes, and with that the promise fails (40 states). (After a `git gc --prune=now` that ended well everything that a ref leads to was read, so the two conditions hold there by themselves.)
+
+### Tests that change
+
+In `crates/cli/tests/cli/repair.rs`:
+
+| Test | Holds today | Has to hold then |
+|---|---|---|
+| `a_ref_in_the_way_goes_only_on_the_word_of_a_person` (500) | with the word "removed 1 ref in the way" | New name `a_ref_in_the_way_stays_and_the_command_is_named`. `repair` and `repair --nothing-running`: status 2, "none to remove", the ref is there with its ID, and the line has the command with the quotes and the ID. The test runs that very line with `sh -c`; then `repair` ends with 0 |
+| `strange_refs_go_only_on_the_word_of_a_person` (522) | with the word "removed 2 strange refs", no ref left | New name `strange_refs_stay_and_are_mentioned`. Both forms: status 0, "none to remove; 2 refs under refs/register/tmp/ not made by this version left, which do no harm", no `--nothing-running` in that line, both refs there |
+| `a_ref_whose_name_is_not_text_goes_or_the_way_out_is_named` (556) | the ref goes, or the advice is to take its line out of `packed-refs` | New name `a_strange_ref_whose_name_is_not_text_stays`. Status 0, mentioned, `packed-refs` is byte for byte the same |
+| `a_repair_on_the_word_of_a_person_that_ends_anywhere_is_finished_by_the_next_one` (812) | no `/x` and no `/tmp/` among the refs | The ref in the way and the strange one are there with their IDs after each cut and at the end, and everything else is as today. Status 2 because of the one in the way |
+| `beside_a_pack_without_an_index_no_ref_is_to_be_removed` (1259) | the command for the ref in the way comes only with the word | In both forms `PACK_FIRST` while the pack is there, and the command once it is moved out |
+
+In `crates/cli/tests/cli/doctor.rs`:
+
+| Test | Has to hold then |
+|---|---|
+| `a_ref_in_the_way_of_the_register_is_named_and_the_fix_removes_it` (705) | New name `… and_the_fix_says_how_it_goes`: the fix is `gitregister repair`, its command is run as printed, and `doctor` is content |
+| `a_file_without_an_object_id_in_the_way_is_named` (749) | the fix is `gitregister repair`; the words "names no commit" and "nothing is lost with it" are gone |
+| `a_ref_with_a_strange_name_is_mentioned` (664) | mentioned, without advice |
+
+In `crates/cli/tests/cli/purge/`: `what_only_a_ref_of_somebody_else_leads_to_is_said` (`others.rs:68`) and the assertion at `left.rs:104` have `<ref>` in the command; then the name, the quotes, the ID, and what goes with the ref.
+
+In `crates/host/tests/store/`:
+
+| Test | Has to hold then |
+|---|---|
+| `names.rs`: `a_temporary_ref_of_another_shape_goes_only_on_the_word_of_a_person` (98) | New name `a_temporary_ref_of_another_shape_stays`: `tidy_undisturbed` leaves it too, `strange_refs` is 1 and not 0. This is the test of `ARefOfOthersIsLeftToThem` in the host crate |
+| `names.rs`: `a_person_removes_strange_refs_as_far_as_the_filesystem_allows` (228) | goes; there is nothing left that it is about |
+| `names.rs`: `a_ref_with_a_name_that_is_not_text_stops_nothing` (41, the count at 66), and lines 155 and 182 | the counts after `tidy_undisturbed` |
+| `check.rs`: `the_refs_in_the_way_are_those_below_or_above_a_ref_of_the_register` (849) | the lines with `clear_the_way` go. In their place: with the ref there a write of ours fails, after the command it gets through |
+| `check.rs`: `a_ref_in_the_way_without_an_object_id_is_named` (900) | the line with `clear_the_way` goes |
+| `check.rs`: `a_symbolic_ref_in_the_way_goes_without_the_ref_that_it_stands_for` (924) | the same of the command that is printed: the symbolic ref goes, the other stays |
+| `commands.rs`: `the_store_runs_these_commands_and_no_other` (35; lines 60, 80, 81) | the `update-ref` with `option no-deref` leaves the list; what reads a ref of others comes in |
+
+`index.rs:37` and `:194`, `leftovers.rs:124`, `crash.rs:286` and `measure.rs:90` call `tidy_undisturbed` and count no strange ref; they should pass as they are.
+
+End to end: the last part of `repair_removes_temporary_refs_of_another_shape_only_on_the_persons_word` (`tests/e2e/tests/verify_repair.rs:475`), see above.
+
+They stay as they are: `things_of_others_are_no_leftovers`, `a_ref_of_the_register_that_is_not_known_counts_too`, `a_write_keeps_temporary_refs_of_another_shape_and_doctor_counts_them`, and the tests of `crates/host/tests/store/strangers.rs`.
+
+### New tests, by name
+
+| Test | Where | Promise | What it does |
+|---|---|---|---|
+| `what_a_ref_of_others_leads_to_is_never_deleted` | `crates/cli/tests/cli/repair.rs` | `WhatOthersNamedIsNeverDeleted` | Generated, both Gits: the ref in the way, strange, or `refs/heads/mine`; what it leads to in a refused pack, in a pack with its index and older than two weeks, or loose and old; with locks and without; `repair`, then twice `repair --nothing-running`, then a purge of another session and one `repair --nothing-running` more. Every object that the ref led to can be read afterwards, or is in the pack that Git refuses |
+| `a_ref_of_others_is_left_to_them` | the same, and `names.rs` above | `ARefOfOthersIsLeftToThem` | In the same runs the refs that are not the register's are the same before and after each command, name and ID |
+| `the_command_for_a_ref_works_as_it_is_printed` | the same | the advice of D99 | Names with `$(…)`, `;`, a backtick, `'` and bytes that are no text. The printed line is run with `sh -c`: the ref is gone, no other is, nothing else was run, and a write of ours gets through. When the ref has moved since, the command fails and the ref stays |
+| `a_ref_that_git_cannot_walk_is_named_wherever_it_is` | the same | `NoLeftoverStays`, `RepairSaysInOrderOnlyWhenItIs` | `refs/heads/mine`, a strange ref and one in the way, each with its commit, tree or blob gone and with an empty file; and `HEAD`. Both forms of `repair`: status 2 and the way out each time; after it `repair` ends with 0 and packs |
+| `beside_a_damaged_file_no_ref_of_others_is_to_be_deleted` | the same | `WhatOthersNamedIsNeverDeleted` | A cut loose file of what the ref leads to, the whole copy in a pack without its index: the file is named and no command. When the file is moved away the content is there |
+| `what_was_moved_out_can_come_back_before_a_ref_is_deleted` | the same | `WhatOthersNamedIsNeverDeleted`, `NoLeftoverStays` | Only `refs/heads/mine`, or one in the way, leads into a pack that Git refuses. The pack is moved out by the path that `repair` prints. The next `repair` ends with 2 and has the command and the sentence about what was moved out. Copied back: `repair` makes the index, everything can be read, and it ends with 0 or, for the one in the way, names the command. Once more with the printed command run in between: the copy outside is still whole |
+| `a_purge_beside_a_ref_that_git_cannot_walk_ends_with_what_repair_says` | `crates/cli/tests/cli/purge/left.rs` | `APurgeIsFinished`, `FinishedHereIsGone` | The purge ends with 2 and names `repair`; `repair` names the ref; after the command the purge ends with 0 and nothing of the session is in the store |
+| `captures_wait_behind_a_ref_in_the_way` | `crates/cli/tests/cli/drain/leftovers.rs` | `QueuedIsNeverLost`, `TheLedgerCatchesUp` | A hook's event of a session whose name is blocked: the event stays, `status` counts it, after three drains too, and after the command `repair` writes it |
+| Without locks (packet M4-8): `a_ref_of_others_does_not_keep_repair_from_its_end` | `crates/cli/tests/cli/purge/lockless.rs` | `OneRepairIsEnough`, `RepairOfAnOrderedStoreWritesNothing` | Beside `refs/heads/mine` with content of its own `repair --nothing-running` ends with 0, and a second one starts no Git that writes |
+
+### What `d35.sh` then shows
+
+For `refs/register/sessions/cd` (in the way) and `refs/register/tmp/newer-version` (strange):
+
+- **Beside the refused pack.** All three runs before `rm oom` end with 2, `repair` alone too. They say that the pack has no index and stays because a ref needs it. They name the ref, without a command: "see first what is said about the pack that has no index". The strange one is named too, because what it leads to cannot be read there. `pack: there, index none` after each.
+- **After `rm oom`** the last run makes the index. For the ref in the way it ends with 2 and prints the command with the ID. For the strange one it ends with 0 and mentions one ref that does no harm. The last line is `commit, blob: there there`, where it was `GONE GONE`.
+- **With an index from the beginning:** `there there` after both runs, as before. For the ref in the way both end with 2 and print the command; for the strange one both end with 0.
+- **"others: moved out"** (`refs/heads/mine`): `repair` beside the store without the pack ends with 2, where it ended with 0 and said nothing of the ref. It says that the ref leads to something missing, what to do first when a pack was moved out, and the command. After the pack is back, `repair` ends with 0, and the last line is `there there`.
+- `refs/register/ledger/x` is skipped, because Git lets nobody make it beside a ledger.
+
+This is what I expect from reading the script and the code. I could not run it: it needs a built program, and this round builds nothing.
+
+## What changed
+
+- `verification/models/store/Store.tla`: the refs that are not gitregister's (`Theirs`, `refs.theirs`) in the place of `w.mine` and of the temporary ref "of a newer version"; what a command has said of such a ref (`told`); three steps of the person (`DeletesTheirRef`, `MovesOut`, `PutsBack`); the rule of D99 in `Remove`, `Release`, `AsksStore`, `LookLast`, `Forgets` and `GcWrites`; the promise `WhatOthersNamedIsNeverDeleted`; `ARefOfOthersIsLeftToThem` in the place of `AStrangeRefStaysWithoutTheWord`; the worlds; the header with its tables.
+- `Store.purge.cfg` and `Store.purge.full.cfg` have both promises, `Store.cfg` and `Store.full.cfg` the second one. The two `.ends` files are as they were.
+- `verification/models/README.md`: a row for the new promise, one in the place of the old one, and seven rows that got a clause or a test.
+- This report. Nothing else in the tree: no product code, no test, nothing under `docs/spec`, and not `verification/models.txt`.
+
+## Evidence
+
+TLC 2.19 from the dev shell, through `scripts/qa/tla.sh one`, two workers, one run at a time, on the cloud machine (4 cores). It is about 1.5 times slower than the Mac of round 7b. With two workers a trace can be one to three states longer than the shortest one.
+
+**The configurations**
+
+| Configuration | Before (round 7b's text, here) | Now | Result |
+|---|---|---|---|
+| `Store.cfg` | 190,139 states, depth 83, 21 s | 190,137, 83, 25 s | no error |
+| `Store.purge.cfg` | 244,347, 101, 23 s | 318,922, 101, 35 s | no error |
+| `Store.ends.cfg` | 27,583, 77, 57 s | 29,974, 77, 77 s | no error |
+| `Store.full.cfg` | 2,794,335, 101, 178 s (on the Mac) | 2,766,101, 101, 335 s | no error |
+| `Store.purge.full.cfg` | 5,073,542, 151, 314 s (on the Mac) | to come | to come |
+| `Store.ends.full.cfg` | 579,174, 112, 1,156 s (on the Mac) | to come | to come |
+
+`Store.full.cfg` has 28,234 states fewer than before, and no world was taken out or made smaller. A strange ref lies in two of its worlds, and `repair` no longer deletes it. So the states are gone in which that ref is gone: `NoLocksRepair` with two kills has 145,845 in the place of 174,077, and `Strangers` 229 in the place of 231. That is the whole difference.
+
+**The worlds one by one.** Besides the configurations, 145 worlds were run one by one on this text with every promise about states and steps: the 44 of the comparison, 87 more of the same kind, nine in which the person moves the pack out, and five with two such refs at once. 143 hold. In the other two `transcript --fetch` gives the false alarm of "What needs your word", point 6 (`WhatIsRefusedIsGone`, 20 states), and every other promise holds there. The largest has 1,457,693 states.
+
+**The promises over time** hold in each of these, where `repair` gets the word when it is needed (states): a ref in the way beside a pack with its index, with locks and without (757 / 1,041); beside a cut file and a pack without its index (601 / 824); a strange ref without an ID (586 / 559); a ref that leads to the session that is purged (1,077; 6,450 in the way and without locks; 7,005 strange and with locks); one that leads to something missing (4,031); a hook behind a ref in the way (25,782 with locks, 8,094 without); and a refused pack that the person moves out (1,958 / 3,913), also beside a cut file (2,345 / 4,931).
+
+**Each part taken back alone.** In brackets: where the ref is, and where what it leads to lies. There are locks unless the row says something else.
+
+| What is done in place of the rule | The promise that fails | States | World |
+|---|---|---|---|
+| A ref in the way goes with the word (today) | `WhatOthersNamedIsNeverDeleted` | 10, 13 | (session, refused), (session, packed) |
+| | `ARefOfOthersIsLeftToThem` | 5 | (session, packed) |
+| A strange one goes with the word (today) | `WhatOthersNamedIsNeverDeleted` | 13, 16 | (tmp, packed), the same without locks |
+| | `RepairOfAnOrderedStoreWritesNothing` | 19 | (tmp, packed) |
+| It goes like any temporary ref | `ARefOfOthersIsLeftToThem` | 4 | `Strangers` |
+| `repair` does not name one in the way | `NoLeftoverStays` | 34 | (session, packed) |
+| It names them only with the word | `NoLeftoverStays` | 26, 12 | (session, packed), without an ID (tmp, packed) |
+| It names only those in the way | `NoLeftoverStays` | 20 | without an ID (tmp, packed) |
+| It names them only at its last look | `NoLeftoverStays` | 22 | the same |
+| One in the way is no disorder | `RepairSaysInOrderOnlyWhenItIs` | 16, 29 | (session, packed), the same without locks |
+| One that Git cannot walk is none | `RepairSaysInOrderOnlyWhenItIs` | 9 | `OthersLost`, and without an ID |
+| It does not say what goes with the ref | `WhatOthersNamedIsNeverDeleted` | 22 | (session, packed) |
+| A removal names the ref and does not say it (today) | `WhatOthersNamedIsNeverDeleted` | 42, 40, 47 | `SomebodyKeeps`, `OthersKeep` (session), the same without locks |
+| It says that nothing is lost with one without an ID (today) | `WhatOthersNamedIsNeverDeleted` | 22 | without an ID (session, packed) |
+| It does not say that what is missing goes too | `WhatOthersNamedIsNeverDeleted` | 24, 26 | `OthersMoved` (session, refused), the same without locks |
+| A command beside a pack without an index | `WhatOthersNamedIsNeverDeleted` | 14, 15 | (session, refused), the same without locks |
+| A command beside a damaged file | `WhatOthersNamedIsNeverDeleted` | 23, 25, 29 | (session, cut) without locks, `OthersPerson`, `OthersTwo` |
+| Step 5 counts what the refs of others lead to (today) | `OneRepairIsEnough`, `RepairOfAnOrderedStoreWritesNothing` | 22, 23 | (tmp, packed) without locks |
+| A removal does not say how to delete the ref | `APurgeIsFinished` | 50 | `SomebodyKeeps` |
+| Nobody deletes the ref that was named | `NoLeftoverStays`, `APurgeIsFinished` | 34, 50 | (session, packed), `SomebodyKeeps` |
+| Nobody moves the pack out | `NoLeftoverStays` | 25 | `OthersMoved` (session, refused) |
+
+The promises over time ask of the person no more than they need. For the deletion of the ref weak fairness is enough. For moving the pack out it is not (25 states), because the person can type `repair` again each time in its place.
+
+**The older rows of the header's tables.** 13 of the changes there are about worlds or steps of `repair` that look different now. I made each of them again, on the text before and on this one, and measured 31 promises. Each fails or holds as before, and the lengths are the same, within the one to three states by which two runs of one text differ too. One trace is longer: with "a pack goes when it is an hour old" `RepairSaysInOrderOnlyWhenItIs` fails after 71 states, and no longer after 61 (`NoLocksRepair`). The header has the new number. The other rows of the tables are from the rounds before, and I did not run them again.
+
+I dropped one rule because nothing broke without it: that the last look of `repair` without locks also counts a pack without an index that is younger than an hour. The text has it no more.
+
+**Real Git, 2.56.1 and 2.34.8, stores of `mktemp -d` only.** The scripts and their output are in `.work/_scratch/store-r7c1/git/` and `logs/git-t1…t9.log`, which Git does not track.
+
+- *The write.* Beside a ref in the way every transaction that names our ref ends with 128, also one that only checks it. One that does not name it gets through.
+- *The ref and its content survive.* With the ref there everything that it led to was whole after two `git gc` in the forms of gitregister, in 48 of 48 cases with each Git: single or packed, young or old, `--prune=2.weeks.ago` and `--prune=now`, three names. With the ref deleted, what is old goes with the next `gc`, and everything goes with `now`.
+- *The command works in every state in which it is advised,* at four places in the store: the commit is there, is missing, is only in a pack without its index, is cut, is an empty file or no object; the ref names a blob, a tree or a tag; the ref is symbolic; it is in `packed-refs` alone, or in both places. With another ID Git ends with 1 and the ref stays. Ours could be written afterwards each time. Only a symbolic ref that leads nowhere wants the command without an ID.
+- *A ref without an ID* (an empty file, other bytes, 39 digits, zero bytes): no command of Git removes it, and each `git gc` ends with 128 beside it. With the file moved out by hand `gc` gets through. When `packed-refs` has an older value of that ref, the ref is there again with it. So `repair` is run again afterwards.
+- *A ref whose commit, tree or blob is gone:* each `git gc` ends with 128, in 18 of 18 cases. The command ends with 0, and the next `gc` too.
+- *`HEAD`* with an ID whose commit or blob is gone: `git gc` ends with 128. After `git symbolic-ref HEAD refs/heads/<name>` it gets through.
+- *Beside a `git gc` at work* 100 of 100 deletions got through, the `gc` ended with 0, and nothing was gone that another ref led to. Beside a `packed-refs.lock` that somebody left, Git ends with 1 after about a second, and the ref stays.
+- *Quoting.* A name can have `$(…)`, `;`, a backtick, `'` and bytes that are no text. Pasted without quotes, as `repair` prints names today, one such name ran a command. In single quotes, and with `"$(printf '…\377')"` for bytes that are no text, the printed command deleted that ref and nothing else.
+- *Another name in place of the deletion* (candidate E) works in one transaction where the commit can be read, and `git bundle create` works there too.
+
+## Not done, and known gaps
+
+- **The long configurations** (`Store.full.cfg`, `Store.purge.full.cfg`, `Store.ends.full.cfg`) have not run on this text yet.
+- **Not run:** the program, `d35.sh`, cargo, and any test. What the code does is from reading it.
+- **In the model a ref of others leads to one object.** So a ref whose commit is missing *and* whose blob has a damaged file beside it is not there. By the rule there is no command as long as that file is there.
+- **The check of the ID is tried with Git and is no step of the model.** Nobody moves a ref of others there.
+- **Words, names and quoting are in no model.** The test `the_command_for_a_ref_works_as_it_is_printed` has to hold them.
+- **A new ref of others that comes while `repair` works** is not in the model. gitregister deletes none, so there is nothing that it could do to it, but the run can say "in order" a moment too early.
+- **The patch of the unfinished packing** (the appendix) no longer goes onto `Store.tla` as it is. 18 of its 24 parts do. Six have to be merged by hand: the packs and single objects at the start (`Init`), `Remove`, `GcWrites`, the condition in `RepairOfAnOrderedStoreWritesNothing`, and two about the fields of a world. `w.mine` has become `w.theirs`, a set of refs.
+- The comments "proposed for D96, point 7" and "the two keys" in the text are as they were. They belong to the packing round.
+
+## Out-of-scope observations
+
+- §5.1 contradicts §5.6: one says that every ref under `refs/register/tmp/` is the register's, the other that an unknown name is somebody else's. D99 decides it, and the sentences above have it.
+- No document says that `repair --nothing-running` deletes a ref in the way. Only packet M2-6 (line 83) has it.
+- The name of a ref is printed without quotes in today's advice (`leftovers.rs:103`), and Git allows a name that a shell would run.
+
+---
+
 ## State at the pause (2026-12-28), round 7c unfinished
 
 The owner paused the project while round 7c was in work. This section says where it stands. Below it is the report of round 7b, unchanged.
 
-**The model files are those of round 7b.** Everything under `verification/models` in my copy (`.work/model-store`) is the same, byte for byte, as in the main tree at `b1719b2` (`Store.tla`: sha256 `72c1c7afb46f`). No model file is half written, and there is nothing to take from round 7c but this section and the appendix.
+**The model files are those of round 7b.** (They were at the pause. Round 7c, part 1, has changed them since.) Everything under `verification/models` in my copy (`.work/model-store`) is the same, byte for byte, as in the main tree at `b1719b2` (`Store.tla`: sha256 `72c1c7afb46f`). No model file is half written, and there is nothing to take from round 7c but this section and the appendix.
 
 ### What is written
 
@@ -57,6 +404,8 @@ Both Gits (2.56.1 and 2.34.8), in temporary stores. Scripts and outputs are in `
 
 ### Thoughts on the ref in the way (not checked by the model, and nothing for an implementer yet)
 
+*Round 7c, part 1, has checked them: see the section on top. The second way is real, and the fourth candidate is the rule, with four additions.*
+
 Nothing of this case is in the draft. It comes from `docs/plan/reviews/M4-4a-purge-audit-round6b.md`, finding 2, and packet `M4-4a` point 14c waits for it. All of this is from reading the model and the code, and none of it from a run:
 
 - **The model cannot see the loss today.** `Remove` has the step for a strange temporary ref: it goes on the person's word, in the same step in which the pack stays because `seen.walks` counts that ref. But the only such ref in the worlds (`Strange`) names nothing. And once a ref is gone, `Held` no longer has its objects, so `WhatIsNeededIsNeverDeleted` says nothing about them. A ref in the way has no step. For the store it seems to be the same as a strange ref.
@@ -67,8 +416,8 @@ Nothing of this case is in the draft. It comes from `docs/plan/reviews/M4-4a-pur
 
 ### The next three steps
 
-1. **The ref in the way, if the purge is to land first;** it does not depend on the packing. Write the worlds and the promise named above. Run today's rule and see it fail. Then run (A), (B), (C) and the fourth, each as a change of the text. Only then write the sentence for ARCHITECTURE 5.1 and for D35 or D96, and the tests for point 14c.
-2. **The packing.** Apply the patch of the appendix. Run it with the worlds of `Store.purge.cfg` and `Store.ends.cfg`, and the new worlds with two kills. Then take back each rule alone, and note the promise and the number of states: a drain with "auto"; our own `gc` with "usual"; the drain's clearing; empty files before the write of an `import`, of a drain, of `repair`, before a fetch and with the word; each key of a person. A rule that breaks nothing is to be reported and not kept.
+1. **Done in round 7c, part 1 (the section on top).** *What stood here:* **The ref in the way, if the purge is to land first;** it does not depend on the packing. Write the worlds and the promise named above. Run today's rule and see it fail. Then run (A), (B), (C) and the fourth, each as a change of the text. Only then write the sentence for ARCHITECTURE 5.1 and for D35 or D96, and the tests for point 14c.
+2. **The packing.** Apply the patch of the appendix. (`Store.tla` has changed since: 18 of the 24 parts go in, six have to be merged by hand; see "Not done, and known gaps" on top.) Run it with the worlds of `Store.purge.cfg` and `Store.ends.cfg`, and the new worlds with two kills. Then take back each rule alone, and note the promise and the number of states: a drain with "auto"; our own `gc` with "usual"; the drain's clearing; empty files before the write of an `import`, of a drain, of `repair`, before a fetch and with the word; each key of a person. A rule that breaks nothing is to be reported and not kept.
 3. **Then the rest of a round:** the header, all rows and bites again on the new text, `ACommandFailsForAReason` in the `.cfg` files, the six configurations, the README rows, the lines for `models.txt`, the sentences for the specification, and what `M3-23` needs. That packet touches `pack` in `crates/cli/src/drain.rs`; `pack.rs`, `leftovers.rs` and `apply.rs` in `crates/host/src/store_io/`; and `Transport::fetch`.
 
 ### Stopped and left
