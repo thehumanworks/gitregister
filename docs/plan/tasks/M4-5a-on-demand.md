@@ -113,6 +113,14 @@ The report's "State at the pause" says what is there. The files outside the list
 3. Clippy with tests; the filters `transcript::`, `fetch::`, `sync::`, `purge::`, `table::`, `counting::` of the command's tests; the host transport tests and the core `sync` tests; the four `nothing_stays_…` and `every_order…` once with `GITREGISTER_TESTS=whole`.
 4. The hand trial of the Acceptance with the built binary and both Gits; `scripts/gate fast`; then the report, "Round 4" rewritten to the state at its end, with the exact sentence for ARCHITECTURE §5.6 under "For the architect".
 
+## Round 5 (2026-12-28, piece F): the merge that was cut, on `M4-7` and today's purge
+The base has `M4-7` (its first pass) and the purge with `D96` point 7. `Steps::end_merge(machine, lock)` in `crates/cli/src/sync/receive.rs` is the routine for a caller that has the lock.
+1. **The hold begins by ending a merge with this remote that was cut short** (ARCHITECTURE §5.5, "in the hold of the lock"; step `EndMerge` in `OnDemand.tla`), at every try, before the ledger of the look is taken in and before the question whether the session is purged here. What such a merge brings is told as `fetch` and `sync` tell it: the note that an earlier run was finished, tombstones that came, records that arrived. A failure in it ends this remote as a failure of the ledger's fetch does.
+2. **Tests first**, both Gits: `a_merge_that_was_cut_since_the_look_is_ended_in_the_hold` (`transcript/purged.rs`): at the request for the lock between the look and the fetch the copy of the remote's ledger moves to one with the tombstone of the session, and the clone's ledger does not; nothing of the session is kept. The same with a merge that was cut before the command started. `what_is_refused_goes_beside_a_file_that_is_no_object` (`transcript/refused.rs`): a tree that is refused is gone from the store also when a loose file that is no object lies beside it (D96 point 7). `every_order_of_a_remote_keeps_the_promises` gets the cut merge among the things that happen, if its generator can carry it without a rebuild.
+3. **Without locks**, a `--dry-run`-like reader, and a command that asks no remote stay as they are.
+4. The two rows of `verification/models/README.md` that name these tests as "to be written" say that they exist.
+Files: those of round 4, `crates/cli/tests/cli/transcript/refused.rs`.
+
 ## Out of scope
 
 Fetching all transcripts, `show --fetch`, `sync --after-push` (M4-5b), ssh and http(s).
