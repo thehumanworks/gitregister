@@ -109,12 +109,17 @@ impl fmt::Debug for Header {
     }
 }
 
+/// Whether a file is compressed with zstd, as Codex leaves its older ones. No reader takes it before somebody has unpacked it.
+pub fn is_compressed(bytes: &[u8]) -> bool {
+    bytes.starts_with(&ZSTD)
+}
+
 /// The format of a transcript, by its first lines: the header of the generic format; or the start of a Codex thread or a
 /// step of Antigravity as the first object, or a message of Claude Code, among the first 1,000 lines. The version of the
 /// format is not looked at: a newer one is recognised here, and refused with that reason when it is read. A compressed file
 /// has none.
 pub fn detect(bytes: &[u8], limits: Limits) -> Option<Format> {
-    if bytes.starts_with(&ZSTD) {
+    if is_compressed(bytes) {
         None
     } else if generic::is_generic(bytes, limits) {
         Some(Format::GenericJsonl)
@@ -157,7 +162,7 @@ pub fn entries_known<'a>(
     limits: Limits,
     known: Known<'_>,
 ) -> Result<Entries<'a>, AdapterError> {
-    if bytes.starts_with(&ZSTD) {
+    if is_compressed(bytes) {
         return Err(AdapterError::Compressed);
     }
     let reader = match format {

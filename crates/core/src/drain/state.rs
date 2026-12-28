@@ -47,7 +47,7 @@ impl fmt::Display for StateError {
 impl std::error::Error for StateError {}
 
 /// The types of local files that version 1 has.
-const TYPES: [&str; 10] = [
+const TYPES: [&str; 11] = [
     "captured",
     "commit",
     "consent",
@@ -57,6 +57,7 @@ const TYPES: [&str; 10] = [
     "session",
     "session-state",
     "sharing",
+    "since",
     "tried",
 ];
 

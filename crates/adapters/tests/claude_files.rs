@@ -112,3 +112,22 @@ fn a_name_is_matched_whole() {
         assert_eq!(name.matches(text), expected, "{text}");
     }
 }
+
+// REQ-CAPTURE-007: the names of years, months and days, which have ASCII digits alone.
+#[test]
+fn a_name_of_digits_has_as_many_as_it_should() {
+    for (count, text, expected) in [
+        (2, "07", true),
+        (4, "2026", true),
+        (2, "7", false),
+        (2, "007", false),
+        (2, "0a", false),
+        (2, "+7", false),
+        (2, " 7", false),
+        // Two bytes that are one digit elsewhere.
+        (2, "\u{667}", false),
+        (0, "", true),
+    ] {
+        assert_eq!(Name::Digits(count).matches(text), expected, "{text}");
+    }
+}

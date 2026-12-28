@@ -4,12 +4,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use register_core::drain::Reflog;
 use register_core::event::AbsolutePath;
-use register_host::{Host, Layout, Repo};
+use register_host::{Host, HostError, Layout, Repo};
 
 use super::standing::git_directory;
 
 /// How many entries are read of each, the newest first.
-const NEWEST: &str = "--max-count=10000";
+pub const NEWEST: usize = 10_000;
 
 /// Reads the reflog of the `HEAD` of each of these worktrees. One that cannot be read is left out, and nobody is told: then no commit
 /// is taken for one of Git's own, which loses no link.
@@ -28,21 +28,38 @@ pub fn reflogs(
 }
 
 fn read(host: &mut impl Host, layout: &Layout, worktree: &str) -> Option<Reflog> {
-    let directory = git_directory(host, layout, worktree).ok()??;
-    let head = head_of(layout, &directory);
+    let head = head(host, layout, worktree).ok()??;
+    let printed = printed(host, &head, "--format=%H %gs")?;
+    Some(Reflog::parse(&printed))
+}
+
+/// The name of the `HEAD` of a worktree. None when there is no such worktree any more.
+pub fn head(
+    host: &mut impl Host,
+    layout: &Layout,
+    worktree: &str,
+) -> Result<Option<String>, HostError> {
+    let directory = git_directory(host, layout, worktree)?;
+    Ok(directory.map(|directory| head_of(layout, &directory)))
+}
+
+/// What Git prints of the reflog of a `HEAD`: a line for each entry in one of the two forms that the host takes. None when it
+/// cannot be read, as before the first commit of a branch.
+pub fn printed(host: &mut impl Host, head: &str, format: &str) -> Option<Vec<u8>> {
+    let count = format!("--max-count={NEWEST}");
     let args = [
         "log",
         "-g",
         "--no-show-signature",
         "--no-mailmap",
         "-s",
-        "--format=%H %gs",
-        NEWEST,
-        &head,
+        format,
+        &count,
+        head,
         "--",
     ];
     let output = host.git(Repo::Code, &args, b"").ok()?;
-    (output.status == 0).then(|| Reflog::parse(&output.stdout))
+    (output.status == 0).then_some(output.stdout)
 }
 
 /// The name of the `HEAD` of the worktree with this Git directory, which is the same from every worktree of the repository.
@@ -61,7 +78,7 @@ fn head_of(layout: &Layout, directory: &str) -> String {
 mod tests {
     use register_core::ids::CommitId;
     use register_host::fake::{Call, FakeHost};
-    use register_host::{GitVersion, HostError, ObjectFormat, Output};
+    use register_host::{GitVersion, ObjectFormat, Output};
 
     use super::*;
 

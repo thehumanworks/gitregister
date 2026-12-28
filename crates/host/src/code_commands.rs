@@ -59,10 +59,11 @@ pub const HOOK_PROBE: [&str; 7] = [
 /// How many entries of a reflog a command can ask for.
 const MAX_REFLOG: u32 = 10_000;
 
-/// Whether a command prints the reflog of the `HEAD` of a worktree, newest entry first, with the commit and the message of each.
-/// No command for programs prints the messages: `rev-list -g` leaves them empty. `log` is for people and reads much of the
-/// configuration, so only these exact arguments run, with which it starts no program. It opens the file of `mailmap.file` though it
-/// prints no name, unless it is told not to, and waits for ever when that is a pipe (ARCHITECTURE section 7.1).
+/// Whether a command prints the reflog of the `HEAD` of a worktree, newest entry first, with the commit and the message of each,
+/// and for a scan the committer time of the commit between the two. No command for programs prints the messages: `rev-list -g`
+/// leaves them empty. `log` is for people and reads much of the configuration, so only these exact arguments run, with which it
+/// starts no program. It opens the file of `mailmap.file` though it prints no name, unless it is told not to, and waits for ever
+/// when that is a pipe (ARCHITECTURE section 7.1).
 fn reads_reflog(args: &[&str]) -> bool {
     let [
         "log",
@@ -70,7 +71,7 @@ fn reads_reflog(args: &[&str]) -> bool {
         "--no-show-signature",
         "--no-mailmap",
         "-s",
-        "--format=%H %gs",
+        "--format=%H %gs" | "--format=%H %ct %gs",
         count,
         head,
         "--",

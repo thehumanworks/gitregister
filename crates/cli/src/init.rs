@@ -15,6 +15,7 @@ use crate::install::{File, Manner, own_program, take_lock_to_install};
 use crate::machine::Machine;
 use crate::output::{Answer, Status, object};
 use crate::place::{StoreState, enter, store_state};
+use crate::scan::since;
 use crate::view::text;
 use crate::words::repeated;
 
@@ -205,6 +206,8 @@ fn store(
     if let Some(problem) = in_the_way(machine, layout, program) {
         return Err(problem);
     }
+    // Both are asked for before the store is there: from then on a hook can write into the register.
+    let first = since::is_first(machine, layout).then(|| machine.now());
     let is_new = match is_plan {
         true => store_state(machine, layout).map(|state| state != StoreState::Present),
         false => machine.ensure_store(),
@@ -232,6 +235,14 @@ fn store(
     });
     report.line(format!("  path           {path}"));
     report.line(format!("  object format  {format}"));
+    if let Some(now) = first.filter(|_| !is_plan)
+        && let Err(error) = since::write(machine, layout, now)
+    {
+        // Everything else works without it.
+        report.line(format!(
+            "It could not be noted when this was. What is recorded from now on does not need it. {error}"
+        ));
+    }
     let result = if is_new { "created" } else { "unchanged" };
     let store = object([
         ("path", text(&path)),

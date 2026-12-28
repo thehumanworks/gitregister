@@ -48,6 +48,7 @@ use index::{Index, Outcome};
 use turn::{Item, Speaker, Turn, first_call, text};
 
 pub use files::claude_transcripts;
+pub(crate) use files::project_and_below;
 
 const PROVIDER: &str = "claude-code";
 /// How many lines of a file are looked at for the first one of the conversation. In the files that were looked at it

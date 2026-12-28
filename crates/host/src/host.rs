@@ -117,10 +117,10 @@ pub trait Host {
     }
     /// Runs another program, such as `ps`.
     fn run(&mut self, program: &str, args: &[&str], stdin: &[u8]) -> Result<Output, HostError>;
-    /// Runs a program that asks a forge, for [`crate::forge::ask`]. It has the environment that this program was started
-    /// with, without what ties Git to a repository and what gitregister sets for a Git of its own. What it prints as errors is
-    /// lost. Past one of the bounds it is ended: the error is [`HostError::OutputTooLarge`], or
-    /// [`HostError::Io`] with the kind [`ErrorKind::TimedOut`].
+    /// Runs a program that asks a forge, for [`crate::forge::ask`], or one that unpacks a file, for [`crate::unpack::unpack`].
+    /// It has the environment that this program was started with, without what ties Git to a repository and what gitregister
+    /// sets for a Git of its own. What it prints as errors is lost. Past one of the bounds it is ended: the error is
+    /// [`HostError::OutputTooLarge`], or [`HostError::Io`] with the kind [`ErrorKind::TimedOut`].
     fn run_within(
         &mut self,
         program: &str,

@@ -43,6 +43,7 @@ mod real_paths;
 mod redact;
 mod repair;
 mod resolve;
+pub mod scan;
 pub mod serve;
 pub mod sessions;
 mod share;

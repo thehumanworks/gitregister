@@ -8,13 +8,14 @@ mod show;
 mod store;
 pub mod tree;
 
-use register_adapters::{Format, Known};
+use register_adapters::{Format, Known, is_compressed};
 use register_core::capture::{Captured, Now, Prepared, Settings, Source, prepare, settled};
 use register_core::drain::{Parsed, SessionState};
 use register_core::event::AbsolutePath;
 use register_core::ids::{SessionKey, SnapshotId};
 use register_core::record::Scope;
-use register_host::{HostError, Layout};
+use register_host::unpack::{Unpacked, unpack};
+use register_host::{Host, HostError, Layout};
 use register_kernel::limits::MAX_CANONICAL_BYTES;
 
 use crate::config;
@@ -113,6 +114,12 @@ fn import(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Resul
     // redaction and the hashing.
     let file = source::read_with_time(machine, asked.file, config.max_bytes)?;
     let (path, file) = whole(machine, asked, path, file, config.max_bytes)?;
+    // By the size on the disk the next import knows the file again, also when it is compressed.
+    let bytes = u64::try_from(file.bytes.len()).unwrap_or(u64::MAX);
+    let file = File {
+        bytes: unpacked(machine, asked.file, file.bytes, config.max_bytes)?,
+        ..file
+    };
     // Antigravity's files do not name their session. The path does.
     let known = Known {
         path: Some(&path),
@@ -145,7 +152,6 @@ fn import(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Resul
         Some(Parsed::Known(captured)) => Some(captured),
         Some(Parsed::Newer) | None => None,
     };
-    let bytes = u64::try_from(file.bytes.len()).unwrap_or(u64::MAX);
     let now = Now {
         path: &path,
         bytes,
@@ -238,6 +244,29 @@ fn whole(
     match read::format(&full.bytes, None)? {
         Format::AntigravityJsonl if !full.is_link => Ok((beside, full)),
         _ => Ok((path, file)),
+    }
+}
+
+/// What is in a file that `zstd` has compressed, and any other file as it is (DECISIONS D36). Without that program a compressed
+/// file stays what it is, and the adapter says what to do with it.
+fn unpacked(
+    host: &mut impl Host,
+    path: &str,
+    bytes: Vec<u8>,
+    limit: usize,
+) -> Result<Vec<u8>, String> {
+    if !is_compressed(&bytes) {
+        return Ok(bytes);
+    }
+    match unpack(host, &bytes, u64::try_from(limit).unwrap_or(u64::MAX)) {
+        Unpacked::Bytes(unpacked) => Ok(unpacked),
+        Unpacked::NoProgram => Ok(bytes),
+        Unpacked::TooLarge => Err(format!(
+            "{path:?} is compressed, and what is in it has more bytes than the limit of {limit}. A transcript is stored whole or not at all. Raise the limit with 'git config register.maxTranscriptBytes <bytes>'."
+        )),
+        Unpacked::Failed => Err(format!(
+            "{path:?} is compressed, and 'zstd' could not unpack it. Check it with 'zstd -t <file>'."
+        )),
     }
 }
 
