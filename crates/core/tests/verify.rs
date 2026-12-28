@@ -6,6 +6,8 @@ mod content;
 mod history;
 #[path = "verify/signatures.rs"]
 mod signatures;
+#[path = "verify/signed_from.rs"]
+mod signed_from;
 #[path = "verify/state.rs"]
 mod state;
 #[path = "verify/structure.rs"]

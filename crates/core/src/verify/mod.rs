@@ -15,7 +15,7 @@ mod words;
 
 pub use content::{Contents, Transcript};
 pub use history::{Change, History};
-pub use signatures::{Failing, Signatures, Unproven};
+pub use signatures::{Failing, Listed, NotInLedger, Published, Signatures, Unproven, Unsigned};
 pub use state::{StateFile, Verified, captured};
 pub use structure::{Known, Structure};
 
@@ -151,6 +151,10 @@ pub enum Reason {
     NoBoolean(&'static str),
     /// Git did not give the configuration, so it cannot be told whether signing is required.
     NoConfiguration,
+    /// `signedFrom` of a remote names no commit of its ledger, so it cannot be told which commits need a signature.
+    NotInLedger,
+    /// Git did not give the configuration, so it cannot be told which commits need a signature.
+    NoSignedFrom,
 }
 
 /// The one rule for the word of a result: a problem is a failure, whatever else was not checked, and a result without a

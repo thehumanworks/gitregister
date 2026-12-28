@@ -348,6 +348,7 @@ fn the_drain_works_on_the_repository_of_the_hook() {
             most_messages: usize::MAX,
             too_large: None,
             broken: None,
+            garbled: None,
             writes: Writes::Kept,
             input: Box::new(io::Cursor::new(given)),
             ticks: (0, Cell::new(0)),
