@@ -16,8 +16,10 @@ use register_host::{Applied, Damage, Heads, Host, SessionManifests, Store, Store
 use register_kernel::names::{self, LEDGER_REF, LedgerPath, SessionPath};
 
 use super::damaged::Losses;
+use super::strangers::moved_out;
 use super::{DAMAGED_PACK_FIRST, FILE_FIRST, PACK_FIRST, Place, Remaining, Step};
 use crate::machine::Machine;
+use crate::shell;
 use crate::words::things;
 
 /// How often the ledger is read again when other writers without a lock move it.
@@ -121,7 +123,7 @@ impl Found {
 }
 
 /// Reads the sessions and the ledger, and completes the captures. Of a transcript this sees whether it is there and its size, which
-/// one that was cut has too. So `lost` has the IDs of the objects that are known to be unreadable.
+/// one that was cut has too. So `lost` has the IDs of the objects that cannot be read, from [`Losses::look`].
 pub fn read(
     machine: &mut impl Machine,
     place: &Place<'_>,
@@ -226,13 +228,15 @@ fn look<H: Host>(
         found.is_ledger_waiting = true;
     } else if let Err(lost) = &heads.ledger {
         found.is_broken = true;
-        let damaged = Remaining::new(
-            format!("{LEDGER_REF}: {lost}"),
-            format!(
-                "get it back from a copy of the register, then run '{} verify'",
-                place.program
-            ),
+        let copy = format!(
+            "get it back from a copy of the register, then run '{} verify'",
+            place.program
         );
+        let advice = match lost {
+            Lost::Missing => format!("{}; or {copy}", moved_out(place)),
+            _ => copy,
+        };
+        let damaged = Remaining::new(format!("{LEDGER_REF}: {lost}"), advice);
         found.captures.push(Told::new(damaged, true));
     }
     for session in &heads.broken {
@@ -344,8 +348,9 @@ fn invalid(
         Fault::Lost(_) => {
             found.is_broken = true;
             format!(
-                "if you have its transcript file, run '{} update-ref --no-deref -d {name}' and import the file again",
-                place.git()
+                "{}; or, if you have its transcript file, run '{} update-ref --no-deref -d {name}' and import the file again",
+                moved_out(place),
+                shell::git(place.layout)
             )
         }
         _ => "its next capture replaces it; import its transcript file again if you have it"

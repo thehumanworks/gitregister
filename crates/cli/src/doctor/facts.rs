@@ -1,9 +1,11 @@
 //! Finding out the facts for the checks. Nothing is written to the store. For one question to Git there is a directory with links
 //! beside it for a moment.
 
+use std::collections::BTreeSet;
+
 use register_host::{
-    EntryKind, GitVersion, Host, HostError, InTheWay, Layout, Leftovers, Limits, Locked,
-    ObjectFormat, Repo, Store, StoreError, Unread,
+    EntryKind, GitVersion, Host, HostError, Layout, Leftovers, Limits, Locked, ObjectFormat, Repo,
+    Store, StoreError, Stranger, Unread,
 };
 
 use super::checks::{self, BinaryFact, Check, GROK_BUILD, NAMES, Outcome, StoreFact};
@@ -35,8 +37,8 @@ struct Inside {
 
 /// What is looked at in a store.
 struct Content {
-    /// Also the names of refs that keep Git from writing one of the register.
-    leftovers: Result<(Leftovers, InTheWay), StoreError>,
+    /// Also the refs that are not the register's.
+    leftovers: Result<(Leftovers, Vec<Stranger>), StoreError>,
     /// The paths in the store of the files of single objects in which Git finds no object.
     damaged: Result<Vec<String>, StoreError>,
     loose: Result<usize, HostError>,
@@ -84,6 +86,7 @@ impl Facts {
                         checks::leftovers(
                             &content.leftovers,
                             &content.damaged,
+                            content.unread.as_ref().is_some_and(is_whole),
                             &inside.lock,
                             layout,
                             program,
@@ -105,6 +108,10 @@ impl Facts {
         checks.extend(grok_build.map(|outcome| check((GROK_BUILD, outcome))));
         checks
     }
+}
+
+fn is_whole(unread: &Unread) -> bool {
+    unread.objects.is_empty() && !unread.has_broken_ref
 }
 
 fn git_version(host: &mut impl Host) -> Result<GitVersion, HostError> {
@@ -134,9 +141,7 @@ fn inside(host: &mut impl Host, layout: &Layout) -> Inside {
         leftovers: leftovers(host, layout, &lock),
         damaged: damaged(host, layout, &lock),
         loose: loose(host, layout),
-        unread: Store::new(host, layout, Limits::default())
-            .unreadable()
-            .ok(),
+        unread: unread(host, layout).ok(),
         ledger: ledger(host, layout),
     });
     if let (
@@ -179,17 +184,17 @@ fn store(host: &mut impl Host, layout: &Layout) -> Result<StoreFact, HostError> 
     })
 }
 
-/// What interrupted writes left, and which refs are in the way. Without an answer about the lock it is taken for one that
+/// What interrupted writes left, and the refs that are not the register's. Without an answer about the lock it is taken for one that
 /// can be had.
 fn leftovers<H: Host>(
     host: &mut H,
     layout: &Layout,
     lock: &Result<Option<Locked>, HostError>,
-) -> Result<(Leftovers, InTheWay), StoreError> {
+) -> Result<(Leftovers, Vec<Stranger>), StoreError> {
     let lock = lock.as_ref().ok().copied().flatten();
     let mut store = Store::new(host, layout, Limits::default());
     let leftovers = store.leftovers(lock.unwrap_or(Locked::Held))?;
-    Ok((leftovers, store.in_the_way()?))
+    Ok((leftovers, store.strangers()?))
 }
 
 /// Without locks no repair of today takes such a file away (DECISIONS D96, point 7), so nobody is sent to one.
@@ -202,6 +207,18 @@ fn damaged<H: Host>(
         return Ok(Vec::new());
     }
     Store::new(host, layout, Limits::default()).no_objects()
+}
+
+/// Reads all of the store, without its lock. A purge can take away meanwhile what a ref led to when this began, so what seems to be
+/// lost is looked at once more, from the refs that are there then. That is quick, because no transcript is read twice.
+fn unread<H: Host>(host: &mut H, layout: &Layout) -> Result<Unread, StoreError> {
+    let mut whole = BTreeSet::new();
+    let mut store = Store::new(host, layout, Limits::default());
+    let unread = store.unreadable(&mut whole)?;
+    match unread.objects.is_empty() {
+        true => Ok(unread),
+        false => store.unreadable(&mut whole),
+    }
 }
 
 fn loose(host: &mut impl Host, layout: &Layout) -> Result<usize, HostError> {

@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use register_core::ids::CommitId;
 
 use super::loose::Answer;
-use super::objects::{Object, read_tree};
+use super::objects::{MAX_CONTENT, Object, read_tree};
 use super::pack::PACKS;
 use super::unreached::entries_of;
 use super::{ObjectKind, Store, StoreError};
@@ -43,9 +43,19 @@ pub struct Unread {
 impl<H: Host> Store<'_, H> {
     /// Reads everything that the refs of the store and its `HEAD` lead to, and gives what cannot be read. What only such an object
     /// leads to nobody can name.
-    pub fn unreadable(&mut self) -> Result<Unread, StoreError> {
+    ///
+    /// Transcripts are nearly all that is there to read. `whole` has the IDs of the blobs that this process has read whole before.
+    /// Of those this asks only whether they are there, and it adds each that it reads. So the first call can be made without the
+    /// lock of the store, and the second, with the lock, is quick and gives the answer: what a purge took away between the two no
+    /// ref leads to any more, and what a writer brought is read then. A blob that is too large to be read at all is passed over
+    /// (`SessionManifests::check_size` refuses it).
+    pub fn unreadable(&mut self, whole: &mut BTreeSet<String>) -> Result<Unread, StoreError> {
         let (named, has_broken_ref) = self.named()?;
-        let lost = self.unreadable_below(&named)?;
+        let mut read = Vec::new();
+        let lost = self.go_through(&named, &|id| !whole.contains(id), &mut read);
+        // What was read before an error was read all the same.
+        whole.extend(read);
+        let lost = lost?;
         let mut found = Vec::new();
         for id in lost {
             let file = self.file_of(&id)?;
@@ -78,11 +88,31 @@ impl<H: Host> Store<'_, H> {
         })
     }
 
-    /// Reads everything that these commits lead to, and gives the IDs of what cannot be read.
-    pub fn unreadable_below(&mut self, commits: &[CommitId]) -> Result<Vec<String>, StoreError> {
+    /// Those of the `lost` objects, which are known to be unreadable, that this one leads to. No other blob is read.
+    pub fn lost_below(
+        &mut self,
+        id: &CommitId,
+        lost: &BTreeSet<String>,
+    ) -> Result<BTreeSet<String>, StoreError> {
+        let found = self.go_through(
+            std::slice::from_ref(id),
+            &|id| lost.contains(id),
+            &mut Vec::new(),
+        )?;
+        Ok(found.into_iter().filter(|id| lost.contains(id)).collect())
+    }
+
+    /// Goes through everything that these objects lead to, and gives the IDs of what cannot be read. The content of a blob is read
+    /// only when `has_to_be_read` says so of its ID, and goes into `read` when it is whole.
+    fn go_through(
+        &mut self,
+        from: &[CommitId],
+        has_to_be_read: &dyn Fn(&str) -> bool,
+        read: &mut Vec<String>,
+    ) -> Result<Vec<String>, StoreError> {
         let mut seen = BTreeSet::new();
         let mut lost = Vec::new();
-        let mut next = commits.iter().map(|id| id.as_str().to_string()).collect();
+        let mut next = from.iter().map(|id| id.as_str().to_string()).collect();
         loop {
             let mut now: Vec<String> = next;
             now.retain(|id| seen.insert(id.clone()));
@@ -97,13 +127,22 @@ impl<H: Host> Store<'_, H> {
                     Answer::Missing | Answer::Stops => lost.push(id),
                 }
             }
+            objects.retain(|object| {
+                let is_blob = object.kind == ObjectKind::Blob;
+                !is_blob || (object.size <= MAX_CONTENT && has_to_be_read(&object.id))
+            });
             next = Vec::new();
             self.each(&objects, &mut |number, content| {
                 let Some(object) = objects.get(number) else {
                     return;
                 };
                 match content.and_then(|content| leads_to(object, content)) {
-                    Some(ids) => next.extend(ids),
+                    Some(ids) => {
+                        next.extend(ids);
+                        if object.kind == ObjectKind::Blob {
+                            read.push(object.id.clone());
+                        }
+                    }
                     None => lost.push(object.id.clone()),
                 }
             })?;

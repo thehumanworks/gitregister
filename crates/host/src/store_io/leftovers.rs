@@ -6,6 +6,7 @@
 //! there.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::ErrorKind;
 
 use register_core::ids::CommitId;
 use register_core::plan::{TempRef, delete_temporary};
@@ -77,7 +78,8 @@ pub enum Leftover {
     /// What `fast-import` wrote about its own failure.
     CrashReport,
     /// A ref among the temporary ones whose name this version does not make, whether it is text or not. It can belong to
-    /// a newer version, so no writer removes it, at any age: only the person who says that nothing else is running.
+    /// a newer version, and what it leads to is there because of it alone, so nobody removes it, on nobody's word (DECISIONS
+    /// D101).
     StrangeRef,
 }
 
@@ -139,14 +141,6 @@ impl Leftovers {
     }
 }
 
-/// The names of refs that keep Git from making a ref of the register.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct InTheWay {
-    pub refs: Vec<String>,
-    /// Those of files that hold no object ID, which Git neither reads nor removes.
-    pub broken: Vec<String>,
-}
-
 /// What a call of [`Store::tidy`] did.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Tidied {
@@ -159,7 +153,7 @@ pub struct Tidied {
     pub without_index: Vec<Unindexed>,
     /// What keeps those of them that Git refused, when a person says that nothing else is at work.
     pub needed: Option<Needed>,
-    /// How many there are of [`Leftover::StrangeRef`] that stay.
+    /// How many there are of [`Leftover::StrangeRef`]. They stay.
     pub strange_refs: usize,
     /// The first thing that could not be looked at or removed. The rest was gone through all the same.
     pub problem: Option<StoreError>,
@@ -183,13 +177,6 @@ impl Others {
             Locked::Busy => Err(StoreError::Busy),
         }
     }
-}
-
-/// The input of `git update-ref --stdin` that deletes a ref with any name that Git allows, while it has this value. Such a
-/// ref can be a symbolic one. Without the option Git would then delete the ref that it stands for, be it the ledger.
-fn delete_strange(name: &[u8], id: &CommitId) -> Vec<u8> {
-    let start = b"start\noption no-deref\ndelete ";
-    [start, name, b" ", id.as_str().as_bytes(), b"\ncommit\n"].concat()
 }
 
 /// What one look at the files of the store found. Paths start in the store.
@@ -247,48 +234,10 @@ impl<H: Host> Store<'_, H> {
     }
 
     /// The same without the lock and at any age, for a person who says that no other gitregister and no Git is at work
-    /// in the store. The strange refs go too, and `gc.pid.lock`. `gc.pid` stays: Git says whose it is.
+    /// in the store. `gc.pid.lock` goes too. `gc.pid` stays: Git says whose it is.
     pub fn tidy_undisturbed(&mut self) -> Result<Tidied, StoreError> {
-        let (found, swept, _) = self.tidy_and_find(Others::Nobody, &[])?;
-        let mut tidied = self.with_indexes(swept, Others::Nobody, Giver::Repair);
-        tidied.strange_refs = 0;
-        // Each by itself: Git makes a lock file with the name of the ref, and not every filesystem takes every name.
-        for (name, id) in &found.strange {
-            let problem = match self.update_refs(&delete_strange(name, id)) {
-                Ok(0) => {
-                    tidied.removed.add(Leftover::StrangeRef);
-                    continue;
-                }
-                Ok(status) => failed("update-ref", status),
-                Err(error) => error,
-            };
-            tidied.strange_refs += 1;
-            tidied.problem.get_or_insert(problem);
-        }
-        Ok(tidied)
-    }
-
-    /// The names of the refs that keep Git from making a ref of the register, because one of the two would be a directory
-    /// and a file at once. Every write that needs that ref fails, and no writer removes them.
-    pub fn in_the_way(&mut self) -> Result<InTheWay, StoreError> {
-        let (refs, broken) = self.find_in_the_way()?;
-        let refs = refs.iter().map(|(name, _)| String::from_utf8_lossy(name));
-        Ok(InTheWay {
-            refs: refs.map(String::from).collect(),
-            broken,
-        })
-    }
-
-    /// Removes the refs of [`Store::in_the_way`], for a person who says that nothing else is at work. Gives how many went.
-    /// Each goes by itself, and one that Git does not remove is found by the next look. Git removes none without an ID.
-    pub fn clear_the_way(&mut self) -> Result<usize, StoreError> {
-        let mut removed = 0;
-        for (name, id) in self.find_in_the_way()?.0 {
-            if self.update_refs(&delete_strange(&name, &id))? == 0 {
-                removed += 1;
-            }
-        }
-        Ok(removed)
+        let (_, swept, _) = self.tidy_and_find(Others::Nobody, &[])?;
+        Ok(self.with_indexes(swept, Others::Nobody, Giver::Repair))
     }
 
     /// What killed writers left, as far as that can be known: without locks, only what is older than an hour, but for a pack
@@ -542,6 +491,11 @@ impl<H: Host> Store<'_, H> {
                 listing.entries
             }
             Err(error) if error.is_not_found() => Vec::new(),
+            // A ref of somebody else has the name.
+            Err(HostError::Io {
+                kind: ErrorKind::NotADirectory,
+                ..
+            }) if directory == REFS => Vec::new(),
             Err(error) => {
                 seen.note(error);
                 Vec::new()

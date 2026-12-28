@@ -173,7 +173,7 @@ fn a_ref_of_somebody_else_holds_what_no_ref_of_ours_reaches() {
                 assert_eq!(found.files, [""; 0]);
                 found.refs
             };
-            assert_eq!(held(), [""; 0]);
+            assert_eq!(held(), []);
             // Of a remote whose name gitregister refuses.
             let odd = format!("refs/register/remotes/-odd/sessions/ab/{}", "ab".repeat(32));
             let odd = odd.as_str();
@@ -181,8 +181,10 @@ fn a_ref_of_somebody_else_holds_what_no_ref_of_ours_reaches() {
                 // Below the register's own place too, where a later version may keep something. Git lets a branch name commits only.
                 for name in ["refs/mine/x", "refs/register/later/x", odd] {
                     plant::point(store, name, &id);
-                    let expected: &[&str] = if is_own { &[name] } else { &[] };
-                    assert_eq!(held(), expected, "{what} {format}");
+                    let id = git_with(store, &["rev-parse", name], b"");
+                    let of_ref = (name.into(), CommitId::new(id.trim()).unwrap());
+                    let expected = is_own.then_some(of_ref);
+                    assert_eq!(held(), Vec::from_iter(expected), "{what} {format}");
                     git_with(store, &["update-ref", "-d", name], b"");
                 }
             }
@@ -208,8 +210,8 @@ fn ten_of_them_are_named() {
     }
     let mut host = site.host();
     let mut own = Store::new(&mut host, &site.fixture.layout, Limits::default());
-    let expected: Vec<String> = (20..30)
-        .map(|number| format!("refs/heads/{number}"))
+    let expected: Vec<(Vec<u8>, CommitId)> = (20..30)
+        .map(|number| (format!("refs/heads/{number}").into(), gone.clone()))
         .collect();
     let found = own.unreached().unwrap().unwrap();
     assert_eq!(found.refs, expected);

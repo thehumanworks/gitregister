@@ -30,14 +30,14 @@ pub use error::{Damage, ObjectKind, StoreError};
 pub use held::HeldSnapshot;
 pub use index::{Needed, Unindexed, WhyNot};
 pub use ledger::LedgerPart;
-pub use leftovers::{InTheWay, Leftover, Leftovers, Tidied};
+pub use leftovers::{Leftover, Leftovers, Tidied};
 pub use loose::{Damaged, NoObjects, Why};
 pub use objects::Object;
 pub use pack::Packed;
 pub use remotes::{Drafted, OfRemote};
 pub use session::{SessionContent, SessionManifests, SnapshotFiles};
 pub use sessions::ReadSession;
-pub use strangers::Overview;
+pub use strangers::{Holds, Overview, Stranger};
 pub use unreached::{MOST_KEEPERS, Unreached};
 pub use unreadable::{Unread, Unreadable};
 

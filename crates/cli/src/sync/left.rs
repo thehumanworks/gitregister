@@ -6,6 +6,7 @@ use super::leaving::open_here;
 use crate::fetch::fail;
 use crate::machine::Machine;
 use crate::output::{Answer, integer};
+use crate::shell;
 
 /// Says that the store has something which is not gitregister's to keep, what keeps it, and what to do. Whose content it is
 /// nobody knows, so that is not said. Without locks nothing was deleted, so nobody knows what would keep it either.
@@ -28,10 +29,20 @@ pub fn kept_by(layout: &Layout, unreached: &Unreached, lock: Locked, program: &s
         format!("{}{more}", names.join(", "))
     };
     if !unreached.refs.is_empty() {
+        let refs = unreached.refs.iter();
+        let names: Vec<String> = refs.clone().map(|(name, _)| shell::shown(name)).collect();
         sentences.push(format!(
-            "Refs that gitregister neither reads nor deletes lead to some: {}. Delete each of them with 'git --git-dir={store} update-ref --no-deref -d <ref>'.",
-            named(&unreached.refs)
+            "Refs that gitregister neither reads nor deletes lead to some: {}.",
+            named(&names)
         ));
+        // Everything that they lead to was read by the `git gc` before this (DECISIONS D101).
+        sentences.extend(refs.zip(&names).map(|((name, id), shown)| {
+            format!(
+                "If nothing needs {shown}, delete it with: {}; everything that only it leads to goes with the next run then, also what is not of this session (to keep that, run first: {}).",
+                shell::delete_ref(layout, name, Some(id)),
+                shell::keep_ref(layout, name)
+            )
+        }));
     }
     if !unreached.files.is_empty() {
         sentences.push(format!(

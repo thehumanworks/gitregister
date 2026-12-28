@@ -5,7 +5,7 @@ use register_core::ids::CommitId;
 use super::refs::damaged;
 use super::{Damage, ObjectKind, Store, StoreError};
 use crate::reader::{CONTENT, FACTS};
-use crate::{Host, Repo};
+use crate::{Host, MAX_OUTPUT_BYTES, Repo};
 
 pub(super) const CAT_FILE: &str = "cat-file";
 pub(super) const LS_TREE: &str = "ls-tree";
@@ -16,6 +16,9 @@ pub(super) const MODE_TREE: u32 = 0o040000;
 /// How many bytes of content one command is asked for, unless one object alone is larger. It is well below what the
 /// host takes from a program.
 const BYTES_AT_ONCE: u64 = 64 * 1024 * 1024;
+
+/// The most bytes of an object that can be read: an answer of Git, without the line before the content.
+pub(super) const MAX_CONTENT: u64 = MAX_OUTPUT_BYTES - 1024;
 
 /// An object that is in the store, before its content is read.
 #[derive(Debug, Clone, PartialEq, Eq)]

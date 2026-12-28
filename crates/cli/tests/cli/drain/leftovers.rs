@@ -141,3 +141,58 @@ fn a_failure_to_pack_is_logged_and_changes_nothing_else() {
     assert_eq!(fixture.queued(), [""; 0]);
     assert_eq!(fixture.logged(), ["drain-pack killed signal=9"]);
 }
+
+// REQ-STORE-007, REQ-CAPTURE-008, REQ-INST-006, DECISIONS D101: Git cannot write the ref of a session while somebody else's ref is in its
+// way. The event stays, is counted, and is set aside after three drains. When the person has run the command that `repair` prints, the
+// next drain records it.
+// model: Drain.QueuedIsNeverLost, Store.TheLedgerCatchesUp
+#[test]
+fn captures_wait_behind_a_ref_in_the_way() {
+    for is_ledger in [false, true] {
+        let fixture = Fixture::with_store("sha1");
+        let session = claude(CLAUDE_ID);
+        let own = register_kernel::names::session_ref(session.id().as_str()).unwrap();
+        let name = match is_ledger {
+            true => "refs/register/ledger/x".to_string(),
+            false => own.rsplit_once('/').unwrap().0.to_string(),
+        };
+        point(
+            &fixture.store(),
+            &name,
+            &object(&fixture.store(), "blob", b"x"),
+        );
+        fixture.stop(1, &session, &fixture.place("p/s.jsonl", CLAUDE));
+        let waits = |fixture: &Fixture| {
+            let status = fixture.run(&["status"]);
+            assert_eq!(status.status, 0, "{}", status.err);
+            status.out
+        };
+        for tries in 1..=3 {
+            fixture.drain_with(&mut Disturbed::new(&fixture.code));
+            let is_aside = tries == 3;
+            assert_eq!(fixture.queued().len(), usize::from(!is_aside), "{tries}");
+            let aside = fixture.names("events/failed");
+            assert_eq!(aside.len(), usize::from(is_aside), "{tries}: {aside:?}");
+            let said = waits(&fixture);
+            let counted = if is_aside { "1 failed" } else { "1 event" };
+            assert!(said.contains(counted), "{tries}: {said}");
+        }
+        let ran = fixture.run(&["repair"]);
+        assert_eq!(ran.status, 2, "{}", ran.out);
+        let start = format!("  remains: {name} is in the way");
+        let line = ran.out.lines().find(|line| line.starts_with(&start));
+        let (_, command) = line.unwrap().split_once("delete it with: ").unwrap();
+        let (command, _) = command.split_once("; what ").unwrap();
+        let shell = std::process::Command::new("/bin/sh")
+            .envs([crate::support::ceiling()])
+            .args(["-c", command])
+            .status();
+        assert!(shell.unwrap().success(), "{command}");
+        fixture.wait_for_lock();
+        let ran = fixture.run(&["repair"]);
+        assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{}", ran.out);
+        fixture.drain_with(&mut Disturbed::new(&fixture.code));
+        assert_eq!(fixture.stored(&session), [CLAUDE]);
+        assert!(fixture.queued().is_empty());
+    }
+}

@@ -8,6 +8,8 @@
 mod promises;
 mod world;
 
+use std::path::PathBuf;
+
 use super::*;
 use crate::disturbed::Fault;
 use world::{REMOTES, Trouble, When, World};
@@ -100,11 +102,16 @@ impl World {
     }
 }
 
+/// One of the Gits, so that a series of tests has them in turn.
+fn git_by(number: usize) -> PathBuf {
+    let gits = gits();
+    gits[number % gits.len()].clone()
+}
+
 /// Makes some runs. Each promise is looked at in all of them.
 #[track_caller]
 fn explore(first: u64, more: More) {
-    let git_program = gits()[first as usize % 2].clone();
-    let mut world = World::new(git_program);
+    let mut world = World::new(git_by(first as usize));
     for seed in first..first + RUNS {
         let mut rng = Rng::new(seed);
         world.begins();
@@ -223,7 +230,7 @@ fn cross_everywhere(
     (other, crossing): (usize, &'static str),
     has_more: bool,
 ) {
-    let mut world = World::new(gits()[other].clone());
+    let mut world = World::new(git_by(other));
     let requests: (usize, usize) = if is_whole() { (1, 1) } else { (1, 5) };
     for (is_push, (first, step)) in [(true, (1, 1)), (false, requests)] {
         let kind = if is_push { When::Push } else { When::Request };

@@ -4,11 +4,12 @@ use std::fmt::Display;
 
 use register_core::ledger::TreeProblem;
 use register_host::{
-    Damage, GitVersion, HostError, InTheWay, Layout, Leftover, Leftovers, Locked, OLDEST_GIT,
-    ObjectFormat, ObjectKind, StoreError, Unread,
+    Damage, GitVersion, Holds, HostError, Layout, Leftover, Leftovers, Locked, OLDEST_GIT,
+    ObjectFormat, ObjectKind, StoreError, Stranger, Unread,
 };
 
 use crate::advice;
+use crate::shell;
 
 /// What a check found out.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -223,14 +224,12 @@ pub fn permissions(fact: &Result<Option<u32>, HostError>, layout: &Layout) -> Ou
                 "others can read or change the register (mode {:04o})",
                 mode & 0o7777
             ),
-            format!("chmod go-rwx {}", quoted(&layout.register())),
+            format!(
+                "chmod go-rwx {}",
+                shell::quoted(layout.register().as_bytes())
+            ),
         ),
     }
-}
-
-/// A path for a shell. In single quotes everything but a single quote stands for itself.
-fn quoted(path: &str) -> String {
-    format!("'{}'", path.replace('\'', "'\\''"))
 }
 
 /// `fact` is none when there is no lock file.
@@ -256,41 +255,26 @@ pub fn lock(fact: &Result<Option<Locked>, HostError>) -> Outcome {
 }
 
 /// What interrupted writes left in the store. The next write removes it, except for locks of Git on a filesystem
-/// without locks (DECISIONS D35). The names of the fact are those of refs that no write can get past.
+/// without locks (DECISIONS D35). The fact has the refs too that gitregister did not make: of those that are a disorder `repair`
+/// says how they go (DECISIONS D101). Of the others it is said that they do no harm when everything that a ref needs `is_whole`.
 pub fn leftovers(
-    fact: &Result<(Leftovers, InTheWay), StoreError>,
+    fact: &Result<(Leftovers, Vec<Stranger>), StoreError>,
     damaged: &Result<Vec<String>, StoreError>,
+    is_whole: bool,
     lock: &Result<Option<Locked>, HostError>,
     layout: &Layout,
     program: &str,
 ) -> Outcome {
-    let (left, in_the_way) = match fact {
+    let (left, strangers) = match fact {
         Err(error) => return unreadable(error),
         Ok(fact) => fact,
     };
+    if let Some(found) = disorder(strangers) {
+        return fail(found, format!("{program} repair"));
+    }
     let alone = format!(
         "when no other gitregister or Git is at work here: {program} repair --nothing-running"
     );
-    let first = in_the_way.refs.first().map(|name| (name, alone.clone()));
-    let first = first.or_else(|| {
-        let name = in_the_way.broken.first()?;
-        let file = format!("{}/{name}", layout.store());
-        let fix =
-            format!("it names no commit, so when no Git is at work here, remove the file {file:?}");
-        Some((name, fix))
-    });
-    if let Some((first, fix)) = first {
-        let others = match in_the_way.refs.len() + in_the_way.broken.len() {
-            1 => String::new(),
-            count => format!(" (and {} more)", count.saturating_sub(1)),
-        };
-        return fail(
-            format!(
-                "the ref {first}{others} is in the way of one of the register, which Git cannot write until it is gone"
-            ),
-            fix,
-        );
-    }
     let damaged = match damaged {
         Err(error) => return unreadable(error),
         Ok(damaged) => damaged,
@@ -313,7 +297,8 @@ pub fn leftovers(
     let strange = match of(&[Leftover::StrangeRef]) {
         0 => String::new(),
         strange => format!(
-            "; {strange} refs under refs/register/tmp/ that this version did not make, which do no harm; when no other gitregister or Git is at work here, {program} repair --nothing-running removes them"
+            "; {strange} refs under refs/register/tmp/ that this version did not make{}",
+            if is_whole { ", which do no harm" } else { "" }
         ),
     };
     if refs + locks + crash_reports + files + damaged.len() == 0 {
@@ -332,6 +317,29 @@ pub fn leftovers(
     } else {
         warn(format!("{found}{strange}"), format!("{program} repair"))
     }
+}
+
+/// The first of the refs that Git cannot write one of the register beside, or else of those beside which it cannot pack.
+fn disorder(strangers: &[Stranger]) -> Option<String> {
+    let told = |refs: &[&Stranger], what: &str| {
+        let first = shell::shown(&refs.first()?.name);
+        let others = match refs.len() {
+            1 => String::new(),
+            count => format!(" (and {} more)", count.saturating_sub(1)),
+        };
+        Some(format!("the ref {first}{others} {what}"))
+    };
+    let strangers = strangers.iter();
+    let (in_the_way, others): (Vec<&Stranger>, Vec<&Stranger>) =
+        strangers.partition(|stranger| stranger.is_in_the_way);
+    let holds_nothing =
+        |stranger: &&Stranger| matches!(stranger.holds, Holds::Nothing | Holds::BadName);
+    let nothing: Vec<&Stranger> = others.into_iter().filter(holds_nothing).collect();
+    told(
+        &in_the_way,
+        "is in the way of one of the register, which Git cannot write until it is gone",
+    )
+    .or_else(|| told(&nothing, "cannot be read, so no `git gc` gets through"))
 }
 
 /// What no write removes and a person has to know of (DECISIONS D76, D80): a pack without its index, and the file that it waits

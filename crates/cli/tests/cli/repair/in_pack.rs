@@ -50,17 +50,8 @@ impl Twice {
 /// The commands that the lines advise, each of which is about a ref.
 fn advised(ran: &Ran) -> Vec<String> {
     let lines = remains(ran).into_iter();
-    let commands = lines.filter_map(|line| line.split_once("run '"));
-    let commands = commands.filter_map(|(_, rest)| rest.split_once("' and import the file again"));
-    commands.map(|(command, _)| command.to_string()).collect()
-}
-
-fn runs(command: &str) {
-    let done = std::process::Command::new("/bin/sh")
-        .envs([crate::support::ceiling()])
-        .args(["-c", command])
-        .status();
-    assert!(done.unwrap().success(), "{command}");
+    let about_ref = lines.filter(|line| line.contains("' and import the file again"));
+    about_ref.map(|line| for_import(line).to_string()).collect()
 }
 
 // REQ-INST-006, REQ-INST-003, REQ-STORE-007, DECISIONS D96 point 7: the only copy is damaged and lies in a pack that has its index. Git takes it for the
@@ -190,7 +181,7 @@ fn each_session_hears_what_helps_it() {
             left.iter()
                 .any(|line| line.starts_with(&format!("the pack {path:?} is damaged")))
         );
-        runs(command);
+        assert!(in_a_shell(command), "{command}");
         let (ran, _) = with_git(planted, &program, &["repair"]);
         assert!(ran.status == 2 && advised(&ran).is_empty(), "{}", ran.out);
         put(&path, &whole);
@@ -219,7 +210,7 @@ fn what_is_gone_altogether_comes_back_with_an_import() {
             let [command] = &advised(&ran)[..] else {
                 panic!("{part}: {}", ran.out)
             };
-            runs(command);
+            assert!(in_a_shell(command), "{command}");
             let file = fixture.transcript();
             let (ran, _) = with_git(&planted, &program, &["import", &file]);
             assert_eq!(ran.status, 0, "{part}: {}", ran.err);

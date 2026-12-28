@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use register_core::ids::CommitId;
 use register_host::{Damaged, Locked, StoreError, Unread, Unreadable, Why};
 
-use super::{Place, Remaining, Step};
+use super::{DAMAGED_PACK_FIRST, FILE_FIRST, Place, Remaining, Step};
 use crate::advice;
 use crate::machine::Machine;
 use crate::words::things;
@@ -95,7 +95,7 @@ fn to_move(place: &Place<'_>, path: &str) -> String {
     )
 }
 
-/// What cannot be read of what the refs need, once something was met that cannot.
+/// What cannot be read of what the refs need.
 pub struct Losses {
     unread: Result<Unread, StoreError>,
     /// The files about which something is said in the step for leftovers.
@@ -103,27 +103,22 @@ pub struct Losses {
 }
 
 impl Losses {
-    /// Nothing was met.
-    pub fn none(stay: &[Damaged]) -> Losses {
+    /// Reads everything that the refs need, but for the transcripts that this run has read `whole` ([`Store::unreadable`]).
+    pub fn look(
+        machine: &mut impl Machine,
+        place: &Place<'_>,
+        stay: &[Damaged],
+        whole: &mut BTreeSet<String>,
+    ) -> Losses {
         Losses {
-            unread: Ok(Unread::default()),
-            named: paths(stay),
+            unread: place.open(machine).unreadable(whole),
+            named: stay.iter().map(|file| file.path.clone()).collect(),
         }
     }
 
-    /// Reads everything that the refs need.
-    pub fn look(machine: &mut impl Machine, place: &Place<'_>, stay: &[Damaged]) -> Losses {
-        Losses {
-            unread: place.open(machine).unreadable(),
-            named: paths(stay),
-        }
-    }
-
-    /// Looks, after a `git gc` that failed, unless something was found before: it took nothing away.
-    pub fn look_after(&mut self, machine: &mut impl Machine, place: &Place<'_>) {
-        if !self.has_object() {
-            self.unread = place.open(machine).unreadable();
-        }
+    /// Whether what the refs need could be looked at at all.
+    pub fn is_known(&self) -> bool {
+        self.unread.is_ok()
     }
 
     /// Whether an object was found that a ref needs and that cannot be read.
@@ -164,23 +159,44 @@ impl Losses {
         place: &Place<'_>,
         commit: Option<&CommitId>,
     ) -> bool {
-        let Some(unread) = self.unread.as_ref().ok().filter(|_| self.has_pack()) else {
-            return false;
-        };
-        let (packed, others): (Vec<&Unreadable>, _) = unread
+        match commit {
+            Some(commit) => {
+                self.has_pack()
+                    && self.below(machine, place, commit) == Some(Some(DAMAGED_PACK_FIRST))
+            }
+            None => self.has_pack(),
+        }
+    }
+
+    /// Whether this object leads to something that cannot be read, or is that itself. Gives what the person has to see to before a
+    /// ref on it is given up, if anything: a damaged file, or a damaged pack, can still have it.
+    pub fn below(
+        &self,
+        machine: &mut impl Machine,
+        place: &Place<'_>,
+        id: &CommitId,
+    ) -> Option<Option<&'static str>> {
+        let unread = self.unread.as_ref().ok()?;
+        let lost = self.ids();
+        if lost.is_empty() {
+            return None;
+        }
+        // Without an answer nothing is given up.
+        let below = place.open(machine).lost_below(id, &lost).unwrap_or(lost);
+        let below = unread
             .objects
             .iter()
-            .partition(|object| !object.packs.is_empty());
-        let Some(commit) = commit.filter(|_| unread.indexes.is_empty() && !others.is_empty())
-        else {
-            return true;
-        };
-        let lost = place
-            .open(machine)
-            .unreadable_below(std::slice::from_ref(commit));
-        // Without an answer nothing is given up.
-        lost.map_or(true, |lost| {
-            packed.iter().any(|object| lost.contains(&object.id))
+            .filter(|object| below.contains(&object.id));
+        let below: Vec<&Unreadable> = below.collect();
+        if below.is_empty() {
+            return None;
+        }
+        let is_in_pack =
+            !unread.indexes.is_empty() || below.iter().any(|object| !object.packs.is_empty());
+        Some(if below.iter().any(|object| object.file.is_some()) {
+            Some(FILE_FIRST)
+        } else {
+            is_in_pack.then_some(DAMAGED_PACK_FIRST)
         })
     }
 
@@ -191,19 +207,18 @@ impl Losses {
         objects.map(|object| object.id.clone()).collect()
     }
 
-    /// Why a `git gc` failed, when something was found and there is no file to say it of. `verify` knows only what is the
-    /// register's, so nobody is sent there alone.
-    pub fn without_file(&self, place: &Place<'_>) -> Option<Remaining> {
+    /// What keeps Git from packing the store, unless `is_told`, or a line about a file or a pack says it. `verify` knows only what
+    /// is the register's, so nobody is sent there alone.
+    pub fn untold(&self, place: &Place<'_>, is_told: bool) -> Option<Remaining> {
         let unread = self.unread.as_ref().ok()?;
-        if unread.objects.is_empty() && !unread.has_broken_ref {
-            return Some(Remaining::new(
-                "the store cannot be packed: `git gc` failed, and everything that a ref of the store or its `HEAD` needs can be read",
-                "see that there is room in memory and on the disk, then run this again; if it stays, an object can be damaged that nothing needs: that does no harm, and Git drops such an object when it is two weeks old",
-            ));
+        if is_told || place.has_unindexed || self.has_file() || self.has_pack() {
+            return None;
         }
-        let count = u64::try_from(unread.objects.len()).unwrap_or(u64::MAX);
-        let why = match count {
-            0 => "a ref of the store, or its `HEAD`, holds no object ID".to_string(),
+        let why = match u64::try_from(unread.objects.len()).unwrap_or(u64::MAX) {
+            0 if unread.has_broken_ref => {
+                "a ref of the store, or its `HEAD`, holds no object ID".to_string()
+            }
+            0 => return None,
             count => format!(
                 "Git cannot read {} that a ref of the store or its `HEAD` needs, and no whole copy is there",
                 things(count, "object")
@@ -242,8 +257,4 @@ impl Losses {
         });
         files.chain(packs).collect()
     }
-}
-
-fn paths(files: &[Damaged]) -> Vec<String> {
-    files.iter().map(|file| file.path.clone()).collect()
 }

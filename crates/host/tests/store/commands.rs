@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use register_core::ids::CommitId;
 use register_core::plan::StorePlan;
 use register_core::verify::Contents;
 use register_host::{Limits, Locked, Store};
@@ -77,21 +78,24 @@ fn the_store_runs_these_commands_and_no_other() {
     store.earlier(&head, &head).unwrap();
     store.check_history(&head, None).unwrap();
     store.check_history(&head, Some(&head)).unwrap();
-    store.in_the_way().unwrap();
-    store.clear_the_way().unwrap();
+    store.strangers().unwrap();
     // A file that is no object, in the place of one that nothing needs.
     let single = format!("{}/objects/12/{}", layout.store(), "3".repeat(38));
     std::fs::create_dir_all(format!("{}/objects/12", layout.store())).unwrap();
     std::fs::write(single, "garbage").unwrap();
     assert_eq!(store.remove_no_objects().unwrap().removed, 1);
-    store.unreadable().unwrap();
+    store.unreadable(&mut BTreeSet::new()).unwrap();
     store.pack(Locked::Unsupported).unwrap();
     // The packs are asked when an object is lost.
     let lost = format!("{}/refs/heads/lost", layout.store());
     std::fs::create_dir_all(format!("{}/refs/heads", layout.store())).unwrap();
     std::fs::write(lost, format!("{}\n", "4".repeat(40))).unwrap();
-    let unread = store.unreadable().unwrap();
+    let mut whole = BTreeSet::new();
+    let unread = store.unreadable(&mut whole).unwrap();
     assert!(unread.objects.len() == 1 && unread.indexes.is_empty());
+    let lost = CommitId::new(&"4".repeat(40)).unwrap();
+    let ids = BTreeSet::from([lost.as_str().to_string()]);
+    assert_eq!(store.lost_below(&lost, &ids), Ok(ids));
 
     let seen: BTreeSet<String> = watched.git.iter().map(|(args, _)| shape(args)).collect();
     let expected = [
@@ -111,7 +115,6 @@ fn the_store_runs_these_commands_and_no_other() {
         "diff-tree --stdin --always -r -z --no-renames --name-status --diff-filter=a",
         "diff-tree -r -z --raw --no-renames <id> <id>",
         "for-each-ref --format=%(refname) %(objectname) refs",
-        "for-each-ref --format=%(refname) %(objectname) refs/register",
         "for-each-ref --format=%(objectname) %(objecttype) <session ref>",
         "for-each-ref --format=%(objectname) %(objecttype) refs/register/ledge[r]",
         "for-each-ref --format=%(refname) %(objectname) refs/register/sessions",

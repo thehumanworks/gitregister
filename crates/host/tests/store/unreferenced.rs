@@ -205,7 +205,8 @@ fn what_a_ref_still_names_is_told() {
     assert_eq!(left, Ok(set([&one])));
     // Its own commit is what is not ours. What that stands on is reached by the ref of the remote too.
     let found = fixture.store().unreached().unwrap().unwrap();
-    assert_eq!(found.refs, ["refs/heads/mine"]);
+    assert_eq!(found.refs.len(), 1);
+    assert_eq!(found.refs[0].0, b"refs/heads/mine");
     unpoint(&store, "refs/heads/mine");
     assert_eq!(fixture.store().remove_unreferenced(Locked::Held), Ok(()));
     assert_eq!(fixture.store().unreached(), Ok(None));

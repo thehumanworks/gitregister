@@ -2,6 +2,8 @@
 
 use std::collections::BTreeSet;
 
+use register_core::ids::CommitId;
+
 use super::pack::PACKS;
 use super::refs::ALL_REFS;
 use super::{Store, StoreError};
@@ -40,8 +42,8 @@ const DEPTH: usize = 32;
 /// it is something that gitregister does not look for.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Unreached {
-    /// The names of the refs that lead to one, and that gitregister neither reads nor deletes.
-    pub refs: Vec<String>,
+    /// The refs that lead to one, and that gitregister neither reads nor deletes: the bytes of their names, and what they hold.
+    pub refs: Vec<(Vec<u8>, CommitId)>,
     /// The paths of the files that keep one: the store's `HEAD`, reflogs, and the marks of packs that Git keeps whole.
     pub files: Vec<String>,
 }
@@ -72,7 +74,7 @@ impl<H: Host> Store<'_, H> {
         }
         let refs = strangers.into_iter();
         let refs = refs.filter(|(_, id)| left.contains(id.as_str().as_bytes()));
-        let refs = refs.map(|(name, _)| name).take(MOST_KEEPERS).collect();
+        let refs = refs.take(MOST_KEEPERS).collect();
         let mut files = Vec::new();
         self.add_naming(self.path("HEAD"), &left, &mut files)?;
         self.add_logs(self.path("logs"), &left, DEPTH, &mut files)?;

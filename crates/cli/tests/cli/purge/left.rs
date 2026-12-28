@@ -101,7 +101,7 @@ fn what_a_ref_of_somebody_else_keeps_is_never_called_gone() {
             assert_eq!((one.waits(SESSION), one.is_open_here()), (vec![], true));
             let error = text(&done, "error");
             assert!(
-                error.contains(MINE) && error.contains("update-ref --no-deref -d <ref>"),
+                error.contains(&format!("update-ref --no-deref -d '{MINE}' {commit}; ")),
                 "{error}"
             );
             let ran = two.run(one, &["purge", SESSION]);
@@ -173,6 +173,52 @@ fn a_removal_that_failed_is_done_by_the_next_command() {
             assert!(two.a.holds(MARKER) && two.a.is_open_here());
             assert_eq!(two.run(&two.a, last).status, 0);
             two.a.is_rid();
+        }
+    }
+}
+
+// REQ-PRIV-002, REQ-INST-006, DECISIONS D101: beside a ref that Git cannot walk the `git gc` of the removal ends with an error. The purge
+// sends the person to `repair`, which names the ref, and what is said of it works.
+// model: Store.APurgeIsFinished, Store.FinishedHereIsGone
+#[test]
+fn a_purge_beside_a_ref_that_git_cannot_walk_ends_with_what_repair_says() {
+    for git_program in gits() {
+        for has_id in [true, false] {
+            let two = Two::with_session("all", git_program.clone());
+            let one = &two.a;
+            let content = match has_id {
+                true => "2".repeat(40),
+                false => "garbage".to_string(),
+            };
+            let file = format!("{}/{MINE}", one.store());
+            crate::write(&file, format!("{content}\n").as_bytes());
+            for _ in 0..2 {
+                let ran = two.run(one, &["purge", SESSION]);
+                assert_eq!(ran.status, 2, "{}{}", ran.out, ran.err);
+                assert!(ran.err.contains("`git gc` failed"), "{}", ran.err);
+                assert!(ran.err.contains("Run 'gitregister repair'"), "{}", ran.err);
+                assert!(!ran.out.contains("removed from this clone"), "{}", ran.out);
+                assert!(one.is_open_here() && one.holds(MARKER));
+            }
+            let ran = two.run(one, &["repair"]);
+            assert_eq!(ran.status, 2, "{}", ran.out);
+            let start = format!("  remains: {MINE} ");
+            let line = ran.out.lines().find(|line| line.starts_with(&start));
+            let line = line.unwrap_or_else(|| panic!("{}", ran.out));
+            if has_id {
+                let (_, command) = line.split_once("delete the ref with: ").unwrap();
+                let (command, _) = command.split_once("; what ").unwrap();
+                let shell = std::process::Command::new("/bin/sh")
+                    .envs([crate::support::ceiling()])
+                    .args(["-c", command])
+                    .status();
+                assert!(shell.unwrap().success(), "{command}");
+            } else {
+                assert!(line.contains(&format!("move the file '{file}' out of it")));
+                fs::remove_file(&file).unwrap();
+            }
+            assert!(is_removed(&two.purge(one, 0)));
+            one.is_rid();
         }
     }
 }

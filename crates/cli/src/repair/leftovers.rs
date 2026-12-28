@@ -1,18 +1,16 @@
-//! What killed writers left, and refs that keep Git from writing (ARCHITECTURE section 5.1, DECISIONS D35).
+//! What killed writers left (ARCHITECTURE section 5.1, DECISIONS D35).
 
-use register_host::{
-    InTheWay, Leftover, Leftovers, Locked, Needed, StoreError, Tidied, Unindexed, WhyNot,
-};
+use register_host::{Leftover, Leftovers, Locked, Needed, StoreError, Tidied, Unindexed, WhyNot};
 
 use register_core::sync::cut_words;
 
-use super::{GC_LOCK, PACK_FIRST, Place, Remaining, Step, drains};
+use super::{GC_LOCK, Place, Remaining, Step, drains};
 use crate::machine::Machine;
 use crate::words::things;
 
 /// The kinds that are counted together, by a name for one of them. `gc.pid` is in none: nobody removes it, and the packing says
 /// what it is in the way of.
-const KINDS: [(&str, &[Leftover]); 6] = [
+const KINDS: [(&str, &[Leftover]); 5] = [
     ("temporary ref", &[Leftover::TemporaryRef]),
     (
         "lock",
@@ -32,7 +30,6 @@ const KINDS: [(&str, &[Leftover]); 6] = [
         ],
     ),
     ("unindexed pack", &[Leftover::PackWithoutIndex]),
-    ("strange ref", &[Leftover::StrangeRef]),
 ];
 
 /// The step, and whether there is a pack without its index.
@@ -52,22 +49,10 @@ pub fn step(machine: &mut impl Machine, place: &Place<'_>) -> (Step, bool) {
         problem: Some(error),
         ..Tidied::default()
     });
-    let cleared = if place.is_alone {
-        store.clear_the_way()
-    } else {
-        Ok(0)
-    };
     // As if nobody else were at work: what is too young to be removed without locks is named too.
     let left = store.leftovers(Locked::Held);
-    let in_the_way = store.in_the_way();
 
     let mut removed = list(&tidied.removed, &KINDS);
-    if let Ok(cleared) = cleared
-        && cleared > 0
-    {
-        let cleared = u64::try_from(cleared).unwrap_or(u64::MAX);
-        removed.push(format!("{} in the way", things(cleared, "ref")));
-    }
     removed.extend(drains.removed());
     step.done = match removed.is_empty() {
         true => "none to remove".to_string(),
@@ -88,30 +73,9 @@ pub fn step(machine: &mut impl Machine, place: &Place<'_>) -> (Step, bool) {
     let packs = tidied.without_index.iter();
     step.remaining
         .extend(packs.map(|pack| unindexed(place, pack, tidied.needed, &alone)));
-    let mut problem = tidied.problem.or(cleared.err());
+    let mut problem = tidied.problem;
     match left {
         Ok(left) => remaining(&mut step, place, &left, &mut problem, &alone),
-        Err(error) => drop(problem.get_or_insert(error)),
-    }
-    match in_the_way {
-        Ok(InTheWay { refs, broken }) => {
-            let what = "in the way of a ref of the register, which Git cannot write";
-            step.remaining.extend(refs.iter().map(|name| {
-                let advice = match place.is_alone {
-                    false => alone.clone(),
-                    true if has_unindexed => PACK_FIRST.to_string(),
-                    true => format!("run '{} update-ref --no-deref -d {name}'", place.git()),
-                };
-                Remaining::new(format!("{name} is {what}"), advice)
-            }));
-            step.remaining.extend(broken.iter().map(|name| {
-                let file = format!("{}/{name}", place.layout.store());
-                Remaining::new(
-                    format!("{name} is {what}, and holds no object ID"),
-                    format!("when no Git is at work in the store, remove the file {file:?}; it names no commit, so nothing is lost with it"),
-                )
-            }));
-        }
         Err(error) => drop(problem.get_or_insert(error)),
     }
     step.remaining.extend(drains.remaining(&alone));
@@ -182,11 +146,6 @@ fn unindexed(
                     "; {alone}, which removes the pack if the store can be read whole without it"
                 ),
             };
-            // What others have lost no repair says.
-            let then = match needed {
-                Some(Needed::ByOthers) => "",
-                _ => ", which then says what is lost, if anything is",
-            };
             let path = format!("{}/{}", place.layout.store(), pack.path);
             Remaining::new(
                 format!(
@@ -194,7 +153,7 @@ fn unindexed(
                     refused(said)
                 ),
                 format!(
-                    "{list}see that there is room in memory and on the disk, then run this again{or_alone}; if you know that the pack is bad, move {path:?} out of the store, keep it, and run '{} repair' again{then}",
+                    "{list}see that there is room in memory and on the disk, then run this again{or_alone}; if you know that the pack is bad, move {path:?} out of the store before anything else runs in it, keep it, and run '{} repair' again, which then says what is lost, if anything is",
                     place.program
                 ),
             )
@@ -215,7 +174,7 @@ fn remaining(
     alone: &str,
 ) {
     // Something was said about each pack without an index.
-    let [own @ .., _, _] = &KINDS;
+    let [own @ .., _] = &KINDS;
     let left = match place.is_alone {
         true => left.clone(),
         // Only that one is asked to be removed, and the packing says that it is there.
@@ -238,29 +197,6 @@ fn remaining(
                 "check the permissions of the store and the disk, then run this again",
             ),
         });
-    }
-    let strange = left.of(Leftover::StrangeRef);
-    if strange == 0 {
-        return;
-    }
-    let strange = things(u64::try_from(strange).unwrap_or(u64::MAX), "ref");
-    let refs = format!("{strange} under refs/register/tmp/");
-    if place.is_alone {
-        if own.is_empty() {
-            // That Git could not delete them is what the problem is.
-            *problem = None;
-        }
-        step.remaining.push(Remaining::new(
-            format!("{refs} could not be removed; a file system can refuse such a name"),
-            format!(
-                "when no Git is at work, take the lines with refs/register/tmp/ out of the file {:?}",
-                format!("{}/packed-refs", place.layout.store())
-            ),
-        ));
-    } else {
-        step.done.push_str(&format!(
-            "; {refs} not made by this version left, which do no harm; to remove them: {alone}"
-        ));
     }
 }
 

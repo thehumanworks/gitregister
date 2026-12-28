@@ -77,8 +77,8 @@ fn what_only_a_ref_of_somebody_else_leads_to_is_said() {
                 let ran = two.run(one, &["purge", SESSION]);
                 says_may_be(&ran, what);
                 let words = format!(
-                    "the store of this clone holds objects that are under no ref of gitregister, and they may be content of the session. Refs that gitregister neither reads nor deletes lead to some: {KEPT}. Delete each of them with 'git --git-dir={} update-ref --no-deref -d <ref>'. Then run the command again.",
-                    one.layout().store()
+                    "the store of this clone holds objects that are under no ref of gitregister, and they may be content of the session. Refs that gitregister neither reads nor deletes lead to some: {KEPT}. If nothing needs {KEPT}, delete it with: {git} update-ref --no-deref -d '{KEPT}' {kept}; everything that only it leads to goes with the next run then, also what is not of this session (to keep that, run first: {git} bundle create <file> '{KEPT}'). Then run the command again.",
+                    git = format!("git --git-dir='{}'", one.layout().store())
                 );
                 assert!(ran.err.contains(&words), "{what} {}", ran.err);
                 assert!(!is_removed(&two.purge(one, 2)));

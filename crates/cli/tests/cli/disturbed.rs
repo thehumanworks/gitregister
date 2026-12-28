@@ -71,6 +71,8 @@ pub struct Disturbed {
     pub with_input: Vec<usize>,
     /// Each command of Git.
     pub git: Vec<String>,
+    /// The names of the objects whose content Git was asked for each time, and how often a lock was asked for before.
+    pub contents: Vec<(usize, String)>,
     /// How long each of them took.
     pub took: Vec<Duration>,
     /// How long the commands of Git took together.
@@ -125,6 +127,8 @@ pub struct Disturbed {
     pub answers: Option<(&'static str, Output)>,
     /// A program that a command may ask for and that is not there.
     pub lacks: Option<&'static str>,
+    /// Whether a command may run programs, as `doctor` does to ask for their versions.
+    pub runs: bool,
     /// A word of a command of Git that does its work and whose answer is lost, how many of them are answered before, and how it
     /// is lost.
     pub loses: Option<(&'static str, usize, Lost)>,
@@ -174,6 +178,7 @@ impl Disturbed {
             of_git: Vec::new(),
             with_input: Vec::new(),
             git: Vec::new(),
+            contents: Vec::new(),
             took: Vec::new(),
             in_git: Duration::ZERO,
             in_writes: Duration::ZERO,
@@ -201,6 +206,7 @@ impl Disturbed {
             before_refusal: None,
             answers: None,
             lacks: None,
+            runs: false,
             loses: None,
             after_look: None,
             before_push: None,
@@ -412,6 +418,10 @@ impl Host for &mut Disturbed {
         }
         let is_look = args.contains(&"ls-remote");
         self.git.push(command);
+        if args.contains(&"--batch") {
+            let names = String::from_utf8_lossy(stdin).into_owned();
+            self.contents.push((self.locked, names));
+        }
         if is_look && let Some(lost) = self.is_cut {
             self.is_cut = self.is_cut.filter(|_| lost == Lost::Away);
             return Ok(without_a_word());
@@ -484,7 +494,10 @@ impl Host for &mut Disturbed {
         Ok(without_a_word())
     }
 
-    fn run(&mut self, program: &str, _: &[&str], _: &[u8]) -> Result<Output, HostError> {
+    fn run(&mut self, program: &str, args: &[&str], stdin: &[u8]) -> Result<Output, HostError> {
+        if self.runs {
+            return self.host.run(program, args, stdin);
+        }
         assert_eq!(self.lacks, Some(program), "ran {program}");
         failed("run", program)
     }

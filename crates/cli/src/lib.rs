@@ -48,6 +48,7 @@ mod resolve;
 pub mod serve;
 pub mod sessions;
 mod share;
+mod shell;
 mod show;
 mod source;
 pub mod status;
