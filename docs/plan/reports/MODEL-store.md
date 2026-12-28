@@ -8,6 +8,8 @@ REQS: REQ-STORE-007, REQ-CAPTURE-008, REQ-NFR-004, REQ-INST-006
 
 This is the text of the third pass. It has what holds now. Where the rule is not that of the second pass (commit `decdb26c`), the next part says so.
 
+**Checks of the whole, by the lead.** `scripts/gate fast` passes on the newest main (`518c086c`, M4-4a, merged) with the nine lines of `verification/models.txt` applied and not committed. The end-to-end tests (507 passed, none failed) and `nix build` passed one commit of main earlier (`597a4411`). This round changes no product code.
+
 ## What the third pass found
 
 1. **Beside a note of a newer version a store was never packed again.** The text said that such a note stays and nothing is packed. Whoever goes back to an older version, or has an agent whose hook starts an older one, then has a store that only grows, and nothing says so. The model had no such step. With it `AStoreThatGrowsIsPacked` fails after 7 states. Now such a note counts as 0 and is replaced, and so is one that cannot be read for any other reason. That is an exception to FORMATS §6, so it needs your word.
