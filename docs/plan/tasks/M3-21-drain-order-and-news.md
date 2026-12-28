@@ -56,5 +56,14 @@ Acceptance of part 2: each step taken back fails a test that the report names (s
 
 Acceptance of part 1: a test for each that is red before; for 1 one that counts the questions while a commit waits and an agent's turn ends (equal to `dev`'s), for 2 one with the limit made small (the size of a piece is a parameter in the test, or a store in pieces of the real size if that is quick) and one with a damaged entry beside the needed one; the report `docs/plan/reports/M3-21-drain-order-and-news.md` gets a section "Round 2" at its beginning and its older statements that are no longer true are corrected.
 
+## Round 3 (2026-12-28, decided by the architect; the race that pieces F and H found on `main`)
+`install::rewritten::a_squash_has_the_links_of_all` is red in 12 of 80 runs (H) and in 6 of 12 (F): the squash commit gets a fourth link, copied from a temporary commit that was amended. ARCHITECTURE 5.4 forbids it when a real old commit is known, but the rule looks at one batch only.
+
+*Cause, as the architect read it; no trace shows it yet*: `look` lists the queue while the rebase still runs, so the round has the amend pairs of the temporary commits and not the pairs of the rebase. `standings` asks later in the same round whether the worktree is busy. By then the rebase has ended, so the amends are handled alone.
+
+*Rule*: Git runs `post-rewrite rebase` before it removes `rebase-merge` (`rebase-apply` for the other backend). So after `standings`, a round that holds a rewrite of a worktree that is not busy lists the names of the queue once more. If a rewrite of that worktree is there that the round does not have, the worktree counts as busy in this round, and the next round takes all of it together. It costs one listing of a directory, and only in rounds with a rewrite.
+
+*Order of work*: (1) the cause is shown first, by a test with the fake machine or in `core` that has the order without timing and is red on today's code; (2) the model gets a rebase that ends between the listing and the question, with its amends in the queue, and the promise that a temporary commit is no origin when a real one is known; another order that breaks it stops the work and goes to the architect; (3) the code; (4) the squash test 200 times.
+
 ## Out of scope
 A sub-session that a marker named never ends (M7-5 item 106). A session that edits in a worktree from which none of its events came (item 107). A drain that dies at the same transcript every time (D88 "Not closed"). `scan`. The room and the memory of a round (M7-1).
