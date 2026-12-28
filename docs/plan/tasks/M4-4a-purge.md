@@ -111,6 +111,13 @@ j. **Known gaps, to be said in the report and not built**: two damages at once a
 
 Files, beyond the lists above: `crates/cli/src/repair.rs`, `crates/cli/src/repair/**`, `crates/cli/src/doctor/**`, `crates/cli/tests/cli/repair.rs`, `crates/cli/tests/cli/doctor/**`. Evidence: the filtered tests on macOS with both Gits; `scripts/gate fast` on Linux through `scripts/remote` after the last edit; a hand trial with the built binary (an empty loose file beside a whole pack, and a damaged pack beside a whole loose copy under a `.keep`, each with both Gits); the report on top of the report file as "# Round 6, point 10".
 
+## Point 14 (2026-12-28): after the short re-audit of points 11 to 13
+`docs/plan/reviews/M4-4a-purge-audit-round6b.md` (verdict FIX, narrow), with the architect's answers. Together with point 10, in the same report.
+
+a. *Finding 1*: the advice for a pack that only others need (`crates/cli/src/repair/leftovers.rs`) names `git --git-dir=<store> for-each-ref --format='%(refname)'`: Git's default format asks for each object's type and ends with 128 at the first ref whose own commit is only in the refused pack. `HEAD` is in no such list and gets a word of its own. Where the advice says to move a pack out of the store it says to keep it. A test runs the advised command, with both Gits, in a store whose ref's own commit is only in the refused pack, and compares what it prints with the refs that are there; text and `--json`.
+b. *Finding 3*: a test for the sentence that is left out when only others need the pack ("which then says what is lost, if anything is"): the auditor's break `says-verify` must die.
+c. *Finding 2* (**held open, build nothing yet**): two runs of `repair --nothing-running` delete a commit that a ref in the way (D35) or a strange ref under `refs/register/tmp/` named, when the pack that holds it was refused. The rule comes from round 7c of the model `store` and is sent as a follow-up. The auditor's reproduction is `.work/_scratch/audit-m44a-r6/d35.sh` (read it, do not change it).
+
 ## Out of scope
 
 `scrub` (M4-4b), removing anything from a forge's own storage, the agent's session file, `status` and `doctor` beyond the one count.
