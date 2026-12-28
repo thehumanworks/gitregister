@@ -2,6 +2,8 @@ PACKET: M5-8-stats-export
 STATUS: done
 REQS: REQ-QUERY-007, REQ-QUERY-008, REQ-PRIV-004, REQ-PRIV-005 (also touched: REQ-CAPTURE-010, REQ-FORGE-002, REQ-LEDGER-002, REQ-QUERY-004, REQ-QUERY-006, REQ-NFR-005, REQ-NFR-007, REQ-NFR-008, REQ-NFR-009, REQ-STORE-004)
 
+**The lead's own checks on the state for landing, and what was changed after round 5** (one test file, taken over from the hardening work): `docs/plan/reviews/M5-8-fresh-passes.md`.
+
 # Round 5 (2026-12-28): the last fresh pass
 
 No way was found by which a session that is private when a record's sessions are looked up gets into that record. Two faults in what the command says beside its records are corrected; one of them is about privacy. This part counts where the rounds below say something else. Everything ran in a Linux container; macOS was not tried.
