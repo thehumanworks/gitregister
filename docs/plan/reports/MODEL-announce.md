@@ -1,5 +1,18 @@
 MODEL: announce
 
+STATUS: done (a small round, together with round 4 of `sharing`, 2026-12-28: a drain that packs, D102). The gate is red until `verification/models.txt` has the lines of `MODEL-sharing.md`, section 6.
+REQS: REQ-CAPTURE-009, REQ-STORE-007, REQ-PRIV-002
+
+The report is the first section of `MODEL-sharing.md`: section 3 has the trace and the rule, section 4 a trial with `Store.tla`, section 5 the runs and what bites, section 9 the words for packet M3-22 (its point 6 is answered there) and section 10 those for M3-23.
+
+**What changed, in short.** `Announce.tla` has the packing of D102: a hook's drain that has written can find the store due, writes its note, packs, and writes the note again. From about 900 MiB of packs on that takes longer than the 10 seconds for which `repair` waits, and `repair --nothing-running` then takes the drain's directory away. **A drain that goes on in its place after its packing does a round beside that command, and nobody sees it** (new promise `WhoWorksHasItsPlace`, 24 states, no kill, no hour, no wrong word). So without locks it begins a new turn instead, with a new directory, and it ends where the rename of a note finds nothing to rename. The older worlds have the same states as before. D101 changes nothing here.
+
+---
+
+The report of the small round beside 7b of `store`, as it was. Its rows of the README and its lines are in.
+
+MODEL: announce
+
 STATUS: done (a small round beside 7b of `store`: D94 is the text). Nobody asked for it; it can be left out without harm to `Store.tla`.
 REQS: REQ-CAPTURE-009, REQ-STORE-007, REQ-PRIV-002
 
