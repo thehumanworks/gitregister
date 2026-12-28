@@ -17,7 +17,8 @@ Start of a session: if `docs/plan/HANDOFF.md` exists, read it first (it says wha
 | Verification layer (Kani harnesses, mutation survivors) | `verifier` | Opus 5.6, max | Works beside the product in `verification/proofs`; careful, slow work where a wrong bound gives a false sense of safety |
 | Model of a protocol in TLA+, before its packet is implemented | `modeler` | Opus 5.6, max | A fault of design is cheapest before the code exists; the drain that never ended and the `here` list of purge were found after |
 | Black-box tests from the specification | `acceptance-tester` | Opus 5.6, high | Writes end-to-end tests without reading the implementation, so tests and code do not share one misunderstanding |
-| Check a diff against its requirements | `spec-auditor` | Opus 5.6, high, read-only | Cheap, fast scope check before the expensive review |
+| Second and third pass on a complex change | a fresh `implementer` | Opus 5.6, high | Finds and fixes in one go, without the first one's assumptions (DECISIONS D98) |
+| A question that needs reading alone | `spec-auditor` | Opus 5.6, high, read-only | Not a step of every packet |
 | Independent review; hard problems | `scripts/codex` | gpt-6.3-astra, high | A different model finds different bugs; escalation when Opus fails twice |
 
 If the custom agent types are not offered by the Agent tool (they load at session start), spawn `general-purpose` with `model: "opus"` and begin the prompt with: "Read .claude/agents/<name>.md and follow it as your role." The hooks apply to every subagent either way.
@@ -63,7 +64,10 @@ A good packet states the purpose, fixes interfaces across packet boundaries, and
 2. Write the packets. Order them so interfaces land first.
 2a. Model first (DECISIONS D66, the owner's rule of 2026-12-26). For every packet with a protocol, give the sections of ARCHITECTURE and the packet to the `modeler` before the implementer starts: it reviews the model that covers them, changes it or writes a new one, and checks it with TLC. A counterexample is a decision for you: change the rule in ARCHITECTURE (with a DECISIONS entry), then the model, then the packet. Add the model's line to `verification/models.txt` yourself. Only then does the packet go out, with its `## Model` section filled in. A packet whose Model section says "none" needs a reason that an auditor would accept.
 3. For each packet: spawn the agent with the packet path. When it reports, read the report, read the diff yourself (`git status`, `git diff`), run `scripts/gate fast`. A report is a claim, not evidence.
-4. Send the diff to `spec-auditor`. Fix what it finds through a follow-up to the same implementer (SendMessage keeps its context).
+4. Check it by how complex it is (DECISIONS D98, the owner's rule of 2026-12-28):
+   - **Simple** (one place, no protocol, no format): proof that it is right (the tests that would fail without it, the gate, the built binary run by hand) and your own look at its scope. No further agent.
+   - **Complex**: a **pass by a fresh `implementer`** from that checkpoint in the place of a review agent. Commit the checkpoint first. The new agent gets the packet and the code, not the claims of the one before; it looks for what is wrong or missing, writes the failing test and corrects it, and says what it changed. At most three passes on one change, the first implementation included. Stop earlier when a pass changes nothing of weight. What is still open after the third is your decision: narrow the packet, change the design (then the model first), or record it as known.
+   - The `spec-auditor` is for a question that needs reading alone, not a step of every packet.
 5. When behaviour is user-visible, give the requirement IDs (not the code) to `acceptance-tester`.
 6. Accept: commit the packet on `dev` (one commit per packet, message `<packet id>: <what now exists>`, no attribution lines, no push). Save the agent's report as `docs/plan/reports/<packet id>.md` in the same commit.
 7. Milestone review: `scripts/codex review <M> --since <M>-start`. Every blocking or major finding gets a failing test and a fix, or a written rejection.
@@ -76,7 +80,7 @@ A good packet states the purpose, fixes interfaces across packet boundaries, and
 - A requirement is met when a test that names it would fail without the behaviour. `scripts/qa/req-trace.sh --report` shows what is uncovered.
 - Scope creep: new public commands, flags, config keys, file formats or dependencies that no requirement names. Remove or raise to the owner.
 - Signs of a bent rule: a changed test expectation in the same diff as the code it tests, a loosened lint, a new `allow`, a harness bound that got smaller, a new `kani::assume`, a model whose invariant got weaker or whose constants got smaller, a property test that names a model's invariant and asserts less.
-- The model and the code agree: the auditor compares the model's actions with the steps of the code, and the index in `verification/models/README.md` names a property test for every invariant of a landed protocol.
+- The model and the code agree: the fresh pass compares the model's actions with the steps of the code, and the index in `verification/models/README.md` names a property test for every invariant of a landed protocol.
 
 ## Failure handling
 

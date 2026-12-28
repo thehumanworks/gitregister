@@ -30,7 +30,8 @@ Skills (in `.claude/skills/`, also plain Markdown for agents that are not Claude
 - **Architect**: the orchestrating session. Plans, writes packets, reviews, decides. Writes no product code.
 - **Implementer / verifier / acceptance-tester**: work exactly one packet and report. Definitions in `.claude/agents/`.
 - **Modeler**: writes and checks the TLA+ model of a protocol before its packet is implemented, and reports faults of design. Changes no product code.
-- **Spec-auditor**, **codex reviewer** (`scripts/codex`, gpt-6.3-astra): read-only checks.
+- **Fresh pass**: a complex change is worked on again by an implementer with a fresh context, from the committed checkpoint, at most three passes in all (DECISIONS D98). A simple one needs proof that it is right and in scope.
+- **Spec-auditor**, **codex reviewer** (`scripts/codex`, gpt-6.3-astra): read-only checks, where reading alone answers the question.
 
 ## Layout
 

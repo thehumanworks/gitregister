@@ -5,7 +5,9 @@ The owner, 2026-12-28: "Read this project's brain handoff then coordinate all th
 ## What is different here
 
 - The container is Linux, 4 cores, 15 GB of memory, about 60 GB of disk, and yours alone. A run here **is** the Linux run that the handoff asks for: `scripts/remote -- X` runs `X` here. macOS cannot be tried; say so.
-- The first `nix develop -c true` takes 10 to 20 minutes (Kani and Git 2.34.8 are built). Start it in the background at once.
+- The first `nix develop -c true` takes one to a few minutes (Kani and Git 2.34.8 are built). Start it in the background at once.
+- The container runs as root, and root passes over file modes, so nine tests that take rights away from a file fail without a fault in the code (found by piece C). `scripts/gate` and the other scripts drop those two rights by themselves since 2026-12-28 (`scripts/lib/devshell.sh`); merge `main` to have it. Put the same in front of `cargo test`, `nix build` and `nix flake check` that you start yourself: `setpriv --bounding-set=-dac_override,-dac_read_search --inh-caps=-dac_override,-dac_read_search`.
+- The whole CLI test target takes about eight minutes here: filter while working. Independent parts of a slow check may run side by side as long as no test that goes by the clock runs beside them.
 - One heavy cargo or TLC run at a time. `cargo clean` before the disk is full.
 - `docs/plan/kit/` has the scripts that the handoff names under `.work/`; paths in them are the Mac's.
 - `scripts/codex` has no login here. No forge is contacted, and nothing goes to GitLab, Linear or Modal.
@@ -13,14 +15,20 @@ The owner, 2026-12-28: "Read this project's brain handoff then coordinate all th
 ## What a lead does
 
 1. `git fetch origin main '+refs/heads/wip/*:refs/remotes/origin/wip/*'`. Work on the branch that your session names (`claude/…`), started from `origin/main`, with the `wip/pause-1228-…` branch of your piece merged in, if it has one. Read the packet, its newest review and its report ("State at the pause").
-2. You are the architect's deputy for this one piece: you delegate as the `orchestrate` skill says (`implementer`, `modeler`, `spec-auditor`, `acceptance-tester`), read every diff, and run what they claim. Agents may work directly in your checkout, one writer at a time. Small and mechanical corrections may be yours.
+2. You are the architect's deputy for this one piece: you delegate as the `orchestrate` skill says (`implementer`, `modeler`, `acceptance-tester`), read every diff, and run what they claim. Agents may work directly in your checkout, one writer at a time. Small and mechanical corrections may be yours.
 3. Decide what is small and easy to take back, and write it down. Ask the architect's thread only when the answer changes a format, a public command, the specification or another piece; go on with what does not depend on it.
 4. Do not edit `docs/spec/**`, `docs/plan/STATUS.md`, `ROADMAP.md`, `HANDOFF.md`, `required.txt`, `verification/models.txt`, `mutants-accepted.txt` or `README.md`: write the exact text you want there into your report, under "For the architect". (The modeler's lead tries its `models.txt` lines locally and hands them over.)
 5. Commit and push often to your own branch; no attribution lines in the messages. **Open no pull request and do not push `main`**: the owner wants commits straight on `main`, and the architect lands them one at a time.
-6. Ready means: `scripts/gate fast` passes; `cargo build --workspace && cargo test -p e2e --no-fail-fast` passes with `GITREGISTER_TEST_OLD_GIT` as the dev shell sets it; `nix build` passes; a fresh `spec-auditor` has no open finding of weight; a trial by hand with the built binary in a `mktemp -d` repository was made; the newest `origin/main` is merged in and the gate passed after that; the report `docs/plan/reports/<packet>.md` and the review `docs/plan/reviews/<packet>-….md` are committed.
+6. Ready means: `scripts/gate fast` passes; `cargo build --workspace && cargo test -p e2e --no-fail-fast` passes with `GITREGISTER_TEST_OLD_GIT` as the dev shell sets it; `nix build` passes; it was checked as "Checking a change" below says, with nothing of weight open; a trial by hand with the built binary in a `mktemp -d` repository was made; the newest `origin/main` is merged in and the gate passed after that; the report `docs/plan/reports/<packet>.md` is committed, and says what each pass found and changed.
 7. Then send the architect's thread one message: the branch and commit, what passed (with numbers), what is known and open, and that the report has the text for the specification. If the same packet fails twice, say so early.
 
 Keep the owner's attention for results: post in your own thread when the piece is ready or blocked, not in between.
+
+## Checking a change (the owner, 2026-12-28; DECISIONS D98)
+
+- **Simple change**: proof that it is right, and that it is in scope. No further agent.
+- **Complex change**: no review agent. When agent 1 says it is done, commit that as a checkpoint and start a **fresh** `implementer` from it: packet and code, not agent 1's claims; it improves, finds faults and corrects them. At most three passes on one change. The open work from the pause has had its first pass (and audits): it gets one or two fresh passes from here, and where the table below says "audit", such a pass is meant.
+- **Architecture**: a decision about a protocol has its TLA+ model before the code.
 
 ## The pieces
 

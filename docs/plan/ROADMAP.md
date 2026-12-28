@@ -23,7 +23,7 @@ Task packets live in `docs/plan/tasks/`. One packet is one unit of work for one 
 
 1. Architect writes the packets and adds the milestone's MUST requirements to `docs/plan/required.txt` as their packets are accepted.
 2. Implementer (Opus 5.6) works one packet: tests first, then code, then `scripts/gate fast`.
-3. Spec auditor (read-only) checks the packet's diff against its requirements, for packets with behaviour a user can see.
+3. A complex change gets a second and at most a third pass by an implementer with a fresh context, from the committed checkpoint; a simple one needs proof that it is right and in scope (DECISIONS D98).
 4. Architect reviews, runs the gate, commits the packet on `dev`.
 5. Codex (gpt-6.3-astra) reviews the milestone diff; blocking findings become packets.
 6. Architect closes the milestone after `scripts/gate full`.
