@@ -2,7 +2,7 @@
 
 MODEL: store
 
-STATUS: partial. The rule is decided, and the model in the tree has it. On its text the three fast configurations, `Store.purge.full.cfg` and `Store.full.cfg` hold; `Store.ends.full.cfg` held on the text of the first pass. Two things are left, and both are the architect's: a run of `Store.ends.full.cfg`, and the lines of `verification/models.txt`, without which `scripts/gate fast` stays red.
+STATUS: partial. The rule is decided, and the model in the tree has it. On its text all six configurations hold. One thing is left, and it is the architect's: the lines of `verification/models.txt`, without which `scripts/gate fast` stays red.
 REQS: REQ-STORE-007, REQ-PRIV-002, REQ-INST-003, REQ-INST-006
 
 **The answer**
@@ -160,7 +160,7 @@ Four lines have to change with the model, because they name the promise that is 
 fast verification/models/store/Store.tla Store.cfg 190000 TypeOK RefsNameWhatIsThere WhatIsNeededIsNeverDeleted TheRemoteOfARecordIsKnown ReportedIsThere WhoGaveUpWroteNothing AHookNeverWaits QueuedIsNeverLost TheHolderIsAlone NoReaderBesideItsWriter OnlyLeftoversAreRemoved NoTwoGcAtOnce TheStateSaysNoMoreThanTheStore RepairSaysInOrderOnlyWhenItIs AnEntryHasItsSnapshot NoEventKeyWithoutItsCommand ADrainCanPack TheLedgerOnlyMovesForwards ARefOfOthersIsLeftToThem APackWithoutItsIndexStays GcPidIsLeftToGit RepairOfAnOrderedStoreWritesNothing
 fast verification/models/store/Store.tla Store.ends.cfg 30600 TypeOK AHookEnds TheLockComesFree RepairEnds NothingTemporaryStays NoLeftoverStays TheLedgerCatchesUp APurgeIsFinished AWaitingCommandGetsItsTurn AStoppedCommandKeepsNobodyAway AnEventKeyIsNotLeftAlone
 full verification/models/store/Store.tla Store.full.cfg 2760000 TypeOK RefsNameWhatIsThere WhatIsNeededIsNeverDeleted TheRemoteOfARecordIsKnown ReportedIsThere WhoGaveUpWroteNothing AHookNeverWaits QueuedIsNeverLost TheHolderIsAlone NoReaderBesideItsWriter OnlyLeftoversAreRemoved NoTwoGcAtOnce TheStateSaysNoMoreThanTheStore RepairSaysInOrderOnlyWhenItIs AnEntryHasItsSnapshot NoEventKeyWithoutItsCommand ADrainCanPack TheLedgerOnlyMovesForwards ARefOfOthersIsLeftToThem APackWithoutItsIndexStays GcPidIsLeftToGit RepairOfAnOrderedStoreWritesNothing
-full verification/models/store/Store.tla Store.ends.full.cfg 603000 TypeOK AHookEnds TheLockComesFree RepairEnds NothingTemporaryStays NoLeftoverStays TheLedgerCatchesUp APurgeIsFinished AWaitingCommandGetsItsTurn AStoppedCommandKeepsNobodyAway AnEventKeyIsNotLeftAlone
+full verification/models/store/Store.tla Store.ends.full.cfg 619000 TypeOK AHookEnds TheLockComesFree RepairEnds NothingTemporaryStays NoLeftoverStays TheLedgerCatchesUp APurgeIsFinished AWaitingCommandGetsItsTurn AStoppedCommandKeepsNobodyAway AnEventKeyIsNotLeftAlone
 fast verification/models/store/Store.tla Store.purge.cfg 362000 TypeOK RefsNameWhatIsThere WhatIsNeededIsNeverDeleted WhatOthersNamedIsNeverDeleted FinishedHereIsGone WhatIsRefusedIsGone TheRemoteOfARecordIsKnown ReportedIsThere WhoGaveUpWroteNothing AHookNeverWaits QueuedIsNeverLost TheHolderIsAlone NoReaderBesideItsWriter OnlyLeftoversAreRemoved NoTwoGcAtOnce TheStateSaysNoMoreThanTheStore RepairSaysInOrderOnlyWhenItIs OneRepairIsEnough RepairLeavesNothingUnfinished TheLastTraceStays AnEntryHasItsSnapshot NoEventKeyWithoutItsCommand ADrainCanPack TheLedgerOnlyMovesForwards ARefOfOthersIsLeftToThem APackWithoutItsIndexStays GcPidIsLeftToGit RepairOfAnOrderedStoreWritesNothing
 full verification/models/store/Store.tla Store.purge.full.cfg 11030000 TypeOK RefsNameWhatIsThere WhatIsNeededIsNeverDeleted WhatOthersNamedIsNeverDeleted FinishedHereIsGone WhatIsRefusedIsGone TheRemoteOfARecordIsKnown ReportedIsThere WhoGaveUpWroteNothing AHookNeverWaits QueuedIsNeverLost TheHolderIsAlone NoReaderBesideItsWriter OnlyLeftoversAreRemoved NoTwoGcAtOnce TheStateSaysNoMoreThanTheStore RepairSaysInOrderOnlyWhenItIs OneRepairIsEnough RepairLeavesNothingUnfinished TheLastTraceStays AnEntryHasItsSnapshot NoEventKeyWithoutItsCommand ADrainCanPack TheLedgerOnlyMovesForwards ARefOfOthersIsLeftToThem APackWithoutItsIndexStays GcPidIsLeftToGit RepairOfAnOrderedStoreWritesNothing
 ```
@@ -327,11 +327,11 @@ TLC 2.19 from the dev shell, through `scripts/qa/tla.sh one`, two workers, on th
 | `Store.ends.cfg` | 27,583, 77, 57 s | 30,614, 77, 79 s | no error |
 | `Store.full.cfg` | 2,794,335, 101, 178 s (on the Mac) | 2,766,101, 101, 327 s | no error |
 | `Store.purge.full.cfg` | 5,073,542, 151, 314 s (on the Mac) | 11,032,349, 151, 1,555 s, about 200 s of which it stood still for shorter runs | no error |
-| `Store.ends.full.cfg` | 579,174, 112, 1,156 s (on the Mac) | 603,013, 112, 2,348 s, on the text of the first pass and beside other runs | no error; **not run on this text**, which has two worlds more there |
+| `Store.ends.full.cfg` | 579,174, 112, 1,156 s (on the Mac) | 619,845, 112, 3,669 s, beside a gate and the runs of a second modeler (the text of the first pass: 603,013, 112, 2,348 s, beside fewer) | no error |
 
 `Store.full.cfg` has 28,234 states fewer than before, and no world was taken out or made smaller. A strange ref lies in two of its worlds, and `repair` no longer deletes it. So the states are gone in which that ref is gone: `NoLocksRepair` with two kills has 145,845 in the place of 174,077, and `Strangers` 229 in the place of 231. That is the whole difference.
 
-**The limits of the gate.** `Store.ends.full.cfg` is the nearest to the 3,600 s of a line, with 2,348 s beside other work. `Store.purge.full.cfg` took 1,555 s. If the first comes nearer, it can be split without losing anything: `LongWorlds` and `LongRemovals` are two sets already, and no behaviour goes from one world to another, so two configurations check the same as the one.
+**The limits of the gate.** `Store.ends.full.cfg` is the nearest to the 3,600 s of a line. Its last run took 3,669 s on the shared machine, with a longer limit; that would have failed in the full gate. The same model took 2,348 s with less beside it. So until it is split, run the full gate with nothing else on the machine. Part 2 of this round changes these configurations and splits it. `Store.purge.full.cfg` took 1,555 s. The split loses nothing: `LongWorlds` and `LongRemovals` are two sets already, and no behaviour goes from one world to another, so two configurations check the same as the one.
 
 **`APackWithoutItsIndexStays` asks who took the pack.** Only `repair --nothing-running` removes a pack that gets no index, itself or with the `git gc` that it has started, and that `gc` can outlive the command. In the long configuration a person types `repair` without the word while such a `gc` is still at work, and an older Git deletes the packs in that moment (25 states, without locks, two kills). Nothing that a ref needs can go that way, because such a `gc` stops before that when it cannot read all that the refs lead to. So the promise asks with which word that `gc` was started, and not which `repair` is there now. It also lets a `gc` that nobody sees delete the very pack that a person has put back. Each of its clauses is needed: without the one for the pack that was put back it fails after 30 states (`OthersMoved` (session, refused), without locks), without the one for the unseen `gc` after 6 (`UnseenHalf`).
 
@@ -412,7 +412,7 @@ A second modeler with a fresh context took the text of the first pass as a draft
 
 ## Not done, and known gaps
 
-- **`Store.ends.full.cfg` has not run on this text,** only on that of the first pass. The two worlds that are new in it ran one by one and hold.
+- **`Store.ends.full.cfg` can go over the limit of the full gate on a busy machine** (3,669 s against 3,600 s, see "The limits of the gate").
 - **Trials not finished in the first pass:** `OthersSync` without locks (stopped at 2.5 million states, no error until then), and the person who moves the pack out beside a hook.
 - **Not run:** the program, `d35.sh`, cargo, and any test. What the code does is from reading it.
 - **In the model a ref of others leads to one object.** So a ref whose commit is missing *and* whose blob has a damaged file beside it is not there. By the rule there is no command as long as that file is there.
