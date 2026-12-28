@@ -1,6 +1,263 @@
 MODEL: comment
 STATUS: done
-REQS: REQ-FORGE-001, REQ-FORGE-002 (their design)
+REQS: REQ-FORGE-001, REQ-FORGE-002, REQ-PRIV-001 (their design)
+
+# Round 2c, 2026-12-27: what only this clone can have put on the page
+
+S is the held session, A the clone that holds it back, B another clone of the same account. "Alone" means: A has it, and no remote has it as far as A's copies say.
+
+**Result**
+
+| Proposal | Verdict |
+|---|---|
+| 1. A link of any commit | **Holds.** |
+| 2. The same for an entry, known by provider and AI model | **Fails**: two clones take turns. **It holds when the session's line names the entry** by the first 12 digits of its snapshot. |
+| 3. A text changed by hand that has S's digits | **Holds**, with one more case in which `TheLastRunWins` waits for a next run (section 3). |
+
+All three faults of the audit are in the model now, and each fails with the rule as it was built, without anything else going wrong. With the three rules together every promise holds, `ComesToRest` included.
+
+On the way I found a hole in `TheLastRunWins` that was there before this round. §5.11 already allows for it, and the model's promise did not (section 5).
+
+One decision is yours: whether the comment names the entry (section "Needs a decision").
+
+## 1. Links of any commit
+
+**The fault** (16 states). Lists: 1 has the commits x and y, 2 has y and z. S has a link on x and one on z, both only in A.
+
+1. A comments for list 1 and shows S on x. The push brings list 2.
+2. B, which did not see A's comment in time, creates a second one for list 2, from more records than A will count.
+3. A marks S private and runs. The newer text is in the second comment, and S's link on x is not among the request's links any more. So A writes nothing, and S stays on the page.
+
+**The rule holds**, also when both of S's commits leave, when both come, and when one stays.
+
+For the implementer: `Holding::alone` (`crates/core/src/forge/held.rs`) takes the request's commits. It needs those that the comments of its own show as well, which `shown_links` already reads. `Holding.sessions` and `Holding.remotes` have to cover these commits and their sessions, too.
+
+## 2. Entries
+
+**The fault** (11 states when only a message names S; 11 when a remote has S's link and not its entry). A's old text was made from S's entry. After the mark A counts fewer, so A leaves the text.
+
+**As you worded it, it fails.** The session went on in B's clone, so B has an entry of its own, with the same provider and model, and has not shared it either.
+
+1. B writes a comment from its entry. It shows the model.
+2. A marks S private. A has an entry that no remote has, and the text shows a model of S, so A takes B's text for its own and replaces it.
+3. B has more records than A's text and writes its own again. Without end.
+
+`ANewerTextIsLeft` fails after 12 states, `ComesToRest` with a lasso (row 51). This needs no failure and no third clone.
+
+**What holds**: the session's line names the entry that it was made from, by the first 12 digits of the snapshot, for example `capture 3f2a91c04d7e`. Then the rule for links covers entries word for word. The text changes with each new entry anyway, because the number does, so this costs no further write.
+
+Also tried:
+
+| Rule | Result |
+|---|---|
+| The text goes when it reads like the one that A would write if it held nothing back | fails: `HeldIsTakenOff` 16, `ANewerTextIsLeft` 12, and the clones take turns (row 58) |
+| The hidden line says which clone made the text | holds in the world of `Comment.held.cfg` (row 59). I would not take it: it puts a mark of the clone on a public page, needs local state, and is lost with it |
+| An entry is shown only when a remote has it | holds with two runs (459,417 and 350,381 states; runs without end not tried). Two clones with the same ledger would then write different texts, which §5.11 rules out |
+
+## 3. Texts changed by hand
+
+**The fault** (8 states). A person changes S's line in A's comment, and a newer text is in a second one. The changed text has no number, but the run replaces nothing beside a newer text. A line that no longer reads as gitregister's is not found, and S stays.
+
+**The rule holds, and no two clones take turns**: the text that replaces it fits its digest, so the rule cannot meet it again.
+
+**It costs one more exception** (23 states, row 47). It needs a changed first comment, a newer second one, and two runs at once:
+
+1. A replaces the changed text with its own, which is older than the second one. That is what the rule asks for.
+2. B at the same time writes the newer text into the first comment and deletes the second.
+3. A's write lands last. The older text stays until the next run of a clone that has the newer records.
+
+R5 already has this exception for a text that shows a link. I have named it in the header and widened it to changed texts. I see no rule without it: deleting the changed text instead can leave no comment at all.
+
+**Do not widen the rule to every changed text**, although it is simpler. Then the same happens without any held session (22 states, row 60).
+
+## 4. The sentence about `fetch`
+
+Whatever you decide on entries, the advice is wrong when `fetch` cannot help. I checked when there is surely something to fetch: the text there then has a record that A lacks.
+
+| The sentence names `fetch` | Result |
+|---|---|
+| always (`way_out` in parts C and C2) | fails, 11 states: the text is A's own |
+| when the text has more records than A counts, or A holds nothing back here | fails, 12 states: B holds S back, and its text shows S's digits, made from as many records as A has |
+| only when the text was made from more records than A has about the request, those that it holds back included | **holds** (461,657, 353,191 and 304,427 states) |
+
+So there are three cases, and the run can tell them apart:
+
+1. **More records there than A has in all**: "Run 'gitregister fetch origin' to get the others, and then this command again."
+2. **Otherwise, and A holds back a session of these commits**: "It can be this clone's own text, from before it held back a session of these commits. Delete comment 4711 on merge request 7 and run this command again."
+3. **Otherwise the numbers are equal**: "Another clone wrote it from as many records. 'gitregister fetch origin' can bring others." It is no promise, because nothing need be missing.
+
+A text of A's still stays by its number when it was made from a record that it does not show, such as an earlier entry that a later one replaced (row 47). It gives nothing away, and case 2 tells the user what to do.
+
+## 5. The promises
+
+- **`HeldIsTakenOff`, sharper**: links of any commit and entries; and no text that a person changed has the digits of a session of which A has something alone.
+- **`NoEditStays`, new**: when a run ends well, no comment of ours has a text that a person changed, unless the run left a newer one in another comment. §5.11 promised it in words only.
+- **`TheLastRunWins`**: the exception of row 47 is narrower than in round 2. A run is left out only when its text has a record that the clone lacks which took a text off.
+- `ComesToRest`, `ANewerTextIsLeft` and the others are as they were.
+
+What gives something away is judged by the text and not by the rule (`GivesAway`), so a rule that looks for too little fails.
+
+**One more exception for `TheLastRunWins`: a hole that was there before** (20 states, row 23). It needs no held session and no edit by a person. The page has an old first comment and a newer second one, and B's ledger is newer than A's.
+
+1. B runs and leaves both, because the second is newer than what B has.
+2. A runs. The forge's list does not show it the second comment yet, so A sends its older text to the first.
+3. A push comes. B runs again, replaces the first comment with its text for the new list, and goes on to delete the second.
+4. A's write lands between these two. Only A's older text is left, until the next run that ends well.
+
+The model on `dev` fails in the same way (20 states) with `Ledgers = {{"link"}, {"link", "void"}, {"link", "void", "more"}}`, `MaxRuns = 3` and `MaxTrouble = 1`. Its configurations had too few ledgers to show it. My new start page, a changed first comment beside a newer one, brought it out in `Comment.full.cfg`. With the exception, that configuration passes, and so does a chain of four ledgers (2,855,804 states, 3 runs, one thing that goes wrong).
+
+I see no rule that closes it at a fair price. A's write is already on its way when B deletes, and the forge cannot refuse it (D69). Keeping the second comment also after a push would close it (not run), but then two comments can stay for good.
+
+**Nothing changes in §5.11**: "What stays" says that such a list "can leave two comments or the older text until the next run that ends well puts it right". The header now makes the exception for this case only: two runs at once, of which one was not shown a comment of ours. The property test `the_last_run_wins` never has two runs at once, so it does not meet this.
+
+## 6. Property tests for part D
+
+The small forge of part C (`crates/core/tests/small_forge/`) already has the lists [1], [1, 2] and [2, 3], and two entries of S that read the same, one for each clone. It still needs:
+
+- `loses: true` in `WITH_HELD` and `ANYTHING_WITH_HELD`, and a link of S on commit 3 (today all of S is on commit 1);
+- the entry's digits in the line that `make` writes, and entries and links of every commit in `Knows::alone()` and `Text::shows()`;
+- an edit that leaves the text there: one character of S's line changed, or a line added at the end. After `edited()` no digits of S are left.
+
+| Test | What it must show | Row |
+|---|---|---|
+| `a_link_of_a_commit_that_left_goes` (new) | the audit's A, with the newer second comment | 55 |
+| `an_entry_that_only_this_clone_has_goes` (new) | the audit's B; afterwards a clone with one record of its own is not refused | 56 |
+| `another_clones_entry_is_left` (new) | two clones, one session, the same model: neither takes the other's text, and both come to rest | 51 |
+| `an_edit_by_hand_does_not_stay` | also beside a newer second comment: it stays without S's digits, and goes with them | 57, 60, 61 |
+| `what_only_this_clone_knows_goes` | also after the push, with entries, and with a changed text | 41 to 43, 55 to 57 |
+| `clones_do_not_take_turns` | also after the push, and with an entry in each clone | 44, 49 to 51, 58 |
+| `the_last_run_wins` | part C leaves out the runs of other clones that had ended before a text was taken off. Narrower still: only those whose text has a record that the clone which took it off lacks | 47 |
+| `fetch_is_advised_only_when_a_record_is_missing` (new) | in case 1 of section 4 the text has a record that this clone lacks | section 4 |
+
+`the_name_of_the_model_alone_is_no_reason` and `a_link_that_this_clone_does_not_have_is_left` stay as they are.
+
+## 7. Text for §5.11
+
+**The session's line.** In "The comment lists…", after "the session's digits," add:
+
+> the capture that the line was made from (the first 12 digits of its snapshot),
+
+**In place of** "When the comment there shows a link of such a session which this clone has and no remote has, … what only it can have put there.":
+
+> When a comment of its own shows a link or a capture of such a session which this clone has and no remote has, only this clone can have written it: the run replaces that text, or deletes the comment when it is not the one that is kept. The link can be on any commit, also on one that the request does not list any more. A capture is known by its digits; the provider and the name of the AI model are no sign, because another clone in which the session goes on has a capture that reads the same. A comment whose text a person changed goes in the same way when it has the digits of such a session anywhere, of which this clone has a link or a capture that no remote has: its lines can say anything. All this goes before the rules on numbers, also when a newer text is in another comment; a comment of a newer format is left all the same. So a clone that marks a session private takes off the page, at its next run, what only it can have put there (DECISIONS D95).
+
+**In place of** "unless the body is equal it says so, with both numbers and `git register fetch <remote>`.":
+
+> unless the body is equal it says so, with both numbers. When that text was made from more records than this clone has about the request, those that it holds back included, it has some that this clone lacks, and the sentence says to run `git register fetch <remote>` first. Otherwise, when this clone holds back a session of these commits, it can be this clone's own text from before, and the sentence says to delete the comment on the request and to run the command again. Otherwise the numbers are equal, and it says that `fetch` can bring more: nothing need be missing, because the text can be that of a clone that holds a session back and shows its digits.
+
+**In "What stays", in place of** "A link that was shared before its session was marked private stays in a comment that shows it, with the name of the AI model beside it; …":
+
+> A link or a capture that was shared before its session was marked private stays in a comment that shows it; only a run in the clone that marked the session, under the account that wrote the comment, takes off what no remote has. When that run takes away a text that a person changed, while a newer one is in a second comment and another run writes at the same moment, the older text can stay until the next run of a clone that has the newer one's records.
+
+Three small changes go with these:
+
+- The change about `fetch` belongs in the sentence on two comments that stay, too ("deletes only the rest, and says that two stay, with both numbers and `git register fetch <remote>`").
+- "When a comment of its own that stays shows a link of a session that this clone holds back" becomes "a link or a capture".
+- REQ-PRIV-001: the list of the fields that `forge comment` sends gets the capture's digits.
+
+If you decide against naming the capture, leave out the addition to the session's line, "or a capture" everywhere, the sentence that begins with "A capture is known by its digits", and point 2 of D95.
+
+## 8. Text for DECISIONS D95
+
+> **D95. What only this clone can have put on a request goes from it: links on any commit, captures, and texts changed by hand (2026-12-27) — refines D91 point 5**
+>
+> **Found by** the audit of `M5-10a` part B, and tried in the model `comment`, round 2c, before it was built (`docs/plan/reports/MODEL-comment.md`). The model had no push that takes a commit away; it has one now.
+>
+> 1. *A link counts as this clone's own whatever its commit.* D91 point 5 as built looked at the links of the request's present commits only. After a push that took the commit away the link stayed on the page beside a newer second comment.
+> 2. *The line of a session names its capture* by the first 12 digits of the snapshot, and a capture that this clone has and no remote has is a sign like a link. D91 point 5 is right that the name of the AI model is none: two clones in which one session goes on have captures that read the same, and take turns. With the digits the name of the model stays on the page only when a remote has that capture or another clone wrote the text.
+> 3. *A text that a person changed goes when it has the digits of a held session* of which this clone has a link or a capture that no remote has, whatever its lines say, and also beside a newer second comment.
+> 4. *The sentence of `left` says to run `fetch` only when this clone surely lacks a record*: that text was made from more records than this clone has, those held back included. Otherwise a clone that holds a session back is told to delete the comment and to run again, and any other that `fetch` can bring more.
+>
+> `format` stays 1: no version that writes the comment is on `dev`.
+>
+> **What it costs.** Twelve more digits in each session's line. One more case in which the older text can stay until the next run (point 3, with a person's edit, a newer second comment and two runs at once).
+>
+> **Alternatives.** Any text that reads like the one that this clone would write if it held nothing back (fails: a held session stays, and the clones take turns). A mark in the hidden line that says which clone wrote the text (holds, but it is an identifier on a public page and local state that can be lost). An entry shown only when a remote has it (two clones with the same ledger would write different texts). Every text that a person changed goes (loses a newer text without any held session).
+>
+> **Not modelled.** A list of commits that comes back; more than one push; a withdrawn link of a held session; a purge; a clone that stops holding a session back; an identical capture in two clones that no remote has (scope `mixed`, held back in both until `allow`); how a link or a capture is found in a text.
+
+## What changed
+
+Paths are relative to `/Users/tomas/experiments/gitregister/.work/model-comment2`. The model files there were those of `dev` (a83de3c) before this round.
+
+- `verification/models/comment/Comment.tla`: the constants `Leaving` and `Coming` (the push takes a commit away and brings another), entries that a text names, a changed text that can still show everything, the three rules, the sharper promises, one more exception for `TheLastRunWins` (row 23), rows 55 to 61, and every number of the table taken again.
+- `verification/models/comment/*.cfg`: all six have `Leaving` and `Coming`, and all but `Comment.ends.cfg` have `NoEditStays`. `Comment.held.cfg` and `Comment.rest.cfg` have the changing list; in `Comment.said.cfg` each clone can have an entry of its own.
+- `verification/models/README.md`: the rows of `comment` (lines 9 to 20). Take only these: the others there are behind `dev`.
+- `docs/plan/reports/MODEL-comment.md`: this round on top.
+
+Lines for `verification/models.txt`, in place of the six that are there:
+
+```
+fast verification/models/comment/Comment.tla Comment.cfg 406000 TypeOK OneCommentInTheEnd ACommentIsThere TheLastRunWins ANewerTextIsLeft UnchangedSendsNothing ARunCreatesOnce OnlyOursIsReplaced ReportedIsThere NoEditStays
+fast verification/models/comment/Comment.tla Comment.ends.cfg 14300 TypeOK EveryRunEnds
+fast verification/models/comment/Comment.tla Comment.held.cfg 461000 TypeOK OneCommentInTheEnd ACommentIsThere TheLastRunWins ANewerTextIsLeft UnchangedSendsNothing ARunCreatesOnce OnlyOursIsReplaced ReportedIsThere NoEditStays HeldIsTakenOff
+full verification/models/comment/Comment.tla Comment.full.cfg 3440000 TypeOK OneCommentInTheEnd ACommentIsThere TheLastRunWins ANewerTextIsLeft UnchangedSendsNothing ARunCreatesOnce OnlyOursIsReplaced ReportedIsThere NoEditStays
+full verification/models/comment/Comment.tla Comment.rest.cfg 1620000 TypeOK OneCommentInTheEnd ACommentIsThere TheLastRunWins ANewerTextIsLeft UnchangedSendsNothing ARunCreatesOnce OnlyOursIsReplaced ReportedIsThere NoEditStays HeldIsTakenOff ComesToRest
+full verification/models/comment/Comment.tla Comment.said.cfg 1760000 TypeOK OneCommentInTheEnd ACommentIsThere TheLastRunWins ANewerTextIsLeft UnchangedSendsNothing ARunCreatesOnce OnlyOursIsReplaced ReportedIsThere NoEditStays HeldIsTakenOff ComesToRest
+```
+
+## Evidence
+
+`scripts/qa/tla.sh one verification/models/comment/Comment.tla <cfg>`, 2 workers, on the text that is in the copy, no error:
+
+| | Distinct states | Depth | Time |
+|---|---|---|---|
+| `Comment.cfg`: two runs, one thing that goes wrong; no held session | 406,405 | 34 | 66 s |
+| `Comment.ends.cfg`: that a run ends | 14,386 | 23 | 14 s |
+| `Comment.held.cfg`: S with an entry, a link that leaves and one that comes | 461,657 | 24 | 62 s |
+| `Comment.full.cfg`: three runs, ledgers that have diverged; no held session | 3,449,291 | 43 | 5 min 55 s |
+| `Comment.rest.cfg`: S as before, runs without end, `ComesToRest` | 1,628,637 | 67 | 12 min 32 s |
+| `Comment.said.cfg`: a message names S, an entry of its own in each clone, runs without end, `ComesToRest` | 1,761,608 | 67 | 16 min 27 s |
+
+Once by hand, no error. These ran before the exception of row 23 was added, so with a stronger `TheLastRunWins`:
+
+| World | Distinct states | Depth | Time |
+|---|---|---|---|
+| Both commits of S leave the request | 425,224 | 24 | 37 s |
+| Both come, and the commit of another session leaves | 360,480 | 24 | 30 s |
+| One leaves and one stays | 463,494 | 24 | 38 s |
+| A ledger grows once | 3,039,797 | 25 | 4 min 36 s |
+| One session with an entry of its own in each clone; runs without end, with `ComesToRest` | 1,630,302 | 65 | 9 min 41 s |
+| One session with a link of its own in each clone; runs without end, with `ComesToRest` | 1,635,458 | 67 | 9 min 59 s |
+| Three runs and one thing that goes wrong; S has one link, and a message names it | 8,302,206 | 44 | 14 min 26 s |
+| S as in `Comment.held.cfg`, two runs and one thing that goes wrong | 9,764,357 | 35 | 18 min 14 s |
+| The mark of row 59, in the world of `Comment.held.cfg` | 467,086 | 24 | 39 s |
+
+Changes that bite, new or with a new meaning in this round (all rows are in the header of the model). One worker, states of the shortest trace. The rows in which something goes wrong ran again after that exception was added; in the others it cannot matter, because it needs a list that falls short:
+
+| Row | Change | Fails | States |
+|---|---|---|---|
+| 23 | a list that does not show a comment is not excused beside another run | `TheLastRunWins` | 20 |
+| 44 | an entry or a link goes also when a remote has it | `ANewerTextIsLeft` | 12 |
+| 47 | R5's exception is not made for a text that a person changed | `TheLastRunWins` | 23 |
+| 51 | an entry is a sign without its digits | `ANewerTextIsLeft`, `ComesToRest` | 12 |
+| 55 | only links on the present commits are looked for (before D95) | `HeldIsTakenOff` | 16 |
+| 56 | an entry is no sign (before D95) | `HeldIsTakenOff` | 11 |
+| 57 | a changed text stays beside a newer one, whatever digits it has (before D95) | `HeldIsTakenOff` | 8 |
+| 58 | a text goes that reads like the one this clone would write | `ANewerTextIsLeft`, `HeldIsTakenOff`, `ComesToRest` | 12 |
+| 60 | every changed text goes | `TheLastRunWins` | 22 |
+| 61 | a changed text is left like any other | `NoEditStays` | 7 |
+
+## Not done / known gaps
+
+- **How a capture or a link is found in a text** is not in the model. It is the implementer's `shown_links`, and belongs to the tests.
+- **The words of the sentence** (section 4) are checked by a condition that I added in scratch, not by a promise in the model: it is about advice, and no step depends on it.
+- Not modelled: the list in "Not modelled" of D95.
+- Not run again with the rules of this round: pages of one comment, three clones at once, two things that go wrong, two held sessions. They passed in round 2, and the rules change nothing there but what the text of a held session gives away. Row 23 shows that such a pass says nothing beyond its constants.
+- `scripts/gate fast` was not run (no cargo in this round, as you ordered), and nothing was committed.
+
+## Needs a decision
+
+**Does the session's line name the capture?** (section 2)
+
+- **Yes (I recommend it).** The audit's case B is closed, and a clone with little to say is not refused. Cost: `capture 3f2a91c04d7e` in each line, and one more field in the list for REQ-PRIV-001. The digits are of a hash of the redacted capture's manifest, so they give no text away.
+- **No.** Then an entry is no sign (row 56): the name of the AI model stays until the list changes or a clone with more records runs, and the sentence of section 4 is the way out. Rules 1 and 3 hold without it. The model would need the change of row 56, and `HeldIsTakenOff` for links only.
+
+Rules 1 and 3 and the sentence do not depend on this, so part D can begin with them.
+
+## Out-of-scope observations
+
+A run cleans the comment of one request. After `private S` every request whose comment shows S needs a run of its own, and nothing tells the user which ones. A sentence in the guide would do.
 
 # Round 2b, 2026-12-27: an entry that a remote has without a link of this request
 

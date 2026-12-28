@@ -50,8 +50,8 @@ What follows from them:
 - **Not started:** `check` (M5-5), the second half of `scan` (M3-7b), `scrub` (M4-4b), and the packets of M7.
 - A built binary of today's product code: `.work/_architect/bin-stack13/bin/gitregister`.
 - `verification/models.txt` has 48 configurations (6 `comment`, 11 `purge`, 6 `Drain`, 5 `Announce`, 14 `sharing`, 6 `store`).
-- Decisions run to D97. **D95 is reserved** (not written) for the comment model's round 2c. **D96 point 7 is reserved** for what cures a damaged loose copy (store round 7b). Next free: D98.
-- `docs/plan/tasks/M7-5-hardening.md` has items 1 to 119. Next free: 120.
+- Decisions run to D97. D95 is written (the comment model's round 2c). **D96 point 7 is reserved** for what cures a damaged loose copy (store round 7b). Next free: D98.
+- `docs/plan/tasks/M7-5-hardening.md` has items 1 to 120. Next free: 121.
 - Estimate given to the owner on 2026-12-27 (low confidence): the three demo commands on `dev` between 29 December and 1 January; the whole tool about 10 to 17 January.
 
 ## 4. Work in flight when the session paused
@@ -62,8 +62,8 @@ Agents of the old session cannot be resumed from a new session. For each item, s
 |---|---|---|---|---|---|
 | `purge` (M4-4a) | Round 6, points 1 to 9 reported and audited **FIX (narrow)** (`docs/plan/reviews/M4-4a-purge-audit-round6.md`, with the architect's answers); points 11, 12 and 13 were with the implementer; **point 10 is not written** (waits for store round 7b, and must also answer findings 1 and 4 of that audit) | `.work/accept-m44a` (`d61ec9f`) | `.work/_architect/m44a-r6.patch` | `docs/plan/tasks/M4-4a-purge.md`, "Round 6" | Finish points 11 to 13; when round 7b is in, decide D96 point 7 and write point 10; then acceptance, hand trial (case E with both Gits), land |
 | Store model, round 7b | Running | `.work/model-store` (`37f6a4b`) | none yet | Brief below | Its report gives: D94 point 6 as gated text, `models.txt` lines, sentences for ARCHITECTURE §5.1 step 5 and the §5.5 sentence of D93, and the rule that cures a damaged loose copy |
-| `forge comment` (M5-10a) | Parts A to C2 reported; C2 audited **PASS with notes** (`docs/plan/reviews/M5-10a-partC2-audit.md`, with the architect's answers: three tests, the known gaps and a `--json` member for a comment that the run created and left all go into part D); **part D is not written** (waits for the decision of section 12) | `.work/accept-m510a` (`2e296b5`) | `.work/_architect/m510a-partC2.patch` | `docs/plan/tasks/M5-10a-forge-comment.md`, "Part C2" | Decide section 12, write D95 and part D; then acceptance on a fresh copy, the hand trial on the scratch project, delete the project, land |
-| Comment model, round 2c | **Reported at the pause, not landed** | `.work/model-comment2` (`530a069`) | `.work/_architect/model-comment-r2c.patch` (9 files) | Its report: `docs/plan/reports/MODEL-comment.md` in the copy, "Round 2c" on top | One decision first (section 12); then copy `Comment.tla` and its six `.cfg` files into the main tree, take only lines 9 to 20 of the copy's `verification/models/README.md`, put the six lines of section 12 into `verification/models.txt`, run `scripts/qa/tla.sh fast`, write D95 from the report's section 8 and §5.11 from its section 7, write part D of the packet from its section 6, commit, push, and give part D to an implementer |
+| `forge comment` (M5-10a) | Parts A to C2 reported; C2 audited **PASS with notes** (`docs/plan/reviews/M5-10a-partC2-audit.md`); **part D (points 33 to 39) is written and was with the implementer** | `.work/accept-m510a` (`2e296b5`) | `.work/_architect/m510a-partC2.patch` | `docs/plan/tasks/M5-10a-forge-comment.md`, "Part D" | Get part D; re-audit; acceptance on a fresh copy of today's `dev`; the hand trial on the scratch project; delete the project; land |
+| Comment model, round 2c | **Landed on `dev`** (D95) | none needed | `.work/_architect/model-comment-r2c.patch` | `docs/plan/reports/MODEL-comment.md`, "Round 2c" | Nothing; the three configurations of the full gate run with `scripts/qa/tla.sh full` |
 | `transcript --fetch` (M4-5a) | Round 3 reported partial: D93 point 6 done; **D93 point 5 has no form** and went to the sharing model | `.work/m45a` (`0235953`) | `.work/_architect/m45a-r3.patch`; the proposed `-v -v` form: `.work/_architect/m45a-r3-verbose-form.patch` | `docs/plan/tasks/M4-5a-on-demand.md`, "After round 3" | After the sharing round: decide the form, write it into D93 point 5, §5.5, §7.1; implementer; re-audit; **rebase onto the purge only after the purge has landed**; land |
 | Sharing model, round on the fetch on demand | Just started | `.work/model-sharing` (`37f6a4b`) | none yet | Brief below | Recommendation between Git's `want` line and a fetch by commit ID, with promises and property tests |
 | `stats`, `export` (M5-8) | Rounds 1, 2 audited FIX (narrow); round 3 (9 points) was with the implementer | `.work/m58` (`e10139f`) | `.work/_architect/m58-r2.patch` | `docs/plan/tasks/M5-8-stats-export.md`, "Round 3" | Get round 3; re-audit; the Linux gate alone; acceptance, hand trial, land with what is owed (section 6) |
@@ -72,7 +72,7 @@ Agents of the old session cannot be resumed from a new session. For each item, s
 **The three model briefs**, for a fresh `modeler` if the rounds did not report:
 
 - *Store, round 7b* (`verification/models/` of the store; DECISIONS D94, D96 whole): D94 point 6 as gated text; whether the model near `Store.tla` line 444 lets a person's word remove `gc.pid`; a words-check of the D94 sentences; and for D96 the rule that cures a damaged loose copy beside a whole packed one, with promises and biting changes. The candidate (the modeler's own, **not decided**): `repair` runs its `git gc` also when it found an object missing or damaged (today it skips it: `!seen.is_whole` in `crates/cli/src/repair.rs`), looks at the store once more, and repeats a failed gc with `--prune=never`. `git prune-packed` must appear as a change that fails (it can delete the last whole copy; trials `pp1.sh`, `pp3.sh`, `pp4.sh` in `.work/_scratch/model-store/round7b/real/`). Also: what a `--prune=never` gc means for a waiting removal (it must not count as the removal's gc), whether a gc beside a missing object can make anything worse, the case without locks, property tests by name, paste-ready sentences for §5.1 and D96 point 7.
-- *Comment, round 2c*: reported, see the table and section 12; no fresh modeler is needed unless the decision of section 12 changes a rule.
+- *Comment, round 2c*: landed (section 12); no modeler is needed.
 - *Sharing, the fetch on demand*: the brief is in DECISIONS D93, "Point 5 has no form yet". Model "look, fetch, judge" with a remote whose session ref moves, goes away (a purge there: tombstone first, ref after) or comes back between connections, from the audit's four starting states (`docs/plan/reviews/M4-5a-audit-round2.md`). Promises: only what was judged is kept or shown; no unjudged object stays without a ref; nothing purged at the remote comes back; the command ends. Check the facts about Git with both Gits and protocol 0 and 2. Do not hand the modeler a preferred answer.
 
 ## 5. The queue after that
@@ -167,24 +167,11 @@ The owner's `flake.nix` (`pkgs.tlaplus` and tools), `.gitignore`, `Cargo.toml` a
 - Never done: a real ssh remote; signing with a real key (tests never use a key of the machine's user); a real run of Antigravity or Cursor; the M6-4 end-to-end test for the Antigravity import; a real agent reading history back with this tool; `curl` against a real forge with real `Link` headers.
 - The demo kit is `.work/_architect/demo/` (`DEMO.md`, `world1` to `world5`, `setup_demo.py`, `capture.sh`, `gitlab_test.sh`, `build_page.py`). The forge trial's world is `.work/_architect/forge-trial/` (its `bin/glab` wrapper; run in `world/tinycache`; range `fe24f7c..HEAD`; record `docs/plan/reviews/M5-9-real-gitlab-trial.md`).
 
-## 12. The comment model's round 2c, as reported (claims of the modeler; the architect has not run TLC on them)
+## 12. After the pause was first written (2026-12-28)
 
-- **A link of any commit** (D91 point 5 widened): holds. The rule as built fails after 16 states, as in the audit of part B.
-- **A text changed by hand that shows the held session's digits**: holds; it adds one case in which the promise `TheLastRunWins` waits for a next run. Not to be widened to every changed text.
-- **An entry known by provider and AI model: fails** (two clones take turns after 12 states: the session went on in another clone, whose entry reads the same). **It holds when the session's line in the comment names the entry** by the first 12 digits of its snapshot (for example `capture 3f2a91c04d7e`).
-- **The advice to run `fetch`** in parts C and C2 is wrong in one case (the text is this clone's own); section 4 of the report has the three cases with their sentences.
-- An older hole in `TheLastRunWins` (two runs at once, the forge's list did not show one of them the newer comment) is named as an exception; §5.11 says it already under "What stays".
-- Out of scope, worth an M7-5 item: after `private <session>` every request whose comment shows the session needs a run of its own, and nothing tells the user which ones.
+The session stayed open and went on. What changed, newest last; `docs/plan/STATUS.md` has the same:
 
-**The decision that is open (the architect's):** does the session's line name the entry? The modeler recommends yes: it closes the audit's case B; it costs 12 more digits a line, a change of the comment's text (so of its format: look at FORMATS and at what an older comment then is), and one more field in the list of what is sent (REQ-PRIV-001). With no, the name of the AI model stays and a new sentence tells the user to delete the comment by hand. The architect leaned to yes and had not read sections 7 and 8 of the report when the session paused. Proposals 1 and 3 and the `fetch` sentence do not depend on it.
-
-Lines for `verification/models.txt`, in place of the six `comment` lines that are there:
-
-```
-fast verification/models/comment/Comment.tla Comment.cfg 406000 TypeOK OneCommentInTheEnd ACommentIsThere TheLastRunWins ANewerTextIsLeft UnchangedSendsNothing ARunCreatesOnce OnlyOursIsReplaced ReportedIsThere NoEditStays
-fast verification/models/comment/Comment.tla Comment.ends.cfg 14300 TypeOK EveryRunEnds
-fast verification/models/comment/Comment.tla Comment.held.cfg 461000 TypeOK OneCommentInTheEnd ACommentIsThere TheLastRunWins ANewerTextIsLeft UnchangedSendsNothing ARunCreatesOnce OnlyOursIsReplaced ReportedIsThere NoEditStays HeldIsTakenOff
-full verification/models/comment/Comment.tla Comment.full.cfg 3440000 TypeOK OneCommentInTheEnd ACommentIsThere TheLastRunWins ANewerTextIsLeft UnchangedSendsNothing ARunCreatesOnce OnlyOursIsReplaced ReportedIsThere NoEditStays
-full verification/models/comment/Comment.tla Comment.rest.cfg 1620000 TypeOK OneCommentInTheEnd ACommentIsThere TheLastRunWins ANewerTextIsLeft UnchangedSendsNothing ARunCreatesOnce OnlyOursIsReplaced ReportedIsThere NoEditStays HeldIsTakenOff ComesToRest
-full verification/models/comment/Comment.tla Comment.said.cfg 1760000 TypeOK OneCommentInTheEnd ACommentIsThere TheLastRunWins ANewerTextIsLeft UnchangedSendsNothing ARunCreatesOnce OnlyOursIsReplaced ReportedIsThere NoEditStays HeldIsTakenOff ComesToRest
-```
+- The purge audit of round 6 came in (FIX, narrow): section 4, first row.
+- The forge comment audit of part C2 came in (PASS with notes): section 4.
+- **Round 2c of the model `comment` is landed on `dev`**, and the decision is made: the session's line names its capture by 12 digits (**D95**, written; ARCHITECTURE §5.11 and FORMATS §8 changed, `createdId` new). The architect ran the three fast configurations of the model, not the three of the full gate.
+- **Part D of `forge comment`** (points 33 to 39 of the packet) is written and was sent to the implementer of this session. A fresh session starts a fresh `implementer` on it, in `.work/accept-m510a`, from the packet's section "Part D" and the patch `.work/_architect/m510a-partC2.patch`.

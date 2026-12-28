@@ -1204,9 +1204,27 @@ Item 86 is the code's alone (a failure is remembered for the whole drain, where 
 
 **Consequences.** Packet `M4-8` is rewritten (smaller: no announcement of a removal). `M4-4a` lands as it is: its test `without_locks_a_purge_of_what_is_not_here_is_finished` expects status 0 and no file and changes with `M4-8`; until then a purge without locks can say "finished" over the first trace. `M2-9` and `M3-22` get a section each. `scrub` and `check --policy transcripts --fetch` fetch a transcript as `transcript --fetch` does, and D93 point 4 says nothing of them: `M4-4b` and `M5-5` take the rule of point 6 as it stands when they are built.
 
+## D95. What only this clone can have put on a request goes from it: links on any commit, captures, and texts changed by hand (2026-12-28; refines D91 point 5)
+
+**Found by** the audit of `M5-10a` part B (findings 1, 2 and 6), and tried in the model `comment`, round 2c, before it was built (`docs/plan/reports/MODEL-comment.md`). The model had no push that takes a commit away; it has one now.
+
+1. *A link counts as this clone's own whatever its commit.* D91 point 5 as built looked at the links of the request's present commits only. After a push that took the commit away the link stayed on the page beside a newer second comment (16 states).
+2. *The line of a session names its capture* by the first 12 digits of the ID of the snapshot that the line was made from, and a capture that this clone has and no remote has is a sign like a link. D91 point 5 is right that the name of the AI model is none: two clones in which one session goes on have captures that read the same, and take turns (12 states). With the digits, the name of the model stays on the page only when a remote has that capture or another clone wrote the text.
+3. *A text that a person changed goes when it has the digits of a held session* of which this clone has a link or a capture that no remote has, whatever its lines say, and also beside a newer second comment. Not every changed text: that loses a newer text without any held session (22 states).
+4. *The sentence of `left` says to run `fetch` only when this clone surely lacks a record*: that text was made from more records than this clone has about the request, those that it holds back included. Otherwise a clone that holds back a session of these commits is told to delete the comment and to run again, and any other that `fetch` can bring more.
+5. *Not from the model, decided with it:* `--json` names a comment that this run created and that stays beside the one it is about (`createdId`, FORMATS §8), because the text says so and the document could not (audit of part C2, finding 3).
+
+`format` stays 1: no version that writes the comment is on `dev`.
+
+**What it costs.** Twelve more digits in each session's line, on a page that others read: they say nothing of a capture's content but let somebody who has the whole capture see that it is this one, as the session's digits do for the session. One more case in which the older text can stay until the next run (point 3: a person's edit, a newer second comment and two runs at once). After `private <session>` every request whose comment shows the session needs a run of its own, and nothing says which ones (M7-5 item 120).
+
+**Alternatives.** Any text that reads like the one that this clone would write if it held nothing back (fails: a held session stays, and the clones take turns). A mark in the hidden line that says which clone wrote the text (holds, but it is an identifier on a public page and local state that can be lost). An entry shown only when a remote has it (two clones with the same ledger would write different texts). Every text that a person changed goes (see point 3). Not naming the capture: the name of the AI model then stays, and the user is told to delete the comment by hand.
+
+**Not modelled.** A list of commits that comes back; more than one push; a withdrawn link of a held session; a purge; a clone that stops holding a session back; an identical capture in two clones that no remote has (scope `mixed`, held back in both until `allow`); how a link or a capture is found in a text (the tests' matter). An older hole in the promise `TheLastRunWins` is now named in the model's header: two runs at once, of which one was not shown a comment of ours, can leave only the older text until the next run that ends well; §5.11 says so under "What stays", and no rule closes it at a fair price because the forge cannot refuse a write that is on its way (D69). The architect ran the three fast configurations (406,405, 14,386 and 461,657 states) and not the three of the full gate.
+
 ## D96. A pack that Git refuses is tried beside nothing, and the walk reads what it walks (2026-12-27)
 
-D95 is kept for the round 2c of the model `comment`, which is at work.
+D95 was written the day after, from round 2c of the model `comment`.
 
 **Found by** the audit of M4-4a, round 5 (`docs/plan/reviews/M4-4a-purge-audit-round5.md`, finding 1 and case B), with both Gits: all objects loose and in one good pack without its index, one loose blob empty. `index-pack` compares each object with the copy that the store has and stops at the damaged one ("cannot read existing object info"), so the good pack counted as refused. `git rev-list --objects` only asks whether a blob is there, so the walk of D90 succeeded, and `repair --nothing-running` removed the pack: the session's transcript was gone. A `git gc` that is killed between its two renames leaves exactly this pack beside the loose copies. D90 as I wrote it was met to the letter.
 
