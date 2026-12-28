@@ -53,13 +53,22 @@ impl Drop for Running {
     }
 }
 
-/// Sends a signal to a process, or to a group, which has a `-` before its number. False when there is none. The signal `0`
-/// only asks.
-pub fn signal(name: &str, process: &str) -> bool {
-    let script = "kill -s \"$1\" -- \"$2\" 2> /dev/null";
+/// The command that sends a signal to a process, or to a group, which has a `-` before its number. It fails when there is
+/// none. The signal `0` only asks.
+///
+/// Most shells need the `--` before a group. The one of busybox, which is `/bin/sh` in the sandbox of Nix, takes it for a
+/// process that is not there: it sends the signal and fails. So the shell is asked first, about itself.
+pub fn kill(name: &str, process: &str) -> Command {
+    let script = "if kill -s 0 -- $$; then kill -s \"$1\" -- \"$2\"; else kill -s \"$1\" \"$2\"; fi 2> /dev/null";
     let mut command = Command::new("/bin/sh");
     command.envs([crate::support::ceiling()]);
-    let sent = command.args(["-c", script, "sh", name, process]).status();
+    command.args(["-c", script, "sh", name, process]);
+    command
+}
+
+/// Sends a signal like `kill`. False when there is no such process or group.
+pub fn signal(name: &str, process: &str) -> bool {
+    let sent = kill(name, process).status();
     sent.is_ok_and(|status| status.success())
 }
 
