@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use e2e::{
     Agent, Format, Json, Program, Repo, Sandbox, Started, copy_program, eventually, hook_commands,
-    next_second, put_program, text,
+    kill_group, next_second, put_program, text,
 };
 
 /// The hooks that `init` installs (REQ-INST-001).
@@ -1378,11 +1378,7 @@ fn a_git_that_never_answers_ends_with_the_group_of_its_hook() {
         || read().ends_with('\n').then_some(()),
         read,
     );
-    // The program and not a shell's own `kill`: shells do not agree on how a group is written.
-    let group = format!("-{}", hook.id());
-    let mut kill = std::process::Command::new("kill");
-    kill.args(["-s", "KILL", "--", &group]);
-    assert!(kill.status().expect("`kill` starts").success());
+    assert!(kill_group(hook.id()));
     hook.wait();
     assert_all_ended(&stalled, 1);
 }

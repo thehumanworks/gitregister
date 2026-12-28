@@ -10,7 +10,7 @@ use std::fs::File;
 use std::time::{Duration, Instant};
 
 use e2e::killing::{Step, killing_git};
-use e2e::{Json, Repo, Sandbox, Started, Store, Transcript, session_id};
+use e2e::{Json, Repo, Sandbox, Started, Store, Transcript, kill_group, session_id};
 
 fn transcript(repo: &Repo, session: &str) -> Transcript {
     Transcript::new("my-agent", session)
@@ -188,14 +188,8 @@ fn a_lock_that_stays_busy_ends_in_a_message() {
 /// a Git that it started goes on alone.
 fn kill(program: &mut Started, group: bool) {
     if group {
-        let target = format!("-{}", program.id());
-        // An error only says that the group has ended already.
-        // The program and not a shell's own `kill`: shells do not agree on how a group is written.
-        let sent = std::process::Command::new("kill")
-            .args(["-s", "KILL", "--", &target])
-            .stderr(std::process::Stdio::null())
-            .status();
-        drop(sent);
+        // False only says that the group has ended already.
+        kill_group(program.id());
     }
     program.kill();
 }
