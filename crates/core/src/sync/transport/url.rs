@@ -99,6 +99,7 @@ fn with_shown_urls(words: &str) -> String {
         let before_scheme = before.trim_end_matches(is_of_scheme);
         let from = rest.strip_prefix(before_scheme).unwrap_or_default();
         let (scheme, address) = from.split_once("://").unwrap_or_default();
+        let (slashes, address) = at_slashes(scheme, address);
         // A quote can also be a part of a password.
         let end = address.find(|char: char| char.is_ascii_whitespace() || "/?#".contains(char));
         let authority = end.and_then(|end| address.get(..end)).unwrap_or(address);
@@ -112,7 +113,7 @@ fn with_shown_urls(words: &str) -> String {
         let end = address.find(ends_url).unwrap_or(address.len());
         let (address, after) = address.split_at_checked(end).unwrap_or_default();
         all.push_str(before_scheme);
-        all.push_str(&shown_url(&[scheme, "://", address].concat()));
+        all.push_str(&shown_url(&[scheme, "://", slashes, address].concat()));
         rest = after;
     }
     all.push_str(rest);
@@ -142,6 +143,17 @@ fn at_password(path: &str) -> Option<(&str, &str)> {
 fn scheme_of(address: &str) -> Option<(&str, &str)> {
     let (scheme, rest) = address.split_once("://")?;
     scheme.chars().all(is_of_scheme).then_some((scheme, rest))
+}
+
+/// Each `/` too many behind the `://` of a scheme, and the address behind them. curl takes up to three for two, and logs in to
+/// the host that follows. Git reads a path without a host in some, and there the login stands all the same. Behind `file` a
+/// path on this machine begins with one.
+fn at_slashes<'a>(scheme: &str, rest: &'a str) -> (&'a str, &'a str) {
+    let address = match scheme {
+        "file" => rest,
+        _ => rest.trim_start_matches('/'),
+    };
+    (rest.strip_suffix(address).unwrap_or_default(), address)
 }
 
 /// The schemes of which Git itself reads the whole URL. It decodes it first, and only a `/` ends the host then.
@@ -210,10 +222,11 @@ fn at_address(url: &str) -> (&str, &str) {
 /// of the address of which this one is what is left.
 fn shown_address(address: &str, had_name: bool) -> (String, bool) {
     if let Some((scheme, rest)) = scheme_of(address) {
+        let (slashes, rest) = at_slashes(scheme, rest);
         let (authority, path) = at_path(scheme, rest);
         let host = without_user(authority, at_host(authority));
         let host = host.split(['?', '#']).next().unwrap_or_default();
-        let start = [scheme, "://"].concat();
+        let start = [scheme, "://", slashes].concat();
         let shown = match without_bad_port(host) {
             Some(name) => [&start, name].concat(),
             None => {

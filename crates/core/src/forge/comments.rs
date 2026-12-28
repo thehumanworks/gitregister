@@ -5,7 +5,7 @@
 
 use super::mark::number as digits;
 use super::question::{NotUnderstood, list, number, paged, value};
-use super::{Project, host_name, server_host};
+use super::{Project, is_gitlab};
 use crate::ids::CommitId;
 use crate::json::Json;
 use crate::message::{self, Said};
@@ -62,7 +62,7 @@ pub fn request_number(given: &str) -> Option<u64> {
 /// What the environment of a pipeline says of the request that it runs for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Pipeline<'a> {
-    /// The server: `GITHUB_SERVER_URL`, an address, or `CI_SERVER_HOST`, a host.
+    /// The server: `GITHUB_SERVER_URL`, an address, or what [`super::server_of_gitlab`] gives.
     pub server: Option<&'a str>,
     /// The project that the request is in: `GITHUB_REPOSITORY` or `CI_MERGE_REQUEST_PROJECT_PATH`.
     pub project: Option<&'a str>,
@@ -87,11 +87,10 @@ impl Project {
             Forge::GitLab => request_number,
         });
         let number = number.ok_or(NoNumber::None)?;
-        let server = pipeline.server.and_then(match self.forge {
-            Forge::GitHub => server_host,
-            Forge::GitLab => host_name,
+        let is_here = pipeline.server.is_some_and(|server| match self.forge {
+            Forge::GitHub => self.is_on(server),
+            Forge::GitLab => is_gitlab(server, &self.host, self.is_web),
         });
-        let is_here = server.as_ref() == Some(&self.host);
         let project = pipeline.project.unwrap_or_default();
         match is_here && project.eq_ignore_ascii_case(&self.path) {
             true => Ok(number),

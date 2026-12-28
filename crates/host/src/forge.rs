@@ -162,12 +162,12 @@ impl fmt::Display for ForgeError {
             ),
             ForgeError::TooLarge { host } => write!(
                 f,
-                "an answer of {host} is larger than {} MiB, so it was not read. Check with register.forge that this host is the forge it is taken for",
+                "an answer of {host} is larger than {} MiB, so it was not read. Check with register.<remote>.forge or register.forge that this host is the forge it is taken for",
                 MAX_ANSWER_BYTES / (1024 * 1024)
             ),
             ForgeError::HeadTooLarge { host } => write!(
                 f,
-                "the headers of an answer of {host} are larger than {} KiB, so it was not read. Check with register.forge that this host is the forge it is taken for",
+                "the headers of an answer of {host} are larger than {} KiB, so it was not read. Check with register.<remote>.forge or register.forge that this host is the forge it is taken for",
                 MAX_HEAD_BYTES / 1024
             ),
             ForgeError::Host(error) => {

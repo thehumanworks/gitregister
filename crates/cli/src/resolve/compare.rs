@@ -4,10 +4,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use register_core::ids::CommitId;
+use register_host::Host;
 use register_host::transport::is_partial_clone;
-use register_host::{Host, Repo};
 
-use super::ask::{Ask, lines};
+use super::ask::{Ask, Ended, MOST_FAILURES, is_refused, lines};
 use super::printed::{
     Change, Paths, changes, reached_in_changes, reached_in_patches, without_text,
 };
@@ -52,10 +52,6 @@ const NOT_SEARCHED: &str = "No candidates were looked for";
 const NO_PATCHES: &str =
     "Git makes no patch of the commits that would be compared. 'git show' of one of them says why";
 
-/// How often Git can fail before no more commits are looked at. It has an end because Git can refuse thousands of them, for a
-/// setting, and is started again after each.
-const MOST_FAILURES: usize = 500;
-
 /// Why a commit cannot be compared with others.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Obstacle {
@@ -82,7 +78,9 @@ impl Obstacle {
             Obstacle::TooLarge => "the change is too large",
             Obstacle::NoText => "a part of the change is not text to Git",
             Obstacle::NoPatch => "Git makes no patch of the change",
-            Obstacle::NotReached => "Git failed on too many commits, and no more were looked at",
+            Obstacle::NotReached => {
+                "Git failed 500 times, on 250 commits or more, and no more were looked at; a setting that Git refuses can be the cause"
+            }
         }
     }
 }
@@ -104,8 +102,7 @@ pub struct Comparison {
     /// The commits by the ID of their patch.
     same: BTreeMap<String, BTreeSet<CommitId>>,
     uncompared: BTreeMap<CommitId, Uncompared>,
-    /// Whether Git has listed the files of a commit, and whether it has made a patch, as far as anybody knows: it may do so for
-    /// one that was not asked about.
+    /// Whether Git has listed the files of a commit, and whether it has made a patch.
     has_list: bool,
     has_patch: bool,
     /// Every commit that was looked at.
@@ -139,7 +136,7 @@ impl Comparison {
         let here = match code.objects(names) {
             Ok(here) => here,
             // `cat-file` refuses some settings for a diff too.
-            Err(_) if is_refused(code)? => {
+            Err(_) if is_refused(code, &CHANGED_FILES)? => {
                 self.not_searched = Some(format!("{NOT_SEARCHED}: {NO_PATCHES}"));
                 return Ok(self.not_searched.clone());
             }
@@ -218,45 +215,61 @@ impl Comparison {
     ) -> Result<Listed, String> {
         let mut alike = BTreeMap::new();
         let mut lacks_directories = false;
+        // Whether they were asked for, of the commits on which Git failed.
+        let mut failed = BTreeSet::new();
+        let (mut first, others): (Vec<_>, Vec<_>) =
+            ids.iter().cloned().partition(|id| asked.contains(id));
         // In a partial clone Git fails for the directories that nobody fetched, and not for one damaged commit.
-        let most_failures = if is_partial { 1 } else { MOST_FAILURES };
         let ask = Ask {
             command: &CHANGED_FILES,
             reached: reached_in_changes,
-            most_failures,
+            most_failures: if is_partial { 1 } else { MOST_FAILURES },
         };
-        ask.each(code, ids, &mut |_, ids, answer| {
-            self.has_list |= answer != Err(Obstacle::NoPatch);
-            let printed = match answer {
-                Ok(printed) => printed,
-                Err(Obstacle::NoPatch | Obstacle::NotReached) if is_partial => {
-                    lacks_directories = true;
-                    return Ok(());
+        loop {
+            let ended = ask.each(code, &first, &others, &mut |_, ids, answer| {
+                let printed = match answer {
+                    Ok(printed) => printed,
+                    Err(Obstacle::NoPatch | Obstacle::NotReached) if is_partial => {
+                        lacks_directories = true;
+                        return Ok(());
+                    }
+                    Err(why) => {
+                        match why {
+                            Obstacle::TooLarge => self.has_list = true,
+                            _ => failed.extend(ids.iter().map(|id| asked.contains(id))),
+                        }
+                        ids.iter().for_each(|id| self.leave(id.clone(), why, None));
+                        return Ok(());
+                    }
+                };
+                for (id, change) in changes(printed).ok_or_else(|| not_understood("diff-tree"))? {
+                    self.has_list = true;
+                    if asked.contains(&id) {
+                        self.paths.insert(change.paths.clone());
+                        self.asked.insert(id, change);
+                    } else if self.paths.contains(&change.paths) {
+                        alike.insert(id, change);
+                    }
                 }
-                Err(why) => {
-                    ids.iter().for_each(|id| self.leave(id.clone(), why, None));
-                    return Ok(());
-                }
-            };
-            for (id, change) in changes(printed).ok_or_else(|| not_understood("diff-tree"))? {
-                if asked.contains(&id) {
-                    self.paths.insert(change.paths.clone());
-                    self.asked.insert(id, change);
-                } else if self.paths.contains(&change.paths) {
-                    alike.insert(id, change);
-                }
+                Ok(())
+            })?;
+            match ended {
+                Ended::Refused => return Ok(Listed::Nothing),
+                _ if lacks_directories => return Ok(Listed::LacksDirectories),
+                Ended::All => break,
+                Ended::WithoutTheOthers => first.clear(),
             }
-            Ok(())
-        })?;
-        Ok(match self.has_list || ids.is_empty() {
-            _ if lacks_directories => Listed::LacksDirectories,
+        }
+        // Git has listed nothing when it failed on those asked about and on others, and not when they change nothing.
+        Ok(match self.has_list || failed.len() < 2 {
             true => Listed::Changes(alike),
             false => Listed::Nothing,
         })
     }
 
     /// Reads the patches of `alike`, and of the commits asked for that have none yet and may have one equal to that of a linked
-    /// commit. The answer is no when Git has made none at all.
+    /// commit. One of `alike` needs none when Git made none of the commits asked for with the same paths. The answer is no when
+    /// Git has made none at all.
     fn read_patches_of<H: Host>(
         &mut self,
         code: &mut Code<'_, H>,
@@ -279,9 +292,8 @@ impl Comparison {
         let waiting: Vec<(CommitId, Change)> = waiting
             .map(|(id, change)| (id.clone(), change.clone()))
             .collect();
-        // Those come first: when Git fails too often, they are the ones without which nothing is found.
-        let mut ids: Vec<CommitId> = waiting.iter().map(|(id, _)| id.clone()).collect();
-        ids.extend(alike.keys().cloned());
+        let mut first: Vec<CommitId> = waiting.iter().map(|(id, _)| id.clone()).collect();
+        let mut others: Vec<CommitId> = alike.keys().cloned().collect();
         alike.extend(waiting);
         if is_partial && !alike.is_empty() {
             let files: BTreeSet<&String> = alike.values().flat_map(|one| &one.files).collect();
@@ -294,23 +306,41 @@ impl Comparison {
                 self.leave(id, Obstacle::LacksFiles, Some(change.paths));
             }
         }
-        ids.retain(|id| alike.contains_key(id));
+        first.retain(|id| alike.contains_key(id));
+        others.retain(|id| alike.contains_key(id));
+        let is_none = first.is_empty() && others.is_empty();
         let ask = Ask {
             command: &PATCHES,
             reached: reached_in_patches,
             most_failures: MOST_FAILURES,
         };
-        ask.each(code, &ids, &mut |code, ids, answer| {
-            self.has_patch |= answer != Err(Obstacle::NoPatch);
-            match answer {
-                Ok(printed) => self.read_patches(code, ids, printed, &alike),
+        while ask.each(
+            code,
+            &first,
+            &others,
+            &mut |code, ids, answer| match answer {
+                Ok(printed) => {
+                    self.has_patch = true;
+                    self.read_patches(code, ids, printed, &alike)
+                }
                 Err(why) => {
+                    self.has_patch |= why == Obstacle::TooLarge;
                     self.leave_all(ids, why, &alike);
                     Ok(())
                 }
+            },
+        )? == Ended::WithoutTheOthers
+        {
+            first.clear();
+            // Without any patch they are asked about all the same: they tell a setting that Git refuses from a damaged commit.
+            if self.has_patch {
+                let made = self.asked.iter();
+                let made = made.filter(|(id, _)| self.patches.contains_key(id));
+                let made: BTreeSet<&Paths> = made.map(|(_, change)| &change.paths).collect();
+                others.retain(|id| alike.get(id).is_some_and(|one| made.contains(&one.paths)));
             }
-        })?;
-        Ok(ids.is_empty() || self.has_patch)
+        }
+        Ok(is_none || self.has_patch)
     }
 
     /// Reads the IDs of these patches of `ids`.
@@ -378,13 +408,6 @@ fn ends<H: Host>(code: &mut Code<'_, H>, ids: &[CommitId]) -> Result<Vec<CommitI
     let printed = code.answer("rev-list", &without_parents, &lines(ids))?;
     let ends: Option<Vec<CommitId>> = printed.lines().map(CommitId::new).collect();
     ends.ok_or_else(|| not_understood("rev-list"))
-}
-
-/// Whether Git compares nothing here, whatever the commit is.
-fn is_refused<H: Host>(code: &mut Code<'_, H>) -> Result<bool, String> {
-    let output = code.machine().git(Repo::Code, &CHANGED_FILES, b"");
-    let output = output.map_err(|error| advice::of_host(&error, code.program()))?;
-    Ok(output.status != 0)
 }
 
 fn is_partial<H: Host>(code: &mut Code<'_, H>) -> Result<bool, String> {

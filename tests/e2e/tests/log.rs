@@ -730,3 +730,69 @@ fn arguments_that_are_refused() {
         assert_eq!(repo.register(&["log", range]).ok().out(), "", "{range}");
     }
 }
+
+// REQ-QUERY-002, REQ-INST-005: a repository that was just made has nothing to list, which is no mistake of the person. A name
+// that was typed and names nothing is one, also there.
+#[test]
+fn the_log_of_a_branch_without_a_commit() {
+    const NOTHING: &str = "There is no commit on this branch yet, so there is nothing to list.\n";
+    with_each_git(|git| {
+        let sandbox = Sandbox::plain(git);
+        for format in [Format::Sha1, Format::Sha256] {
+            let repo = sandbox.empty_repo(&format!("{format:?}"), format);
+            repo.register(&["init"]).ok();
+            let is_empty = |args: &[&str]| {
+                let args = [&["log"], args].concat();
+                let run = repo.register(&args);
+                assert_eq!((run.ok().out(), run.err()), (NOTHING.into(), "".into()));
+                let json = repo
+                    .register(&[&args[..], &["--json"]].concat())
+                    .ok()
+                    .json();
+                assert_eq!(json.at("commits").items().len(), 0);
+                for name in ["rangeIsCut", "mayBeIncomplete", "hasMore", "queueNotRead"] {
+                    assert_eq!(json.at(name).canonical(), "false", "{name}");
+                }
+            };
+            for args in [
+                &[][..],
+                &["HEAD"],
+                &["-n", "3"],
+                &["--agent-only"],
+                &["--no-agent"],
+            ] {
+                is_empty(args);
+            }
+            for range in ["main", "HEAD~3..HEAD", "nope", "@", "-x"] {
+                let args = ["log", "--", range];
+                let run = repo.register(&args);
+                run.refused(2).says(&format!("'{range}'"));
+                run.says(" There is no commit on this branch yet.\n");
+                let json = repo
+                    .register(&["log", "--json", "--", range])
+                    .status(2)
+                    .json();
+                assert_eq!(json.keys(), ["error"], "{range}");
+            }
+
+            // Another branch has commits and this one has none.
+            repo.commit("One");
+            assert_eq!(repo.register(&["log"]).ok().out().lines().count(), 1);
+            repo.git(&["checkout", "-q", "--orphan", "new"]);
+            is_empty(&[]);
+            assert_eq!(
+                repo.register(&["log", "main"]).ok().out().lines().count(),
+                1
+            );
+
+            // A branch whose ref is damaged has commits that nobody finds.
+            repo.git(&["checkout", "-q", "main"]);
+            repo.register(&["log", "nope"])
+                .refused(2)
+                .hides("no commit on this branch");
+            std::fs::write(repo.git_dir().join("refs/heads/main"), "").unwrap();
+            let run = repo.register(&["log"]);
+            run.refused(2).hides("no commit on this branch");
+        }
+    });
+}

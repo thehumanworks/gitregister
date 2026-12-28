@@ -311,3 +311,52 @@ fn a_hook_that_the_shared_directory_lacks_goes_into_the_configuration() {
     assert!(captures(&second));
     expect(&second.run(&["doctor"]), "git hooks", "ok", "3 in ", None);
 }
+
+// REQ-INST-004: `core.hooksPath` was set after `init`, as other tools do. `uninstall` takes the lines from where `init` put
+// them, and says where Git looks now and what of gitregister is there.
+#[test]
+fn uninstall_says_where_git_looks_for_hooks_now() {
+    let none = "and gitregister has none there.";
+    let left = "and not all of gitregister were removed there, as said above.";
+    let gone = "and those of gitregister there were removed too.";
+    // With lines in the other directory too, which another repository put there.
+    for (has_lines, options, what) in [
+        (false, &[][..], none),
+        (true, &[][..], left),
+        (true, &["--shared-hooks"][..], gone),
+    ] {
+        let world = World::new();
+        world.ok(&["init", "--hooks", "files", "--no-agents"]);
+        let shared = world.dir.at("shared");
+        fs::create_dir(&shared).unwrap();
+        if has_lines {
+            for name in HOOKS {
+                fs::copy(world.hook(name), format!("{shared}/{name}")).unwrap();
+            }
+        }
+        world.git(&["config", "core.hooksPath", &shared]);
+        let out = world.ok(&[&["uninstall"], options].concat());
+        for name in HOOKS {
+            assert!(!fs::exists(world.hook(name)).unwrap(), "{out}");
+        }
+        let line = format!("  Git looks for hooks in {shared} today (core.hooksPath), {what}");
+        let lines: Vec<&str> = out
+            .lines()
+            .filter(|l| l.contains("core.hooksPath"))
+            .collect();
+        assert_eq!(lines, [line], "{out}");
+        // The second time nothing goes from the repository's own directory, and nothing is said.
+        assert!(!world.ok(&["uninstall"]).contains("core.hooksPath"));
+    }
+
+    let world = World::new();
+    world.ok(&["init", "--hooks", "files", "--no-agents"]);
+    world.git(&["config", "core.hooksPath", ""]);
+    let out = world.ok(&["uninstall"]);
+    let line = "\n  core.hooksPath is \"\" today, which leads nowhere from here.\n";
+    assert!(out.contains(line), "{out}");
+    // Where nobody set it since, there is nothing to say.
+    let world = World::new();
+    world.ok(&["init", "--hooks", "files", "--no-agents"]);
+    assert!(!world.ok(&["uninstall"]).contains("core.hooksPath"));
+}

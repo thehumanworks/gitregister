@@ -14,7 +14,7 @@ use crate::install::step::{Done, Step};
 use crate::install::{File, Manner, own_program, take_lock_to_install};
 use crate::machine::Machine;
 use crate::output::{Answer, Status, object};
-use crate::place::{StoreState, enter, store_state};
+use crate::place::{StoreState, enter, in_the_way, store_state};
 use crate::view::text;
 use crate::words::repeated;
 
@@ -177,21 +177,6 @@ fn understand(asked: &Asked<'_>) -> Result<Wishes, String> {
         },
         agents,
     })
-}
-
-/// The words for it when the place of the store has pieces of a deleted register, which the Git of a drain made again. They
-/// can be of records, so `init` leaves them (ARCHITECTURE section 5.9).
-fn in_the_way(machine: &mut impl Machine, layout: &Layout, program: &str) -> Option<String> {
-    let store = layout.store();
-    let mut has_pieces = false;
-    let seen = machine.visit_dir(&store, &mut |_, _| {
-        has_pieces = true;
-        false
-    });
-    let is_so = seen.is_ok() && has_pieces && machine.has_no_store(layout) == Ok(true);
-    is_so.then(|| format!(
-        "what is left of a deleted register is in the way, in {store:?}, so nothing was changed. '{program} uninstall --delete-data' removes it; then run '{program} init' again."
-    ))
 }
 
 /// Creates the store unless it is there.
