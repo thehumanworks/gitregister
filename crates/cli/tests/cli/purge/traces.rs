@@ -432,11 +432,14 @@ fn abc_4_a_clone_that_sent_it_late_remembers_the_remote() {
 #[test]
 fn abc_5_nothing_comes_back_with_a_fetch_that_crosses_the_purge() {
     let two = Two::sharing("all", gits()[0].clone());
-    two.b.did(SESSION, MARKER, 1, "HEAD");
-    two.sync(&two.b, &[], 0);
     let one = &two.a;
+    // Only a transcript of a session that this clone captured too is fetched. Its own is there, so that nothing is pushed.
+    one.did(SESSION, &format!("{MARKER} of a"), 2, "HEAD");
+    two.sync(one, &[], 0);
+    two.b.did(SESSION, &format!("{MARKER} of b"), 1, "HEAD");
+    two.sync(&two.b, &[], 0);
     one.ok(&["fetch"]);
-    assert!(one.led_to().is_empty());
+    assert!(!one.holds(&format!("{MARKER} of b")));
     let saved = [
         (one.register(), one.dir.at("saved")),
         (two.remote.clone(), one.dir.at("saved.git")),
@@ -448,7 +451,7 @@ fn abc_5_nothing_comes_back_with_a_fetch_that_crosses_the_purge() {
     two.sync_on(&mut machine, &[], 0);
     let locks = machine.locked;
     drop(machine);
-    assert!(locks > 1 && one.holds(MARKER));
+    assert!(locks > 1 && one.holds(&format!("{MARKER} of b")));
     for number in 1..=locks {
         for (from, to) in &saved {
             crate::copy(to, from);
@@ -504,7 +507,7 @@ fn abc_6_a_merge_that_was_killed_halfway_leaves_the_remote_known() {
     if has(LEDGER) && has(KEPT_LEDGER) {
         by_hand(one, &["update-ref", "-d", KEPT_LEDGER]);
     }
-    let done = two.purge(one, 0);
+    let done = purge_after_a_cut_merge(&mut two.machine(one), SESSION);
     assert_eq!(results(&done), ended("origin", "done"));
     assert!(!has_session(&two.remote));
 }

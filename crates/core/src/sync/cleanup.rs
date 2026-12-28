@@ -51,7 +51,7 @@ fn clean(state: &SessionState, tree: &Tree) -> Cleanup {
         Tree::Absent => return Cleanup::Keep,
         // Whatever the tree holds (FORMATS section 4).
         _ if state.purged() => return Cleanup::DeleteRef,
-        Tree::Newer | Tree::Invalid => return Cleanup::Keep,
+        Tree::Newer | Tree::Invalid | Tree::Unread => return Cleanup::Keep,
         Tree::Holds(held) => held,
     };
     let is_kept = |id: &&SnapshotId| !state.scrubbed().contains(*id);
@@ -83,7 +83,7 @@ pub fn kept_older(before: &Ledger, merged: &Ledger, refs: &BTreeMap<SessionId, T
             let replaced = replaced_now(before, merged, state);
             replaced.intersection(held).count()
         }
-        Some(Tree::Absent | Tree::Newer | Tree::Invalid) | None => 0,
+        Some(Tree::Absent | Tree::Newer | Tree::Invalid | Tree::Unread) | None => 0,
     };
     merged.sessions().iter().map(of).sum()
 }
@@ -115,7 +115,7 @@ pub fn removed_by_tombstones(merged: &Ledger, refs: &BTreeMap<SessionId, Tree>) 
             let scrubbed = state.scrubbed().iter();
             scrubbed.filter(|id| held.contains(*id)).count()
         }
-        Some(Tree::Newer | Tree::Invalid) => usize::from(state.purged()),
+        Some(Tree::Newer | Tree::Invalid | Tree::Unread) => usize::from(state.purged()),
     };
     merged.sessions().iter().map(of).sum()
 }

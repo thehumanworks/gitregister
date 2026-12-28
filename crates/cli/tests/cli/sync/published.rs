@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use register_cli::sync::published::{Standings, find};
+use register_core::event::RemoteName;
 use register_core::sync::commits::Standing;
 
 use super::*;
@@ -20,7 +21,8 @@ fn ask(
 ) -> (Standings, usize) {
     let mut machine = Disturbed::on(Counted::new(of, git_program).host());
     let layout = of.layout();
-    let found = find(&mut &mut machine, &layout, asked, heads, "gitregister").unwrap();
+    let own = (&RemoteName::new("origin").unwrap(), heads);
+    let found = find(&mut &mut machine, &layout, asked, own, "gitregister").unwrap();
     (found, machine.git.len())
 }
 
@@ -92,6 +94,64 @@ fn a_commit_is_published_local_or_neither() {
             let (found, _) = ask(&of, &git_program, &asked, &[]);
             assert_eq!(found.commits[&commit(&base)], Standing::Local);
             assert_eq!(found.commits[&commit(&under_tag)], Standing::Other);
+        }
+    }
+}
+
+// REQ-SYNC-004, REQ-PRIV-001: what only a tracking branch of another remote reaches is work that is elsewhere, for a remote whose
+// name begins like the own one too. A branch of the own remote, a tag and what nothing reaches say nothing, and what is
+// published or on a branch here is that.
+#[test]
+fn a_commit_that_only_another_remote_has_is_elsewhere() {
+    for git_program in gits() {
+        for format in ["sha1", "sha256"] {
+            let of = Fixture::new(format);
+            let base = of.id("HEAD");
+            let make = |name: &str| child(&of, name, &[&base]);
+            for (name, to) in [
+                ("origin", "refs/remotes/origin/*"),
+                ("origin/stream", "refs/remotes/origin/stream/*"),
+                ("fork", "refs/remotes/fork/*"),
+                ("aside", "refs/aside/*"),
+            ] {
+                let key = format!("remote.{name}.fetch");
+                let refspec = format!("+refs/heads/*:{to}");
+                git(&of.code, &["config", &key, &refspec]);
+            }
+            let mut expected = BTreeMap::new();
+            for (name, standing) in [
+                ("refs/remotes/origin/x", Standing::Other),
+                ("refs/remotes/origin/stream/x", Standing::Elsewhere),
+                ("refs/remotes/fork/deep/x", Standing::Elsewhere),
+                ("refs/remotes/gone/x", Standing::Elsewhere),
+                ("refs/aside/x", Standing::Elsewhere),
+                ("refs/tags/x", Standing::Other),
+            ] {
+                let commit_there = make(name);
+                let tip = child(&of, "more", &[&commit_there]);
+                git(&of.code, &["update-ref", name, &tip]);
+                expected.insert(commit(&commit_there), standing);
+            }
+            expected.insert(commit(&make("lost")), Standing::Other);
+            let (here, there) = (make("here"), make("there"));
+            for (id, standing) in [(&here, Standing::Local), (&there, Standing::Published)] {
+                expected.insert(commit(id), standing);
+                let tip = child(&of, "both", &[id]);
+                let name = format!("refs/remotes/fork/{}", &tip[..9]);
+                git(&of.code, &["update-ref", &name, &tip]);
+            }
+            git(&of.code, &["branch", "topic", &here]);
+            // Where a clone puts the first branch of a remote, and one that is gone.
+            for (from, to) in [("fork", "deep/x"), ("origin", "gone")] {
+                let (from, to) = (
+                    format!("refs/remotes/{from}/HEAD"),
+                    format!("refs/remotes/{from}/{to}"),
+                );
+                git(&of.code, &["symbolic-ref", &from, &to]);
+            }
+            let asked = expected.keys().cloned().collect();
+            let (found, _) = ask(&of, &git_program, &asked, &[commit(&there)]);
+            assert_eq!(found.commits, expected);
         }
     }
 }

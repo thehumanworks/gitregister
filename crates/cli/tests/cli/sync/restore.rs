@@ -134,6 +134,7 @@ fn a_state_that_is_no_longer_current_is_not_put_back() {
 #[test]
 fn what_others_recorded_comes_back_too() {
     let two = in_step(gits()[0].clone());
+    two.b.knows_the_transcripts(&two.remote);
     let before = two.refs();
     mirror(&two);
     let one = two.sync(&two.b, &["--restore"], 0);
@@ -224,6 +225,7 @@ fn a_ledger_with_a_session_of_mixed_scope_waits_for_allow() {
         two.a.did("codex:2", "two", 1, "HEAD");
         two.sync(&two.a, &[], 0);
         two.sync(&two.b, &[], 0);
+        two.b.knows_the_transcripts(&two.remote);
         let before = two.refs();
         assert_eq!(before.len(), 3);
         mirror(&two);
@@ -374,6 +376,7 @@ fn a_decision_about_one_session_does_not_keep_the_others() {
     two.a.did("codex:2", "two", 1, "HEAD");
     two.sync(&two.a, &[], 0);
     two.sync(&two.b, &[], 0);
+    two.b.knows_the_transcripts(&two.remote);
     mirror(&two);
     // Only what the store keeps of the remote has the transcripts.
     let b = two.b.code.clone();
@@ -398,6 +401,7 @@ fn what_others_decide_during_a_restore_holds() {
     two.a.did("codex:2", "two", 1, "HEAD");
     two.sync(&two.a, &[], 0);
     two.sync(&two.b, &[], 0);
+    two.b.knows_the_transcripts(&two.remote);
     let old = two.session_on_remote("codex:1").unwrap();
     mirror(&two);
     let mut machine = two.machine(&two.b);
@@ -425,6 +429,7 @@ fn a_ledger_that_is_back_is_named_when_the_rest_is_refused() {
     let two = in_step(gits()[0].clone());
     let ledger = two.refs()[0].clone();
     assert_eq!(ledger.0, LEDGER_REF);
+    two.b.knows_the_transcripts(&two.remote);
     mirror(&two);
     let script = "case \"$1\" in refs/register/sessions/*) exit 1;; esac";
     two.hook("update", script);

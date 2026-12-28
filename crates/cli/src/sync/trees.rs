@@ -65,7 +65,7 @@ pub(super) fn is_clean(merged: &Ledger, trees: &Trees, id: &SessionId) -> bool {
 }
 
 /// The keys of the sessions that a ledger knows, by ID.
-pub(super) fn keys(sessions: &[SessionState]) -> BTreeMap<&SessionId, &SessionKey> {
+fn keys(sessions: &[SessionState]) -> BTreeMap<&SessionId, &SessionKey> {
     let keys = sessions.iter().map(SessionState::session);
     keys.map(|session| (session.id(), session)).collect()
 }

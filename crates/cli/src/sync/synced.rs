@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use register_core::event::RemoteName;
-use register_core::ids::{CommitId, SessionId};
+use register_core::ids::{CommitId, SessionId, SessionKey};
 use register_core::ledger::Ledger;
 use register_core::sync::consent::Changed;
 use register_core::sync::transport::{Remote, Seen};
@@ -15,6 +15,7 @@ use super::receive::{Outcome, Received};
 use super::removal::Waited;
 use super::sent::Sent;
 use super::stop::Stop;
+use super::tracking::Branch;
 
 /// How the sending half ended for a remote.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,6 +100,8 @@ pub struct Synced {
     /// What the remote took, or would get in a dry run.
     pub sent: Sent,
     pub held: Vec<Held>,
+    /// The branch of another remote that has the commits for which a session is held back, of those that no branch here has.
+    pub elsewhere: BTreeMap<SessionKey, Branch>,
     /// What else a person should know, a sentence each.
     pub notes: Vec<String>,
     /// What became of the deletions that waited for it.
@@ -137,6 +140,7 @@ impl Synced {
             is_shallow: false,
             sent: Sent::default(),
             held: Vec::new(),
+            elsewhere: BTreeMap::new(),
             notes: Vec::new(),
             waited: Vec::new(),
             stands_on: None,

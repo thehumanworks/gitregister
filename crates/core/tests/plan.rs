@@ -1131,4 +1131,63 @@ fn what_goes_to_a_remote_is_drafted_on_its_ledger() {
     assert_eq!(Draft::sessions(at(AT)).import(run()).stream(), None);
 }
 
+// REQ-SYNC-005, REQ-LEDGER-001, REQ-NFR-007: the remote's commit is the first parent and what was accepted last the second, and the
+// commit is made also when the remote has every record already. A record of a newer format goes with the others. Every other draft
+// without a record makes none.
+#[test]
+fn a_join_has_both_as_parents_also_without_a_new_record() {
+    let record = link('1', AT);
+    let commit = "5".repeat(40);
+    let newer = format!("{{\"commit\":\"{commit}\",\"t\":\"link\",\"v\":2}}");
+    let newer_path = format!("links/55/{commit}/{}", hex_digest(newer.as_bytes()));
+    let ledger = |records: &[(&str, &[u8])]| {
+        let files = [&[("format", LEDGER_FORMAT)], records].concat();
+        let leaves = files.into_iter().map(|(path, bytes)| Leaf {
+            path,
+            mode: MODE_FILE,
+            content: Content::Bytes(bytes),
+        });
+        Ledger::read(leaves).unwrap()
+    };
+    let (path, bytes) = (record.path(), record.encode());
+    let (known, unknown) = ((path, bytes), (&newer_path[..], newer.as_bytes()));
+    let last_ledger = ledger(&[known, unknown]);
+    let sha256 = CommitId::new(&"b".repeat(64)).unwrap();
+    let start = |first: &CommitId, second: &CommitId| {
+        format!(
+            "feature done\ncommit refs/register/tmp/12-34-5/ledger\nmark :1\nauthor {WHO} {AT} +0000\ncommitter {WHO} {AT} +0000\ndata 8\npublish\n\nfrom {}\nmerge {}\n",
+            first.as_str(),
+            second.as_str(),
+        )
+    };
+    let file = |(path, bytes): (&str, &[u8])| {
+        let head = format!("M 100644 inline {path}\ndata {}\n", bytes.len());
+        [head.as_bytes(), bytes, b"\n"].concat()
+    };
+    for (theirs, last) in [(id('2'), id('3')), (sha256.clone(), sha256.clone())] {
+        for (there, added) in [
+            (ledger(&[known, unknown]), vec![]),
+            (ledger(&[known]), vec![unknown]),
+            (ledger(&[unknown]), vec![known]),
+        ] {
+            let last = (last.clone(), last_ledger.clone());
+            let start = start(&theirs, &last.0);
+            let join = Draft::join((theirs.clone(), &there), last, at(AT));
+            assert_eq!(join.parent(), Some(&theirs));
+            let import = join.import(run());
+            let files: Vec<u8> = added.iter().flat_map(|one| file(*one)).collect();
+            let end = b"get-mark :1\ndone\n";
+            let expected = [start.as_bytes(), &files, end].concat();
+            assert_eq!(import.stream().unwrap(), expected);
+            let written = format!("{}\n", id('9').as_str());
+            let written = import.written(written.as_bytes()).unwrap();
+            // The tree of the first parent and these paths are the union.
+            let paths: Vec<&str> = added.iter().map(|(path, _)| *path).collect();
+            assert_eq!(written.added(), paths);
+        }
+    }
+    let nothing = Draft::ledger(Some(id('2')), at(AT), []);
+    assert_eq!(nothing.import(run()).stream(), None);
+}
+
 const WHO: &str = "gitregister <gitregister@localhost>";

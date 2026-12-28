@@ -222,6 +222,13 @@ impl Fixture {
             .collect()
     }
 
+    /// Keeps the transcripts that a repository has as those of `origin`, as `transcript --fetch` leaves them. No `sync` asks for one
+    /// that only others captured.
+    fn knows_the_transcripts(&self, of: &str) {
+        let all = "+refs/register/sessions/*:refs/register/remotes/origin/sessions/*";
+        git(self.store(), &["fetch", "-q", of, all]);
+    }
+
     /// Writes a program, by a process of its own: Linux does not start a file that is open for writing.
     pub fn script(&self, path: &str, script: &str) {
         let write = "mkdir -p \"${2%/*}\" && printf '%s' \"$1\" > \"$2\" && chmod +x \"$2\"";

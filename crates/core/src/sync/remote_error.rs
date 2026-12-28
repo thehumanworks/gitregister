@@ -52,6 +52,15 @@ impl Reason {
         }
     }
 
+    /// Whether a run that only fetches can find this, so that one that found nothing wrong has taken it back. Whether the remote
+    /// takes a push, and whether a commit can be signed, only a run that pushes can tell.
+    pub fn is_of_fetch(self) -> bool {
+        match self {
+            Reason::Invalid | Reason::Replaced | Reason::Missing | Reason::Incomplete => true,
+            Reason::Refused | Reason::Unsigned => false,
+        }
+    }
+
     fn parse(word: &str) -> Option<Reason> {
         Reason::ALL
             .into_iter()

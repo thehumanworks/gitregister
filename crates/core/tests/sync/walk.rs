@@ -96,14 +96,23 @@ fn open(session: &SessionKey, ledger: &Ledger, states: &States) -> Result<bool, 
     }
 }
 
-/// The commits of the links of a session that count, with whether one counts on the remote too.
-fn work(session: &SessionKey, world: &World) -> Vec<(CommitId, bool)> {
+/// The commits of the links of a session that count, with whether one counts on the remote too, and whether the remote has any link
+/// of the pair.
+fn work(session: &SessionKey, world: &World) -> Vec<(CommitId, bool, bool)> {
     let of_session = |ledger: &Ledger| {
         let mut pairs = ledger.pairs();
         pairs.retain(|pair| pair.session() == session);
         pairs
     };
     let there = of_session(&world.remote);
+    let known: BTreeSet<&CommitId> = world
+        .remote
+        .records_under("")
+        .filter_map(|(_, stored)| match stored.known()?.body() {
+            Body::Link(link) if link.session() == session => Some(link.commit()),
+            _ => None,
+        })
+        .collect();
     let mut work = Vec::new();
     for pair in of_session(&world.local) {
         let mut there = there.iter().filter(|one| one.commit() == pair.commit());
@@ -111,7 +120,9 @@ fn work(session: &SessionKey, world: &World) -> Vec<(CommitId, bool)> {
         for link in pair.links() {
             let same =
                 |one: &LogicalLink| (one.kind(), one.origin()) == (link.kind(), link.origin());
-            work.push((pair.commit().clone(), there.iter().any(same)));
+            let commit = pair.commit();
+            let is_known = known.contains(commit);
+            work.push((commit.clone(), there.iter().any(same), is_known));
         }
     }
     work
@@ -130,10 +141,11 @@ fn gate(session: &SessionKey, world: &World) -> Result<(), Why> {
     let (mut is_shared, mut unpublished) = (false, BTreeSet::new());
     for one in [session].into_iter().chain(line) {
         let may_go = open(one, ledger, &world.states).is_ok();
-        for (commit, there) in work(one, world) {
-            let is_published = standing(&commit) == Standing::Published;
-            is_shared |= there || (may_go && is_published);
-            if may_go && !is_published {
+        for (commit, there, is_known) in work(one, world) {
+            // A link of a pair that the remote knows goes wherever the commit is now.
+            let is_eligible = is_known || standing(&commit) == Standing::Published;
+            is_shared |= there || (may_go && is_eligible);
+            if may_go && !is_eligible {
                 unpublished.insert(commit);
             }
         }
@@ -146,11 +158,16 @@ fn gate(session: &SessionKey, world: &World) -> Result<(), Why> {
     let all = [session].into_iter().chain(&above);
     let commits = all
         .flat_map(|one| work(one, world))
-        .map(|(commit, _)| commit);
-    let pending = commits.filter(|commit| standing(commit) == Standing::Local);
-    match pending.collect::<BTreeSet<_>>().len() {
+        .map(|(commit, ..)| commit);
+    let pending = commits.filter(|commit| standing(commit).is_pending());
+    let pending: BTreeSet<CommitId> = pending.collect();
+    let mut standings = pending.iter().map(standing);
+    match pending.len() {
         0 => Ok(()),
         _ if allowed => Ok(()),
+        commits if standings.all(|one| one == Standing::Elsewhere) => {
+            Err(Why::PendingElsewhere(commits))
+        }
         commits => Err(Why::PendingWork(commits)),
     }
 }
@@ -194,8 +211,13 @@ fn a_family(rng: &mut Rng, size: usize) -> World {
         };
     }
     for of in COMMITS {
-        let answers = [Standing::Published, Standing::Other, Standing::Local];
-        world = world.answer(of, answers[[0, 0, 0, 1, 2][rng.below(5)]]);
+        let answers = [
+            Standing::Published,
+            Standing::Other,
+            Standing::Local,
+            Standing::Elsewhere,
+        ];
+        world = world.answer(of, answers[[0, 0, 0, 1, 2, 3][rng.below(6)]]);
     }
     world
 }
@@ -234,7 +256,7 @@ fn one_pass_gives_what_a_walk_from_each_session_gives() {
                 let all = [session.clone()].into_iter().chain(above);
                 asked.extend(
                     all.flat_map(|one| work(&one, world))
-                        .map(|(commit, _)| commit),
+                        .map(|(commit, ..)| commit),
                 );
             }
             effective(&session, &world.local, &world.states)

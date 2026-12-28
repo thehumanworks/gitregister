@@ -67,7 +67,10 @@ fn interrupt(fault: Fault) {
         let one = two.sync(&two.a, &[], 0);
         let now = (content(&two.remote), content(&two.a.store()));
         assert_eq!(now, expected, "{fault:?} at {at}: {one:?}");
-        assert_eq!((two.a.kept(), two.a.error()), (two.refs(), None), "{at}");
+        // Of the refs of others nothing is asked for.
+        let mut there = two.refs();
+        there.retain(|(name, _)| *name != session_name("codex:9"));
+        assert_eq!((two.a.kept(), two.a.error()), (there, None), "{at}");
     }
     assert!(lost_answers > 0);
 }

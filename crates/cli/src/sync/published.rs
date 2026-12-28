@@ -1,13 +1,16 @@
 //! Which commits are published for a remote (ARCHITECTURE section 5.5, "Published commits"). However many are asked about,
 //! Git is started four times at most, and once more for an old Git: for what is here, what the heads of the remote reach,
-//! what local work reaches, and whether the clone is shallow.
+//! what local work reaches, and whether the clone is shallow. For a commit that neither of the two reaches it is started three
+//! times more, whatever their number: for the refspecs, the tracking branches of other remotes, and what these reach.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use register_core::event::RemoteName;
 use register_core::ids::CommitId;
 use register_core::sync::commits::Standing;
 use register_host::{EntryKind, Host, Layout, Repo};
 
+use super::tracking::Away;
 use crate::advice;
 use crate::code::can_fetch;
 use crate::place::list;
@@ -20,15 +23,17 @@ pub struct Standings {
     pub heads_not_here: usize,
     /// Whether this clone lacks older commits, so that one can be published and not be known as such.
     pub is_shallow: bool,
+    /// The tracking branches of other remotes, when one of them may have a commit that nothing else has.
+    pub away: Away,
 }
 
-/// Asks about `asked`, given what each branch and tag of the remote stands for. The error says what to do. Nothing may be
-/// sent after one.
+/// Asks about `asked`, given the remote that says what is published and what each branch and tag of it stands for. The error says
+/// what to do. Nothing may be sent after one.
 pub fn find(
     host: &mut impl Host,
     layout: &Layout,
     asked: &BTreeSet<CommitId>,
-    heads: &[CommitId],
+    (of, heads): (&RemoteName, &[CommitId]),
     program: &str,
 ) -> Result<Standings, String> {
     let of_host = |error| advice::of_host(&error, program);
@@ -81,26 +86,46 @@ pub fn find(
         .collect();
     let tips: Vec<&CommitId> = tips.iter().flatten().collect();
     let worktrees: Vec<&CommitId> = worktrees.iter().flatten().collect();
-    for (tips, branches, standing) in [
-        (tips, &[][..], Standing::Published),
-        (worktrees, &["--not", "--branches"][..], Standing::Local),
-    ] {
-        if rest.is_empty() || (tips.is_empty() && branches.is_empty()) {
-            continue;
-        }
-        let args = [&["rev-list", "--stdin"], branches].concat();
-        let mut input: String = rest.iter().flat_map(|id| [id.as_str(), "\n"]).collect();
-        input.extend(tips.iter().flat_map(|id| ["^", id.as_str(), "\n"]));
-        // Everything that the commits reach and the tips do not, so also each commit that they do not reach.
-        let printed = ask(host, &args, &input, program)?;
-        let lost: BTreeSet<&str> = printed.lines().collect();
-        let (reached, lost): (Vec<&CommitId>, Vec<&CommitId>) =
-            rest.into_iter().partition(|id| !lost.contains(id.as_str()));
+    let mut stand = |rest: &mut Vec<&CommitId>, reached: Vec<&CommitId>, standing| {
+        let reached: BTreeSet<&CommitId> = reached.into_iter().collect();
+        rest.retain(|id| !reached.contains(id));
         let reached = reached.into_iter().map(|id| (id.clone(), standing));
         found.commits.extend(reached);
-        rest = lost;
+    };
+    let published = reached(host, &rest, &tips, &[], program)?;
+    stand(&mut rest, published, Standing::Published);
+    let branches = ["--not", "--branches"];
+    let local = reached(host, &rest, &worktrees, &branches, program)?;
+    stand(&mut rest, local, Standing::Local);
+    if !rest.is_empty() {
+        let published = tips.into_iter().cloned().collect();
+        let away = Away::find(host, of, published, program)?;
+        let elsewhere = reached(host, &rest, &away.tips(), &[], program)?;
+        stand(&mut rest, elsewhere, Standing::Elsewhere);
+        found.away = away;
     }
     Ok(found)
+}
+
+/// Those of the commits that one of the tips reaches, or one of the refs that the arguments name.
+fn reached<'a>(
+    host: &mut impl Host,
+    commits: &[&'a CommitId],
+    tips: &[&CommitId],
+    refs: &[&str],
+    program: &str,
+) -> Result<Vec<&'a CommitId>, String> {
+    if commits.is_empty() || (tips.is_empty() && refs.is_empty()) {
+        return Ok(Vec::new());
+    }
+    let args = [&["rev-list", "--stdin"], refs].concat();
+    let mut input: String = commits.iter().flat_map(|id| [id.as_str(), "\n"]).collect();
+    input.extend(tips.iter().flat_map(|id| ["^", id.as_str(), "\n"]));
+    // Everything that the commits reach and the tips do not, so also each commit that they do not reach.
+    let printed = ask(host, &args, &input, program)?;
+    let lost: BTreeSet<&str> = printed.lines().collect();
+    let reached = commits.iter().filter(|id| !lost.contains(id.as_str()));
+    Ok(reached.copied().collect())
 }
 
 /// The names under which Git knows the `HEAD` of each worktree.
@@ -143,17 +168,35 @@ fn objects(
     }
 }
 
-fn ask(host: &mut impl Host, args: &[&str], input: &str, program: &str) -> Result<String, String> {
+pub(super) fn ask(
+    host: &mut impl Host,
+    args: &[&str],
+    input: &str,
+    program: &str,
+) -> Result<String, String> {
+    let printed = ask_with(host, args, input, &[0], program)?;
+    let operation = args.first().copied().unwrap_or_default();
+    String::from_utf8(printed).map_err(|_| not_understood(operation))
+}
+
+/// The same for a question whose answer has one of these statuses, and may have names that are no UTF-8.
+pub(super) fn ask_with(
+    host: &mut impl Host,
+    args: &[&str],
+    input: &str,
+    good: &[i32],
+    program: &str,
+) -> Result<Vec<u8>, String> {
     let output = host.git(Repo::Code, args, input.as_bytes());
     let output = output.map_err(|error| advice::of_host(&error, program))?;
     let operation = args.first().copied().unwrap_or_default();
-    if output.status != 0 {
+    if !good.contains(&output.status) {
         return Err(format!(
             "'git {operation}' failed with status {} in this repository, so it is not known which commits are published, and what waits for that did not go. Run 'git fsck' to look for damage, then run the command again.",
             output.status
         ));
     }
-    String::from_utf8(output.stdout).map_err(|_| not_understood(operation))
+    Ok(output.stdout)
 }
 
 fn not_understood(operation: &str) -> String {

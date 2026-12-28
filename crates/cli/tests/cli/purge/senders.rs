@@ -393,7 +393,10 @@ fn a_look_counts_while_the_copy_of_the_ledger_stays() {
             crate::copy(&from, &to);
             crate::copy(&two.remote, &one.dir.at("saved.git"));
         }
-        let done = purge_on(&mut machine, SESSION, 0);
+        let done = match is_moved {
+            true => purge_after_a_cut_merge(&mut machine, SESSION),
+            false => purge_on(&mut machine, SESSION, 0),
+        };
         counts.push(looks(&machine));
         drop(machine);
         assert_eq!(results(&done), ended("origin", "done"));

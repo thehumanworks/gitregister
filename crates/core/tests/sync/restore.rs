@@ -2,7 +2,8 @@
 
 use register_core::record::Record;
 use register_core::sync::commits::Standing;
-use register_core::sync::{Barred, State, Tree, Trees, barred, whole};
+use register_core::sync::receive::Last;
+use register_core::sync::{Back, Barred, State, Tree, Trees, barred, put_back, whole};
 
 use crate::world::*;
 
@@ -153,7 +154,7 @@ fn goes_back(world: &World) -> Vec<&'static str> {
         .iter()
         .map(|(id, held)| (id.clone(), Tree::Holds(held.clone())))
         .collect();
-    let back = whole(&trees, &world.select());
+    let back = whole(&trees, &world.remote, &world.select());
     let all = [ROOT, SUB, DEEP, OTHER].into_iter();
     all.filter(|session| back.contains(key(session).id()))
         .collect()
@@ -217,8 +218,51 @@ fn a_tree_that_cannot_be_read_does_not_go_back() {
         .here(ROOT, &[1]);
     let selection = world.select();
     assert_eq!(selection.snapshots.len(), 1);
-    for tree in [Tree::Absent, Tree::Newer, Tree::Invalid] {
+    for tree in [Tree::Absent, Tree::Newer, Tree::Invalid, Tree::Unread] {
         let trees = Trees::from([(key(ROOT).id().clone(), tree)]);
-        assert!(whole(&trees, &selection).is_empty());
+        assert!(whole(&trees, &world.remote, &selection).is_empty());
+    }
+}
+
+// REQ-SYNC-002, REQ-SYNC-005: a ref goes back only when the ledger that the remote has now describes everything in it and calls it
+// current. That this clone could send the entry with the next push is not enough, and neither is what it knows itself.
+#[test]
+fn a_ref_goes_back_after_its_entry() {
+    let one = entry(ROOT, 1);
+    let world = World::new()
+        .both([&link('a', ROOT)])
+        .local([&one])
+        .answer('a', Standing::Published)
+        .here(ROOT, &[1]);
+    assert_eq!(world.select().snapshots.len(), 1);
+    let nowhere: [&'static str; 0] = [];
+    assert_eq!(goes_back(&world), nowhere);
+    assert_eq!(goes_back(&world.clone().both([&one])), [ROOT]);
+    // The new start there replaced it.
+    let newer = Entry::new(ROOT, 2).replacing(1).record();
+    assert_eq!(goes_back(&world.both([&one, &newer])), nowhere);
+}
+
+// REQ-SYNC-005, REQ-LEDGER-005
+#[test]
+fn what_goes_back_depends_on_what_is_there() {
+    let (a, c) = (commit('a'), commit('b'));
+    let known = Last::Commit(a.clone());
+    let joined = Back::Join {
+        theirs: c.clone(),
+        last: a.clone(),
+    };
+    let rows = [
+        (&Last::Nothing, None, false, Back::Nothing),
+        (&Last::Nothing, Some(&c), false, Back::Nothing),
+        (&Last::Unreadable, None, false, Back::Unknown),
+        (&Last::Unreadable, Some(&c), true, Back::Unknown),
+        (&known, None, false, Back::Whole(a.clone())),
+        (&known, Some(&a), false, Back::IsThere),
+        (&known, Some(&c), true, Back::IsThere),
+        (&known, Some(&c), false, joined),
+    ];
+    for (last, seen, continues, expected) in rows {
+        assert_eq!(put_back(last, seen, continues), expected);
     }
 }
