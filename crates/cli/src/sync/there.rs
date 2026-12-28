@@ -7,21 +7,18 @@ use register_core::ids::{CommitId, SessionId, SessionKey, SnapshotId};
 use register_core::ledger::{Ledger, SessionState};
 use register_core::sync::transport::RemoteRef;
 use register_core::sync::{
-    Held, Item, Level, Selection, Snapshots, StateFile, States, Tree, Trees, Visit, Why,
-    sessions_to_visit,
+    Held, Item, Level, Selection, Snapshots, States, Tree, Trees, Visit, Why, sessions_to_visit,
 };
 use register_host::transport::{Fetched, Transport, TransportError, Wanted};
-use register_host::{EntryKind, Locked, SessionManifests, StoreError};
+use register_host::{Locked, SessionManifests, StoreError};
 
 use super::receive::Run;
 use super::stop::Stop;
 use super::synced::{Base, Ended};
 use super::trees::{Read, is_clean, keys, read};
 use crate::machine::Machine;
-use crate::place::{list, open, there};
-
-/// The most that is read of a state file.
-const MOST_READ: u64 = 1024 * 1024;
+use crate::marks;
+use crate::place::open;
 
 /// What the refs of the sessions on the remote hold, of those that were looked at.
 #[derive(Default)]
@@ -63,29 +60,7 @@ pub(super) struct Own {
 impl Run<'_> {
     /// What the user set for each session.
     pub(super) fn states(&self, machine: &mut impl Machine) -> Result<States, Stop> {
-        let of_host = |error| self.of_host(error);
-        let directory = format!("{}/state/sharing", self.layout.register());
-        let entries = list(machine, &directory).map_err(of_host)?;
-        let entries = entries.map_or(Vec::new(), |listing| listing.entries);
-        let mut states = States::new();
-        for entry in entries {
-            let Some(session) = SessionId::new(&entry.name) else {
-                continue;
-            };
-            // What cannot be read counts as private, a link too: nothing is used through one.
-            let bytes = match entry.kind {
-                EntryKind::File => {
-                    let path = format!("{directory}/{}", entry.name);
-                    match there(machine.read_file(&path, MOST_READ)) {
-                        Ok(None) => continue,
-                        read => read.ok().flatten().unwrap_or_default(),
-                    }
-                }
-                _ => Vec::new(),
-            };
-            states.insert(session, StateFile::state_in(&bytes));
-        }
-        Ok(states)
+        marks::states(machine, self.layout).map_err(|error| self.of_host(error))
     }
 
     /// Reads the refs of the sessions that matter for the selection, and fetches those that the store does not have: each

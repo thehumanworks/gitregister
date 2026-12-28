@@ -178,8 +178,8 @@ pub(super) struct Run<'a> {
 }
 
 impl Run<'_> {
-    /// What comes before the first look.
-    fn begin(&self, machine: &mut impl Machine) -> Result<(), Stop> {
+    /// Whether the state files of the remote may be used. They may not when they are those of another name, or behind a link.
+    pub(super) fn may_use_files(&self, machine: &mut impl Machine) -> Result<(), Stop> {
         if let Some(path) = self.files.of_other() {
             // That another remote has that name is said by the look at the settings.
             let place = Transport::new(machine, self.layout).remote(self.remote);
@@ -192,6 +192,12 @@ impl Run<'_> {
             let problem = advice::of_link(&link);
             return Err(Stop::for_now(Outcome::Incomplete, problem));
         }
+        Ok(())
+    }
+
+    /// What comes before the first look.
+    fn begin(&self, machine: &mut impl Machine) -> Result<(), Stop> {
+        self.may_use_files(machine)?;
         if !self.asked.is_dry {
             self.follow_letters(machine)?;
         }

@@ -5,16 +5,43 @@
 use register_core::event::RemoteName;
 use register_core::ids::CommitId;
 use register_core::sync::consent::{Changed, Resolved, Standing, standing};
+use register_core::sync::receive::Last;
 use register_core::sync::transport::Remote;
 use register_core::sync::{Level, States, check_one_push_url};
 use register_host::transport::{Transport, TransportError};
+use register_host::{Layout, Limits};
 
-use super::receive::Run;
+use super::receive::{Asked, Run};
 use super::settings::{Key, Settings};
+use super::state::Files;
 use super::stop::Stop;
 use super::synced::{Ended, Published};
 use crate::machine::Machine;
 use crate::place::open;
+
+/// Whether `sync` would send anything to a remote that has to go there, as far as that shows without asking one. What cannot be
+/// read here lets `sync` send nothing, so it is a no and not an error.
+pub fn would_send(machine: &mut impl Machine, layout: &Layout, remote: &RemoteName) -> bool {
+    let Ok(files) = Files::find(machine, layout, remote) else {
+        return false;
+    };
+    let asked = Asked {
+        accept: false,
+        with_heads: false,
+        with_sessions: false,
+        is_dry: true,
+        before: None,
+        limits: Limits::default(),
+        program: "",
+    };
+    let run = Run {
+        layout,
+        remote,
+        files,
+        asked: &asked,
+    };
+    run.is_open_here(machine).unwrap_or(false)
+}
 
 /// What was found out about a remote.
 pub(super) struct Gate {
@@ -74,6 +101,23 @@ pub(super) enum Answer {
 }
 
 impl Run<'_> {
+    /// The gate, and what stops the later steps of `sync` before they reach a remote: the state files, the note of what was
+    /// accepted, and the remote that says which commits are published. `sync` meets each of them where it needs it.
+    fn is_open_here(&self, machine: &mut impl Machine) -> Result<bool, Stop> {
+        let Answer::Open(basis) = self.gate(machine)?.answer else {
+            return Ok(false);
+        };
+        self.may_use_files(machine)?;
+        if self.last_known(machine)? == Last::Unreadable {
+            return Ok(false);
+        }
+        let Some(commits) = &basis.commits else {
+            return Ok(true);
+        };
+        let place = Transport::new(machine, self.layout).remote(commits);
+        Ok(place.is_ok())
+    }
+
     pub(super) fn gate(&self, machine: &mut impl Machine) -> Result<Gate, Stop> {
         let settings = Settings::read(machine).map_err(|error| self.of_host(error))?;
         let set = settings.of(self.remote);
