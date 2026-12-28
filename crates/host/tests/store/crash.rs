@@ -201,45 +201,45 @@ fn interrupt_everywhere(format: &str, start: Start, lock: Locked, calls: usize) 
         }
     }
     assert_eq!(both, [true, true]);
-    // The tenth call makes the objects under temporary refs, and these are there until the twelfth, the transaction, is
+    // The eleventh call makes the objects under temporary refs, and these are there until the 13th, the transaction, is
     // done. The report is that of a `fast-import` whose input breaks off.
     let expected: &[_] = match lock {
         Locked::Unsupported => &[
-            (10, TemporaryRef),
-            (10, CrashReport),
             (11, TemporaryRef),
+            (11, CrashReport),
             (12, TemporaryRef),
+            (13, TemporaryRef),
         ],
         _ => &[],
     };
     assert_eq!(left, expected.iter().copied().collect());
 }
 
-// REQ-STORE-007: seven listings for tidying up (the store, the register's refs, those of sessions and two directories in
-// it, the packs, the objects), and five commands: reading the refs, looking for the records, making the objects, checking
+// REQ-STORE-007: eight listings for tidying up (the store, the register's refs, those of sessions and two directories in
+// it, the packs, the objects, the runs that wait for a signature), and five commands: reading the refs, looking for the records, making the objects, checking
 // the new ledger, moving the refs.
 #[test]
 fn an_interruption_at_any_call_loses_nothing_and_repeats_nothing() {
-    interrupt_everywhere("sha1", Start::Clean, Locked::Held, 12);
+    interrupt_everywhere("sha1", Start::Clean, Locked::Held, 13);
 }
 
 // REQ-STORE-007
 #[test]
 fn an_interruption_at_any_call_loses_nothing_in_a_sha256_repository() {
-    interrupt_everywhere("sha256", Start::Clean, Locked::Held, 12);
+    interrupt_everywhere("sha256", Start::Clean, Locked::Held, 13);
 }
 
 // REQ-STORE-007: also while what an earlier interruption left is taken away. Beside the calls above that takes three more
 // listings, reading one `.keep` file, removing seven files, deleting the refs and removing their directory.
 #[test]
 fn an_interruption_while_tidying_up_loses_nothing() {
-    interrupt_everywhere("sha1", Start::WithLeftovers, Locked::Held, 25);
+    interrupt_everywhere("sha1", Start::WithLeftovers, Locked::Held, 26);
 }
 
 // REQ-STORE-007, DECISIONS D35: without locks the next writer works as well, on what the killed one left.
 #[test]
 fn without_locks_an_interruption_at_any_call_loses_nothing() {
-    interrupt_everywhere("sha1", Start::Clean, Locked::Unsupported, 12);
+    interrupt_everywhere("sha1", Start::Clean, Locked::Unsupported, 13);
 }
 
 // REQ-STORE-007, DECISIONS D35: without locks, and with the locks of a killed Git in the way. Wherever a writer ends, it

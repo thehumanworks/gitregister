@@ -4,7 +4,7 @@ use register_core::json::Json;
 use register_core::verify::{Outcome, Problem, Problems, Reason};
 use register_render::terminal::Safe;
 
-use super::{Report, Since, Why};
+use super::{Report, Since, Why, signatures};
 use crate::output::{Answer, Status, integer};
 use crate::words::{digits, things};
 
@@ -18,6 +18,8 @@ struct Row<'r> {
     /// What was checked.
     detail: String,
     problems: Option<&'r Problems>,
+    /// The lines about what is wrong, for a result that has no such problems.
+    below: Vec<String>,
     /// What the JSON has beside that.
     facts: Vec<(&'static str, Json)>,
 }
@@ -28,10 +30,11 @@ pub fn answer(report: &Report<'_>) -> Answer {
         history(report),
         Row {
             name: "signatures",
-            outcome: Outcome::NotChecked(Reason::NotRequired),
-            detail: Reason::NotRequired.to_string(),
+            outcome: report.signatures.outcome(),
+            detail: signatures::detail(report.signatures),
             problems: None,
-            facts: Vec::new(),
+            below: signatures::below(report.signatures, report.layout),
+            facts: signatures::facts(report.signatures),
         },
         content(report),
     ];
@@ -44,13 +47,19 @@ pub fn answer(report: &Report<'_>) -> Answer {
         .collect();
     lines.extend(rows.iter().flat_map(problems));
     let is_wrong = rows.iter().any(|row| row.outcome == Outcome::Fail);
+    // What is wrong is an answer, and it counts before what could not be found out.
+    let problem = report.problem.clone().filter(|_| !is_wrong);
     Answer {
         lines,
         json: rows.into_iter().map(json).collect(),
         page: None,
         notes: Vec::new(),
-        problem: None,
-        status: if is_wrong { Status::No } else { Status::Done },
+        status: match problem {
+            _ if is_wrong => Status::No,
+            Some(_) => Status::Failed,
+            None => Status::Done,
+        },
+        problem,
     }
 }
 
@@ -82,6 +91,7 @@ fn structure<'r>(report: &Report<'r>) -> Row<'r> {
         name: "structure",
         outcome: structure.outcome(),
         detail,
+        below: Vec::new(),
         problems: Some(structure.problems()),
         facts,
     }
@@ -111,6 +121,7 @@ fn history<'r>(report: &Report<'r>) -> Row<'r> {
         name: "history",
         outcome,
         detail,
+        below: Vec::new(),
         problems: Some(history.problems()),
         facts,
     }
@@ -207,6 +218,7 @@ fn content<'r>(report: &Report<'r>) -> Row<'r> {
         name: "content",
         outcome,
         detail: parts.join("; "),
+        below: Vec::new(),
         problems: Some(content.problems()),
         facts,
     }
@@ -215,7 +227,7 @@ fn content<'r>(report: &Report<'r>) -> Row<'r> {
 /// The problems of a result: a line that says of which, and a line for each.
 fn problems(row: &Row<'_>) -> Vec<Safe> {
     let Some(problems) = row.problems.filter(|problems| problems.count() > 0) else {
-        return Vec::new();
+        return row.below.iter().map(|line| Safe::escape(line)).collect();
     };
     let count = problems.count();
     let least = if problems.is_hopeless() {

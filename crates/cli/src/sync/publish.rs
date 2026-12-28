@@ -63,15 +63,20 @@ pub fn sync(
     let stop = match run.tries(machine, asking.wish, &mut done) {
         Ok(published) => {
             done.published = published;
-            // The marker is over with a run that finished, whatever it is of (ARCHITECTURE section 4.5).
+            // The marker is over with a run that finished, whatever it is of (ARCHITECTURE section 4.5), and so is what another
+            // run of this clone remembered while this one was at work.
             let is_open = done.is_done() && !asking.is_dry;
-            let removed = match is_open && run.files.of_other().is_none() {
-                true => run.files.remove(machine, Name::Pushed),
-                false => Ok(false),
+            let ended = match is_open && run.files.of_other().is_none() {
+                true => {
+                    let removed = run.files.remove(machine, Name::Pushed);
+                    let removed = removed.map_err(|error| run.of_host(error));
+                    removed.and_then(|_| run.finish(machine))
+                }
+                false => Ok(()),
             };
-            match removed {
-                Ok(_) => return done,
-                Err(error) => (published, run.of_host(error)),
+            match ended {
+                Ok(()) => return done,
+                Err(stop) => (published, stop),
             }
         }
         Err(stop) => stop,
@@ -96,6 +101,7 @@ impl Run<'_> {
             Ended::Stop(published, stop) => (published, stop),
             Ended::Busy => (Published::NotTried, Stop::busy()),
             Ended::Moved => (Published::KeptMoving, self.kept_moving()),
+            Ended::NotWhole(stop) => (Published::NotTried, stop),
         };
         if !self.asked.is_dry && self.files.of_other().is_none() {
             // A person runs this, so what was refused before is tried again.
@@ -184,7 +190,7 @@ impl Run<'_> {
         let basis = match answer {
             Answer::Open(basis) => Basis {
                 ledger: base.head.clone(),
-                ..basis
+                ..*basis
             },
             Answer::NotShared => return Ok(Published::NotShared),
             Answer::Closed(published, problem) => {
@@ -359,12 +365,8 @@ impl Run<'_> {
         let records = selection.records.iter();
         let records = records.filter_map(|path| base.merged.get(path.as_str())?.known().cloned());
         let at = self.now(machine).map_err(here)?;
-        // A signature (REQ-LEDGER-004) is made here and nowhere else: over the one commit that this gives.
-        let made = self.make(machine, &Draft::ledger(base.commit.clone(), at, records));
-        let commit = made.map_err(here)?.ledger;
-        let Some(commit) = commit else {
-            return Err(here(self.not_made()));
-        };
+        let draft = Draft::ledger(base.commit.clone(), at, records);
+        let commit = self.make_ledger(machine, &draft, basis.key.as_ref(), &mut done.signed)?;
         let name = RemoteRef::ledger();
         let change = Change::write(name.clone(), commit.clone(), base.commit.clone());
         let pushed = self.push(machine, &[change], basis)?;

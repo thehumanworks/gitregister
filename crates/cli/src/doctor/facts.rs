@@ -1,15 +1,18 @@
 //! Finding out the facts for the checks. Nothing is created or written.
 
+use register_core::sync::sign::{Required, SETTINGS, Settings};
 use register_host::{
     EntryKind, GitVersion, Host, HostError, InTheWay, Layout, Leftovers, Limits, Locked,
     ObjectFormat, Repo, Store, StoreError,
 };
 
-use super::checks::{self, BinaryFact, Check, GROK_BUILD, NAMES, Outcome, StoreFact};
+use super::checks::{self, BinaryFact, Check, GROK_BUILD, NAMES, Outcome, SIGNING, StoreFact};
 use super::hooks::Hooks;
 use crate::VERSION;
+use crate::config::entries;
 use crate::machine::Machine;
 use crate::place::{StoreState, list, store_state, there};
+use crate::sync::settings::last_with_place;
 
 /// Everything that is looked at.
 pub struct Facts {
@@ -28,6 +31,8 @@ struct Inside {
     lock: Result<Option<Locked>, HostError>,
     binary: BinaryFact,
     hooks: Hooks,
+    /// A setting about signing that is no boolean, if there is one, and the file that has it, if Git names one.
+    signing: Option<(&'static str, Option<String>)>,
     /// None without a store that can be read.
     content: Option<Content>,
 }
@@ -91,6 +96,12 @@ impl Facts {
         let grok_build = self.inside.as_ref().map(|inside| &inside.hooks);
         let grok_build = grok_build.and_then(Hooks::grok_build);
         checks.extend(grok_build.map(|outcome| check((GROK_BUILD, outcome))));
+        let signing = self
+            .inside
+            .as_ref()
+            .and_then(|inside| inside.signing.as_ref());
+        let signing = signing.map(|(key, file)| checks::signing(key, file.as_deref()));
+        checks.extend(signing.map(|outcome| check((SIGNING, outcome))));
         checks
     }
 }
@@ -110,6 +121,7 @@ fn inside(host: &mut impl Host, layout: &Layout) -> Inside {
             lock: Ok(None),
             binary: binary(host),
             hooks: Hooks::look(host, layout),
+            signing: signing(host),
             content: None,
         };
     }
@@ -139,8 +151,24 @@ fn inside(host: &mut impl Host, layout: &Layout) -> Inside {
         lock,
         binary: binary(host),
         hooks: Hooks::look(host, layout),
+        signing: signing(host),
         content,
     }
+}
+
+/// The setting that keeps a `sync` from knowing whether to sign. A configuration that Git does not give is no news of this
+/// line.
+fn signing(host: &mut impl Host) -> Option<(&'static str, Option<String>)> {
+    let printed = entries(host, SETTINGS).ok()?;
+    let Required::Unknown(key) = Settings::read(&printed).required() else {
+        return None;
+    };
+    let last = last_with_place(host, &["--show-origin", "-z", key]).ok();
+    let file = last.flatten().and_then(|(_, place)| {
+        let file = place.strip_prefix("file:")?;
+        Some(file.to_string())
+    });
+    Some((key, file))
 }
 
 fn store(host: &mut impl Host, layout: &Layout) -> Result<StoreFact, HostError> {

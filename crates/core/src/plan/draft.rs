@@ -8,7 +8,7 @@ use crate::ids::{CommitId, SessionKey, Time};
 use crate::record::Record;
 
 /// The message of the commit that is pushed as the ledger of a remote (FORMATS section 3, "The commit").
-const PUBLISH: &str = "publish";
+pub(crate) const PUBLISH: &str = "publish";
 
 /// Commits to make for a remote: one for its ledger, or one for each of some sessions.
 #[derive(Clone)]
