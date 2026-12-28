@@ -14,10 +14,10 @@
 \* point 14, for a ref that is in the way, M7-5, item 67, for the last look of `init`. REQ-STORE-007, REQ-LEDGER-001,
 \* REQ-CAPTURE-008, REQ-PRIV-002, REQ-INST-001, REQ-INST-004, REQ-INST-006, REQ-NFR-004. All of it as of commit b6bbdba, but for
 \* steps 3 and 5 of "The order of `repair`", the `.keep` files in 5.6, and what 5.5 says of `transcript --fetch` without locks:
-\* these as the report of round 7b has them. What `repair` and a removal do about a damaged object was decided after that, as it
-\* is here (D96, point 7). What is done about a ref that gitregister did not make is as round 7c, part 1, proposes it for D101,
-\* and not as 5.1 and D35 had it. How the store is packed, what goes before that, what a writer does about an empty file, and
-\* which keys the store's `config` has, is as part 2 proposes it (D96, points 9 and 10; D102).
+\* these as the report of round 7b has them. What `repair` and a removal do about a damaged object (D96, point 7), and what is
+\* done about a ref that gitregister did not make (D101), was decided after that, as it is here. How the store is packed, what
+\* goes before that, what a writer does about an empty file, and which keys the store's `config` has, is as round 7c, part 2,
+\* proposes it (D96, points 9 and 10; D102).
 \*
 \* The rules of D72, D76, D80, D94, D101 and D102 come from this model, and those of D89, D90 and D96 were checked with it. "Why
 \* the rules are there", below, has what fails without each. What the text before them did not keep, world by world, and the
@@ -112,9 +112,9 @@
 \* it.
 \*
 \* TIME is order only. Whoever finds the lock busy can give up at any moment, or go on asking. So nothing here depends on
-\* how long the product waits (10 seconds, and by D102, point 7, longer beside a `git gc`), but for one request of a drain
-\* (`Ask`). And no promise fails when a drain ends its own `git gc` for a command that waits, or runs it without the lock as
-\* a person does (both tried; in the second `ADrainCanPack` says nothing). "An hour passes" is a step: what a dead program
+\* how long the product waits (10 seconds, also beside a `git gc` that takes longer), but for one request of a drain (`Ask`).
+\* And no promise fails when a drain ends its own `git gc` for a command that waits, or runs it without the lock as a person
+\* does (both tried; in the second `ADrainCanPack` says nothing). "An hour passes" is a step: what a dead program
 \* left gets old, and on a machine that slept (`w.slept`) also what a writer at work has. With locks only the age of a
 \* `gc.pid` counts: Git asks for it, and so does the rule of D80. That of a `gc` at work does not get old here; "What no
 \* rule closes" says what happens when it does. The hour, and the 12 hours of a `gc.pid`, are one step. With the hour alone
@@ -1161,9 +1161,9 @@ FirstStep(p) ==
 \* Without locks the system answers "not supported" and the program goes on (D35). A drain asks for its turn only while no
 \* command waits, but its last request does not look at the sign. That one comes after 10 seconds, so that a command that is
 \* stopped keeps nobody away. Here it is only the request beside such a command. It can come beside one that is well, too:
-\* one that began to wait later, or that waits longer because a `git gc` is at work (D102, point 7). Then that command waits
-\* for one more round, and the drain gives way after it. With that no promise about states or steps fails, and
-\* AWaitingCommandGetsItsTurn needs that some request of the command finds the lock free (tried). Where there are no locks a
+\* one that began to wait later. Then that command waits for one more round, and the drain gives way after it. With that no
+\* promise about states or steps fails, and AWaitingCommandGetsItsTurn needs that some request of the command finds the lock
+\* free (tried). Where there are no locks a
 \* drain "ends without touching anything" when it sees the announcement of `repair` (`Announce.tla` has that, and the hour
 \* after which it does not hold any more). And `repair --nothing-running` waits "until those are gone that it saw at its
 \* first look, and only then takes away what is left of these: a hook's drain that began a moment before is at work, and the
