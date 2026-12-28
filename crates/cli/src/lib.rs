@@ -33,6 +33,7 @@ mod install;
 mod link;
 mod log;
 mod machine;
+mod marks;
 mod named;
 mod nearest;
 pub mod output;
@@ -351,8 +352,12 @@ fn answer<M: Machine>(
             })
         }),
         Action::Forge => with_register(machine(), program, |machine| match forge_asked(request) {
-            Ok(asked) => up_to_date(machine, program, true, |machine, _| {
+            Ok(OfForge::Sync(asked)) => up_to_date(machine, program, true, |machine, _| {
                 forge::sync(machine, &asked, program)
+            }),
+            // Its document has no place for a drain that did not end.
+            Ok(OfForge::Comment(asked)) => up_to_date(machine, program, false, |machine, _| {
+                forge::comment(machine, &asked, program)
             }),
             Err(problem) => Answer::failed(format!("{problem} Run '{program} help forge'.")),
         }),
@@ -457,20 +462,34 @@ fn resolve_asked<'r>(request: &'r Request<'_>) -> Result<resolve::Asked<'r>, Str
     Err(problem.to_string())
 }
 
-fn forge_asked<'r>(request: &'r Request<'_>) -> Result<forge::Asked<'r>, String> {
-    // What stands second depends on the first, which is `sync` alone so far.
-    let (what, range) = pair(request);
-    if what != "sync" {
-        return Err(format!(
-            "'{}' is nothing that 'forge' does: it knows 'sync'.",
+/// What `forge` is asked to do.
+enum OfForge<'a> {
+    Sync(forge::Asked<'a>),
+    Comment(forge::comment::Asked<'a>),
+}
+
+fn forge_asked<'r>(request: &'r Request<'_>) -> Result<OfForge<'r>, String> {
+    let remote = text(request.values(&table::REMOTE).next());
+    let is_dry = request.has(&table::DRY_FORGE);
+    // What stands second depends on the first.
+    let (what, second) = (request.positionals.first(), request.positionals.get(1));
+    match (text(what).unwrap_or_default(), text(second)) {
+        ("sync", Some(range)) => Ok(OfForge::Sync(forge::Asked {
+            range,
+            remote,
+            is_dry,
+        })),
+        ("sync", None) => Err("'forge sync' needs the range of the commits.".to_string()),
+        ("comment", number) => Ok(OfForge::Comment(forge::comment::Asked {
+            number,
+            remote,
+            is_dry,
+        })),
+        (what, _) => Err(format!(
+            "'{}' is nothing that 'forge' does: it knows 'sync' and 'comment'.",
             repeated(what)
-        ));
+        )),
     }
-    Ok(forge::Asked {
-        range,
-        remote: text(request.values(&table::REMOTE).next()),
-        is_dry: request.has(&table::DRY_LINKS),
-    })
 }
 
 fn transcript_asked<'r>(

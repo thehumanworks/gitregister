@@ -16,6 +16,12 @@ pub const MAX_OUTPUT_BYTES: u64 = 256 * 1024 * 1024;
 /// How much of standard error is kept.
 const MAX_STDERR_BYTES: u64 = 64 * 1024;
 
+/// The signal for a program that writes where nobody reads any more.
+const SIGPIPE: i32 = 13;
+
+/// The exit status that a shell gives for a program that this signal ended.
+const LOST_ITS_READER: i32 = 128 + SIGPIPE;
+
 /// Runs `command` with `stdin` as its input and gives what it wrote. When there is no answer the program
 /// is ended before this returns.
 pub(crate) fn capture(command: Command, program: &str, stdin: &[u8]) -> Result<Output, HostError> {
@@ -118,19 +124,25 @@ fn converse(
     }
 
     let status = child.wait().map_err(failed("wait for"))?;
-    if let Some(signal) = status.signal() {
-        return Err(HostError::Killed {
-            program: program.to_string(),
-            signal,
-        });
-    }
+    let status = match status.signal() {
+        // The reader that went is not this process, which has read all of the output. It is a program that this one talked
+        // to, such as Git's helper for a remote. So this one failed, and what was written as errors says why.
+        Some(SIGPIPE) => LOST_ITS_READER,
+        Some(signal) => {
+            return Err(HostError::Killed {
+                program: program.to_string(),
+                signal,
+            });
+        }
+        None => status.code().unwrap_or(-1),
+    };
     match finish(writer) {
         // A program may end without reading all of its input. Its status is then the answer.
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {}
         written => written.map_err(failed("write the input of"))?,
     }
     Ok(Ended {
-        status: status.code().unwrap_or(-1),
+        status,
         stderr: finish(reader).map_err(failed("read the errors of"))?,
     })
 }

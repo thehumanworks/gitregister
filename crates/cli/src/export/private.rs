@@ -6,9 +6,10 @@ use register_core::ids::SessionKey;
 use register_core::ledger::{Ledger, Stored};
 use register_core::record::{Body, Record};
 use register_core::sync::{Sharing, State, effective};
-use register_host::{Host, Layout, StoreError};
+use register_host::{Layout, StoreError};
 
-use crate::sync::there::states;
+use crate::machine::Machine;
+use crate::marks::states;
 use crate::why::sessions::Register;
 
 /// How many sessions are looked at above one, and how far away. No session has so many, so one with more counts as private.
@@ -16,7 +17,7 @@ const MOST_ABOVE: usize = 100;
 
 /// Those of these sessions that are private here: by their own mark, or by that of a session above them, as `sync` has it.
 pub fn private_of(
-    machine: &mut impl Host,
+    machine: &mut impl Machine,
     layout: &Layout,
     register: &Register,
     sessions: &BTreeSet<SessionKey>,
@@ -55,7 +56,7 @@ pub fn private_of(
 
 /// The entries of these sessions and of every session that one of them states above it, as far as they are looked at.
 fn entries_above(
-    machine: &mut impl Host,
+    machine: &mut impl Machine,
     layout: &Layout,
     register: &Register,
     sessions: &BTreeSet<SessionKey>,

@@ -2,7 +2,7 @@
 //! a remote, and the two halves of a synchronisation.
 
 pub mod command;
-mod gate;
+pub mod gate;
 mod letters;
 mod publish;
 pub mod published;
@@ -17,6 +17,6 @@ pub mod settings;
 pub mod state;
 mod stop;
 mod synced;
-pub mod there;
+mod there;
 mod trees;
 pub mod view;
