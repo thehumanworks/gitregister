@@ -19,7 +19,7 @@ use crate::process::{Ended, Late, Lent, MAX_OUTPUT_BYTES, capture, capture_into}
 use crate::reader::{Question, Readers};
 use crate::{
     EntryKind, HookPlace, Host, HostError, Layout, Listing, Locked, MAX_DIR_ENTRIES, Metadata,
-    Mode, Output, PATIENCE, Repo, code_commands, discover, files, store,
+    Mode, Output, PATIENCE, Repo, Waits, code_commands, discover, files, store,
 };
 use store::Removal;
 
@@ -42,6 +42,8 @@ pub struct RealHost {
     readers: Readers,
     /// How long a Git that waits for a person may take before that is told.
     patience: Duration,
+    /// How long the command has waited for others. None when no person typed it.
+    waits: Option<Waits>,
 }
 
 impl RealHost {
@@ -62,6 +64,7 @@ impl RealHost {
             locks: BTreeMap::new(),
             readers: Readers::default(),
             patience: PATIENCE,
+            waits: (mode == Mode::Foreground).then(Waits::default),
         }
     }
 
@@ -132,10 +135,21 @@ impl RealHost {
 
     /// Creates the store of the repository unless it is there. True when this call created it.
     pub fn ensure_store(&mut self) -> Result<bool, HostError> {
+        self.ensure_store_for_a_person(&mut || {})
+    }
+
+    /// The same, and it calls `tell` when the person who typed the command has to be told that it waits for another one.
+    pub fn ensure_store_for_a_person(&mut self, tell: &mut dyn FnMut()) -> Result<bool, HostError> {
         let (git, layout) = self.find()?;
         self.refuse_link(&layout)?;
         self.end_readers();
-        store::ensure(&git, &layout, &self.environment)
+        let mut waited = counted(self.waits.as_mut(), tell);
+        store::ensure(&git, &layout, &self.environment, &mut waited)
+    }
+
+    /// How long the command has waited for others. None when no person typed it, so that nobody is told.
+    pub fn waits(&mut self) -> Option<&mut Waits> {
+        self.waits.as_mut()
     }
 
     /// Removes everything that gitregister has in the repository. The caller has the lock of the store. What is not there
@@ -144,17 +158,34 @@ impl RealHost {
         self.remove_register_in_steps(&mut |_| {})
     }
 
+    /// The same, and it calls `tell` when the person who typed the command has to be told that it waits for another one.
+    pub fn remove_register_for_a_person(
+        &mut self,
+        tell: &mut dyn FnMut(),
+    ) -> Result<(), HostError> {
+        self.remove_in_steps(&mut |_| {}, tell)
+    }
+
     /// The same, and it calls `step` at each step. With this a test stops a deletion there.
     pub fn remove_register_in_steps(
         &mut self,
         step: &mut dyn FnMut(Removal),
+    ) -> Result<(), HostError> {
+        self.remove_in_steps(step, &mut || {})
+    }
+
+    fn remove_in_steps(
+        &mut self,
+        step: &mut dyn FnMut(Removal),
+        tell: &mut dyn FnMut(),
     ) -> Result<(), HostError> {
         let (_, layout) = self.find()?;
         self.refuse_link(&layout)?;
         // Some filesystems keep a file of the store as long as somebody has it open.
         self.end_readers();
         let lock = self.lock_of_store(&layout)?;
-        store::remove(&layout, lock.as_ref(), step)
+        let mut waited = counted(self.waits.as_mut(), tell);
+        store::remove(&layout, lock.as_ref(), step, &mut waited)
     }
 
     /// Where the program is that this process runs, unless the path is not UTF-8.
@@ -414,6 +445,21 @@ impl RealHost {
             *stdout = files::read(Path::new(&path), &path, MAX_OUTPUT_BYTES)?;
         }
         Ok(ended)
+    }
+}
+
+/// Counts the time of a wait for another command, and calls `tell` when the person has to be told of it.
+fn counted<'w>(
+    mut waits: Option<&'w mut Waits>,
+    tell: &'w mut dyn FnMut(),
+) -> impl FnMut(Duration) + 'w {
+    move |time| {
+        if let Some(waits) = waits.as_deref_mut() {
+            waits.add(time);
+            if waits.is_due() {
+                tell();
+            }
+        }
     }
 }
 
@@ -689,6 +735,29 @@ mod tests {
         assert_eq!(host.exchange("new", None, b"x", 0o600), Ok(true));
         assert_eq!(flushed(before), 2);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    // REQ-INST-005, REQ-NFR-004: the person who typed a command is told once, when all of its waits together are a second or
+    // more. Nobody is told of a command that a hook or another program started.
+    #[test]
+    fn a_person_is_told_once_that_a_command_waits() {
+        let told = |mode, times: &[u64]| -> Vec<usize> {
+            let mut host = RealHost::new(PathBuf::new(), Vec::new(), PathBuf::new(), mode);
+            let told = std::cell::Cell::new(0);
+            let mut tell = || told.set(told.get() + 1);
+            let mut waited = counted(host.waits(), &mut tell);
+            let count = |time: &u64| {
+                waited(Duration::from_millis(*time));
+                told.get()
+            };
+            times.iter().map(count).collect()
+        };
+        assert_eq!(
+            told(Mode::Foreground, &[0, 999, 1, 5000, 1]),
+            [0, 0, 1, 1, 1]
+        );
+        assert_eq!(told(Mode::Foreground, &[u64::MAX, u64::MAX]), [1, 1]);
+        assert_eq!(told(Mode::Background, &[0, 999, 1, 5000]), [0; 4]);
     }
 
     /// The one place where the environment of the process counts.

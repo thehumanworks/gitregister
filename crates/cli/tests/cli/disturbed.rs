@@ -10,7 +10,7 @@ use register_host::fake::FakeHost;
 use register_host::forge::Bounds;
 use register_host::{
     EntryKind, HookPlace, Host, HostError, Layout, Listing, Locked, Metadata, Output, RealHost,
-    Removal, Repo,
+    Removal, Repo, Waits,
 };
 
 use crate::machines::{Writes, busy, fake, layout, unsupported, watched};
@@ -158,6 +158,8 @@ pub struct Disturbed {
     pub listed: Vec<String>,
     /// What was said on standard error before the end of the command.
     pub said: Said,
+    /// How long the command has waited for others, or none when no person typed it.
+    pub waits: Option<Waits>,
 }
 
 /// Standard error of a machine, which another thread can read while the command runs.
@@ -244,6 +246,7 @@ impl Disturbed {
             opened: Vec::new(),
             listed: Vec::new(),
             said: Said::default(),
+            waits: Some(Waits::default()),
         }
     }
 
@@ -418,6 +421,10 @@ impl Machine for &mut Disturbed {
 
     fn messages(&mut self) -> Box<dyn Write> {
         Box::new(self.said.clone())
+    }
+
+    fn waits(&mut self) -> Option<&mut Waits> {
+        self.waits.as_mut()
     }
 }
 

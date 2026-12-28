@@ -229,7 +229,7 @@ pub const ALL: Opt = Opt {
     name: "--all",
     value: None,
     repeats: false,
-    summary: "Show withdrawn links too",
+    summary: "Show every link, withdrawn ones too",
 };
 
 /// Whether `help` lists every command.
@@ -613,7 +613,7 @@ pub const COMMANDS: &[Command] = &[
         json: true,
         help: &[
             "Records by hand that the session worked on the commit. A commit can have many sessions, and a session many commits. The commit is any name that Git knows one by, such as HEAD~1.",
-            "A session is named by its key, which is the agent, a colon and the agent's own ID (my-agent:run_42), or by at least 8 digits of its session ID. With its key a session can be linked before it is imported.",
+            "A session is named by its key, which is the agent, a colon and the agent's own ID (my-agent:run_42), or by at least 8 digits of its session ID or 8 characters of the agent's own ID. With its key a session can be linked before it is imported.",
             "A link that is there already is not written again. A link after 'unlink' counts again.",
         ],
     },
@@ -800,7 +800,7 @@ pub const COMMANDS: &[Command] = &[
         json: true,
         help: &[
             "Prints the whole session: its facts, then every prompt, tool call and response. Secrets were replaced when it was recorded. --json is the same as --format json.",
-            "A session is named by its key, which is the agent, a colon and the agent's own ID (my-agent:run_42), or by at least 8 digits of its session ID.",
+            "A session is named by its key, which is the agent, a colon and the agent's own ID (my-agent:run_42), or by at least 8 digits of its session ID or 8 characters of the agent's own ID.",
             "It prints a whole session or nothing. When there is no transcript to print, because it is not in this clone, was never captured or was purged, the message says which and what to do, and the exit status is 2. '{program} show' and '{program} sessions' print what is known of such a session.",
             "It first records what the hooks have queued, for which it waits a moment when another gitregister command is at work. Beside that it only reads.",
         ],
@@ -834,7 +834,7 @@ pub const COMMANDS: &[Command] = &[
         help: &[
             "Withdraws every link between the session and the commit, whoever made it. Nothing is deleted: '{program} show --all' still shows the withdrawn link, and '{program} link' makes it count again.",
             "What is observed later does not bring the link back, and neither does a link that others recorded before.",
-            "A session is named by its key, which is the agent, a colon and the agent's own ID (my-agent:run_42), or by at least 8 digits of its session ID.",
+            "A session is named by its key, which is the agent, a colon and the agent's own ID (my-agent:run_42), or by at least 8 digits of its session ID or 8 characters of the agent's own ID.",
         ],
     },
     Command {
@@ -950,7 +950,7 @@ pub const COMMANDS: &[Command] = &[
         json: false,
         help: &[
             "Keeps everything about the session, its transcript and its links, out of what is shared from this clone. Nothing that is recorded changes, and what was shared before is not taken back.",
-            "A session is named by its key, which is the agent, a colon and the agent's own ID (my-agent:run_42), or by at least 8 digits of its session ID.",
+            "A session is named by its key, which is the agent, a colon and the agent's own ID (my-agent:run_42), or by at least 8 digits of its session ID or 8 characters of the agent's own ID.",
             "'{program} allow' takes it back.",
         ],
     },
@@ -965,7 +965,7 @@ pub const COMMANDS: &[Command] = &[
         json: false,
         help: &[
             "Lets the session be shared when sharing is on, although it was made private or is held back by itself, because it also worked outside this repository. Nothing is sent by this command.",
-            "A session is named by its key, which is the agent, a colon and the agent's own ID (my-agent:run_42), or by at least 8 digits of its session ID.",
+            "A session is named by its key, which is the agent, a colon and the agent's own ID (my-agent:run_42), or by at least 8 digits of its session ID or 8 characters of the agent's own ID.",
         ],
     },
     Command {
