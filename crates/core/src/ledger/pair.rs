@@ -178,15 +178,18 @@ fn states<'a>(records: impl Iterator<Item = &'a Record>) -> Vec<Pair> {
 /// The observations of one logical link as one, or `None` when there are none.
 fn show(observations: &[&Link]) -> Option<LogicalLink> {
     let first = observations.first()?;
-    let evidence: BTreeMap<String, &Evidence> = observations
-        .iter()
-        .flat_map(|link| link.evidence())
-        .map(|item| (item.tag(), item))
-        .collect();
+    let evidence = match observations {
+        [only] => only.evidence().to_vec(),
+        _ => {
+            let all = observations.iter().flat_map(|link| link.evidence());
+            let by_tag: BTreeMap<String, &Evidence> = all.map(|item| (item.tag(), item)).collect();
+            by_tag.into_values().cloned().collect()
+        }
+    };
     Some(LogicalLink {
         kind: first.kind(),
         origin: first.origin().cloned(),
-        evidence: evidence.into_values().cloned().collect(),
+        evidence,
         at: observations.iter().map(|link| link.at()).min()?,
         records: observations.len(),
     })

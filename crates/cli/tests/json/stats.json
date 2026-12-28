@@ -1,0 +1,45 @@
+{
+  "range": {
+    "commits": 3,
+    "isCut": false
+  },
+  "commits": {
+    "all": 3,
+    "linked": 1,
+    "namedOnly": 1
+  },
+  "providers": [
+    {
+      "kind": "codex",
+      "commits": 1,
+      "sessions": 2
+    },
+    {
+      "kind": "my-agent",
+      "commits": 1,
+      "sessions": 1
+    }
+  ],
+  "authors": [
+    {
+      "address": "author@example.com",
+      "commits": 3,
+      "linked": 1
+    }
+  ],
+  "paths": [
+    {
+      "path": "file",
+      "commits": 2,
+      "linked": 1
+    }
+  ],
+  "otherPaths": {
+    "paths": 0,
+    "commits": 0,
+    "linked": 0
+  },
+  "note": "A link says that a session was recorded with a commit, not who wrote its changes.",
+  "mayBeIncomplete": false,
+  "queueNotRead": false
+}

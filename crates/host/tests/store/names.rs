@@ -5,10 +5,13 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::process::Command;
 
-use register_host::{Applied, HostError, Leftover, Locked, Output, StoreError, Tidied};
+use register_host::{
+    Applied, HostError, Leftover, Limits, Locked, Output, Store, StoreError, Tidied,
+};
 use register_kernel::names::{LEDGER_REF, session_ref};
 
 use crate::make::{adding, link, redacted, session, snapshot};
+use crate::reader::{Noted, gits};
 use crate::watched::Watched;
 use crate::{FORMATS, Fixture, host, moves, plant};
 
@@ -158,6 +161,58 @@ fn a_temporary_ref_of_another_shape_stays() {
                 assert!(fixture.refs().contains(&names[0]));
             }
             fixture.git(&["update-ref", "--no-deref", "-d", &names[0]]);
+        }
+    }
+}
+
+// REQ-STORE-007, DECISIONS D101: a crash of the machine can leave one of our own temporary refs with nothing in it, or with other bytes.
+// Git does not delete it, and no `git gc` gets through beside it. It goes as a file, by the rules for one that holds an ID.
+// model: Store.NothingTemporaryStays
+#[test]
+fn a_temporary_ref_of_ours_without_an_id_goes() {
+    const HOUR: u64 = 3_600_000_000_000;
+    const LEFT: u64 = 1_766_430_000_000_000_000;
+    let session = session_ref(session(1).id().as_str()).unwrap();
+    let id = session.rsplit_once('/').unwrap().1;
+    for git in gits() {
+        for content in ["", "\0\0\0", "garbage\n"] {
+            for below in ["ledger", id] {
+                let site = Noted::new("sha1", &git);
+                let layout = &site.fixture.layout;
+                let store = layout.store();
+                let mut watched = Watched::new(site.host());
+                moves(watched.apply(layout, &adding(None, vec![link(1, 1, 0)]), Locked::Held));
+                let name = format!("refs/register/tmp/{LEFT}-2-3/{below}");
+                let file = format!("{store}/{name}");
+                let of_others = format!("{store}/refs/register/tmp/other");
+                let mut left = |who: Option<Locked>, time: u64| {
+                    fs::create_dir_all(file.rsplit_once('/').unwrap().0).unwrap();
+                    fs::write(&file, content).unwrap();
+                    fs::write(&of_others, content).unwrap();
+                    watched.time = Some(time);
+                    let mut asked = Store::new(&mut watched, layout, Limits::default());
+                    let found = asked.leftovers(who.unwrap_or(Locked::Held)).unwrap();
+                    let tidied = match who {
+                        Some(lock) => asked.tidy(lock),
+                        None => asked.tidy_undisturbed(),
+                    };
+                    let tidied = tidied.unwrap();
+                    assert_eq!(tidied.problem, None);
+                    let counts = [&found, &tidied.removed].map(|of| of.of(Leftover::TemporaryRef));
+                    assert_eq!(counts[0], counts[1], "{who:?}");
+                    assert_eq!(fs::exists(&file).unwrap(), counts[0] == 0, "{who:?}");
+                    // Whose the other one is nobody knows.
+                    assert!(fs::exists(&of_others).unwrap());
+                    counts[0]
+                };
+                assert_eq!(left(Some(Locked::Held), LEFT), 1);
+                assert_eq!(left(None, LEFT), 1);
+                assert_eq!(left(Some(Locked::Unsupported), LEFT + HOUR / 2), 0);
+                assert_eq!(left(Some(Locked::Unsupported), LEFT + 2 * HOUR), 1);
+                fs::remove_file(&of_others).unwrap();
+                let mut store = Store::new(&mut watched, layout, Limits::default());
+                assert!(store.pack(Locked::Held).is_ok(), "{content:?}");
+            }
         }
     }
 }

@@ -148,9 +148,12 @@ fn only_transport_commands_reach_the_objects_of_both() {
         );
         // Copying reads from both, and writes with the store alone in sight.
         let given = "LC_ALL=de_DE";
-        assert_eq!(read("pack-objects"), [own, &of_code, prompt, given]);
+        // On the store Git reads no attributes of the system.
+        let own_attributes = "GIT_ATTR_NOSYSTEM=1";
+        let both = [own, &of_code, own_attributes, prompt, given];
+        assert_eq!(read("pack-objects"), both);
         for name in ["cat-file", "index-pack", "rev-list"] {
-            assert_eq!(read(name), [own, prompt, given], "{name}");
+            assert_eq!(read(name), [own, own_attributes, prompt, given], "{name}");
         }
 
         crate::make_commit(&a.layout.store(), &[("two", "2\n")], &[&one]);

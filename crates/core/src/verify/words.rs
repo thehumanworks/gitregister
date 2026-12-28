@@ -68,12 +68,27 @@ impl fmt::Display for Lost {
 impl fmt::Display for Reason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            Reason::NoBoolean(key) => {
+                return write!(
+                    f,
+                    "whether signing is required cannot be told, because {key} is neither true nor false"
+                );
+            }
             Reason::NothingRecorded => "nothing is recorded",
             Reason::NoLedger => "the ledger cannot be opened",
             Reason::NotRequired => "signing is not required",
             Reason::NoTranscript => "there is no transcript here",
             Reason::Newer => "a newer gitregister wrote what is here",
             Reason::NothingNew => "nothing new since the last check",
+            Reason::NothingPublished => "no ledger of a remote is here",
+            Reason::NoSignatureProgram => "Git could not run the program that checks signatures",
+            Reason::NoConfiguration => {
+                "whether signing is required cannot be told, because Git did not give the configuration"
+            }
+            Reason::NotInLedger => "signedFrom of a remote names no commit of its ledger",
+            Reason::NoSignedFrom => {
+                "which commits need a signature cannot be told, because Git did not give the configuration"
+            }
         })
     }
 }

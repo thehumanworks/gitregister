@@ -18,10 +18,10 @@ use super::unreached::REACHED;
 use super::{Object, Store, StoreError};
 use crate::{Host, Output};
 
-const INDEX_PACK: &str = "index-pack";
+pub(super) const INDEX_PACK: &str = "index-pack";
 
 /// No repository. `index-pack` needs none, and then it has no copy of an object to compare with.
-const NOWHERE: &str = "--git-dir=/dev/null";
+pub(super) const NOWHERE: &str = "--git-dir=/dev/null";
 
 /// Who gives a pack its index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -266,7 +266,7 @@ impl<H: Host> Store<'_, H> {
 }
 
 /// The line in which Git says why it ended, or else the first one.
-fn said(stderr: &[u8]) -> Option<String> {
+pub(super) fn said(stderr: &[u8]) -> Option<String> {
     let text = String::from_utf8_lossy(stderr);
     let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
     let first = lines.clone().next();

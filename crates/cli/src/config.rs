@@ -3,6 +3,7 @@
 use register_core::capture::{Exclude, Rules};
 use register_core::event::RemoteName;
 use register_core::forge::{Said, Setting};
+use register_core::ids::CommitId;
 use register_host::{Host, HostError, MAX_OUTPUT_BYTES, Repo};
 
 use crate::VERSION;
@@ -53,7 +54,7 @@ pub enum ConfigError {
 }
 
 impl ConfigError {
-    fn unusable(key: &str, problem: impl ToString) -> ConfigError {
+    pub fn unusable(key: &str, problem: impl ToString) -> ConfigError {
         let (key, problem) = (key.to_string(), problem.to_string());
         ConfigError::Unusable { key, problem }
     }
@@ -94,28 +95,82 @@ pub fn forge(host: &mut impl Host, remote: Option<&RemoteName>) -> Result<Said, 
 fn setting_of(key: &str, printed: &[u8]) -> Result<Option<Setting>, ConfigError> {
     let problem = format!("{key} is none of github, gitlab and none");
     let mut found = Ok(None);
-    // Git has the later ones count: the system, the user, the repository, its worktree, the command line.
-    let mut parts = printed.split(|byte| *byte == 0);
-    while let (Some(scope), Some(entry)) = (parts.next(), parts.next()) {
-        let mut entry = entry.splitn(2, |byte| *byte == b'\n');
-        if entry.next() != Some(key.as_bytes()) {
-            continue;
-        }
-        let value = entry.next();
-        let value = value.and_then(|value| std::str::from_utf8(value).ok());
-        found = match (value.and_then(Setting::parse), scope) {
+    for (is_own, value) in values_of(key, printed) {
+        found = match (value.and_then(Setting::parse), is_own) {
             (Some(Setting::None), _) => Ok(Some(Setting::None)),
-            (Some(setting), b"local" | b"worktree") => Ok(Some(setting)),
+            (Some(setting), true) => Ok(Some(setting)),
             // It does not count, so it takes nothing back either.
-            (Some(_), _) => found,
+            (Some(_), false) => found,
             (None, _) => Err(ConfigError::unusable(key, &problem)),
         };
     }
     found
 }
 
-/// What Git prints of the keys that match: see [`from_entries`].
-fn entries(host: &mut impl Host, keys: &str) -> Result<Vec<u8>, ConfigError> {
+/// The values of a key in what Git prints with `--show-scope`, and whether each is of the repository's own configuration. One
+/// that is not there, or is no UTF-8, is none. Git has the later ones count: the system, the user, the repository, its worktree,
+/// the command line.
+fn values_of<'p>(key: &str, printed: &'p [u8]) -> impl Iterator<Item = (bool, Option<&'p str>)> {
+    let mut parts = printed.split(|byte| *byte == 0);
+    let entries = std::iter::from_fn(move || Some((parts.next()?, parts.next()?)));
+    entries.filter_map(move |(scope, entry)| {
+        let mut entry = entry.splitn(2, |byte| *byte == b'\n');
+        if entry.next() != Some(key.as_bytes()) {
+            return None;
+        }
+        let value = entry.next();
+        let value = value.and_then(|value| std::str::from_utf8(value).ok());
+        Some((matches!(scope, b"local" | b"worktree"), value))
+    })
+}
+
+/// What the configuration says of the commits up to which the ledgers of remotes need no signature (REQ-LEDGER-006).
+pub struct SignedFrom {
+    printed: Vec<u8>,
+}
+
+impl SignedFrom {
+    pub fn read(host: &mut impl Host) -> Result<SignedFrom, ConfigError> {
+        let args = [
+            "config",
+            "--get-regexp",
+            "--show-scope",
+            "-z",
+            r"^register\..+\.signedfrom$",
+        ];
+        let printed = printed(host, &args)?;
+        Ok(SignedFrom { printed })
+    }
+
+    /// The commit that is named for a remote. Only the repository's own configuration counts: a value from elsewhere would hold
+    /// in every clone, and leaves the check as strict as it is without one.
+    pub fn of(&self, remote: &str) -> Result<Option<CommitId>, ConfigError> {
+        let key = format!("register.{remote}.signedfrom");
+        let own = values_of(&key, &self.printed).filter(|(is_own, _)| *is_own);
+        let Some((_, value)) = own.last() else {
+            return Ok(None);
+        };
+        let commit = value.and_then(CommitId::new);
+        commit.map(Some).ok_or_else(|| not_in_ledger(remote))
+    }
+}
+
+/// The key that says from where on the ledger of a remote has to be signed.
+pub fn signed_from_of(remote: &str) -> String {
+    format!("register.{remote}.signedFrom")
+}
+
+/// The error for a value of [`signed_from_of`] that names no commit of the ledger.
+pub fn not_in_ledger(remote: &str) -> ConfigError {
+    let key = signed_from_of(remote);
+    let problem = format!(
+        "{key} is not the whole ID of a commit in the ledger of {remote} as last seen here, so no signature was checked"
+    );
+    ConfigError::unusable(&key, problem)
+}
+
+/// What Git prints of the keys that match: each entry is the key, a line feed and the value, or the key alone, and a NUL.
+pub fn entries(host: &mut impl Host, keys: &str) -> Result<Vec<u8>, ConfigError> {
     printed(host, &["config", "--get-regexp", "-z", keys])
 }
 
@@ -379,6 +434,47 @@ mod tests {
         let printed = b"local\0register.a.b.forge\nhunter2\0local\0register.forge\ngithub\0";
         let expected = Err(ConfigError::unusable(key, problem));
         assert_eq!(said(0, printed), expected);
+    }
+
+    // REQ-LEDGER-006: the last value of the repository's own configuration counts, whatever it is, and no other one.
+    #[test]
+    fn from_where_on_a_ledger_is_signed_is_set_in_the_repository() {
+        let (one, two) = ("1".repeat(40), "2".repeat(64));
+        let id = |text: &str| Ok(CommitId::new(text));
+        let unusable = || Err(not_in_ledger("a.b"));
+        for (entries, expected) in [
+            (&[][..], Ok(None)),
+            (&[("local", one.as_str())], id(&one)),
+            (&[("worktree", &two)], id(&two)),
+            (&[("local", &one), ("worktree", &two)], id(&two)),
+            (&[("local", "main"), ("local", &one)], id(&one)),
+            (&[("local", &one), ("local", "main")], unusable()),
+            (&[("local", "")], unusable()),
+            (&[("system", &one)], Ok(None)),
+            (&[("global", &one)], Ok(None)),
+            (&[("command", &one)], Ok(None)),
+            (&[("unknown", &one)], Ok(None)),
+            (&[("global", "main")], Ok(None)),
+            (
+                &[("global", &two), ("local", &one), ("command", "main")],
+                id(&one),
+            ),
+        ] {
+            let printed = entries.iter().map(|(scope, value)| {
+                format!("{scope}\0register.a.b.signedfrom\n{value}\0").into_bytes()
+            });
+            let printed = Vec::from_iter(printed).concat();
+            assert_eq!(SignedFrom { printed }.of("a.b"), expected, "{entries:?}");
+        }
+        for (printed, expected) in [
+            (&b"local\0register.a.b.signedfrom\0"[..], unusable()),
+            (b"local\0register.a.b.signedfrom\n\xff\0", unusable()),
+            (b"local\0register.b.signedfrom\nmain\0", Ok(None)),
+            (b"local\0register.A.b.signedfrom\nmain\0", Ok(None)),
+        ] {
+            let printed = printed.to_vec();
+            assert_eq!(SignedFrom { printed }.of("a.b"), expected);
+        }
     }
 
     fn config(entries: &[&[u8]]) -> Result<Config, ConfigError> {

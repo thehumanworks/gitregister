@@ -103,7 +103,7 @@ impl Run<'_> {
         for _ in 0..TRIES {
             let ended = self.restore_once(machine, done);
             match self.or_moved(machine, ended, done) {
-                Err(again @ (Ended::Moved | Ended::Busy)) => last = again,
+                Err(again @ (Ended::Moved | Ended::NotWhole(_) | Ended::Busy)) => last = again,
                 ended => return ended,
             }
         }
@@ -144,9 +144,14 @@ impl Run<'_> {
         }
         let (program, remote) = (self.asked.program, self.remote.as_str());
         let mut basis = match gate.answer {
-            Answer::Open(basis) => basis,
-            // The plain run says that its ledger was replaced, and that nothing is shared.
-            _ if there.is_some() => return Ok(None),
+            Answer::Open(basis) => *basis,
+            // The plain run says that its ledger was replaced, and that nothing is shared. Of a setting about signing it would only
+            // say the first, with the advice to run this command.
+            Answer::NotShared | Answer::Closed(Published::ShareAgain(_) | Published::Unfit, _)
+                if there.is_some() =>
+            {
+                return Ok(None);
+            }
             Answer::Closed(published, problem) => {
                 let stop = Stop::for_now(done.received.outcome, problem);
                 return Err(Ended::Stop(published, stop));
@@ -188,7 +193,8 @@ impl Run<'_> {
         basis.ledger = own.0;
         done.stands_on = (!self.asked.is_dry).then(|| StandsOn {
             head: basis.ledger.clone(),
-            made: BTreeSet::new(),
+            // No ref leads to what the remote has now, so another command can remove it, all the more while a key waits.
+            made: going.there().cloned().into_iter().collect(),
         });
         let after = going.both()?;
         let merged = both(&own.1, &after)?;
@@ -210,10 +216,17 @@ impl Run<'_> {
         let asked = commits_to_ask(&merged, &after, &basis.states);
         let found = published::find(machine, self.layout, &asked, (of, &heads), program);
         let found = found.map_err(|problem| here(Stop::for_now(done.received.outcome, problem)))?;
+        let is_unsigned = matches!(basis.key, Ok(Some(_))) && {
+            let is_signed = open(machine, self.layout).is_signed(&going.last);
+            !is_signed.map_err(|error| here(self.of_store(error)))?
+        };
         if self.asked.is_dry {
             done.sent.add(of_ledger(&going, &after));
         } else {
             self.push_back(machine, &basis, &known, &seen, &going, &after, done)?;
+        }
+        if is_unsigned {
+            self.say_unsigned(going.theirs.is_some(), done);
         }
         let there = sessions_of(&seen);
         let remains = Remains {
@@ -227,6 +240,8 @@ impl Run<'_> {
             // What changed meanwhile stops only this. The ledger is back, and the plain run goes on from it.
             return match self.put_sessions_back(machine, &remains, done) {
                 Ok(_) | Err(Ended::Moved | Ended::Busy) => Ok(None),
+                // A ref of the store leads to what was to go, so another try finds no more.
+                Err(Ended::NotWhole(stop)) => Err(here(stop)),
                 Err(stopped) => Err(stopped),
             };
         }
@@ -309,8 +324,7 @@ impl Run<'_> {
                 let at = self.now(machine).map_err(Ended::here)?;
                 let last = (going.last.clone(), going.ledger.clone());
                 let draft = Draft::join((theirs.clone(), ledger), last, at);
-                let made = self.make(machine, &draft, None, &[])?.ledger;
-                made.ok_or_else(|| Ended::here(self.not_made()))?
+                self.make_ledger(machine, &draft, &basis.key, &mut done.signatures)?
             }
         };
         done.made([&commit]);
@@ -333,6 +347,21 @@ impl Run<'_> {
         done.sent.add(of_ledger(going, after));
         done.received.pushed = Some(commit);
         Ok(())
+    }
+
+    /// Says that the commit that was accepted last goes back without a signature, though commits are to be signed: by itself, or
+    /// below the one that joins it with what the remote has.
+    fn say_unsigned(&self, is_joined: bool, done: &mut Synced) {
+        let program = self.asked.program;
+        done.is_restored_unsigned = true;
+        done.notes.push(match is_joined {
+            false => format!(
+                "the ledger goes back as it was accepted last, and that commit has no signature, though commits are to be signed. '{program} sync' signs what it publishes after it."
+            ),
+            true => format!(
+                "the ledger that was accepted last is joined with the one that is there, and its commit has no signature, though commits are to be signed. '{program} verify --require-signed' names each such commit."
+            ),
+        });
     }
 
     /// Why the ledger stays here, and what the user can do.

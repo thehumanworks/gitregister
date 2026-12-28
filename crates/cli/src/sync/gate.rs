@@ -1,11 +1,12 @@
 //! Whether anything may be sent to a remote now (REQ-SYNC-001). It is asked before the selection and again before every
 //! push, because what holds can change while a command runs. What counts then is what the selection was made from: the
-//! decisions of the user, where the remote is, and the ledger of this clone.
+//! decisions of the user, where the remote is, whether commits are to be signed, and the ledger of this clone.
 
 use register_core::event::RemoteName;
 use register_core::ids::CommitId;
 use register_core::sync::consent::{Changed, Resolved, Standing, standing};
 use register_core::sync::receive::Last;
+use register_core::sync::sign::{Key as SigningKey, Required, Signing};
 use register_core::sync::transport::Remote;
 use register_core::sync::{Level, States, check_one_push_url};
 use register_host::transport::{Transport, TransportError};
@@ -17,6 +18,8 @@ use super::state::Files;
 use super::stop::Stop;
 use super::synced::{Ended, Published};
 use super::unfinished::Known;
+use crate::advice;
+use crate::config::ConfigError;
 use crate::machine::Machine;
 use crate::place::open;
 
@@ -67,6 +70,20 @@ pub(super) struct Basis {
     /// The commit of the ledger of this clone. Another command can have recorded that a session was purged, or that it worked
     /// elsewhere too.
     pub ledger: Option<CommitId>,
+    pub key: ToSignWith,
+}
+
+/// The key for the ledger commit that is published, or none when that needs no signature. The error is the sentence for a setting
+/// of which that cannot be told.
+pub(super) type ToSignWith = Result<Option<SigningKey>, String>;
+
+/// Whether what was made ready when `before` was set may still go. A signed commit may also go when none is required any more,
+/// and with which key it is signed is no question for this clone. When it could not be told before, there is no commit.
+fn is_signed_enough(before: &ToSignWith, now: &ToSignWith) -> bool {
+    match (before, now) {
+        (Err(_), _) | (Ok(Some(_)), Ok(_)) | (Ok(None), Ok(None)) => true,
+        (Ok(_), Err(_)) | (Ok(None), Ok(Some(_))) => false,
+    }
 }
 
 /// What a push rests on. It is looked at once more just before the push.
@@ -77,16 +94,29 @@ pub(super) enum Rests<'a> {
     /// The same, and what was accepted last from the remote: another program of this clone can accept something newer, and then
     /// what `--restore` is about to put back is old.
     Restore(&'a Basis, &'a Known),
-    /// The removal of a session that the user asked for. That needs no consent (ARCHITECTURE section 5.6), but a remote that is
-    /// fit for a push and still in the place where it was looked at.
-    Removal(&'a Remote),
+    /// The removal of a session that the user asked for.
+    Removal(&'a Ordered),
+}
+
+/// What such a removal rests on. It needs no consent (ARCHITECTURE section 5.6), but a remote that is fit for a push and still in
+/// the place where it was looked at, and the commit with the tombstones is signed as any other that is published.
+pub(super) struct Ordered {
+    pub place: Remote,
+    pub key: ToSignWith,
 }
 
 impl Rests<'_> {
     pub(super) fn place(&self) -> &Remote {
         match self {
             Rests::Consent(basis) | Rests::Restore(basis, _) => &basis.place,
-            Rests::Removal(place) => place,
+            Rests::Removal(ordered) => &ordered.place,
+        }
+    }
+
+    pub(super) fn key(&self) -> &ToSignWith {
+        match self {
+            Rests::Consent(basis) | Rests::Restore(basis, _) => &basis.key,
+            Rests::Removal(ordered) => &ordered.key,
         }
     }
 
@@ -103,7 +133,7 @@ pub(super) type Place = Result<Remote, (Option<Remote>, String)>;
 /// Whether something may be sent.
 pub(super) enum Answer {
     /// What these decisions allow.
-    Open(Basis),
+    Open(Box<Basis>),
     /// Nothing is to be sent, and that is as it should be.
     NotShared,
     /// Nothing may be sent until somebody acts.
@@ -128,7 +158,24 @@ impl Run<'_> {
         Ok(place.is_ok())
     }
 
+    /// The gate for a run that shares. While it cannot be told whether its commit has to be signed, nothing is sent.
     pub(super) fn gate(&self, machine: &mut impl Machine) -> Result<Gate, Stop> {
+        let gate = self.consent(machine)?;
+        let problem = match &gate.answer {
+            Answer::Open(basis) => basis.key.as_ref().err().cloned(),
+            _ => None,
+        };
+        Ok(match problem {
+            None => gate,
+            Some(problem) => Gate {
+                answer: Answer::Closed(Published::NotSigned, problem),
+                ..gate
+            },
+        })
+    }
+
+    /// The same, whatever the settings about signing are. A deletion goes without its tombstone when that cannot be signed.
+    pub(super) fn consent(&self, machine: &mut impl Machine) -> Result<Gate, Stop> {
         let settings = Settings::read(machine).map_err(|error| self.of_host(error))?;
         let set = settings.of(self.remote);
         let consent = self.files.consent(machine);
@@ -182,13 +229,14 @@ impl Run<'_> {
                         let states = self.states(machine)?;
                         // It is looked at last, so that nothing recorded before the answer is missed.
                         let ledger = open(machine, self.layout).ledger_head();
-                        Answer::Open(Basis {
+                        Answer::Open(Box::new(Basis {
                             place: place.clone(),
                             level,
                             commits: commits.clone(),
                             states,
                             ledger: ledger.map_err(|error| self.of_store(error))?,
-                        })
+                            key: key(&settings.signing, self.asked.program),
+                        }))
                     }
                     Standing::Changed(changed) => {
                         again(changed, &what_changed(changed, consent.is_some()))
@@ -215,6 +263,12 @@ impl Run<'_> {
         }
     }
 
+    /// The key for the commit of a removal that needs no consent.
+    pub(super) fn key(&self, machine: &mut impl Machine) -> Result<ToSignWith, Stop> {
+        let settings = Settings::read(machine).map_err(|error| self.of_host(error))?;
+        Ok(key(&settings.signing, self.asked.program))
+    }
+
     /// Asks once more, just before something is sent, and with the lock where the push takes one. When the answer is not
     /// what the push rests on, the run starts again, and says what holds then.
     pub(super) fn still_open(
@@ -224,8 +278,8 @@ impl Run<'_> {
     ) -> Result<(), Ended> {
         let is_open = match rests {
             Rests::Consent(basis) | Rests::Restore(basis, _) => {
-                let answer = self.gate(machine).map_err(Ended::here)?.answer;
-                let is_open = matches!(answer, Answer::Open(now) if now == *basis);
+                let answer = self.consent(machine).map_err(Ended::here)?.answer;
+                let is_open = matches!(answer, Answer::Open(now) if now.allows(basis));
                 match rests {
                     Rests::Restore(_, known) if is_open => {
                         self.known(machine).map_err(Ended::here)? == *known
@@ -235,10 +289,37 @@ impl Run<'_> {
             }
             Rests::Removal(before) => {
                 let now = self.place(machine).map_err(Ended::here)?;
-                now.is_ok_and(|now| now == *before)
+                let key = self.key(machine).map_err(Ended::here)?;
+                now.is_ok_and(|now| now == before.place) && is_signed_enough(&before.key, &key)
             }
         };
         is_open.then_some(()).ok_or(Ended::Moved)
+    }
+}
+
+impl Basis {
+    /// Whether what rests on `before` may still go.
+    fn allows(&self, before: &Basis) -> bool {
+        let now = Basis {
+            key: before.key.clone(),
+            ..self.clone()
+        };
+        is_signed_enough(&before.key, &self.key) && now == *before
+    }
+}
+
+/// What the settings say. One of which it cannot be told is never taken for "no".
+fn key(signing: &Signing, program: &str) -> ToSignWith {
+    match signing.required {
+        Required::No => Ok(None),
+        Required::Yes => Ok(Some(signing.key.clone())),
+        Required::Unknown(key) => {
+            let problem = format!(
+                "{key} is neither true nor false, so it cannot be told whether its ledger commit has to be signed, and it was not sent"
+            );
+            let error = ConfigError::unusable(key, problem);
+            Err(advice::of_config(&error, program))
+        }
     }
 }
 

@@ -8,10 +8,8 @@ use register_core::ids::CommitId;
 
 use super::loose::Answer;
 use super::objects::{MAX_CONTENT, Object, read_tree};
-use super::pack::PACKS;
-use super::unreached::entries_of;
 use super::{ObjectKind, Store, StoreError};
-use crate::{EntryKind, Host, MAX_OUTPUT_BYTES, Repo};
+use crate::{EntryKind, Host, Repo};
 
 /// The mode of an entry that names a commit of another repository.
 const MODE_OTHER_REPOSITORY: u32 = 0o160000;
@@ -24,9 +22,6 @@ pub struct Unreadable {
     pub file: Option<String>,
     /// Whether Git takes that file for the object until it reads it to its end. A `git gc` stops at any other one.
     pub is_taken: bool,
-    /// Where the packs are in the store whose index names it. While one is there Git can take the object for one that the store
-    /// has, and then nobody writes it again.
-    pub packs: Vec<String>,
 }
 
 /// What cannot be read of all that the refs of the store and its `HEAD` lead to.
@@ -35,9 +30,6 @@ pub struct Unread {
     /// Whether one of them holds no object ID.
     pub has_broken_ref: bool,
     pub objects: Vec<Unreadable>,
-    /// Where the indexes are in the store that Git cannot read. Nobody knows what is in their packs, which can be whole. They are
-    /// asked for only when there is an object that cannot be read.
-    pub indexes: Vec<String>,
 }
 
 impl<H: Host> Store<'_, H> {
@@ -74,17 +66,10 @@ impl<H: Host> Store<'_, H> {
             is_taken: taken.contains(&id),
             id,
             file,
-            packs: Vec::new(),
         });
-        let mut objects: Vec<Unreadable> = objects.collect();
-        let indexes = match objects.is_empty() {
-            true => Vec::new(),
-            false => self.name_packs(&mut objects)?,
-        };
         Ok(Unread {
             has_broken_ref,
-            objects,
-            indexes,
+            objects: objects.collect(),
         })
     }
 
@@ -147,39 +132,6 @@ impl<H: Host> Store<'_, H> {
                 }
             })?;
         }
-    }
-
-    /// Notes for each of the objects which packs name it, and gives the indexes that Git cannot read.
-    fn name_packs(&mut self, objects: &mut [Unreadable]) -> Result<Vec<String>, StoreError> {
-        let format = format!("--object-format={}", self.object_format.as_str());
-        let entries = entries_of(self.host.list_dir(&self.path(PACKS)))?;
-        let mut unread = Vec::new();
-        for entry in &entries {
-            let pack = entry.name.strip_suffix(".idx");
-            let pack = pack.map(|pack| format!("{pack}.pack"));
-            // Git asks for no index that has no pack.
-            let pack = pack.filter(|pack| entries.iter().any(|entry| entry.name == *pack));
-            let Some(pack) = pack else { continue };
-            let path = format!("{PACKS}/{}", entry.name);
-            let index = match self.host.read_file(&self.path(&path), MAX_OUTPUT_BYTES) {
-                Err(error) if error.is_not_found() => continue,
-                index => index?,
-            };
-            let output = self.git(&["show-index", &format], &index)?;
-            let text = std::str::from_utf8(&output.stdout).ok();
-            let Some(text) = text.filter(|_| output.status == 0) else {
-                unread.push(path);
-                continue;
-            };
-            // `<offset> <id>`, and more in a newer index.
-            let ids = text.lines().filter_map(|line| line.split(' ').nth(1));
-            let ids: BTreeSet<&str> = ids.collect();
-            let named = objects
-                .iter_mut()
-                .filter(|one| ids.contains(one.id.as_str()));
-            named.for_each(|one| one.packs.push(format!("{PACKS}/{pack}")));
-        }
-        Ok(unread)
     }
 
     /// The path in the store of the file that has the name of a single object.

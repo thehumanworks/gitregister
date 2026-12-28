@@ -88,7 +88,7 @@ impl Drafted {
             let mut snapshots = stock.kept.clone();
             snapshots.push(Snapshot {
                 manifest: writing.manifest.clone(),
-                transcript: Transcript::New(stock.prepared.transcript()),
+                transcript: Transcript::Hashed(stock.prepared.hashed()),
             });
             plan.replace_session(session, stock.old.clone(), snapshots)
                 .map_err(|error| (SessionKey::clone(session), kind_of(&error)))?;

@@ -6,11 +6,13 @@ use register_core::ids::{CommitId, SessionId};
 use register_core::plan::TempRef;
 use register_kernel::names::{LEDGER_REF, parse_session_ref};
 
-use super::refs::{ALL_REFS, Found, HEAD, REFS, TEMP_REFS, is_in_the_way, lines, read_ref, warned};
+use super::refs::{
+    ALL_REFS, Found, HEAD, REFS, TEMP_REFS, is_in_the_way, lines, read_ref, temporary, warned,
+};
 use super::remotes::{OfRemote, place_of_remote};
 use super::unreached::entries_of;
 use super::{Store, StoreError};
-use crate::{EntryKind, Host};
+use crate::{EntryKind, Host, MAX_OUTPUT_BYTES};
 
 /// The most that is read of the file of a ref.
 const REF_BYTES: u64 = 4096;
@@ -38,6 +40,8 @@ pub struct Stranger {
     pub is_in_the_way: bool,
     /// Whether it is among the temporary refs, where only a newer version or a person can have made it.
     pub is_temporary: bool,
+    /// Whether it is one that keeps something of a remote, which this version makes and reads.
+    pub is_copy: bool,
     /// Whether it has a file of its own. Git keeps others in the file `packed-refs`.
     pub has_file: bool,
 }
@@ -122,9 +126,9 @@ impl<H: Host> Store<'_, H> {
         Ok(overview)
     }
 
-    /// Every ref of the store that is not the register's, and its `HEAD` when that names an object by itself. A ref of the
-    /// register's own that holds nothing is among them too, unless it is the ledger or a session, of which more is said
-    /// ([`Store::heads`]). One that leads nowhere is given only when it is in the way: everybody else passes over it.
+    /// Every ref of the store that is not the register's, those that keep something of a remote, and its `HEAD` when that names an
+    /// object by itself. Not the ledger and the sessions, of which more is said ([`Store::heads`]), nor what a killed writer left
+    /// ([`Store::tidy`]). One that leads nowhere is given only when it is in the way: everybody else passes over it.
     pub fn strangers(&mut self) -> Result<Vec<Stranger>, StoreError> {
         let output = self.find_some(&[ALL_REFS])?;
         let mut known = Overview::default();
@@ -135,14 +139,15 @@ impl<H: Host> Store<'_, H> {
                 operation: "for-each-ref",
             })?;
             listed.push(name);
-            if !std::str::from_utf8(name).is_ok_and(|name| known.add(name, &id)) {
+            let is_ours = |name| place_of_remote(name).is_none() && known.add(name, &id);
+            if !std::str::from_utf8(name).is_ok_and(is_ours) {
                 found.insert(name.to_vec(), Holds::Object(id));
             }
         }
         for name in warned(&output) {
             let is_told_of = |name: &str| name == LEDGER_REF || parse_session_ref(name).is_some();
             listed.push(name);
-            if !std::str::from_utf8(name).is_ok_and(is_told_of) {
+            if temporary(name).is_none() && !std::str::from_utf8(name).is_ok_and(is_told_of) {
                 // Git has two warnings, one for each.
                 let holds = match self.is_name(name)? {
                     true => Holds::Nothing,
@@ -169,6 +174,8 @@ impl<H: Host> Store<'_, H> {
                 is_temporary: name
                     .strip_prefix(TEMP_REFS.as_bytes())
                     .is_some_and(|below| below.starts_with(b"/")),
+                is_copy: std::str::from_utf8(&name)
+                    .is_ok_and(|name| place_of_remote(name).is_some()),
                 has_file: self.has_file(&name)?,
                 name,
                 holds,
@@ -184,10 +191,19 @@ impl<H: Host> Store<'_, H> {
         Ok(self.git(&["check-ref-format", &name], b"")?.status == 0)
     }
 
-    /// Whether a ref has a file. One whose name is no text is taken for such a ref.
+    /// Whether a ref has a file. Nobody can ask for one whose name is no text, so such a ref has one when it is not in `packed-refs`.
     fn has_file(&mut self, name: &[u8]) -> Result<bool, StoreError> {
         let Ok(name) = std::str::from_utf8(name) else {
-            return Ok(true);
+            let packed = match self
+                .host
+                .read_file(&self.path("packed-refs"), MAX_OUTPUT_BYTES)
+            {
+                Err(error) if error.is_not_found() => return Ok(true),
+                packed => packed?,
+            };
+            // `<id> <name>`
+            let mut lines = packed.split(|byte| *byte == b'\n');
+            return Ok(!lines.any(|line| line.splitn(2, |byte| *byte == b' ').nth(1) == Some(name)));
         };
         match self.host.metadata(&self.path(name)) {
             Ok(found) => Ok(found.kind != EntryKind::Dir),

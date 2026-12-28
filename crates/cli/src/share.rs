@@ -15,7 +15,7 @@ use crate::advice;
 use crate::fetch::known;
 use crate::machine::Machine;
 use crate::output::{Answer, object};
-use crate::place::{StoreState, enter, store_state};
+use crate::place::{StoreState, enter, in_the_way, store_state};
 use crate::sync::settings::{self, Key, OfRemote, Settings};
 use crate::sync::state::{Files, Name};
 use crate::view::text;
@@ -299,9 +299,16 @@ impl Agreed<'_> {
         })?;
         match store_state(machine, layout).map_err(of_host)? {
             StoreState::Present => {}
-            StoreState::Broken => return Err(advice::of_broken_store(layout, program)),
+            StoreState::Broken => {
+                let deleted = in_the_way(machine, layout, program);
+                return Err(deleted.unwrap_or_else(|| advice::of_broken_store(layout, program)));
+            }
             StoreState::Absent => {
-                machine.ensure_store().map_err(of_host)?;
+                let made = machine.ensure_store();
+                // The pieces of a deleted register can come after that look.
+                made.map_err(|error| {
+                    in_the_way(machine, layout, program).unwrap_or_else(|| of_host(error))
+                })?;
             }
         }
         // The old consent goes first and the new one comes last: whatever ends this in between, nothing is enabled that the

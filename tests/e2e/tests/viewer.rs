@@ -2193,42 +2193,63 @@ fn a_request_that_never_ends_is_given_up_after_five_seconds() {
     viewer.answers_within(NEXT);
 }
 
+/// Whether the work is done within the limit at least once. The limit is a time that the server waits when it does the
+/// wrong thing, so the wrong thing is never done within it, and a busy machine has more than one chance.
+fn is_once_within(limit: Duration, mut work: impl FnMut()) -> bool {
+    (0..10).any(|_| {
+        let start = Instant::now();
+        work();
+        start.elapsed() < limit
+    })
+}
+
 // REQ-SERVE-003: a browser opens connections ahead, and each would hold the next page for five seconds.
 #[test]
 fn a_connection_that_says_nothing_is_closed_after_half_a_second() {
     let sandbox = Sandbox::new();
     let repo = small(&sandbox, "code");
-    let mut viewer = Viewer::start(&repo);
+    let viewer = Viewer::start(&repo);
+    // How long a client is waited for that has begun to speak: five seconds.
     let start = Instant::now();
-    let mut silent = viewer.connect();
-    let back = read_to_end(&mut silent);
-    let took = start.elapsed();
-    assert!(back.is_empty(), "an answer to nothing");
-    assert!(
-        (Duration::from_millis(400)..Duration::from_secs(4)).contains(&took),
-        "closed after {took:?}"
-    );
+    let mut slow = viewer.connect();
+    slow.write_all(b"G").unwrap();
+    Answer::parse(&read_to_end(&mut slow), false).refused(408);
+    let slow = start.elapsed();
+    // One that says nothing has a tenth of that. It is waited for, and never as long.
+    let is_soon_closed = is_once_within(slow / 2, || {
+        let start = Instant::now();
+        let back = read_to_end(&mut viewer.connect());
+        let took = start.elapsed();
+        assert!(back.is_empty(), "an answer to nothing");
+        assert!(took > Duration::from_millis(400), "closed after {took:?}");
+    });
+    assert!(is_soon_closed, "a slow one is given up after {slow:?}");
     // Three of them, and the page after them.
-    let start = Instant::now();
-    let silent = [viewer.connect(), viewer.connect(), viewer.connect()];
-    viewer.page("").is(200);
-    let took = start.elapsed();
-    assert!(took < Duration::from_secs(4), "the page took {took:?}");
-    drop(silent);
+    let is_soon_there = is_once_within(slow, || {
+        let _silent = [viewer.connect(), viewer.connect(), viewer.connect()];
+        viewer.page("").is(200);
+    });
+    assert!(is_soon_there, "the page waited for a silent client");
     // Clients that go away: before a word, in the middle of a request, and before the answer.
-    drop(viewer.connect());
-    for part in [10, 60] {
+    let is_soon_there = is_once_within(slow, || {
+        drop(viewer.connect());
+        for part in [10, 60] {
+            let mut stream = viewer.connect();
+            stream
+                .write_all(&viewer.get_page("").bytes()[..part])
+                .unwrap();
+        }
         let mut stream = viewer.connect();
         stream
-            .write_all(&viewer.get_page("").bytes()[..part])
+            .write_all(&viewer.get_page(&session_path(SESSION)).bytes())
             .unwrap();
-    }
-    let mut stream = viewer.connect();
-    stream
-        .write_all(&viewer.get_page(&session_path(SESSION)).bytes())
-        .unwrap();
-    drop(stream);
-    viewer.answers_within(NEXT);
+        drop(stream);
+        viewer.send(&viewer.get("/-/liveness")).is(200);
+    });
+    assert!(
+        is_soon_there,
+        "the answer waited for a client that has gone"
+    );
 }
 
 // REQ-SERVE-003, REQ-SERVE-001, REQ-STORE-007: a client that never reads its answer would stop the viewer for good; and
@@ -2242,7 +2263,7 @@ fn a_client_that_never_reads_is_given_up_and_delays_no_command() {
         .response(&"&".repeat(MIB))
         .response(&"&".repeat(MIB - 100));
     import(&sandbox, &repo, &transcript);
-    let mut viewer = Viewer::start(&repo);
+    let viewer = Viewer::start(&repo);
     let path = session_path("my-agent:large");
     assert!(viewer.page(&path).body.len() > 8 * MIB);
     let start = Instant::now();
@@ -2250,18 +2271,19 @@ fn a_client_that_never_reads_is_given_up_and_delays_no_command() {
     stuck.write_all(&viewer.get_page(&path).bytes()).unwrap();
     // The start of the answer is here, so the server is at it.
     stuck.read_exact(&mut [0; 8]).unwrap();
-    // The commands beside it.
-    let beside = Instant::now();
+    // The commands beside it. The server stands still meanwhile, so it cannot give the client up before they are done,
+    // however long they take. A command that waits for something of the server fails.
+    viewer.stand_still(true);
     let event = queue_event(&repo, &repo.head(), 1);
     repo.register(&["drain"]).ok();
     assert!(!event.exists(), "the drain did not handle the event");
     let more = Transcript::new("my-agent", "beside").prompt("Meanwhile.");
     import(&sandbox, &repo, &more);
     repo.register(&["link", "HEAD", "my-agent:beside"]).ok();
-    let took = beside.elapsed();
-    assert!(took < Duration::from_secs(15), "the commands took {took:?}");
-    // The next request waits until the server gives the client up: 30 s after it began to answer.
-    viewer.answers_within(Duration::from_secs(45));
+    viewer.stand_still(false);
+    // The next request waits until the server gives the client up, 30 s after it began to answer. If it never does, there
+    // is no answer.
+    viewer.send(&viewer.get("/-/liveness")).is(200);
     let took = start.elapsed();
     assert!(
         took > Duration::from_secs(20),

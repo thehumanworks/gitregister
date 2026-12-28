@@ -8,7 +8,7 @@ use register_core::ledger::Ledger;
 use register_core::sync::consent::Changed;
 use register_core::sync::transport::{Remote, Seen};
 use register_core::sync::{Held, Level, cut_words};
-use register_host::Limits;
+use register_host::{Limits, Signed};
 
 use super::cut_short::Before;
 use super::receive::{Outcome, Received};
@@ -32,6 +32,8 @@ pub enum Published {
     ShareAgain(Changed),
     /// The receiving half did not finish, or this clone could not find out what to send.
     NotTried,
+    /// The commit has to be signed and is not, so nothing went.
+    NotSigned,
     /// The remote did not take something.
     Refused,
     /// The remote moved at each of the tries.
@@ -52,6 +54,7 @@ impl Published {
             Published::NotShared => "not shared",
             Published::ShareAgain(_) => "share again",
             Published::NotTried => "not tried",
+            Published::NotSigned => "not signed",
             Published::Refused => "refused",
             Published::KeptMoving => "kept moving",
             Published::Unreachable => "unreachable",
@@ -102,20 +105,33 @@ pub struct Synced {
     pub held: Vec<Held>,
     /// The branch of another remote that has the commits for which a session is held back, of those that no branch here has.
     pub elsewhere: BTreeMap<SessionKey, Branch>,
+    /// Whether the ledger that `--restore` puts back ends in a commit without a signature, though commits are to be signed.
+    pub is_restored_unsigned: bool,
     /// What else a person should know, a sentence each.
     pub notes: Vec<String>,
     /// What became of the deletions that waited for it.
     pub waited: Vec<Waited>,
     /// What the last try stands on in the register, once it has read it.
     pub(super) stands_on: Option<StandsOn>,
+    pub(super) signatures: Signatures,
 }
 
 /// What a try needs to be in the register until it ends. It holds no lock while it pushes, so another command can change it.
 pub(super) struct StandsOn {
     /// The commit of the ledger.
     pub head: Option<CommitId>,
-    /// The commits that the try made. No ref names them, so a purge takes them away with everything else of that kind.
+    /// The commits that the try made, and what `--restore` joins with them. No ref names them, so a purge takes them away with
+    /// everything else of that kind.
     pub made: BTreeSet<CommitId>,
+}
+
+/// What the user's key answered so far, for one remote in one command. It is handed from one run at the remote to the next.
+#[derive(Default)]
+pub struct Signatures {
+    /// The ledger commit that was signed last. A try that comes to the same one again does not ask the key again.
+    pub(super) last: Option<Signed>,
+    /// Why there was no signature. Nothing asks the key again then, whatever has moved meanwhile.
+    pub(super) refused: Option<Stop>,
 }
 
 impl Synced {
@@ -141,9 +157,11 @@ impl Synced {
             sent: Sent::default(),
             held: Vec::new(),
             elsewhere: BTreeMap::new(),
+            is_restored_unsigned: false,
             notes: Vec::new(),
             waited: Vec::new(),
             stands_on: None,
+            signatures: Signatures::default(),
         }
     }
 
@@ -175,6 +193,9 @@ impl Synced {
 pub(super) enum Ended {
     /// The remote has moved. Start again from what it has now.
     Moved,
+    /// The store does not have what was to be pushed any more. Start again and make it once more. When that does not help, this
+    /// is what is said.
+    NotWhole(Stop),
     /// Somebody has the lock that a push needs.
     Busy,
     Stop(Published, Stop),

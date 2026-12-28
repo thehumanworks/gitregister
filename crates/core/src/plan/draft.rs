@@ -9,7 +9,7 @@ use crate::ledger::Ledger;
 use crate::record::Record;
 
 /// The message of the commit that is pushed as the ledger of a remote (FORMATS section 3, "The commit").
-const PUBLISH: &str = "publish";
+pub(crate) const PUBLISH: &str = "publish";
 
 /// Commits to make for a remote: one for its ledger, or one for each of some sessions.
 #[derive(Clone)]
@@ -68,6 +68,12 @@ impl<'a> Draft<'a> {
     /// The commit that the ledger commit adds to.
     pub fn parent(&self) -> Option<&CommitId> {
         self.plan.base()
+    }
+
+    /// All its parents, that one first.
+    pub fn parents(&self) -> Vec<CommitId> {
+        let parents = [self.plan.base(), self.plan.second_parent()];
+        parents.into_iter().flatten().cloned().collect()
     }
 
     /// The objects to write under the temporary refs of `run`.

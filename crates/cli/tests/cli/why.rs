@@ -10,6 +10,7 @@ use register_core::json::Json;
 use register_core::written::{Block, Call, Wanted};
 use register_host::Output;
 
+use crate::changes::EXPORT;
 use crate::machines::watched;
 use crate::plant::{point, session_commit};
 use crate::random::{Rng, check};
@@ -96,8 +97,8 @@ fn git_blames_once() {
     }
 }
 
-// REQ-QUERY-004, REQ-SYNC-007, ARCHITECTURE section 5.5: a transcript that came from a remote is read like one that was captured here,
-// also beside a damaged one of this clone. What is said without a whole one stays what it is.
+// REQ-QUERY-004, REQ-QUERY-007, REQ-SYNC-007, ARCHITECTURE section 5.5: a transcript that came from a remote is read like one that
+// was captured here, also beside a damaged one of this clone. What is said without a whole one stays what it is.
 #[test]
 fn a_transcript_that_came_from_a_remote_is_read() {
     let (fixture, _) = fixture();
@@ -105,6 +106,7 @@ fn a_transcript_that_came_from_a_remote_is_read() {
     fixture.ok(&["link", "HEAD", KEY]);
     let exact = ask(&fixture);
     assert_eq!(exact.1, format!("exact {KEY}"));
+    let exported = fixture.ok(&EXPORT);
 
     let (store, own, theirs) = (fixture.store(), session_name(KEY), kept_as("origin", KEY));
     let remove = |name: &str| git(&store, &["update-ref", "-d", name]);
@@ -113,6 +115,7 @@ fn a_transcript_that_came_from_a_remote_is_read() {
     point(&store, &theirs, whole.trim());
     remove(&own);
     assert_eq!(ask(&fixture), exact);
+    assert_eq!(fixture.ok(&EXPORT), exported);
 
     // Of the same size, so that only who reads it sees that it is another one.
     let other = String::from_utf8(bytes)
@@ -130,6 +133,7 @@ fn a_transcript_that_came_from_a_remote_is_read() {
 
     remove(&theirs);
     assert_eq!(ask(&fixture).1, "unavailable transcript not here");
+    assert_ne!(fixture.run(&EXPORT).out, exported);
 }
 
 // REQ-QUERY-004, DECISIONS D79, ARCHITECTURE sections 5.7 and 7.1: Git is asked once which files the commit has, for the paths

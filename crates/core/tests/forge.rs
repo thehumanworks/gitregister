@@ -500,10 +500,13 @@ fn a_token_goes_only_to_a_host_that_somebody_named() {
     let is_public = |host: &str| ["github.com", "gitlab.com"].contains(&host);
     check(20_000, 5, make, |(remotes, said, hub, lab)| {
         let hub_url = hub.map(|host| format!("https://{host}"));
-        // GitLab's variable has no port.
-        let lab = lab.filter(|host| !host.contains(':'));
-        let servers = Servers::new(hub_url.as_deref(), lab);
-        let of_pipeline = |host| match (*hub == Some(host), lab == Some(host)) {
+        let servers = Servers::new(hub_url.as_deref(), *lab);
+        // An address of ssh has no port of the web, so the host alone says which server of GitLab it is.
+        let is_lab = |url: &str, host: &str| {
+            let bare = |lab: &'static str| lab.strip_suffix(":8443").unwrap_or(lab);
+            *lab == Some(host) || (!url.starts_with("http") && lab.map(bare) == Some(host))
+        };
+        let of_pipeline = |url, host| match (*hub == Some(host), is_lab(url, host)) {
             (true, false) => Some(Forge::GitHub),
             (false, true) => Some(Forge::GitLab),
             _ => None,
@@ -529,7 +532,7 @@ fn a_token_goes_only_to_a_host_that_somebody_named() {
                 "" => None,
                 "github.com" => Some(Forge::GitHub),
                 "gitlab.com" => Some(Forge::GitLab),
-                host => of_pipeline(host).or(named),
+                host => of_pipeline(url, host).or(named),
             };
             let found = found.unwrap().ok();
             let found = found.map(|project| (project.host().to_string(), project.forge()));

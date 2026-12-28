@@ -4,9 +4,12 @@
 use std::collections::BTreeSet;
 
 use register_core::ids::CommitId;
-use register_host::{Damaged, Locked, StoreError, Unread, Unreadable, Why};
+use register_host::{BadPacks, Damaged, Locked, StoreError, Unread, Unreadable, Why};
 
-use super::{DAMAGED_PACK_FIRST, FILE_FIRST, Place, Remaining, Step};
+use super::{
+    FILE_FIRST, INDEX_FIRST, NEEDS_FIRST, PACK_FIRST, PACKS_FIRST, Place, Remaining, STORE_FIRST,
+    Step,
+};
 use crate::advice;
 use crate::machine::Machine;
 use crate::words::things;
@@ -100,6 +103,20 @@ pub struct Losses {
     unread: Result<Unread, StoreError>,
     /// The files about which something is said in the step for leftovers.
     named: Vec<String>,
+    /// Which packs and indexes are damaged, once that was asked.
+    packs: Option<Result<BadPacks, StoreError>>,
+}
+
+/// What one ref leads to.
+pub enum Below {
+    /// Everything can be read.
+    Whole,
+    /// That is not known. What the person has to see to first.
+    Unknown(&'static str),
+    /// Something cannot. What the person has to see to before the ref is given up, if anything.
+    Lost(Option<&'static str>),
+    /// Something cannot, and the one copy is damaged in a pack. Nothing in the store can still have it.
+    LostInPack,
 }
 
 impl Losses {
@@ -113,7 +130,23 @@ impl Losses {
         Losses {
             unread: place.open(machine).unreadable(whole),
             named: stay.iter().map(|file| file.path.clone()).collect(),
+            packs: None,
         }
+    }
+
+    /// Asks which packs and indexes are damaged, for what is said at the end: when something cannot be read, a ref holds no ID, or a
+    /// `git gc` `has_failed`. That reads every pack, so nobody else asks.
+    pub fn ask_packs(
+        mut self,
+        machine: &mut impl Machine,
+        place: &Place<'_>,
+        has_failed: bool,
+    ) -> Losses {
+        let is_wrong = |unread: &Unread| unread.has_broken_ref || !unread.objects.is_empty();
+        if has_failed || self.unread.as_ref().is_ok_and(is_wrong) {
+            self.packs = Some(place.open(machine).bad_packs(&self.ids()));
+        }
+        self
     }
 
     /// Whether what the refs need could be looked at at all.
@@ -123,8 +156,12 @@ impl Losses {
 
     /// Whether an object was found that a ref needs and that cannot be read.
     pub fn has_object(&self) -> bool {
-        let unread = self.unread.as_ref();
-        unread.is_ok_and(|unread| !unread.objects.is_empty())
+        self.objects().next().is_some()
+    }
+
+    fn objects(&self) -> impl Iterator<Item = &Unreadable> {
+        let unread = self.unread.as_ref().ok();
+        unread.into_iter().flat_map(|unread| &unread.objects)
     }
 
     /// Whether a `git gc` can get through. It reads the whole copy of an object and takes the damaged one away, and stops where
@@ -137,81 +174,88 @@ impl Losses {
 
     /// Whether there is a damaged file, about which something is said.
     pub fn has_file(&self) -> bool {
-        let unread = self.unread.as_ref().ok();
-        let mut objects = unread.into_iter().flat_map(|unread| &unread.objects);
-        !self.named.is_empty() || objects.any(|object| object.file.is_some())
+        !self.named.is_empty() || self.objects().any(|object| object.file.is_some())
     }
 
-    /// Whether the damaged copy of such an object is in a pack, or can be.
+    /// Whether an index is damaged.
+    pub fn has_index(&self) -> bool {
+        self.bad().is_some_and(|bad| !bad.indexes.is_empty())
+    }
+
+    /// Whether an index can be damaged, for all that is known.
+    fn can_have_index(&self) -> bool {
+        self.has_index() || self.bad().is_some_and(|bad| !bad.undecided.is_empty())
+    }
+
+    /// Whether the damaged copy of such an object is in a pack.
     pub fn has_pack(&self) -> bool {
-        let unread = self.unread.as_ref();
-        unread.is_ok_and(|unread| {
-            let mut objects = unread.objects.iter();
-            !unread.indexes.is_empty() || objects.any(|object| !object.packs.is_empty())
-        })
+        self.bad().is_some_and(|bad| !bad.packs.is_empty())
     }
 
-    /// The same for what this commit leads to, or for anything when it is not known which commit it is. Then an import cannot
-    /// write anew what is lost.
-    pub fn is_in_pack(
-        &self,
-        machine: &mut impl Machine,
-        place: &Place<'_>,
-        commit: Option<&CommitId>,
-    ) -> bool {
-        match commit {
-            Some(commit) => {
-                self.has_pack()
-                    && self.below(machine, place, commit) == Some(Some(DAMAGED_PACK_FIRST))
+    fn bad(&self) -> Option<&BadPacks> {
+        self.packs.as_ref()?.as_ref().ok()
+    }
+
+    /// What can still have whole whatever is not found, so that a person sees to it before any ref is given up. A look that failed
+    /// counts as if there were such a thing (DECISIONS D101, point 4).
+    pub fn first(&self, place: &Place<'_>) -> Option<&'static str> {
+        if place.has_unindexed {
+            Some(PACK_FIRST)
+        } else if !place.has_looked {
+            Some(STORE_FIRST)
+        } else if self.unread.is_err() {
+            Some(NEEDS_FIRST)
+        } else {
+            match &self.packs {
+                Some(Err(_)) => Some(PACKS_FIRST),
+                _ => self.can_have_index().then_some(INDEX_FIRST),
             }
-            None => self.has_pack(),
         }
     }
 
-    /// Whether this object leads to something that cannot be read, or is that itself. Gives what the person has to see to before a
-    /// ref on it is given up, if anything: a damaged file, or a damaged pack, can still have it.
+    /// What this object leads to, and whether something comes before a ref on it is given up.
     pub fn below(
         &self,
         machine: &mut impl Machine,
         place: &Place<'_>,
         id: &CommitId,
-    ) -> Option<Option<&'static str>> {
-        let unread = self.unread.as_ref().ok()?;
+    ) -> Result<Below, StoreError> {
         let lost = self.ids();
         if lost.is_empty() {
-            return None;
+            return Ok(match self.is_known() {
+                true => Below::Whole,
+                false => Below::Unknown(self.first(place).unwrap_or(NEEDS_FIRST)),
+            });
         }
-        // Without an answer nothing is given up.
-        let below = place.open(machine).lost_below(id, &lost).unwrap_or(lost);
-        let below = unread
-            .objects
-            .iter()
-            .filter(|object| below.contains(&object.id));
-        let below: Vec<&Unreadable> = below.collect();
+        let below = place.open(machine).lost_below(id, &lost)?;
         if below.is_empty() {
-            return None;
+            return Ok(Below::Whole);
         }
-        let is_in_pack =
-            !unread.indexes.is_empty() || below.iter().any(|object| !object.packs.is_empty());
-        Some(if below.iter().any(|object| object.file.is_some()) {
-            Some(FILE_FIRST)
-        } else {
-            is_in_pack.then_some(DAMAGED_PACK_FIRST)
+        if let Some(first) = self.first(place) {
+            return Ok(Below::Lost(Some(first)));
+        }
+        let mut objects = self.objects().filter(|object| below.contains(&object.id));
+        if objects.any(|object| object.file.is_some()) {
+            return Ok(Below::Lost(Some(FILE_FIRST)));
+        }
+        let mut packs = self.bad().into_iter().flat_map(|bad| &bad.packs);
+        Ok(match packs.any(|(_, ids)| !ids.is_disjoint(&below)) {
+            true => Below::LostInPack,
+            false => Below::Lost(None),
         })
     }
 
     /// The IDs of the objects that were found.
     pub fn ids(&self) -> BTreeSet<String> {
-        let unread = self.unread.as_ref().ok();
-        let objects = unread.into_iter().flat_map(|unread| &unread.objects);
-        objects.map(|object| object.id.clone()).collect()
+        self.objects().map(|object| object.id.clone()).collect()
     }
 
     /// What keeps Git from packing the store, unless `is_told`, or a line about a file or a pack says it. `verify` knows only what
-    /// is the register's, so nobody is sent there alone.
+    /// is the register's.
     pub fn untold(&self, place: &Place<'_>, is_told: bool) -> Option<Remaining> {
         let unread = self.unread.as_ref().ok()?;
-        if is_told || place.has_unindexed || self.has_file() || self.has_pack() {
+        let has_bad = self.has_file() || self.has_pack() || self.can_have_index();
+        if is_told || place.has_unindexed || has_bad {
             return None;
         }
         let why = match u64::try_from(unread.objects.len()).unwrap_or(u64::MAX) {
@@ -227,25 +271,42 @@ impl Losses {
         Some(Remaining::new(
             format!("the store cannot be packed, because {why}"),
             format!(
-                "run '{} verify', which names what is wrong with the register; when that is nothing, look at the other refs of the store: {}",
-                place.program,
-                place.all_refs()
+                "run '{} verify', which names what is wrong with the register; what is wrong with another ref is said above",
+                place.program
             ),
         ))
     }
 
-    /// What there is to say of each file, but for those about which it was said, and of each damaged pack. While an object has a
-    /// damaged file the pack waits: the next run says it.
+    /// What there is to say of each file, but for those about which it was said, and of each damaged pack and index. While an object
+    /// has a damaged file the pack waits: the next run says it.
     pub fn remaining(self, place: &Place<'_>) -> Vec<Remaining> {
-        let unread = match self.unread {
+        let failed = |what, error| vec![Remaining::failed(what, &error, place.program)];
+        let mut unread = match self.unread {
             Ok(unread) => unread,
-            Err(error) => {
-                let what = "what the refs need cannot be read whole";
-                return vec![Remaining::failed(what, &error, place.program)];
+            Err(error) => return failed("what the refs need cannot be read whole", error),
+        };
+        // When everything can be read, that an index is damaged matters only because Git does not pack beside it.
+        let is_whole = unread.objects.is_empty() && !unread.has_broken_ref;
+        unread.objects.retain(|object| object.file.is_some());
+        let packs = match self.packs {
+            None => Vec::new(),
+            Some(Err(error)) => failed(
+                "it was not found out which packs of the store are damaged",
+                error,
+            ),
+            Some(Ok(mut bad)) => {
+                // And beside a pack without its index that one comes first, for the same lack of memory or room.
+                if is_whole || place.has_unindexed {
+                    bad.undecided.clear();
+                }
+                let with_file = unread.objects.iter().map(|object| object.id.clone());
+                let with_file = with_file.collect();
+                let bad = advice::of_bad_packs(&bad, &with_file, place.layout, place.program);
+                let bad = bad.into_iter();
+                bad.map(|(what, advice)| Remaining::new(what, advice))
+                    .collect()
             }
         };
-        let packs = advice::of_damaged_packs(&unread, place.layout, place.program).into_iter();
-        let packs = packs.map(|(what, advice)| Remaining::new(what, advice));
         let files = unread.objects.into_iter().filter_map(|object| object.file);
         let files = files.filter(|file| !self.named.contains(file));
         let files = files.map(|file| {

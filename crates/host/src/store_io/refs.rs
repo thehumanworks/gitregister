@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use register_core::event::RemoteName;
 use register_core::ids::{CommitId, SessionId};
 use register_core::plan::TempRef;
-use register_kernel::names::{LEDGER_REF, parse_session_ref, remote_ledger_ref};
+use register_kernel::names::{LEDGER_REF, is_remote_name, parse_session_ref, remote_ledger_ref};
 
 use super::{Damage, ObjectKind, Store, StoreError, failed};
 use crate::{Host, Output};
@@ -50,6 +50,8 @@ pub(super) struct Found {
     pub(super) strange: Vec<(Vec<u8>, CommitId)>,
     /// The refs elsewhere whose names are no text. They are not among `refs` either.
     pub(super) not_utf8: Vec<(Vec<u8>, CommitId)>,
+    /// The temporary refs of this version that hold no object ID.
+    pub(super) broken_temporary: Vec<TempRef>,
 }
 
 impl Found {
@@ -69,13 +71,21 @@ impl Found {
         Some(())
     }
 
-    fn add_all(&mut self, output: &Output) -> Result<(), StoreError> {
+    pub(super) fn add_all(&mut self, output: &Output) -> Result<(), StoreError> {
         lines(output).try_for_each(|line| {
             self.add(line).ok_or(StoreError::Unexpected {
                 operation: OPERATION,
             })
-        })
+        })?;
+        self.broken_temporary
+            .extend(warned(output).filter_map(temporary));
+        Ok(())
     }
+}
+
+/// The temporary ref of this version that has this name.
+pub(super) fn temporary(name: &[u8]) -> Option<TempRef> {
+    TempRef::parse(std::str::from_utf8(name).ok()?)
 }
 
 /// The lines that Git printed.
@@ -107,12 +117,24 @@ fn name_in_warning(line: &[u8]) -> Option<&[u8]> {
 /// Whether Git cannot have a ref with this name beside every ref that this version writes.
 pub(super) fn is_in_the_way(name: &[u8]) -> bool {
     let name = String::from_utf8_lossy(name);
-    if [REFS, SESSION_REFS, TEMP_REFS].contains(&&*name) {
+    if [REFS, TEMP_REFS, REMOTE_REFS].contains(&&*name) {
         return true;
     }
     let below = |start: &str| name.strip_prefix(start)?.strip_prefix('/');
-    let Some(session) = below(SESSION_REFS) else {
-        return below(LEDGER_REF).is_some();
+    let Some(of_remote) = below(REMOTE_REFS) else {
+        return below(REFS).is_some_and(is_beside_ours);
+    };
+    // What is kept of a remote has the same names below that of the remote.
+    match of_remote.split_once('/') {
+        Some((remote, below)) => is_remote_name(remote) && is_beside_ours(below),
+        None => is_remote_name(of_remote),
+    }
+}
+
+/// The same for the ledger and the sessions of one place, by the rest of the name.
+fn is_beside_ours(below: &str) -> bool {
+    let Some(session) = below.strip_prefix("sessions/") else {
+        return below == "sessions" || below.starts_with("ledger/");
     };
     // `<ss>/<session id>`
     match session.match_indices('/').nth(1) {

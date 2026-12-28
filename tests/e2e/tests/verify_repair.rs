@@ -1,9 +1,15 @@
 //! `verify` and `repair`, written from the specification before the commands existed. Damage is made with plain Git.
 
+use std::path::Path;
+
+use e2e::reading::{published, signing_key};
 use e2e::{Files, Format, Repo, Run, Sandbox, Started, Store, Transcript, link_record, text};
 
 const SESSION: &str = "my-agent:run_1";
 const AGENT: &str = r#""kind":"agent","evidence":["env:my-agent"]"#;
+const LEDGER: &str = "refs/register/ledger";
+/// The copy of the ledger that was fetched from the remote `origin`.
+const COPY: &str = "refs/register/remotes/origin/ledger";
 const RESULTS: [&str; 4] = ["structure", "history", "signatures", "content"];
 
 /// A repository with one session of two states and one link.
@@ -81,6 +87,151 @@ fn verify_reports_four_results_for_a_good_register() {
     assert_eq!(document.get("error"), None);
     for name in RESULTS {
         assert!(run.out().contains(name), "no {name}\n{}", run.describe());
+    }
+}
+
+// REQ-LEDGER-003, REQ-LEDGER-004: a policy that asks for signatures would pass without any, or would refuse those of
+// people that the user trusts. The publications are made with plain Git, as `sync` of other clones leaves them.
+#[test]
+fn verify_can_require_signatures() {
+    let sandbox = Sandbox::new();
+    let repo = recorded(&sandbox);
+    let required = &["verify", "--require-signed"][..];
+    let run = repo.register_watched(required);
+    // Nothing was published yet, so there is no commit to look at; what must not happen is a silent pass.
+    assert_eq!(result(&run, "signatures"), "not checked");
+    run.ok();
+
+    let remote = sandbox.bare("remote.git", Format::Sha1);
+    let publish = |key: Option<&Path>, parent: Option<&str>| {
+        let commit = published(&repo, key, parent);
+        let url = text(&remote.dir);
+        let store = repo.store();
+        store.git(&["push", "-q", url, &format!("{commit}:{LEDGER}")]);
+        store.git(&["fetch", "-q", url, &format!("{LEDGER}:{COPY}")]);
+        commit
+    };
+    let (key, line) = signing_key(&sandbox, "good");
+    let (other, _) = signing_key(&sandbox, "other");
+    let signers = sandbox.file("signers", line);
+    repo.git(&["config", "gpg.ssh.allowedSignersFile", &signers]);
+
+    let first = publish(Some(&key), None);
+    let run = repo.register_watched(required);
+    run.ok();
+    assert_eq!(result(&run, "signatures"), "pass", "{}", run.describe());
+
+    // One without a signature, and one by somebody that the user does not know: each is named, and the good one is not.
+    let unsigned = publish(None, Some(&first));
+    let unknown = publish(Some(&other), Some(&unsigned));
+    let run = repo.register_watched(required);
+    assert_eq!(run.status, Some(1), "{}", run.describe());
+    assert_eq!(result(&run, "signatures"), "fail");
+    for (commit, is_named) in [(&first, false), (&unsigned, true), (&unknown, true)] {
+        assert_eq!(run.out().contains(commit.as_str()), is_named, "{commit}");
+    }
+
+    // Without the option the configuration says whether signatures are asked for.
+    let run = repo.register_watched(&["verify"]);
+    run.ok();
+    assert_eq!(result(&run, "signatures"), "not checked");
+    repo.git(&["config", "register.sign", "true"]);
+    let run = repo.register_watched(&["verify", "--full"]);
+    assert_eq!(run.status, Some(1), "{}", run.describe());
+    assert_eq!(result(&run, "signatures"), "fail");
+}
+
+// REQ-LEDGER-006: a team that began to sign later would have a red check for good, or one that is green because it forgot to look:
+// the note of a good check must not hold when the setting is gone, and nobody but the repository may say what is left out.
+#[test]
+fn verify_leaves_out_what_was_published_before_the_team_signed() {
+    for format in [Format::Sha1, Format::Sha256] {
+        let sandbox = Sandbox::new();
+        let repo = sandbox.repo_with("code", format);
+        repo.register(&["init"]).ok();
+        repo.store()
+            .add_records(&[link_record(&repo.head(), SESSION, 1_766_430_000, AGENT)]);
+        let (key, line) = signing_key(&sandbox, "good");
+        let signers = sandbox.file("signers", line);
+        repo.git(&["config", "gpg.ssh.allowedSignersFile", &signers]);
+        repo.git(&["config", "register.sign", "true"]);
+        let publish = |key: Option<&Path>, parent: Option<&String>| {
+            let commit = published(&repo, key, parent.map(String::as_str));
+            repo.store().git(&["update-ref", COPY, &commit]);
+            commit
+        };
+        let mut line: Vec<String> = Vec::new();
+        for key in [None, None, None, Some(&key), Some(&key)] {
+            line.push(publish(key.map(|key| key.as_path()), line.last()));
+        }
+        let verify = |expected: i32| {
+            let run = repo.register_watched(&["verify"]);
+            assert_eq!(run.status, Some(expected), "{}", run.describe());
+            run
+        };
+        let named = |run: &Run, commits: &[String]| {
+            for commit in &line {
+                let is_named = run.out().contains(&format!("  {commit} (origin)"));
+                assert_eq!(is_named, commits.contains(commit), "{}", run.describe());
+            }
+        };
+
+        let red = verify(1);
+        named(&red, &line[..3]);
+        let out = red.out();
+        let command = out.lines().find_map(|line| line.split_once("check: "));
+        let command = command.expect("a command that sets the key").1;
+        assert!(command.starts_with("git config --local "), "{command}");
+        assert!(command.ends_with(&line[2]), "{command}");
+        let mut shell = repo.env.command("sh", &repo.dir);
+        shell.args(["-c", command]);
+        Started::new(shell, b"").wait().ok();
+        let green = verify(0);
+        assert_eq!(result(&green, "signatures"), "pass");
+        assert!(
+            green.out().contains("; 3 left out by signedFrom\n"),
+            "{}",
+            green.describe()
+        );
+        let document = repo.register_watched(&["verify", "--json"]).ok().json();
+        assert_eq!(document.at("signatures").at("leftOut").number(), 3);
+
+        // Gone, moved, of no use, and from somewhere else.
+        let setting = "register.origin.signedFrom";
+        repo.git(&["config", "--local", "--unset", setting]);
+        named(&verify(1), &line[..3]);
+        repo.git(&["config", "--local", setting, &line[0]]);
+        let run = verify(1);
+        named(&run, &line[1..3]);
+        // Who has named a commit is not told to name a later one.
+        assert!(!run.out().contains("git config"), "{}", run.describe());
+        repo.git(&["config", "--local", setting, &repo.head()]);
+        let run = verify(2);
+        assert_eq!(result(&run, "signatures"), "not checked");
+        assert!(run.err().contains(setting), "{}", run.describe());
+        repo.git(&["config", "--local", "--unset", setting]);
+        // That signing is required comes from the same file, so it was read. It is no `git config --global`: the file of the
+        // user is `/dev/null` in the sandbox, and Git would put another file in its place.
+        repo.git(&["config", "--local", "--unset", "register.sign"]);
+        let last = &line[2];
+        let user = format!("[register]\n\tsign\n[register \"origin\"]\n\tsignedFrom = {last}\n");
+        let user = sandbox.file("user", user);
+        let variables = [("GIT_CONFIG_GLOBAL", user.as_str())];
+        let run = repo.env.register_with(&repo.dir, &["verify"], &variables);
+        assert_eq!(run.status, Some(1), "{}", run.describe());
+        named(&run, &line[..3]);
+        repo.git(&["config", "register.sign", "true"]);
+
+        // Somebody publishes without a key on top of what is signed: nobody is told to wave it through.
+        repo.git(&["config", "--local", setting, &line[2]]);
+        verify(0);
+        let bare = publish(None, line.last());
+        let run = verify(1);
+        assert!(
+            run.out().contains(&bare) && !run.out().contains("git config"),
+            "{}",
+            run.describe()
+        );
     }
 }
 
@@ -341,7 +492,7 @@ fn verify_and_repair_have_help() {
     let sandbox = Sandbox::new();
     let dir = sandbox.path("home");
     let commands: [(&str, &[&str]); 2] = [
-        ("verify", &["--full", "--json"]),
+        ("verify", &["--full", "--require-signed", "--json"]),
         ("repair", &["--nothing-running"]),
     ];
     for (command, options) in commands {

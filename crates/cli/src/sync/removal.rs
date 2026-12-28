@@ -16,7 +16,7 @@ use register_core::sync::transport::{Remote, RemoteRef};
 use register_core::sync::{Push, Tree, after, arrived};
 use register_host::{Layout, Limits};
 
-use super::gate::{Answer, Rests};
+use super::gate::{Answer, Ordered, Rests};
 use super::leaving;
 use super::publish::TRIES;
 use super::purging::{self, Look};
@@ -25,7 +25,7 @@ use super::sent::Sent;
 use super::sessions::decide;
 use super::state::Files;
 use super::stop::Stop;
-use super::synced::{Asking, Ended, Published, Synced};
+use super::synced::{Asking, Ended, Published, Signatures, Synced};
 use super::there::{Own, There};
 use crate::advice;
 use crate::machine::Machine;
@@ -55,7 +55,7 @@ pub struct Removed {
     pub done: Synced,
     /// Why the end could not be noted in the file of the session.
     pub not_noted: Option<String>,
-    /// Why it is not finished, unless the receiving half has noted that already.
+    /// What is remembered of why it is not finished, unless the receiving half has noted that already.
     stop: Option<Stop>,
 }
 
@@ -76,13 +76,14 @@ enum Came {
 }
 
 /// Removes a session from a remote and notes how that ended. The store is there and has the tombstone. What went wrong is in the
-/// answer and is remembered, so that the other remotes go on.
+/// answer and is remembered, so that the other remotes go on. `signatures` is what the key answered for this remote before.
 pub fn remove(
     machine: &mut impl Machine,
     layout: &Layout,
     remote: &RemoteName,
     session: &SessionKey,
     may: May,
+    signatures: &mut Signatures,
     asking: &Asking<'_>,
 ) -> Removed {
     let asked = asked(asking);
@@ -102,15 +103,24 @@ pub fn remove(
             return removed;
         }
     };
-    if let Err((why, stop)) = run.remove(machine, may, &mut removed) {
+    removed.done.signatures = std::mem::take(signatures);
+    let ended = run.remove(machine, may, &mut removed);
+    *signatures = std::mem::take(&mut removed.done.signatures);
+    if let Err((why, stop)) = ended {
         removed.ending = Ending::Not(why);
+        // The deletion can have ended for a reason of its own after a key that gave no signature, which stays to be remembered.
+        let of_key = signatures.refused.clone();
+        let remembered = match stop.reason {
+            Some(_) => stop.clone(),
+            None => of_key.unwrap_or_else(|| stop.clone()),
+        };
         // A look that did not come to its end says nothing of the deletion.
         let is_try = may != May::Look;
         if is_try {
-            run.remember(machine, &stop);
+            run.remember(machine, &remembered);
         }
-        removed.done.stop(removed.done.published, stop.clone());
-        removed.stop = Some(stop);
+        removed.done.stop(removed.done.published, stop);
+        removed.stop = Some(remembered);
         if is_try {
             note_failure(machine, layout, remote, &mut removed, asking.program);
         }
@@ -135,12 +145,14 @@ fn note_failure(
     removed.not_noted = noted.err();
 }
 
-/// Tries what waits at a remote, but for the sessions of `tried`, which gets those that this call takes.
+/// Tries what waits at a remote, but for the sessions of `tried`, which gets those that this call takes. A key that gave no
+/// signature for one of them is not asked for the others.
 pub(super) fn finish(
     machine: &mut impl Machine,
     layout: &Layout,
     remote: &RemoteName,
     tried: &mut BTreeSet<SessionId>,
+    signatures: &mut Signatures,
     asking: &Asking<'_>,
 ) -> Result<Vec<Waited>, String> {
     let program = asking.program;
@@ -181,7 +193,7 @@ pub(super) fn finish(
             true => May::DeleteAsOrdered,
             false => May::DeleteWithConsent,
         };
-        let removed = remove(machine, layout, remote, &session, may, asking);
+        let removed = remove(machine, layout, remote, &session, may, signatures, asking);
         if let Some(problem) = removed.not_noted {
             return Err(problem);
         }
@@ -211,7 +223,17 @@ pub fn look(
     let ids = notes.known.into_iter().filter(|(_, note)| waits(note));
     let ids: Vec<SessionId> = ids.map(|(id, _)| id).collect();
     for session in leaving::purged(machine, layout, &ids, program)?.values() {
-        let removed = remove(machine, layout, remote, session, May::Look, asking);
+        // A look publishes nothing, so no key is asked.
+        let signatures = &mut Signatures::default();
+        let removed = remove(
+            machine,
+            layout,
+            remote,
+            session,
+            May::Look,
+            signatures,
+            asking,
+        );
         if let Some(problem) = removed.not_noted {
             return Err(problem);
         }
@@ -316,6 +338,7 @@ fn unfinished(published: Published, outcome: Outcome) -> Unfinished {
     match published {
         Published::Refused => Unfinished::Refused,
         Published::KeptMoving => Unfinished::KeptMoving,
+        Published::NotSigned => Unfinished::NotSigned,
         Published::Unfit => Unfinished::Unfit,
         Published::Unreachable => Unfinished::Unreachable,
         Published::Done
@@ -383,7 +406,9 @@ impl Run<'_> {
         }
         Err(match last {
             Ended::Busy => (Unfinished::Unreachable, Stop::busy()),
-            _ => (Unfinished::KeptMoving, self.kept_moving()),
+            // This clone could not make or keep the commit, and the remote is not at fault.
+            Ended::NotWhole(stop) => (Unfinished::Unreachable, stop),
+            Ended::Moved | Ended::Stop(..) => (Unfinished::KeptMoving, self.kept_moving()),
         })
     }
 
@@ -398,21 +423,23 @@ impl Run<'_> {
     ) -> Result<Came, Ended> {
         let here = Ended::here;
         let mut basis = None;
-        let mut place = None;
+        let mut ordered = None;
         match may {
             May::DeleteAsOrdered => {
-                match self.place(machine).map_err(here)? {
-                    Ok(found) => place = Some(found),
+                let place = match self.place(machine).map_err(here)? {
+                    Ok(found) => found,
                     Err((found, refusal)) => {
                         done.place = found;
                         let stop = Stop::for_now(Outcome::Unfit, refused(&refusal));
                         return Err(Ended::Stop(Published::Unfit, stop));
                     }
-                }
-                done.place.clone_from(&place);
+                };
+                done.place = Some(place.clone());
+                let key = self.key(machine).map_err(here)?;
+                ordered = Some(Ordered { place, key });
             }
             May::DeleteWithConsent => {
-                let gate = self.gate(machine).map_err(here)?;
+                let gate = self.consent(machine).map_err(here)?;
                 done.place = gate.place;
                 if let Answer::Open(open) = gate.answer {
                     basis = Some(open);
@@ -456,8 +483,8 @@ impl Run<'_> {
         if let Some(basis) = &mut basis {
             basis.ledger.clone_from(&base.head);
         }
-        let rests = match (&place, &basis) {
-            (Some(place), _) => Rests::Removal(place),
+        let rests = match (&ordered, &basis) {
+            (Some(ordered), _) => Rests::Removal(ordered),
             (None, Some(basis)) => Rests::Consent(basis),
             (None, None) => return Ok(Came::Held),
         };
@@ -479,10 +506,10 @@ impl Run<'_> {
         let tombstones = match &published {
             Ok(_) => Ok(()),
             Err(Ended::Stop(published, stop)) => Err(unfinished(*published, stop.outcome)),
-            Err(Ended::Moved | Ended::Busy) => Ok(()),
+            Err(Ended::Moved | Ended::NotWhole(_) | Ended::Busy) => Ok(()),
         };
-        let copy = match published {
-            Err(again @ (Ended::Moved | Ended::Busy)) => return Err(again),
+        let mut copy = match published {
+            Err(again @ (Ended::Moved | Ended::NotWhole(_) | Ended::Busy)) => return Err(again),
             Ok(_) if !has_ref => return Err(Ended::Moved),
             published => published,
         };
@@ -499,6 +526,10 @@ impl Run<'_> {
                 machine, rests, &decided, &base, &selection, &there, &own, done,
             )? {
                 return Err(Ended::Moved);
+            }
+            if let Err(Ended::Stop(_, stop)) = &mut copy {
+                stop.problem
+                    .push_str(" The transcripts of the session are deleted there all the same.");
             }
         }
         copy.map(|copy| Came::Over(Ending::Done, copy))

@@ -15,7 +15,7 @@ use register_core::verify::{Fault, Lost};
 use register_host::{Applied, Damage, Heads, Host, SessionManifests, Store, StoreError};
 use register_kernel::names::{self, LEDGER_REF, LedgerPath, SessionPath};
 
-use super::damaged::Losses;
+use super::damaged::{Below, Losses};
 use super::strangers::moved_out;
 use super::{DAMAGED_PACK_FIRST, FILE_FIRST, PACK_FIRST, Place, Remaining, Step};
 use crate::machine::Machine;
@@ -80,12 +80,19 @@ impl Told {
         if !self.is_loss || place.has_unindexed {
             return self.remaining;
         }
-        let first = if losses.has_file() {
-            FILE_FIRST
-        } else if losses.is_in_pack(machine, place, self.commit.as_ref()) {
-            DAMAGED_PACK_FIRST
-        } else {
-            return self.remaining;
+        let is_in_pack = |machine| match &self.commit {
+            Some(commit) => !matches!(
+                losses.below(machine, place, commit),
+                Ok(Below::Whole | Below::Unknown(_) | Below::Lost(_))
+            ),
+            // Which one it is nobody knows.
+            None => losses.has_pack(),
+        };
+        let first = match losses.first(place) {
+            Some(first) => first,
+            None if losses.has_file() => FILE_FIRST,
+            None if is_in_pack(machine) => DAMAGED_PACK_FIRST,
+            None => return self.remaining,
         };
         Remaining::new(self.remaining.what, first)
     }
@@ -233,7 +240,7 @@ fn look<H: Host>(
             place.program
         );
         let advice = match lost {
-            Lost::Missing => format!("{}; or {copy}", moved_out(place)),
+            Lost::Missing => format!("{}; else {copy}", moved_out(place)),
             _ => copy,
         };
         let damaged = Remaining::new(format!("{LEDGER_REF}: {lost}"), advice);
@@ -348,7 +355,7 @@ fn invalid(
         Fault::Lost(_) => {
             found.is_broken = true;
             format!(
-                "{}; or, if you have its transcript file, run '{} update-ref --no-deref -d {name}' and import the file again",
+                "{}; else if you have its transcript file, run '{} update-ref --no-deref -d {name}' and import the file again",
                 moved_out(place),
                 shell::git(place.layout)
             )

@@ -8,7 +8,7 @@ use register_kernel::names::{parse_remote_session_ref, remote_ledger_ref};
 
 use super::leftovers::Others;
 use super::objects::unexpected;
-use super::refs::REMOTE_REFS;
+use super::refs::{Found, REMOTE_REFS, warned};
 use super::{Store, StoreError};
 use crate::{Host, Locked};
 
@@ -57,6 +57,24 @@ impl<H: Host> Store<'_, H> {
             }
         }
         Ok(remotes)
+    }
+
+    /// The commit of the ledger that the store keeps of each remote, by the name of the remote and read at once, or none
+    /// where a ref holds no object ID. Such a ledger is damaged, and must not look like one that is not there.
+    pub fn published_ledgers(&mut self) -> Result<BTreeMap<String, Option<CommitId>>, StoreError> {
+        let output = self.find_some(&[REMOTE_REFS])?;
+        let mut found = Found::default();
+        found.add_all(&output)?;
+        let names = found.refs.iter();
+        let names = names.map(|(name, id)| (name.as_str(), Some(id.clone())));
+        // A name of the register is text.
+        let broken =
+            warned(&output).filter_map(|name| Some((std::str::from_utf8(name).ok()?, None)));
+        let of_ledgers = broken.chain(names).filter_map(|(name, id)| {
+            let (remote, session) = place_of_remote(name)?;
+            session.is_none().then(|| (remote.to_string(), id))
+        });
+        Ok(of_ledgers.collect())
     }
 
     /// Makes the commits of a draft. No ref names them afterwards, so they are gone after some weeks unless a remote took

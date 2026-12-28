@@ -132,7 +132,7 @@ fn why_not(
 }
 
 /// The commit of `HEAD`, or none on a branch without a commit.
-fn head(code: &mut Code<'_, impl Host>) -> Result<Option<CommitId>, String> {
+pub fn head(code: &mut Code<'_, impl Host>) -> Result<Option<CommitId>, String> {
     let args = ["rev-parse", "--verify", "--quiet", "HEAD"];
     let (status, printed) = code.ask(&args, b"")?;
     if status != 0 {

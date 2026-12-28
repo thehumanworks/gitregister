@@ -187,7 +187,7 @@ impl<H: Host> Store<'_, H> {
     }
 
     /// Those of the objects that a pack of the store has, each read to its end. No single object helps, and no other repository.
-    fn whole_in_packs(&mut self, ids: &[String]) -> Result<BTreeSet<String>, StoreError> {
+    pub fn whole_in_packs(&mut self, ids: &[String]) -> Result<BTreeSet<String>, StoreError> {
         let answers = self.answers(Repo::Packs, ids)?;
         let objects: Vec<Object> = answers
             .into_iter()

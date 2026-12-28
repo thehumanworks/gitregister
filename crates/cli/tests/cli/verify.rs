@@ -1,5 +1,7 @@
 //! `verify`: each kind of damage made with plain Git, what is said about it, and what is said about the rest.
 
+mod signed;
+
 use std::fs;
 
 use register_core::ids::{CommitId, SessionKey, Time};

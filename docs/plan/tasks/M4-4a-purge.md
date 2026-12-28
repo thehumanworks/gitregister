@@ -42,6 +42,8 @@ In round 4, on top of what it has:
 5. The hour for a pack without its index is gone (D72 rule 1; said by message on 2026-12-26). The file is in FORMATS §6, not §7.
 6. One more promise for the property tests: `Purge.NothingUnasked`.
 
+**When it is joined with signing** (report of `M4-3`). Its `publish_ledger` can call `make_ledger` with the draft of a visit; the line of a waiting key comes then too, as decided. Its last look compares only the place for a removal. It needs the question whether commits are to be signed as well (rule 8 of D99), or an unsigned commit can land when that was switched on meanwhile. `a_purge_finishes_while_a_key_waits` gets a real purge.
+
 ## Files
 
 May create or change: `crates/core/src/sync/purge.rs` and tests, `crates/cli/src/purge.rs`, `purge/**` (new), `crates/cli/src/sync/**` (the selection as a parameter; the `purging/` part of `sync`), `crates/cli/src/{lib,parse,help}.rs`, `crates/cli/src/status*` (the count of `purging/` files, one line), `crates/host/src/store_io/**` (removing unreferenced objects now), `crates/core/src/plan/**` only if a plan step is missing (say which), `crates/cli/tests/cli/purge/**`, `crates/host/tests/**`, `crates/host/src/fake.rs`.

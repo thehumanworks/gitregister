@@ -19,7 +19,7 @@ use crate::named;
 use crate::output::Answer;
 use crate::place::{StoreState, enter, still_there, store_state, take_lock};
 use crate::sync::removal::{self, May, Removed};
-use crate::sync::synced::{Asking, Wish};
+use crate::sync::synced::{Asking, Signatures, Wish};
 use here::Here;
 
 /// What the user typed, and what was there then.
@@ -163,7 +163,8 @@ fn visit(
     let mut remotes = Vec::new();
     for one in waiting.remotes() {
         let may = May::DeleteAsOrdered;
-        let removed = removal::remove(machine, layout, &one.remote, &session, may, asking);
+        let (remote, signatures) = (&one.remote, &mut Signatures::default());
+        let removed = removal::remove(machine, layout, remote, &session, may, signatures, asking);
         still_there(machine, asking.program)?;
         problems.extend(removed.not_noted.clone());
         remotes.push(Visited::Tried(Box::new(removed)));

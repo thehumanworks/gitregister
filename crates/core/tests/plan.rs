@@ -1080,6 +1080,7 @@ fn what_goes_to_a_remote_is_drafted_on_its_ledger() {
     let record = link('a', AT);
     let draft = Draft::ledger(Some(id('2')), at(AT + 1), [record.clone()]);
     assert_eq!(draft.parent(), Some(&id('2')));
+    assert_eq!(draft.parents(), [id('2')]);
     let import = draft.import(run());
     let text = String::from_utf8(import.stream().unwrap().to_vec()).unwrap();
     let start = format!(
@@ -1170,10 +1171,12 @@ fn a_join_has_both_as_parents_also_without_a_new_record() {
             (ledger(&[known]), vec![unknown]),
             (ledger(&[unknown]), vec![known]),
         ] {
+            let last_id = last.clone();
             let last = (last.clone(), last_ledger.clone());
-            let start = start(&theirs, &last.0);
+            let start = start(&theirs, &last_id);
             let join = Draft::join((theirs.clone(), &there), last, at(AT));
             assert_eq!(join.parent(), Some(&theirs));
+            assert_eq!(join.parents(), [theirs.clone(), last_id.clone()]);
             let import = join.import(run());
             let files: Vec<u8> = added.iter().flat_map(|one| file(*one)).collect();
             let end = b"get-mark :1\ndone\n";

@@ -4,11 +4,64 @@ REQS: REQ-SYNC-002, REQ-SYNC-004, REQ-SYNC-005, REQ-SYNC-006, REQ-SYNC-007, REQ-
 
 ## Where it stands
 
-Every row of the packet's table is built and tested. On the joined base (`5aa58b8`, with M4-5a and M4-4a) and with the changes of the second pass, `scripts/gate fast` passes and so does the whole `e2e` package. `gate full` and mutation testing as a whole were not run.
+Every row of the packet's table is built and tested, now also on the base that signs ledger commits (M4-3), with D101, M4-9 (`signedFrom`), M5-8 (`stats`, `export`) and the signed purge. The seven conflicts of that merge are resolved in the files; Git still lists them as unmerged until the lead adds them. On the last state `scripts/gate fast` passes and so does the whole `e2e` package (508 tests). `gate full` and mutation testing as a whole were not run.
 
-The second pass found one fault of weight in the first: `--restore` could put a ledger on the remote that no clone reads any more, because two histories were joined without asking for their common size. It is corrected, with four smaller faults, two gaps of the property test and one test that the join had left red.
+The third pass found that a merge of the text alone would have broken signing for `--restore`: the commit that joins two histories would have gone out unsigned, and the signing of `main` could name one parent only. It is signed with both parents now. Six more faults lay between the two sides; they are in the table below. No fault was found in the protocol of M4-7 itself.
 
-`crates/cli/src/sync/valid.rs` is a new file and has to be staged. The signatures of `Steps::{begin, look, take, end_merge}` are as they were.
+New files that have to be staged: `crates/cli/tests/cli/sync/signing/joined.rs`. The signatures of `Steps::{begin, look, take, end_merge}` are as they were.
+
+## Third pass (2026-12-28)
+
+An implementer with a fresh context resolved the merge of the purge branch (`849b4db`, which holds that day's `main`) into this one (`ebf4619`), and read the packet, the model, the text and the code again before this report.
+
+### What was wrong between the two sides and is changed
+
+| | Fault | Now | Test that shows it |
+|---|---|---|---|
+| 1 | The join of `--restore` was made by the way without a key, so it would have gone out unsigned where commits are to be signed. The signing of `main` knew one parent: it copied one, named one to Git, and would have taken no commit with two | `push_back` makes the join as `sync` makes its commit (`make_ledger`). `ToSign`, `Signed` and the exact form of `commit-tree` have all parents, in the order remote's ledger, accepted ledger. Three parents are refused | `a_join_is_signed_and_keeps_both_parents` (SHA-1 and SHA-256, both Gits; `verify --require-signed --full` passes in both clones), core `sync/sign.rs`, host `transport/signing.rs` |
+| 2 | While the key waits for the join, nobody has the lock, and no ref leads to the ledger that was fetched from the remote. Another command that takes away what nothing leads to (a purge, the end of one) took it, and the run ended with "is not here yet, run fetch first", which would not have helped | What `--restore` joins with is noted as something that the try stands on, so the run starts again, fetches it again and uses the signature that it has | `a_join_whose_key_waits_starts_again_from_what_is_there`, case "removal" |
+| 3 | A `sync` that finished left a remembered `unsigned` or `refused` of another run of the clone in place, and the next automatic run would not have pushed. Here a `fetch` forgets only what a fetch can say, and `main` had begun to call the same function at the end of a `sync` | The end of a finished `sync` forgets every error, as its beginning does; a `fetch` forgets only its own | `a_no_to_one_of_two_runs_takes_nothing_from_the_other` (of `main`, red after the merge) |
+| 4 | When the store has lost an object of a transcript that `--restore` puts back, the try was made again, and what the user then read did not name the object nor `repair` | It ends at once with the sentence about the object | `a_push_that_this_clone_cannot_make_is_not_remembered`, `an_object_that_the_store_lost_denies_nothing_that_was_sent` (red after the merge) |
+| 5 | With a `register.sign` that is no boolean and a replaced ledger, `--restore` fell through to the plain run, whose advice is `--restore` | It stops with `not signed` and names the setting | `a_join_waits_for_a_setting_that_is_no_boolean` |
+| 6 | `main` moved the reading of a transcript for `why` and `export` to `why/sessions.rs`, and there it read only what this clone captured, not what `transcript --fetch` brought | It reads both, the own one first | `a_transcript_that_came_from_a_remote_is_read`, now for `export` too |
+| 7 | When the key said no to a join, the advice was `sync`, which only says that the history was replaced. And nothing was said when the ledger below a signed join has no signature | The advice names `sync --restore`. `isRestoredUnsigned` and a sentence are there for a join too, in a dry run as well | `a_join_without_a_signature_does_not_go`, `a_join_with_what_has_no_signature_says_so` |
+
+What the user decides while the key of a join waits counts (`what_the_user_decides_while_the_key_of_a_join_waits_counts`): a session made private and a level set to none both keep the join here.
+
+Outside the packet's list and the conflicted files: `core/src/sync/sign.rs`, `host/src/store_io/sign.rs` and `cli/src/sync/signed.rs` (parents), `cli/src/why/sessions.rs` (fault 6), and tests.
+
+Two tests of `main` got another expectation, because a clone fetches no transcript that it did not capture (§5.5 step 7, D83 point 4): `a_purge_beside_a_sync_that_waits_for_its_key` and `the_published_ledger_is_signed_as_the_commits_of_the_user_are`. `interrupted.rs` has the expectation of this packet and the checks of signatures of `main`.
+
+### Looked at and found right
+
+- **D101**: `--restore` and `transcript --fetch` delete no ref but those that gitregister keeps for a remote (read, not tried).
+- **The signed purge**: it takes in what it pushed by the same question as `sync` (copy and note as they were left). A purge after a join reaches the other clone (hand trial).
+- **Readers of a commit with two parents**: `verify` compares with each parent; the list for the signatures has all parents; the memory of the last check works across a join; `stats` and `export` read the tree and not the history; the local viewer reads a fetched transcript already.
+- **`signedFrom` that names a join** leaves out both sides (tested). See "Needs a decision" for what `verify` proposes.
+- **`forge comment`**: `would_send` asks the merged gate, so a setting about signing that cannot be read counts as "sends nothing".
+
+### Breaks of this pass
+
+Each was made in the source, the tests ran, and the file was put back and compared. They ran in groups; each has a red test of its own.
+
+| Break | Red |
+|---|---|
+| the join is made without a key | five of the six tests of `signing/joined.rs` |
+| only the first parent is signed | four of the six tests of `signing/joined.rs`, and none of the 33 others about signing |
+| only the first parent is copied to the run's directory | the same four, and host `the_users_git_signs_the_commit_that_was_asked_for`, `a_tree_or_a_parent_that_is_not_there_is_not_prepared` |
+| what is joined with is not noted | `a_join_whose_key_waits_...` ("removal") |
+| the setting falls through to the plain run | `a_join_waits_for_a_setting_that_is_no_boolean` |
+| no new try when the directory of the key is gone | `a_join_whose_key_waits_...` ("no directory") |
+| nothing is said of the unsigned ledger below a join | `a_join_with_what_has_no_signature_says_so` |
+| the advice names `sync` | `a_join_without_a_signature_does_not_go` |
+| what was accepted last is not asked again before the push | `a_restore_asks_again_what_was_accepted_last` |
+| the lost object is tried again | the two tests of fault 4 |
+| the end of a `sync` forgets only errors of a fetch | `a_no_to_one_of_two_runs_...` |
+| only the own transcript is read | `a_transcript_that_came_from_a_remote_is_read` |
+
+### Hand trial
+
+With the built binary, SHA-1 and SHA-256, two clones, a bare remote and an SSH key made in the trial's own directory: the remote loses its register, B starts anew with `--accept`, A joins with `--restore`. The remote's ledger is a commit with two parents, `git log` accepts its signature and those below it, and `verify --require-signed --full` passes in both clones. Then an unsigned new start (the join is signed, `verify` names the unsigned commit), a key that cannot be read (nothing goes, the remote is as it was, the next try works), and a purge on top of the join (signed, taken by B).
 
 ## Second pass (2026-12-28)
 
@@ -100,6 +153,13 @@ A fault that a purge test found in my first version: with "a `fetch` removes onl
 
 ### Gate and tests
 
+On the last state of the third pass (the merge resolved in the files, not committed), built without debug information because the disk was full twice:
+
+| Run | Result |
+|---|---|
+| `scripts/gate fast` | `RESULT: PASS`, all eleven steps. `install::rewritten::a_squash_has_the_links_of_all` passed too |
+| `e2e`, whole package with the built binary | 508 passed, 0 failed |
+
 On the last state of the second pass (joined base `5aa58b8` and the changes of this pass, not committed):
 
 | Run | Result |
@@ -186,17 +246,25 @@ This is of the first pass; the trials of the second are under "Tried and found r
 - By chance the property test finds two breaks seldom or never: "asks only the copy before noting a push" and "a lost ref goes back whatever the ledger there says". Since the second pass each has a fixed order of steps in the same world.
 - `NoHonestTranscriptIsRefused`, `EveryPushIsFollowedEverywhere`, `AWaitingPushIsShownEverywhere` and `ASyncEnds` are not in the property test: the first belongs to M4-5a, the next two to M4-5b, the last is a promise about time.
 - D78 item 8 (the sentences of `private` and `share none` about the window of a push) is not in the product. It is outside the file list.
+- Of the third pass: the way in which `serve` shows a fetched transcript and the ref writes against D101 were read and not tried anew. Whether the unsigned `--restore` meets a removal between its look and its commit was not made to happen; the note of fault 2 covers it, and the test makes the removal happen while a key waits.
+- `--restore` can ask the key up to five times for the join and then up to five times more in the plain run that follows. §5.5 says at most five for each remote in one round.
 - The hand trials and all tests ran on Linux only, as root in a container. Mutation testing and `gate full` were not run. The run of 100,008 cases of the property test is of the first pass; the second pass ran 36,000 of the unchanged generator on the product with a break that it does not notice, and no promise broke.
-- The question that fails in fault 2 was made to fail in a test; an output of 256 MiB was not made.
+- Of the second pass: the question that fails in its fault 2 was made to fail in a test; an output of 256 MiB was not made.
 
 ## Needs a decision
 
-None that stops this packet.
+None that stops this packet. One for M4-9:
+
+- **What `verify` proposes after a join of a signed and an unsigned ledger.** Somebody without a key makes an unsigned new start beside a signed ledger, and a clone that signs joins the two. `verify --require-signed` names the unsigned commit, and then proposes the `signedFrom` that leaves it out, with "if the ones of origin are from before your team signed". No signature came *before* the unsigned commit, so the code does what M4-9 point 8 and its property test say. But the ledger has signed commits that are older in time and stand beside it, and the reason that point 8 gives ("an advice to leave it out would teach people to wave it through") holds here too. Before this packet no such history could arise. From the commits alone it looks the same as a ledger from before the team signed that is joined with a signed new start, where the proposal is right. My suggestion: propose it only when every signed commit comes after the unsigned ones, and otherwise say "ask who published it". That changes the property test of M4-9, so I left it. In the same row, after a join of two unsigned lines no one commit ends them, and the text proposes nothing, although `signedFrom` with the join works.
 
 ## For the architect
 
-- ARCHITECTURE §5.8, row "signatures", says that history on the remote is a line and that a commit with two parents was not made by `sync`. A join of `--restore` has two parents. Suggested: "`sync` pushes one commit on top of the remote's, so that history is a line, but for a `--restore` beside a new start: it makes one commit with two parents, the remote's first. Every commit is judged alike (DECISIONS D54)." DECISIONS D54 point 1 needs the same.
-- M4-3 (signing) is not built. It must keep both parents of a join, and sign in `push_back` too.
+- **ARCHITECTURE §5.8, row "signatures"**. Instead of "`sync` pushes one commit on top of the remote's, so that history is a line, and a commit with two parents in it was not made by `sync` and is judged like the others (DECISIONS D54)": "`sync` pushes one commit on top of the remote's, so that history is a line, but for a `--restore` beside a new start, which makes one commit with two parents, the remote's first and what was accepted last second. It is signed and judged like every other (DECISIONS D54, D78)."
+- **DECISIONS D54, point 1**. Instead of "so a commit with two parents, which `sync` never pushes, fails for having no signature like any other": "so a commit with two parents, which only `sync --restore` pushes (D78), needs a signature like any other".
+- **ARCHITECTURE §5.5, "Signing"**: "the one that step 6 pushes (message `publish`)" is also the join of `--restore`; "copies the tree and the parent into it" is "the tree and the parents"; "the same tree on the same parent" is "the same parents". The limit of five questions: see "Not done".
+- **ARCHITECTURE §7.1**, the forms for a signature: "with the IDs of the tree and the parents on standard input", and `commit-tree -S[<key>] [-p <commit> [-p <commit>]] <tree>`.
+- **FORMATS §3, "The commit"**: `publish` (the commit pushed to a remote; two parents when `sync --restore` joins two histories: the remote's ledger, then the one that was accepted last).
+- **FORMATS §8, `sync`**: `isRestoredUnsigned` is there too when the commit below a join that was accepted last has no signature.
 - The routine for a caller that holds the lock is `Steps::end_merge(machine, lock)` in `crates/cli/src/sync/receive.rs`. M4-5a and M2-9 can call it as it is.
 - The row `Store.TheLedgerCatchesUp` in `verification/models/README.md` still says "To write (M2-9)" for `repair`.
 

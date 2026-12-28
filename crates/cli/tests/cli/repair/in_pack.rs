@@ -98,7 +98,10 @@ fn a_damaged_pack_is_named_and_nothing_is_given_up() {
             let [of_pack] = of_pack[..] else {
                 panic!("{name}: {}", ran.out)
             };
-            for word in ["; keep that pack, and delete no ref", "from a backup"] {
+            for word in [
+                "; keep that pack, and delete no ref of a session because of it: ",
+                "from a backup",
+            ] {
                 assert!(of_pack.contains(word), "{of_pack}");
             }
             // The packing says it in its own line.
@@ -115,7 +118,7 @@ fn a_damaged_pack_is_named_and_nothing_is_given_up() {
             );
             // The document has the same words.
             let document = &json.out;
-            assert!(document.contains("keep that pack, and delete no ref"));
+            assert!(document.contains("keep that pack, and delete no ref of a session"));
             assert!(document.contains(twice.pack.rsplit_once('/').unwrap().1));
             assert!(!commands.iter().any(|command| command.contains(" -d ")));
 
@@ -221,40 +224,104 @@ fn what_is_gone_altogether_comes_back_with_an_import() {
     }
 }
 
-// REQ-INST-006, REQ-STORE-007, DECISIONS D90 and D96: Git cannot read the index of a pack that is whole. No ref is to be given up for that:
-// without the damaged index a repair makes a new one.
+/// Moves the index out that `repair` names, by the path that it prints.
+fn move_index_out(planted: &Planted, ran: &Ran, index: &str) {
+    let (_, moved) = ran.out.split_once("; move \"").unwrap();
+    let (moved, _) = moved.split_once("\" out of the store, keep it").unwrap();
+    assert_eq!(moved, index);
+    fs::rename(moved, planted.fixture.dir.at("moved")).unwrap();
+}
+
+// REQ-INST-006, REQ-STORE-007, DECISIONS D90, D96 and D101: the index of a pack that is whole is damaged, also where Git alone does not
+// see it. No ref is to be given up for that: without the damaged index a repair makes a new one.
 #[test]
 fn a_damaged_index_costs_no_session() {
+    type Damage = fn(&[u8], usize) -> Vec<u8>;
+    let cases: [(&str, &str, Damage); 6] = [
+        ("sha1", "other bytes", |index, _| harmed(index, Harm::Other)),
+        ("sha256", "half", |index, _| harmed(index, Harm::Half)),
+        ("sha1", "empty", |index, _| harmed(index, Harm::Empty)),
+        // `git show-index` takes these for good.
+        ("sha256", "without its end", |index, _| {
+            index[..index.len() - 40].to_vec()
+        }),
+        ("sha1", "wrong IDs", |index, count| {
+            // The last two bytes of each. After the tables of 1032 bytes come the IDs.
+            let mut index = index.to_vec();
+            (1..=count).for_each(|end| index[1032 + 20 * end - 2..][..2].fill(0));
+            index
+        }),
+        ("sha1", "wrong places", |index, count| {
+            let mut index = index.to_vec();
+            let from = index.len() - 40 - 4 * count;
+            index[from..from + 4 * count].fill(0);
+            index
+        }),
+    ];
     for program in gits() {
-        for (format, harm) in [
-            ("sha1", Harm::Other),
-            ("sha256", Harm::Half),
-            ("sha1", Harm::Empty),
-        ] {
+        for (format, what, damage) in cases {
             let twice = packed(format);
             let planted = &twice.planted;
             let index = format!("{}.idx", twice.pack);
-            put(&index, &harmed(&fs::read(&index).unwrap(), harm));
+            let bytes = damage(&fs::read(&index).unwrap(), twice.objects.len());
+            put(&index, &bytes);
             for json in [false, true] {
                 let arguments = &["repair", "--json"][..if json { 2 } else { 1 }];
                 let (ran, _) = with_git(planted, &program, arguments);
-                assert_eq!(ran.status, 2, "{harm:?}: {}", ran.out);
+                assert_eq!(ran.status, 2, "{what}: {}", ran.out);
                 assert!(
                     ran.out.contains(", the index of a pack, is damaged"),
-                    "{harm:?}: {}",
+                    "{what}: {}",
                     ran.out
                 );
                 for word in FOR_NOTHING {
-                    assert!(!ran.out.contains(word), "{harm:?}: {}", ran.out);
+                    assert!(!ran.out.contains(word), "{what}: {}", ran.out);
                 }
             }
             let (ran, _) = with_git(planted, &program, &["repair"]);
-            let (_, moved) = ran.out.split_once("; move \"").unwrap();
-            let (moved, _) = moved.split_once("\" out of the store").unwrap();
-            assert_eq!(moved, index);
-            fs::rename(moved, planted.fixture.dir.at("moved")).unwrap();
-            is_whole_after_one(planted, &program, &format!("{harm:?}"));
+            move_index_out(planted, &ran, &index);
+            is_whole_after_one(planted, &program, what);
         }
+    }
+}
+
+// REQ-INST-006, REQ-STORE-007, DECISIONS D101 point 4: no ref needs what is in the pack, and it is older than the two weeks for which Git
+// keeps that. Git stops at the damaged index all the same, and would do so for ever.
+// model: Store.NoLeftoverStays
+#[test]
+fn a_damaged_index_of_a_pack_that_nothing_needs_is_named() {
+    for program in gits() {
+        let planted = Planted::new("sha1");
+        let id = plant::object(&planted.store, "blob", b"of nobody");
+        let start = format!("{}/objects/pack/pack", planted.store);
+        let name = git_with(
+            &planted.store,
+            &["pack-objects", "-q", &start],
+            id.as_bytes(),
+        );
+        fs::remove_file(file_of(&planted.store, &id)).unwrap();
+        let [pack, index] = ["pack", "idx"].map(|end| format!("{start}-{}.{end}", name.trim()));
+        put(&index, &harmed(&fs::read(&index).unwrap(), Harm::Half));
+        let old = SystemTime::now() - Duration::from_secs(21 * 24 * 3_600);
+        for path in [&pack, &index] {
+            std::process::Command::new("chmod")
+                .args(["u+w", path])
+                .status()
+                .unwrap();
+            let file = fs::File::options().write(true).open(path).unwrap();
+            file.set_modified(old).unwrap();
+        }
+        let (ran, _) = with_git(&planted, &program, &["repair"]);
+        assert_eq!(ran.status, 2, "{}", ran.out);
+        let [packing, line] = remains(&ran)[..] else {
+            panic!("{}", ran.out)
+        };
+        assert!(line.starts_with(&format!("{index:?}, the index of a pack, is damaged: ")));
+        assert!(packing.ends_with("; see first what is said about the damaged index of a pack"));
+        assert!(!ran.out.contains("two weeks"), "{}", ran.out);
+        move_index_out(&planted, &ran, &index);
+        let ran = is_whole_after_one(&planted, &program, "index");
+        assert!(says(&ran, "packing").starts_with("packed "), "{}", ran.out);
     }
 }
 

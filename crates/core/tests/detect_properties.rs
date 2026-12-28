@@ -1,11 +1,18 @@
 //! Properties of single detectors over generated texts, each against a plain search that the test does by itself.
 
 mod support;
+#[path = "support/texts.rs"]
+mod texts;
 
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::fmt;
 
-use register_core::detect::{Custom, Finding, scan};
+use register_core::detect::{Custom, Finding, KINDS, scan};
+use register_core::json::{self, write_string};
+use register_core::redaction::{Options, redact_transcript};
+use register_kernel::hex;
+use register_kernel::sha256::Sha256;
 use support::{Rng, check};
 
 /// Something that must not appear in a failure message, because in real use it would be a secret.
@@ -216,3 +223,144 @@ fn literals_and_environment_values_are_covered_and_nothing_else_is() {
         joined.get()
     );
 }
+
+/// How many texts one digest is about.
+const TEXTS: u64 = 1_500;
+
+/// No literals; some that begin and end where the other detectors look; and many.
+fn customs() -> [Custom; 3] {
+    let list = |texts: &[&str]| {
+        texts
+            .iter()
+            .map(|text| text.to_string())
+            .collect::<Vec<_>>()
+    };
+    let few = list(&["hunter2", "aaaa", "ken=", "://u", "\nexp", "é€"]);
+    let env = list(&["hunter2h", "----", "TOKEN"]);
+    let many: Vec<String> = (0..256).map(|n| format!("{n:x}{n:04}")).collect();
+    [
+        Custom::none(),
+        Custom::new(&few, &env).unwrap(),
+        Custom::new(&many, &env).unwrap(),
+    ]
+}
+
+/// The digest of all findings in the texts of one size, and how many there are.
+fn of_texts(size: usize, custom: &Custom, kinds: &mut BTreeMap<&str, usize>) -> (String, usize) {
+    let (mut hash, mut count) = (Sha256::new(), 0);
+    for seed in 0..TEXTS {
+        let text = texts::text(&mut Rng::new(seed), size);
+        for one in scan(&text, custom) {
+            hash.update(format!("{seed} {} {} {}\n", one.start, one.end, one.kind).as_bytes());
+            *kinds.entry(one.kind).or_default() += 1;
+            count += 1;
+        }
+    }
+    (hex::encode(&hash.finish()[..8]), count)
+}
+
+/// A line that holds texts as keys and values, or a text that is no JSON.
+fn line(rng: &mut Rng) -> String {
+    if rng.below(4) == 0 {
+        return texts::text(rng, 6);
+    }
+    let mut line = String::new();
+    let string = |rng: &mut Rng, line: &mut String| {
+        let size = 1 + rng.below(3);
+        write_string(&texts::text(rng, size), line);
+    };
+    line.push('{');
+    for at in 0..1 + rng.below(4) {
+        if at > 0 {
+            line.push(',');
+        }
+        match rng.below(3) {
+            0 => string(rng, &mut line),
+            _ => line.push_str(rng.pick(&[
+                r#""name""#,
+                r#""value""#,
+                r#""apiKey""#,
+                r#""Authorization""#,
+                r#""x-authorization""#,
+                r#""text""#,
+            ])),
+        }
+        line.push(':');
+        match rng.below(6) {
+            0 => {
+                line.push_str(rng.pick(&["1.50", "null", "true", r#""none""#, r#""DB_PASSWORD""#]))
+            }
+            1 => {
+                line.push('[');
+                string(rng, &mut line);
+                line.push(']');
+            }
+            _ => string(rng, &mut line),
+        }
+    }
+    line.push('}');
+    line
+}
+
+/// The digest of transcripts as they are stored, with what was found, and how much that is.
+fn of_transcripts(custom: &Custom) -> (String, usize) {
+    let (mut hash, mut count) = (Sha256::new(), 0);
+    let options = Options {
+        custom,
+        max_bytes: 1 << 24,
+        line: json::Limits::TRANSCRIPT_LINE,
+    };
+    for seed in 0..TEXTS {
+        let mut rng = Rng::new(seed);
+        let lines: Vec<String> = (0..4).map(|_| line(&mut rng)).collect();
+        let outcome = redact_transcript(lines.join("\n").as_bytes(), &options).unwrap();
+        hash.update(outcome.transcript.as_bytes());
+        for one in &outcome.found {
+            hash.update(format!("{} {} {}\n", one.line, one.bytes, one.kind).as_bytes());
+            count += 1;
+        }
+    }
+    (hex::encode(&hash.finish()[..8]), count)
+}
+
+// REQ-REDACT-002, REQ-REDACT-003, REQ-REDACT-004: what is found, and what is stored, did not change by a byte when the
+// search became one pass over the text. A digest here only changes when a grammar of DETECTORS does.
+#[test]
+fn the_search_finds_what_it_found_before() {
+    let mut found = Vec::new();
+    let mut kinds = BTreeMap::new();
+    for custom in &customs() {
+        for size in [1, 3, 12, 60] {
+            found.push(of_texts(size, custom, &mut kinds));
+        }
+        found.push(of_transcripts(custom));
+    }
+    let recorded: Vec<(String, usize)> = RECORDED
+        .iter()
+        .map(|(digest, count)| (digest.to_string(), *count))
+        .collect();
+    assert_eq!(found, recorded);
+    for kind in KINDS {
+        let count = kinds.get(kind).copied().unwrap_or(0);
+        assert!(count >= 100, "{count} of {kind}");
+    }
+}
+
+/// For each of `customs` the findings in texts of 1, 3, 12 and 60 pieces, and in transcripts.
+const RECORDED: &[(&str, usize)] = &[
+    ("7507717c2579fa81", 408),
+    ("31ef67a7fdf8da76", 1088),
+    ("0807c9be1f65e5ed", 4173),
+    ("422e1411e91d005b", 20632),
+    ("d9207f43624a1dbb", 9618),
+    ("974d8904ee5796eb", 941),
+    ("4a2689b5a8b20564", 2553),
+    ("6a90e31e84cc1654", 9950),
+    ("f7600ee19bd2cdbc", 50159),
+    ("f65166b0675b1404", 14569),
+    ("82d3748dff053601", 861),
+    ("965d1db655f54f8a", 2285),
+    ("5f5cb6e977c102be", 8862),
+    ("913321fb5fb03404", 44569),
+    ("8d60ec3446ea425b", 13575),
+];

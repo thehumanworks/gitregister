@@ -312,3 +312,170 @@ fn the_document_names_the_comment_that_the_run_created() {
     let ran = run_on(&args, &mut machine);
     assert_eq!(id(&ran.out, "createdId"), None);
 }
+
+/// An answer of a forge with this status line and more headers.
+fn answers(status: &str, headers: &str, body: &str) -> Output {
+    Output {
+        stdout: format!("HTTP/2.0 {status}\r\n{headers}\r\n{body}").into_bytes(),
+        ..prints("")
+    }
+}
+
+/// What `forge comment 7` says when it stops. The lists of comments are these one after the other, and the last one stays.
+/// Whoever wants to change or delete the comment `refused` may not.
+fn stopped(fixture: &Fixture, lists: &[Output], refused: u64) -> String {
+    let run = |more: &[&str]| {
+        let (lists, mut listed) = (lists.to_vec(), 0);
+        let mut machine = Disturbed::new(&fixture.code);
+        machine.forge = Some(Box::new(move |question| {
+            if question.starts_with("repos/o/r/issues/7/comments?") {
+                listed += 1;
+                return lists[listed.min(lists.len()) - 1].clone();
+            }
+            match question.strip_prefix("repos/o/r/issues/comments/") {
+                Some(id) if id == refused.to_string() => answers("403 Forbidden", "", "{}"),
+                // The first one is replaced, and the others are deleted.
+                Some("7") => prints(r#"{"id":7}"#),
+                Some(_) => answers("204 No Content", "", ""),
+                None => of_request(question, ""),
+            }
+        }));
+        let ran = run_on(&[&["forge", "comment", "7"], more].concat(), &mut machine);
+        assert_eq!(ran.status, 2, "{}", ran.out);
+        ran
+    };
+    let text = run(&[]);
+    assert_eq!(text.out, "");
+    // The document has the same sentence, and nothing else.
+    let json = run(&["--json"]).json();
+    let said = json.get("error").and_then(Json::as_str).unwrap();
+    assert_eq!(text.err, format!("gitregister: {said}\n"));
+    assert_eq!(json.as_object().unwrap().len(), 1);
+    said.to_string()
+}
+
+// REQ-FORGE-001, REQ-FORGE-002, REQ-NFR-006: a run that stops after a write that the forge did says what it did. Nobody looks for a
+// comment that he hears nothing of.
+#[test]
+fn a_run_that_stops_says_what_it_did_before() {
+    let older = commenting(&[]).1;
+    let (fixture, own) = commenting(&[KEY]);
+    let list = |comments: &[(u64, &str)]| {
+        let comments = comments.iter().map(|(id, body)| in_the_list(*id, body));
+        prints(&format!("[{}]", Vec::from_iter(comments).join(",")))
+    };
+    let none = list(&[]);
+    let fails = answers("502 Bad Gateway", "", "");
+    let next = "Link: <https://pages.invalid/next>; rel=\"next\"\r\n";
+    let endless = answers("200 OK", next, "[]");
+    for (lists, refused, did) in [
+        (vec![none.clone(), fails.clone()], 0, "created comment 8"),
+        (vec![none.clone(), endless.clone()], 0, "created comment 8"),
+        (
+            vec![list(&[(7, &older), (9, &own)])],
+            9,
+            "replaced the text of comment 7",
+        ),
+        (
+            vec![list(&[(7, &older), (9, &own), (10, &own)])],
+            10,
+            "replaced the text of comment 7 and deleted 1 further comment",
+        ),
+        (
+            vec![list(&[(7, &own), (9, &own), (10, &own), (11, &own)])],
+            11,
+            "deleted 2 further comments",
+        ),
+        // Another run was faster, so it deleted its own again.
+        (
+            vec![none.clone(), list(&[(7, &own), (8, &own), (9, &own)])],
+            9,
+            "",
+        ),
+        (vec![fails], 0, ""),
+        (vec![endless], 0, ""),
+        (vec![list(&[(7, &older)])], 7, ""),
+    ] {
+        let said = stopped(&fixture, &lists, refused);
+        if did.is_empty() {
+            assert!(!said.contains("Before that"), "{said}");
+            assert!(!said.contains("nothing more"), "{said}");
+            continue;
+        }
+        let end = format!(
+            " Before that, this run {did} on pull request 7. The next run finds what is there."
+        );
+        assert!(said.ends_with(&end), "{said}");
+        assert!(!said.contains("nothing was written"), "{said}");
+    }
+}
+
+// REQ-FORGE-001, REQ-FORGE-002, REQ-NFR-006: the same when something else than the list stops it: the commits or the ledger cannot be
+// read again, or a write gets no answer. Of that one nobody knows whether it was done, so it is not among what the run did.
+#[test]
+fn a_run_says_what_it_did_whatever_stops_it() {
+    const NOT_KNOWN: &str = "Whether it was done is not known";
+    #[derive(Clone, Copy, PartialEq)]
+    enum Fails {
+        Commits,
+        Ledger,
+        /// The write to the comment with this ID.
+        Write(u64),
+    }
+    let older = commenting(&[]).1;
+    for (fails, says, did) in [
+        (Fails::Commits, "status 502", "created comment 8"),
+        (Fails::Ledger, "git register repair", "created comment 8"),
+        (
+            Fails::Write(8),
+            NOT_KNOWN,
+            "created comment 8 and replaced the text of comment 7",
+        ),
+        (Fails::Write(7), NOT_KNOWN, "created comment 8"),
+    ] {
+        let (fixture, own) = commenting(&[KEY]);
+        // Another run was faster, with an older ledger.
+        let listed = [in_the_list(7, &older), in_the_list(8, &own)].join(",");
+        let ledger = format!("{}/refs/register/ledger", fixture.store());
+        let mut machine = Disturbed::new(&fixture.code);
+        let mut is_created = false;
+        machine.forge = Some(Box::new(move |question| {
+            if question == "repos/o/r/issues/7/comments" {
+                is_created = true;
+                if fails == Fails::Ledger {
+                    std::fs::write(&ledger, format!("{}\n", "1".repeat(40))).unwrap();
+                }
+            } else if question.starts_with("repos/o/r/pulls/7/commits?")
+                && is_created
+                && fails == Fails::Commits
+            {
+                return answers("502 Bad Gateway", "", "");
+            }
+            let Some(id) = question.strip_prefix("repos/o/r/issues/comments/") else {
+                let list = if is_created { &listed } else { "" };
+                return of_request(question, &format!("[{list}]"));
+            };
+            let id: u64 = id.parse().unwrap();
+            match id {
+                _ if fails == Fails::Write(id) => Output {
+                    status: 1,
+                    stdout: Vec::new(),
+                    stderr: b"a secret".to_vec(),
+                },
+                7 => prints(r#"{"id":7}"#),
+                _ => answers("204 No Content", "", ""),
+            }
+        }));
+        let ran = run_on(&["forge", "comment", "7"], &mut machine);
+        assert_eq!((ran.status, ran.out.as_str()), (2, ""), "{did}");
+        assert!(
+            ran.err.contains(says) && !ran.err.contains("secret"),
+            "{}",
+            ran.err
+        );
+        let end = format!(
+            " Before that, this run {did} on pull request 7. The next run finds what is there.\n"
+        );
+        assert!(ran.err.ends_with(&end), "{}", ran.err);
+    }
+}

@@ -9,8 +9,8 @@ use crate::machine::Machine;
 use crate::words::things;
 
 /// The kinds that are counted together, by a name for one of them. `gc.pid` is in none: nobody removes it, and the packing says
-/// what it is in the way of.
-const KINDS: [(&str, &[Leftover]); 5] = [
+/// what it is in the way of. The last one is told apart from the others: something is said about each such pack.
+const KINDS: [(&str, &[Leftover]); 6] = [
     ("temporary ref", &[Leftover::TemporaryRef]),
     (
         "lock",
@@ -29,11 +29,12 @@ const KINDS: [(&str, &[Leftover]); 5] = [
             Leftover::Keep,
         ],
     ),
+    ("unfinished signature", &[Leftover::Signature]),
     ("unindexed pack", &[Leftover::PackWithoutIndex]),
 ];
 
-/// The step, and whether there is a pack without its index.
-pub fn step(machine: &mut impl Machine, place: &Place<'_>) -> (Step, bool) {
+/// The step. The place knows then whether there is a pack without its index.
+pub fn step(machine: &mut impl Machine, place: &mut Place<'_>) -> Step {
     let mut step = Step {
         name: "leftovers",
         done: String::new(),
@@ -45,6 +46,7 @@ pub fn step(machine: &mut impl Machine, place: &Place<'_>) -> (Step, bool) {
         true => store.tidy_undisturbed(),
         false => store.tidy(place.lock),
     };
+    let has_begun = tidied.is_ok();
     let tidied = tidied.unwrap_or_else(|error| Tidied {
         problem: Some(error),
         ..Tidied::default()
@@ -69,7 +71,13 @@ pub fn step(machine: &mut impl Machine, place: &Place<'_>) -> (Step, bool) {
         "when no other gitregister or Git command is at work in this repository, run '{} repair --nothing-running'",
         place.program
     );
-    let has_unindexed = !tidied.without_index.is_empty();
+    place.has_unindexed = !tidied.without_index.is_empty();
+    // Something else can have gone wrong. Then the second look says whether the first one saw every pack.
+    place.has_looked = has_begun
+        && (tidied.problem.is_none()
+            || left.as_ref().is_ok_and(|left| {
+                left.of(Leftover::PackWithoutIndex) == tidied.without_index.len()
+            }));
     let packs = tidied.without_index.iter();
     step.remaining
         .extend(packs.map(|pack| unindexed(place, pack, tidied.needed, &alone)));
@@ -84,7 +92,7 @@ pub fn step(machine: &mut impl Machine, place: &Place<'_>) -> (Step, bool) {
         step.remaining
             .push(Remaining::failed(what, &error, place.program));
     }
-    (step, has_unindexed)
+    step
 }
 
 /// Says why a pack still has no index, and what to do.
@@ -136,10 +144,6 @@ fn unindexed(
                 None if place.is_alone => "; the pack stays",
                 None => "",
             };
-            let list = match needed {
-                Some(Needed::ByOthers) => format!("{}; ", place.all_refs()),
-                _ => String::new(),
-            };
             let or_alone = match place.is_alone {
                 true => String::new(),
                 false => format!(
@@ -153,7 +157,7 @@ fn unindexed(
                     refused(said)
                 ),
                 format!(
-                    "{list}see that there is room in memory and on the disk, then run this again{or_alone}; if you know that the pack is bad, move {path:?} out of the store before anything else runs in it, keep it, and run '{} repair' again, which then says what is lost, if anything is",
+                    "see that there is room in memory and on the disk, then run this again{or_alone}; if you know that the pack is bad, move {path:?} out of the store before anything else runs in it, keep it, and run '{} repair' again, which then says what is lost, if anything is; no purge reaches it there: if you put it back after one, run that purge again",
                     place.program
                 ),
             )

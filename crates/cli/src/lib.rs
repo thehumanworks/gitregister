@@ -1,7 +1,8 @@
 //! The `gitregister` command: argument parsing, command dispatch and the wiring of the other crates.
 //!
 //! A command never prints. It gives back an [`Answer`](output::Answer) made of text that is safe for a terminal, and
-//! [`run`] prints it. Only `log` and `serve` write before they come to an end, through [`log::Out`].
+//! [`run`] prints it. Only `log` and `serve` write before they come to an end, through [`log::Out`], and a `sync` that waits for
+//! a key says so, through [`Machine::messages`].
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -22,6 +23,7 @@ mod config;
 mod content;
 mod doctor;
 pub mod drain;
+mod export;
 mod fetch;
 mod forge;
 pub mod help;
@@ -51,6 +53,7 @@ mod share;
 mod shell;
 mod show;
 mod source;
+mod stats;
 pub mod status;
 pub mod sync;
 pub mod table;
@@ -182,7 +185,11 @@ fn answer<M: Machine>(
             doctor::run(machine, program, colour)
         }),
         Action::Verify => with_register(machine(), program, |machine| {
-            verify::run(machine, request.has(&table::FULL), program)
+            let asked = verify::Asked {
+                is_full: request.has(&table::FULL),
+                needs_signatures: request.has(&table::REQUIRE_SIGNED),
+            };
+            verify::run(machine, &asked, program)
         }),
         Action::Repair => with_register(machine(), program, |machine| {
             repair::run(machine, request.has(&table::NOTHING_RUNNING), program)
@@ -241,6 +248,21 @@ fn answer<M: Machine>(
                     why::run(machine, &asked, program)
                 }),
                 Err(problem) => Answer::failed(format!("{problem} Run '{program} help why'.")),
+            }
+        }),
+        Action::Stats => with_register(machine(), program, |machine| {
+            let range = range(request);
+            up_to_date(machine, program, true, |machine, _| {
+                stats::run(machine, range, program)
+            })
+        }),
+        Action::Export => with_register(machine(), program, |machine| {
+            let format = text(request.values(&table::EXPORTED).next());
+            match export::check_format(format) {
+                Ok(()) => up_to_date(machine, program, false, |machine, _| {
+                    export::run(machine, range(request), out, program)
+                }),
+                Err(problem) => Answer::failed(format!("{problem} Run '{program} help export'.")),
             }
         }),
         Action::Resolve => {
@@ -393,6 +415,11 @@ fn pair<'r>(request: &'r Request<'_>) -> (&'r str, &'r str) {
     )
 }
 
+/// The range of a command that takes one and nothing else: all of `HEAD` when none is named.
+fn range<'r>(request: &'r Request<'_>) -> &'r str {
+    text(request.positionals.first()).unwrap_or(log::DEFAULT)
+}
+
 fn log_asked<'r>(request: &'r Request<'_>, has_colour: bool) -> Result<log::Asked<'r>, String> {
     let keep = match (
         request.has(&table::AGENT_ONLY),
@@ -406,7 +433,7 @@ fn log_asked<'r>(request: &'r Request<'_>, has_colour: bool) -> Result<log::Aske
     let short = text(request.values(&table::COUNT).next());
     let long = text(request.values(&table::MAX_COUNT).next());
     Ok(log::Asked {
-        range: text(request.positionals.first()).unwrap_or("HEAD"),
+        range: range(request),
         most: log::count(short, long)?,
         keep,
         as_json: request.has(&JSON),
@@ -622,6 +649,18 @@ fn refuse(error: &UsageError, program: &str) -> Answer {
             ..
         } => format!(" {command}"),
         _ => String::new(),
+    };
+    // A person who asks for JSON is not to look for it in the help.
+    let error = match error {
+        UsageError::UnknownOption {
+            given,
+            command: Some("export"),
+            ..
+        } if given == JSON.name => {
+            "'export' has no --json: what it prints is JSON already, one document a line."
+                .to_string()
+        }
+        error => error.to_string(),
     };
     Answer::failed(format!("{error} Run '{program} help{topic}'."))
 }
