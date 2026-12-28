@@ -45,7 +45,7 @@ fn init_creates_the_store_and_says_what_is_next() {
             )
         };
         let rest = format!(
-            "  path           {store}\n  object format  {format}\n{{hooks}}Next:\n  gitregister import <file>             record a session from its transcript\n  gitregister link <commit> <session>   say which commit it worked on\n  gitregister show <commit>             see the sessions of a commit\n"
+            "  path           {store}\n  object format  {format}\n{{hooks}}Next:\n  gitregister scan --since <day>        record the sessions that ran here since that day\n  gitregister import <file>             record a session from its transcript\n  gitregister link <commit> <session>   say which commit it worked on\n  gitregister show <commit>             see the sessions of a commit\n"
         );
         assert_eq!(
             ran.out,

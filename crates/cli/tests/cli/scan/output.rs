@@ -1,10 +1,13 @@
 //! What `scan` prints (ARCHITECTURE section 7.5, FORMATS section 8).
 
+use register_cli::scan::hold::hold;
 use register_core::json::Json;
+use register_host::Locked;
 
 use super::traces::waits;
 use super::{number, rollout};
 use crate::drain::CODEX;
+use crate::drain::ends::{large, session};
 use crate::drain::waiting::at;
 use crate::{Fixture, run_on};
 
@@ -206,4 +209,99 @@ fn a_lock_that_somebody_keeps_ends_the_scan() {
     assert_eq!((ran.status, ran.out.as_str()), (2, ""));
     assert_eq!(ran.err, crate::REFUSED);
     assert_eq!(fixture.refs(), before);
+}
+
+// REQ-NFR-004, REQ-CAPTURE-007: two sessions are too large for one round, and the second round cannot be done. What the first one stored
+// is said with the reason, and another scan does the rest.
+#[test]
+fn what_was_captured_before_a_scan_ended_is_said() {
+    let fixture = Fixture::with_store("sha1");
+    fixture.begun_at(0);
+    for first in ['a', 'b'] {
+        let id = session(first).native().to_string();
+        let name = format!("p/../{}/{id}.jsonl", fixture.project(&fixture.code));
+        fixture.place_at(&name, 700, large(first, &fixture.code, 5, 34));
+    }
+    let lock = fixture.layout().lock();
+    let stored = format!("{}/refs/register/sessions", fixture.store());
+    let other = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let mut machine = fixture.scanner();
+    machine.contends = true;
+    machine.before_lock = Some(Box::new({
+        let other = std::rc::Rc::clone(&other);
+        move || {
+            if other.borrow().is_none() && std::fs::exists(&stored).unwrap() {
+                let file = std::fs::File::open(&lock).unwrap();
+                file.lock().unwrap();
+                *other.borrow_mut() = Some(file);
+            }
+        }
+    }));
+    let ran = run_on(&["scan"], &mut machine);
+    drop((machine, other));
+    assert_eq!((ran.status, ran.err.as_str()), (2, crate::REFUSED));
+    assert!(ran.out.contains("Sessions: 1 captured, "), "{}", ran.out);
+    assert!(ran.out.starts_with("claude-code:"), "{}", ran.out);
+    assert!(!ran.out.contains("Commits:"), "{}", ran.out);
+    let document = fixture.scanned(&[]);
+    assert_eq!(super::captured::sessions(&document), [1, 0, 1, 0, 0, 0]);
+}
+
+// REQ-STORE-007: a round that somebody without a lock disturbs is done again, three times at most, and each round has its own three.
+#[test]
+fn each_round_is_tried_three_times() {
+    let fixture = Fixture::with_store("sha1");
+    let (layout, mut machine) = (fixture.layout(), fixture.scanner());
+    let mut tries = |disturbed: usize, is_dry: bool| {
+        let mut count = 0;
+        let done = hold(
+            &mut &mut machine,
+            &layout,
+            is_dry,
+            "gitregister",
+            |_, lock| {
+                assert_eq!(lock, (!is_dry).then_some(Locked::Held));
+                count += 1;
+                Ok((count > disturbed).then_some(()))
+            },
+        );
+        (count, done.is_ok())
+    };
+    for is_dry in [false, true] {
+        assert_eq!(tries(0, is_dry), (1, true));
+        assert_eq!(tries(2, is_dry), (3, true));
+        assert_eq!(tries(2, is_dry), (3, true));
+        assert_eq!(tries(3, is_dry), (3, false));
+    }
+    assert_eq!(machine.pauses, 10);
+}
+
+// REQ-NFR-004, REQ-LINK-008: when Git cannot answer about the commits, that is said, the sessions are stored all the same, and a later scan
+// links the commits.
+#[test]
+fn a_question_that_git_cannot_answer_is_said() {
+    for (refused, words) in [
+        (
+            "log -g",
+            "Git could not read the reflog of 1 worktree, so the commits that were made there were not looked at. Run 'git fsck' to check the repository, then run 'gitregister scan' again.",
+        ),
+        (
+            "diff-tree",
+            "Git could not say what 2 commits changed, so nothing was linked to them. Run 'git fsck' to check the repository, then run 'gitregister scan' again.",
+        ),
+        (
+            "Code: git cat-file --batch-check",
+            "Git could not say how the commits stand, so none was linked. Run 'git fsck' to check the repository, then run the command again.",
+        ),
+    ] {
+        let fixture = found();
+        let mut machine = fixture.scanner();
+        machine.refuses = Some(refused);
+        let ran = run_on(&["scan", "--json"], &mut machine);
+        assert_eq!(ran.status, 2, "{refused}");
+        assert_eq!(ran.err, format!("gitregister: {words}\n"));
+        assert_eq!(number(&ran.json(), "sessions.captured"), 1);
+        assert_eq!(number(&ran.json(), "links"), 0);
+        assert_eq!(number(&fixture.scanned(&[]), "links"), 2);
+    }
 }

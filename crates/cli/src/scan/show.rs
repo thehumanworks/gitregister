@@ -9,7 +9,7 @@ use crate::advice;
 use crate::drain::scan_captures::What;
 use crate::output::{Answer, Status, integer, object};
 use crate::view::time;
-use crate::words::{digits, minute, things};
+use crate::words::{day, digits, minute, things};
 
 /// The answer. `rows` are the sessions that were captured, as `sessions` prints them and as its document has them.
 pub fn answer(done: &Done, rows: (Vec<Safe>, Json), is_strict: bool, program: &str) -> Answer {
@@ -24,14 +24,23 @@ pub fn answer(done: &Done, rows: (Vec<Safe>, Json), is_strict: bool, program: &s
     }
     let refused = refused(done);
     let strictly = refused.compressed + refused.unreadable + refused.newer;
+    let (failed, unread) = (done.decisions.failed, done.unread);
+    let failure = match (failed, unread) {
+        (0, 0) => None,
+        (0, _) => Some(format!(
+            "Git could not read the reflog of {}, so the commits that were made there were not looked at",
+            things(unread, "worktree")
+        )),
+        _ => Some(format!(
+            "Git could not say what {} changed, so nothing was linked to them",
+            things(failed, "commit")
+        )),
+    };
     answer.problem = done.problem.clone().or_else(|| {
-        let failed = done.decisions.failed;
-        (failed > 0).then(|| {
-            format!(
-                "Git could not say what {} changed, so nothing was linked to them. Run 'git fsck' to check the repository, then run '{program} scan' again.",
-                things(failed, "commit")
-            )
-        })
+        let failure = failure?;
+        Some(format!(
+            "{failure}. Run 'git fsck' to check the repository, then run '{program} scan' again."
+        ))
     });
     if answer.problem.is_none() && is_strict && strictly > 0 {
         answer.problem = Some(format!(
@@ -97,12 +106,16 @@ fn numbers(done: &Done, program: &str) -> Vec<String> {
             "Capture is paused, so nothing was captured. Run '{program} resume', then '{program} scan' again."
         ));
     }
-    if looked.before > 0 {
-        let began = things(looked.before, "session");
+    if let Some(earliest) = looked.before.iter().min() {
+        let count = looked.before.len() as u64;
         lines.push(format!(
-            "{began} of this repository began before that and {} not taken. To take them too, say from when on: --since 2026-12-01, or --since all.",
-            if looked.before == 1 { "was" } else { "were" }
+            "{} of this repository began before that and {} not taken. To take them too: --since {}, or --since all.",
+            things(count, "session"),
+            if count == 1 { "was" } else { "were" },
+            day(*earliest),
         ));
+    } else if done.bound != Bound::All && (looked.not_opened > 0 || looked.wanted.is_empty()) {
+        lines.push("Older sessions were not looked at. To take them too: --since all.".to_string());
     }
     lines.extend(not_taken(&refused(done)));
     lines.extend(of_commits(done));
@@ -213,7 +226,7 @@ fn json(done: &Done, captured: Json) -> Vec<(String, Json)> {
                 ("grown", count(What::Grown)),
                 ("unchanged", count(What::Unchanged)),
                 ("elsewhere", integer(looked.elsewhere)),
-                ("before", integer(looked.before)),
+                ("before", integer(looked.before.len() as u64)),
                 ("purged", count(What::Purged)),
                 ("isPaused", Json::Bool(captures.is_paused)),
             ]),

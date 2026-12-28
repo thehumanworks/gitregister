@@ -11,8 +11,8 @@ use register_core::event::{AbsolutePath, Commit, EventName};
 use register_core::ids::{CommitId, SessionId, SessionKey, Time};
 use register_core::ledger::{self, Ledger};
 use register_core::plan::{StorePlan, Word};
-use register_core::record::{LinkKind, Record, RecordError, Rewrite};
-use register_core::scan::{can_be_of, decide_as_scan, members, news};
+use register_core::record::{Link, LinkKind, Record, RecordError, Rewrite};
+use register_core::scan::{at_work, can_be_of, decide_as_scan, members, news};
 use register_host::{Applied, Layout, Locked};
 
 use super::arena::Arena;
@@ -26,9 +26,9 @@ use super::{known, ledger_head, tried};
 use crate::advice;
 use crate::link::now;
 use crate::machine::Machine;
-use crate::place::{open, take_lock};
+use crate::place::open;
+use crate::scan::hold::hold;
 use crate::scan::reflog::InWorktree;
-use crate::scan::{BETWEEN, MAX_MOVED, moved};
 
 /// What became of the commits.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -90,27 +90,9 @@ pub fn decide(
             here: &asked.here,
             captures,
         };
-        let mut tries = 0;
-        let done = loop {
-            let done = match is_dry {
-                true => round.run(machine, around, None, &planned, program),
-                false => {
-                    machine.pause(BETWEEN);
-                    let lock = take_lock(machine, layout, program)?;
-                    let done = round.run(machine, around, Some(lock), &[], program);
-                    // The system releases it when this program ends, if this fails.
-                    let _ = machine.unlock(&layout.lock());
-                    done
-                }
-            };
-            if let Some(done) = done? {
-                break done;
-            }
-            tries += 1;
-            if tries >= MAX_MOVED {
-                return Err(moved());
-            }
-        };
+        let done = hold(machine, layout, is_dry, program, |machine, lock| {
+            round.run(machine, around, lock, &planned, program)
+        })?;
         decisions.looked += done.looked;
         decisions.waiting += done.waiting;
         decisions.failed += done.failed;
@@ -189,32 +171,34 @@ impl Round<'_> {
             cases.iter().map(|case| open_at(&case.commit)).collect();
         let named = cases.iter().map(|case| case.commit.markers.sessions());
         let named: Vec<Vec<SessionKey>> = named.collect();
+        let is_excluded =
+            |session: &SessionKey| self.captures.sessions.get(session) == Some(&What::Excluded);
 
         let mut store = open(machine, layout);
         let refs = store.session_refs().map_err(of_store)?;
         let known = match (&base, cases.is_empty()) {
             (Some(head), false) => {
-                let open_ids = states.keys().map(|session| session.id().clone());
-                let ids: BTreeSet<SessionId> = refs.keys().cloned().chain(open_ids).collect();
+                let others = states.keys().chain(named.iter().flatten());
+                let others = others.map(|session| session.id().clone());
+                let ids: BTreeSet<SessionId> = refs.keys().cloned().chain(others).collect();
                 let ids = Vec::from_iter(ids);
                 let part = store.read_ledger_part(head, &[], &ids).map_err(of_store)?;
                 part.ledger.sessions()
             }
             _ => Vec::new(),
         };
-        let purged = known.iter().filter(|state| state.purged());
-        let purged: BTreeSet<&SessionKey> = purged.map(|state| state.session()).collect();
-        let is_asked = |state: &&ledger::SessionState| {
+        let (purged, mut recorded): (Vec<_>, Vec<_>) =
+            known.iter().partition(|state| state.purged());
+        recorded.retain(|state| !is_excluded(state.session()));
+        let purged: BTreeSet<&SessionKey> = purged.into_iter().map(|one| one.session()).collect();
+        let is_named: BTreeSet<&SessionKey> = open_at.iter().chain(&named).flatten().collect();
+        let is_asked = |state: &&&ledger::SessionState| {
             let session = state.session();
-            let is_named = open_at
-                .iter()
-                .chain(&named)
-                .any(|some| some.contains(session));
             refs.contains_key(session.id())
-                && !state.purged()
-                && (is_named || cases.iter().any(|case| can_be_in(state, case.commit.at)))
+                && (is_named.contains(session)
+                    || cases.iter().any(|case| can_be_in(state, case.commit.at)))
         };
-        let wanted = known
+        let wanted = recorded
             .iter()
             .filter(is_asked)
             .map(|state| state.session().clone());
@@ -223,10 +207,8 @@ impl Round<'_> {
         let (taken, prepared) = (Arena::new(), Arena::new());
         let mut looker = Looker::new(machine, around, head, &taken, &prepared);
         looker.prepare(&wanted);
-        let is_excluded =
-            |session: &SessionKey| self.captures.sessions.get(session) == Some(&What::Excluded);
         let mut facts: BTreeMap<SessionKey, SessionFacts> = BTreeMap::new();
-        for session in wanted.into_iter().filter(|session| !is_excluded(session)) {
+        for session in wanted {
             if let Some(found) = looker.stored_facts(&session, None) {
                 facts.insert(session, found);
             }
@@ -240,13 +222,26 @@ impl Round<'_> {
         let ledger = looker.links(&Vec::from_iter(ids)).map_err(|_| of_git())?;
         let mut ledger = planned.iter().fold(ledger, with);
 
+        let recorded = recorded.into_iter().map(|state| state.session());
+        let recorded: BTreeSet<&SessionKey> = recorded.chain(facts.keys()).collect();
+        let mut at_work_in = BTreeMap::new();
+        for Case { commit, .. } in &cases {
+            let at_work = || at_work(&commit.worktree, &worktrees, &facts);
+            at_work_in.entry(&commit.worktree).or_insert_with(at_work);
+        }
         let decided_with: Vec<BTreeMap<SessionKey, Member<'_>>> =
             (cases.iter().zip(&open_at).zip(&named))
-                .map(|((case, open), named)| {
+                .map(|((Case { commit, .. }, open), named)| {
+                    let at_work = at_work_in
+                        .get(&commit.worktree)
+                        .map_or(&[][..], Vec::as_slice);
+                    // The register can still come to know one that a marker names, and then it is that one's commit.
+                    let unknown = named.iter().filter(|session| !recorded.contains(*session));
                     let is_awaited =
                         |session: &&SessionKey| !purged.contains(*session) && !is_excluded(session);
-                    let open: Vec<SessionKey> = open.iter().filter(is_awaited).cloned().collect();
-                    members(&case.commit, &worktrees, &facts, &open, named)
+                    let open = open.iter().chain(unknown).filter(is_awaited);
+                    let open: Vec<SessionKey> = open.cloned().collect();
+                    members(commit.at, at_work, &facts, &open, named)
                 })
                 .collect();
         // Nothing is asked about a commit that no session can have to do with.
@@ -278,7 +273,9 @@ impl Round<'_> {
                 members,
                 at,
             );
-            let decided = decided.map_err(of_record)?;
+            let mut decided = decided.map_err(of_record)?;
+            let is_recorded = |link: &Link| recorded.contains(link.session());
+            decided.links.retain(is_recorded);
             let has_maker = decided
                 .links
                 .iter()
@@ -333,8 +330,9 @@ impl Round<'_> {
         let mut queue = Queue::of_first_look(layout);
         let found = queue.list(machine, &tried, &Carried::default());
         let found = found.map_err(|error| advice::of_host(&error, program))?;
+        let batch = batch(queue.files(), &Carried::default());
         let mut queued: BTreeMap<CommitId, Vec<Queued<Commit>>> = BTreeMap::new();
-        for one in batch(queue.files(), &Carried::default()).commits {
+        for one in batch.commits {
             queued
                 .entry(one.event.commit.clone())
                 .or_default()
@@ -346,8 +344,8 @@ impl Round<'_> {
         for (number, commit) in (1..).zip(self.commits) {
             let events = queued.remove(&commit.commit).unwrap_or_default();
             let is_queued = !events.is_empty();
-            // With more events than are held, nobody knows whether one is of this commit.
-            let is_unsure = !is_queued && found.is_left;
+            // With more events than are held, or than a round takes, nobody knows whether one is of this commit.
+            let is_unsure = !is_queued && (found.is_left || batch.more);
             if is_unsure || events.iter().any(|event| !was_looked_at(&event.name)) {
                 did.waiting += 1;
                 continue;

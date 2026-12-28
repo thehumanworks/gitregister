@@ -14,7 +14,7 @@ use register_host::{Host, HostError};
 use super::files::{Found, Transcript};
 use crate::drain::folders::resolved;
 use crate::drain::places::{PACKED, Places};
-use crate::drain::scan_captures::Wanted;
+use crate::drain::scan_captures::{Wanted, recorded};
 use crate::drain::{Around, is_only_begun};
 use crate::import::captured;
 use crate::machine::Machine;
@@ -39,8 +39,8 @@ pub struct Looked {
     pub refused: Refused,
     /// The sessions that worked only elsewhere.
     pub elsewhere: u64,
-    /// The sessions of this repository that began before the bound.
-    pub before: u64,
+    /// When each session of this repository began that is left out because that was before the bound.
+    pub before: Vec<Time>,
     /// The others.
     pub wanted: Vec<Wanted>,
 }
@@ -86,7 +86,8 @@ pub fn look<H: Machine>(
     around: &mut Around<'_>,
     found: Found,
     bound: Bound,
-) -> Looked {
+    program: &str,
+) -> Result<Looked, String> {
     let mut looked = Looked::default();
     // What leads out of the folders of an agent is not looked at, and nobody is told where it is.
     looked.refused.unreadable = (found.outside + found.unreadable) as u64;
@@ -115,19 +116,30 @@ pub fn look<H: Machine>(
             Err(silent) => looked.refused.count(silent),
         }
     }
+    let mut here = Vec::new();
     for (key, mut session) in sessions {
         if session.is_here && key.provider() == "codex" {
             add_parts(host, around, &mut places, &done, &key, &mut session);
         }
-        if !session.is_here {
-            looked.elsewhere += 1;
-        } else if session.first.is_some_and(|first| !bound.takes(first)) {
-            looked.before += 1;
-        } else if let Some(wanted) = wanted(host, around, key, session) {
-            looked.wanted.push(wanted);
+        match session.is_here {
+            true => here.push((key, session)),
+            false => looked.elsewhere += 1,
         }
     }
-    looked
+    let is_before = |session: &Session| session.first.is_some_and(|first| !bound.takes(first));
+    let before = here.iter().filter(|(_, session)| is_before(session));
+    let before: BTreeSet<&SessionKey> = before.map(|(key, _)| key).collect();
+    // The bound is about what nobody recorded. A session that the register has goes on being recorded.
+    let recorded = recorded(host, around.layout, &before, program)?;
+    for (key, session) in here {
+        match session.first {
+            Some(first) if !bound.takes(first) && !recorded.contains(&key) => {
+                looked.before.push(first);
+            }
+            _ => looked.wanted.extend(wanted(host, around, key, session)),
+        }
+    }
+    Ok(looked)
 }
 
 impl Refused {

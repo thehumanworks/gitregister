@@ -28,21 +28,15 @@ pub fn can_be_of(first: Option<Time>, last: Option<Time>, at: Time) -> bool {
     first.is_none_or(|first| first <= at) && until.is_none_or(|until| until >= at.seconds())
 }
 
-/// The sessions that a commit is decided with. `stored` are those of the store, and `open` those that their state files say are open
-/// in the worktree of the commit: until their transcripts reach past the commit, the words of a command prove nothing. `named` are
-/// those that the markers of the commit name.
-///
-/// Of the stored ones it is those that wrote a file or ran a command in the worktree, that began not later than the commit, and
-/// whose last entry is not more than 30 days before it, the 64 latest of them.
-pub fn members<'f>(
-    commit: &event::Commit,
+/// Those of the stored sessions that wrote a file or ran a command in a worktree, the one with the latest entry first. It is asked once
+/// for a worktree, because it looks at all that every session did.
+pub fn at_work<'f>(
+    worktree: &AbsolutePath,
     worktrees: &[AbsolutePath],
     stored: &'f BTreeMap<SessionKey, SessionFacts>,
-    open: &[SessionKey],
-    named: &[SessionKey],
-) -> BTreeMap<SessionKey, Member<'f>> {
+) -> Vec<(&'f SessionKey, &'f SessionFacts)> {
     let worktrees: Vec<&str> = worktrees.iter().map(AbsolutePath::as_str).collect();
-    let place = Place::new(commit.worktree.as_str(), &worktrees);
+    let place = Place::new(worktree.as_str(), &worktrees);
     let is_at_work = |facts: &SessionFacts| {
         let session = facts.session();
         let mut calls = session.calls.iter().filter_map(|call| call.cwd);
@@ -50,17 +44,30 @@ pub fn members<'f>(
         calls.any(|path| place.below(path).is_some())
             || edits.any(|path| place.below(path).is_some())
     };
-    let is_chosen = |facts: &SessionFacts| {
-        can_be_of(facts.first(), facts.last(), commit.at) && is_at_work(facts)
-    };
-    let mut chosen: Vec<(&SessionKey, &SessionFacts)> = stored.iter().collect();
-    chosen.retain(|(_, facts)| is_chosen(facts));
+    let mut found: Vec<(&SessionKey, &SessionFacts)> = stored.iter().collect();
+    found.retain(|(_, facts)| is_at_work(facts));
     // The sort is stable, so of those with one time the first by key come first.
-    chosen.sort_by_key(|(_, facts)| Reverse(facts.last()));
-    chosen.truncate(MAX_SESSIONS);
-    let chosen = chosen.into_iter().map(|(session, _)| session);
-    let others = named.iter().filter(|session| stored.contains_key(*session));
-    let all = chosen.chain(others).chain(open);
+    found.sort_by_key(|(_, facts)| Reverse(facts.last()));
+    found
+}
+
+/// The sessions that a commit of the time `at` is decided with. `at_work` are those of the store that did something in its worktree, as
+/// [`at_work`] gives them, and of these it is those that began not later than the commit and whose last entry is not more than 30 days
+/// before it, the 64 latest of them.
+///
+/// `open` are those of which more can come, whether something is stored of them or not: until their transcripts reach past the commit,
+/// the words of a command prove nothing. `named` are those that the markers of the commit name. They are there also when nothing is
+/// known of them, because a marker that names a session must not count for another one.
+pub fn members<'f>(
+    at: Time,
+    at_work: &[(&'f SessionKey, &'f SessionFacts)],
+    stored: &'f BTreeMap<SessionKey, SessionFacts>,
+    open: &[SessionKey],
+    named: &[SessionKey],
+) -> BTreeMap<SessionKey, Member<'f>> {
+    let chosen = at_work.iter();
+    let chosen = chosen.filter(|(_, facts)| can_be_of(facts.first(), facts.last(), at));
+    let chosen = chosen.map(|(session, _)| *session).take(MAX_SESSIONS);
     let member = |session: &SessionKey| {
         let facts = stored.get(session);
         let presence = match (open.contains(session), facts) {
@@ -70,7 +77,7 @@ pub fn members<'f>(
         };
         (session.clone(), Member { facts, presence })
     };
-    all.map(member).collect()
+    chosen.chain(named).chain(open).map(member).collect()
 }
 
 /// Decides a commit as a scan sees it. `is_queued` is whether `commit` is the event of a hook that still waits: then the markers count

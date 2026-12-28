@@ -193,3 +193,27 @@ fn a_scan_that_cannot_tell_the_commits_stores_nothing() {
     fixture.scan(&[]);
     assert_eq!(fixture.links(&commit).len(), 1);
 }
+
+// REQ-CAPTURE-005, REQ-PRIV-001: the file that says what the hooks told of a session cannot be read. It can say that the session is one
+// of elsewhere, so nothing of it is stored, and no commit is linked while nobody knows which sessions are open.
+#[test]
+fn a_session_whose_state_cannot_be_read_is_not_stored() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = with_a_session();
+    let id = codex(CODEX_ID).id().as_str().to_string();
+    let path = format!("{}/state/sessions/{id}", fixture.register());
+    crate::write(&path, b"{}");
+    let set_mode = |mode| {
+        let mode = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(&path, mode).unwrap();
+    };
+    set_mode(0);
+    let ran = scan_on(&mut fixture.scanner(), &[]);
+    set_mode(0o600);
+    assert_eq!(ran.status, 2);
+    let words = "which sessions are open cannot be told, so no commit was linked: ";
+    assert!(ran.err.contains(words), "{}", ran.err);
+    let said = "Not taken: 1 that could not be read.";
+    assert!(ran.out.contains(said), "{}", ran.out);
+    assert_eq!(fixture.refs(), "");
+}

@@ -1,13 +1,15 @@
 //! Which commits `scan` links and which it leaves as they are.
 
+use register_core::event::Phase;
 use register_core::ids::CommitId;
 use register_kernel::names::session_ref;
 
 use super::{claude_commits, git_at, head, number};
-use crate::drain::commits::{commit_in, link, made};
+use crate::drain::commits::{BEGIN, commit_in, link, made};
 use crate::drain::rewrites::replaced;
-use crate::drain::{CLAUDE, CLAUDE_ID, CODEX, CODEX_ID, claude, codex};
-use crate::{Fixture, git};
+use crate::drain::waiting::{at, until_the_commit};
+use crate::drain::{CLAUDE, CLAUDE_ID, CODEX, CODEX_ID, claude, codex, name, spoke};
+use crate::{Fixture, git, run_on};
 
 /// A repository in which a session of Codex made a commit at second 11 that no hook told of, before the first scan.
 fn untold(format: &str) -> (Fixture, CommitId) {
@@ -19,7 +21,7 @@ fn untold(format: &str) -> (Fixture, CommitId) {
 }
 
 /// Replaces the last commit at a second.
-fn amend(fixture: &Fixture, seconds: u64) -> CommitId {
+pub fn amend(fixture: &Fixture, seconds: u64) -> CommitId {
     let message = format!("at {seconds}");
     git_at(
         &fixture.code,
@@ -287,7 +289,8 @@ fn a_session_counts_for_thirty_days() {
     }
 }
 
-// REQ-CAPTURE-007 (ARCHITECTURE section 5.10): the commits of every worktree are looked at, by what was made there.
+// REQ-CAPTURE-007, REQ-LINK-008 (ARCHITECTURE section 5.10): the commits of every worktree are looked at, by what was made there and with
+// the sessions that worked there.
 #[test]
 fn the_commits_of_every_worktree_are_found() {
     let fixture = Fixture::with_store("sha1");
@@ -300,8 +303,115 @@ fn the_commits_of_every_worktree_are_found() {
     let transcript = transcript.replace("3f78685", &own.as_str()[..7]);
     let name = format!("p/../{}/{CLAUDE_ID}.jsonl", fixture.project(&tree));
     fixture.place_at(&name, 700, transcript);
+    let other = fixture.commit(12, &["y"]);
+    fixture.place_codex(fixture.told(CODEX, &other));
+    let document = fixture.scanned(&[]);
+    assert_eq!(number(&document, "sessions.captured"), 2);
+    for (commit, session) in [(own, claude(CLAUDE_ID)), (other, codex(CODEX_ID))] {
+        let made = link(session, "agent", &["scan", "tool-commit"]);
+        assert_eq!(fixture.links(&commit), [made]);
+    }
+}
+
+// REQ-CAPTURE-007: an agent worked in a worktree of its own, and somebody deleted the directory without a word to Git. The commits are in
+// a branch, and the reflog that says who made them is still there.
+#[test]
+fn the_commits_of_a_worktree_that_was_deleted_are_found() {
+    let fixture = Fixture::with_store("sha1");
+    fixture.begun_at(0);
+    let tree = fixture.dir.at("tree");
+    git(
+        &fixture.code,
+        &["worktree", "add", "-q", "-b", "kept", &tree],
+    );
+    let own = commit_in(&tree, 11, &["x"]);
+    let transcript = CODEX.replace("/work/garden", &tree);
+    fixture.place_codex(transcript.replace("3f78685", &own.as_str()[..7]));
+    std::fs::remove_dir_all(&tree).unwrap();
     let document = fixture.scanned(&[]);
     assert_eq!(number(&document, "sessions.captured"), 1);
-    let made = link(claude(CLAUDE_ID), "agent", &["scan", "tool-commit"]);
+    let made = link(codex(CODEX_ID), "agent", &["scan", "tool-commit"]);
     assert_eq!(fixture.links(&own), [made]);
+}
+
+// REQ-LINK-008, REQ-PRIV-001 (ARCHITECTURE section 5.2): the marker of a commit names one session, and the output of another one shows its
+// ID. The marker says nothing for the other one, also when the named session is not recorded: nobody knows it yet, the user excluded it,
+// or it was purged. And the scan writes no link that names it, unless the ledger has it, such as from another clone.
+#[test]
+fn a_marker_counts_for_nobody_but_the_session_that_it_names() {
+    const NAMED: &str = "0a1b2c3d-1c2d-4e3f-8a9b-0c1d2e3f4a5b";
+    for state in ["unknown", "excluded", "purged", "of another clone"] {
+        let fixture = Fixture::with_store("sha1");
+        fixture.begun_at(0);
+        let commit = fixture.commit(11, &["x"]);
+        // The commit waits for a session that is open and says nothing.
+        let idle = codex(CODEX_ID);
+        let text = fixture.told(CODEX, &commit);
+        let transcript = fixture.place_codex(until_the_commit(&text));
+        let say = |at, phase| spoke(&fixture.code, BEGIN + at, phase, &idle, &transcript);
+        fixture.queue(1, say(8, Phase::Start));
+        let markers = [("claude-code", Some(NAMED))];
+        fixture.queue(2, made(&fixture.code, 11, &commit, &markers));
+        fixture.queue(3, say(12, Phase::Stop));
+        if matches!(state, "excluded" | "of another clone") {
+            let of_named = fixture.told(CLAUDE, &commit).replace(CLAUDE_ID, NAMED);
+            let name = format!("p/../{}/{NAMED}.jsonl", fixture.project(&fixture.code));
+            let path = fixture.place_at(&name, 700, of_named);
+            if state == "of another clone" {
+                assert_eq!(fixture.run(&["import", &path]).status, 0);
+                let name = session_ref(claude(NAMED).id().as_str()).unwrap();
+                git(fixture.store(), &["update-ref", "-d", &name]);
+                std::fs::remove_file(path).unwrap();
+            }
+        }
+        if state == "excluded" {
+            fixture.configure("register.exclude", "beds/");
+        }
+        fixture.drain_with(&mut at(&fixture, 20));
+        assert_eq!(fixture.queued(), [name(2)], "{state}");
+        assert_eq!(fixture.links_at(&commit, 21), [], "{state}");
+        if state == "purged" {
+            fixture.purge(&claude(NAMED));
+        }
+        let maker = fixture.told(&claude_commits(), &commit);
+        fixture.place_claude(maker.replace("/beds/north.txt", "/north.txt"));
+        let mut machine = at(&fixture, 100);
+        machine.drains = true;
+        let ran = run_on(&["scan"], &mut machine);
+        assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{}", ran.out);
+        let expected = link(claude(CLAUDE_ID), "agent", &["scan", "tool-commit"]);
+        let of_named = match state {
+            "of another clone" => vec![link(claude(NAMED), "agent", &["env:claude-code"])],
+            _ => Vec::new(),
+        };
+        let after = fixture.links_at(&commit, 101);
+        assert_eq!(after, [of_named, vec![expected]].concat(), "{state}");
+    }
+}
+
+// REQ-LINK-008 (ARCHITECTURE section 5.3): the marker names a session of which nobody knows the transcript yet. For a day the words of
+// another session's command prove nothing, because the named one can have made the commit, and the text says that the commit waits.
+#[test]
+fn words_alone_do_not_count_while_the_named_session_is_unknown() {
+    let fixture = Fixture::with_store("sha1");
+    fixture.begun_at(0);
+    let commit = fixture.commit(11, &["x"]);
+    let markers = [("claude-code", Some("0a1b2c3d-1c2d-4e3f-8a9b-0c1d2e3f4a5b"))];
+    fixture.queue(1, made(&fixture.code, 11, &commit, &markers));
+    fixture.drain_with(&mut at(&fixture, 20));
+    assert_eq!(fixture.queued(), [name(1)]);
+    let words = claude_commits().replace("[main 3f78685] x", "done");
+    fixture.place_claude(fixture.told(&words, &commit));
+    let scan = |seconds| {
+        let mut machine = at(&fixture, seconds);
+        machine.drains = true;
+        let ran = run_on(&["scan"], &mut machine);
+        assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{}", ran.out);
+        ran.out.contains("1 commit waits for a session")
+    };
+    assert!(scan(100));
+    assert_eq!(fixture.links_at(&commit, 101), []);
+    assert!(!scan(90_000));
+    let expected = link(claude(CLAUDE_ID), "agent", &["scan", "tool-commit"]);
+    assert_eq!(fixture.links_at(&commit, 90_001), [expected]);
 }

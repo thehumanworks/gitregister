@@ -9,7 +9,7 @@ use register_core::capture::{Decision, Writing};
 use register_core::drain::round::{Directory, Found, LookAt};
 use register_core::drain::{Looked, Parsed, Refused, Remembered, SessionFacts, SessionState};
 use register_core::event::AbsolutePath;
-use register_core::ids::{SessionKey, Time};
+use register_core::ids::{SessionId, SessionKey, Time};
 use register_core::record::{Manifest, Record};
 use register_core::scan::{Notes, plan_captures};
 use register_host::{Applied, Layout, Locked};
@@ -21,8 +21,8 @@ use super::{is_paused, ledger_head, tell_commits};
 use crate::advice;
 use crate::link::now;
 use crate::machine::Machine;
-use crate::place::{open, take_lock};
-use crate::scan::{BETWEEN, MAX_MOVED, moved};
+use crate::place::open;
+use crate::scan::hold::hold;
 
 /// A session to capture.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,17 +100,41 @@ impl Captures {
     }
 }
 
-/// Captures these sessions with those that they started. With `is_dry` nothing is written and no lock is taken.
+/// Those of the sessions that the register knows, and perhaps others that it knows: it has a capture of them, or somebody purged what it
+/// had. Asked without the lock, because it only says what to look at.
+pub fn recorded(
+    machine: &mut impl Machine,
+    layout: &Layout,
+    sessions: &BTreeSet<&SessionKey>,
+    program: &str,
+) -> Result<BTreeSet<SessionKey>, String> {
+    let of_store = |error| advice::of_store(&error, program);
+    let mut store = open(machine, layout);
+    let head = match sessions.is_empty() {
+        true => None,
+        false => store.ledger_head().map_err(of_store)?,
+    };
+    let Some(head) = head else {
+        return Ok(BTreeSet::new());
+    };
+    let ids: Vec<SessionId> = sessions.iter().map(|one| one.id().clone()).collect();
+    let part = store.read_ledger_part(&head, &[], &ids);
+    let known = part.map_err(of_store)?.ledger.sessions().into_iter();
+    Ok(known.map(|state| state.session().clone()).collect())
+}
+
+/// Captures these sessions with those that they started. With `is_dry` nothing is written and no lock is taken. When a round cannot be
+/// done the others are not begun, and the words say why. What the rounds before it stored is in the captures.
 pub fn capture(
     machine: &mut impl Machine,
     around: &mut Around<'_>,
     wanted: &[Wanted],
     is_dry: bool,
     program: &str,
-) -> Result<Captures, String> {
+) -> (Captures, Option<String>) {
     let mut captures = Captures::default();
     let mut left: Vec<&Wanted> = wanted.iter().collect();
-    let (mut is_required, mut tries) = (false, 0);
+    let mut is_required = false;
     let layout = around.layout;
     while let [first, ..] = left[..] {
         let known = captures.sessions.len();
@@ -120,47 +144,27 @@ pub fn capture(
         } else {
             left.clone()
         };
-        let postponed = match is_dry {
-            true => round(
+        let postponed = hold(machine, layout, is_dry, program, |machine, lock| {
+            round(
                 machine,
                 around,
                 &asked,
                 is_required,
-                None,
+                lock,
                 program,
                 &mut captures,
-            )?,
-            false => {
-                machine.pause(BETWEEN);
-                let lock = take_lock(machine, layout, program)?;
-                let lock = Some(lock);
-                let done = round(
-                    machine,
-                    around,
-                    &asked,
-                    is_required,
-                    lock,
-                    program,
-                    &mut captures,
-                );
-                // The system releases it when this program ends, if this fails.
-                let _ = machine.unlock(&layout.lock());
-                done?
-            }
+            )
+        });
+        let postponed = match postponed {
+            Ok(postponed) => postponed,
+            Err(problem) => return (captures, Some(problem)),
         };
-        let Some(postponed) = postponed else {
-            tries += 1;
-            if tries >= MAX_MOVED {
-                return Err(moved());
-            }
-            continue;
-        };
-        let was_asked = |one: &Wanted| asked.iter().any(|asked| asked.session == one.session);
         let count = left.len();
+        let was_asked = |one: &Wanted| !is_required || one.session == first.session;
         left.retain(|one| !was_asked(one) || postponed.contains(&one.session));
         is_required = left.len() == count && captures.sessions.len() == known;
     }
-    Ok(captures)
+    (captures, None)
 }
 
 /// Looks at these sessions and stores what is new of them, and says for which there was no room. None when somebody without a lock
@@ -362,7 +366,7 @@ fn write_notes(
     machine: &mut impl Machine,
     layout: &Layout,
     notes: &[(&SessionKey, Notes<'_>)],
-    newer: &BTreeSet<(Directory, register_core::ids::SessionId)>,
+    newer: &BTreeSet<(Directory, SessionId)>,
 ) {
     for (session, note) in notes {
         let files = [

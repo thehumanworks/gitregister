@@ -520,5 +520,5 @@ fn a_drain_gets_its_turn_between_two_rounds_of_a_scan() {
     assert_eq!((ran.status, ran.err.as_str()), (0, ""));
     // A round of captures, the drain after it, and a round of commits, each after a pause.
     assert_eq!((turns.get(), machine.pauses), (3, 3));
-    assert!(register_cli::scan::BETWEEN >= Duration::from_millis(100));
+    assert!(register_cli::scan::hold::BETWEEN >= Duration::from_millis(100));
 }

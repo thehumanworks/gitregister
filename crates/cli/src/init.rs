@@ -94,6 +94,7 @@ pub fn run(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Answ
         (Ok(()), true) => report.line("This was a plan. Nothing was changed."),
         (Ok(()), false) => report.lines.extend([
             "Next:".to_string(),
+            format!("  {program} scan --since <day>        record the sessions that ran here since that day"),
             format!("  {program} import <file>             record a session from its transcript"),
             format!("  {program} link <commit> <session>   say which commit it worked on"),
             format!("  {program} show <commit>             see the sessions of a commit"),

@@ -5,7 +5,7 @@ mod links;
 mod reflog;
 
 pub use captures::{Notes, plan_captures};
-pub use links::{can_be_of, decide_as_scan, is_inside, members, news};
+pub use links::{at_work, can_be_of, decide_as_scan, is_inside, members, news};
 pub use reflog::{Made, Origin, Reflog};
 
 use crate::ids::Time;

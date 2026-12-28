@@ -247,7 +247,7 @@ fn each_worktree_is_read_once() {
         let found = world.made(&[&code], Bound::All);
         let nothing = InWorktree {
             worktree: code.clone(),
-            reflog: None,
+            reflog: Some(Reflog::default()),
         };
         assert_eq!(found, [nothing]);
 
@@ -257,7 +257,9 @@ fn each_worktree_is_read_once() {
             world.run(&["worktree", "add", "-q", "--detach", tree]);
         }
         let made_there = ["commit", "-q", "--allow-empty", "-m", "there"];
-        assert!(world.tries(&linked, &made_there));
+        for tree in [&linked, &gone] {
+            assert!(world.tries(tree, &made_there));
+        }
         fs::remove_dir_all(&gone).unwrap();
         fs::create_dir(&empty).unwrap();
         let link = dir.at("link");
@@ -268,10 +270,11 @@ fn each_worktree_is_read_once() {
             world.code = at.clone();
             let found = world.made(&trees, Bound::All);
             let names: Vec<&str> = found.iter().map(|one| one.worktree.as_str()).collect();
-            assert_eq!(names, [&code, &link]);
+            // Git keeps the one of a worktree that somebody deleted, until it prunes it.
+            assert_eq!(names, [&code, &gone, &link]);
             let main = written(&format!("{code}/.git/logs/HEAD")).0;
-            let there = written(&format!("{code}/.git/worktrees/linked/logs/HEAD")).0;
-            for (one, expected) in found.iter().zip([main, there]) {
+            let of = |name| written(&format!("{code}/.git/worktrees/{name}/logs/HEAD")).0;
+            for (one, expected) in found.iter().zip([main, of("gone"), of("linked")]) {
                 assert_eq!(expected.len(), 1);
                 assert_eq!(one.reflog.as_ref().unwrap().made, expected);
             }

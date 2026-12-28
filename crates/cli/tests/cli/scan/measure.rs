@@ -5,6 +5,7 @@
 
 use std::time::Instant;
 
+use super::decided::amend;
 use super::{number, rollout};
 use crate::drain::commits::link;
 use crate::drain::{CODEX, CODEX_ID, codex};
@@ -72,4 +73,40 @@ fn scans(own: usize) -> [usize; 2] {
 fn the_commands_of_git_do_not_grow_with_the_sessions() {
     let (few, many) = (scans(3), scans(30));
     assert_eq!(few, many);
+}
+
+/// Scans a repository with so many commits of a file that a session edited, of which each was amended. Gives the commands of Git.
+fn scan_of_amends(count: u64) -> usize {
+    let fixture = Fixture::with_store("sha1");
+    fixture.begun_at(0);
+    let mut pairs = Vec::new();
+    for number in 0..count {
+        let old = fixture.commit(100 + 10 * number, &["beds.txt"]);
+        pairs.push((old, amend(&fixture, 105 + 10 * number)));
+    }
+    fixture.place_codex(CODEX.replace("/work/garden", &fixture.code));
+    let mut machine = fixture.scanner();
+    let ran = run_on(&["scan", "--json"], &mut machine);
+    assert_eq!((ran.status, ran.err.as_str()), (0, ""));
+    let document = ran.json();
+    assert_eq!(number(&document, "commits.looked"), 2 * count);
+    assert_eq!(number(&document, "commits.rewritten"), count);
+    // Only the first commit and what took its place have the file as the session left it.
+    let edited = || link(codex(CODEX_ID), "assisted", &["files:1", "scan"]);
+    let followed = link(codex(CODEX_ID), "rewritten", &["rewrite:amend"]);
+    for (number, (old, new)) in pairs.iter().enumerate() {
+        let (of_old, of_new) = match number {
+            0 => (vec![edited()], vec![edited(), followed.clone()]),
+            _ => Default::default(),
+        };
+        assert_eq!(fixture.links(old), of_old, "{number}");
+        assert_eq!(fixture.links(new), of_new, "{number}");
+    }
+    machine.git.len()
+}
+
+// REQ-NFR-004: the commits that were amended lie beside the line of the branch, and cost no question of their own.
+#[test]
+fn the_commands_of_git_do_not_grow_with_the_amends() {
+    assert_eq!(scan_of_amends(2), scan_of_amends(8));
 }

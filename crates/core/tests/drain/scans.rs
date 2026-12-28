@@ -13,7 +13,7 @@ use register_core::json;
 use register_core::ledger::Ledger;
 use register_core::record::{Body, Evidence, Link, LinkKind, Record, Rewrite, Void};
 use register_core::scan::{
-    Notes, can_be_of, decide_as_scan, is_inside, members, news, plan_captures,
+    Notes, at_work, can_be_of, decide_as_scan, is_inside, members, news, plan_captures,
 };
 
 use crate::commits::{facts, shown};
@@ -78,7 +78,8 @@ fn chosen(
 ) -> Vec<(String, Presence, bool)> {
     let of = commit(100, &commit_id('a', 1), &[]);
     let keys = |of: &[&str]| of.iter().map(|one| key(one)).collect::<Vec<_>>();
-    let found = members(&of, &[path(HERE)], stored, &keys(open), &keys(named));
+    let at_work = at_work(&of.worktree, &[path(HERE)], stored);
+    let found = members(of.at, &at_work, stored, &keys(open), &keys(named));
     let one = |(session, member): (&SessionKey, &register_core::drain::Member<'_>)| {
         let name = session.as_str().to_string();
         (name, member.presence, member.facts.is_some())
@@ -87,7 +88,7 @@ fn chosen(
 }
 
 // REQ-LINK-008: those that wrote a file or ran a command in the worktree, those that are open there, whether the store has them or not,
-// and those that a marker names, if the store has them.
+// and those that a marker names, of which nothing need be known: the marker must not count for another session then.
 #[test]
 fn the_sessions_of_a_commit_are_those_that_were_at_work_there() {
     let (wrote, ran) = ([edit(90, "src/a.rs")], [call(90, Some((91, "ok")), "make")]);
@@ -108,7 +109,10 @@ fn the_sessions_of_a_commit_are_those_that_were_at_work_there() {
         chosen(&stored(&[]), &[ONE], &[]),
         is(Presence::Unread, false)
     );
-    assert_eq!(chosen(&stored(&[]), &[], &[TWO]), none);
+    let named = |session: &str, has_facts| (session.to_string(), Presence::Closed, has_facts);
+    assert_eq!(chosen(&stored(&[]), &[], &[TWO]), [named(TWO, false)]);
+    let both = [named(ONE, true), named(TWO, false)];
+    assert_eq!(chosen(&one(&wrote), &[], &[TWO]), both);
     // It began after the commit.
     assert_eq!(chosen(&one(&[edit(101, "src/a.rs")]), &[], &[]), none);
 }
@@ -145,7 +149,8 @@ fn decided(
         changed: [(b"src/a.rs".to_vec(), None)].into(),
     };
     let here = [path(HERE)];
-    let members = members(&of, &here, stored, open, &of.markers.sessions());
+    let at_work = at_work(&of.worktree, &here, stored);
+    let members = members(of.at, &at_work, stored, open, &of.markers.sessions());
     let decided = decide_as_scan(&of, is_queued, &history, &here, &members, time(105)).unwrap();
     (decided.links.iter().map(say).collect(), decided.is_early)
 }
@@ -176,6 +181,10 @@ fn a_scan_says_that_it_was_one() {
         with("agent env:claude-code files:1")
     );
     assert_eq!(decided(true, &[], &one(&wrote), &[]), files);
+    // One that names a session of which nothing is known says nothing for the session whose call made the commit.
+    let (links, _) = decided(true, &[TWO], &one(&made), &[]);
+    let of_named = format!("{TWO} agent env:claude-code");
+    assert_eq!(links, [format!("{ONE} agent scan tool-commit"), of_named]);
     // Another session is open, and nobody knows what it did.
     let two = [key(TWO)];
     let early = |links: (Vec<String>, bool)| (links.0, true);

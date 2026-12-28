@@ -6,12 +6,12 @@
 //! for these captures; and the commits, by what the store has then.
 
 pub mod files;
+pub mod hold;
 mod look;
+mod recorded;
 pub mod reflog;
 mod show;
 pub mod since;
-
-use std::time::Duration;
 
 use register_adapters::bound as of_text;
 use register_core::scan::Bound;
@@ -26,14 +26,9 @@ use crate::place::enter_store;
 use crate::words::digits;
 use crate::{advice, config, sessions};
 use files::find;
+use hold::BETWEEN;
 use look::Looked;
-
-/// How long the lock is left alone between two times that a scan has it. A drain that waits for it asks every 50 milliseconds and
-/// gives no sign, so with this it gets its turn.
-pub const BETWEEN: Duration = Duration::from_millis(100);
-
-/// How often a round is tried that somebody without a lock came between.
-pub const MAX_MOVED: usize = 3;
+use recorded::add_recorded;
 
 /// How many files are opened without a word about it.
 const QUIET: usize = 1_000;
@@ -55,6 +50,8 @@ struct Done {
     decisions: Decisions,
     /// Whether the entries that were read of a reflog do not go back to the bound.
     is_cut: bool,
+    /// How many worktrees have a reflog that Git could not read.
+    unread: u64,
     /// Whether the user has Antigravity, whose sessions are not found.
     has_antigravity: bool,
     skipped_env: Vec<String>,
@@ -95,7 +92,8 @@ fn scan(
 
     let around = around(machine, &layout);
     let mut around = around.map_err(|stopped| stopped.words(&layout, program))?;
-    let found = find(machine, &around.worktrees, bound);
+    let mut found = find(machine, &around.worktrees, bound);
+    add_recorded(machine, &layout, &mut found, bound);
     let made = reflog::made(machine, &layout, &around.worktrees, bound);
     let to_open = found.files.iter().filter(|file| file.can_be_within(bound));
     let to_open = to_open.count();
@@ -105,21 +103,28 @@ fn scan(
             digits(to_open as u64)
         ));
     }
-    let looked = look::look(machine, &mut around, found, bound);
-    let captures = capture(machine, &mut around, &looked.wanted, asked.is_dry, program)?;
-    if !asked.is_dry {
-        machine.pause(BETWEEN);
-        // Commits that waited for these sessions are the drain's, and it is told of them.
-        is_read = before_reading(machine);
-    }
-    let decided = decide(
-        machine,
-        &mut around,
-        &made,
-        &captures,
-        asked.is_dry,
-        program,
-    );
+    let looked = look::look(machine, &mut around, found, bound, program)?;
+    let (captures, stopped) = capture(machine, &mut around, &looked.wanted, asked.is_dry, program);
+    let decided = match stopped {
+        // Somebody waits to hear what a round before it stored, if there is anything.
+        Some(problem) if captures.captured().is_empty() => return Err(problem),
+        Some(problem) => Err(problem),
+        None => {
+            if !asked.is_dry {
+                machine.pause(BETWEEN);
+                // Commits that waited for these sessions are the drain's, and it is told of them.
+                is_read = before_reading(machine);
+            }
+            decide(
+                machine,
+                &mut around,
+                &made,
+                &captures,
+                asked.is_dry,
+                program,
+            )
+        }
+    };
     let (decisions, problem) = match decided {
         Ok(decisions) => (decisions, None),
         Err(problem) => (Decisions::default(), Some(problem)),
@@ -133,6 +138,7 @@ fn scan(
         is_cut: made
             .iter()
             .any(|one| one.reflog.as_ref().is_some_and(|reflog| reflog.is_cut)),
+        unread: made.iter().filter(|one| one.reflog.is_none()).count() as u64,
         has_antigravity: crate::antigravity::is_there(machine),
         skipped_env: around.config.skipped_env,
         problem,
@@ -162,11 +168,4 @@ pub fn bound(host: &mut impl Host, layout: &Layout, asked: Option<&str>) -> Resu
 /// Whether `register.strict` is set, or the words for a value that is neither true nor false.
 pub fn is_strict(host: &mut impl Host, program: &str) -> Result<bool, String> {
     config::strict(host).map_err(|error| advice::of_config(&error, program))
-}
-
-/// The words for a register that others changed at each try.
-pub fn moved() -> String {
-    format!(
-        "the register was changed {MAX_MOVED} times by others while the scan wrote to it, and the scan ended there. Run the command again."
-    )
 }

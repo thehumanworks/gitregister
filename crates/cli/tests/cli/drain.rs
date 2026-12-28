@@ -4,7 +4,7 @@ mod antigravity;
 pub mod commits;
 mod counted;
 mod damaged;
-mod ends;
+pub mod ends;
 mod families;
 mod imported;
 mod killed;

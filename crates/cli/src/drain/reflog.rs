@@ -63,7 +63,7 @@ pub fn printed(host: &mut impl Host, head: &str, format: &str) -> Option<Vec<u8>
 }
 
 /// The name of the `HEAD` of the worktree with this Git directory, which is the same from every worktree of the repository.
-fn head_of(layout: &Layout, directory: &str) -> String {
+pub fn head_of(layout: &Layout, directory: &str) -> String {
     let directory = directory.trim_end_matches('/');
     let linked = directory
         .rsplit_once('/')

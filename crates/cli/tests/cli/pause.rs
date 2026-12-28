@@ -33,6 +33,8 @@ fn nothing_is_recorded_while_it_is_paused() {
     assert_eq!(kinds(), [""; 0]);
     let out = world.ok(&["resume"]);
     assert!(out.starts_with("Capture is on again, "), "{out}");
+    let end = "What happened while it was paused was not noted; 'gitregister scan' finds the sessions and commits of that time.\n";
+    assert!(out.ends_with(end), "{out}");
     assert!(world.ok(&["status"]).contains("capture       on; "));
     assert_eq!(kinds(), ["commit"]);
 }

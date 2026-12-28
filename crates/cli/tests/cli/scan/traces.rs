@@ -246,3 +246,32 @@ fn a_scan_that_ends_leaves_a_session_to_the_next_hook_or_scan() {
     });
     assert!(by_a_hook > 2 && by_a_scan > 2, "{by_a_hook} {by_a_scan}");
 }
+
+// REQ-LINK-005, REQ-NFR-004 (point 4 of the packet): with more events than a look at the queue holds, or than a round of a drain takes,
+// nobody knows whether one of the others is of the commit. So it is the drain's, and the scan says that it waits.
+#[test]
+fn a_commit_is_left_alone_when_the_queue_holds_too_much() {
+    let looked = |others: u64, event: &[u8], is_queued: bool| {
+        let fixture = Fixture::with_store("sha1");
+        fixture.begun_at(0);
+        let commit = fixture.commit(11, &["x"]);
+        fixture.place_codex(fixture.told(CODEX, &commit));
+        let events = format!("{}/events", fixture.register());
+        for number in 1..=others {
+            crate::write(&format!("{events}/{}", name(number)), event);
+        }
+        if is_queued {
+            fixture.queue_commit(others + 1, 11, &commit);
+        }
+        let said = fixture.scan(&["--dry-run"]).out;
+        let waits = said.contains("1 commit waits for a session");
+        (said.contains("Commits: 1 looked at, 1 link"), waits)
+    };
+    let session = spoke("/x", BEGIN, Phase::Stop, &claude(CLAUDE_ID), "/x/s.jsonl");
+    let session = register_core::event::Event::new(session).unwrap();
+    let session = session.encode();
+    assert_eq!(looked(1, b"", false), (true, false));
+    assert_eq!(looked(10_002, b"", false), (false, true));
+    assert_eq!(looked(1, session, true), (false, true));
+    assert_eq!(looked(10_000, session, true), (false, true));
+}

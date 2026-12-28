@@ -28,31 +28,47 @@ pub fn all(
             None => found.extend(common.strip_suffix("/.git").map(root)),
         }
     }
-    let linked = format!("{common}/worktrees");
-    let entries = list(host, &linked)?.map_or(Vec::new(), |listing| listing.entries);
+    found.extend(linked(host, layout)?.into_iter().map(|one| one.worktree));
+    let real = found.iter().filter_map(|path| paths.certain(host, path));
+    let real: Vec<String> = real.collect();
+    found.extend(real);
+    found.sort();
+    found.dedup();
+    Ok(found)
+}
+
+/// A linked worktree as the repository knows it. Its directory can be gone.
+pub struct Linked {
+    /// Where the repository keeps what is the worktree's own, such as its `HEAD`.
+    pub git_dir: String,
+    /// The directory of the worktree, in absolute form as it is written.
+    pub worktree: String,
+}
+
+/// The linked worktrees of a repository. One of which the file says nothing useful is passed over.
+pub fn linked(host: &mut impl Host, layout: &Layout) -> Result<Vec<Linked>, HostError> {
+    let all = format!("{}/worktrees", layout.common_dir);
+    let entries = list(host, &all)?.map_or(Vec::new(), |listing| listing.entries);
+    let mut found = Vec::new();
     for entry in entries {
         if entry.kind != EntryKind::Dir {
             continue;
         }
-        let directory = format!("{linked}/{}", entry.name);
-        let Ok(file) = host.read_file(&format!("{directory}/gitdir"), MAX_GITDIR) else {
+        let git_dir = format!("{all}/{}", entry.name);
+        let Ok(file) = host.read_file(&format!("{git_dir}/gitdir"), MAX_GITDIR) else {
             continue;
         };
         // It names the file `.git` at the top of the worktree.
         let path = String::from_utf8(file).ok();
         let path = path.as_deref().map(|path| path.trim_end_matches('\n'));
         if let Some(top) = path.and_then(|path| path.strip_suffix("/.git")) {
-            found.push(match path.is_some_and(|path| path.starts_with('/')) {
+            let worktree = match path.is_some_and(|path| path.starts_with('/')) {
                 true => root(top),
-                false => join(&directory, top),
-            });
+                false => join(&git_dir, top),
+            };
+            found.push(Linked { git_dir, worktree });
         }
     }
-    let real = found.iter().filter_map(|path| paths.certain(host, path));
-    let real: Vec<String> = real.collect();
-    found.extend(real);
-    found.sort();
-    found.dedup();
     Ok(found)
 }
 
