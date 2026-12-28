@@ -5,187 +5,187 @@
 \* whatever the rule for that time is. This model is about the rule: a drain must not pack again and again while little comes,
 \* and a store that grows must be packed at last, also where nobody ever runs `repair`.
 \*
-\* THE RULE. A drain that has written, and that no command waits for, looks at what came into the store since a drain last began
-\* to pack. When that is more than a limit, it first notes the time (the mark), and then does all that belongs to packing:
-\* missing indexes, files that are no object, one `git gc` that packs everything. What has a time later than now does not count
-\* until that time has come: such a file is none, and such a mark is none.
+\* THE RULE. A note, `state/packed`, says how much the store had when a drain last packed it. A drain that has written, and that
+\* no command waits for, asks how much the store has now.
+\*   1. When that is more than the note says by a limit, the store is due. The drain writes the note first, with what the store
+\*      has now. Then it does all that belongs to packing: missing indexes, files that are no object, one `git gc` that packs
+\*      everything.
+\*   2. When that has ended, well or not, it writes the note again, with what the store has then.
+\*   3. When the store is not due and has less than the note says, the drain writes the note, with what the store has now.
+\* No note, or one that cannot be read, is that of an empty store. When the note cannot be written, nothing is packed. Nobody
+\* else writes it, and no clock is asked.
 \*
 \* WHAT STANDS FOR WHAT
-\*   a unit     a part of the limit that has come: so many single objects, so many KiB of them, or packs. The product has a
-\*              limit for each of the three, and the store is due when one of them is passed. Here is one. The numbers come from
-\*              trials (docs/plan/reports/MODEL-store.md). That the limit of the KiB is higher where the packs are large is not
-\*              here: it is a limit all the same.
-\*   the mark   a time: that of a file which the drain writes, compared with the time of each file under `objects/`. Two times
-\*              are told apart only by which came first. D102 takes the store's `config`, which a drain about to pack writes for
-\*              its keys. So somebody else can move the mark (`MarkMoves`).
+\*   a unit     a part of the limit: so many single objects, so many packs, or so many KiB of both. The note has a number for
+\*              each of the three. Each is compared alone, and by rule 3 each is lowered alone; the store is due when one limit
+\*              is passed. So one number stands for them here (with two numbers the promises hold for each: tried). The limits
+\*              come from trials (docs/plan/reports/MODEL-store.md). That the one of the KiB is higher where the store is large
+\*              is not here: between two notes it is a limit all the same.
+\*   more       by how much the store has more than the note says. Below zero it has less. The rule sees nothing else. It is
+\*              counted up to the limit, because the rule asks for no more, and down to -Most.
 \*   w.leaves   Git 2.34: what no ref reaches stays as single objects until it is two weeks old, whatever `gc` runs. In a
 \*              session that grows this is nearly everything, because each capture takes the place of the one before it. And its
-\*              `gc` takes out of the packs what no ref reaches any more: single objects again, with the time of their pack
-\*              (tried). A newer Git puts all that into a pack of its own (`gc.cruftPacks=true`).
-\*   w.clock    The clock is ahead for a while, and somebody puts it right. What was written meanwhile has a time later than
-\*              now, until that time has come. Once is enough: two times are told apart only by which came first. A clock that
-\*              went back is the same thing, seen from the time before.
+\*              `gc` takes out of the packs what no ref reaches any more, so there can be more single objects after it than
+\*              before (tried). A newer Git puts all that into a pack of its own (`gc.cruftPacks=true`).
 \*   harm       "file": a file has the name of a single object and is none. Git 2.56 ends its `gc` there. So does 2.34 while
 \*              that file is younger than two weeks and no ref needs its object; after that its `gc` gets through and deletes
 \*              the file (tried with both). "object": what only a person can put right, and every `gc` ends there until then: an
 \*              object that a ref needs has no whole copy, or a file is there that nobody but a person may take away (D96, point
 \*              7.3).
 \*
-\* WHAT IT ASSUMES (`Fairness`). Hooks go on. Not every drain meets a command that waits or a mark that cannot be written, and
+\* WHAT IT ASSUMES (`Fairness`). Hooks go on. Not every drain meets a command that waits or a note that cannot be written, and
 \* not every `gc` is killed.
 \*
 \* WHAT BREAKS WITHOUT EACH PART. In place of the rule, what fails, and the length of the trace in states.
-\*   every single object counts, as `git count-objects -v` says it (also when nothing goes      NothingIsPackedForNothing    7
-\*   wrong, with the older Git)
-\*   what came since the last `gc` that got through counts (the time of the oldest pack         NothingIsPackedForNothing    7
-\*   without a `.keep`: that would need no mark)
-\*   the mark is made when a `gc` got through                                                   NothingIsPackedForNothing    7
-\*   the mark is made at the end, also of a `gc` that stopped, but not of one that was killed   NothingIsPackedForNothing    7
-\*   no mark: a drain packs when what it wrote takes the total over another multiple of the     NothingIsPackedForNothing    7
-\*   limit (the `gc` of the older Git takes away what is two weeks old, and the total falls)
-\*   a drain leaves the files that are no object (with the newer Git)                           AStoreThatGrowsIsPacked     10
-\*   a mark that is later than now counts like any other                                        AStoreThatGrowsIsPacked     10
-\*   a file that is later than now does                                                         NothingIsPackedForNothing    9
+\*   no note: all that the store has counts (also when nothing goes wrong, with both Gits)      NothingIsPackedForNothing    7
+\*   no first note, only the second (when a drain is killed)                                    NothingIsPackedForNothing    7
+\*   the note is written when a `gc` got through, and at no other time                          NothingIsPackedForNothing    7
+\*   a drain packs also when it cannot write the note                                           NothingIsPackedForNothing    7
+\*   no second note: what came between that `gc` and the next drain does not count              AsMuchAgainMakesItDue        8
+\*   a drain that finds less than the note says leaves the note as it is                        AsMuchAgainMakesItDue        6
+\*   a lost note is written anew with what the store has then, and nothing is packed            AsMuchAgainMakesItDue        4
+\*   a drain leaves the files that are no object (with the newer Git)                           AStoreThatGrowsIsPacked     11
 \*   a drain packs whenever it has written                                                      NothingIsPackedForNothing    3
-\*   it never packs                                                                             AStoreThatGrowsIsPacked      5
-\* Without what it assumes AStoreThatGrowsIsPacked fails: a command waits at the end of every drain (6), every `gc` is
-\* killed (6), somebody moves the mark again and again (8). For that promise it is some trace, and not the shortest.
-\* And NothingIsPackedForNothing needs each of the three cases of `odd`: the clock is put right (9), the time has come
-\* (10), objects came out of the packs (4).
+\*   it never packs                                                                             AsMuchAgainMakesItDue        3
+\* Without what it assumes AStoreThatGrowsIsPacked fails: a command waits at the end of every drain (7), every `gc` is
+\* killed (10), hooks stop (7). For that promise it is some trace, and not the shortest.
+\* And each promise needs its words: NothingIsPackedForNothing without `grown` 4 (with the newer Git 7) and without `lost` 4,
+\* AsMuchAgainMakesItDue without `smaller` 4, AStoreThatGrowsIsPacked without `harm` 7.
+\*
+\* TIMES IN PLACE OF THE NOTE were the rule before this one: what is later than the time of a file that the drain writes has
+\* come. That needs a rule for a time that is later than now, and each such rule failed somewhere: the clock of a file system
+\* is not the one of the machine. And others write that file.
 \*
 \* NOT HERE. How large what came can get while drains give way, or while commands write that do not pack (`import`, `link`): the
-\* next drain that nobody waits for packs it. How long the lock is held: that is in the report. A `config` with an older time
-\* than it had (a backup that was put back): one packing too early. The pack that a drain's own `gc` makes is later than its
-\* mark, so it counts as one that came (with a newer Git there are two): one or two of the 50 packs of the product's limit.
-EXTENDS Naturals
+\* next drain that nobody waits for packs it. How long the lock is held: that is in the report.
+EXTENDS Integers
 
 CONSTANTS
   Worlds,     \* the worlds of this run
-  Limit,      \* so many units make the store due
-  Most        \* no more are counted: neither the rule nor a promise asks for more than the limit
+  Limit,      \* so many units more make the store due
+  Most        \* by so much the store can have less than the note says
 
 VARIABLES
-  w,          \* leaves, clock: see above
-  drain,      \* "idle"; "asks": it has written, and asks whether the store is due; "packs"
-  loose,      \* how much lies there as single objects, of each kind (`Kinds`)
+  w,          \* leaves: see above
+  drain,      \* "idle"; "asks": it has written, and asks whether the store is due; "packs"; "packed": that has ended
+  more,       \* see above
   harm,       \* "none", "file", "object"
-  clock,      \* "right"; "ahead"; "put right", and the time that it showed has not come yet; "over": that has come
-  ahead,      \* the mark was made while the clock was ahead
-  moved,      \* somebody else has moved the mark
-  came,       \* only the model knows it: how much came since a drain last began to pack
-  odd         \* and this: since a drain last began to pack something happened after which it may pack too early, once
-vars == <<w, drain, loose, harm, clock, ahead, moved, came, odd>>
+  \* Only the model knows these.
+  one,        \* any one thing that came: "none"; "waits" to be packed; "late": it came when the `gc` of a drain had begun
+  came,       \* how much came since a drain last began to pack
+  grown,      \* how much the store has more since the note was last written, and nothing came: see `Grows`
+  counted,    \* how much came that the rule has to count: since the note was last written, or a drain last saw the store smaller
+  smaller,    \* since then somebody else made the store smaller, or a drain was killed before its second note
+  lost        \* the note was lost since it was last written
+vars == <<w, drain, more, harm, one, came, grown, counted, smaller, lost>>
 
-\* "mark": its time is later than that of the mark. "gc": no `gc` that got through has seen it. "ahead": written while the
-\* clock was ahead.
-Kinds == SUBSET {"mark", "gc", "ahead"}
-Capped(n) == IF n > Most THEN Most ELSE n
-RECURSIVE Sum(_)
-Sum(S)   == IF S = {} THEN 0 ELSE LET x == CHOOSE y \in S : TRUE IN loose[x] + Sum(S \ {x})
-Unpacked == Sum({x \in Kinds : "gc" \in x})
+Capped(n) == IF n > Limit THEN Limit ELSE n
+Lowest(n) == IF n < -Most THEN -Most ELSE n
 
-IsLater(x) == clock = "put right" /\ "ahead" \in x
-MarkIsLater == clock = "put right" /\ ahead
-\* THE RULE: what counts, and when it is enough.
-Counts(x) == ~IsLater(x) /\ ("mark" \in x \/ MarkIsLater)
-IsDue     == Sum({x \in Kinds : Counts(x)}) >= Limit
+\* THE RULE.
+IsDue == more >= Limit
 
 Init ==
   /\ w \in Worlds
-  /\ drain = "idle" /\ loose = [x \in Kinds |-> 0] /\ harm = "none" /\ clock = "right" /\ ahead = FALSE /\ moved = FALSE
-  /\ came = 0 /\ odd = FALSE
+  /\ drain = "idle" /\ more = 0 /\ harm = "none" /\ one = "none" /\ came = 0 /\ grown = 0 /\ counted = 0 /\ smaller = FALSE
+  /\ lost = FALSE
 
-\* A capture, by a drain or by a command. "Each capture stores a whole new copy" (M7-1, finding 9).
+\* The note says now what the store has.
+Notes == more' = 0 /\ grown' = 0 /\ counted' = 0 /\ smaller' = FALSE /\ lost' = FALSE
+
+\* A capture, by a drain or by a command. "Each capture stores a whole new copy" (M7-1, finding 9). Without locks a command
+\* writes also while a drain packs.
 Comes(by) ==
-  /\ drain = "idle"
-  /\ LET new == {"gc"} \cup (IF MarkIsLater THEN {} ELSE {"mark"}) \cup (IF clock = "ahead" THEN {"ahead"} ELSE {})
-     IN loose' = [loose EXCEPT ![new] = Capped(@ + 1)]
-  /\ came' = Capped(came + 1)
-  /\ drain' = IF by = "drain" THEN "asks" ELSE "idle"
-  /\ UNCHANGED <<w, harm, clock, ahead, moved, odd>>
+  /\ by = "drain" => drain = "idle"
+  /\ more' = Capped(more + 1) /\ came' = Capped(came + 1) /\ counted' = Capped(counted + 1)
+  /\ one' \in {one, IF one = "none" THEN IF drain = "packs" THEN "late" ELSE "waits" ELSE one}
+  /\ drain' = IF by = "drain" THEN "asks" ELSE drain
+  /\ UNCHANGED <<w, harm, grown, smaller, lost>>
 
-\* "After a round it gives `lock` back, does not pack": a command waits. Or the mark cannot be written: then nothing is packed.
-GivesWay == drain = "asks" /\ drain' = "idle" /\ UNCHANGED <<w, loose, harm, clock, ahead, moved, came, odd>>
+\* "After a round it gives `lock` back, does not pack": a command waits. Or the note cannot be written: then nothing is packed.
+GivesWay == drain = "asks" /\ drain' = "idle" /\ UNCHANGED <<w, more, harm, one, came, grown, counted, smaller, lost>>
 
-\* The time of the mark is now. Everything that is there came before it, but for what has a time later than now.
-Marked(l) == [x \in Kinds |-> IF ("mark" \in x) = IsLater(x) THEN Capped(l[x \ {"mark"}] + l[x \cup {"mark"}]) ELSE 0]
-Marks     == loose' = Marked(loose) /\ ahead' = (clock = "ahead")
-
-\* The mark comes before anything that can fail or be killed.
+\* The note comes before anything that can fail or be killed.
 Decides ==
   /\ drain = "asks"
-  /\ IF IsDue THEN drain' = "packs" /\ came' = 0 /\ odd' = FALSE /\ Marks
-              ELSE drain' = "idle" /\ UNCHANGED <<came, odd, loose, ahead>>
-  /\ UNCHANGED <<w, harm, clock, moved>>
+  /\ IF IsDue THEN drain' = "packs" /\ came' = 0 /\ Notes
+     ELSE /\ drain' = "idle" /\ UNCHANGED came
+          /\ IF more < 0 \/ smaller THEN more' = (IF more < 0 THEN 0 ELSE more) /\ counted' = 0 /\ smaller' = FALSE
+                                    ELSE UNCHANGED <<more, counted, smaller>>
+          /\ UNCHANGED <<grown, lost>>
+  /\ UNCHANGED <<w, harm, one>>
 
 \* "Right before its `git gc`" the drain removes a file that is no object (D96, point 9 c).
-Clears == drain = "packs" /\ harm = "file" /\ harm' = "none" /\ UNCHANGED <<w, drain, loose, clock, ahead, moved, came, odd>>
+Clears == drain = "packs" /\ harm = "file" /\ harm' = "none"
+          /\ UNCHANGED <<w, drain, more, one, came, grown, counted, smaller, lost>>
 
-\* Everything goes into packs, or with the older Git what the refs reach. Of the rest it drops what is old. So any part stays.
-\* What stays came before this `gc`.
-Seen(l)   == [x \in Kinds |-> IF "gc" \in x THEN 0 ELSE Capped(l[x] + l[x \cup {"gc"}])]
-Packed(l) == IF w.leaves THEN {[x \in Kinds |-> IF "gc" \in x THEN 0 ELSE y[x]] :
-                                 y \in {z \in [SUBSET {"mark", "ahead"} -> 0..Most] : \A x \in DOMAIN z : z[x] <= Seen(l)[x]}}
-                         ELSE {[x \in Kinds |-> 0]}
-\* With the older Git the file is old enough at some time. Until then its `gc` is one that `Ends`.
+\* What a `gc` can do to the size of the store. It packs, and drops what is old: the store has less. Or it has more, and nothing
+\* came (`grown`): the older Git takes single objects out of the packs, each of them once; and one that is killed after its new
+\* pack has its name leaves the old ones beside it.
+Shrinks(by) == more' = Lowest(more - by)
+Grows(by)   == more' = Capped(more + by) /\ grown' = Capped(grown + by)
+Changes     == \/ \E n \in 0..(Limit + Most) : Shrinks(n) /\ UNCHANGED grown
+               \/ w.leaves /\ \E n \in 1..Limit : Grows(n)
+
+\* With the older Git the file is old enough at some time. Until then its `gc` is one that `Fails`.
 StopsThere == harm = "object" \/ (harm = "file" /\ ~w.leaves)
+Late(x)    == IF x = "late" THEN "waits" ELSE x
 GetsThrough ==
   /\ drain = "packs" /\ ~StopsThere
-  /\ loose' \in Packed(loose)
-  /\ drain' = "idle" /\ harm' = "none" /\ UNCHANGED <<w, clock, ahead, moved, came, odd>>
-\* It ends with an error, or somebody kills it: the machine is switched off, or a container ends with its agent.
-Ends == drain = "packs" /\ drain' = "idle" /\ UNCHANGED <<w, loose, harm, clock, ahead, moved, came, odd>>
+  /\ Changes /\ drain' = "packed" /\ harm' = "none" /\ one' = IF one = "late" THEN "waits" ELSE "none"
+  /\ UNCHANGED <<w, came, counted, smaller, lost>>
+\* It ends with an error.
+Fails == drain = "packs" /\ drain' = "packed" /\ one' = Late(one) /\ UNCHANGED <<w, more, harm, came, grown, counted, smaller, lost>>
+\* Somebody kills it with its drain: the machine is switched off, or a container ends with its agent.
+IsKilled ==
+  /\ drain = "packs" /\ drain' = "idle" /\ one' = Late(one)
+  /\ (UNCHANGED <<more, grown>> \/ \E n \in 1..Limit : Grows(n))
+  /\ UNCHANGED <<w, harm, came, counted, smaller, lost>>
 
-\* `repair`, a removal or a person packs. None of them makes a mark. The first two clear such files too. With the older Git
-\* single objects come back out of the packs, and the pack of the last drain is later than its mark. (Out of a drain's own `gc`
-\* they come with a time before its mark, and do not count.)
-Again == {[x \in Kinds |-> IF "gc" \in x THEN 0 ELSE y[x]] :
-            y \in {z \in [SUBSET {"mark", "ahead"} -> 0..Most] :
-                     \A x \in DOMAIN z : "ahead" \in x /\ clock \notin {"ahead", "put right"} => z[x] = 0}}
+\* The second note. What came while the drain packed is in it, and so it does not count.
+NotesAgain == drain = "packed" /\ drain' = "idle" /\ Notes /\ UNCHANGED <<w, harm, one, came>>
+IsKilledThen == drain = "packed" /\ drain' = "idle" /\ smaller' = TRUE /\ UNCHANGED <<w, more, harm, one, came, grown, counted, lost>>
+
+\* `repair`, a removal or a person packs, or a person makes the store anew. None of them writes the note. `repair` and a
+\* removal clear such files too.
 SomebodyPacks ==
-  /\ drain = "idle" /\ harm # "object" /\ harm' = "none"
-  /\ \/ loose' \in Packed(loose) /\ odd' = odd
-     \/ w.leaves /\ loose' \in Again /\ odd' = TRUE
-  /\ UNCHANGED <<w, drain, clock, ahead, moved, came>>
+  /\ drain \in {"idle", "asks"} /\ harm # "object" /\ harm' = "none"
+  /\ Changes /\ smaller' = TRUE /\ one' = "none"
+  /\ UNCHANGED <<w, drain, came, counted, lost>>
 
-\* An `init` that puts a key back, or a person's `git config`, writes the file whose time is the mark. (Once here. Who did it
-\* for ever, each time before the limit is reached, would keep the store from being packed.)
-MarkMoves == ~moved /\ moved' = TRUE /\ Marks /\ UNCHANGED <<w, drain, harm, clock, came, odd>>
+\* A person deletes the note, or a power cut leaves one that cannot be read. All that the store has counts then.
+LosesNote ==
+  /\ more' \in (IF more < 0 THEN 0 ELSE more)..Limit /\ lost' = TRUE
+  /\ UNCHANGED <<w, drain, harm, one, came, grown, counted, smaller>>
 
 \* A power cut, or a disk that fails. An object is put right only by a person.
-Harm  == harm = "none" /\ harm' \in {"file", "object"} /\ UNCHANGED <<w, drain, loose, clock, ahead, moved, came, odd>>
-Mends == harm = "object" /\ harm' = "none" /\ UNCHANGED <<w, drain, loose, clock, ahead, moved, came, odd>>
+Harm  == harm = "none" /\ harm' \in {"file", "object"} /\ UNCHANGED <<w, drain, more, one, came, grown, counted, smaller, lost>>
+Mends == harm = "object" /\ harm' = "none" /\ UNCHANGED <<w, drain, more, one, came, grown, counted, smaller, lost>>
 
-GoesAhead == w.clock /\ clock = "right" /\ clock' = "ahead" /\ UNCHANGED <<w, drain, loose, harm, ahead, moved, came, odd>>
-PutRight  == clock = "ahead" /\ clock' = "put right" /\ odd' = (odd \/ ahead)
-             /\ UNCHANGED <<w, drain, loose, harm, ahead, moved, came>>
-\* The time that the clock showed has come.
-CatchesUp ==
-  /\ clock = "put right" /\ clock' = "over" /\ ahead' = FALSE /\ odd' = TRUE
-  /\ loose' = [x \in Kinds |-> IF "ahead" \in x THEN 0 ELSE Capped(loose[x] + loose[x \cup {"ahead"}])]
-  /\ UNCHANGED <<w, drain, harm, moved, came>>
+Next == \/ Comes("drain") \/ Comes("command") \/ GivesWay \/ Decides \/ Clears \/ GetsThrough \/ Fails \/ IsKilled
+        \/ NotesAgain \/ IsKilledThen \/ SomebodyPacks \/ LosesNote \/ Harm \/ Mends
 
-Next == \/ Comes("drain") \/ Comes("command") \/ GivesWay \/ Decides \/ Clears \/ GetsThrough \/ Ends
-        \/ SomebodyPacks \/ MarkMoves \/ Harm \/ Mends \/ GoesAhead \/ PutRight \/ CatchesUp
-
-Fairness == /\ WF_vars(Comes("drain")) /\ SF_vars(Decides)
-            /\ WF_vars(Clears \/ Ends) /\ SF_vars(Clears) /\ SF_vars(GetsThrough)
+Fairness == /\ WF_vars(Comes("drain")) /\ SF_vars(Decides) /\ SF_vars(Clears) /\ SF_vars(GetsThrough)
+            /\ WF_vars(Fails \/ IsKilled) /\ WF_vars(NotesAgain \/ IsKilledThen)
 Spec == Init /\ [][Next]_vars /\ Fairness
 
 -----------------------------------------------------------------------------
-TypeOK == /\ drain \in {"idle", "asks", "packs"} /\ loose \in [Kinds -> 0..Most] /\ harm \in {"none", "file", "object"}
-          /\ clock \in {"right", "ahead", "put right", "over"} /\ ahead \in BOOLEAN /\ moved \in BOOLEAN /\ came \in 0..Most
-          /\ odd \in BOOLEAN
+TypeOK == /\ drain \in {"idle", "asks", "packs", "packed"} /\ more \in (-Most)..Limit /\ harm \in {"none", "file", "object"}
+          /\ one \in {"none", "waits", "late"} /\ came \in 0..Limit /\ grown \in 0..Limit /\ counted \in 0..Limit
+          /\ smaller \in BOOLEAN /\ lost \in BOOLEAN
 
 \* A drain begins to pack only when so much came since a drain last began to. So a store into which nothing comes is not packed
-\* again, one that stays full of what cannot be packed is not packed at each capture, and one in which every `gc` fails neither:
-\* the work of packing goes with what comes. (`odd` is when one packing may come too early: after the clock was ahead, when it
-\* is put right and when the time has come that it showed; and after a `gc` of the older Git that no drain ran, because what
-\* came out of the packs then counts, and did not come.)
-NothingIsPackedForNothing == [][drain' = "packs" /\ drain # "packs" => came >= Limit \/ odd]_vars
+\* again, one that stays full of what cannot be packed is not packed at each capture, and one in which every `gc` fails or is
+\* killed neither: the work of packing goes with what comes. (Two things count as if they had come: what `Grows` has, and all
+\* that the store has when the note was lost. After each of them one packing can come too early.)
+NothingIsPackedForNothing == [][drain' = "packs" /\ drain # "packs" => came + grown >= Limit \/ lost]_vars
 
 \* Whatever came is packed at last, or there is something that only a person can put right.
-AStoreThatGrowsIsPacked == Unpacked > 0 ~> (Unpacked = 0 \/ harm = "object")
+AStoreThatGrowsIsPacked == one = "waits" ~> (one = "none" \/ harm = "object")
 
-EveryWorld == {[leaves |-> x, clock |-> y] : x \in BOOLEAN, y \in BOOLEAN}
+\* And not later than it should: when so much came since the last packing ended, the store is due. After somebody else made it
+\* smaller that holds from the next drain on that looks.
+AsMuchAgainMakesItDue == drain = "asks" /\ counted >= Limit /\ ~smaller => IsDue
+
+EveryWorld == {[leaves |-> x] : x \in BOOLEAN}
 =============================================================================
