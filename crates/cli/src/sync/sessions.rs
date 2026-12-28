@@ -48,16 +48,17 @@ impl Run<'_> {
         selection: &Selection,
         next: &Ledger,
         commit: Option<CommitId>,
-        mut there: There,
+        there: &There,
         own: &Own,
         done: &mut Synced,
     ) -> Result<(), Ended> {
-        let refs = base.sessions.keys().map(|id| {
-            let held = match there.trees.get(id) {
-                Some(Tree::Holds(held)) => Some(held.clone()),
-                _ => None,
+        let refs = base.sessions.keys().filter_map(|id| {
+            let held = match there.trees.get(id)? {
+                Tree::Holds(held) => Some(held.clone()),
+                Tree::Absent | Tree::Newer | Tree::Invalid => None,
+                Tree::Unread => return None,
             };
-            (id.clone(), held)
+            Some((id.clone(), held))
         });
         let visits = sessions_to_visit(&Visit {
             ledger: next,
@@ -65,9 +66,7 @@ impl Run<'_> {
             selection,
             refs: &refs.collect(),
         });
-        let wanted = visits.iter().map(|session| session.id().clone()).collect();
-        self.add_sessions(machine, base, &wanted, &mut there)?;
-        let mut decided = decide(&visits, base, selection, next, &there, false);
+        let mut decided = decide(&visits, base, selection, next, there, false);
         if decided.iter().any(|one| one.push == Push::LookAgain) {
             // A tree has a snapshot that the ledger does not describe. Either the ledger was read too early, or somebody
             // pushed a transcript without its record.
@@ -90,7 +89,7 @@ impl Run<'_> {
                     one.session.as_str()
                 ));
             }
-            decided = decide(&visits, base, selection, next, &there, true);
+            decided = decide(&visits, base, selection, next, there, true);
         }
         for one in &decided {
             note(one, done);
@@ -106,7 +105,7 @@ impl Run<'_> {
         let rests = Rests::Consent(basis);
         for some in decided.chunks(REFS_AT_ONCE) {
             has_moved |=
-                self.push_sessions(machine, rests, some, base, selection, &there, own, done)?;
+                self.push_sessions(machine, rests, some, base, selection, there, own, done)?;
         }
         match has_moved {
             true => Err(Ended::Moved),

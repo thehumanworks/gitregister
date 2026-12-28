@@ -3,8 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::Selection;
 use super::view::{entries, has_unknown_format};
+use super::{Level, Selection};
 use crate::ids::{SessionId, SessionKey, SnapshotId};
 use crate::ledger::{Ledger, SessionState};
 use crate::record::SessionEntry;
@@ -21,6 +21,8 @@ pub enum Tree {
     Invalid,
     /// A valid tree with these snapshots.
     Holds(BTreeSet<SnapshotId>),
+    /// There is a ref, and this run does not look at what it holds ([`sessions_to_read`]).
+    Unread,
 }
 
 /// What the push of one session depends on.
@@ -88,7 +90,7 @@ pub fn session_push(input: &SessionPush<'_>) -> Push {
     if state.is_some_and(SessionState::purged) {
         return match input.tree {
             Tree::Absent => Push::Nothing,
-            Tree::Newer | Tree::Invalid | Tree::Holds(_) => Push::Delete,
+            Tree::Newer | Tree::Invalid | Tree::Holds(_) | Tree::Unread => Push::Delete,
         };
     }
     if is_unknown(input.ledger, input.known, input.session) {
@@ -97,6 +99,8 @@ pub fn session_push(input: &SessionPush<'_>) -> Push {
     let nothing = BTreeSet::new();
     let held = match input.tree {
         Tree::Newer => return Push::Leave(Left::NewerTree),
+        // Nothing is decided about what nobody looked at, and nothing is selected for it.
+        Tree::Unread => return Push::Nothing,
         Tree::Absent | Tree::Invalid => &nothing,
         Tree::Holds(held) => held,
     };
@@ -140,6 +144,29 @@ pub(super) fn tree_of<'a>(
     all.into_iter().take(MAX_SNAPSHOTS).collect()
 }
 
+/// The sessions whose refs on a remote a run fetches to see what they hold (ARCHITECTURE section 5.5, step 7): those that this
+/// clone captured, which are the `captured` ones, and those of which a scrub removed something. The transcripts that only others
+/// captured stay where they are. At the level `Ledger` only the refs that can hold something that is no longer current matter.
+/// The ref of a purged session is not among them: it goes unseen.
+pub fn sessions_to_read(
+    known: &Ledger,
+    captured: &BTreeSet<SessionId>,
+    level: Level,
+) -> BTreeSet<SessionId> {
+    let is_read = |state: &SessionState| {
+        let session = state.session();
+        let is_ours = captured.contains(session.id()) || !state.scrubbed().is_empty();
+        let matters = match level {
+            Level::None => false,
+            Level::Ledger => !gone(known, state).is_empty() && !has_unknown_format(known, session),
+            Level::All => true,
+        };
+        is_ours && matters && !state.purged()
+    };
+    let states = known.sessions().into_iter().filter(is_read);
+    states.map(|state| state.session().id().clone()).collect()
+}
+
 /// What `sessions_to_visit` depends on.
 #[derive(Debug, Clone, Copy)]
 pub struct Visit<'a> {
@@ -148,7 +175,8 @@ pub struct Visit<'a> {
     /// The local ledger, merged with the remote's in this run. It can have records of unknown format that the remote lacks.
     pub known: &'a Ledger,
     pub selection: &'a Selection,
-    /// The session refs on the remote, each with the snapshots it holds when that is known without fetching it.
+    /// The session refs on the remote that this run may look at, each with the snapshots it holds when that is known without
+    /// fetching it. One that is [`Tree::Unread`] is not among them.
     pub refs: &'a BTreeMap<SessionId, Option<BTreeSet<SnapshotId>>>,
 }
 

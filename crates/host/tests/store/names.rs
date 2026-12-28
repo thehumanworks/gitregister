@@ -93,9 +93,11 @@ fn all_refs(store: &str) -> String {
 }
 
 // REQ-STORE-007, REQ-NFR-008: a ref among the temporary ones that this version would not have made can be that of a newer
-// one. Each is counted alone, every writer leaves it at any age, and the word of a person removes it, and only it.
+// one, and what it leads to is there because of it alone. Each is counted alone, and everybody leaves it at any age, with the
+// word of a person too (DECISIONS D101).
+// model: Store.ARefOfOthersIsLeftToThem
 #[test]
-fn a_temporary_ref_of_another_shape_goes_only_on_the_word_of_a_person() {
+fn a_temporary_ref_of_another_shape_stays() {
     let id = "a".repeat(64);
     let names = [
         "refs/register/tmp/other".to_string(),
@@ -133,11 +135,14 @@ fn a_temporary_ref_of_another_shape_goes_only_on_the_word_of_a_person() {
                     };
                     assert_eq!(fixture.store().tidy(lock), Ok(expected), "{how} {name}");
                 }
-                assert_eq!(all_refs(&store), planted);
-
-                let tidied = fixture.store().tidy_undisturbed().unwrap();
-                assert_eq!(tidied.removed.of(Leftover::StrangeRef), 1, "{how} {name}");
-                assert_eq!((tidied.strange_refs, tidied.problem), (0, None), "{how}");
+                let expected = Tidied {
+                    strange_refs: 1,
+                    ..Tidied::default()
+                };
+                let tidied = fixture.store().tidy_undisturbed();
+                assert_eq!(tidied, Ok(expected), "{how} {name}");
+                assert_eq!(all_refs(&store), planted, "{how} {name}");
+                fixture.git(&["update-ref", "--no-deref", "-d", name]);
                 assert_eq!(all_refs(&store), clean, "{how} {name}");
             }
             // Writers pass by.
@@ -152,7 +157,7 @@ fn a_temporary_ref_of_another_shape_goes_only_on_the_word_of_a_person() {
                 assert!(moves(applied).ledger.is_some());
                 assert!(fixture.refs().contains(&names[0]));
             }
-            fixture.store().tidy_undisturbed().unwrap();
+            fixture.git(&["update-ref", "--no-deref", "-d", &names[0]]);
         }
     }
 }
@@ -219,41 +224,6 @@ fn a_writer_that_gives_up_takes_nothing_but_its_temporary_refs() {
         assert_ne!(Some(&head), first.ledger.as_ref());
         let expected = format!("{LEDGER_REF} {}", head.as_str());
         assert_eq!(all_refs(&store), expected);
-    }
-}
-
-// REQ-STORE-007, REQ-NFR-008: a name that is not text goes as well where the filesystem takes it, since Git makes a lock
-// file of that name first. Where it does not, that is the problem that is reported, and the other refs go all the same.
-#[test]
-fn a_person_removes_strange_refs_as_far_as_the_filesystem_allows() {
-    use std::os::unix::ffi::OsStrExt;
-    let mut fixture = Fixture::new("sha1");
-    let store = fixture.layout.store();
-    let first = moves(fixture.apply(&adding(None, vec![link(1, 1, 0)])));
-    let id = first.ledger.unwrap();
-    for name in [STRANGE[0], b"refs/register/tmp/z", STRANGE[2]] {
-        plant::point_packed(&store, name, id.as_str());
-    }
-    let probe = fixture
-        .dir
-        .path()
-        .join(std::ffi::OsStr::from_bytes(b"a\xff"));
-    let takes_it = std::fs::write(probe, "").is_ok();
-    let tidied = fixture.store().tidy_undisturbed().unwrap();
-    let removed = tidied.removed.of(Leftover::StrangeRef);
-    let there = listed(&store);
-    assert!(!there.contains(&b"refs/register/tmp/z".to_vec()));
-    assert!(there.contains(&STRANGE[2].to_vec()), "no temporary ref");
-    assert_eq!(there.contains(&STRANGE[0].to_vec()), !takes_it);
-    if takes_it {
-        assert_eq!((removed, tidied.strange_refs, tidied.problem), (2, 0, None));
-    } else {
-        assert_eq!((removed, tidied.strange_refs), (1, 1));
-        let refused = HostError::GitFailed {
-            operation: "update-ref",
-            status: 128,
-        };
-        assert_eq!(tidied.problem, Some(StoreError::Host(refused)));
     }
 }
 
@@ -345,7 +315,7 @@ fn a_ref_listing_that_git_would_not_give_is_an_error() {
     let mut answers = answers
         .map(|(printed, strange)| (printed.into_bytes(), strange))
         .to_vec();
-    // One that is not text and no temporary ref either is nobody's to count, and so nobody's to remove.
+    // One that is not text and no temporary ref either is nobody's to count.
     let elsewhere = [b"refs/register/sessions/\xff ", id.as_bytes(), b"\n"].concat();
     answers.push((elsewhere, Some(0)));
     for (printed, strange) in answers {

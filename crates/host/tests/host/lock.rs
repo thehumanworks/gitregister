@@ -58,22 +58,29 @@ fn a_child_does_not_inherit_the_lock() {
 }
 
 /// A `git` that for `command` prints an error, leaves a program behind that runs until there is a file `go`, and ends.
-/// Everything else is the real one. The program gives up after a minute, so that a call that waits for it fails the test.
+/// Everything else is the real one. The program gives up after a minute, so that a call that waits for it fails the test. It has
+/// the standard error of that `git`, or for `index-pack`, whose errors are read, its standard input. That goes by another number, because
+/// a shell can give a program in the background `/dev/null` as its standard input before it looks at what is written there.
 fn git_with_a_child(dir: &TempDir, command: &str) -> String {
     let body = format!(
         "for arg; do [ \"$arg\" = {command} ] && found=yes; done
         [ -z \"$found\" ] && exec '{}' \"$@\"
         echo complaint >&2
-        (n=0; while [ ! -e '{go}' ] && [ $n -lt 3000 ]; do sleep 0.02; n=$((n + 1)); done; echo > '{go}ne') < /dev/null > /dev/null &
+        exec 3<&0
+        (n=0; while [ ! -e '{go}' ] && [ $n -lt 3000 ]; do sleep 0.02; n=$((n + 1)); done; echo > '{go}ne') {keeps} > /dev/null &
         exit 0",
         real_git(),
         go = dir.at("go"),
+        keeps = match command {
+            "index-pack" => "<&3 2> /dev/null",
+            _ => "< /dev/null 3<&-",
+        },
     );
     fake_git(dir, &body)
 }
 
 // REQ-STORE-007, DECISIONS D31: whatever a writing Git started has the lock as well, and giving the lock up here does
-// not take it from there. Nothing that Git prints gets into the lock file.
+// not take it from there. Nothing that Git prints gets into the lock file. Why `index-pack` ended is heard (DECISIONS D96).
 #[test]
 fn a_git_that_writes_has_the_lock_until_its_last_program_ends() {
     let expected = ["fast-import", "gc", "index-pack", "update-ref"];
@@ -86,7 +93,12 @@ fn a_git_that_writes_has_the_lock_until_its_last_program_ends() {
         let lock = one.discover().unwrap().lock();
         assert_eq!(one.try_lock(&lock), Ok(Locked::Held));
         let output = one.git(Repo::Store, &["-c", "a.b=c", command], b"");
-        assert_eq!(output.unwrap().stderr, b"", "{command}");
+        let heard = if command == "index-pack" {
+            &b"complaint\n"[..]
+        } else {
+            b""
+        };
+        assert_eq!(output.unwrap().stderr, heard, "{command}");
         one.unlock(&lock).unwrap();
         let mut two = host(&code);
         for _ in 0..3 {

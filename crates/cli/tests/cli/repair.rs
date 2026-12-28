@@ -1,5 +1,9 @@
 //! `repair`: what it puts right, what it leaves and says, and that a second one has nothing to do.
 
+mod in_pack;
+mod reading;
+mod strangers;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::process::CommandExt;
@@ -18,6 +22,7 @@ use crate::drain::{CLAUDE, CLAUDE_ID, CODEX, CODEX_ID, claude, codex, name, spok
 use crate::import::EXAMPLE;
 use crate::make::{at, commit, entry, link, manifest, session};
 use crate::plant::{self, file, git_with, record_path, session_commit, session_files};
+use crate::processes::{Counted, gits};
 use crate::verify::{Planted, TRANSCRIPT, of, results};
 use crate::{Fixture, Ran, copy, differences, everything, git, run_on, write};
 
@@ -72,10 +77,15 @@ fn ledger_paths(store: &str) -> Vec<String> {
     printed.lines().map(str::to_string).collect()
 }
 
-/// Leaves everything that a killed writer can leave, with and without Git's own names for it.
+/// The file that a `git gc` makes first. Beside it no Git packs, and only the word of a person has it removed.
+const GC_LOCK: &str = "gc.pid.lock";
+
+/// Leaves everything that a killed writer can leave, with and without Git's own names for it, but for that file.
 fn leave_everything(store: &str) {
     for (path, _) in LEFTOVERS {
-        leave(store, path);
+        if path != GC_LOCK {
+            leave(store, path);
+        }
     }
 }
 
@@ -92,7 +102,9 @@ fn everything_that_a_killed_writer_left_is_put_in_order() {
         leave_everything(&planted.store);
 
         let ran = repairs(&planted.fixture, &["repair"]);
-        let removed = "removed 1 temporary ref, 6 locks, 1 crash report, 4 unfinished files";
+        // Git itself takes the `gc.pid` over, which names no process.
+        assert!(!fs::exists(format!("{}/gc.pid", planted.store)).unwrap());
+        let removed = "removed 1 temporary ref, 4 locks, 1 crash report, 4 unfinished files";
         assert_eq!(says(&ran, "leftovers"), removed);
         let completed = "completed 1 capture, which had no entry in the ledger";
         assert_eq!(says(&ran, "captures"), completed);
@@ -277,13 +289,10 @@ fn a_store_with_lost_objects_loses_nothing_more() {
     // The advice works: without the ref everything is in order.
     let ref_file = format!("{}/{name}", planted.store);
     assert_eq!(fs::read_to_string(&ref_file).unwrap().trim(), commit);
-    let (_, command) = remains.split_once("run '").unwrap();
-    let (command, _) = command.split_once("' and import").unwrap();
-    let done = std::process::Command::new("/bin/sh")
-        .envs([crate::support::ceiling()])
-        .args(["-c", command])
-        .status();
-    assert!(done.unwrap().success(), "{command}");
+    let first = "; if a pack or a file was moved out of this store, copy it back while no other gitregister or Git command is at work in it, and run 'gitregister repair' again, because it can have what is missing; or, if you have its transcript file, run '";
+    assert!(remains.contains(first), "{remains}");
+    let command = for_import(remains);
+    assert!(in_a_shell(command), "{command}");
     repairs(&planted.fixture, &["repair"]);
 
     // A ledger that leads nowhere, or is no ref at all.
@@ -437,7 +446,7 @@ fn a_cache_of_a_session_that_cannot_be_completed_stays() {
 }
 
 // REQ-INST-006, REQ-NFR-007: whichever call of Git fails, that is named and never shown as done. The tests that stop a
-// repair have the other calls.
+// repair have the other calls. What fails before the lock is taken decides nothing: the same is asked again with the lock.
 #[test]
 fn a_failure_is_never_shown_as_done() {
     let mut planted = Planted::new("sha1");
@@ -447,8 +456,10 @@ fn a_failure_is_never_shown_as_done() {
     let start = planted.fixture.dir.at("start");
     copy(&register, &start);
     let mut machine = Disturbed::new(&planted.fixture.code);
-    assert_eq!(run_on(&["repair"], &mut machine).status, 0);
+    let undisturbed = run_on(&["repair"], &mut machine);
+    assert_eq!(undisturbed.status, 0);
     let calls = std::mem::take(&mut machine.of_git);
+    let first_with_lock = calls[machine.git_before_lock[0]];
     drop(machine);
     assert!(calls.len() > 10);
     for at in calls {
@@ -456,7 +467,9 @@ fn a_failure_is_never_shown_as_done() {
         let mut machine = Disturbed::new(&planted.fixture.code);
         machine.fault = Some((at, Fault::Fails));
         let ran = run_on(&["repair"], &mut machine);
-        assert!(machine.failed_git && ran.status == 2, "{at}: {}", ran.out);
+        let is_same = at < first_with_lock && ran.out == undisturbed.out;
+        assert!(machine.failed_git, "{at}");
+        assert!(ran.status == 2 || is_same, "{at}: {}", ran.out);
     }
 }
 
@@ -486,92 +499,100 @@ fn a_leftover_that_cannot_be_removed_is_named_with_the_reason() {
     repairs(&planted.fixture, &["repair"]);
 }
 
-// REQ-INST-006, DECISIONS D35: a ref that keeps Git from making one of the register is named, and goes on the word of a
-// person.
-#[test]
-fn a_ref_in_the_way_goes_only_on_the_word_of_a_person() {
-    let planted = Planted::new("sha1");
-    let name = "refs/register/sessions/cd";
-    plant::point(
-        &planted.store,
-        name,
-        &plant::object(&planted.store, "blob", b"x"),
-    );
-    let ran = planted.fixture.run(&["repair"]);
-    assert_eq!((ran.status, says(&ran, "leftovers")), (2, "none to remove"));
-    assert!(
-        remains(&ran)[0].starts_with(&format!("{name} is in the way")),
-        "{}",
-        ran.out
-    );
-    let ran = repairs(&planted.fixture, &["repair", "--nothing-running"]);
-    assert_eq!(says(&ran, "leftovers"), "removed 1 ref in the way");
+/// The command that a line gives for a ref, up to what it says of the consequences.
+fn command_for_ref(line: &str) -> &str {
+    let (_, rest) = line.split_once(" with: ").unwrap();
+    rest.split_once("; what ").unwrap().0
 }
 
-// REQ-INST-006, DECISIONS D35: refs under `refs/register/tmp/` that this version did not make. They stay and are mentioned,
-// until a person says that nothing else is at work.
+/// The command that a line about a session gives, after which its transcript file is imported.
+fn for_import(line: &str) -> &str {
+    let (_, rest) = line.split_once("transcript file, run '").unwrap();
+    rest.split_once("' and import the file again").unwrap().0
+}
+
+/// Runs a printed line as a person does who copies it into a shell.
+fn in_a_shell(line: &str) -> bool {
+    let shell = std::process::Command::new("/bin/sh")
+        .envs([crate::support::ceiling()])
+        .args(["-c", line])
+        .output();
+    shell.unwrap().status.success()
+}
+
+// REQ-INST-006, DECISIONS D101: a ref that keeps Git from making one of the register is named with the command that deletes it.
+// gitregister leaves it, on the word of a person too.
+// model: Store.ARefOfOthersIsLeftToThem
 #[test]
-fn strange_refs_go_only_on_the_word_of_a_person() {
+fn a_ref_in_the_way_stays_and_the_command_is_named() {
+    let planted = Planted::new("sha1");
+    let name = "refs/register/sessions/cd";
+    let blob = plant::object(&planted.store, "blob", b"x");
+    plant::point(&planted.store, name, &blob);
+    let refs = planted.fixture.refs();
+    let git = format!("git --git-dir='{}'", planted.store);
+    let delete = format!("{git} update-ref --no-deref -d '{name}' {blob}");
+    let expected = format!(
+        "{name} is in the way of a ref of the register, which Git cannot write; this version of gitregister did not make it and does not remove it; if a newer gitregister made it, use that version; if nothing needs it, delete it with: {delete}; what only it leads to then goes with the next packing (to keep that, run first: {git} bundle create <file> '{name}')"
+    );
+    for arguments in [&["repair"][..], &["repair", "--nothing-running"]] {
+        let ran = planted.fixture.run(arguments);
+        assert_eq!((ran.status, says(&ran, "leftovers")), (2, "none to remove"));
+        assert_eq!(remains(&ran), [&expected]);
+        assert_eq!(planted.fixture.refs(), refs);
+    }
+    assert_eq!(command_for_ref(&expected), delete);
+    assert!(in_a_shell(&delete));
+    repairs(&planted.fixture, &["repair"]);
+}
+
+// REQ-INST-006, DECISIONS D101: refs under `refs/register/tmp/` that this version did not make. They are counted, and there is
+// nothing to do about them.
+#[test]
+fn strange_refs_stay_and_are_mentioned() {
     let fixture = Fixture::with_store("sha1");
     let store = fixture.store();
     let blob = plant::object(&store, "blob", b"x");
     let names = ["refs/register/tmp/a/b", "refs/register/tmp/1-2-3/other/x"];
-    for name in names {
+    for (count, name) in names.into_iter().enumerate() {
         plant::point(&store, name, &blob);
+        let refs = fixture.refs();
+        for arguments in [&["repair"][..], &["repair", "--nothing-running"]] {
+            let ran = fixture.run(arguments);
+            assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{}", ran.out);
+            let counted = ["1 ref", "2 refs"][count];
+            let does = ["does", "do"][count];
+            let line = format!(
+                "none to remove; {counted} under refs/register/tmp/ not made by this version left, which {does} no harm"
+            );
+            assert_eq!(says(&ran, "leftovers"), line);
+            assert_eq!(fixture.refs(), refs);
+        }
     }
-    let ran = fixture.run(&["repair"]);
-    assert_eq!((ran.status, ran.err.as_str()), (0, ""));
-    let line = says(&ran, "leftovers");
-    assert!(
-        line.starts_with(
-            "none to remove; 2 refs under refs/register/tmp/ not made by this version left"
-        ),
-        "{line}"
-    );
-    assert!(
-        line.ends_with("run 'gitregister repair --nothing-running'"),
-        "{line}"
-    );
-    assert_eq!(fixture.refs().lines().count(), 2);
-    let ran = repairs(&fixture, &["repair", "--nothing-running"]);
-    assert!(
-        says(&ran, "leftovers").starts_with("removed 2 strange refs"),
-        "{}",
-        ran.out
-    );
-    assert_eq!(fixture.refs(), "");
 }
 
-// REQ-INST-006, DECISIONS D35: a name that no file can have on some file systems. Either Git removes it, or the advice that is
-// given does.
+// REQ-INST-006, DECISIONS D101: the same for a name that no file can have on some file systems.
 #[test]
-fn a_ref_whose_name_is_not_text_goes_or_the_way_out_is_named() {
+fn a_strange_ref_whose_name_is_not_text_stays() {
     let planted = Planted::new("sha1");
     let blob = plant::object(&planted.store, "blob", b"x");
     plant::point_packed(&planted.store, b"refs/register/tmp/a\xff", &blob);
-    let ran = planted.fixture.run(&["repair", "--nothing-running"]);
     let packed = format!("{}/packed-refs", planted.store);
-    if ran.status != 0 {
-        let [remains] = remains(&ran)[..] else {
-            panic!("{}", ran.out)
-        };
+    let before = fs::read(&packed).unwrap();
+    // `git gc` writes that file anew, with all refs in it.
+    let line = [blob.as_bytes(), b" refs/register/tmp/a\xff\n"].concat();
+    for arguments in [&["repair", "--nothing-running"][..], &["repair"]] {
+        let ran = planted.fixture.run(arguments);
+        assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{}", ran.out);
         assert!(
-            remains.contains("take the lines with refs/register/tmp/ out of the file"),
-            "{remains}"
+            says(&ran, "leftovers").starts_with("none to remove; 1 ref under refs/register/tmp/"),
+            "{}",
+            ran.out
         );
-        assert!(remains.ends_with(&format!("{packed:?}")), "{remains}");
-        let lines = fs::read(&packed).unwrap();
-        let lines = lines.split_inclusive(|byte| *byte == b'\n');
-        let own = b"refs/register/tmp/";
-        let kept = lines.filter(|line| !line.windows(own.len()).any(|part| part == own));
-        let kept: Vec<u8> = kept.flatten().copied().collect();
-        fs::write(&packed, kept).unwrap();
+        let now = fs::read(&packed).unwrap();
+        assert!(now.windows(line.len()).any(|part| part == line));
     }
-    assert_eq!(
-        planted.fixture.run(&["repair", "--nothing-running"]).status,
-        0
-    );
-    assert_eq!(planted.fixture.refs().lines().count(), 3);
+    assert!(before.windows(line.len()).any(|part| part == line));
     assert_eq!(planted.verify().status, 0);
 }
 
@@ -581,6 +602,7 @@ fn a_ref_whose_name_is_not_text_goes_or_the_way_out_is_named() {
 fn without_locks_what_is_young_stays_until_a_person_says_that_nothing_is_running() {
     let planted = Planted::new("sha1");
     leave_everything(&planted.store);
+    leave(&planted.store, GC_LOCK);
     let run = |arguments: &[&str]| {
         let mut machine = Disturbed::new(&planted.fixture.code);
         machine.now = register_host::Host::now(&crate::real(&planted.fixture.code));
@@ -597,7 +619,7 @@ fn without_locks_what_is_young_stays_until_a_person_says_that_nothing_is_running
         planted.store
     );
     assert!(packing.contains(&lock), "{packing}");
-    let what = "1 temporary ref, 6 locks, 1 crash report, 4 unfinished files from the last hour";
+    let what = "1 temporary ref, 4 locks, 1 crash report, 4 unfinished files from the last hour";
     assert!(remains.starts_with(what), "{remains}");
     assert!(
         remains.ends_with("run 'gitregister repair --nothing-running'"),
@@ -616,7 +638,7 @@ fn without_locks_what_is_young_stays_until_a_person_says_that_nothing_is_running
         locked.out
     );
     run(&["repair", "--nothing-running"]);
-    let removed = "removed 1 temporary ref, 6 locks, 1 crash report, 4 unfinished files";
+    let removed = "removed 1 temporary ref, 5 locks, 1 crash report, 4 unfinished files";
     assert_eq!(says(&ran, "leftovers"), removed);
     assert_eq!(run(&["repair"]).out, NOTHING);
 }
@@ -713,18 +735,27 @@ fn left(fixture: &Fixture) -> (String, BTreeMap<PathBuf, Vec<u8>>, Vec<String>) 
     (fixture.refs(), files, objects)
 }
 
-/// Stops a repair of what is in the register now at some of its calls, and lets another one follow. Gives how many calls
-/// there are.
-fn stop_everywhere(fixture: &Fixture, arguments: &[&str], is_tried: impl Fn(usize, usize) -> bool) {
+/// Stops a repair of what is in the register now at some of its calls, and lets another one follow. `is_tried` gets the number of a
+/// call, and that of the `git gc`.
+fn stop_everywhere(
+    fixture: &Fixture,
+    arguments: &[&str],
+    status: u8,
+    is_tried: impl Fn(usize, Option<usize>) -> bool,
+) {
     let register = fixture.register();
     let start = fixture.dir.at("start");
     copy(&register, &start);
     let mut machine = Disturbed::new(&fixture.code);
     let ran = run_on(arguments, &mut machine);
-    assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{}", ran.out);
+    assert_eq!(ran.status, status, "{}", ran.out);
+    let undisturbed = ran.out;
     let (calls, with_input) = (machine.calls, machine.with_input.clone());
     // What ends after any other call has the disk of what ends after the call before it.
     let changes = std::mem::take(&mut machine.changes);
+    let commands = std::mem::take(&mut machine.git);
+    let gc = commands.iter().position(|command| command.contains(" gc "));
+    let gc = gc.map(|number| machine.of_git[number]);
     drop(machine);
     let expected = left(fixture);
     let every = |fault| (1..=calls).map(move |at| (at, fault));
@@ -733,13 +764,14 @@ fn stop_everywhere(fixture: &Fixture, arguments: &[&str], is_tried: impl Fn(usiz
         .chain(every(Fault::EndsAfter).filter(|(at, _)| changes.contains(at)))
         .chain(within);
     let mut seen = BTreeSet::new();
-    for (at, fault) in faults.filter(|(at, _)| is_tried(*at, calls)) {
+    for (at, fault) in faults.filter(|(at, _)| is_tried(*at, gc)) {
         copy(&start, &register);
         let mut machine = Disturbed::new(&fixture.code);
         machine.fault = Some((at, fault));
         let ended = run_on(arguments, &mut machine);
         assert!([0, 2].contains(&ended.status));
-        let is_hidden = machine.failed_git && ended.status == 0;
+        // What fails while nobody waits is done again with the lock, so then nothing is different.
+        let is_hidden = machine.failed_git && ended.status == 0 && ended.out != undisturbed;
         assert!(!is_hidden, "{fault:?} at {at} of {calls}: {}", ended.out);
         drop(machine);
         // Most calls only read. What follows depends on the disk alone, so each state of it is tried once.
@@ -751,7 +783,7 @@ fn stop_everywhere(fixture: &Fixture, arguments: &[&str], is_tried: impl Fn(usiz
         }
         let mut machine = Disturbed::new(&fixture.code);
         let ran = run_on(arguments, &mut machine);
-        assert_eq!(ran.status, 0, "{fault:?} at {at}: {}", ran.out);
+        assert_eq!(ran.status, status, "{fault:?} at {at}: {}", ran.out);
         let now = left(fixture);
         assert_eq!(
             now.0, expected.0,
@@ -795,32 +827,40 @@ fn in_disorder(format: &str) -> Planted {
 #[test]
 fn a_repair_that_ends_anywhere_is_finished_by_the_next_one() {
     let planted = in_disorder("sha1");
-    stop_everywhere(&planted.fixture, &["repair"], |_, _| true);
+    stop_everywhere(&planted.fixture, &["repair"], 0, |_, _| true);
 }
 
-// REQ-STORE-007, REQ-INST-006: the same with what only a person can have removed, and with the other half of a capture.
+// REQ-STORE-007, REQ-INST-006, DECISIONS D101: the same with what only a person can have removed, with the other half of a capture,
+// and with refs that are not gitregister's. Those are there after each cut, and because of the one in the way it ends with 2.
 #[test]
 fn a_repair_on_the_word_of_a_person_that_ends_anywhere_is_finished_by_the_next_one() {
     let planted = in_disorder("sha256");
+    leave(&planted.store, GC_LOCK);
     let name = session_ref(session(2).id().as_str()).unwrap();
     fs::remove_file(format!("{}/{name}", planted.store)).unwrap();
     let blob = plant::object(&planted.store, "blob", b"x");
     let in_the_way = format!("{name}/x");
-    for name in [
+    let of_others = [
         "refs/register/tmp/a/b",
         "refs/register/ledgers",
         &in_the_way,
-    ] {
+    ];
+    for name in of_others {
         plant::point(&planted.store, name, &blob);
     }
+    let those_of_others = |refs: String| {
+        let is_one = |line: &&str| of_others.iter().any(|name| line.ends_with(name));
+        refs.lines()
+            .filter(is_one)
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    let before = those_of_others(planted.fixture.refs());
+    assert_eq!(before.len(), 3);
     let arguments = ["repair", "--nothing-running"];
-    stop_everywhere(&planted.fixture, &arguments, |_, _| true);
-    let refs = planted.fixture.refs();
-    assert!(
-        refs.contains("refs/register/ledgers"),
-        "a ref that is in no way: {refs}"
-    );
-    assert!(!refs.contains("/x") && !refs.contains("/tmp/"), "{refs}");
+    // Each state is compared with the undisturbed one, refs and all.
+    stop_everywhere(&planted.fixture, &arguments, 2, |_, _| true);
+    assert_eq!(those_of_others(planted.fixture.refs()), before);
 }
 
 /// Adds this many single objects that nothing reaches.
@@ -841,13 +881,12 @@ fn add_loose(fixture: &Fixture, count: usize) {
 }
 
 // REQ-STORE-007, REQ-INST-006, DECISIONS D30: 10,000 single objects, stopped before and after the packing. The calls before
-// it do the same as without the objects, which another test shows, and the one after it gives the lock back, which changes
-// no file. A Git that is killed within it has a test of its own.
+// it do the same as without the objects, which another test shows, and those after it change no file. A Git that is killed within it has a test of its own.
 #[test]
 fn a_repair_of_many_single_objects_that_ends_anywhere_is_finished_by_the_next_one() {
     let planted = Planted::new("sha1");
     add_loose(&planted.fixture, 10_000);
-    stop_everywhere(&planted.fixture, &["repair"], |at, calls| at + 1 == calls);
+    stop_everywhere(&planted.fixture, &["repair"], 0, |at, gc| Some(at) == gc);
     let ran = planted.verify();
     assert_eq!(ran.status, 0, "{}", ran.out);
 }
@@ -870,7 +909,22 @@ fn kill_all(mut first: std::process::Child) {
     }
 }
 
-// REQ-STORE-007, DECISIONS D31: a Git that was killed while it packed, at different times. The next repair finishes it.
+/// Whether a killed `git gc` left what only the word of a person puts right: the file that it makes first, or a pack without its
+/// index beside a `gc.pid`, which is as young as the kill.
+fn needs_a_person(store: &str) -> bool {
+    let has = |name: &str| fs::exists(format!("{store}/{name}")).unwrap();
+    let packs = fs::read_dir(format!("{store}/objects/pack")).unwrap();
+    let mut packs = packs.map(|entry| entry.unwrap().path());
+    let is_odd = |path: PathBuf| {
+        let name = path.file_name().unwrap().to_str().unwrap();
+        name.starts_with("pack-") && name.ends_with(".pack") && !path.with_extension("idx").exists()
+    };
+    has(GC_LOCK) || (has("gc.pid") && packs.any(is_odd))
+}
+
+// REQ-STORE-007, DECISIONS D31, D80 and D89: a Git that was killed while it packed, at different times. The next repair
+// finishes it, but for two moments: nobody can tell there that the `gc` is not at work any more. Then it names what is there,
+// and a person says it.
 #[test]
 fn a_gc_that_was_killed_is_made_good() {
     let planted = Planted::new("sha1");
@@ -890,11 +944,618 @@ fn a_gc_that_was_killed_is_made_good() {
             .unwrap();
         std::thread::sleep(std::time::Duration::from_millis(pause));
         kill_all(gc);
-        let ran = planted.fixture.run(&["repair"]);
+        // The files have the time of the system.
+        let run = |arguments: &[&str]| {
+            let mut machine = Disturbed::new(&planted.fixture.code);
+            machine.now = register_host::Host::now(&crate::real(&planted.fixture.code));
+            run_on(arguments, &mut machine)
+        };
+        let is_open = needs_a_person(&planted.store);
+        let mut ran = run(&["repair"]);
+        assert_eq!(ran.status, 2 * u8::from(is_open), "{pause}: {}", ran.out);
+        if is_open {
+            let named = remains(&ran).join("\n");
+            assert!(named.contains("gc.pid"), "{}", ran.out);
+            assert!(named.contains("repair --nothing-running"), "{}", ran.out);
+            // The file of a process that has ended is taken over by Git.
+            ran = run(&["repair", "--nothing-running"]);
+        }
         assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{}", ran.out);
         assert_eq!(planted.fixture.refs(), refs);
         assert_eq!(left(&planted.fixture).2, objects);
         assert_eq!(planted.verify().status, 0);
+    }
+}
+
+/// Packs everything and takes the index of the pack away. Gives the path of the pack.
+fn lose_index(planted: &Planted) -> String {
+    git(&planted.store, &["repack", "-a", "-d", "-q"]);
+    let entries = fs::read_dir(format!("{}/objects/pack", planted.store)).unwrap();
+    let paths: Vec<PathBuf> = entries.map(|entry| entry.unwrap().path()).collect();
+    let index = paths.iter().find(|path| path.extension().unwrap() == "idx");
+    fs::remove_file(index.unwrap()).unwrap();
+    index
+        .unwrap()
+        .with_extension("pack")
+        .to_str()
+        .unwrap()
+        .to_string()
+}
+
+// REQ-STORE-007, REQ-INST-006, DECISIONS D90: Git cannot make the index of a good pack, because memory or disk is short. Every
+// ref needs what is in it, so the word of a person does not take it away. What Git said is told, and the next one has it all.
+#[test]
+fn a_pack_that_the_refs_need_stays_whatever_git_says_of_it() {
+    let planted = Planted::new("sha1");
+    let (refs, objects) = (planted.fixture.refs(), left(&planted.fixture).2);
+    let pack = lose_index(&planted);
+    let bytes = fs::read(&pack).unwrap();
+    for arguments in [&["repair"][..], &["repair", "--nothing-running"]] {
+        let mut machine = Disturbed::new(&planted.fixture.code);
+        let long = "x".repeat(5_000);
+        let refusal = register_host::Output {
+            status: 128,
+            stdout: Vec::new(),
+            stderr: format!("error: x\nfatal: Out of memory, malloc failed {long}\n").into_bytes(),
+        };
+        machine.answers = Some(("index-pack", refusal));
+        let ran = run_on(arguments, &mut machine);
+        assert_eq!(ran.status, 2, "{}", ran.out);
+        let packs = machine.git.iter().filter(|git| git.contains(" gc "));
+        assert_eq!(packs.count(), 0);
+        let named = remains(&ran).join("\n");
+        let in_store = pack.rsplit_once("/objects/").unwrap().1;
+        for word in [
+            in_store,
+            "Out of memory, malloc failed xxx",
+            "again, which then says what is lost, if anything is",
+        ] {
+            assert!(named.contains(word), "{word}: {}", ran.out);
+        }
+        assert!(!named.contains(&"x".repeat(1_024)), "it is cut");
+        assert_eq!(fs::read(&pack).unwrap(), bytes);
+    }
+    let ran = planted.fixture.run(&["repair"]);
+    assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{}", ran.out);
+    assert_eq!(
+        (planted.fixture.refs(), left(&planted.fixture).2),
+        (refs, objects)
+    );
+    assert_eq!(planted.verify().status, 0);
+}
+
+// REQ-INST-006, REQ-STORE-007, DECISIONS D90: a pack that is damaged and that no ref needs, on the word of a person alone.
+#[test]
+fn a_damaged_pack_that_no_ref_needs_goes_on_the_word_of_a_person() {
+    let planted = Planted::new("sha1");
+    let pack = format!(
+        "{}/objects/pack/pack-{}.pack",
+        planted.store,
+        "1".repeat(40)
+    );
+    write(&pack, b"PACK, and no more of it");
+    let ran = planted.fixture.run(&["repair"]);
+    assert_eq!(ran.status, 2);
+    let in_store = pack.rsplit_once("/objects/").unwrap().1;
+    let named = remains(&ran).join("\n");
+    assert!(named.contains(in_store), "{}", ran.out);
+    // Git writes to the store with the lock in its hands, and its reason comes back all the same.
+    let start = "Git cannot make one, because of: ";
+    let said = named.split(start).nth(1).unwrap_or_default();
+    assert!(
+        said.starts_with("pack ") || said.contains("EOF"),
+        "{}",
+        ran.out
+    );
+    repairs(&planted.fixture, &["repair", "--nothing-running"]);
+    assert!(!fs::exists(&pack).unwrap());
+    assert_eq!(planted.verify().status, 0);
+}
+
+/// The same, and each object of the pack is there as a single one too.
+fn lose_index_beside_copies(planted: &Planted) -> String {
+    let pack = lose_index(planted);
+    let bytes = fs::read(&pack).unwrap();
+    fs::remove_file(&pack).unwrap();
+    git_with(&planted.store, &["unpack-objects", "-q"], &bytes);
+    fs::write(&pack, bytes).unwrap();
+    pack
+}
+
+/// The file of a single object.
+fn single(planted: &Planted, name: &str) -> String {
+    let id = git(&planted.store, &["rev-parse", name]);
+    let (start, end) = id.trim_end().split_at(2);
+    format!("{}/objects/{start}/{end}", planted.store)
+}
+
+/// The file of the transcript of the first session, as a single object.
+fn single_transcript(planted: &Planted) -> String {
+    let name = session_ref(session(1).id().as_str()).unwrap();
+    let inside = git(&planted.store, &["ls-tree", "-r", &name]);
+    let line = inside.lines().find(|line| line.ends_with("/transcript"));
+    single(planted, line.unwrap().split_whitespace().nth(2).unwrap())
+}
+
+// REQ-INST-006, REQ-STORE-007, DECISIONS D96: a damaged single copy of an object makes Git refuse a good pack. The pack gets its
+// index, and the register is whole again.
+#[test]
+fn a_damaged_single_copy_costs_no_pack() {
+    for program in gits() {
+        for (content, arguments) in [
+            (&b""[..], &["repair"][..]),
+            (b"garbage", &["repair"]),
+            (b"", &["repair", "--nothing-running"]),
+        ] {
+            let planted = Planted::new("sha1");
+            let pack = lose_index_beside_copies(&planted);
+            let copy = single_transcript(&planted);
+            fs::remove_file(&copy).unwrap();
+            fs::write(&copy, content).unwrap();
+            assert_ne!(planted.verify().status, 0);
+
+            let host = Counted::new(&planted.fixture, &program).host();
+            let mut machine = Disturbed::on(host);
+            let ran = run_on(arguments, &mut machine);
+            let done = "removed 1 damaged file; made the index of 1 pack that had none";
+            assert_eq!(says(&ran, "leftovers"), done, "{}", ran.out);
+            assert_eq!(says(&ran, "sessions"), "all valid", "{}", ran.out);
+            assert_eq!(ran.status, 0, "{}", ran.out);
+            assert!(!fs::exists(&copy).unwrap());
+            assert!(
+                !fs::exists(&pack).unwrap() || fs::exists(pack.replace(".pack", ".idx")).unwrap()
+            );
+            assert_eq!(planted.verify().status, 0);
+        }
+    }
+}
+
+// REQ-INST-006, REQ-STORE-007, DECISIONS D80: what seems to be missing can be in a pack that waits for its index. So nothing is
+// called missing, nobody is told to remove a ref, no event is tried in vain, and it is said until when the pack waits at most.
+#[test]
+fn beside_a_pack_that_waits_nothing_is_called_missing() {
+    let ledger_tree = format!("{LEDGER_REF}^{{tree}}");
+    let one = session_ref(session(1).id().as_str()).unwrap();
+    let session_tree = format!("{one}^{{tree}}");
+    let other = Fixture::with_store("sha1");
+    other.imported(EXAMPLE);
+    let own = fs::read(other.state_file()).unwrap();
+    for (file, how_long) in [("gc.pid", "12 hours"), (GC_LOCK, "until")] {
+        for gone in [None, Some(&ledger_tree), Some(&session_tree)] {
+            let planted = Planted::new("sha1");
+            let objects = left(&planted.fixture).2;
+            let pack = match gone {
+                None => lose_index(&planted),
+                Some(gone) => {
+                    let pack = lose_index_beside_copies(&planted);
+                    fs::remove_file(single(&planted, gone)).unwrap();
+                    pack
+                }
+            };
+            // A cache about a session that no ref names, and an event that failed.
+            let state = format!("{}/state", planted.fixture.register());
+            let cache = format!("{state}/captured/{}", session(5).id().as_str());
+            write(&cache, &own);
+            let verified = format!("{state}/verified");
+            let head = planted.head.as_str();
+            let content = format!(r#"{{"commit":"{head}","t":"verified","v":1}}"#);
+            write(&verified, content.as_bytes());
+            let gc = format!("{}/{file}", planted.store);
+            write(&gc, b"1 another-machine");
+            let event = name(1);
+            let aside = format!("{}/events/failed/{event}", planted.fixture.register());
+            write(&aside, b"{}");
+            let run = |arguments: &[&str]| {
+                let mut machine = Disturbed::new(&planted.fixture.code);
+                machine.now = register_host::Host::now(&crate::real(&planted.fixture.code));
+                machine.drains = true;
+                run_on(arguments, &mut machine)
+            };
+            let ran = run(&["repair"]);
+            assert_eq!(
+                (ran.status, says(&ran, "packing")),
+                (2, "not done, because a pack has no index")
+            );
+            let all = format!("{}{}", ran.out, ran.err);
+            for word in ["missing", "update-ref", "from a copy", "damaged", "verify"] {
+                assert!(!all.contains(word), "{file} {gone:?} {word}: {all}");
+            }
+            let [waits] = remains(&ran)[..] else {
+                panic!("{all}")
+            };
+            let in_store = pack.rsplit_once("/objects/").unwrap().1;
+            for word in [in_store, &gc, how_long, "repair --nothing-running"] {
+                assert!(waits.contains(word), "{word}: {waits}");
+            }
+            let sessions = match gone {
+                None => {
+                    "none is known to be wrong; 2 sessions cannot be read while a pack has no index"
+                }
+                Some(gone) if *gone == ledger_tree => "all valid",
+                Some(_) => {
+                    "none is known to be wrong; 1 session cannot be read while a pack has no index"
+                }
+            };
+            assert_eq!(says(&ran, "sessions"), sessions, "{all}");
+            assert!(fs::exists(&aside).unwrap(), "{all}");
+            // Whether these are of any use nobody can tell yet.
+            assert!(fs::exists(&verified).unwrap(), "{all}");
+            assert_eq!(fs::exists(&cache).unwrap(), gone != Some(&session_tree));
+
+            fs::remove_file(&aside).unwrap();
+            fs::remove_file(&gc).unwrap();
+            let ran = run(&["repair"]);
+            assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{}", ran.out);
+            assert_eq!(left(&planted.fixture).2, objects);
+        }
+    }
+}
+
+// REQ-INST-006, REQ-STORE-007, DECISIONS D96: that Git refuses a pack is no proof that the pack is bad, and what is not found can
+// be in it. So nothing is called missing and nobody is told to remove a ref, on nobody's word. Who moves the pack out of the
+// store hears what is missing, and who gets a good one has everything again.
+#[test]
+fn beside_a_pack_that_git_refused_nothing_is_called_missing() {
+    let name = session_ref(session(1).id().as_str()).unwrap();
+    let session_tree = format!("{name}^{{tree}}");
+    for program in gits() {
+        for gone in [None, Some(&session_tree)] {
+            let planted = Planted::new("sha1");
+            let refs = planted.fixture.refs();
+            let pack = match gone {
+                None => lose_index(&planted),
+                Some(gone) => {
+                    let pack = lose_index_beside_copies(&planted);
+                    fs::remove_file(single(&planted, gone)).unwrap();
+                    pack
+                }
+            };
+            let good = fs::read(&pack).unwrap();
+            let mut bad = good.clone();
+            *bad.last_mut().unwrap() ^= 1;
+            fs::remove_file(&pack).unwrap();
+            fs::write(&pack, &bad).unwrap();
+            let run = |arguments: &[&str]| {
+                let host = Counted::new(&planted.fixture, &program).host();
+                run_on(arguments, &mut Disturbed::on(host))
+            };
+            let in_store = pack.rsplit_once("/objects/").unwrap().1;
+            for arguments in [
+                &["repair"][..],
+                &["repair", "--nothing-running"],
+                &["repair", "--json"],
+                &["repair", "--nothing-running", "--json"],
+            ] {
+                let ran = run(arguments);
+                let all = format!("{}{}", ran.out, ran.err);
+                assert_eq!(ran.status, 2, "{all}");
+                for word in ["missing", "update-ref", "from a copy", "verify"] {
+                    assert!(!all.contains(word), "{arguments:?} {word}: {all}");
+                }
+                let sessions = match gone {
+                    None => 2,
+                    Some(_) => 1,
+                };
+                for words in [
+                    in_store,
+                    "Git cannot make one, because of: ",
+                    "what is not found can be in that pack",
+                    "if you know that the pack is bad, move ",
+                    &pack,
+                    " out of the store before anything else runs in it, keep it, and run 'gitregister repair' again, which then says what is lost, if anything is",
+                    "not done, because a pack has no index",
+                    &format!("none is known to be wrong; {sessions} session"),
+                ] {
+                    assert!(all.contains(words), "{arguments:?} {words}: {all}");
+                }
+                assert!(!all.contains("(what it said is not known)"), "{all}");
+                let is_alone = arguments.contains(&"--nothing-running");
+                let stays = "the pack stays, because the register cannot be read whole without it";
+                assert_eq!(all.contains(stays), is_alone, "{all}");
+                assert!(!all.contains("for-each-ref"), "{all}");
+                assert_eq!(fs::read(&pack).unwrap(), bad);
+            }
+            let ran = planted.fixture.run(&["doctor"]);
+            assert!(ran.out.contains(&pack), "{}", ran.out);
+
+            fs::remove_file(&pack).unwrap();
+            for arguments in [&["repair"][..], &["repair", "--json"]] {
+                let ran = run(arguments);
+                assert_eq!(ran.status, 2, "{}", ran.out);
+                let command = format!("update-ref --no-deref -d {name}'");
+                for words in [&command, "missing", "objects are missing"] {
+                    assert!(ran.out.contains(words), "{words}: {}", ran.out);
+                }
+                let is_ledger_lost = ran.out.contains("get it back from a copy of the register");
+                assert_eq!(is_ledger_lost, gone.is_none(), "{}", ran.out);
+            }
+            fs::write(&pack, &good).unwrap();
+            let ran = run(&["repair"]);
+            assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{}", ran.out);
+            assert_eq!(planted.fixture.refs(), refs);
+            assert_eq!(planted.verify().status, 0);
+        }
+    }
+}
+
+// REQ-INST-006, DECISIONS D96 and D101: the same for a ref whose object is there and of the wrong kind, and for one in the way.
+// Without such a pack each of them has its command.
+#[test]
+fn beside_a_pack_without_an_index_no_ref_is_to_be_removed() {
+    let planted = Planted::new("sha1");
+    let blob = plant::object(&planted.store, "blob", b"x");
+    let wrong = session_ref(session(5).id().as_str()).unwrap();
+    let in_the_way = "refs/register/sessions/cd";
+    for name in [&wrong, in_the_way] {
+        plant::point(&planted.store, name, &blob);
+    }
+    // Something is not found, so the pack stays on the word of a person too.
+    let one = session_ref(session(1).id().as_str()).unwrap();
+    fs::remove_file(single(&planted, &format!("{one}^{{tree}}"))).unwrap();
+    let pack = refused_pack(&planted);
+    // Git refuses the pack, then it waits for the end of a `git gc`, and then it is gone.
+    let gc = format!("{}/gc.pid", planted.store);
+    for (has_pack, waits) in [(true, false), (true, true), (false, false)] {
+        if waits {
+            write(&gc, b"1 another-machine");
+        } else if !has_pack {
+            fs::remove_file(&pack).unwrap();
+            fs::remove_file(&gc).unwrap();
+        }
+        for arguments in [&["repair"][..], &["repair", "--nothing-running"]] {
+            let mut machine = Disturbed::new(&planted.fixture.code);
+            machine.now = register_host::Host::now(&crate::real(&planted.fixture.code));
+            let ran = run_on(arguments, &mut machine);
+            assert_eq!(ran.status, 2, "{}", ran.out);
+            let of_session = format!("update-ref --no-deref -d {wrong}'");
+            let of_other = format!("update-ref --no-deref -d '{in_the_way}' {blob}; ");
+            for (name, command) in [(&wrong[..], of_session), (in_the_way, of_other)] {
+                let left = remains(&ran);
+                let line = left.iter().find(|line| line.starts_with(name)).unwrap();
+                assert_eq!(line.contains(&command), !has_pack, "{line}");
+                let first = "; see first what is said about the pack that has no index";
+                assert_eq!(line.ends_with(first), has_pack, "{line}");
+            }
+            assert!(!has_pack || !ran.out.contains("update-ref"), "{}", ran.out);
+            assert_eq!(fs::exists(&pack).unwrap(), has_pack);
+        }
+    }
+}
+
+/// Puts a pack without an index into the store that Git refuses, and gives its path.
+fn refused_pack(planted: &Planted) -> String {
+    let name = format!("pack-{}.pack", "1".repeat(40));
+    let pack = format!("{}/objects/pack/{name}", planted.store);
+    write(&pack, b"PACK, and no more of it");
+    pack
+}
+
+// REQ-INST-006, DECISIONS D96: the register is whole, and something else in the store leads to nothing or cannot be read. That may
+// be in the pack too, so the pack stays. It is said that no ref of the register is the reason and how to list the refs. One that
+// gitregister did not make is named, without a command. What it keeps of a remote is not: a remote can have chosen the name. And
+// `verify` would find nothing.
+#[test]
+fn a_refused_pack_that_only_others_need_is_not_put_on_the_register() {
+    let nothing = "2".repeat(40);
+    for program in gits() {
+        for (name, content, said) in [
+            (
+                "refs/heads/mine",
+                &nothing[..],
+                "refs/heads/mine leads to an object that is missing or damaged",
+            ),
+            (
+                "refs/heads/mine",
+                "garbage",
+                "refs/heads/mine holds no object ID",
+            ),
+            ("refs/register/remotes/origin/ledger", &nothing, ""),
+            (
+                "HEAD",
+                &nothing,
+                "the HEAD of the store leads to an object that is missing or damaged",
+            ),
+        ] {
+            let planted = Planted::new("sha1");
+            let file = format!("{}/{name}", planted.store);
+            write(&file, format!("{content}\n").as_bytes());
+            let pack = refused_pack(&planted);
+            let run = |arguments: &[&str]| {
+                let host = Counted::new(&planted.fixture, &program).host();
+                run_on(arguments, &mut Disturbed::on(host))
+            };
+            let ran = run(&["repair", "--nothing-running"]);
+            assert_eq!((ran.status, says(&ran, "sessions")), (2, "all valid"));
+            let left = remains(&ran);
+            let refused = left[0];
+            assert_eq!(left.len(), 1 + usize::from(!said.is_empty()), "{}", ran.out);
+            for named in &left[1..] {
+                assert!(named.starts_with(said), "{named}");
+                let first = "; see first what is said about the pack that has no index";
+                assert!(named.ends_with(first), "{named}");
+            }
+            let packing = "not done, because a pack has no index";
+            assert_eq!(says(&ran, "packing"), packing);
+            let git = format!(
+                "git --git-dir='{}' for-each-ref --format='%(refname)'",
+                planted.store
+            );
+            for words in [
+                "; the pack stays, because a ref of the store that is neither the ledger nor a session of the register, or its `HEAD`, cannot be read whole without it",
+                &format!("; '{git}' lists the refs"),
+                "what is not found can be in that pack",
+                &format!(
+                    "; if you know that the pack is bad, move {pack:?} out of the store before anything else runs in it, keep it, and run"
+                ),
+            ] {
+                assert!(refused.contains(words), "{name} {words}: {refused}");
+            }
+            // The next one says of these refs, too, what is lost.
+            let end = " repair' again, which then says what is lost, if anything is";
+            assert!(refused.ends_with(end), "{name}: {refused}");
+            let json = run(&["repair", "--nothing-running", "--json"]);
+            let steps = json.json();
+            let steps = steps.get("steps").unwrap().as_array().unwrap();
+            let left = steps[0].get("remaining").unwrap().as_array().unwrap();
+            let member = |name: &str| left[0].get(name).unwrap().as_str().unwrap().to_string();
+            assert_eq!(
+                (
+                    json.status,
+                    format!("{}; {}", member("what"), member("advice"))
+                ),
+                (2, refused.to_string())
+            );
+            for ran in [&ran, &json] {
+                let all = format!("{}{}", ran.out, ran.err);
+                for word in ["update-ref", "verify", "remotes", "the register cannot"] {
+                    assert!(!all.contains(word), "{name} {word}: {all}");
+                }
+            }
+            assert!(fs::exists(&pack).unwrap());
+            assert_eq!(planted.verify().status, 0, "{name}");
+        }
+    }
+}
+
+// REQ-INST-006, DECISIONS D96: the command that is advised there names every ref, also when the commit of one is only in the pack that
+// Git refused. By default Git stops at that ref. What `HEAD` is stands in the file that is named.
+#[test]
+fn the_refs_are_listed_beside_a_pack_that_has_the_commit_of_one() {
+    for program in gits() {
+        for name in [
+            "refs/heads/mine",
+            "refs/register/remotes/origin/ledger",
+            "HEAD",
+        ] {
+            let planted = Planted::new("sha1");
+            let store = &planted.store;
+            // A commit whose objects are in a pack alone, of which Git cannot make the index.
+            let files = [file("only/here", "text of nobody else\n")];
+            let commit = plant::commit(store, &files);
+            let of = commit.as_str();
+            let args = ["rev-list", "--objects", "--no-object-names", of];
+            let objects = git(store, &args);
+            let start = format!("{store}/objects/pack/pack");
+            git_with(store, &["pack-objects", "-q", &start], objects.as_bytes());
+            for id in objects.lines() {
+                fs::remove_file(file_of(store, id)).unwrap();
+            }
+            for entry in fs::read_dir(format!("{store}/objects/pack")).unwrap() {
+                let path = entry.unwrap().path();
+                if path.extension().unwrap() != "pack" {
+                    fs::remove_file(path).unwrap();
+                }
+            }
+            write(&format!("{store}/{name}"), format!("{of}\n").as_bytes());
+            let refs = everything(&format!("{store}/refs")).into_keys();
+            let refs = refs.filter(|path| path.is_file());
+            let refs = refs.map(|path| path.to_str().unwrap()[store.len() + 1..].to_string());
+            let refs: BTreeSet<String> = refs.collect();
+            assert_eq!(refs.len(), if name == "HEAD" { 3 } else { 4 });
+
+            let host = Counted::new(&planted.fixture, &program);
+            let run = |arguments: &[&str]| {
+                let mut machine = Disturbed::on(host.host());
+                let refusal = register_host::Output {
+                    status: 128,
+                    stdout: Vec::new(),
+                    stderr: b"fatal: Out of memory, malloc failed\n".to_vec(),
+                };
+                machine.answers = Some(("index-pack", refusal));
+                run_on(arguments, &mut machine)
+            };
+            let text = run(&["repair", "--nothing-running"]);
+            let json = run(&["repair", "--nothing-running", "--json"]);
+            let document = json.json();
+            let steps = document.get("steps").unwrap().as_array().unwrap();
+            let first = &steps[0].get("remaining").unwrap().as_array().unwrap()[0];
+            let advice = first.get("advice").unwrap().as_str().unwrap();
+            for (status, said) in [(text.status, remains(&text)[0]), (json.status, advice)] {
+                assert_eq!(status, 2, "{name}: {said}");
+                let (before, _) = said.split_once("' lists the refs").unwrap();
+                let (_, command) = before.rsplit_once("'git ").unwrap();
+                let listed = std::process::Command::new("/bin/sh")
+                    .envs([crate::support::ceiling()])
+                    .args(["-c", &format!("'{}' {command}", program.display())])
+                    .output()
+                    .unwrap();
+                assert!(listed.status.success(), "{name}: {command}: {listed:?}");
+                let listed = String::from_utf8(listed.stdout).unwrap();
+                let listed: BTreeSet<String> = listed.lines().map(str::to_string).collect();
+                assert_eq!(listed, refs, "{name}");
+                let head = format!("{:?}", format!("{store}/HEAD"));
+                assert!(
+                    said.contains(&format!("the file {head} says what `HEAD` is")),
+                    "{said}"
+                );
+            }
+        }
+    }
+}
+
+// REQ-INST-006, DECISIONS D96: nothing needs the pack, and it could not be removed. Then nobody is told that something needs it.
+#[test]
+fn a_refused_pack_that_cannot_be_removed_is_needed_by_nobody() {
+    let planted = Planted::new("sha1");
+    let pack = refused_pack(&planted);
+    let mut machine = Disturbed::new(&planted.fixture.code);
+    machine.keeps = Some(".pack");
+    let ran = run_on(&["repair", "--nothing-running"], &mut machine);
+    assert_eq!(ran.status, 2, "{}", ran.out);
+    assert!(fs::exists(&pack).unwrap());
+    let left = remains(&ran);
+    assert!(left[0].contains("and Git cannot make one"), "{}", ran.out);
+    assert!(left[0].contains("; the pack stays; "), "{}", ran.out);
+    assert!(!ran.out.contains("whole without it"), "{}", ran.out);
+    let problem = "not all of the store could be tidied";
+    assert!(
+        left.iter().any(|line| line.starts_with(problem)),
+        "{}",
+        ran.out
+    );
+}
+
+// REQ-INST-006, REQ-STORE-007, DECISIONS D80 and D96: that Git could not be asked says as little about what is in the pack.
+#[test]
+fn beside_a_pack_that_git_was_not_asked_about_nothing_is_called_missing() {
+    let planted = Planted::new("sha1");
+    let pack = lose_index(&planted);
+    for arguments in [&["repair"][..], &["repair", "--nothing-running"]] {
+        let mut machine = Disturbed::new(&planted.fixture.code);
+        machine.refuses = Some("index-pack");
+        let ran = run_on(arguments, &mut machine);
+        assert_eq!(ran.status, 2, "{}", ran.out);
+        for word in ["missing", "update-ref", "from a copy"] {
+            assert!(!ran.out.contains(word), "{word}: {}", ran.out);
+        }
+        let sessions =
+            "none is known to be wrong; 2 sessions cannot be read while a pack has no index";
+        assert_eq!(says(&ran, "sessions"), sessions);
+        let asked = "it was not found out whether Git can make one";
+        assert!(ran.out.contains(asked), "{}", ran.out);
+        assert!(fs::exists(&pack).unwrap());
+    }
+}
+
+// REQ-INST-006, DECISIONS D80: every object has a single copy too, so the register is whole beside a pack that waits. The pack
+// keeps the store from being packed, and one line about it is enough.
+#[test]
+fn a_pack_that_waits_is_named_once() {
+    for file in ["gc.pid", GC_LOCK] {
+        let planted = Planted::new("sha1");
+        let pack = lose_index_beside_copies(&planted);
+        write(&format!("{}/{file}", planted.store), b"1 another-machine");
+        let mut machine = Disturbed::new(&planted.fixture.code);
+        machine.now = register_host::Host::now(&crate::real(&planted.fixture.code));
+        let ran = run_on(&["repair"], &mut machine);
+        assert_eq!((ran.status, says(&ran, "sessions")), (2, "all valid"));
+        let packing = "not done, because a pack has no index";
+        assert_eq!(says(&ran, "packing"), packing);
+        let [waits] = remains(&ran)[..] else {
+            panic!("{file}: {}", ran.out)
+        };
+        let in_store = pack.rsplit_once("/objects/").unwrap().1;
+        assert!(waits.contains(in_store) && waits.contains(file), "{waits}");
     }
 }
 
@@ -911,52 +1572,101 @@ fn a_store_with_two_packs_is_packed_once() {
     assert_eq!(says(&ran, "packing"), "packed 0 single objects and 2 packs");
 }
 
-// REQ-INST-006, ARCHITECTURE section 5.1: the files of a killed `git gc`, each of which makes the next one refuse. `repair`
-// removes them and packs. Without locks it does so on the word of a person.
+// REQ-INST-006, ARCHITECTURE section 5.1, DECISIONS D76 and D89: the files of a killed `git gc`. Git takes a `gc.pid` over by
+// itself, or refuses, and nobody of ours removes it, on nobody's word. It never gets past a `gc.pid.lock`: `repair` names that
+// one, with and without locks, and removes it when a person says that nothing is running.
 #[test]
 fn after_a_killed_gc_the_store_is_packed_again() {
-    // As Git writes it. Of a process on another machine it cannot know whether it is alive, so it refuses.
+    // As Git writes it. Of a process on another machine it cannot know whether it is alive, so it refuses for 12 hours.
     let pid = "1 another-machine";
     let part = "objects/pack/.tmp-7-pack-1.pack";
-    for (path, content) in [("gc.pid", pid.as_bytes()), ("gc.pid.lock", b"")] {
+    for (path, content, has_locks) in [
+        ("gc.pid", pid, true),
+        ("gc.pid", pid, false),
+        (GC_LOCK, "", true),
+        (GC_LOCK, "", false),
+    ] {
         let planted = Planted::new("sha1");
-        let leave = || {
-            write(&format!("{}/{path}", planted.store), content);
-            write(&format!("{}/{part}", planted.store), b"PACK");
-        };
-        let gc = || {
-            std::process::Command::new("git")
-                .envs([crate::support::ceiling()])
-                .args(["-C", &planted.store, "gc", "--quiet"])
-                .output()
-                .unwrap()
-        };
-        leave();
-        assert!(!gc().status.success(), "{path} stops no gc");
+        let file = format!("{}/{path}", planted.store);
+        write(&file, content.as_bytes());
+        write(&format!("{}/{part}", planted.store), b"PACK");
+        let gc = std::process::Command::new("git")
+            .envs([crate::support::ceiling()])
+            .args(["-C", &planted.store, "gc", "--quiet"])
+            .output()
+            .unwrap();
+        assert!(!gc.status.success(), "{path} stops no gc");
         let run = |arguments: &[&str]| {
             let mut machine = Disturbed::new(&planted.fixture.code);
             machine.now = register_host::Host::now(&crate::real(&planted.fixture.code));
-            machine.without_locks = true;
+            machine.without_locks = !has_locks;
             run_on(arguments, &mut machine)
         };
         let ran = run(&["repair"]);
         assert_eq!((ran.status, says(&ran, "packing")), (2, "not done"));
-        assert!(
-            remains(&ran)[0].starts_with("1 lock, 1 unfinished file from"),
-            "{}",
-            ran.out
-        );
-        let ran = run(&["repair", "--nothing-running"]);
-        assert_eq!(ran.status, 0, "{}", ran.out);
-        assert!(says(&ran, "packing").starts_with("packed "), "{}", ran.out);
+        let left = remains(&ran);
+        match has_locks {
+            true => assert_eq!(says(&ran, "leftovers"), "removed 1 unfinished file"),
+            false => assert!(left[0].starts_with("1 unfinished file from"), "{}", ran.out),
+        }
+        let named = format!("cannot be packed while the file {file:?} is there");
+        assert_eq!(left.len(), 1 + usize::from(!has_locks), "{}", ran.out);
+        let said = left[left.len() - 1];
+        assert!(said.contains(&named), "{}", ran.out);
+        let is_person = said.ends_with("run 'gitregister repair --nothing-running'");
+        assert_eq!(is_person, path == GC_LOCK, "{}", ran.out);
+        assert_eq!(fs::read_to_string(&file).unwrap(), content);
 
-        plant::object(&planted.store, "blob", b"another");
-        leave();
-        let ran = repairs(&planted.fixture, &["repair"]);
-        assert_eq!(says(&ran, "leftovers"), "removed 1 lock, 1 unfinished file");
-        assert!(says(&ran, "packing").starts_with("packed "), "{}", ran.out);
-        assert!(gc().status.success());
+        let ran = run(&["repair", "--nothing-running"]);
+        if path == GC_LOCK {
+            assert_eq!(ran.status, 0, "{}", ran.out);
+            assert!(says(&ran, "leftovers").starts_with("removed 1 lock"));
+        } else {
+            assert_eq!((ran.status, says(&ran, "packing")), (2, "not done"));
+            assert_eq!(remains(&ran).len(), 1, "{}", ran.out);
+            assert!(remains(&ran)[0].contains(&named), "{}", ran.out);
+            assert_eq!(fs::read_to_string(&file).unwrap(), content);
+            // Older than 12 hours.
+            let old = SystemTime::now() - Duration::from_secs(13 * 3_600);
+            let opened = fs::File::options().write(true).open(&file).unwrap();
+            opened.set_modified(old).unwrap();
+            let ran = run(&["repair"]);
+            assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{}", ran.out);
+            assert!(says(&ran, "packing").starts_with("packed "), "{}", ran.out);
+        }
+        assert!(!fs::exists(&file).unwrap());
+        assert_eq!(run(&["repair"]).out, NOTHING);
     }
+}
+
+// REQ-INST-006, ARCHITECTURE section 5.1: the store is packed, and the file of a `git gc` is all that is there. Git is asked
+// all the same, so that it takes over the file of a process that has ended, and that the other one is named.
+#[test]
+fn a_file_of_a_gc_alone_is_not_passed_over() {
+    let planted = Planted::new("sha1");
+    repairs(&planted.fixture, &["repair"]);
+    let file = |name: &str| format!("{}/{name}", planted.store);
+    // It names no process.
+    write(&file("gc.pid"), b"garbage");
+    repairs(&planted.fixture, &["repair"]);
+    assert!(!fs::exists(file("gc.pid")).unwrap());
+
+    write(&file(GC_LOCK), b"");
+    let ran = planted.fixture.run(&["repair"]);
+    assert_eq!((ran.status, says(&ran, "packing")), (2, "not done"));
+    assert!(remains(&ran)[0].contains(&file(GC_LOCK)), "{}", ran.out);
+    let ran = repairs(&planted.fixture, &["repair", "--nothing-running"]);
+    assert_eq!(says(&ran, "leftovers"), "removed 1 lock");
+    assert!(!fs::exists(file(GC_LOCK)).unwrap());
+
+    // Where objects are missing nothing is packed, and it is named too.
+    write(&file(GC_LOCK), b"");
+    let missing = format!("{}\n", "1".repeat(40));
+    fs::write(file(LEDGER_REF), missing).unwrap();
+    let ran = planted.fixture.run(&["repair"]);
+    assert!(says(&ran, "packing").starts_with("not done, because objects are missing"));
+    let named = remains(&ran).join("\n");
+    assert!(named.contains(&file(GC_LOCK)), "{}", ran.out);
 }
 
 // REQ-INST-006: a store in good order is only read. Not even an empty plan goes to it.
@@ -1420,4 +2130,830 @@ fn a_pause_is_no_failure() {
     assert_eq!((ran.status, ran.out.as_str()), (0, NOTHING));
     assert_eq!(fixture.run(&["verify"]).status, 0);
     assert!(everything(&format!("{}/state", fixture.register())) == state);
+}
+
+/// How a file of a single object is damaged. The first four are no object any more: Git finds nothing in them.
+const NO_OBJECT: [Harm; 4] = [Harm::Empty, Harm::Other, Harm::Start, Harm::Zeros];
+/// Git takes these for the object until it reads them to their end.
+const CUT: [Harm; 2] = [Harm::End, Harm::Half];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Harm {
+    Empty,
+    Other,
+    /// The first 8 bytes alone.
+    Start,
+    /// Zeros from the 12th byte on.
+    Zeros,
+    /// Without the last 4 bytes.
+    End,
+    Half,
+}
+
+/// What a file has in it when it is damaged in this way.
+fn harmed(whole: &[u8], harm: Harm) -> Vec<u8> {
+    let mut bytes = whole.to_vec();
+    match harm {
+        Harm::Empty => bytes.clear(),
+        Harm::Other => bytes = b"no object at all".to_vec(),
+        Harm::Start => bytes.truncate(8),
+        Harm::Zeros => bytes.iter_mut().skip(12).for_each(|byte| *byte = 0),
+        Harm::End => bytes.truncate(whole.len() - 4),
+        Harm::Half => bytes.truncate(whole.len() / 2),
+    }
+    bytes
+}
+
+/// Damages the file of a single object, which is read-only, and gives what is in it now.
+fn harm(path: &str, harm: Harm) -> Vec<u8> {
+    let bytes = harmed(&fs::read(path).unwrap(), harm);
+    put(path, &bytes);
+    bytes
+}
+
+/// Puts a file in the place of the one of a single object, if one is there.
+fn put(path: &str, bytes: &[u8]) {
+    let _ = fs::remove_file(path);
+    write(path, bytes);
+}
+
+/// What `zlib` makes of a text that it does not make smaller.
+fn stored(text: &[u8]) -> Vec<u8> {
+    let length = u16::try_from(text.len()).unwrap();
+    let (mut low, mut high) = (1u32, 0u32);
+    for byte in text {
+        low = (low + u32::from(*byte)) % 65_521;
+        high = (high + low) % 65_521;
+    }
+    let mut bytes = vec![0x78, 0x01, 0x01];
+    bytes.extend(length.to_le_bytes());
+    bytes.extend((!length).to_le_bytes());
+    bytes.extend(text);
+    bytes.extend((high << 16 | low).to_be_bytes());
+    bytes
+}
+
+/// Numbers that look random and are the same each time.
+struct Rng(u64);
+
+impl Rng {
+    fn below(&mut self, bound: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        usize::try_from((self.0 >> 16) % u64::try_from(bound).unwrap()).unwrap()
+    }
+
+    fn pick<T: Copy>(&mut self, choices: &[T]) -> T {
+        choices[self.below(choices.len())]
+    }
+}
+
+/// Where the second copy of each object is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Second {
+    Pack,
+    PackWithoutIndex,
+    /// In a pack with a file that keeps it.
+    Kept,
+}
+
+const SECOND: [Second; 3] = [Second::Pack, Second::PackWithoutIndex, Second::Kept];
+
+/// A store in which each object that a ref needs is there twice: as a single one and in one pack.
+struct Twice {
+    planted: Planted,
+    /// The path of the pack without its ending.
+    pack: String,
+    /// The objects, each with the place in the pack at which it begins.
+    objects: Vec<(String, usize)>,
+}
+
+impl Twice {
+    fn new(planted: Planted, second: Second) -> Twice {
+        let store = &planted.store;
+        git(store, &["repack", "-a", "-d", "-q"]);
+        let entries = fs::read_dir(format!("{store}/objects/pack")).unwrap();
+        let mut paths = entries.map(|entry| entry.unwrap().path());
+        let pack = paths.find(|path| path.extension().unwrap() == "pack");
+        let pack = pack.unwrap().with_extension("");
+        let pack = pack.to_str().unwrap().to_string();
+        let listed = git(store, &["verify-pack", "-v", &format!("{pack}.idx")]);
+        let objects = listed.lines().filter_map(|line| {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            let is_object = ["blob", "tree", "commit"].contains(words.get(1)?);
+            is_object.then(|| (words[0].to_string(), words[4].parse().unwrap()))
+        });
+        let objects = objects.collect();
+        let ends: Vec<&str> = [".pack", ".idx", ".rev"]
+            .into_iter()
+            .filter(|end| fs::exists(format!("{pack}{end}")).unwrap())
+            .collect();
+        for end in &ends {
+            fs::rename(format!("{pack}{end}"), planted.fixture.dir.at(end)).unwrap();
+        }
+        let bytes = fs::read(planted.fixture.dir.at(".pack")).unwrap();
+        git_with(store, &["unpack-objects", "-q"], &bytes);
+        for end in &ends {
+            if second != Second::PackWithoutIndex || *end == ".pack" {
+                fs::rename(planted.fixture.dir.at(end), format!("{pack}{end}")).unwrap();
+            }
+        }
+        if second == Second::Kept {
+            write(&format!("{pack}.keep"), b"");
+        }
+        Twice {
+            planted,
+            pack,
+            objects,
+        }
+    }
+
+    fn single(&self, object: usize) -> String {
+        file_of(&self.planted.store, &self.objects[object].0)
+    }
+
+    /// Damages the copy in the pack.
+    fn harm_in_pack(&self, object: usize) {
+        let path = format!("{}.pack", self.pack);
+        let mut bytes = fs::read(&path).unwrap();
+        let at = self.objects[object].1 + 5;
+        bytes[at..at + 4].iter_mut().for_each(|byte| *byte ^= 0xff);
+        put(&path, &bytes);
+    }
+
+    /// Whether a copy of the object is whole, among the single ones or in a pack.
+    fn has_whole(&self, object: usize) -> bool {
+        let id = &self.objects[object].0;
+        let format = match id.len() {
+            40 => "sha1",
+            _ => "sha256",
+        };
+        let other = self.planted.fixture.dir.at("alone.git");
+        let from = format!("{}/objects", self.planted.store);
+        [&id[..2], "pack"].into_iter().any(|part| {
+            let _ = fs::remove_dir_all(&other);
+            let init = [
+                "init",
+                "-q",
+                "--bare",
+                &format!("--object-format={format}"),
+                &other,
+            ];
+            git(&self.planted.store, &init);
+            let part_of = format!("{from}/{part}");
+            if fs::exists(&part_of).unwrap() {
+                copy(&part_of, &format!("{other}/objects/{part}"));
+            }
+            let pack = self.pack.rsplit_once('/').unwrap().1;
+            let pack = format!("{other}/objects/pack/{pack}");
+            let has = |end: &str| fs::exists(format!("{pack}{end}")).unwrap();
+            if has(".pack") && !has(".idx") {
+                git(&other, &["index-pack", &format!("{pack}.pack")]);
+            }
+            let mut read = std::process::Command::new("git");
+            read.args([&format!("--git-dir={other}"), "cat-file", "-t", id]);
+            read.env_remove("GIT_DIR").envs([crate::support::ceiling()]);
+            let kind = read.output().unwrap();
+            let kind = String::from_utf8(kind.stdout).unwrap();
+            let mut read = std::process::Command::new("git");
+            read.args([&format!("--git-dir={other}"), "cat-file", kind.trim(), id]);
+            read.env_remove("GIT_DIR").envs([crate::support::ceiling()]);
+            !kind.is_empty() && read.output().unwrap().status.success()
+        })
+    }
+}
+
+/// The file that a single object has.
+fn file_of(store: &str, id: &str) -> String {
+    format!("{store}/objects/{}/{}", &id[..2], &id[2..])
+}
+
+/// Every object that a ref needs.
+fn needed(store: &str) -> Vec<String> {
+    let args = ["rev-list", "--objects", "--no-object-names", "--all"];
+    git(store, &args).lines().map(str::to_string).collect()
+}
+
+/// Runs a command with this Git. Gives what it said and the commands of Git.
+fn with_git(
+    planted: &Planted,
+    program: &std::path::Path,
+    arguments: &[&str],
+) -> (Ran, Vec<String>) {
+    let mut machine = Disturbed::on(Counted::new(&planted.fixture, program).host());
+    let ran = run_on(arguments, &mut machine);
+    let commands = std::mem::take(&mut machine.git);
+    (ran, commands)
+}
+
+/// One repair with this Git puts everything in order, and `verify` finds nothing.
+#[track_caller]
+fn is_whole_after_one(planted: &Planted, program: &std::path::Path, what: &str) -> Ran {
+    let ran = with_git(planted, program, &["repair"]).0;
+    let program = program.display();
+    assert_eq!(ran.status, 0, "{what}, {program}: {}", ran.out);
+    assert!(remains(&ran).is_empty(), "{what}: {}", ran.out);
+    let checked = planted.verify();
+    assert_eq!(checked.status, 0, "{what}, {program}: {}", checked.out);
+    ran
+}
+
+// REQ-INST-006, REQ-STORE-007, DECISIONS D96 point 7: what is damaged once and whole once is whole after one repair. With more
+// damages at once, also some that leave nothing whole, no object that a ref needs loses its last whole copy.
+// model: Store.OneRepairIsEnough, Store.WhatIsNeededIsNeverDeleted
+#[test]
+fn what_has_one_whole_copy_is_whole_after_one_repair() {
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let ways = [NO_OBJECT.as_slice(), &CUT].concat();
+    for (at, program) in gits().iter().enumerate() {
+        for second in SECOND {
+            let format = ["sha1", "sha256"][(at + second as usize) % 2];
+            let twice = Twice::new(Planted::new(format), second);
+            let register = twice.planted.fixture.register();
+            let start = twice.planted.fixture.dir.at("start");
+            copy(&register, &start);
+            // One damage, twice in each kind of copy.
+            for number in 0..4 {
+                copy(&start, &register);
+                let object = rng.below(twice.objects.len());
+                let what = if number % 2 == 0 || second == Second::PackWithoutIndex {
+                    let way = rng.pick(&ways);
+                    harm(&twice.single(object), way);
+                    format!("{second:?}, object {object}, {way:?}")
+                } else {
+                    twice.harm_in_pack(object);
+                    format!("{second:?}, object {object}, in the pack")
+                };
+                is_whole_after_one(&twice.planted, program, &what);
+            }
+            // Up to five, and one object in three has no whole copy then.
+            for _ in 0..2 {
+                copy(&start, &register);
+                let mut what = format!("{second:?}");
+                for _ in 0..=rng.below(5) {
+                    let object = rng.below(twice.objects.len());
+                    let kind = rng.below(6);
+                    if kind < 4 {
+                        let way = rng.pick(&ways);
+                        harm(&twice.single(object), way);
+                        what.push_str(&format!("; {object} {way:?}"));
+                    }
+                    if kind > 2 && second != Second::PackWithoutIndex {
+                        twice.harm_in_pack(object);
+                        what.push_str(&format!("; {object} in the pack"));
+                    }
+                }
+                let whole: Vec<bool> = (0..twice.objects.len())
+                    .map(|object| twice.has_whole(object))
+                    .collect();
+                let (ran, _) = with_git(&twice.planted, program, &["repair"]);
+                for (object, was_whole) in whole.iter().enumerate() {
+                    let is_there = !was_whole || twice.has_whole(object);
+                    assert!(is_there, "{what}: object {object} is gone: {}", ran.out);
+                }
+                let is_whole = whole.iter().all(|whole| *whole);
+                assert_eq!(ran.status == 0, is_whole, "{what}: {}", ran.out);
+            }
+        }
+    }
+}
+
+// REQ-INST-006, REQ-STORE-007, DECISIONS D96 points 7 and 8: there is no whole copy of an object that a ref needs. What is left of
+// it stays as it is and is named, and no ref is given up for it. A file with nothing in it is nothing that is left.
+// model: Store.TheLastTraceStays
+#[test]
+fn what_is_left_of_a_needed_object_stays() {
+    let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+    for (at, program) in gits().iter().enumerate() {
+        let format = ["sha1", "sha256"][at % 2];
+        let twice = Twice::new(Planted::new(format), Second::Pack);
+        let register = twice.planted.fixture.register();
+        let start = twice.planted.fixture.dir.at("start");
+        copy(&register, &start);
+        for (number, way) in [NO_OBJECT.as_slice(), &CUT]
+            .concat()
+            .into_iter()
+            .enumerate()
+        {
+            copy(&start, &register);
+            let object = rng.below(twice.objects.len());
+            if number % 2 == 0 {
+                twice.harm_in_pack(object);
+            } else {
+                for end in ["pack", "idx", "rev"] {
+                    let _ = fs::remove_file(format!("{}.{end}", twice.pack));
+                }
+            }
+            let path = twice.single(object);
+            let bytes = harm(&path, way);
+            let what = format!("object {object}, {way:?}, {number}");
+            for _ in 0..2 {
+                let (ran, _) = with_git(&twice.planted, program, &["repair"]);
+                assert_eq!(ran.status, 2, "{what}: {}", ran.out);
+                if way == Harm::Empty {
+                    assert!(!fs::exists(&path).unwrap(), "{what}: {}", ran.out);
+                    continue;
+                }
+                assert_eq!(fs::read(&path).unwrap(), bytes, "{what}: {}", ran.out);
+                let named = remains(&ran).join("\n");
+                let is_named = named.contains(&format!("move {path:?} out of the store"));
+                assert!(is_named, "{what}: {}", ran.out);
+                for word in ["update-ref", "import", "copy of the register"] {
+                    assert!(!named.contains(word), "{what}: {}", ran.out);
+                }
+            }
+        }
+    }
+}
+
+// REQ-INST-006, REQ-STORE-007, DECISIONS D96 point 7: no Git writes a blob or a tree again whose name a file has, whatever is in it.
+// So such a file goes before the repair writes.
+// model: Store.RefsNameWhatIsThere
+#[test]
+fn an_empty_file_is_gone_before_repair_writes() {
+    for program in gits() {
+        let mut planted = Planted::new("sha1");
+        let before: BTreeSet<String> = needed(&planted.store).into_iter().collect();
+        let old = planted.head.as_str().to_string();
+        let half = half_done(&mut planted, 1);
+        let now: BTreeSet<String> = needed(&planted.store).into_iter().collect();
+        let register = planted.fixture.register();
+        let start = planted.fixture.dir.at("start");
+        copy(&register, &start);
+        // The entry, and the trees above it.
+        let written: Vec<&String> = before.difference(&now).filter(|id| **id != old).collect();
+        assert!(written.len() > 2);
+        for id in written {
+            for way in [Harm::Empty, Harm::Other] {
+                copy(&start, &register);
+                let path = file_of(&planted.store, id);
+                harm(&path, way);
+                let ran = is_whole_after_one(&planted, &program, &format!("{id} {way:?}"));
+                let done = "completed 1 capture, which had no entry in the ledger";
+                assert_eq!(says(&ran, "captures"), done);
+                let removed = says(&ran, "leftovers");
+                assert_eq!(removed, "removed 1 damaged file", "{}", ran.out);
+                assert!(ledger_paths(&planted.store).contains(&half.path().to_string()));
+            }
+        }
+    }
+}
+
+// REQ-INST-006, REQ-STORE-007, DECISIONS D96 point 7: beside a file that is no object the newer Git does not pack.
+// model: Store.OneRepairIsEnough
+#[test]
+fn a_file_that_is_no_object_goes_before_the_gc() {
+    for program in gits() {
+        for way in NO_OBJECT {
+            for is_needed in [true, false] {
+                let planted = Planted::new("sha1");
+                let copy = single_transcript(&planted);
+                let whole = fs::read(&copy).unwrap();
+                git(&planted.store, &["repack", "-a", "-d", "-q"]);
+                let path = match is_needed {
+                    true => copy,
+                    false => file_of(&planted.store, &"12".repeat(20)),
+                };
+                put(&path, &harmed(&whole, way));
+                let what = format!("{way:?}, needed: {is_needed}");
+                let ran = is_whole_after_one(&planted, &program, &what);
+                let removed = says(&ran, "leftovers");
+                assert_eq!(removed, "removed 1 damaged file", "{what}: {}", ran.out);
+                assert!(!fs::exists(&path).unwrap(), "{what}");
+            }
+        }
+    }
+}
+
+// REQ-INST-006, DECISIONS D96 point 7: Git stops at a file whose first bytes name no kind of object. That is no proof of
+// anything, so the file stays, and is named. The names after it are asked all the same.
+#[test]
+fn a_file_at_which_git_stops_stays_and_is_named() {
+    for program in gits() {
+        for is_needed in [true, false] {
+            let planted = Planted::new("sha1");
+            let copy = single_transcript(&planted);
+            git(&planted.store, &["repack", "-a", "-d", "-q"]);
+            let path = match is_needed {
+                true => copy,
+                false => file_of(&planted.store, &"12".repeat(20)),
+            };
+            let bytes = stored(b"blnb 5\0hello");
+            put(&path, &bytes);
+            // One before it and one after it in the order of the names.
+            let others = ["00", "ff"].map(|two| file_of(&planted.store, &two.repeat(20)));
+            others.iter().for_each(|other| put(other, b"garbage"));
+            for turn in 0..2 {
+                let (ran, _) = with_git(&planted, &program, &["repair"]);
+                if is_needed && !fs::exists(&path).unwrap() {
+                    // The older Git reads the pack first and never the file, and takes away what a pack has.
+                    assert_ne!(program, gits()[0]);
+                    assert_eq!((ran.status, remains(&ran).len()), (0, 0), "{}", ran.out);
+                    assert_eq!(planted.verify().status, 0);
+                    write(&path, &bytes);
+                    break;
+                }
+                assert_eq!(ran.status, 2, "{}", ran.out);
+                let done = ["removed 2 damaged files", "none to remove"][turn];
+                assert_eq!(says(&ran, "leftovers"), done, "{}", ran.out);
+                let named = remains(&ran).join("\n");
+                assert!(named.contains(&format!("{path:?}")), "{}", ran.out);
+                assert!(!named.contains("update-ref"), "{}", ran.out);
+                assert_eq!(fs::read(&path).unwrap(), bytes);
+                assert!(!others.iter().any(|other| fs::exists(other).unwrap()));
+            }
+            fs::rename(&path, planted.fixture.dir.at("out of the store")).unwrap();
+            is_whole_after_one(&planted, &program, "without the file");
+        }
+    }
+}
+
+// REQ-INST-006, DECISIONS D96 point 7: the audit's case. The newer Git reads the single copy first, which was cut, and a pack
+// has the object whole.
+// model: Store.RepairSaysInOrderOnlyWhenItIs
+#[test]
+fn a_cut_copy_is_put_right_by_one_repair() {
+    let name = session_ref(session(1).id().as_str()).unwrap();
+    for program in gits() {
+        for way in CUT {
+            for file in ["/manifest", "format", "ledger"] {
+                let mut planted = Planted::new("sha1");
+                let half = half_done(&mut planted, 1);
+                let of = match file {
+                    "ledger" => format!("{LEDGER_REF}:format"),
+                    file => {
+                        let inside = ["ls-tree", "-r", "--name-only", &name];
+                        let inside = git(&planted.store, &inside);
+                        let path = inside.lines().find(|path| path.ends_with(file));
+                        format!("{name}:{}", path.unwrap())
+                    }
+                };
+                let id = git(&planted.store, &["rev-parse", &of]);
+                let path = file_of(&planted.store, id.trim_end());
+                let whole = fs::read(&path).unwrap();
+                git(&planted.store, &["repack", "-a", "-d", "-q"]);
+                put(&path, &harmed(&whole, way));
+                let ran = is_whole_after_one(&planted, &program, &format!("{file} {way:?}"));
+                assert_eq!(
+                    says(&ran, "captures"),
+                    "completed 1 capture, which had no entry in the ledger"
+                );
+                assert_eq!(says(&ran, "sessions"), "all valid");
+                assert!(ledger_paths(&planted.store).contains(&half.path().to_string()));
+            }
+        }
+    }
+}
+
+// REQ-INST-006, REQ-STORE-007, DECISIONS D96 point 5: the copies in the pack are damaged and the single ones are whole. What goes
+// by the names in a pack takes the whole ones away.
+// model: Store.WhatIsNeededIsNeverDeleted
+#[test]
+fn a_damaged_pack_beside_whole_copies_loses_nothing() {
+    for program in gits() {
+        let twice = Twice::new(Planted::new("sha1"), Second::Pack);
+        for object in 0..twice.objects.len() {
+            twice.harm_in_pack(object);
+        }
+        // Something for the question to find, beside which the packs are asked.
+        put(&file_of(&twice.planted.store, &"12".repeat(20)), b"");
+        is_whole_after_one(&twice.planted, &program, "every object");
+        assert_eq!(needed(&twice.planted.store).len(), twice.objects.len());
+    }
+}
+
+// REQ-INST-006, REQ-STORE-007, DECISIONS D96 point 9: Git leaves out by name what a kept pack has, unless it is told to read it.
+// Where the copy there is the damaged one, the whole one would go.
+// model: Store.RefsNameWhatIsThere, Store.WhatIsNeededIsNeverDeleted
+#[test]
+fn a_kept_pack_costs_no_whole_copy() {
+    for program in gits() {
+        let twice = Twice::new(Planted::new("sha1"), Second::Kept);
+        for object in 0..twice.objects.len() {
+            twice.harm_in_pack(object);
+        }
+        is_whole_after_one(&twice.planted, &program, "every object");
+        assert!(fs::exists(format!("{}.keep", twice.pack)).unwrap());
+        repairs(&twice.planted.fixture, &["repair"]);
+    }
+}
+
+// REQ-STORE-007, DECISIONS D96 point 9: the same word is given to the `gc` of a drain.
+#[test]
+fn the_gc_of_a_drain_reads_what_a_kept_pack_has_too() {
+    let fixture = Fixture::with_store("sha1");
+    let transcript = fixture.place("p/s.jsonl", CLAUDE);
+    fixture.stop(1, &claude(CLAUDE_ID), &transcript);
+    let mut machine = Disturbed::new(&fixture.code);
+    fixture.drain_with(&mut machine);
+    let packs = machine
+        .git
+        .iter()
+        .filter(|command| command.contains(" gc "));
+    let packs: Vec<&String> = packs.collect();
+    let [pack] = packs[..] else {
+        panic!("{:?}", machine.git)
+    };
+    assert!(pack.contains("-c repack.packKeptObjects=true"), "{pack}");
+}
+
+// REQ-INST-006, REQ-STORE-007: a ref names nothing. Every object that is there is there afterwards, and also what Git cannot
+// be asked about any more stays.
+// model: Store.WhatIsNeededIsNeverDeleted
+#[test]
+fn a_ref_that_leads_nowhere_costs_nothing() {
+    let nothing = "2".repeat(40);
+    let one = session_ref(session(1).id().as_str()).unwrap();
+    for program in gits() {
+        for name in ["refs/heads/mine", "HEAD", LEDGER_REF, &one] {
+            for content in [&nothing[..], "garbage"] {
+                if (name, content) == ("HEAD", "garbage") {
+                    // To Git that is no repository.
+                    continue;
+                }
+                let planted = Planted::new("sha1");
+                let objects = left(&planted.fixture).2;
+                let odd = file_of(&planted.store, &"12".repeat(20));
+                put(&odd, b"garbage");
+                let file = format!("{}/{name}", planted.store);
+                write(&file, format!("{content}\n").as_bytes());
+                let (ran, commands) = with_git(&planted, &program, &["repair"]);
+                assert_eq!(ran.status, 2, "{name}: {}", ran.out);
+                // Nobody can tell that nothing needs it.
+                assert!(ran.out.contains(&format!("{odd:?}")), "{name}: {}", ran.out);
+                assert_eq!(fs::read(&odd).unwrap(), b"garbage", "{name}");
+                // Git would stop, whoever made the ref.
+                let packs = commands.iter().any(|command| command.contains(" gc "));
+                assert!(!packs, "{name}, {content}: {commands:?}");
+                fs::remove_file(&odd).unwrap();
+                fs::remove_file(&file).unwrap();
+                write(
+                    &format!("{}/HEAD", planted.store),
+                    b"ref: refs/heads/none\n",
+                );
+                let now = left(&planted.fixture).2;
+                assert!(objects.iter().all(|object| now.contains(object)), "{name}");
+            }
+        }
+    }
+}
+
+// REQ-INST-006, DECISIONS D96 point 7: a `git gc` that stops at an object leaves a pack that is not finished, each time a new one.
+// model: Store.RepairLeavesNothingUnfinished
+#[test]
+fn a_gc_that_failed_leaves_no_unfinished_pack() {
+    for program in gits() {
+        for way in CUT {
+            let planted = Planted::new("sha1");
+            harm(&single_transcript(&planted), way);
+            for _ in 0..3 {
+                let (ran, commands) = with_git(&planted, &program, &["repair"]);
+                assert_eq!(ran.status, 2, "{way:?}: {}", ran.out);
+                let packs = commands.iter().filter(|command| command.contains(" gc "));
+                assert_eq!(packs.count(), 1, "{way:?}: {}", ran.out);
+                assert_eq!(says(&ran, "leftovers"), "none to remove");
+                let left = fs::read_dir(format!("{}/objects/pack", planted.store)).unwrap();
+                let left: Vec<_> = left.map(|entry| entry.unwrap().file_name()).collect();
+                assert!(left.is_empty(), "{way:?}: {left:?}");
+            }
+        }
+    }
+}
+
+// REQ-INST-006, DECISIONS D96 point 8: with the damaged file in its place an import writes nothing. So the file is what a person
+// is told to move, and only then the ref to delete and the file to import. Followed word by word, everything is in order.
+#[test]
+fn repair_names_the_damaged_file_and_not_the_ref() {
+    let name = session_ref(session(1).id().as_str()).unwrap();
+    for program in gits() {
+        for way in [Harm::Other, Harm::Zeros, Harm::End, Harm::Half] {
+            for file in ["/manifest", "/transcript"] {
+                let planted = Planted::new("sha1");
+                let inside = git(&planted.store, &["ls-tree", "-r", &name]);
+                let line = inside.lines().find(|line| line.ends_with(file));
+                let id = line.unwrap().split_whitespace().nth(2).unwrap();
+                harm(&file_of(&planted.store, id), way);
+                let what = format!("{file} {way:?}");
+
+                let (ran, _) = with_git(&planted, &program, &["repair"]);
+                assert_eq!(ran.status, 2, "{what}: {}", ran.out);
+                for word in ["update-ref", "import", "git fsck"] {
+                    assert!(!ran.out.contains(word), "{what}: {}", ran.out);
+                }
+                let json = with_git(&planted, &program, &["repair", "--json"]).0;
+                assert!(!json.out.contains("update-ref"), "{what}: {}", json.out);
+                // The one path that is to be moved.
+                let named = remains(&ran).join("\n");
+                let moved: Vec<&str> = named
+                    .split("move \"")
+                    .skip(1)
+                    .map(|rest| rest.split_once("\" out of the store").unwrap().0)
+                    .collect();
+                assert_eq!(moved, [file_of(&planted.store, id)], "{what}: {}", ran.out);
+                fs::rename(moved[0], planted.fixture.dir.at("moved")).unwrap();
+
+                let (ran, _) = with_git(&planted, &program, &["repair"]);
+                assert_eq!(ran.status, 2, "{what}: {}", ran.out);
+                // Both sessions have the same transcript.
+                let count = if file == "/transcript" { 2 } else { 1 };
+                assert_eq!(remains(&ran).len(), count, "{what}: {}", ran.out);
+                for remains in remains(&ran) {
+                    let command = for_import(remains);
+                    assert!(in_a_shell(command), "{command}");
+                }
+                is_whole_after_one(&planted, &program, &what);
+            }
+        }
+    }
+}
+
+// REQ-INST-006, DECISIONS D96 points 7 and 8: the file of a transcript is damaged, and so is the copy in the pack. A person who moved the
+// file out of the store was promised to hear what is lost. The size of such a transcript is right, so a look at that finds nothing.
+// Of a file whose object the pack has whole nobody says that it is lost.
+#[test]
+fn whoever_moved_the_damaged_file_out_hears_what_is_lost() {
+    let names = [1, 2].map(|number| session_ref(session(number).id().as_str()).unwrap());
+    for program in gits() {
+        let twice = Twice::new(Planted::new("sha1"), Second::Pack);
+        let planted = &twice.planted;
+        let place = |path: &str| {
+            let is_it = |id: &(String, usize)| path == file_of(&planted.store, &id.0);
+            twice.objects.iter().position(is_it).unwrap()
+        };
+        let lost = single_transcript(planted);
+        harm(&lost, Harm::End);
+        twice.harm_in_pack(place(&lost));
+        let whole_in_pack = single(planted, &format!("{LEDGER_REF}:format"));
+        harm(&whole_in_pack, Harm::End);
+
+        let (ran, _) = with_git(planted, &program, &["repair"]);
+        let left = remains(&ran);
+        assert_eq!(ran.status, 2, "{}", ran.out);
+        let packing = "not done, because Git stops at a damaged file";
+        assert_eq!(says(&ran, "packing"), packing, "{}", ran.out);
+        for word in ["whole copy", "update-ref", "import"] {
+            assert!(!ran.out.contains(word), "{word}: {}", ran.out);
+        }
+        // Both have the same transcript.
+        assert_eq!(says(&ran, "sessions"), "2 sessions not valid");
+        for name in &names {
+            let of = left.iter().find(|line| line.starts_with(name)).unwrap();
+            assert!(of.contains("/transcript: "), "{of}");
+            let first = "; see first what is said about the damaged file";
+            assert!(of.ends_with(first), "{of}");
+        }
+        for path in [&lost, &whole_in_pack] {
+            // The older Git reads the pack first, and never sees the second one.
+            if path == &lost || program == gits()[0] {
+                let file = format!("{path:?} is damaged and could not be put right");
+                assert!(left.iter().any(|line| line.starts_with(&file)), "{left:?}");
+            }
+            fs::rename(path, planted.fixture.dir.at("moved")).unwrap();
+        }
+
+        for json in [false, true] {
+            let arguments = &["repair", "--json"][..if json { 2 } else { 1 }];
+            let (ran, _) = with_git(planted, &program, arguments);
+            assert_eq!(ran.status, 2, "{}", ran.out);
+            // An import would write nothing: Git takes the copy in the pack for the object.
+            for word in ["update-ref", "import the file"] {
+                assert!(!ran.out.contains(word), "{}", ran.out);
+            }
+            let why =
+                "is damaged: Git finds 1 object in it that a ref of the store or its `HEAD` needs";
+            assert!(ran.out.contains(why), "{}", ran.out);
+            assert!(!ran.out.contains("damaged file"), "{}", ran.out);
+        }
+    }
+}
+
+// REQ-INST-006, DECISIONS D96: only the copy of a remote's ledger leads to nothing. Of that nothing else is said, so the packing says why
+// it was left out, and a person who does what is advised finds the ref. `verify` alone would find nothing.
+#[test]
+fn a_ref_of_a_remote_that_leads_nowhere_is_the_reason() {
+    for program in gits() {
+        let planted = Planted::new("sha1");
+        let name = "refs/register/remotes/origin/ledger";
+        let file = format!("{}/{name}", planted.store);
+        write(&file, format!("{}\n", "2".repeat(40)).as_bytes());
+        let (ran, _) = with_git(&planted, &program, &["repair"]);
+        assert_eq!(ran.status, 2, "{}", ran.out);
+        assert_eq!(says(&ran, "sessions"), "all valid");
+        let [reason] = remains(&ran)[..] else {
+            panic!("{}", ran.out)
+        };
+        let why = "Git cannot read 1 object that a ref of the store or its `HEAD` needs, and no whole copy is there";
+        let start = format!("the store cannot be packed, because {why}; run ");
+        assert!(reason.starts_with(&start), "{reason}");
+        assert!(!ran.out.contains("fsck") && !ran.out.contains("remotes"));
+        assert_eq!(planted.verify().status, 0);
+
+        let json = with_git(&planted, &program, &["repair", "--json"]).0;
+        let steps = json.json();
+        let steps = steps.get("steps").unwrap().as_array().unwrap();
+        let left = steps[5].get("remaining").unwrap().as_array().unwrap();
+        let member = |name: &str| left[0].get(name).unwrap().as_str().unwrap().to_string();
+        let said = format!("{}; {}", member("what"), member("advice"));
+        assert_eq!(said, *reason);
+
+        let (_, command) = reason.rsplit_once("'git ").unwrap();
+        let (command, _) = command.split_once("' lists the refs").unwrap();
+        let listed = std::process::Command::new("/bin/sh")
+            .envs([crate::support::ceiling()])
+            .args(["-c", &format!("'{}' {command} 2>&1", program.display())])
+            .output()
+            .unwrap();
+        let listed = String::from_utf8(listed.stdout).unwrap();
+        assert!(listed.contains(name), "{listed}");
+    }
+}
+
+// REQ-INST-006: the ledger can be read only after the store was packed, so the files that are compared with it are looked at again
+// then. What went at the first look is not forgotten.
+#[test]
+fn what_both_looks_removed_is_said() {
+    for program in gits() {
+        let planted = Planted::new("sha1");
+        let path = single(&planted, &format!("{LEDGER_REF}:format"));
+        let whole = fs::read(&path).unwrap();
+        git(&planted.store, &["repack", "-a", "-d", "-q"]);
+        put(&path, &harmed(&whole, Harm::End));
+        let fixture = Fixture::with_store("sha1");
+        fixture.imported(EXAMPLE);
+        let of_nobody = fs::read(fixture.state_file()).unwrap();
+        let state = format!("{}/state/captured", planted.fixture.register());
+        for (number, content) in [(3, b"garbage".to_vec()), (4, of_nobody)] {
+            let path = format!("{state}/{}", session(number).id().as_str());
+            write(&path, &content);
+        }
+        let ran = is_whole_after_one(&planted, &program, "the format");
+        let rest = "; a command that needs such a file makes it again";
+        // The older Git reads the pack first, and there is one look.
+        let expected = match program == gits()[0] {
+            true => format!("removed 1 file{rest}; then removed 1 file{rest}"),
+            false => format!("removed 2 files{rest}"),
+        };
+        assert_eq!(says(&ran, "caches"), expected);
+        assert_eq!(fs::read_dir(&state).unwrap().count(), 0);
+    }
+}
+
+// REQ-INST-006, REQ-STORE-007, DECISIONS D96 point 7: when Git cannot be asked, nothing goes and nothing is written.
+#[test]
+fn without_an_answer_about_the_single_files_a_repair_ends() {
+    for refused in ["Loose: git", "Packs: git"] {
+        let mut planted = Planted::new("sha1");
+        half_done(&mut planted, 1);
+        put(&file_of(&planted.store, &"12".repeat(20)), b"garbage");
+        let aside = format!("{}/events/failed/{}", planted.fixture.register(), name(1));
+        write(&aside, b"{}");
+        let before = everything(&planted.fixture.register());
+        let mut machine = Disturbed::new(&planted.fixture.code);
+        machine.refuses = Some(refused);
+        let ran = run_on(&["repair"], &mut machine);
+        assert_eq!(ran.status, 2, "{}", ran.out);
+        for step in ["captures", "caches", "sessions", "events", "packing"] {
+            assert!(says(&ran, step).starts_with("not looked at"), "{}", ran.out);
+        }
+        let [remains] = remains(&ran)[..] else {
+            panic!("{}", ran.out)
+        };
+        assert!(remains.contains("run this again"), "{remains}");
+        drop(machine);
+        let mut now = everything(&planted.fixture.register());
+        let mut before = before;
+        for files in [&mut now, &mut before] {
+            files.retain(|path, _| path.file_name().unwrap() != "lock");
+        }
+        assert!(now == before, "{refused}");
+        // The lock is free again.
+        planted.fixture.wait_for_lock();
+    }
+}
+
+// REQ-INST-006: a file that this program may not open can be whole, and Git calls it missing all the same.
+#[test]
+fn a_file_that_cannot_be_opened_stays_and_is_named() {
+    use std::os::unix::fs::PermissionsExt;
+    let planted = Planted::new("sha1");
+    let path = file_of(&planted.store, &"12".repeat(20));
+    put(&path, b"garbage");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o0)).unwrap();
+    if fs::read(&path).is_ok() {
+        return;
+    }
+    let ran = planted.fixture.run(&["repair"]);
+    assert_eq!(ran.status, 2, "{}", ran.out);
+    let named = remains(&ran).join("\n");
+    assert!(
+        named.contains(&format!("{path:?} cannot be read")),
+        "{}",
+        ran.out
+    );
+    assert!(named.contains("check its permissions"), "{}", ran.out);
+    assert!(fs::exists(&path).unwrap());
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    planted.fixture.wait_for_lock();
+    repairs(&planted.fixture, &["repair"]);
 }

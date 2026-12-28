@@ -87,6 +87,8 @@ struct Work {
     commit: CommitId,
     /// True when such a link counts on the remote too.
     on_remote: bool,
+    /// True when the remote has any link of the pair, also one that was withdrawn there.
+    is_known_there: bool,
 }
 
 /// How many sessions are looked at to say how many commits are pending: the session itself and the nearest above it. An
@@ -102,6 +104,10 @@ pub(super) struct View<'a> {
     work: BTreeMap<SessionKey, Vec<Work>>,
     /// The sessions whose entries disagree about what is above them, or those of a session above.
     disputed: BTreeSet<&'a SessionKey>,
+    /// The pairs that the remote has a link of, also one that was withdrawn there.
+    linked_there: BTreeSet<(CommitId, SessionKey)>,
+    /// The sessions that were purged, and those below one.
+    purged: BTreeSet<SessionKey>,
 }
 
 impl<'a> View<'a> {
@@ -122,8 +128,10 @@ impl<'a> View<'a> {
                 )
             })
             .collect();
+        let linked_there = linked(remote);
         for pair in pairs.iter().filter(|pair| !pair.links().is_empty()) {
-            let there = there.get(&(pair.commit().clone(), pair.session().clone()));
+            let of = (pair.commit().clone(), pair.session().clone());
+            let there = there.get(&of);
             let is_there = |link: &LogicalLink| {
                 let mut there = there.into_iter().flatten();
                 there.any(|one| one.kind() == link.kind() && one.origin() == link.origin())
@@ -131,10 +139,14 @@ impl<'a> View<'a> {
             work.entry(pair.session().clone()).or_default().push(Work {
                 commit: pair.commit().clone(),
                 on_remote: pair.links().iter().any(is_there),
+                is_known_there: linked_there.contains(&of),
             });
         }
+        let purged = purged(ledger, &ancestry);
         View {
-            open: open(ledger, &ancestry, states, &pairs),
+            open: open(ledger, &ancestry, states, &pairs, &purged),
+            linked_there,
+            purged,
             ledger,
             ancestry,
             work,
@@ -145,6 +157,18 @@ impl<'a> View<'a> {
     /// Whether anything of a session may go, whatever is published, and why not.
     pub(super) fn open(&self, session: &SessionKey) -> Result<Open, Why> {
         self.open.get(session).copied().unwrap_or(Err(Why::Private))
+    }
+
+    /// Whether the remote has a link of the commit and the session of this link or void, also one that was withdrawn there. A
+    /// correction of it arrives there wherever the commit is now.
+    pub(super) fn is_linked_there(&self, commit: &CommitId, session: &SessionKey) -> bool {
+        let of = (commit.clone(), session.clone());
+        self.linked_there.contains(&of)
+    }
+
+    /// Whether the session was purged, or one above it.
+    pub(super) fn is_purged(&self, session: &SessionKey) -> bool {
+        self.purged.contains(session)
     }
 
     /// The commits whose links can hold back a session: those of the sessions with an entry that are shared by default,
@@ -162,10 +186,10 @@ impl<'a> View<'a> {
 
     /// The rules for the entries and the content of sessions, given what Git said about the commits.
     pub(super) fn gates<F: Fn(&CommitId) -> Standing>(&self, standing: F) -> Gates<'_, F> {
-        let is_local = |link: &Work| standing(&link.commit) == Standing::Local;
+        let is_pending = |link: &Work| standing(&link.commit).is_pending();
         let with_work = self.work.iter();
         let own =
-            with_work.filter_map(|(session, work)| work.iter().any(is_local).then_some(session));
+            with_work.filter_map(|(session, work)| work.iter().any(is_pending).then_some(session));
         let own: BTreeSet<&SessionKey> = own.collect();
         let mut pending = self.ancestry.below(own.iter().copied(), |_| true);
         pending.extend(own);
@@ -201,9 +225,10 @@ impl<F: Fn(&CommitId) -> Standing> Gates<'_, F> {
         for one in [session].into_iter().chain(line) {
             let may_go = view.open(one).is_ok();
             for link in view.work.get(one).into_iter().flatten() {
-                let is_published = standing(&link.commit) == Standing::Published;
-                is_shared |= link.on_remote || (may_go && is_published);
-                if may_go && !is_published {
+                let is_eligible =
+                    link.is_known_there || standing(&link.commit) == Standing::Published;
+                is_shared |= link.on_remote || (may_go && is_eligible);
+                if may_go && !is_eligible {
                     unpublished.insert(&link.commit);
                 }
             }
@@ -217,29 +242,61 @@ impl<F: Fn(&CommitId) -> Standing> Gates<'_, F> {
         if open == Open::Allowed || !self.pending.contains(session) {
             return Ok(());
         }
+        let pending = self.pending_of(session);
+        let commits = pending.len().max(1);
+        let is_elsewhere = |commit: &&CommitId| standing(commit) == Standing::Elsewhere;
+        Err(
+            match !pending.is_empty() && pending.iter().all(is_elsewhere) {
+                true => Why::PendingElsewhere(commits),
+                false => Why::PendingWork(commits),
+            },
+        )
+    }
+
+    /// The commits that are pending work of a session and of the nearest above it.
+    pub(super) fn pending_of(&self, session: &SessionKey) -> BTreeSet<&CommitId> {
+        let (view, standing) = (self.view, &self.standing);
         let nearest = view.ancestry.with_above([session], COUNTED).into_iter();
         let commits = nearest.filter_map(|one| view.work.get(one)).flatten();
         let commits = commits.map(|link| &link.commit);
-        let pending = commits.filter(|commit| standing(commit) == Standing::Local);
-        let commits = pending.collect::<BTreeSet<_>>().len();
-        Err(Why::PendingWork(commits.max(1)))
+        commits
+            .filter(|commit| standing(commit).is_pending())
+            .collect()
     }
 }
 
-/// Whether anything of each session that has a record may go. A purge of a session covers what that session started: the
-/// person wanted nothing more of it to be anywhere.
+/// The pairs that a ledger has a link of, also one that is withdrawn.
+fn linked(ledger: &Ledger) -> BTreeSet<(CommitId, SessionKey)> {
+    let links = ledger
+        .records_under("")
+        .filter_map(|(_, stored)| match stored.known()?.body() {
+            Body::Link(link) => Some((link.commit().clone(), link.session().clone())),
+            Body::Void(_) | Body::Session(_) | Body::Tombstone(_) => None,
+        });
+    links.collect()
+}
+
+/// The sessions that were purged, and those below one. A purge of a session covers what that session started: the person wanted
+/// nothing more of it to be anywhere.
+fn purged(ledger: &Ledger, ancestry: &Ancestry<'_>) -> BTreeSet<SessionKey> {
+    let states = ledger.sessions();
+    let is_purged = states.iter().filter(|state| state.purged());
+    let own: BTreeSet<&SessionKey> = is_purged.map(SessionState::session).collect();
+    let below = ancestry.below(own.iter().copied(), |_| true);
+    own.into_iter().chain(below).cloned().collect()
+}
+
+/// Whether anything of each session that has a record may go.
 fn open(
     ledger: &Ledger,
     ancestry: &Ancestry<'_>,
     states: &States,
     pairs: &[Pair],
+    purged: &BTreeSet<SessionKey>,
 ) -> BTreeMap<SessionKey, Result<Open, Why>> {
     let known = ledger.sessions();
     let sessions = known.iter().map(SessionState::session);
     let sessions = sessions.chain(pairs.iter().map(Pair::session));
-    let is_purged = known.iter().filter(|state| state.purged());
-    let mut purged: BTreeSet<&SessionKey> = is_purged.map(SessionState::session).collect();
-    purged.extend(ancestry.below(purged.clone(), |_| true));
     let sharings = Sharings::new(ledger, ancestry, states);
     let open = |session: &SessionKey| match sharings.of(session) {
         Sharing::Never => Err(Why::Private),

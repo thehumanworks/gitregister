@@ -8,7 +8,9 @@ use register_core::sync::{Held, Item, Level, Why};
 use register_render::terminal::Safe;
 
 use super::removal::Waited;
+use super::sent::Sent;
 use super::synced::{Published, Synced};
+use super::tracking::Branch;
 use super::view;
 use crate::output::{Answer, integer, object};
 use crate::view::text;
@@ -43,7 +45,24 @@ fn session(key: &SessionKey) -> Json {
     object([("key", text(key.as_str())), ("id", text(key.id().as_str()))])
 }
 
+/// Everything that the run sent: what was shared, and what the deletions that waited published and deleted there.
+fn all_sent(done: &Synced) -> Sent {
+    let mut sent = done.sent.clone();
+    for waited in &done.waited {
+        if let Waited::Tried(removed) = waited {
+            sent.add(removed.done.sent.clone());
+        }
+    }
+    sent
+}
+
 fn members(done: &Synced) -> Vec<(String, Json)> {
+    let sent = all_sent(done);
+    let published = match done.published {
+        // The text has a line of its own for the deletion.
+        Published::NothingToSend if !sent.is_empty() => Published::Done,
+        published => published,
+    };
     let mut members = view::members(&done.received);
     // It is the last one.
     let error = members.iter().position(|(name, _)| name == "error");
@@ -60,15 +79,15 @@ fn members(done: &Synced) -> Vec<(String, Json)> {
             "urls",
             object([("fetch", urls(fetch)), ("push", urls(push))]),
         ),
-        ("published", text(done.published.as_str())),
+        ("published", text(published.as_str())),
     ];
     if let Published::ShareAgain(changed) = done.published {
         let names = changed.names().into_iter().map(text);
         more.push(("changed", Json::Array(names.collect())));
     }
-    let records = done.sent.records;
-    let paths = done.sent.paths.iter().map(|path| text(path)).collect();
-    let transcripts = done.sent.transcripts.iter().map(|one| {
+    let records = sent.records;
+    let paths = sent.paths.iter().map(|path| text(path)).collect();
+    let transcripts = sent.transcripts.iter().map(|one| {
         object([
             ("session", session(&one.session)),
             ("snapshot", text(one.snapshot.as_str())),
@@ -76,7 +95,7 @@ fn members(done: &Synced) -> Vec<(String, Json)> {
             ("redactions", integer(one.redactions)),
         ])
     });
-    let refs = done.sent.refs.iter().map(|(key, action)| {
+    let refs = sent.refs.iter().map(|(key, action)| {
         object([("session", session(key)), ("action", text(action.as_str()))])
     });
     more.extend([
@@ -96,7 +115,10 @@ fn members(done: &Synced) -> Vec<(String, Json)> {
         ),
         ("transcripts", Json::Array(transcripts.collect())),
         ("refs", Json::Array(refs.collect())),
-        ("held", Json::Array(done.held.iter().map(held).collect())),
+        (
+            "held",
+            Json::Array(done.held.iter().map(|one| held(done, one)).collect()),
+        ),
     ]);
     members.extend(
         more.into_iter()
@@ -109,12 +131,22 @@ fn members(done: &Synced) -> Vec<(String, Json)> {
 /// How many commits or how much work a thing waits for, when its reason has a number.
 fn count(why: &Why) -> Option<usize> {
     match why {
-        Why::Unpublished(count) | Why::PendingWork(count) => Some(*count),
+        Why::Unpublished(count) | Why::PendingWork(count) | Why::PendingElsewhere(count) => {
+            Some(*count)
+        }
         _ => None,
     }
 }
 
-fn held(held: &Held) -> Json {
+/// The branch that alone has the work for which a session is held back.
+fn branch<'a>(done: &'a Synced, held: &Held) -> Option<&'a Branch> {
+    match (&held.what, &held.why) {
+        (Item::Session(key), Why::PendingElsewhere(_)) => done.elsewhere.get(key),
+        _ => None,
+    }
+}
+
+fn held(done: &Synced, held: &Held) -> Json {
     let mut members = match &held.what {
         Item::Record(path) => vec![
             ("what", text("record")),
@@ -140,6 +172,7 @@ fn held(held: &Held) -> Json {
         ],
     };
     members.extend(count(&held.why).map(|count| ("count", number(count))));
+    members.extend(branch(done, held).map(|branch| ("branch", text(&branch.name))));
     let members = members
         .into_iter()
         .map(|(name, value)| (name.to_string(), value));
@@ -152,7 +185,7 @@ fn word(why: &Why) -> &'static str {
         Why::Private => "private",
         Why::MixedScope => "mixed scope",
         Why::Unpublished(_) => "unpublished",
-        Why::PendingWork(_) => "pending work",
+        Why::PendingWork(_) | Why::PendingElsewhere(_) => "pending work",
         Why::Purged => "purged",
         Why::UnknownFormat => "newer format",
         Why::Conflict => "conflict",
@@ -165,7 +198,7 @@ fn word(why: &Why) -> &'static str {
 }
 
 /// What a reason means and what can be done.
-fn meaning(why: &Why, program: &str) -> String {
+fn meaning(why: &Why, branch: Option<&Branch>, program: &str) -> String {
     match why {
         Why::Private => format!("you keep it private; '{program} allow <session>' shares it"),
         Why::MixedScope => format!(
@@ -178,6 +211,16 @@ fn meaning(why: &Why, program: &str) -> String {
         Why::PendingWork(_) => format!(
             "the session has commits that are not pushed; push them, or share it now with '{program} allow <session>'"
         ),
+        Why::PendingElsewhere(_) => {
+            let remote = branch.and_then(|branch| branch.remote.as_ref());
+            let remote = remote.map_or("--all", String::as_str);
+            let name = branch.map_or("a branch of another remote".to_string(), |branch| {
+                format!("'{}'", branch.name)
+            });
+            format!(
+                "only {name} has commits of the session; when that branch is gone there, 'git fetch --prune {remote}' drops it here, or share it now with '{program} allow <session>'"
+            )
+        }
         Why::Purged => "it was purged".to_string(),
         Why::UnknownFormat => {
             "a newer gitregister wrote it, or something about it; update gitregister".to_string()
@@ -311,14 +354,19 @@ fn short(id: &str) -> &str {
 
 fn of_held(done: &Synced, is_dry: bool, program: &str) -> Vec<String> {
     let mut lines = Vec::new();
-    let mut words: Vec<&'static str> = Vec::new();
+    // Work that another remote has asks for something else than work that is only here.
+    let reason = |held: &Held| {
+        let is_elsewhere = matches!(held.why, Why::PendingElsewhere(_));
+        (word(&held.why), is_elsewhere)
+    };
+    let mut reasons: Vec<(&'static str, bool)> = Vec::new();
     for held in &done.held {
-        if !words.contains(&word(&held.why)) {
-            words.push(word(&held.why));
+        if !reasons.contains(&reason(held)) {
+            reasons.push(reason(held));
         }
     }
-    for reason in words {
-        let of_reason = || done.held.iter().filter(|held| word(&held.why) == reason);
+    for of in reasons {
+        let of_reason = || done.held.iter().filter(|held| reason(held) == of);
         let count = |name: &str| of_reason().filter(|held| kind(&held.what) == name).count();
         let names = [
             "record",
@@ -327,9 +375,11 @@ fn of_held(done: &Synced, is_dry: bool, program: &str) -> Vec<String> {
             "change of what the remote has",
         ];
         let numbers = names.map(|name| (count(name), name));
-        let meaning = of_reason().next().map(|held| meaning(&held.why, program));
+        let first = of_reason().next();
+        let meaning = first.map(|held| meaning(&held.why, branch(done, held), program));
         lines.push(format!(
-            "  held back, {reason}: {} ({})",
+            "  held back, {}: {} ({})",
+            of.0,
             kinds(&numbers),
             meaning.unwrap_or_default()
         ));
@@ -341,7 +391,9 @@ fn of_held(done: &Synced, is_dry: bool, program: &str) -> Vec<String> {
                     Item::Snapshot(key, id) => format!("{}  {}", key.as_str(), short(id.as_str())),
                 };
                 let count = count_of(held);
-                format!("    {what}{count}")
+                let branch = branch(done, held);
+                let branch = branch.map_or(String::new(), |one| format!(" on {}", one.name));
+                format!("    {what}{count}{branch}")
             }));
         }
     }

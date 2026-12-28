@@ -8,6 +8,8 @@
 mod promises;
 mod world;
 
+use std::path::PathBuf;
+
 use super::*;
 use crate::disturbed::Fault;
 use world::{REMOTES, Trouble, When, World};
@@ -100,11 +102,16 @@ impl World {
     }
 }
 
+/// One of the Gits, so that a series of tests has them in turn.
+fn git_by(number: usize) -> PathBuf {
+    let gits = gits();
+    gits[number % gits.len()].clone()
+}
+
 /// Makes some runs. Each promise is looked at in all of them.
 #[track_caller]
 fn explore(first: u64, more: More) {
-    let git_program = gits()[first as usize % 2].clone();
-    let mut world = World::new(git_program);
+    let mut world = World::new(git_by(first as usize));
     for seed in first..first + RUNS {
         let mut rng = Rng::new(seed);
         world.begins();
@@ -179,6 +186,11 @@ fn nothing_is_written_where_nobody_agreed_or_asked() {
     explore(900, More::Consents);
 }
 
+/// Whether every place of a command is tried, as in the full gate (`scripts/qa/test.sh full`). Otherwise some are left out.
+fn is_whole() -> bool {
+    std::env::var("GITREGISTER_TESTS").is_ok_and(|which| which == "whole")
+}
+
 // REQ-PRIV-002, REQ-STORE-007: a kill at each write of the purge in the clone that knows both remotes, and of the `fetch` that
 // brings a tombstone to it. The next command is another one each time.
 // model: Purge.OwedIsRemembered, Purge.FinishedHereIsGoneHere
@@ -186,8 +198,9 @@ fn nothing_is_written_where_nobody_agreed_or_asked() {
 fn a_kill_at_every_write_leaves_what_the_next_command_needs() {
     let mut world = World::new(gits()[0].clone());
     let last: [&[&str]; 3] = [&["sync"], &["fetch"], &["purge", SESSION, "--json"]];
+    let step = if is_whole() { 1 } else { 3 };
     for is_received in [false, true] {
-        for write in 1.. {
+        for (number, write) in (1..).step_by(step).enumerate() {
             world.begins();
             if is_received {
                 world.runs(0, &["purge", SESSION, "--json"], Trouble::default());
@@ -200,7 +213,7 @@ fn a_kill_at_every_write_leaves_what_the_next_command_needs() {
             let ran = world.runs(1, command, trouble);
             let is_over = ran.status == 0;
             // Every promise is looked at after it, and that what is said to be done is.
-            world.runs(1, last[write % 3], Trouble::default());
+            world.runs(1, last[number % 3], Trouble::default());
             if is_over {
                 assert!(write > 6, "{write}");
                 break;
@@ -209,16 +222,19 @@ fn a_kill_at_every_write_leaves_what_the_next_command_needs() {
     }
 }
 
-/// No remote has a transcript yet, and the second clone has it to send, with a new record when it `has_more`. Before each push of the command, and at every fourth of
-/// its requests for the lock, another one runs to its end. With all of them it is a matter of many minutes.
+/// No remote has a transcript yet, and the second clone has it to send, with a new record when it `has_more`. Before each push
+/// of the command, and at each of its requests for the lock, another one runs to its end. In the fast gate it is the first
+/// request and every fifth after it, so 1, 6 and 11 of the 12 of a `sync`: with all of them it is a matter of many minutes.
 fn cross_everywhere(
     (at, command): (usize, &[&str]),
     (other, crossing): (usize, &'static str),
     has_more: bool,
 ) {
-    let mut world = World::new(gits()[other].clone());
-    for (kind, step) in [(When::Push as fn(usize) -> When, 1), (When::Request, 4)] {
-        for number in (1..).step_by(step) {
+    let mut world = World::new(git_by(other));
+    let requests: (usize, usize) = if is_whole() { (1, 1) } else { (1, 5) };
+    for (is_push, (first, step)) in [(true, (1, 1)), (false, requests)] {
+        let kind = if is_push { When::Push } else { When::Request };
+        for number in (first..).step_by(step) {
             world.begins_unsent();
             if has_more {
                 world.capture(1);
@@ -228,17 +244,17 @@ fn cross_everywhere(
                 ..Trouble::default()
             };
             let ran = world.runs(at, command, trouble);
-            if step == 1 && number == 1 && command[0] == "purge" {
+            if is_push && number == 1 && command[0] == "purge" {
                 // The other one ended before the tombstone was there, so the last look has to see what it sent.
                 let is_done = results(&ran.json()) == ended("origin", "done");
                 let is_gone = world.theres()[0].session.is_empty();
                 world.holds("Purge.DoneThereIsGoneThere", is_done && is_gone, &ran.out);
             }
             if !world.told.iter().any(|told| told.contains("crossed")) {
-                assert!(number > step, "{number}");
+                assert!(number > first, "{number}");
                 break;
             }
-            if step == 1 {
+            if is_push {
                 world.finishes();
             }
         }

@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::thread::JoinHandle;
 
-use super::traces::{about_to_send, has_session, sync_crossed_by, waits_for};
+use super::traces::{about_to_send, crossed_at, has_session, sync_crossed_by, waits_for};
 use super::*;
 use crate::disturbed::{Fault, Lost};
 use crate::real;
@@ -106,8 +106,9 @@ fn two_senders_and_a_purge_do_not_lose_the_remote() {
     two.hook(
         "update",
         &format!(
-            "case \"$1 $3\" in *' {zeros}') ;; refs/register/sessions/*) for n in 1 2; do if mkdir \"{at}/at-work-$n\" 2>/dev/null; then while ! test -e \"{at}/go-$n\"; do sleep 0.05; done; break; fi; done;; esac",
+            "case \"$1 $3\" in *' {zeros}') ;; refs/register/sessions/*) for n in 1 2; do if mkdir \"{at}/at-work-$n\" 2>/dev/null; then {waits}; break; fi; done;; esac",
             zeros = "0".repeat(sent.trim().len()),
+            waits = hook_waits(&format!("{at}/go-$n")),
         ),
     );
     let senders = [(1, sender(one, 1)), (2, sender(one, 2))];
@@ -128,6 +129,92 @@ fn two_senders_and_a_purge_do_not_lose_the_remote() {
     assert_eq!(results(&done), ended("origin", "done"));
     assert!(!has_session(&two.remote));
     one.sync_is_rid(&two);
+}
+
+// REQ-PRIV-002, DECISIONS D75: the push lands after the purge has asked the remote for the last time and before it has thought
+// about the answer. The stamp counts that the file had before the question: with the one from after it, the answer would seem
+// to be about the push.
+// model: Purge.WhatStaysThereIsSaid
+#[test]
+fn a_push_that_is_noted_during_the_last_look_is_seen() {
+    let two = Two::sharing("all", gits()[0].clone());
+    let one = &two.a;
+    one.did(SESSION, MARKER, 1, "HEAD");
+    two.sync(one, &[], 0);
+    // Somebody deleted it there, so the clone sends it again, and the file names that commit already.
+    let name = crate::sync::session_name(SESSION);
+    git(&two.remote, &["update-ref", "-d", &name]);
+    let at = one.dir.at("");
+    two.hook(
+        "update",
+        &format!(
+            "case \"$1\" in refs/register/sessions/*) if mkdir \"{at}/at-work-1\" 2>/dev/null; then {waits}; fi;; esac",
+            waits = hook_waits(&format!("{at}/go-1")),
+        ),
+    );
+    let mut sender = Some(sender(one, 1));
+    let end = End {
+        place: two.remote.clone(),
+        note: one.note(SESSION),
+        number: 1,
+    };
+    let go = one.dir.at("go-1");
+    let mut machine = two.machine(one);
+    machine.after_look = Some(Box::new(move || {
+        if end.is_late()
+            && let Some(sender) = sender.take()
+        {
+            assert!(!has_session(&end.place));
+            let before = fs::read(&end.note).unwrap();
+            fs::write(&go, "").unwrap();
+            sender.join().unwrap();
+            assert_ne!(fs::read(&end.note).unwrap(), before, "it noted nothing");
+            assert!(has_session(&end.place));
+        }
+    }));
+    let done = purge_on(&mut machine, SESSION, 0);
+    drop(machine);
+    assert!(fs::exists(one.dir.at("go-1")).unwrap());
+    assert_eq!(results(&done), ended("origin", "done"));
+    assert!(!has_session(&two.remote));
+    one.sync_is_rid(&two);
+}
+
+// REQ-PRIV-002, REQ-SYNC-006, DECISIONS D75: `sync --restore` puts transcripts back that a remote lost, and a purge of the same
+// clone runs to its end meanwhile. It asks after its push like every other sender, whether the consent is still there or not.
+// model: Purge.WhatStaysThereIsSaid
+#[test]
+fn a_restore_asks_after_its_push_too() {
+    for is_withdrawn in [false, true] {
+        let two = Two::sharing("all", gits()[0].clone());
+        let one = &two.a;
+        one.did(SESSION, MARKER, 1, "HEAD");
+        two.sync(one, &[], 0);
+        for (name, _) in two.refs() {
+            git(&two.remote, &["update-ref", "-d", &name]);
+        }
+        let code = one.code.clone();
+        let mut machine = two.machine(one);
+        let command = ["sync", "--restore", "origin"];
+        let names = "refs/register/sessions/*";
+        let ran = crossed_at(names, &two, one, &command, &mut machine, move || {
+            assert_eq!(run_on(&["purge", SESSION], real(&code)).status, 0);
+            if is_withdrawn {
+                run_on(&["share", "origin", "none"], real(&code));
+            }
+        });
+        drop(machine);
+        assert!(!ran.out.contains(MARKER) && !ran.err.contains(MARKER));
+        // The purge was over, so the file is written anew and names the remote. Without a consent it stays until a person purges.
+        assert_eq!(ran.status, 2 * u8::from(is_withdrawn), "{ran:?}");
+        assert_eq!(has_session(&two.remote), is_withdrawn);
+        assert_eq!(one.waits(SESSION).len(), usize::from(is_withdrawn));
+        if is_withdrawn {
+            assert!(ran.err.contains("'gitregister purge codex:1'"), "{ran:?}");
+            two.purge(one, 0);
+        }
+        one.sync_is_rid(&two);
+    }
 }
 
 impl Fixture {
@@ -306,7 +393,10 @@ fn a_look_counts_while_the_copy_of_the_ledger_stays() {
             crate::copy(&from, &to);
             crate::copy(&two.remote, &one.dir.at("saved.git"));
         }
-        let done = purge_on(&mut machine, SESSION, 0);
+        let done = match is_moved {
+            true => purge_after_a_cut_merge(&mut machine, SESSION),
+            false => purge_on(&mut machine, SESSION, 0),
+        };
         counts.push(looks(&machine));
         drop(machine);
         assert_eq!(results(&done), ended("origin", "done"));

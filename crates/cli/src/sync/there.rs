@@ -7,7 +7,7 @@ use register_core::ids::{CommitId, SessionId, SessionKey, SnapshotId};
 use register_core::ledger::{Ledger, SessionState};
 use register_core::sync::transport::RemoteRef;
 use register_core::sync::{
-    Held, Item, Level, Selection, Snapshots, States, Tree, Trees, Visit, Why, sessions_to_visit,
+    Held, Item, Level, Selection, Snapshots, States, Tree, Trees, Why, sessions_to_read,
 };
 use register_host::transport::{Fetched, Transport, TransportError, Wanted};
 use register_host::{Locked, SessionManifests, StoreError};
@@ -15,7 +15,7 @@ use register_host::{Locked, SessionManifests, StoreError};
 use super::receive::Run;
 use super::stop::Stop;
 use super::synced::{Base, Ended};
-use super::trees::{Read, is_clean, keys, read};
+use super::trees::{Read, is_clean, read};
 use crate::machine::Machine;
 use crate::marks;
 use crate::place::open;
@@ -63,30 +63,20 @@ impl Run<'_> {
         marks::states(machine, self.layout).map_err(|error| self.of_host(error))
     }
 
-    /// Reads the refs of the sessions that matter for the selection, and fetches those that the store does not have: each
-    /// with the level `all`, otherwise those that may hold what is no longer current.
+    /// Finds out what the refs of the sessions on the remote hold, as far as this run may look: it fetches those that the store does
+    /// not have only for sessions that this clone captured, or to take away what a scrub removed (REQ-SYNC-007). Of the others it
+    /// is known that they are there.
     pub(super) fn look_at_sessions<M: Machine>(
         &self,
         machine: &mut M,
         level: Level,
         base: &Base,
     ) -> Result<There, Ended> {
-        let states = base.merged.sessions();
-        let known = keys(&states);
-        let wanted: BTreeSet<SessionId> = match level {
-            Level::All => known.keys().map(|id| (*id).clone()).collect(),
-            Level::None | Level::Ledger => {
-                let refs = base.sessions.keys().map(|id| (id.clone(), None));
-                let visits = sessions_to_visit(&Visit {
-                    ledger: &base.merged,
-                    known: &base.merged,
-                    selection: &Selection::default(),
-                    refs: &refs.collect(),
-                });
-                visits.iter().map(|session| session.id().clone()).collect()
-            }
-        };
         let mut found = There::default();
+        if base.sessions.is_empty() {
+            return Ok(found);
+        }
+        let states = base.merged.sessions();
         let purged = states.iter().filter(|state| state.purged());
         for state in purged {
             // It goes whatever it holds, so it is not fetched any more.
@@ -95,15 +85,24 @@ impl Run<'_> {
                 found.trees.insert(id.clone(), Tree::Holds(BTreeSet::new()));
             }
         }
-        self.add_sessions(machine, base, &wanted, &mut found)?;
+        let own = open(machine, self.layout).session_refs();
+        let own = own.map_err(|error| Ended::here(self.of_store(error)))?;
+        let captured = own.keys().cloned().collect();
+        let wanted = sessions_to_read(&base.merged, &captured, level);
+        self.add_sessions(machine, base, &states, &own, &wanted, &mut found)?;
+        for id in base.sessions.keys() {
+            found.trees.entry(id.clone()).or_insert(Tree::Unread);
+        }
         Ok(found)
     }
 
-    /// Adds what the refs of these sessions hold.
-    pub(super) fn add_sessions<M: Machine>(
+    /// Adds what the refs of these sessions hold. `own` are the refs of what this clone captured.
+    fn add_sessions<M: Machine>(
         &self,
         machine: &mut M,
         base: &Base,
+        states: &[SessionState],
+        own: &BTreeMap<SessionId, CommitId>,
         wanted: &BTreeSet<SessionId>,
         found: &mut There,
     ) -> Result<(), Ended> {
@@ -116,11 +115,8 @@ impl Run<'_> {
         if refs.is_empty() {
             return Ok(());
         }
-        let mut store = open(machine, self.layout);
-        let kept = store.remotes().map_err(of_store)?;
+        let kept = open(machine, self.layout).remotes().map_err(of_store)?;
         let kept = kept.get(self.remote.as_str()).cloned().unwrap_or_default();
-        let own = store.session_refs().map_err(of_store)?;
-        let states = base.merged.sessions();
         let states = states.iter().map(|state| (state.session().id(), state));
         let states: BTreeMap<&SessionId, &SessionState> = states.collect();
         let mut here = Vec::new();

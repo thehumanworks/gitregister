@@ -5,10 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::ancestry::Ancestry;
 use super::push::Tree;
+use super::receive::Last;
 use super::select::{Selection, Trees, session_of};
 use super::sharing::{Sharings, State, States};
-use crate::ids::{SessionId, SessionKey, SnapshotId};
-use crate::ledger::{Ledger, Stored};
+use crate::ids::{CommitId, SessionId, SessionKey, SnapshotId};
+use crate::ledger::{Ledger, SessionState, Stored};
 
 /// Why the commit of a ledger may not go to a remote that lacks it. A commit goes whole, so one record is enough.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -54,16 +55,60 @@ pub fn barred(lost: &Ledger, local: &Ledger, states: &States) -> Barred {
     }
 }
 
-/// Of the session refs that a remote lost, those that may go back as they were: every snapshot in them was selected. The
-/// selection is the one for a remote that has the lost ledger and none of these refs, with these refs as what is here.
-pub fn whole(lost: &Trees, selection: &Selection) -> BTreeSet<SessionId> {
+/// What `--restore` does with the ledger of a remote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Back {
+    /// Nothing was accepted from the remote before, so there is nothing to put back.
+    Nothing,
+    /// What was accepted last cannot be told.
+    Unknown,
+    /// The remote has it: its ledger is the accepted one or goes on from it.
+    IsThere,
+    /// The remote has no ledger. This commit goes there as it is.
+    Whole(CommitId),
+    /// Somebody made a new start there. What goes is a commit with `theirs` and `last` as its parents and the union of both as its
+    /// tree.
+    Join { theirs: CommitId, last: CommitId },
+}
+
+/// Decides that, given what was accepted last, the ledger commit that the remote has now, and whether that one is the accepted one
+/// or has it in its history.
+pub fn put_back(last: &Last, seen: Option<&CommitId>, continues: bool) -> Back {
+    match (last, seen) {
+        (Last::Nothing, _) => Back::Nothing,
+        (Last::Unreadable, _) => Back::Unknown,
+        (Last::Commit(last), None) => Back::Whole(last.clone()),
+        (Last::Commit(last), Some(seen)) if continues || last == seen => Back::IsThere,
+        (Last::Commit(last), Some(seen)) => Back::Join {
+            theirs: seen.clone(),
+            last: last.clone(),
+        },
+    }
+}
+
+/// Of the session refs that a remote lost, those that may go back as they were: every snapshot in them was selected, and `there`,
+/// the ledger that the remote has now, describes it and calls it current. The selection is the one for a remote that has that
+/// ledger and none of these refs, with these refs as what is here.
+pub fn whole(lost: &Trees, there: &Ledger, selection: &Selection) -> BTreeSet<SessionId> {
+    let states = there.sessions();
+    let states: BTreeMap<&SessionId, &SessionState> = states
+        .iter()
+        .map(|state| (state.session().id(), state))
+        .collect();
+    let is_current = |id: &SessionId, one: &SnapshotId| {
+        let state = states.get(id);
+        state.is_some_and(|state| state.current().contains(one))
+    };
     let mut selected: BTreeMap<&SessionId, BTreeSet<&SnapshotId>> = BTreeMap::new();
     for one in &selection.snapshots {
         let of_session = selected.entry(one.session.id()).or_default();
         of_session.insert(&one.snapshot);
     }
     let is_whole = |(id, tree): &(&SessionId, &Tree)| match (tree, selected.get(id)) {
-        (Tree::Holds(held), Some(selected)) => held.iter().all(|one| selected.contains(one)),
+        (Tree::Holds(held), Some(selected)) => {
+            let mut held = held.iter();
+            held.all(|one| selected.contains(one) && is_current(id, one))
+        }
         _ => false,
     };
     let whole = lost.iter().filter(is_whole);

@@ -12,6 +12,7 @@ What an agent needs to go on with the open work and that used to exist only in t
 | `m45a/mutate.py` | `.work/_scratch/m45a/r4/` | The breaks by hand of `transcript --fetch`; 4 to 17 are still to run |
 | `audit-m321/` | `.work/_scratch/audit-m321/` (`tools/`, `out/`) | The half-finished audit's breaks and what they gave |
 | `audit-m44a-r6/` | `.work/_scratch/audit-m44a-r6/` | The purge auditor's reproductions; `d35.sh` is the ref in the way |
+| `m44a/` | `.work/_scratch/purge-p10/` | Scripts of the lead of `purge`: `sweep.py` (point 10i), hand trials (`hand.sh`, `story.sh`, `edges.sh`, `edges2.sh`), and `packout.sh` (an object damaged only inside an indexed pack; the cure by hand that does not work). Each takes `<git> <binary>` |
 | `model-store-r7c/` | `.work/_scratch/model-store/round7c/` | The store modeler's unfinished round: a draft, not to be copied into `verification/models`. Its `Store.base.tla` was `verification/models/store/Store.tla` byte for byte on 2026-12-28 and is left out |
 | `memory/` | Claude Code's memory of the project on the Mac | A snapshot. `HANDOFF.md` is newer where they differ |
 

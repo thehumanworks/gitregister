@@ -11,12 +11,19 @@ use super::{Damage, ObjectKind, Store, StoreError, failed};
 use crate::{Host, Output};
 
 const OPERATION: &str = "for-each-ref";
+
+/// The file that says what the store has checked out, as Git calls it.
+pub(super) const HEAD: &str = "HEAD";
+
+/// The most that is read of it.
+const HEAD_BYTES: u64 = 4096;
+
 const NAME_AND_ID: &str = "--format=%(refname) %(objectname)";
 
 /// How many names go into one command. The operating system limits the length of a command line.
 const NAMES: usize = 500;
 
-/// Where the temporary refs are. A broken one is harmless, because nothing reads it.
+/// Where the temporary refs are. No reader asks for one, so a broken one harms none, but it ends every `git gc`.
 pub(super) const TEMP_REFS: &str = "refs/register/tmp";
 
 /// Where the refs of the sessions are.
@@ -71,32 +78,34 @@ impl Found {
     }
 }
 
-/// The refs that are in the way, with their names in bytes, and the names of those without an object ID.
-type InTheWay = (Vec<(Vec<u8>, CommitId)>, Vec<String>);
-
 /// The lines that Git printed.
-fn lines(output: &Output) -> impl Iterator<Item = &[u8]> {
+pub(super) fn lines(output: &Output) -> impl Iterator<Item = &[u8]> {
     let lines = output.stdout.split_inclusive(|byte| *byte == b'\n');
     lines.map(|line| line.strip_suffix(b"\n").unwrap_or(line))
 }
 
 /// The name and the object ID in a line. No name has a space.
-fn read_ref(line: &[u8]) -> Option<(&[u8], CommitId)> {
+pub(super) fn read_ref(line: &[u8]) -> Option<(&[u8], CommitId)> {
     let space = line.iter().position(|byte| *byte == b' ')?;
     let (name, id) = (line.get(..space)?, line.get(space + 1..)?);
     Some((name, CommitId::new(std::str::from_utf8(id).ok()?)?))
 }
 
-/// The names of the refs that Git left out because they hold no object ID. It warns about each, and the name stands at the
-/// end of the warning.
-fn warned(output: &Output) -> impl Iterator<Item = String> {
+/// The names of the refs that Git left out, because they hold no object ID or have a name that it does not take for one. It
+/// warns about each.
+pub(super) fn warned(output: &Output) -> impl Iterator<Item = &[u8]> {
     let warnings = output.stderr.split(|byte| *byte == b'\n');
-    let names = warnings.filter_map(|line| line.rsplit(|byte| *byte == b' ').next());
-    names.map(|name| String::from_utf8_lossy(name).into_owned())
+    warnings.filter_map(name_in_warning)
+}
+
+/// The name that a warning about a ref ends with. It can have a space, which makes it one that Git does not take.
+fn name_in_warning(line: &[u8]) -> Option<&[u8]> {
+    let start = line.windows(6).position(|part| part == b" refs/")?;
+    line.get(start.checked_add(1)?..)
 }
 
 /// Whether Git cannot have a ref with this name beside every ref that this version writes.
-fn is_in_the_way(name: &[u8]) -> bool {
+pub(super) fn is_in_the_way(name: &[u8]) -> bool {
     let name = String::from_utf8_lossy(name);
     if [REFS, SESSION_REFS, TEMP_REFS].contains(&&*name) {
         return true;
@@ -172,37 +181,63 @@ impl<H: Host> Store<'_, H> {
     pub(super) fn sessions_and_broken(
         &mut self,
     ) -> Result<(BTreeMap<SessionId, CommitId>, Vec<SessionId>), StoreError> {
-        let of = |name: &str| SessionId::new(parse_session_ref(name)?);
+        let of = |name: &[u8]| {
+            let name = std::str::from_utf8(name).ok()?;
+            SessionId::new(parse_session_ref(name)?)
+        };
         let output = self.find_some(&[SESSION_REFS])?;
         let mut found = Found::default();
         found.add_all(&output)?;
         let sessions: BTreeMap<SessionId, CommitId> = found
             .refs
             .into_iter()
-            .filter_map(|(name, id)| Some((of(&name)?, id)))
+            .filter_map(|(name, id)| Some((of(name.as_bytes())?, id)))
             .collect();
-        let named = warned(&output).filter_map(|name| of(&name));
+        let named = warned(&output).filter_map(of);
         let broken = named.filter(|session| !sessions.contains_key(session));
         let broken = broken.collect();
         Ok((sessions, broken))
     }
 
-    /// The refs whose names keep Git from making a ref that this version writes: it is a directory where that one has to be
-    /// a file, or the other way round. No writer makes such a ref, and none removes it. The second list has the names of
-    /// those without an object ID.
-    pub(super) fn find_in_the_way(&mut self) -> Result<InTheWay, StoreError> {
-        let output = self.find_some(&[REFS])?;
-        let mut found = Vec::new();
-        for line in lines(&output) {
-            let (name, id) = read_ref(line).ok_or(StoreError::Unexpected {
-                operation: OPERATION,
-            })?;
-            if is_in_the_way(name) {
-                found.push((name.to_vec(), id));
-            }
+    /// What every ref of the store names, whoever made it, and its `HEAD`. None when one of them holds no object ID.
+    pub(super) fn everything_named(&mut self) -> Result<Option<Vec<CommitId>>, StoreError> {
+        let (ids, is_broken) = self.named()?;
+        Ok((!is_broken).then_some(ids))
+    }
+
+    /// What those name that hold an object ID, and whether one of them holds none.
+    pub(super) fn named(&mut self) -> Result<(Vec<CommitId>, bool), StoreError> {
+        let output = self.find_some(&[ALL_REFS])?;
+        let is_broken = warned(&output).next().is_some();
+        let ids = lines(&output).map(|line| Some(read_ref(line)?.1));
+        let ids: Option<Vec<CommitId>> = ids.collect();
+        let mut ids = ids.ok_or(StoreError::Unexpected {
+            operation: OPERATION,
+        })?;
+        let head = self.host.read_file(&self.path(HEAD), HEAD_BYTES)?;
+        let head = std::str::from_utf8(&head).unwrap_or_default().trim_end();
+        // The name of a ref, which was among the others when it is there.
+        let is_name = head
+            .strip_prefix("ref:")
+            .is_some_and(|name| name.trim_start().starts_with("refs/"));
+        match CommitId::new(head) {
+            Some(id) => ids.push(id),
+            None if is_name => {}
+            None => return Ok((ids, true)),
         }
-        let broken = warned(&output).filter(|name| is_in_the_way(name.as_bytes()));
-        Ok((found, broken.collect()))
+        Ok((ids, is_broken))
+    }
+
+    /// What the ledger and the sessions name. None when one of these refs holds no object ID, or the ledger leads to none.
+    pub(super) fn register_names(&mut self) -> Result<Option<Vec<CommitId>>, StoreError> {
+        let ledger = match self.ledger_head() {
+            Ok(ledger) => ledger,
+            Err(StoreError::Damaged { .. }) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let (sessions, broken) = self.sessions_and_broken()?;
+        let named = ledger.into_iter().chain(sessions.into_values());
+        Ok(broken.is_empty().then(|| named.collect()))
     }
 
     /// The refs that have one of these names or are below one of them. A strange name among them is no error.
@@ -225,7 +260,7 @@ impl<H: Host> Store<'_, H> {
         Ok(found)
     }
 
-    fn find_some(&mut self, names: &[&str]) -> Result<Output, StoreError> {
+    pub(super) fn find_some(&mut self, names: &[&str]) -> Result<Output, StoreError> {
         let output = self.git(&[&[OPERATION, NAME_AND_ID], names].concat(), b"")?;
         match output.status {
             0 => Ok(output),
@@ -245,12 +280,10 @@ fn exactly(name: &str) -> String {
 }
 
 /// Refuses a ref that is there and holds no object ID. Git leaves such a ref out and only warns, and a damaged ledger
-/// must not look like none. Git also warns about others whose names begin in the same way, and names them last.
+/// must not look like none. Git also warns about others whose names begin in the same way.
 fn check_absent(name: &str, alone: &Output) -> Result<(), StoreError> {
-    let is_of_another = |line: &[u8]| {
-        let last = line.rsplit(|byte| *byte == b' ').next();
-        last.is_some_and(|last| last.starts_with(b"refs/") && last != name.as_bytes())
-    };
+    let is_of_another =
+        |line: &[u8]| name_in_warning(line).is_some_and(|named| named != name.as_bytes());
     let mut lines = alone.stderr.split(|byte| *byte == b'\n');
     if alone.stdout.is_empty() && !lines.all(|line| line.is_empty() || is_of_another(line)) {
         return Err(damaged(name, None, Damage::Unreadable));

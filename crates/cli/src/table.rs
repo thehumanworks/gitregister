@@ -840,7 +840,7 @@ pub const COMMANDS: &[Command] = &[
         json: true,
         help: &[
             "Removes what interrupted writes left, records captures of which only the transcript arrived, removes files of local state that cannot be used, names sessions that are damaged, tries again the events that failed, and packs the store. It never deletes a record or a transcript.",
-            "With --nothing-running you say that no other gitregister or Git command is at work in this repository. It then also removes what only a person can tell from the work of a running program: on a file system without locks the locks of Git and young leftovers, and anywhere refs that this version did not make and that lie among its temporary ones or in the way of its own.",
+            "With --nothing-running you say that no other gitregister or Git command is at work in this repository. It then also removes what only a person can tell from the work of a running program: on a file system without locks the locks of Git and young leftovers, and anywhere the lock of an interrupted 'git gc' and a pack that Git cannot use and nothing needs. It never deletes a ref that it did not make: it names one that is in the way, and the command for it.",
             "The exit status is 2 when something remains that it cannot put right. Each such thing has a line that says what to do.",
         ],
     },
@@ -1000,7 +1000,7 @@ pub const COMMANDS: &[Command] = &[
             "The request's commits need not be in this clone, but their links have to be: 'fetch' gets those that others shared. What is left out is named. Of a request that was merged by rebase only the last commit is linked; 'resolve' looks for the others.",
             "'{program} forge comment [<number>]' keeps one comment on a pull or merge request: for each commit the sessions that are linked here and the commands that open them, and no title, prompt or other text of a session. The next run replaces it, unless it was made from as many records as are here, or more. In a pipeline of its own project the number is known.",
             "Both ask with 'gh' or 'glab', which have your login, or else with 'curl' and the token in GH_TOKEN or GITHUB_TOKEN (GH_ENTERPRISE_TOKEN for a GitHub of your own) or in GITLAB_TOKEN. 'sync' sends the project, commit IDs and numbers of requests, and nothing else. 'comment' also sends its text: provider, model and digits of each session and of its capture, kind and time of each link, and two hidden lines with digests of the commits and of the text and the number of records.",
-            "The remote is the only one, or 'origin'; --remote names another. For a host other than github.com, gitlab.com and the server of a pipeline set register.forge to github or gitlab in this repository; your own configuration does not count for that. The value 'none' switches the forge commands off, also from your own configuration.",
+            "The remote is the only one, or 'origin'; --remote names another. For a host other than github.com, gitlab.com and the server of a pipeline set register.<remote>.forge to github or gitlab in this repository, or register.forge when it is the only such host. Your own configuration counts only for 'none', which switches the forge commands off.",
         ],
     },
     Command {

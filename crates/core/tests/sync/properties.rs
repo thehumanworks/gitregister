@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use register_core::ids::SnapshotId;
+use register_core::ids::{CommitId, SessionKey, SnapshotId};
 use register_core::ledger::Stored;
 use register_core::record::{Body, Record};
 use register_core::session_tree::MAX_SNAPSHOTS;
@@ -98,6 +98,7 @@ pub fn a_world(rng: &mut Rng, size: usize) -> World {
             0 => world.tree(session, Tree::Newer),
             1 => world.tree(session, Tree::Invalid),
             2 => world,
+            3 => world.tree(session, Tree::Unread),
             _ => world.there(session, &there),
         };
         if rng.below(5) == 0 {
@@ -105,7 +106,8 @@ pub fn a_world(rng: &mut Rng, size: usize) -> World {
         }
     }
     for of in COMMITS {
-        world = match rng.below(8) {
+        world = match rng.below(9) {
+            8 => world.answer(of, Standing::Elsewhere),
             0..5 => world.answer(of, Standing::Published),
             5 => world.answer(of, Standing::Local),
             6 => world.answer(of, Standing::Other),
@@ -151,11 +153,12 @@ fn the_generated_worlds_are_not_all_alike() {
         .iter()
         .any(|path| path.as_str().starts_with("tomb"))));
     type Is = fn(&Why) -> bool;
-    let reasons: [Is; 9] = [
+    let reasons: [Is; 10] = [
         |why| *why == Why::Private,
         |why| *why == Why::MixedScope,
         |why| matches!(why, Why::Unpublished(_)),
         |why| matches!(why, Why::PendingWork(_)),
+        |why| matches!(why, Why::PendingElsewhere(_)),
         |why| *why == Why::Purged,
         |why| *why == Why::UnknownFormat,
         |why| *why == Why::Conflict,
@@ -170,7 +173,30 @@ fn the_generated_worlds_are_not_all_alike() {
     }
 }
 
-// REQ-PRIV-002, REQ-PRIV-003, REQ-PRIV-004
+/// The commit and the session of a link or a void.
+fn pair_of(record: &Record) -> Option<(&CommitId, &SessionKey)> {
+    match record.body() {
+        Body::Link(link) => Some((link.commit(), link.session())),
+        Body::Void(void) => Some((void.commit(), void.session())),
+        Body::Session(_) | Body::Tombstone(_) => None,
+    }
+}
+
+/// Whether any session was purged.
+fn has_purge(world: &World) -> bool {
+    let known = world.local.merge(&world.remote).unwrap();
+    known.sessions().iter().any(|state| state.purged())
+}
+
+/// Whether the remote has a link of the pair that this link or void is about, also one that is withdrawn there.
+fn is_linked_there(world: &World, record: &Record) -> bool {
+    let of = pair_of(record);
+    let there = world.remote.records_under("");
+    let mut there = there.filter_map(|(_, stored)| stored.known());
+    of.is_some() && there.any(|one| matches!(one.body(), Body::Link(_)) && pair_of(one) == of)
+}
+
+// REQ-PRIV-002, REQ-PRIV-003, REQ-PRIV-004, REQ-SYNC-004: what withdraws or removes something goes where it is known.
 #[test]
 fn of_a_private_session_nothing_goes_but_a_tombstone_to_a_remote_that_knows_it() {
     check(CASES, MAX_SIZE, a_world, |world| {
@@ -188,7 +214,10 @@ fn of_a_private_session_nothing_goes_but_a_tombstone_to_a_remote_that_knows_it()
         let may_go = |path: &RecordPath| {
             let record = record(world, path.as_str());
             let is_tombstone = matches!(record.body(), Body::Tombstone(_));
-            !is_private(session_of(record)) || (is_tombstone && is_known(session_of(record)))
+            let is_void = matches!(record.body(), Body::Void(_));
+            !is_private(session_of(record))
+                || (is_tombstone && is_known(session_of(record)))
+                || (is_void && is_linked_there(world, record))
         };
         let tombstones = world.level == Level::None
             || world
@@ -209,18 +238,33 @@ fn of_a_private_session_nothing_goes_but_a_tombstone_to_a_remote_that_knows_it()
     });
 }
 
-// REQ-SYNC-004
+// REQ-SYNC-004: about a published commit, or about a pair that the remote has a link of. And of such a pair no withdrawal stays
+// here, but one of a session that was purged.
 #[test]
 fn every_selected_link_and_void_is_about_a_published_commit() {
     check(CASES, MAX_SIZE, a_world, |world| {
-        world.select().records.iter().all(|path| {
-            let commit = match record(world, path.as_str()).body() {
-                Body::Link(link) => link.commit(),
-                Body::Void(void) => void.commit(),
-                Body::Session(_) | Body::Tombstone(_) => return true,
-            };
-            world.commits.get(commit) == Some(&Standing::Published)
-        })
+        let selection = world.select();
+        let goes = selection.records.iter().all(|path| {
+            let record = record(world, path.as_str());
+            pair_of(record).is_none_or(|(commit, _)| {
+                world.commits.get(commit) == Some(&Standing::Published)
+                    || is_linked_there(world, record)
+            })
+        });
+        let stays = selection.held.iter().all(|held| match &held.what {
+            Item::Record(path) => {
+                let stored = world.local.get(path.as_str()).and_then(Stored::known);
+                let is_correction = |record: &Record| {
+                    matches!(record.body(), Body::Void(_)) && is_linked_there(world, record)
+                };
+                // A purged session can be private too, and then that is said.
+                !stored.is_some_and(is_correction)
+                    || held.why == Why::Purged
+                    || (held.why == Why::Private && has_purge(world))
+            }
+            Item::Session(_) | Item::Snapshot(..) | Item::Ref(_) => true,
+        });
+        goes && stays
     });
 }
 
@@ -475,6 +519,10 @@ fn whatever_the_remote_lacks_is_sent_or_held_back_with_a_reason() {
                     let sent = selection.snapshots.iter().filter(is_sent).count();
                     let one = Item::Snapshot(session.clone(), id.clone());
                     let held = held(&|item| is_session(item, session.as_str()) || *item == one);
+                    // Of a ref that nobody looked at nothing is known. Its session can still be held back for its records.
+                    if world.there.get(session.id()) == Some(&Tree::Unread) {
+                        return sent == 0 && !selection.held.iter().any(|held| held.what == one);
+                    }
                     sent + held == 1
                 })
         });

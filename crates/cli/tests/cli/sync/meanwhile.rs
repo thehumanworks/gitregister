@@ -1,6 +1,10 @@
 //! What changes between the selection and a push: decisions of the user, places, and records of other commands (ARCHITECTURE
 //! section 5.5). Nothing goes by an answer that no longer holds.
 
+mod cut;
+mod links;
+mod restored;
+
 use std::cell::Cell;
 use std::rc::Rc;
 

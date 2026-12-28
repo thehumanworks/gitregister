@@ -12,10 +12,11 @@ use register_core::ids::{CommitId, SessionId, SessionKey, Time};
 use register_core::plan::{StorePlan, Word};
 use register_core::record::{Body, Record, Tombstone};
 use register_core::sync::purge::{Kind, Purging, Waiting};
-use register_host::{Applied, Host, Layout, Locked, Overview, StoreError, Unreached};
+use register_host::{Applied, Host, Layout, Locked, Overview, StoreError, TEMPORARY, Unreached};
 
 use super::copies::Copies;
 use super::cut_short::{self, Before};
+use super::left::kept_by;
 use super::purging;
 use crate::advice;
 use crate::machine::Machine;
@@ -187,7 +188,8 @@ pub fn has_state(
     Ok(false)
 }
 
-/// Removes the state files of the sessions and the events that wait for them. What went wrong is a sentence each.
+/// Removes the state files of the sessions and the events that wait for them. What went wrong is a sentence each. The caller has the
+/// lock of the store, where the file system has locks.
 pub(super) fn remove_state(
     machine: &mut impl Machine,
     layout: &Layout,
@@ -198,8 +200,11 @@ pub(super) fn remove_state(
         return Vec::new();
     }
     let mut problems = Vec::new();
-    for session in sessions {
-        for directory in STATE {
+    for directory in STATE {
+        // What a killed writer left there can be of one of them, and no listing shows it.
+        let unfinished = format!("{}/state/{directory}/{TEMPORARY}", layout.register());
+        problems.extend(there(machine.remove_file(&unfinished)).err());
+        for session in sessions {
             let path = state_file(layout, directory, session);
             problems.extend(there(machine.remove_file(&path)).err());
         }
@@ -221,6 +226,7 @@ pub struct Removed {
 }
 
 /// Takes the sessions out of this clone: their refs, state files and waiting events, and every object that no ref leads to.
+/// Without locks no object goes, and they stay open as long as there is one that no ref of gitregister reaches (DECISIONS D89).
 /// The files that say so are there. They lose their `here` only when nothing went wrong and the store, asked afterwards, has
 /// nothing that is not gitregister's to keep.
 pub fn remove(
@@ -402,7 +408,12 @@ fn again_locked(
         }
     }
     if !all.is_empty() {
-        problems.extend(remove(machine, layout, &mut all, lock, program).problems);
+        let removed = remove(machine, layout, &mut all, lock, program);
+        problems.extend(removed.problems);
+        if let (Locked::Unsupported, Some(unreached)) = (lock, removed.unreached) {
+            // `purge` would say no more, so it is said here.
+            problems.push(kept_by(layout, &unreached, lock, program));
+        }
     }
     Ok(problems)
 }

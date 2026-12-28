@@ -31,9 +31,11 @@ pub use cleanup::{
 };
 pub use file::{FileError, Parsed};
 pub use one_place::{Places, SeveralPushUrls, check_one_push_url};
-pub use push::{Left, Push, SessionPush, Tree, Visit, session_push, sessions_to_visit};
+pub use push::{
+    Left, Push, SessionPush, Tree, Visit, session_push, sessions_to_read, sessions_to_visit,
+};
 pub use remote_error::{MAX_WORDS_BYTES, Reason, RemoteError, cut_words};
-pub use restore::{Barred, barred, whole};
+pub use restore::{Back, Barred, barred, put_back, whole};
 pub use select::{
     Held, Input, Item, RecordPath, Selection, Sending, Snapshots, Trees, Why, after, select,
 };

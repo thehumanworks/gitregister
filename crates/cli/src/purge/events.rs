@@ -11,15 +11,17 @@ use register_kernel::limits::MAX_CANONICAL_BYTES;
 use crate::machine::Machine;
 use crate::place::there;
 
-/// Removes the events of these sessions from the queue and from those that were set aside. The caller has the lock of the
-/// store, so no drain is reading them. Every other event stays.
+/// Removes the events of these sessions from the queue and from those that were set aside. Every other event stays.
+///
+/// The caller has the lock of the store, so no drain is reading them. Without locks one can be, and it moves events from the
+/// queue to the others. So the queue comes first: an event that is moved meanwhile is found where it went (DECISIONS D89).
 pub fn remove(
     machine: &mut impl Machine,
     layout: &Layout,
     sessions: &BTreeSet<SessionKey>,
 ) -> Result<(), HostError> {
     let queue = format!("{}/events", layout.register());
-    for directory in [format!("{queue}/{FAILED}"), queue] {
+    for directory in [queue.clone(), format!("{queue}/{FAILED}")] {
         let mut names = Vec::new();
         // There can be more of them than a listing gives.
         let visited = machine.visit_dir(&directory, &mut |name, _| {

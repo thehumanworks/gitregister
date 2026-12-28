@@ -3,11 +3,14 @@
 
 mod arrived;
 mod cut;
+mod document;
 mod failed;
 mod gaps;
+mod gc;
 mod given_up;
 mod here;
 mod left;
+mod lockless;
 mod meanwhile;
 mod others;
 mod remotes;
@@ -32,6 +35,14 @@ use crate::{Fixture, Ran, git, run_on};
 /// A word that only the transcripts of the session that is purged have.
 const MARKER: &str = "zorblax";
 const SESSION: &str = "codex:1";
+
+/// The part of a hook that waits until the test makes this file. After five minutes the hook fails, so none stays when the test
+/// ended early.
+fn hook_waits(path: &str) -> String {
+    format!(
+        "i=0; while ! test -e \"{path}\"; do i=$((i + 1)); [ $i -gt 6000 ] && exit 1; sleep 0.05; done"
+    )
+}
 
 impl Fixture {
     /// Whether any object of the store, in any form, has these words.
@@ -82,13 +93,14 @@ impl Fixture {
 }
 
 impl Two {
-    /// The session of the tests is in both clones and on the remote, with a transcript of each clone, and so is another one
-    /// that stays.
+    /// The session of the tests is in both clones and on the remote, with a transcript of each clone, and each clone has captured
+    /// another one that stays.
     fn with_session(level: &str, git: std::path::PathBuf) -> Two {
         let two = Two::sharing(level, git);
         two.a.did("codex:7", "stays", 1, "HEAD");
         two.a.did(SESSION, &format!("{MARKER} of a"), 1, "HEAD");
         two.b.did(SESSION, &format!("{MARKER} of b"), 2, "HEAD");
+        two.b.did("codex:6", "stays", 1, "HEAD");
         for one in [&two.a, &two.b, &two.a] {
             two.sync(one, &[], 0);
         }
@@ -129,6 +141,18 @@ impl Two {
 fn purge_on(machine: &mut Disturbed, session: &str, status: u8) -> Json {
     let ran = run_on(&["purge", session, "--json"], machine);
     assert_eq!(ran.status, status, "{} {}", ran.out, ran.err);
+    of(&ran, session)
+}
+
+/// The same for a purge that goes well and first ends the merge of another run: it says that, once, and nothing else.
+#[track_caller]
+fn purge_after_a_cut_merge(machine: &mut Disturbed, session: &str) -> Json {
+    let mut ran = run_on(&["purge", session, "--json"], machine);
+    let note = "gitregister: an earlier run was cut short while it merged its ledger, and that merge was finished first.\n";
+    assert_eq!(
+        (ran.status, std::mem::take(&mut ran.err)),
+        (0, note.to_string())
+    );
     of(&ran, session)
 }
 

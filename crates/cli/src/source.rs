@@ -3,6 +3,9 @@
 use register_core::ids::Time;
 use register_host::{EntryKind, Host, HostError, Metadata};
 
+use crate::advice;
+use crate::words::without_login;
+
 /// How often a file is read that changes meanwhile.
 const TRIES: usize = 3;
 
@@ -39,7 +42,10 @@ pub fn read_with_time(host: &mut impl Host, path: &str, limit: usize) -> Result<
         let (after, is_link) = look(host, path)?;
         if before == after && u64::try_from(bytes.len()) == Ok(after.size) {
             let modified = Time::new(after.modified / 1_000_000_000).ok_or_else(|| {
-                format!("{path:?} has a time of change that cannot be recorded. Run 'touch' on it.")
+                format!(
+                    "{:?} has a time of change that cannot be recorded. Run 'touch' on it.",
+                    without_login(path)
+                )
             })?;
             return Ok(File {
                 bytes,
@@ -51,7 +57,8 @@ pub fn read_with_time(host: &mut impl Host, path: &str, limit: usize) -> Result<
         before = after;
     }
     Err(format!(
-        "{path:?} was changed while it was read. Run the command again."
+        "{:?} was changed while it was read. Run the command again.",
+        without_login(path)
     ))
 }
 
@@ -71,14 +78,18 @@ fn too_large(path: &str, size: Option<u64>, limit: u64) -> String {
         None => format!("has more bytes than the limit of {limit}"),
     };
     format!(
-        "{path:?} {what}. A transcript is stored whole or not at all. Raise the limit with 'git config register.maxTranscriptBytes <bytes>'."
+        "{:?} {what}. A transcript is stored whole or not at all. Raise the limit with 'git config register.maxTranscriptBytes <bytes>'.",
+        without_login(path)
     )
 }
 
 fn words(error: &HostError, path: &str) -> String {
-    match error {
+    let error = advice::without_login_in(error);
+    match &error {
         HostError::NotAFile { .. } => format!("{error} Name the transcript file itself."),
-        error if error.is_not_found() => format!("{path:?} is not there. Check the path."),
+        error if error.is_not_found() => {
+            format!("{:?} is not there. Check the path.", without_login(path))
+        }
         error => format!("{error} Check the file and its permissions."),
     }
 }

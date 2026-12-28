@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 use register_kernel::names::{FORMAT_PATH, LEDGER_FORMAT};
 
-use super::{File, Run, SessionCommit, StorePlan, TempRef, Transcript};
+use super::{Addition, File, Run, SessionCommit, StorePlan, TempRef, Transcript};
 use crate::ids::CommitId;
 
 /// The author and the committer of a ledger commit (FORMATS section 3, "The commit").
@@ -43,7 +43,14 @@ impl StorePlan<'_> {
         let mut stream = Stream::default();
         // Without a ledger the merged one is taken as it is.
         let is_taken = self.base.is_none() && self.merged().is_some();
-        if !new.is_empty() && !is_taken {
+        let joins = matches!(
+            &self.addition,
+            Addition::Records {
+                joined: Some(_),
+                ..
+            }
+        );
+        if (!new.is_empty() || joins) && !is_taken {
             stream.start(TempRef { run, session: None });
             self.write_ledger(&mut stream, &new);
         }
@@ -68,7 +75,7 @@ impl StorePlan<'_> {
         stream.line(&format!("author {WRITER} {when} +0000"));
         stream.line(&format!("committer {WRITER} {when} +0000"));
         stream.data(format!("{}\n", self.word()).as_bytes());
-        for (command, parent) in [("from", self.base()), ("merge", self.merged())] {
+        for (command, parent) in [("from", self.base()), ("merge", self.second_parent())] {
             if let Some(parent) = parent {
                 stream.line(&format!("{command} {}", parent.as_str()));
             }

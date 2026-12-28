@@ -199,3 +199,16 @@ fn what_is_remembered_stops_the_automatic_sync() {
         assert!(!RemoteError::is_tried_again(Some(damaged)));
     }
 }
+
+// REQ-SYNC-005: a `fetch` that ends well has taken back what a fetch can find, and says nothing about a push.
+#[test]
+fn a_fetch_finds_all_but_what_a_push_finds() {
+    let of_push = [Reason::Refused, Reason::Unsigned];
+    for reason in Reason::ALL {
+        assert_eq!(
+            reason.is_of_fetch(),
+            !of_push.contains(&reason),
+            "{reason:?}"
+        );
+    }
+}

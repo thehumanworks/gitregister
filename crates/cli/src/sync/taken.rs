@@ -11,6 +11,7 @@ use register_host::Locked;
 
 use super::copies::Copies;
 use super::leaving::{self, Leaving};
+use super::left::kept_by;
 use super::purging::{self, Note};
 use super::receive::Run;
 use super::received::Outcome;
@@ -167,8 +168,14 @@ impl Run<'_> {
         let all = &mut arriving.all;
         let mut problems = leaving::remove_state(machine, layout, &arriving.unseen, program);
         if !all.is_empty() {
-            // What keeps something is said at the end of the command, for every file with a removal that is not finished.
-            problems.extend(leaving::remove(machine, layout, all, lock, program).problems);
+            // What keeps something is said at the end of the command, for every file with a removal that is not finished. That
+            // nothing was deleted for want of locks is said here, where it is known.
+            let removed = leaving::remove(machine, layout, all, lock, program);
+            problems.extend(removed.problems);
+            if let (Locked::Unsupported, Some(unreached)) = (lock, removed.unreached) {
+                let note = kept_by(layout, &unreached, lock, program);
+                arriving.notes.push(note);
+            }
         } else if has_scrubbed || !cleaned.dropped.is_empty() {
             let removed = open(machine, layout).remove_unreferenced(lock);
             removed.map_err(|error| self.of_store(error))?;

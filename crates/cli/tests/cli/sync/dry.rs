@@ -131,6 +131,8 @@ fn a_dry_run_remembers_no_connection_that_was_cut() {
     let two = Two::sharing("all", gits()[0].clone());
     two.a.did("codex:1", "one", 1, "HEAD");
     two.sync(&two.a, &[], 0);
+    // Only a transcript that this clone captured too is asked for.
+    two.b.did("codex:1", "other", 2, "HEAD");
     let (cut, seen) = (two.b.dir.at("cut"), two.b.dir.at("seen"));
     let at = two.b.dir.at("at");
     // The look, the ledger, and then the transcript.

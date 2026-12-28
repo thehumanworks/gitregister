@@ -370,7 +370,7 @@ impl Bringing<'_> {
         let removed = store.remove_unreferenced(lock);
         let why = match removed.and_then(|()| store.unreached()) {
             Ok(None) => return None,
-            Ok(Some(unreached)) => kept_by(self.layout, &unreached),
+            Ok(Some(unreached)) => kept_by(self.layout, &unreached, lock, self.program),
             Err(error) => advice::of_store(&error, self.program),
         };
         Some(format!(

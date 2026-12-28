@@ -1,30 +1,34 @@
-//! `sync --restore`: puts back what a remote lost, as far as this clone knows it (ARCHITECTURE section 5.5, step 3). What it
-//! sends was on that remote before, and still nothing goes without a consent that stands now, and nothing that a plain run
+//! `sync --restore`: puts back what a remote lost, as far as this clone knows it (ARCHITECTURE section 5.5). Where somebody made a
+//! new start there, it joins the two histories, so that no other clone has to give one up (DECISIONS D78). What it sends was on
+//! that remote before, and still nothing goes without a consent that stands now, and nothing that a plain run
 //! would hold back: the selection of the core decides here too.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use register_core::ids::{CommitId, SessionId};
 use register_core::ledger::Ledger;
-use register_core::sync::commits::commits_to_ask;
+use register_core::plan::Draft;
+use register_core::sync::commits::{Standing, commits_to_ask};
 use register_core::sync::receive::Last;
 use register_core::sync::transport::{Ask, Change, RemoteRef, Seen};
 use register_core::sync::{
-    Arrived, Barred, Input, Level, Tree, Trees, arrived, barred, select, whole,
+    Back, Barred, Input, Level, Tree, Trees, arrived, barred, put_back, select, whole,
 };
-use register_host::transport::{End, Transport};
+use register_host::Earlier;
+use register_host::transport::End;
 
 use super::gate::{Answer, Basis, Rests};
 use super::late::brought;
 use super::publish::TRIES;
-use super::published::{self, Standings};
+use super::published;
 use super::pushed::Refused;
 use super::receive::{Merge, Outcome, Run};
 use super::sent::Sent;
 use super::sessions::REFS_AT_ONCE;
-use super::stop::Stop;
-use super::synced::{Base, Ended, Published, Synced};
+use super::stop::{Stop, invalid};
+use super::synced::{Base, Ended, Published, StandsOn, Synced};
 use super::trees::{Read, read};
+use super::unfinished::Known;
 use crate::machine::Machine;
 use crate::place::open;
 use crate::words::things;
@@ -40,19 +44,62 @@ struct Lost {
     sent: Sent,
 }
 
+/// What a remote has, and what decides which refs of sessions go back to it.
+#[derive(Clone, Copy)]
+pub(super) struct Remains<'a> {
+    pub basis: &'a Basis,
+    /// The ledger of this clone, with what the remote has.
+    pub merged: &'a Ledger,
+    /// The ledger that the remote has now.
+    pub ledger: &'a Ledger,
+    pub commits: &'a BTreeMap<CommitId, Standing>,
+    /// The sessions of which it has a ref.
+    pub there: &'a BTreeSet<SessionId>,
+}
+
+/// The ledger that goes to a remote.
+struct Going {
+    /// The commit that was accepted last, and the ledger in it.
+    last: CommitId,
+    ledger: Ledger,
+    /// What somebody else made the ledger of the remote since.
+    theirs: Option<(CommitId, Ledger)>,
+}
+
+impl Going {
+    /// What the remote has when it took it.
+    fn both(&self) -> Result<Ledger, Ended> {
+        match &self.theirs {
+            Some((_, theirs)) => both(theirs, &self.ledger),
+            None => Ok(self.ledger.clone()),
+        }
+    }
+
+    /// What the remote had before.
+    fn there(&self) -> Option<&CommitId> {
+        self.theirs.as_ref().map(|(commit, _)| commit)
+    }
+}
+
+fn both(one: &Ledger, other: &Ledger) -> Result<Ledger, Ended> {
+    let both = one.merge(other);
+    both.map_err(|error| Ended::here(Stop::for_now(Outcome::Incomplete, error.to_string())))
+}
+
 impl Run<'_> {
-    /// Publishes the ledger that was accepted last to a remote that has none, and with the level `all` the transcripts that
-    /// it had. A dry run gives what the remote would have then. When the user decides something else meanwhile, it starts
-    /// again from that.
+    /// Puts the ledger that was accepted last back on a remote that has none, or joins it with what somebody else made the ledger
+    /// there since, and with the level `all` puts back the transcripts that the remote had. A dry run gives what the remote would
+    /// have then. When the user decides something else meanwhile, or somebody is faster, it starts again from that. The plain run
+    /// goes on from here, and puts back what is still missing at its end.
     pub(super) fn restore<M: Machine>(
         &self,
         machine: &mut M,
         done: &mut Synced,
     ) -> Result<Option<Base>, Ended> {
-        let mut back = None;
         let mut last = Ended::Moved;
         for _ in 0..TRIES {
-            match self.restore_once(machine, &mut back, done) {
+            let ended = self.restore_once(machine, done);
+            match self.or_moved(machine, ended, done) {
                 Err(again @ (Ended::Moved | Ended::Busy)) => last = again,
                 ended => return ended,
             }
@@ -60,11 +107,9 @@ impl Run<'_> {
         Err(last)
     }
 
-    /// One try of it. `back` is the ledger that a try before put back.
     fn restore_once<M: Machine>(
         &self,
         machine: &mut M,
-        back: &mut Option<CommitId>,
         done: &mut Synced,
     ) -> Result<Option<Base>, Ended> {
         let here = Ended::here;
@@ -72,28 +117,33 @@ impl Run<'_> {
         done.level = gate.level;
         done.place = gate.place;
         let asks = [Ask::Ref(RemoteRef::ledger()), Ask::Heads, Ask::Sessions];
-        let looked = Transport::new(machine, self.layout).look(self.remote, &asks);
-        let seen = looked.map_err(|error| here(self.of_transport(error)))?;
+        let left = &mut done.received.merge;
+        let looked = self.end_and_look(machine, &asks, left);
+        let (known, seen) = looked.map_err(here)?;
         let there = seen.at(&RemoteRef::ledger());
-        if back.is_none() && there.is_some() {
+        let last = known.last();
+        done.received.outcome = match (&last, there) {
+            (Last::Nothing, _) => Outcome::NoLedger,
+            (Last::Commit(_) | Last::Unreadable, None) => Outcome::Missing,
+            (Last::Commit(_) | Last::Unreadable, Some(_)) => Outcome::Replaced,
+        };
+        let (continues, theirs) = match (&last, there) {
+            (Last::Commit(last), Some(there)) if last != there => {
+                self.look_into(machine, &known, last, there)?
+            }
+            _ => (false, None),
+        };
+        let back = put_back(&last, there, continues);
+        if there.is_some() && matches!(back, Back::Nothing | Back::IsThere) {
             done.notes
                 .push("nothing to restore: it has a ledger.".to_string());
             return Ok(None);
         }
-        // Somebody went on from the ledger that is back. The plain run takes it from there.
-        if back.is_some() && there != back.as_ref() {
-            return Ok(None);
-        }
-        let last = self.last_known(machine).map_err(here)?;
-        done.received.outcome = match last {
-            Last::Nothing => Outcome::NoLedger,
-            Last::Commit(_) | Last::Unreadable => Outcome::Missing,
-        };
         let (program, remote) = (self.asked.program, self.remote.as_str());
         let mut basis = match gate.answer {
             Answer::Open(basis) => basis,
-            // The plain run says why nothing more goes.
-            _ if back.is_some() => return Ok(None),
+            // The plain run says that its ledger was replaced, and that nothing is shared.
+            _ if there.is_some() => return Ok(None),
             Answer::Closed(published, problem) => {
                 let stop = Stop::for_now(done.received.outcome, problem);
                 return Err(Ended::Stop(published, stop));
@@ -106,107 +156,176 @@ impl Run<'_> {
                 return Err(Ended::Stop(Published::NotShared, stop));
             }
         };
-        if last == Last::Nothing {
-            if back.is_none() {
+        let last = match back {
+            Back::Nothing | Back::IsThere => {
                 done.notes
                     .push("nothing to restore: no ledger was accepted from it before.".to_string());
-            }
-            return Ok(None);
-        }
-        let Some((commit, ledger)) = self.last_accepted(machine).map_err(here)? else {
-            // The note about it, or the commit, can have been lost since the ledger went back. The plain run goes on from there.
-            if back.is_some() {
                 return Ok(None);
             }
+            Back::Unknown => None,
+            Back::Whole(last) | Back::Join { last, .. } => Some(last),
+        };
+        let ledger = match &last {
+            Some(last) => self.accepted(machine, last).map_err(here)?,
+            None => None,
+        };
+        let (Some(last), Some(ledger)) = (last, ledger) else {
             let problem = format!(
                 "the ledger that was accepted from it last cannot be read here, so it cannot be restored, and nothing was sent. '{program} sync --accept {remote}' takes the remote as it is, and publishes what is recorded here."
             );
-            return Err(here(Stop::for_now(Outcome::Missing, problem)));
+            return Err(here(Stop::for_now(done.received.outcome, problem)));
+        };
+        let theirs = there.cloned().zip(theirs);
+        let going = Going {
+            last,
+            ledger,
+            theirs,
         };
         let own = self.own_ledger(machine).map_err(here)?;
         basis.ledger = own.0;
-        let merged = own.1.merge(&ledger);
-        let merged =
-            merged.map_err(|error| here(Stop::for_now(Outcome::Incomplete, error.to_string())))?;
-        let barred = barred(&ledger, &merged, &basis.states);
-        if back.is_none() && !barred.is_empty() {
+        done.stands_on = (!self.asked.is_dry).then(|| StandsOn {
+            head: basis.ledger.clone(),
+            made: BTreeSet::new(),
+        });
+        let after = going.both()?;
+        let merged = both(&own.1, &after)?;
+        let barred = barred(&going.ledger, &merged, &basis.states);
+        if !barred.is_empty() {
             let problem = self.kept_back(&barred);
-            return Err(here(Stop::for_now(Outcome::Missing, problem)));
+            return Err(here(Stop::for_now(done.received.outcome, problem)));
         }
         // It is asked at each level: where Git cannot say what is published, nothing goes at all.
-        let heads = match basis
-            .commits
-            .as_ref()
-            .filter(|commits| *commits != self.remote)
-        {
-            Some(commits) => self.heads_of(machine, commits)?,
-            None => seen.heads().to_vec(),
+        let of = basis.commits.as_ref().unwrap_or(self.remote);
+        let heads = match of == self.remote {
+            true => seen.heads().to_vec(),
+            false => self.heads_of(machine, of)?,
         };
-        let asked = commits_to_ask(&merged, &ledger, &basis.states);
-        let found = published::find(machine, self.layout, &asked, &heads, program);
+        let asked = commits_to_ask(&merged, &after, &basis.states);
+        let found = published::find(machine, self.layout, &asked, (of, &heads), program);
         let found = found.map_err(|problem| here(Stop::for_now(done.received.outcome, problem)))?;
-        let lost = self
-            .lost(machine, &basis, &ledger, &merged, &found, &seen)
-            .map_err(here)?;
-        let sent = Sent::of_records(
-            ledger.records_under("").map(|(path, _)| path.to_string()),
-            arrived(&Ledger::new(), &ledger),
-        );
         if self.asked.is_dry {
-            done.sent.add(sent);
-            let mut sessions = sessions_of(&seen);
-            for one in lost {
-                sessions.insert(one.id, one.commit);
-                done.sent.add(one.sent);
+            done.sent.add(of_ledger(&going, &after));
+        } else {
+            self.push_back(machine, &basis, &known, &seen, &going, &after, done)?;
+        }
+        let there = sessions_of(&seen);
+        let remains = Remains {
+            basis: &basis,
+            merged: &merged,
+            ledger: &after,
+            commits: &found.commits,
+            there: &there.keys().cloned().collect(),
+        };
+        if !self.asked.is_dry {
+            // What changed meanwhile stops only this. The ledger is back, and the plain run goes on from it.
+            return match self.put_sessions_back(machine, &remains, done) {
+                Ok(_) | Err(Ended::Moved | Ended::Busy) => Ok(None),
+                Err(stopped) => Err(stopped),
+            };
+        }
+        let mut sessions = there.clone();
+        for one in self.lost(machine, &remains).map_err(here)? {
+            sessions.insert(one.id, one.commit);
+            done.sent.add(one.sent);
+        }
+        let has_branch_like = seen.has_branch_like(&RemoteRef::ledger());
+        done.received.seen = seen;
+        let merge = Merge {
+            theirs: after.clone(),
+            merged: merged.clone(),
+            head: basis.ledger.clone(),
+            arrived: arrived(&own.1, &merged),
+            removed_here: 0,
+            kept_older: 0,
+            conflicts: Vec::new(),
+            notes: Vec::new(),
+        };
+        done.received.merge = Some(merge);
+        Ok(Some(Base {
+            commit: going.there().cloned(),
+            theirs: after,
+            merged,
+            head: basis.ledger,
+            sessions,
+            has_branch_like,
+        }))
+    }
+
+    /// Fetches what is the ledger of the remote now, checks it as step 3 does, and tells whether it goes on from what was accepted
+    /// last. When it does not, it gives that ledger.
+    fn look_into<M: Machine>(
+        &self,
+        machine: &mut M,
+        known: &Known,
+        last: &CommitId,
+        there: &CommitId,
+    ) -> Result<(bool, Option<Ledger>), Ended> {
+        let lock = self.lock(machine).map_err(Ended::here)?;
+        let mut look = || {
+            let of_store = |error| Ended::here(self.of_store(error));
+            if self.known(machine).map_err(Ended::here)? != *known {
+                return Err(Ended::Moved);
             }
-            let has_branch_like = seen.has_branch_like(&RemoteRef::ledger());
-            done.received.seen = seen;
-            done.received.merge = Some(Merge {
-                theirs: ledger.clone(),
-                merged: merged.clone(),
-                head: basis.ledger.clone(),
-                arrived: Arrived::default(),
-                removed_here: 0,
-                kept_older: 0,
-                conflicts: Vec::new(),
-                notes: Vec::new(),
-            });
-            return Ok(Some(Base {
-                commit: Some(commit),
-                theirs: ledger,
-                merged,
-                head: basis.ledger,
-                sessions,
-                has_branch_like,
-            }));
-        }
-        if back.is_none() {
-            let name = RemoteRef::ledger();
-            let change = Change::write(name.clone(), commit.clone(), None);
-            let pushed = self.push(machine, &[change], Rests::Consent(&basis))?;
-            match pushed.ends.get(&name) {
-                Some(End::Taken) => {
-                    done.sent.add(sent);
-                    done.received.pushed = Some(commit.clone());
-                    *back = Some(commit);
-                }
-                // Somebody was faster, and the plain run takes it from there.
-                Some(End::Moved) => return Ok(None),
-                Some(End::NotKnown) | None => return Err(self.no_answer(pushed)),
-                Some(End::Refused) => {
-                    let refused = Refused {
-                        name: &name,
-                        what: "its ledger".to_string(),
-                        has_branch_like: seen.has_branch_like(&name),
-                    };
-                    return Err(self.refused(refused, pushed));
-                }
+            let fetched = self.fetch(machine, known, there, lock);
+            if !fetched.map_err(Ended::here)? {
+                return Err(Ended::Moved);
+            }
+            let mut store = open(machine, self.layout);
+            let earlier = store.earlier(last, there).map_err(of_store)?;
+            if earlier == Earlier::Ancestor {
+                return Ok((true, None));
+            }
+            let read = self.read(&mut store, there, None).map_err(Ended::here)?;
+            let ledger = read.map_err(|problem| Ended::here(invalid(problem)))?;
+            Ok((false, Some(ledger)))
+        };
+        let looked = look();
+        let _ = machine.unlock(&self.layout.lock());
+        looked
+    }
+
+    /// Pushes the ledger that goes back: the commit as it was, or one that joins it with what the remote has.
+    #[allow(clippy::too_many_arguments)] // allow: each is a result of a step before
+    fn push_back<M: Machine>(
+        &self,
+        machine: &mut M,
+        basis: &Basis,
+        known: &Known,
+        seen: &Seen,
+        going: &Going,
+        after: &Ledger,
+        done: &mut Synced,
+    ) -> Result<(), Ended> {
+        let commit = match &going.theirs {
+            None => going.last.clone(),
+            Some((theirs, ledger)) => {
+                let at = self.now(machine).map_err(Ended::here)?;
+                let last = (going.last.clone(), going.ledger.clone());
+                let draft = Draft::join((theirs.clone(), ledger), last, at);
+                let made = self.make(machine, &draft, None, &[])?.ledger;
+                made.ok_or_else(|| Ended::here(self.not_made()))?
+            }
+        };
+        done.made([&commit]);
+        let name = RemoteRef::ledger();
+        let change = Change::write(name.clone(), commit.clone(), going.there().cloned());
+        let pushed = self.push(machine, &[change], Rests::Restore(basis, known))?;
+        match pushed.ends.get(&name) {
+            Some(End::Taken) => {}
+            Some(End::Moved) => return Err(Ended::Moved),
+            Some(End::NotKnown) | None => return Err(self.no_answer(pushed)),
+            Some(End::Refused) => {
+                let refused = Refused {
+                    name: &name,
+                    what: "its ledger".to_string(),
+                    has_branch_like: seen.has_branch_like(&name),
+                };
+                return Err(self.refused(refused, pushed));
             }
         }
-        for some in lost.chunks(REFS_AT_ONCE) {
-            self.put_back(machine, &basis, some, done)?;
-        }
-        Ok(None)
+        done.sent.add(of_ledger(going, after));
+        done.received.pushed = Some(commit);
+        Ok(())
     }
 
     /// Why the ledger stays here, and what the user can do.
@@ -241,15 +360,8 @@ impl Run<'_> {
     }
 
     /// The refs of sessions that the store knows of the remote, that it lacks, and that may go there now.
-    fn lost<M: Machine>(
-        &self,
-        machine: &mut M,
-        basis: &Basis,
-        ledger: &Ledger,
-        merged: &Ledger,
-        found: &Standings,
-        seen: &Seen,
-    ) -> Result<Vec<Lost>, Stop> {
+    fn lost<M: Machine>(&self, machine: &mut M, remains: &Remains<'_>) -> Result<Vec<Lost>, Stop> {
+        let basis = remains.basis;
         if basis.level != Level::All {
             return Ok(Vec::new());
         }
@@ -257,25 +369,24 @@ impl Run<'_> {
         let mut store = open(machine, self.layout);
         let kept = store.remotes().map_err(of_store)?;
         let kept = kept.get(self.remote.as_str()).cloned().unwrap_or_default();
-        let there = sessions_of(seen);
         let gone = kept.sessions.into_iter();
         let gone: Vec<(SessionId, CommitId)> =
-            gone.filter(|(id, _)| !there.contains_key(id)).collect();
+            gone.filter(|(id, _)| !remains.there.contains(id)).collect();
         let Read { trees, .. } = read(&mut store, &gone).map_err(of_store)?;
         let held = trees.iter().filter_map(|(id, tree)| match tree {
             Tree::Holds(held) => Some((id.clone(), held.clone())),
-            Tree::Absent | Tree::Newer | Tree::Invalid => None,
+            Tree::Absent | Tree::Newer | Tree::Invalid | Tree::Unread => None,
         });
         let selection = select(&Input {
-            local: merged,
-            remote: ledger,
+            local: remains.merged,
+            remote: remains.ledger,
             level: basis.level,
             states: &basis.states,
-            commits: &found.commits,
+            commits: remains.commits,
             here: &held.collect(),
             there: &Trees::new(),
         });
-        let whole = whole(&trees, &selection);
+        let whole = whole(&trees, remains.ledger, &selection);
         let gone = gone.into_iter().filter(|(id, _)| whole.contains(id));
         let lost = gone.filter_map(|(id, commit)| {
             let of_session = selection.snapshots.iter();
@@ -288,6 +399,27 @@ impl Run<'_> {
             })
         });
         Ok(lost.collect())
+    }
+
+    /// Puts back the transcripts that the remote lacks and that may go there now. True when there were any, and then the caller looks
+    /// at the remote again. A dry run notes what would go.
+    pub(super) fn put_sessions_back<M: Machine>(
+        &self,
+        machine: &mut M,
+        remains: &Remains<'_>,
+        done: &mut Synced,
+    ) -> Result<bool, Ended> {
+        let lost = self.lost(machine, remains).map_err(Ended::here)?;
+        if self.asked.is_dry {
+            for one in lost {
+                done.sent.add(one.sent);
+            }
+            return Ok(false);
+        }
+        for some in lost.chunks(REFS_AT_ONCE) {
+            self.put_back(machine, remains.basis, some, done)?;
+        }
+        Ok(!lost.is_empty())
     }
 
     /// Pushes refs of sessions as they were. One that somebody made meanwhile is left to the plain run.
@@ -346,6 +478,15 @@ impl Run<'_> {
             None => Ok(()),
         }
     }
+}
+
+/// What the remote gets with a ledger that goes back.
+fn of_ledger(going: &Going, after: &Ledger) -> Sent {
+    let nothing = Ledger::new();
+    let there = going.theirs.as_ref().map_or(&nothing, |(_, there)| there);
+    let paths = after.records_under("").map(|(path, _)| path);
+    let paths = paths.filter(|path| there.get(path).is_none());
+    Sent::of_records(paths.map(str::to_string), arrived(there, after))
 }
 
 fn sessions_of(seen: &Seen) -> BTreeMap<SessionId, CommitId> {

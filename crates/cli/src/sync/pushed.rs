@@ -164,6 +164,20 @@ impl Run<'_> {
         changes: &[Change],
         rests: Rests<'_>,
     ) -> Result<Ends, NotPushed> {
+        let pushed = self.push_twice(machine, changes, rests)?;
+        let is_taken = |change: &Change| pushed.ends.get(change.name()) == Some(&End::Taken);
+        if matches!(rests, Rests::Removal(_)) && changes.iter().all(is_taken) {
+            self.refusal_is_over(machine);
+        }
+        Ok(pushed)
+    }
+
+    fn push_twice(
+        &self,
+        machine: &mut impl Machine,
+        changes: &[Change],
+        rests: Rests<'_>,
+    ) -> Result<Ends, NotPushed> {
         let first = self.push_once(machine, changes.to_vec(), rests)?;
         let mut unclear = BTreeSet::new();
         let mut all = Ends {
@@ -258,12 +272,15 @@ impl Run<'_> {
             can_be_there: false,
         };
         let is_partial = is_partial.map_err(|error| before(Ended::here(self.of_host(error))))?;
-        let lock = match is_partial {
+        let mut lock = match is_partial || rests.is_asked_with_lock() {
             true => Some(self.lock(machine).map_err(Ended::here).map_err(before)?),
             false => None,
         };
         // To wait for the lock takes time in which the user can decide something else, so it comes first.
         let open = self.still_open(machine, rests);
+        if !is_partial && lock.take().is_some() {
+            let _ = machine.unlock(&self.layout.lock());
+        }
         let pushed =
             open.map(|()| Transport::new(machine, self.layout).push(self.remote, changes, lock));
         if lock.is_some() {
