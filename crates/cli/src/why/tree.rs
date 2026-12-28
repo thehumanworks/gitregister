@@ -18,9 +18,7 @@ pub fn answer(
     from: Option<&CommitId>,
     ends: &mut Ends,
 ) -> Result<(), String> {
-    // Behind `./` a name is taken as it is, also one that begins like an option or like a pattern of Git.
-    let names: Vec<String> = ends.asked().map(|name| format!("./{name}")).collect();
-    if names.is_empty() {
+    if ends.asked().next().is_none() {
         return Ok(());
     }
     let from = match from {
@@ -35,6 +33,20 @@ pub fn answer(
     };
     let mut commits = vec![blamed, &from];
     commits.dedup();
+    ask(code, &commits, &mut [ends])
+}
+
+/// Asks what each of these commits has of the names that these questions need, all of them at once.
+pub fn ask(
+    code: &mut Code<'_, impl Host>,
+    commits: &[&CommitId],
+    questions: &mut [&mut Ends],
+) -> Result<(), String> {
+    // Behind `./` a name is taken as it is, also one that begins like an option or like a pattern of Git.
+    let names = questions.iter().flat_map(|ends| ends.asked());
+    let mut names: Vec<String> = names.map(|name| format!("./{name}")).collect();
+    names.sort_unstable();
+    names.dedup();
     let mut printed = Vec::new();
     for commit in commits {
         let mut args = vec!["ls-tree", "-z", "--full-tree", commit.as_str(), "--"];
@@ -45,7 +57,8 @@ pub fn answer(
         }
     }
     let trees: Option<Vec<Tree<'_>>> = printed.iter().map(|printed| tree(printed)).collect();
-    ends.answer(&trees.ok_or_else(|| not_understood("ls-tree"))?);
+    let trees = trees.ok_or_else(|| not_understood("ls-tree"))?;
+    questions.iter_mut().for_each(|ends| ends.answer(&trees));
     Ok(())
 }
 

@@ -1,6 +1,7 @@
 //! Commits of the user's repository: how a person names them, and what Git says about them. Everything here only reads, and
 //! none of it makes Git fetch (ARCHITECTURE section 7.3).
 
+mod changes;
 mod message;
 mod told;
 mod walk;
@@ -17,7 +18,9 @@ use register_render::shown;
 
 use crate::advice;
 use crate::words::{digits, repeated};
+pub use changes::{Facts, Given, MOST_FAILURES, Question, top_paths};
 pub use message::Subject;
+pub use walk::Walk;
 
 /// The oldest Git that knows `GIT_NO_LAZY_FETCH`, which the host sets.
 const NEVER_FETCHES: GitVersion = GitVersion {
