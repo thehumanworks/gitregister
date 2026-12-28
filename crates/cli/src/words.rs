@@ -2,14 +2,16 @@
 
 use register_adapters::Moment;
 use register_core::ids::Time;
+use register_core::sync::transport::shown_url;
 use register_render::terminal::Safe;
 
 /// The most characters of an argument that a message repeats, as they are printed.
 const MAX_REPEATED: usize = 64;
 
-/// The start of an argument for a message, with an ellipsis when it is not all of it. It is not escaped yet, but it is
-/// cut where what the terminal shows has its most characters, and no escape is cut apart.
+/// The start of an argument for a message, without a login and with an ellipsis when it is not all of it. It is not escaped
+/// yet, but it is cut where what the terminal shows has its most characters, and no escape is cut apart.
 pub fn repeated(given: &str) -> String {
+    let given = without_login(given);
     let mut shown = 0;
     for (at, c) in given.char_indices() {
         let escaped = Safe::escape(c.encode_utf8(&mut [0; 4]));
@@ -18,7 +20,60 @@ pub fn repeated(given: &str) -> String {
             return format!("{}…", &given[..at]);
         }
     }
-    given.to_string()
+    given
+}
+
+/// An argument for a message in which every URL, wherever it begins, is as [`shown_url`] has it (REQ-NFR-006). The rest is
+/// as it was typed. A message that has to repeat all of an argument takes this one, every other one takes [`repeated`].
+pub fn without_login(given: &str) -> String {
+    let mut shown = String::new();
+    let mut rest = given;
+    // Each round leaves at least the `://` behind.
+    while let Some((before, address)) = rest.split_once("://") {
+        let (before, scheme) = at_scheme(before);
+        // With a `/` too many the login stands where a path does.
+        let bare = address.trim_start_matches('/');
+        let slashes = &address[..address.len() - bare.len()];
+        let (this, after) = bare.split_at(end_of_url(bare));
+        // `shown_url` knows by the scheme where Git ends the host. The sign of an option can stand directly before that.
+        let name = scheme.to_ascii_lowercase();
+        let read = match name.ends_with("ssh") || name.ends_with("git") {
+            true => "ssh",
+            false => "https",
+        };
+        let url = shown_url(&[read, "://", this].concat());
+        let address = url.get(read.len()..).unwrap_or_default();
+        shown.extend([before, scheme, "://", slashes]);
+        let address = address.strip_prefix("://").unwrap_or_default();
+        // Another URL without a `/` between them, or a `://` in a password: nothing tells which of it is a host.
+        match address.split_once("://") {
+            Some((host, _)) => shown.extend([host, "://…"]),
+            None => shown.push_str(address),
+        }
+        rest = after;
+    }
+    shown + rest
+}
+
+/// Where a URL ends that has this behind its `://`: where another one begins in its path, but not in its query or fragment,
+/// of which nothing is shown.
+fn end_of_url(address: &str) -> usize {
+    let all = address.len();
+    let (host, path) = address.split_at(address.find('/').unwrap_or(all));
+    match path.split_once("://") {
+        Some((before, _)) if !before.contains(['?', '#']) => host.len() + at_scheme(before).0.len(),
+        _ => all,
+    }
+}
+
+/// What stands before the scheme of a URL, and the scheme, given what stands before the `://`. It begins with a letter, so the
+/// signs of an option (`--ssh://…`) are no part of it, and neither is the `..` of a range.
+fn at_scheme(before: &str) -> (&str, &str) {
+    let is_of_scheme = |char: char| char.is_ascii_alphanumeric() || "+-.".contains(char);
+    let run = before.trim_end_matches(is_of_scheme).len();
+    let run = before[run..].rfind("..").map_or(run, |at| run + at + 2);
+    let letter = before[run..].find(|char: char| char.is_ascii_alphabetic());
+    before.split_at(letter.map_or(before.len(), |at| run + at))
 }
 
 /// `1,234`.
@@ -137,5 +192,110 @@ mod tests {
         ] {
             assert_eq!(minute(Time::new(seconds).unwrap()), shown);
         }
+    }
+
+    // REQ-NFR-006: wherever the URL stands, and whatever a password that is not written as it has to be has in it.
+    #[test]
+    fn a_repeated_argument_has_no_login_of_a_url() {
+        for (given, shown) in [
+            ("https://ada:pw@host.test/x", "https://host.test/x"),
+            ("https://token@host.test", "https://host.test"),
+            ("HTTPS://ada:pw@host.test/x", "HTTPS://host.test/x"),
+            ("https://host.test/x?token=pw", "https://host.test/x"),
+            ("https://host.test/x#pw", "https://host.test/x"),
+            ("--https://ada:pw@host.test/", "--https://host.test/"),
+            ("-Chttps://ada:pw@host.test/", "-Chttps://host.test/"),
+            (
+                "--option=https://ada:pw@host.test/x",
+                "--option=https://host.test/x",
+            ),
+            (
+                "forge:https://ada:pw@host.test/x",
+                "forge:https://host.test/x",
+            ),
+            (
+                "ext::https://ada:pw@host.test/x",
+                "ext::https://host.test/x",
+            ),
+            ("://ada:pw@host.test/x", "://host.test/x"),
+            ("é://ada:pw@host.test/x", "é://host.test/x"),
+            // Git reads the whole of these, so a `?` is a part of the password, also behind the signs of an option.
+            ("ssh://ada:12?pw@host.test/x", "ssh://host.test/x"),
+            ("--ssh://ada:12?pw@host.test/x", "--ssh://host.test/x"),
+            ("SSH://ada:12?pw@host.test/x", "SSH://host.test/x"),
+            // More than one.
+            (
+                "https://a:pw@one.test/,https://b:pw@two.test/x",
+                "https://one.test/,https://two.test/x",
+            ),
+            (
+                "https://a:pw@one.test..b://c:pw@d/",
+                "https://one.test..b://…",
+            ),
+            (
+                "https://one.test..ssh://c:12?pw@d/",
+                "https://one.test..ssh://…",
+            ),
+            (
+                "https://a:pw@one.test/,ssh://b:12?pw@two.test/x",
+                "https://one.test/,ssh://two.test/x",
+            ),
+            (
+                "https://host.test/x?to=https://ada:pw@two.test/",
+                "https://host.test/x",
+            ),
+            ("-Cssh://ada:12?pw@host.test/x", "-Cssh://host.test/x"),
+            ("git+ssh://ada:12#pw@host.test/x", "git+ssh://host.test/x"),
+            (
+                "https://a..b://c:pw@one.test/,https://d:pw@two.test/x",
+                "https://a..b://…https://two.test/x",
+            ),
+            (
+                "main..ssh://ada:12?pw@host.test/x",
+                "main..ssh://host.test/x",
+            ),
+            // Of what is no URL as it stands, less is shown.
+            ("https://ada:p/w@host.test/x", "https://ada"),
+            ("https://ada:p w@host.test/x", "https://host.test/x"),
+            ("https://ada:a://pw@host.test/x", "https://ada"),
+            ("https:///ada:pw@host.test/x", "https:///host.test/x"),
+        ] {
+            assert_eq!(repeated(given), shown, "{given}");
+            assert_eq!(repeated(shown), shown, "again: {given}");
+        }
+    }
+
+    // REQ-NFR-006: the login goes before the text is cut, so no length of what stands before it leaves a part of it.
+    #[test]
+    fn a_login_is_not_cut_apart() {
+        for length in 0..80 {
+            let given = [&"x".repeat(length), "=https://ada:pw@host.test/"].concat();
+            let shown = repeated(&given);
+            assert!(!shown.contains("ada") && !shown.contains("pw"), "{shown}");
+        }
+    }
+
+    // REQ-INST-005: everything else is repeated as it was typed.
+    #[test]
+    fn what_has_no_url_is_repeated_as_it_is() {
+        for given in [
+            "",
+            "origin",
+            "--jsno",
+            "my-agent:run_42",
+            "main..feature/x@y",
+            "src/a:b@c.rs",
+            "https:/ada",
+            "https://host.test/x",
+            "https://host.test:8443/x/y.git",
+            "https://[::1]:80/x",
+            "file:///srv/x.git",
+            "://",
+            "https://",
+        ] {
+            assert_eq!(repeated(given), given);
+        }
+        let long = "y".repeat(65);
+        assert_eq!(repeated(&long), format!("{}…", "y".repeat(64)));
     }
 }
