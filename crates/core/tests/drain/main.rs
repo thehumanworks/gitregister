@@ -15,6 +15,7 @@ mod queue;
 mod reflog;
 mod rewrites;
 mod round;
+mod scans;
 mod scenarios;
 mod scope;
 mod sessions;

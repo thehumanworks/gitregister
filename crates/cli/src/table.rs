@@ -11,6 +11,7 @@ pub enum Action {
     Verify,
     Repair,
     Import,
+    Scan,
     Link,
     Unlink,
     Show,
@@ -403,6 +404,25 @@ pub const DRY_RUN: Opt = Opt {
     summary: "Say what would be changed, and change nothing",
 };
 
+/// From when on `scan` looks.
+pub const SINCE: Opt = Opt {
+    name: "--since",
+    value: Some(Place {
+        name: "when",
+        kind: Kind::Text,
+    }),
+    repeats: false,
+    summary: "From when on: a day, a time or all; else from 'init' on",
+};
+
+/// The same as `--dry-run` for what `scan` does.
+pub const DRY_SCAN: Opt = Opt {
+    name: "--dry-run",
+    value: None,
+    repeats: false,
+    summary: "Say what would be recorded, and record nothing",
+};
+
 /// The remote whose forge is asked.
 pub const REMOTE: Opt = Opt {
     name: "--remote",
@@ -557,6 +577,24 @@ pub const COMMANDS: &[Command] = &[
             "Import the file again when it has grown, and the new state takes the place of the old one. For a file that did not change nothing is written. When the file was rewritten both states are kept.",
             "A file over register.maxTranscriptBytes is refused and never cut. A session that changed a file which register.exclude names is not recorded: paths from the top of the repository, with '*' and '?', and without the ':' forms of Git.",
             "It also works while capture is paused, because it is asked for.",
+        ],
+    },
+    Command {
+        name: "scan",
+        action: Action::Scan,
+        purpose: Purpose::Recording,
+        is_daily: false,
+        summary: "Find and record what the hooks missed",
+        positionals: &[],
+        options: &[SINCE, DRY_SCAN],
+        json: true,
+        help: &[
+            "Reads the transcripts that Claude Code and Codex keep on this machine, records the sessions that worked in this repository, and links them to the commits that were made here. Use it after 'init' in a repository where agents have worked before, for an agent whose hooks are not installed, and when a commit lacks its session.",
+            "It takes the sessions that began and the commits that were made since 'init' first ran here. --since goes back further: '--since 2026-12-01', '--since 2026-12-01T09:30:00+01:00', or '--since all'. The commits are those that the reflogs of the worktrees still have.",
+            "A commit is linked on evidence only, as with the hooks, and the link says that a scan found it. What is recorded already is not written again, and a link that somebody withdrew stays withdrawn.",
+            "Of a session that worked elsewhere nothing is recorded or shown; it is only counted. Files that Codex has compressed are read with zstd, if it is there. Antigravity's sessions are not found, because nothing in its files says where they worked: record one with 'import'.",
+            "With --dry-run nothing is changed. What the hooks have queued is then not handled first, so the numbers can differ from those of the scan itself. While capture is paused no session is recorded, but commits are linked to those that are.",
+            "The status is 0 when it ran, also when a transcript could not be read. With register.strict set it is 2 then.",
         ],
     },
     Command {

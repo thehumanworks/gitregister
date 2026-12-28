@@ -98,6 +98,7 @@ fn the_files_of_the_worktree_and_of_the_days_are_found() {
         ".claude/projects/@/x.jsonl",
     ];
     let codex = [
+        ".codex/archived_sessions/rollout-6.jsonl",
         ".codex/sessions/2026/12/01/rollout-1.jsonl",
         ".codex/sessions/2026/12/03/rollout-2.jsonl",
         ".codex/sessions/2026/12/03/rollout-2.jsonl.zst",
@@ -112,7 +113,7 @@ fn the_files_of_the_worktree_and_of_the_days_are_found() {
         ".codex/sessions/2026/12/03/other.jsonl",
         ".codex/sessions/2026/12/rollout-4.jsonl",
         ".codex/sessions/old/12/03/rollout-5.jsonl",
-        ".codex/archived_sessions/rollout-6.jsonl",
+        ".codex/archived_sessions/6.jsonl",
         ".gemini/antigravity/x.jsonl",
         "a.jsonl",
     ] {
@@ -137,7 +138,8 @@ fn the_files_of_the_worktree_and_of_the_days_are_found() {
     }
     let all = home.found(Bound::All);
     assert_eq!((all.outside, all.unreadable), (0, 0));
-    let with_earlier = [&claude[..], &[earlier], &codex].concat();
+    let (archived, codex) = codex.split_at(1);
+    let with_earlier = [&claude[..], archived, &[earlier], codex].concat();
     assert_eq!(paths(&all), with_earlier);
 }
 
@@ -146,7 +148,10 @@ fn the_files_of_the_worktree_and_of_the_days_are_found() {
 fn a_file_that_was_changed_before_the_bound_is_told_apart() {
     let home = Home::new();
     home.put(".claude/projects/@/a.jsonl");
-    let mut file = home.found(Bound::All).files.remove(0);
+    let found = home.found(Bound::All);
+    // Most users have no archived threads, and a folder that is not there leads nowhere.
+    assert_eq!((found.outside, found.unreadable), (0, 0));
+    let mut file = found.files[0].clone();
     for (modified, expected) in [
         (0, false),
         (BOUND * 1_000_000_000 - 1, false),

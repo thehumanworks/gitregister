@@ -3,7 +3,6 @@
 use std::fs::{self, File};
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
 use register_core::ids::{SessionKey, SnapshotId};
@@ -944,7 +943,7 @@ fn several_first_imports_make_one_store() {
 }
 
 /// A machine whose `PATH` has Git alone, so without `zstd`, or with a program in its place.
-fn without_zstd(fixture: &Fixture, instead: Option<&str>) -> Disturbed {
+pub fn without_zstd(fixture: &Fixture, instead: Option<&str>) -> Disturbed {
     let bin = fixture.dir.at("bin");
     fs::create_dir_all(&bin).unwrap();
     let path = std::env::var_os("PATH").unwrap();
@@ -959,7 +958,7 @@ fn without_zstd(fixture: &Fixture, instead: Option<&str>) -> Disturbed {
     if let Some(body) = instead {
         put_program(format!("{bin}/zstd"), body, 0o755);
     }
-    let mut env = plain_env(Path::new("/dev/null"));
+    let mut env = plain_env(&crate::home_of(&fixture.code));
     env.push(("PATH".into(), bin.into()));
     let mode = Mode::Foreground;
     Disturbed::on(RealHost::new(
@@ -971,7 +970,7 @@ fn without_zstd(fixture: &Fixture, instead: Option<&str>) -> Disturbed {
 }
 
 /// What `zstd` makes of a text.
-fn packed(fixture: &Fixture, content: &str) -> Vec<u8> {
+pub fn packed(fixture: &Fixture, content: &str) -> Vec<u8> {
     let file = fixture.dir.at("to-pack");
     fs::write(&file, content).unwrap();
     let output = real("/").run("zstd", &["-qc", &file], b"").unwrap();

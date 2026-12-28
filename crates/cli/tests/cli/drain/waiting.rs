@@ -22,7 +22,7 @@ pub fn at(fixture: &Fixture, seconds: u64) -> Disturbed {
 }
 
 /// The transcript of Codex until its commit, which it does not have yet.
-fn until_the_commit(text: &str) -> &str {
+pub fn until_the_commit(text: &str) -> &str {
     let call = text.find("\"id\":\"exec-1\"").unwrap();
     &text[..text[..call].rfind('\n').unwrap() + 1]
 }

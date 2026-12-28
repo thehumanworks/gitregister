@@ -150,6 +150,13 @@ fn a_codex_thread_lies_in_the_directory_of_its_day() {
             pattern("rollout-", end),
         ],
     };
+    // What a person archives has no day.
+    let archived = |home: &str| {
+        [".jsonl", ".jsonl.zst"].map(|end| Candidate {
+            directory: format!("{home}/archived_sessions"),
+            names: vec![pattern("rollout-", end)],
+        })
+    };
     let days = [
         ["2026", "12", "31"],
         ["2027", "01", "01"],
@@ -160,6 +167,7 @@ fn a_codex_thread_lies_in_the_directory_of_its_day() {
         for day in days {
             expected.extend([".jsonl", ".jsonl.zst"].map(|end| place(home, day, end)));
         }
+        expected.extend(archived(home));
     }
     assert_eq!(found, expected);
     assert!(has(
@@ -171,6 +179,8 @@ fn a_codex_thread_lies_in_the_directory_of_its_day() {
         "/me/.codex/sessions/2027/01/03/rollout-x.jsonl",
         "/me/.codex/sessions/2027/01/01/x.jsonl",
         "/me/.codex/sessions/2027/01/01/rollout-x.jsonl.gz",
+        "/me/.codex/archived_sessions/x.jsonl",
+        "/me/.codex/archived_sessions/2027/01/01/rollout-x.jsonl",
     ] {
         assert!(!has(&found, path), "{path}");
     }
@@ -178,9 +188,10 @@ fn a_codex_thread_lies_in_the_directory_of_its_day() {
     let of_last_second = of(from("2027-01-01T23:59:59Z"), "2027-01-01T00:00:00Z");
     assert_eq!(of_last_second, expected);
     let first = of(from("1970-01-01T00:00:00Z"), "1970-01-01T00:00:00Z");
-    assert_eq!(first.len(), 2 * 2 * 2);
+    assert_eq!(first.len(), 2 * (2 * 2 + 2));
     // Of the clock of a machine that is set back.
-    assert_eq!(of(from("2027-01-05T00:00:00Z"), "2027-01-02T00:00:00Z"), []);
+    let set_back = of(from("2027-01-05T00:00:00Z"), "2027-01-02T00:00:00Z");
+    assert_eq!(set_back, ["/me/.codex", "/moved"].map(archived).concat());
 }
 
 // REQ-CAPTURE-007, REQ-NFR-004: for `all`, and for more days than are named one by one, the caller lists what is there, and a name
@@ -195,9 +206,9 @@ fn many_days_are_found_by_what_is_there() {
         Bound::From(Time::new(day * DAY).unwrap())
     };
     let all = of(Bound::All);
-    assert_eq!(all.len(), 2);
+    assert_eq!(all.len(), 2 + 2);
     // With the day before it and the one after today there are three more than days ago.
-    assert_eq!(of(days_ago(997)).len(), 2 * 1000);
+    assert_eq!(of(days_ago(997)).len(), 2 * 1000 + 2);
     assert_eq!(of(days_ago(998)), all);
     assert_eq!(of(from("1970-01-01T00:00:00Z")), all);
     for (path, expected) in [

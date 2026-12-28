@@ -172,6 +172,14 @@ pub fn paths(
     paths.filter(|path| !path.is_empty()).collect()
 }
 
+impl From<&event::Commit> for Observer {
+    /// The hook that wrote the event.
+    fn from(commit: &event::Commit) -> Observer {
+        let markers = commit.markers.as_map().clone();
+        Observer::Hook { markers }
+    }
+}
+
 /// What is recorded about a commit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Decided {
@@ -182,9 +190,11 @@ pub struct Decided {
 }
 
 /// Decides a commit with `link::decide`, and leaves out what a transcript that is behind could still take away. When the
-/// day is over at `now`, this is the last decision, and nobody is waited for in it: nothing is left out.
+/// day is over at `now`, this is the last decision, and nobody is waited for in it: nothing is left out. `observer` is who looks
+/// at the commit: the hook that wrote the event, or a scan (ARCHITECTURE section 5.10).
 pub fn decide(
     commit: &event::Commit,
+    observer: &Observer,
     history: &History,
     worktrees: &[AbsolutePath],
     members: &BTreeMap<SessionKey, Member<'_>>,
@@ -198,15 +208,12 @@ pub fn decide(
         others: worktrees.iter().map(AbsolutePath::as_str).collect(),
         changed: changed.map(|(path, at)| (path.as_slice(), *at)).collect(),
     };
-    let observer = Observer::Hook {
-        markers: commit.markers.as_map().clone(),
-    };
     let sessions = members.iter().map(|(key, member)| {
         let session = member.facts.map(SessionFacts::session);
         (key.clone(), session.unwrap_or_default())
     });
     let mut sessions: BTreeMap<SessionKey, link::Session<'_>> = sessions.collect();
-    let decided = decide_links(&stated, &sessions, &observer, commit.at)?;
+    let decided = decide_links(&stated, &sessions, observer, commit.at)?;
     let links = decided.into_values().filter_map(Result::ok);
     let mut links: Vec<Link> = links.collect();
 
@@ -223,7 +230,7 @@ pub fn decide(
                 call.commits = false;
             }
         }
-        let by_id = decide_links(&stated, &sessions, &observer, commit.at)?;
+        let by_id = decide_links(&stated, &sessions, observer, commit.at)?;
         let has_id = |link: &Link| is_maker(link) && *link.session() == maker;
         if !by_id.values().flatten().any(has_id) {
             let named = commit.markers.sessions();
@@ -253,7 +260,8 @@ fn without_maker(link: &Link, named: &[SessionKey]) -> Result<Option<Link>, Reco
     let has_marker = |evidence: &Evidence| matches!(evidence, Evidence::Env(_));
     let kind = match evidence.iter().any(has_marker) {
         true => LinkKind::Agent,
-        false if evidence.is_empty() => return Ok(None),
+        // Who found it is no evidence by itself.
+        false if evidence.iter().all(|one| *one == Evidence::Scan) => return Ok(None),
         false => LinkKind::Assisted,
     };
     let (commit, session) = (link.commit().clone(), link.session().clone());

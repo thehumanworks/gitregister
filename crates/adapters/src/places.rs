@@ -18,11 +18,12 @@ const MAX_PLACES: usize = 1000;
 /// - Claude Code: each file of the directories in `projects/` that are named after a worktree or after a directory in one. Other
 ///   directories can have such a name too, and a session can have worked elsewhere: what is in the file decides.
 /// - Codex: each rollout file, as it is written and as the program compresses it, of the days from the one before the bound to
-///   the one after today, because the program takes the day of the machine's time zone. Nothing in a name says where a thread worked.
+///   the one after today, because the program takes the day of the machine's time zone, and each that a person archived, for which
+///   there is one directory without days. Nothing in a name says where a thread worked.
 /// - Antigravity: none. Nothing in a file of its says where the session worked, so none is looked for (DECISIONS D60). There are
 ///   none for the format that anybody can write either, because no directory is known for it.
 ///
-/// However many worktrees or days there are, there are at most 2,000 places for each of `homes`. When there would be more, and for
+/// However many worktrees or days there are, there are at most 2,002 places for each of `homes`. When there would be more, and for
 /// [`Bound::All`], the places are fewer and wider: every project, or every day that there is, which is a directory whose name is of
 /// digits alone in one for the month in one for the year. So files can be there that were changed last before the bound.
 ///
@@ -34,17 +35,26 @@ pub fn places(
     bound: Bound,
     today: Moment,
 ) -> Vec<Candidate> {
-    let (folder, names) = match format {
-        Format::ClaudeCodeJsonl => ("/projects", of_projects(worktrees)),
-        Format::CodexJsonl => ("/sessions", of_days(bound, today)),
+    let places = match format {
+        Format::ClaudeCodeJsonl => vec![("/projects", of_projects(worktrees))],
+        Format::CodexJsonl => {
+            let archived = rollouts().map(|file| vec![file]).to_vec();
+            let days = of_days(bound, today);
+            vec![("/sessions", days), ("/archived_sessions", archived)]
+        }
         Format::GenericJsonl | Format::AntigravityJsonl => return Vec::new(),
     };
     let homes = homes.iter().map(|home| home.trim_end_matches('/'));
     let candidates = homes.flat_map(|home| {
-        names.iter().map(move |names| Candidate {
-            directory: [home, folder].concat(),
-            names: names.clone(),
-        })
+        let of_folder = |(folder, names): &(&str, Vec<Vec<Name>>)| {
+            let directory = [home, folder].concat();
+            let candidate = |names: &Vec<Name>| Candidate {
+                directory: directory.clone(),
+                names: names.clone(),
+            };
+            names.iter().map(candidate).collect::<Vec<_>>()
+        };
+        places.iter().flat_map(of_folder).collect::<Vec<_>>()
     });
     candidates.collect()
 }
@@ -74,13 +84,18 @@ fn of_days(bound: Bound, today: Moment) -> Vec<Vec<Name>> {
     };
     let any = || vec![[Name::Digits(4), Name::Digits(2), Name::Digits(2)]];
     let days = days.unwrap_or_else(any).into_iter();
-    let files = ENDINGS.map(|end| pattern("rollout-", end));
+    let files = rollouts();
     let of_day = |day: [Name; 3]| {
         files
             .clone()
             .map(|file| day.iter().cloned().chain([file]).collect())
     };
     days.flat_map(of_day).collect()
+}
+
+/// The names of the files of Codex.
+fn rollouts() -> [Name; 2] {
+    ENDINGS.map(|end| pattern("rollout-", end))
 }
 
 fn pattern(prefix: &str, suffix: &str) -> Name {

@@ -15,7 +15,7 @@ use register_core::event::AbsolutePath;
 use register_core::ids::{SessionKey, SnapshotId};
 use register_core::record::Scope;
 use register_host::unpack::{Unpacked, unpack};
-use register_host::{Host, HostError, Layout};
+use register_host::{Host, HostError, Layout, Locked};
 use register_kernel::limits::MAX_CANONICAL_BYTES;
 
 use crate::config;
@@ -148,10 +148,7 @@ fn import(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Resul
         layout.register(),
         session.id().as_str()
     );
-    let captured = match captured(machine, &state) {
-        Some(Parsed::Known(captured)) => Some(captured),
-        Some(Parsed::Newer) | None => None,
-    };
+    let captured = known_capture(machine, &state);
     let now = Now {
         path: &path,
         bytes,
@@ -209,14 +206,7 @@ fn import(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Resul
             // Only now, when there is something to write (ARCHITECTURE section 4.1).
             machine.ensure_store().map_err(of_host)?;
         }
-        locked(
-            machine,
-            &layout,
-            &prepared,
-            captured.as_ref(),
-            &state,
-            program,
-        )?
+        locked(machine, &layout, &prepared, &state, program)?
     };
     report.skipped_env = config.skipped_env;
     Ok(report)
@@ -305,22 +295,32 @@ pub fn captured(machine: &mut impl Machine, path: &str) -> Option<Parsed<Capture
     Captured::parse(&bytes)
 }
 
+/// The same for whoever can only use one of this version.
+fn known_capture(machine: &mut impl Machine, path: &str) -> Option<Captured> {
+    match captured(machine, path) {
+        Some(Parsed::Known(captured)) => Some(captured),
+        Some(Parsed::Newer) | None => None,
+    }
+}
+
 /// Stores a capture and updates the state file, under the lock of the store.
 fn locked(
     machine: &mut impl Machine,
     layout: &Layout,
     prepared: &Prepared<'_>,
-    captured: Option<&Captured>,
     state: &str,
     program: &str,
 ) -> Result<Report, String> {
     let lock = take_lock(machine, layout, program)?;
-    let stored = store::store(machine, layout, prepared, captured, lock, program);
+    // A drain can have captured the session since the first look at this file.
+    let captured = known_capture(machine, state);
+    let stored = store::store(machine, layout, prepared, captured.as_ref(), lock, program);
     let written = match &stored {
+        // Without locks a purge that is at work would leave this file behind (DECISIONS D89).
         Ok(Stored {
             captured: Some(captured),
             ..
-        }) => write_state(machine, state, captured),
+        }) if lock == Locked::Held => write_state(machine, state, captured),
         _ => Ok(()),
     };
     // The system releases it when this program ends, if this fails.

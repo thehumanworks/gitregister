@@ -235,7 +235,7 @@ pub fn run(
 }
 
 /// The names of all state files of sessions. A listing that fails must not look like a directory with nothing in it.
-fn all_states(host: &mut impl Host, layout: &Layout) -> Result<BTreeSet<SessionId>, Unlisted> {
+pub fn all_states(host: &mut impl Host, layout: &Layout) -> Result<BTreeSet<SessionId>, Unlisted> {
     let listing = list(host, &format!("{}/state/sessions", layout.register()));
     let listing = listing.map_err(|error| match error {
         HostError::TooManyEntries { .. } => Unlisted::TooMany,
@@ -249,7 +249,7 @@ fn all_states(host: &mut impl Host, layout: &Layout) -> Result<BTreeSet<SessionI
 }
 
 /// These state files. Those that are not there are not named.
-fn states(
+pub fn states(
     host: &mut impl Host,
     layout: &Layout,
     ids: BTreeSet<SessionId>,

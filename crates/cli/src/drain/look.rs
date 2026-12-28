@@ -17,7 +17,7 @@ use register_core::ids::{CommitId, SessionId, SessionKey};
 use register_core::ledger::{Ledger, SessionState};
 use register_host::SnapshotFiles;
 
-use begun::is_only_begun;
+pub use begun::is_only_begun;
 
 use super::arena::Arena;
 use super::files::{Seen, now, parts, read_parts, seen, there};
@@ -247,7 +247,8 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
         }
         // The clock comes first, so that every change after the reading is later than that.
         let read_at = self.machine.now();
-        let Some((bytes, found)) = read_parts(self.machine, session, found, limit)? else {
+        let unpacks = self.places.unpacks;
+        let Some((bytes, found)) = read_parts(self.machine, session, found, limit, unpacks)? else {
             return Ok(Looked::Refused(Refused::TooLarge));
         };
         self.read

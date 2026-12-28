@@ -132,7 +132,7 @@ impl Looked {
             within = next;
         }
         for directory in within {
-            if !known.folders.have(host, format, &directory) {
+            if !known.folders.have_directory(host, format, &directory) {
                 self.outside.insert(directory);
                 continue;
             }

@@ -168,6 +168,11 @@ impl SessionFacts {
         &self.snapshot
     }
 
+    /// The first time in the transcript.
+    pub fn first(&self) -> Option<Time> {
+        self.times.map(|(first, _)| first)
+    }
+
     /// The last time in the transcript.
     pub fn last(&self) -> Option<Time> {
         self.times.map(|(_, last)| last)

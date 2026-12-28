@@ -17,6 +17,9 @@ pub(crate) mod places;
 mod queue;
 pub(crate) mod reflog;
 mod round;
+mod scan_asked;
+pub(crate) mod scan_captures;
+pub(crate) mod scan_commits;
 mod search;
 mod standing;
 mod stated;
@@ -36,11 +39,13 @@ use crate::place::{
     StoreState, is_waited_for, open, store_state, there, wait_for_lock_of_store, wait_for_turn,
 };
 use crate::real_paths::RealPaths;
-use crate::worktrees;
+use crate::{advice, worktrees};
 pub use announce::{announced, directory as announcements, running};
+pub(crate) use look::is_only_begun;
 use news::news;
 use queue::{Found, Queue};
-use round::{Around, Given};
+pub(crate) use round::Around;
+use round::Given;
 use standing::{is_busy, wait_for_ends};
 
 /// The most bytes of `state/tried` (FORMATS section 6).
@@ -117,6 +122,30 @@ impl Stopped {
             Stopped::Newer => Some(Entry::new(QUEUE, Kind::Newer)),
             Stopped::Format => Some(Entry::new(QUEUE, Kind::Format)),
             Stopped::Host(operation, error) => Some(Entry::of(operation, error)),
+        }
+    }
+}
+
+impl Stopped {
+    /// The words for a person whose command needs what a drain needs.
+    pub(crate) fn words(&self, layout: &Layout, program: &str) -> String {
+        match self {
+            Stopped::Busy => "another gitregister command is running; try again.".to_string(),
+            Stopped::Link(link) => advice::of_link(link),
+            Stopped::Broken => advice::of_broken_store(layout, program),
+            Stopped::Config => {
+                "a setting of gitregister cannot be used. Run 'git config --show-origin --get-regexp ^register' to see where it is set.".to_string()
+            }
+            Stopped::Clock => {
+                "the clock of this machine is wrong, and a record needs the time. Set it right.".to_string()
+            }
+            Stopped::Newer => {
+                "a newer gitregister wrote the register, and this one cannot add to it. Update gitregister, then run the command again.".to_string()
+            }
+            Stopped::Format => {
+                format!("which version wrote the register cannot be told. Run '{program} doctor' to check the register.")
+            }
+            Stopped::Host(_, error) => advice::of_host(error, program),
         }
     }
 }
@@ -269,7 +298,7 @@ fn has_work(machine: &mut impl Machine, layout: &Layout, queue: &Queue) -> Resul
 }
 
 /// Whether capture is paused now.
-fn is_paused(machine: &mut impl Machine, layout: &Layout) -> Result<bool, HostError> {
+pub(crate) fn is_paused(machine: &mut impl Machine, layout: &Layout) -> Result<bool, HostError> {
     let paused = machine.metadata(&format!("{}/state/paused", layout.register()));
     Ok(there(paused)?.is_some())
 }
@@ -294,7 +323,10 @@ fn ledger_head(
 }
 
 /// What all rounds need to know of the repository.
-fn around<'l>(machine: &mut impl Machine, layout: &'l Layout) -> Result<Around<'l>, Stopped> {
+pub(crate) fn around<'l>(
+    machine: &mut impl Machine,
+    layout: &'l Layout,
+) -> Result<Around<'l>, Stopped> {
     let of_capture = |error| Stopped::Host(CAPTURE, error);
     let config = config::read(machine).map_err(|error| match error {
         ConfigError::Host(error) => of_capture(error),
@@ -448,6 +480,27 @@ pub fn tried(machine: &mut impl Machine, layout: &Layout) -> Result<Parsed<Tried
         Err(HostError::FileTooLarge { .. }) => Tried::parse(b""),
         // What it says is not known, so nothing is counted and it is not written over.
         Err(_) => Ok(Parsed::Newer),
+    }
+}
+
+/// Tells the commits that wait that something was captured which is news for them (ARCHITECTURE section 5.1). Whoever stores a
+/// snapshot that `state/captured/` does not name calls this first, with the lock held: `captured/` says afterwards that the
+/// session is known, and then no drain finds news any more. A file that cannot be read or is of a newer version stays as it is.
+/// `write` is how the command writes its state files.
+pub fn tell_commits<M: Machine>(
+    machine: &mut M,
+    layout: &Layout,
+    write: impl FnOnce(&mut M, &str, &[u8]) -> Result<(), HostError>,
+) -> Result<(), HostError> {
+    let Ok(Parsed::Known(tried)) = tried(machine, layout) else {
+        return Ok(());
+    };
+    match tried.with_news().and_then(|told| told.encode()) {
+        Some(bytes) => {
+            let path = format!("{}/state/tried", layout.register());
+            write(machine, &path, &bytes)
+        }
+        None => Ok(()),
     }
 }
 

@@ -1,14 +1,138 @@
 //! What `scan` looks at: how far back, which files, which commits.
 
+mod captured;
+mod decided;
 mod files;
+mod measure;
+mod output;
+mod rebased;
 mod reflog;
+mod refused;
 mod since;
+mod steps;
+mod traces;
+mod world;
+
+use std::fs::File;
+use std::time::{Duration, SystemTime};
 
 use register_cli::scan::{bound, is_strict};
-use register_core::ids::Time;
+use register_core::ids::{CommitId, Time};
+use register_core::json::Json;
 use register_core::scan::Bound;
 
-use crate::{Fixture, git, real, write};
+use crate::disturbed::Disturbed;
+use crate::drain::commits::BEGIN;
+use crate::drain::{CLAUDE, CLAUDE_ID, CODEX_ID};
+use crate::{Fixture, Ran, git, real, run_on, write};
+
+/// When the scans of the tests run, in seconds since 1970: a day after all that the fixtures tell of.
+pub const SCANNED: u64 = BEGIN + 100_000;
+
+/// How the files of a Codex thread of the fixtures are named.
+pub fn rollout(id: &str) -> String {
+    format!("c/2026/11/03/rollout-2026-11-03T08-00-00-{id}.jsonl")
+}
+
+impl Fixture {
+    /// The directory in which Claude Code keeps the sessions of a directory.
+    pub fn project(&self, of: &str) -> String {
+        let to_dash = |one: char| match one.is_ascii_alphanumeric() {
+            true => one,
+            false => '-',
+        };
+        of.chars().map(to_dash).collect()
+    }
+
+    /// Writes a file of [`Fixture::of_agent`] that was changed last at this second.
+    pub fn place_at(&self, name: &str, seconds: u64, content: impl AsRef<[u8]>) -> String {
+        let path = self.of_agent(name);
+        write(&path, content.as_ref());
+        let time = SystemTime::UNIX_EPOCH + Duration::from_secs(BEGIN + seconds);
+        let file = File::options().write(true).open(&path).unwrap();
+        file.set_modified(time).unwrap();
+        path
+    }
+
+    /// Writes the transcript of the session of Claude Code where that keeps it.
+    pub fn place_claude(&self, content: impl AsRef<[u8]>) -> String {
+        let name = format!("p/../{}/{CLAUDE_ID}.jsonl", self.project(&self.code));
+        let path = self.place_at(&name, 700, content);
+        path.replace("/p/../", "/")
+    }
+
+    /// The same for Codex.
+    pub fn place_codex(&self, content: impl AsRef<[u8]>) -> String {
+        self.place_at(&rollout(CODEX_ID), 700, content)
+    }
+
+    /// Notes that `init` ran at this second.
+    pub fn begun_at(&self, seconds: u64) {
+        let file = format!("{}/state/since", self.register());
+        let since = format!("{{\"at\":{},\"t\":\"since\",\"v\":1}}", BEGIN + seconds);
+        write(&file, since.as_bytes());
+    }
+
+    /// A machine that can scan, long after all that the fixtures tell of.
+    pub fn scanner(&self) -> Disturbed {
+        let mut machine = Disturbed::new(&self.code);
+        machine.now = SCANNED * 1_000_000_000;
+        machine.drains = true;
+        machine
+    }
+
+    /// Runs `scan` with these arguments, which has nothing to complain of.
+    pub fn scan(&self, arguments: &[&str]) -> Ran {
+        let ran = run_on(&[&["scan"], arguments].concat(), &mut self.scanner());
+        assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{}", ran.out);
+        ran
+    }
+
+    /// The document of a scan.
+    pub fn scanned(&self, arguments: &[&str]) -> Json {
+        self.scan(&[arguments, &["--json"]].concat()).json()
+    }
+}
+
+/// Runs Git in a worktree at a second, with a clock that stands.
+pub fn git_at(worktree: &str, seconds: u64, arguments: &[&str]) {
+    let date = format!("{} +0000", BEGIN + seconds);
+    let output = std::process::Command::new("git")
+        .args(["-c", "user.name=x", "-c", "user.email=x@localhost"])
+        .args(arguments)
+        .current_dir(worktree)
+        .env_clear()
+        .envs([crate::support::ceiling()])
+        .env("PATH", crate::binary::path())
+        .env("HOME", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_EDITOR", "true")
+        .env("GIT_AUTHOR_DATE", &date)
+        .env("GIT_COMMITTER_DATE", &date)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{arguments:?}: {output:?}");
+}
+
+/// The commit that is checked out.
+pub fn head(worktree: &str) -> CommitId {
+    CommitId::new(git(worktree, &["rev-parse", "HEAD"]).trim_end()).unwrap()
+}
+
+/// The transcript of Claude Code with a commit in it, whose ID it shows as that of the fixture for Codex does.
+pub fn claude_commits() -> String {
+    let text = CLAUDE.replace("cp notes.txt plan.txt && rm draft.txt", "git commit -qm x");
+    text.replace("\"copied\"", "\"[main 3f78685] x\"")
+}
+
+/// The number at this path of a document.
+pub fn number(document: &Json, path: &str) -> u64 {
+    let step = |of: &Json, name: &str| of.get(name).unwrap_or_else(|| panic!("no {path}")).clone();
+    let found = path
+        .split('.')
+        .fold(document.clone(), |of, name| step(&of, name));
+    found.as_u64().unwrap()
+}
 
 // REQ-CAPTURE-007 (ARCHITECTURE section 5.10): what the user says counts, and else the first `init`. When nobody knows that, the
 // words name the three forms.

@@ -17,6 +17,7 @@ use register_host::{Applied, Host, Layout, LedgerPart, Locked, Store, StoreError
 use super::tree::{Compared, Tree};
 use super::{Asked, Content, Outcome, Report};
 use crate::advice;
+use crate::drain::tell_commits;
 use crate::machine::Machine;
 use crate::place::open;
 
@@ -157,6 +158,11 @@ fn try_once(
             session.as_str()
         )
     })?;
+    // `captured/` is written with the lock only, so without one nothing is hidden from a drain.
+    let is_news = |new: &Captured| {
+        let old = captured.map(|captured| &captured.snapshot);
+        lock == Locked::Held && old != Some(&new.snapshot)
+    };
     let without_writing = |outcome, content, captured| {
         let report = report(&seen, session, outcome, content);
         Ok(Some(Stored { report, captured }))
@@ -172,6 +178,9 @@ fn try_once(
                 None => Outcome::Unchanged,
             };
             let content = known.local(&snapshot).map(Content::of);
+            if state.as_ref().is_some_and(is_news) {
+                tell(machine, layout, program)?;
+            }
             without_writing(outcome, content, state)
         }
         Decision::Known { snapshot } => {
@@ -189,12 +198,26 @@ fn try_once(
             let plan = writing
                 .plan(prepared, seen.head.clone(), at, seen.tree.old.clone(), kept)
                 .map_err(|error| refused(&error, session))?;
-            match store.apply(&plan, lock).map_err(failed)? {
+            if is_news(&writing.captured) {
+                tell(machine, layout, program)?;
+            }
+            match open(machine, layout).apply(&plan, lock).map_err(failed)? {
                 Applied::Moved => Ok(None),
                 Applied::Done(_) => Ok(Some(written(&seen, prepared, *writing))),
             }
         }
     }
+}
+
+/// Tells the commits that wait of this capture, before it is stored.
+fn tell(machine: &mut impl Machine, layout: &Layout, program: &str) -> Result<(), String> {
+    let told = tell_commits(machine, layout, |machine, path, bytes| {
+        machine.write_file_atomic(path, bytes)
+    });
+    told.map_err(|error| {
+        let error = advice::of_host(&error, program);
+        format!("the commits that wait for this session could not be told of it, and nothing was stored: {error}")
+    })
 }
 
 fn written(seen: &Seen, prepared: &Prepared<'_>, writing: Writing) -> Stored {
