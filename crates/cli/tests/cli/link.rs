@@ -105,7 +105,12 @@ fn a_session_is_named_by_its_key_or_its_id() {
         ("run_42", "does not name a session"),
         ("", "does not name a session"),
         ("My-Agent:run_42", "does not name a session"),
-        (&format!("{id}0"), "does not name a session"),
+        // Too long for a session ID, but not for an agent's own.
+        (
+            &format!("{id}0"),
+            "no session is recorded whose ID starts with",
+        ),
+        (&"0".repeat(129), "does not name a session"),
         (&wrong, "no session is recorded whose ID starts with"),
     ] {
         let refs = fixture.refs();

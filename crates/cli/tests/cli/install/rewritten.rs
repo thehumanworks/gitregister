@@ -50,9 +50,9 @@ pub fn commit(world: &World, file: &str, text: &str) -> String {
     world.id("HEAD")
 }
 
-/// What `show` says of the links of a commit: the kind, and the reason.
+/// What `show` says of every link of a commit: the kind, and the reason. Without `--all` it has one for a session.
 pub fn shown(world: &World, commit: &str) -> Vec<String> {
-    let out = world.ok(&["show", commit]);
+    let out = world.ok(&["show", "--all", commit]);
     assert!(out.contains(CLAUDE_ID), "{out}");
     let words = out.lines().map(|line| line.split_whitespace().collect());
     words
