@@ -15,7 +15,7 @@ use crate::record::Forge;
 /// The most bytes of one answer: 16 MiB.
 pub const MAX_ANSWER_BYTES: usize = 16 * 1024 * 1024;
 
-/// How many entries a page of a list has. Both forges give no more. A page with fewer is the last one.
+/// How many entries a page of a list has. Both forges give no more.
 pub const PAGE: usize = 100;
 
 /// The most pages of one list.
@@ -61,7 +61,14 @@ impl Project {
     }
 }
 
-fn paged(list: &str, page: usize) -> String {
+/// Whether a list goes on after a page with so many entries, of the `size` that were asked for. `has_next` is what the answer
+/// says of a next page, or none when it says nothing of pages. A forge leaves out of a page what the account may not read, so
+/// a page that is not full is no sign of the end by itself (DECISIONS D81).
+pub fn goes_on(has_next: Option<bool>, entries: usize, size: usize) -> bool {
+    has_next.unwrap_or(entries >= size)
+}
+
+pub(super) fn paged(list: &str, page: usize) -> String {
     format!("{list}?per_page={PAGE}&page={page}")
 }
 
@@ -165,15 +172,20 @@ pub fn read_commits(
     commits.collect()
 }
 
-fn list(answer: &[u8]) -> Result<Vec<Json>, NotUnderstood> {
-    match parse(answer, ANSWER) {
-        Ok(Json::Array(items)) => Ok(items),
+/// The value that an answer is.
+pub(super) fn value(answer: &[u8]) -> Result<Json, NotUnderstood> {
+    parse(answer, ANSWER).map_err(|_| NotUnderstood)
+}
+
+pub(super) fn list(answer: &[u8]) -> Result<Vec<Json>, NotUnderstood> {
+    match value(answer)? {
+        Json::Array(items) => Ok(items),
         _ => Err(NotUnderstood),
     }
 }
 
 /// A number that a record can hold.
-fn number(value: Option<&Json>) -> Result<u64, NotUnderstood> {
+pub(super) fn number(value: Option<&Json>) -> Result<u64, NotUnderstood> {
     let number = value.and_then(Json::as_u64);
     let number = number.filter(|number| (1..=MAX_INT).contains(number));
     number.ok_or(NotUnderstood)

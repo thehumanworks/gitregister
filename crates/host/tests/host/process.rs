@@ -89,6 +89,42 @@ fn a_program_that_gives_no_answer_is_an_error() {
     assert!(host.run("printf", &["a\0b"], b"").is_err());
 }
 
+// REQ-SYNC-009, REQ-NFR-009, REQ-INST-005: Git ends like this when the program that it talks to at a remote ends early. That is
+// a failure with words, which a program that it leaves behind can still be writing. Any other signal gives no answer.
+#[test]
+fn a_program_that_lost_its_reader_has_failed_and_was_not_killed() {
+    let mut host = host("/");
+    let mut run = |script: &str, input: &[u8]| host.run("/bin/sh", &["-c", script], input);
+    let unread = vec![0; 1_000_000];
+    for (script, input, printed, said) in [
+        ("echo why >&2; kill -PIPE $$", &b""[..], "", "why\n"),
+        (
+            "echo a; echo why >&2; kill -PIPE $$",
+            &unread,
+            "a\n",
+            "why\n",
+        ),
+        (
+            "(sleep 0.2; echo late >&2) >/dev/null & kill -PIPE $$",
+            b"",
+            "",
+            "late\n",
+        ),
+        ("kill -PIPE $$", b"", "", ""),
+    ] {
+        let output = run(script, input).unwrap();
+        assert_eq!(output.status, 141, "{script}");
+        assert_eq!(output.stdout, printed.as_bytes(), "{script}");
+        assert_eq!(output.stderr, said.as_bytes(), "{script}");
+    }
+    for (name, signal) in [("TERM", 15), ("INT", 2), ("KILL", 9)] {
+        let script = format!("echo why >&2; kill -{name} $$");
+        let program = "/bin/sh".to_string();
+        let error = run(&script, b"").unwrap_err();
+        assert_eq!(error, HostError::Killed { program, signal });
+    }
+}
+
 // REQ-STORE-004, REQ-PRIV-001: a helper such as `gh` runs Git itself.
 #[test]
 fn another_program_gets_the_given_environment_without_the_repository() {

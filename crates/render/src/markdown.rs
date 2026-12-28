@@ -1,6 +1,6 @@
 //! A session as Markdown, for people and for the forges (ARCHITECTURE section 7.6).
 
-mod page;
+pub(crate) mod page;
 
 use std::fmt::{self, Write};
 

@@ -102,6 +102,7 @@ Every requirement has an ID and a level. **MUST** requirements block the release
 - **REQ-QUERY-006** (MUST) Every query command has `--json` with a documented, stable shape, for agents and scripts.
 - **REQ-QUERY-007** (SHOULD) `git register export --format agent-trace` writes Agent Trace records (agent-trace.dev) for a commit range.
 - **REQ-QUERY-008** (SHOULD) `git register stats [<range>]` reports linked commits and the paths they touch, by author and by provider, and says that a link is not proof of authorship.
+- **REQ-QUERY-010** (SHOULD) A session is named by its key, by at least 8 digits of its session ID, or by at least 8 characters of the agent's own ID, when exactly one session fits. When several fit, the refusal lists their keys.
 - **REQ-QUERY-009** (MUST) `git register status` answers in one screen: is capture on, which agents are hooked, what is waiting to be processed, what failed last and whether it will be retried, how many sessions and links are recorded, what is unpublished for each remote, and how much disk the store uses.
 
 ### Lineage (LINEAGE)
@@ -120,7 +121,7 @@ Commits get new names when they are amended, rebased, cherry-picked or squashed.
 - **REQ-FORGE-002** (SHOULD) GitLab: the same for merge requests, with `glab` or `GITLAB_TOKEN` (a job token cannot write a comment; DECISIONS D68).
 - **REQ-FORGE-003** (MUST) `git register check --policy <name> <range>` enforces a policy. Exit 0: the policy holds. Exit 1: it is violated. Exit 2: it could not be checked (missing history, ledger or transcripts). Policies: `linked` (every commit in the range that carries an agent marker, which is an `Agent-Session` line in its message or the address of a known agent as its author, committer or co-author, has a link that is not void, of any kind, a manual one included), `transcripts` (the sessions linked to the commits of the range have a retrievable transcript that matches its ledger entry), `signed` (the published ledger commits are signed by accepted signers). The output says what each policy does not establish; in particular, an agent commit with no marker is not detected by `linked`.
 - **REQ-FORGE-004** (SHOULD) Ready-to-copy CI definitions for GitHub Actions and GitLab CI that run `verify`, `check` and `forge comment`.
-- **REQ-FORGE-005** (SHOULD) The forge is detected from the remote URL and can be set with `register.forge`. Self-managed GitLab and GitHub Enterprise hosts work.
+- **REQ-FORGE-005** (SHOULD) The forge is detected from the remote URL and can be set with `register.<remote>.forge` for one remote, or with `register.forge` while the remotes name only one host that is not public. Self-managed GitLab and GitHub Enterprise hosts work.
 
 ### Viewer and API (SERVE)
 

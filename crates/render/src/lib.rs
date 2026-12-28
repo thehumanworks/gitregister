@@ -13,6 +13,7 @@
     )
 )]
 
+pub mod comment;
 pub mod html;
 pub mod markdown;
 mod session;
