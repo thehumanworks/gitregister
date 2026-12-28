@@ -1,3 +1,81 @@
+PACKET: M5-10a-forge-comment
+STATUS: ready to land (2026-12-28). Points 1 to 10 and 12 to 39 are built; point 11 waits for `purge`.
+REQS: REQ-FORGE-001, REQ-FORGE-002, REQ-PRIV-001, REQ-PRIV-004, REQ-SYNC-001, REQ-NFR-004, REQ-NFR-008
+
+# Hand-over by the lead of piece A
+
+Branch `claude/project-thread-fsqt7z`: the paused work, joined with `main` up to `6a66a39`. This section is what counts where an older section below says something else.
+
+## The passes (D98)
+
+Three were allowed and two were made.
+
+1. **The work up to the pause** (parts A to D, below). On Linux its gate and end-to-end package ran here for the first time: no test of `forge comment` or `sync` failed.
+2. **A fresh agent on that checkpoint** ("Second pass", below). It corrected two small faults of the command, one in the count of tombstones and one in the text of `--dry-run`, and added two tests that were missing. The rules of the decision did not change. I read its whole diff and ran its tests again.
+
+After it I made one change of one sentence, which the architect decided. I made no third pass: the second found nothing in the rules, and the change after it is small and has its own tests.
+
+## Changed after the second pass
+
+**The advice where nothing need be missing** (`way_past` in `crates/cli/src/forge/comment/page.rs`). After `private` and then `allow`, the comment has as many records as the clone, so it was left with "`fetch` can bring more", and `fetch` never helped. It now ends with "Delete comment 4712 on pull request 7 and run this command again to put this clone's text there now."
+- It is left out when the sentence about what the comment shows asks for the same deletion already.
+- `--json` did not change: `left`, `found.id` and the equal `records` say it.
+- Tests: `after_allow_the_comment_can_be_made_again` (both forges; the advice is followed and the lines of the session come back), `a_deletion_is_asked_for_once` (red with the condition taken out), and `clones_with_as_many_records_do_not_take_turns`, which has the new sentence.
+
+**One test outside the packet's files.** `a_lineage_is_shown_and_repaired_at_every_step` (`tests/e2e/tests/reading.rs`) failed here every time. On a fast machine the pick fell in the second of the original and gave the same commit, with its link. It waits for the next second now. This is on `main` already (`31bf49c`).
+
+## Evidence, all on Linux, on commit `1c1282c`
+
+| Check | Result |
+|---|---|
+| `scripts/gate fast` | `RESULT: PASS` (06:21 to 06:33 UTC, no edit before or during it) |
+| `cargo build --workspace && cargo test -p e2e --no-fail-fast`, without root's way past file modes | 480 passed, none failed; `forge_comment` 43, `forge` 28 |
+| `nix build` | **fails** in the four tests of the cli target that packet M7-4b names, and in no other: 1,032 of 1,036 passed there, and every end-to-end target before it |
+| `a_tombstone_counts_whatever_else_is_read`, `a_dry_run_writes_nothing` and the new tests of the core | pass in the runs above |
+
+- The four are `held::a_test_that_panics_leaves_no_program_behind`, `hook::message::the_message_file_keeps_its_mode`, `install::by_hand::init_takes_its_lines_away_beside_a_call_that_was_added_by_hand` and `install::somebody::a_hook_keeps_its_arguments_and_its_input`. **The first still fails with `procps` in the package's check inputs** (`6a66a39` is in this branch), so M7-4b has to look at it again.
+- The same gate at 05:49 was red, by my own doing: I had stopped a run in the middle of a compilation, and the half-written incremental files did not link. With `target/debug/incremental` deleted it passed.
+
+**By hand**, with the built binary, two clones, a real bare repository behind a stand-in for `ssh`, and a stand-in for `gh` on `github.test`:
+- A dry run wrote nothing. The first run created the comment and the second found it unchanged.
+- The second clone shared, fetched, added a session and replaced the text.
+- The first clone then had fewer records and was told to fetch. After `fetch` and another run the text was its own. The second pass had not tried this.
+- With the session private a new comment showed only its digits. After `allow` the new sentence came. The comment was deleted, and the next run put the lines back.
+- The prompt's text was in nothing that the stand-in received.
+
+## Not verified
+
+- A real GitHub or GitLab. The live trial on the owner's scratch project is still owed and needs the owner's Mac.
+- macOS, since the pause. The full gate, `cargo-mutants` and TLC on the configurations of the full gate.
+
+## Known gaps, for STATUS.md
+
+- Until M4-7, `sync` does not send the withdrawal of a private session, so the number of records can be one higher than what the remote has.
+- `forge comment` asks no remote. When the remote for commits does not answer, it can count a withdrawal that `sync` then cannot send.
+- A forge that sends a full page with a `Link` header that names no page counts as having no further page.
+- `include` in a pipeline was never tried on a live GitLab.
+- A run that created its comment and then cannot list the comments again ends with status 2 and does not say that it created one. The next run finds it.
+- `crates/host/src/forge.rs` has 669 lines and could be split.
+- Point 11 waits for `purge`.
+
+## For the architect
+
+**ARCHITECTURE §5.11**, in place of "Otherwise the numbers are equal, and it says that `fetch` can bring more: nothing need be missing, because the text can be that of a clone that holds a session back and shows its digits (DECISIONS D95).":
+
+> Otherwise the numbers are equal, and it says that `fetch` can bring more, and that deleting the comment on the request and running the command again puts this clone's text there: nothing need be missing, because the text can be that of a clone that holds a session back and shows its digits, or this clone's own from before `allow` (DECISIONS D95).
+
+**DECISIONS D95 point 4**, at its end:
+
+> Where nothing surely lacks, the sentence also names the deletion of the comment as the way to this clone's text, because after `private` and `allow` no `fetch` brings a record more. Two clones with as many records can each be told so; a person has to do it, so nothing loops by itself (2026-12-28).
+
+**FORMATS §8**: a plain `created` has `createdId`. I read "there when this run created a comment that stays and that `found` does not describe" so, and it needs no change. One case is not in the text. For after "and is its ID as the forge gives it":
+
+> (also when the forge does not list the comment yet, or somebody deleted it at once)
+
+**`verification/models.txt`, `required.txt`, `mutants-accepted.txt`:** nothing.
+
+---
+
 # Second pass
 
 2026-12-28, a fresh agent on the checkpoint `b8bc138`, on Linux. I read parts A to D against §5.11, FORMATS §8, D91, D95 and the model, broke the rules one at a time, and used the program by hand. I found two faults and two missing tests, and I fixed them. The rules of the decision (`crates/core/src/forge`) did not change.
@@ -72,8 +150,7 @@ Those of part D stay, but for the tombstone and the cost, which was measured. On
 
 ---
 
-PACKET: M5-10a-forge-comment
-STATUS: paused by the owner. Part D (points 33 to 39) is written and passes the filtered tests on macOS; the Linux gate and the end-to-end package have not passed. Point 11 waits for `purge`.
+STATUS at the pause: paused by the owner. Part D (points 33 to 39) is written and passes the filtered tests on macOS; the Linux gate and the end-to-end package have not passed. Point 11 waits for `purge`.
 REQS: REQ-FORGE-001, REQ-FORGE-002, REQ-PRIV-001, REQ-PRIV-004, REQ-SYNC-001, REQ-NFR-004, REQ-NFR-008
 
 # State at the pause (2026-12-28)
