@@ -138,6 +138,18 @@ impl Site {
             ..Writer::new(How::Store, "index-pack", &["index-pack", "--stdin"])
         });
 
+        let text =
+            format!("tree {blob}\nauthor a <a> 1 +0000\ncommitter a <a> 1 +0000\n\nsigned\n");
+        writers.push(Writer {
+            input: text.clone().into_bytes(),
+            brings: Some(plant::object(&there, "commit", text.as_bytes())),
+            ..Writer::new(
+                How::Store,
+                "hash-object",
+                &["hash-object", "-t", "commit", "-w", "--stdin"],
+            )
+        });
+
         let commit = plant::commit(&store, &[plant::file("a", "moved to\n")]);
         writers.push(Writer {
             input: format!("create {LEDGER_REF} {}\n", commit.as_str()).into_bytes(),

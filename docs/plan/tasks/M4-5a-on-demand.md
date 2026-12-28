@@ -41,6 +41,8 @@ Added on 2026-12-27 (round 2 of the model, DECISIONS D75): the order is named. T
 4. A fetched transcript goes under the remote's name and never into a session ref of this clone, which is all that `sync` reads.
 5. For a session with a scrubbed snapshot the session's file gets `here` first, in the hold of the lock in which the fetch writes, and the removal runs once more before the command ends (D77).
 
+**What the store is asked after a refused fetch** (D101, model `store` round 7c, point 6). Not the question of a purge, but whether something of what *this* run brought is still there and no ref of the store leads to it. Else a ref of somebody else makes `transcript --fetch` say that something of the refused session remains, although nothing does. The worlds of `WhatIsRefusedIsGone` with such a ref come into the gate with this packet.
+
 ## Files
 
 May create or change: `crates/core/src/sync/demand.rs` and tests, `crates/cli/src/transcript.rs`, `transcript/**`, `crates/cli/src/{parse,help}.rs`, `crates/host/src/store_io/**` (reading content from a remote's ref; the plan step for that ref), `crates/cli/src/content.rs` or what M2-5c left of it, `crates/cli/tests/cli/transcript/**`, `crates/host/src/fake.rs`.

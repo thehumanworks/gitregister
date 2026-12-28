@@ -12,13 +12,14 @@ use crate::support::{TempDir, collect};
 use crate::{host, with_repository};
 
 /// The register's own names, and whether each is a directory. The empty one is `register` itself.
-const NAMES: [(&str, bool); 10] = [
+const NAMES: [(&str, bool); 11] = [
     ("", true),
     ("store.git", true),
     ("state", true),
     ("state/captured", true),
     ("events", true),
     ("events/failed", true),
+    ("signing", true),
     ("lock", false),
     ("log", false),
     ("log.1", false),
@@ -48,6 +49,7 @@ fn linked(name: &str, is_directory: bool, leads: Leads) -> (TempDir, String, Str
     let register = format!("{code}/.git/register");
     fs::create_dir_all(format!("{register}/state/captured")).unwrap();
     fs::create_dir_all(format!("{register}/events/failed")).unwrap();
+    fs::create_dir_all(format!("{register}/signing")).unwrap();
     let link = format!("{register}/{name}");
     let link = link.trim_end_matches('/').to_string();
     let target = match leads {

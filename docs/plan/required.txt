@@ -2,6 +2,7 @@
 # The architect adds a milestone's IDs when its packets are issued.
 REQ-STORE-006
 REQ-LEDGER-002
+REQ-LEDGER-004
 REQ-REDACT-001
 REQ-VER-002
 REQ-LEDGER-001

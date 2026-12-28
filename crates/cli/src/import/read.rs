@@ -11,6 +11,7 @@ use register_host::Host;
 use register_kernel::redact::Redacted;
 
 use crate::real_paths::RealPaths;
+use crate::words::repeated;
 
 /// The format that was asked for, or else that of the file by its first lines.
 pub fn format(bytes: &[u8], asked: Option<&str>) -> Result<Format, String> {
@@ -135,7 +136,8 @@ pub fn is_excluded_known(
 pub fn check_provider(asked: Option<&str>, stated: &str) -> Result<(), String> {
     match asked {
         Some(asked) if asked != stated => Err(format!(
-            "--provider says '{asked}', and the file says '{stated}'. Leave the option out, or name the file of the session that you mean."
+            "--provider says '{}', and the file says '{stated}'. Leave the option out, or name the file of the session that you mean.",
+            repeated(asked)
         )),
         _ => Ok(()),
     }

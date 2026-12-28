@@ -19,6 +19,10 @@ use crate::words::{digits, things};
 /// What stands below candidates (REQ-LINEAGE-003).
 const NO_PROOF: &str = "Equal patches do not prove that one commit was made from the other.";
 
+/// What stands below links that were recorded from messages, when candidates were asked for: a commit with such a link can be one
+/// for another commit, and was none when this run looked.
+const LOOK_AGAIN: &str = "Links were recorded from messages. Another run can now find these commits as candidates for others.";
+
 /// The signs that no shell gives a meaning in the middle of a word, beside letters and digits. A brace has one: `m{1..1}` is
 /// `m1` to a shell.
 const PLAIN: &str = "._/~^@-";
@@ -44,6 +48,7 @@ pub fn lines(found: &Found, asked: &Asked<'_>, program: &str) -> Vec<Safe> {
             .iter()
             .map(|why| format!("{why}.")),
     );
+    last.extend(look_again(found, asked).map(str::to_string));
     last.extend(found.cut.map(str::to_string));
     if found.decision.has_unknown_classes {
         last.push(UNKNOWN_CLASSES.to_string());
@@ -53,6 +58,14 @@ pub fn lines(found: &Found, asked: &Asked<'_>, program: &str) -> Vec<Safe> {
     }
     lines.extend(last);
     lines.iter().map(|line| Safe::escape(line)).collect()
+}
+
+/// That a second run can find more, if it can.
+fn look_again(found: &Found, asked: &Asked<'_>) -> Option<&'static str> {
+    let commits = found.decision.commits.iter();
+    let mut written = commits.flat_map(|one| &one.resolution.written);
+    let is_named = written.any(|one| one.evidence == Evidence::Trailer);
+    (asked.write && asked.accept && is_named).then_some(LOOK_AGAIN)
 }
 
 /// A line for each reason to link the commit to a session, with what became of it.
@@ -278,7 +291,7 @@ fn commit(told: &Told, decided: &Decided, found: &Found) -> Json {
     ]))
 }
 
-fn list<T>(items: &[T], one: fn(&T) -> Json) -> Json {
+pub fn list<T>(items: &[T], one: fn(&T) -> Json) -> Json {
     Json::Array(items.iter().map(one).collect())
 }
 
@@ -295,7 +308,8 @@ fn origins(origins: &[Origin]) -> Json {
     })
 }
 
-fn written(one: &Written) -> Json {
+/// A link that is recorded. `forge sync` shows it with the same members.
+pub fn written(one: &Written) -> Json {
     Json::Object(present([
         ("session", Some(session(&one.session))),
         ("evidence", Some(text(&one.evidence.tag()))),
@@ -303,7 +317,8 @@ fn written(one: &Written) -> Json {
     ]))
 }
 
-fn left_out(one: &LeftOut) -> Json {
+/// A link that is not. `forge sync` shows it with the same members.
+pub fn left_out(one: &LeftOut) -> Json {
     Json::Object(present([
         ("session", one.session.as_ref().map(session)),
         ("evidence", Some(text(&one.evidence.tag()))),

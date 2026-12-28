@@ -1,8 +1,9 @@
 //! Every Git command that the store runs, with its arguments. A new one, or a new option, shows up here.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use register_core::plan::StorePlan;
+use register_core::sync::sign::Settings;
 use register_core::verify::Contents;
 use register_host::{Limits, Locked, Store};
 
@@ -19,6 +20,11 @@ fn shape(args: &[String]) -> String {
             "^<id>".to_string()
         } else if arg.starts_with("refs/register/sessions/") {
             "<session ref>".to_string()
+        } else if arg.starts_with("gitregister.in=") {
+            "gitregister.in=<run>".to_string()
+        } else if arg.starts_with("../signing/") {
+            assert!(arg.ends_with("/pack/pack"));
+            "../signing/<run>/pack/pack".to_string()
         } else {
             arg.clone()
         }
@@ -70,15 +76,27 @@ fn the_store_runs_these_commands_and_no_other() {
     store.earlier(&head, &head).unwrap();
     store.check_history(&head, None).unwrap();
     store.check_history(&head, Some(&head)).unwrap();
+    let published = BTreeMap::from([("origin".to_string(), Some(head.clone()))]);
+    let accepted = BTreeSet::from([head.clone()]);
+    store.signatures(&published, &accepted).unwrap();
+    store.published_ledgers().unwrap();
     store.in_the_way().unwrap();
     store.clear_the_way().unwrap();
     store.pack(Locked::Unsupported).unwrap();
+
+    // The commands after this one need a key: `signing/commands.rs` of the tests of the transport has them.
+    let tree = store.tree_id(&head).unwrap();
+    let key = Settings::read(b"").key();
+    store
+        .prepare_to_sign(tree, Some(head), at(0), key, Locked::Held)
+        .unwrap();
 
     let seen: BTreeSet<String> = watched.git.iter().map(|(args, _)| shape(args)).collect();
     let expected = [
         "-c core.filesRefLockTimeout=1000 -c core.packedRefsTimeout=1000 update-ref --stdin",
         "-c core.commitGraph=false rev-list --max-count=1 <id> ^<id>",
         "-c core.commitGraph=false rev-list --parents <id>",
+        "-c core.commitGraph=false rev-list <id>",
         "-c core.commitGraph=false rev-list --parents <id> ^<id>",
         "-c core.fsync=loose-object fast-import --quiet",
         "-c gc.cruftPacks=true -c rerere.enabled=false -c gc.writeCommitGraph=false gc --quiet --prune=2.weeks.ago",
@@ -90,12 +108,14 @@ fn the_store_runs_these_commands_and_no_other() {
         "for-each-ref --format=%(refname) %(objectname) refs/register",
         "for-each-ref --format=%(objectname) %(objecttype) <session ref>",
         "for-each-ref --format=%(objectname) %(objecttype) refs/register/ledge[r]",
+        "for-each-ref --format=%(refname) %(objectname) refs/register/remotes",
         "for-each-ref --format=%(refname) %(objectname) refs/register/sessions",
         "for-each-ref --format=%(refname) %(objectname) refs/register/tmp",
         "for-each-ref --format=%(refname) %(objectname) refs/register/tmp refs/register/ledger",
         "for-each-ref --format=%(refname) %(objectname) refs/register/tmp refs/register/ledger <session ref>",
         "ls-tree -r -z -l <id>",
         "ls-tree -r -z <id>",
+        "pack-objects -q ../signing/<run>/pack/pack",
     ];
     assert_eq!(seen, expected.map(str::to_string).into());
 }

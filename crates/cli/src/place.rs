@@ -69,6 +69,21 @@ pub fn store_state(host: &mut impl Host, layout: &Layout) -> Result<StoreState, 
     })
 }
 
+/// The words for it when the place of the store has pieces of a deleted register, which the Git of a drain made again. They
+/// can be of records, so whoever creates a store leaves them (ARCHITECTURE section 5.9).
+pub fn in_the_way(machine: &mut impl Machine, layout: &Layout, program: &str) -> Option<String> {
+    let store = layout.store();
+    let mut has_pieces = false;
+    let seen = machine.visit_dir(&store, &mut |_, _| {
+        has_pieces = true;
+        false
+    });
+    let is_so = seen.is_ok() && has_pieces && machine.has_no_store(layout) == Ok(true);
+    is_so.then(|| format!(
+        "what is left of a deleted register is in the way, in {store:?}, so nothing was changed. '{program} uninstall --delete-data' removes it; then run '{program} init' again."
+    ))
+}
+
 /// The store with room for every transcript that Git can hand over. The limit of the user is for new ones: an old one
 /// that is over it has to be read and not taken for damage.
 pub fn open<'h, H: Host>(host: &'h mut H, layout: &Layout) -> Store<'h, H> {

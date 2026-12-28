@@ -19,7 +19,7 @@ const DIRECTORIES: usize = 65_536;
 const BYTES: u64 = 16 * 1024 * 1024;
 
 /// The most bytes of a commit that are read. One of the ledger or of a session has a few hundred.
-const COMMIT_BYTES: u64 = 1024 * 1024;
+pub(super) const COMMIT_BYTES: u64 = 1024 * 1024;
 
 /// A commit whose tree is there.
 #[derive(Debug, Clone)]
