@@ -345,6 +345,37 @@ fn the_start_of_an_id_names_nothing_in_a_register_over_the_limits() {
     );
 }
 
+// REQ-QUERY-010, REQ-NFR-007: the agent's own ID, whole or in part, may be that of a session that only a link names. Nobody
+// sees that one, so the captured session is not taken for it.
+#[test]
+fn an_own_id_names_nothing_in_a_register_over_the_limits() {
+    let fixture = Fixture::with_store("sha1");
+    fixture.record("codex:run_4242", "A prompt", 1);
+    fixture.ok(&["link", "HEAD", "my-agent:run_4242"]);
+    fixture.overfill();
+    let long = "0".repeat(65);
+    for name in ["run_4242", "run_4242-x", &long] {
+        for arguments in [
+            &["unlink", "HEAD", name][..],
+            &["link", "HEAD~1", name],
+            &["transcript", name],
+            &["private", name],
+            &["allow", name],
+        ] {
+            let before = fixture.everything();
+            let err = fixture.refused(arguments);
+            assert!(
+                err.contains("the register is too large for its links to be read")
+                    && err.contains("Give the key of the session, such as my-agent:run_42"),
+                "{err}"
+            );
+            assert_eq!(fixture.everything(), before, "{arguments:?}");
+        }
+    }
+    let out = fixture.ok(&["transcript", "codex:run_4242"]);
+    assert!(out.contains("A prompt"), "{out}");
+}
+
 // REQ-LINK-009, REQ-NFR-007: a whole ID that only an unread link may explain is not said to name nothing.
 #[test]
 fn a_whole_id_in_a_register_over_the_limits() {

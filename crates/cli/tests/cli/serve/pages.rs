@@ -463,6 +463,8 @@ fn the_pages_say_who_started_a_session() {
         of_main.contains(&words("not counted, because the register is too large")),
         "{of_main}"
     );
+    // The links of the pages have the ID, which is enough there too.
+    assert_eq!(page(&of(&id_of(main))), of_main);
     assert!(page(&of(one)).contains(&link.replace("ROOT", "../../")));
 }
 

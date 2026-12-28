@@ -31,7 +31,7 @@ const MAX_RESTARTS: usize = 3;
 pub struct Asked<'a> {
     /// The commits and ranges.
     pub names: Vec<&'a str>,
-    /// Whether withdrawn links are shown too.
+    /// Whether every link is shown: those of a pair beside the one that counts first, and withdrawn ones.
     pub with_withdrawn: bool,
     pub as_json: bool,
     pub has_colour: bool,
@@ -126,7 +126,7 @@ struct Found {
     answers: Answers,
     /// Whether a range was asked for in a clone that may lack a part of it, and why.
     cut: Option<&'static str>,
-    /// Whether withdrawn links were asked for.
+    /// Whether every link was asked for.
     with_withdrawn: bool,
 }
 
