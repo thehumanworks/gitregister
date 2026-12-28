@@ -1,6 +1,58 @@
 PACKET: M7-5c-naming-and-waiting
 STATUS: done
-REQS: REQ-QUERY-010, REQ-QUERY-001, REQ-LINK-009, REQ-NFR-007
+REQS: REQ-QUERY-010, REQ-QUERY-001, REQ-LINK-009, REQ-NFR-007, REQ-SERVE-001, REQ-SERVE-002, REQ-INST-005, REQ-NFR-004
+
+The packet was worked in two steps. Step 1 has items 50 and 49 and is committed (`dd00923`). Step 2 has the page addresses of `serve`, two names, and item 51. Where step 1 says that item 51 is not built, step 2 holds.
+
+# Step 2
+
+## What changed
+
+- **`serve` finds a session by its session ID alone** (`crates/cli/src/serve/session.rs`, `crates/cli/src/named.rs`). An ID in an address is now a name of its own kind, `Name::Id`, which is compared with session IDs only. Another session whose agent calls it by the same digits changes nothing. If only such another session has the digits, the answer is 404; before, that other session was shown.
+- **Names.** `Name::Digits` is `Name::Start`, in `link.rs` too. The help of `show --all` says "Show every link, withdrawn ones too".
+- **Item 51: a command says that it waits.** After one second it writes this line, once, to standard error through `Machine::messages`:
+  `gitregister: waiting for another gitregister command to finish, for at most 10 seconds at a time.`
+  If the wait ends without the lock, today's refusal follows.
+- **Where the time is counted.** `Waits` (`crates/host/src/host.rs`) has the time that one command has waited so far and whether its person was told. `RealHost` keeps one for a command that a person typed and none for one in the background (`Mode::Background`). So a hook and `drain` are silent whatever functions they call, and a background `sync` will be too once `runs_in_background` names it; there is none in the code yet.
+- **Tests**: a new file `crates/cli/tests/cli/waiting.rs`, two tests in `install/serial.rs`, one each in `serve/endpoints.rs`, `files/tests.rs` and `real.rs` (both in `crates/host/src`), and one assertion more in `serve/pages.rs`. `install/asked.rs` expects the line before the refusal. Two helpers take the line out of standard error before a test compares it, because it depends on how busy the machine is: `in_the_end` in `main.rs` and `Run::err` in `tests/e2e/src/run.rs`.
+
+## Which waits a person meets
+
+- **The lock of the store**, up to 10 seconds. It is taken in `crates/cli/src/place.rs`, which asks 200 times, and not by `lock_within` of the host. Every command that waits for this lock goes through it: `link`, `unlink`, `import`, `repair`, `init`, `uninstall`, `pause`, `sync`, `fetch`, and each command that drains before it answers (`show`, `log` and others). It tells now.
+- **The lock on the directory of the store**, up to 10 seconds, while a store is made or deleted (`crates/host/src/store.rs`). It tells now, with the same line.
+- **The lock on a temporary file**, up to 250 milliseconds. It tells nothing and is not counted.
+- **Loops above them.** They need nothing of their own: `sync` can take the lock several times, and `repair` twice. All waits of one command are added up, so three waits of 0.4 seconds are told in the third.
+- **`drain`, `purge`, `scan` and `fetch`** need no line of their own. None of them was changed.
+
+## Evidence
+
+- **Gate**: `scripts/gate fast`: `RESULT: PASS`, every step ok. The known unsteady test `install::rewritten::a_squash_has_the_links_of_all` did not fail.
+- **End-to-end tests**: 23 targets, 475 passed and none failed: apart, attribution, blame, capture, commands, commit_during_uninstall, concurrency, drain_ends, forge, forge_comment, harness, hooks, log, messages, queries, reading, repositories, resolve, transport_spike, verify_repair, version, viewer and why. There is no target named `sync`; `forge`, `forge_comment` and `harness` call that command. `footprint` and `monitor` were not run.
+- **Tests that failed first.** `serve::endpoints::an_id_is_not_taken_for_the_own_id_of_another_session` failed on the code from before: the page answered 503 with the keys of three sessions. For item 51 I wrote the tests together with the code and then ran them with the line switched off. These failed: `waiting::a_person_is_told_after_a_second`, `waiting::several_waits_of_a_command_count_together`, `install::serial::a_command_says_once_that_it_waits`, `install::serial::a_command_that_makes_or_deletes_the_store_says_that_it_waits` and `install::asked::the_data_is_deleted_only_when_asked`.
+- **Mutation check.** Ten changes, one at a time, and each makes a test fail: `drain` tells too; the time starts again at each wait; the line comes twice; it comes only after more than a second; a command in the background tells; making a store is silent; deleting one is silent; the time of a wait is counted twice; an ID is looked up as a start; an ID finds nothing in a register that is too large. The first and the last were not caught in the first round. For the first I removed a check that was there twice; for the last I added the assertion in `serve/pages.rs`.
+- **Trial by hand** with the built binary under `mktemp -d`, where another process had the lock:
+  - Held for 3 seconds: `log`, `link`, `link --json` and `show --json` each wrote the line once and then answered with status 0. Nothing had been said after 0.9 seconds, and the JSON on standard output was whole.
+  - Beside them `git commit` with our hooks took 16 ms and the hook itself 9 ms, both silent. `drain` waited 3.4 seconds and was silent.
+  - `status` does not wait for the lock: it answered in 38 ms and said nothing.
+  - Held for 0.6 seconds: `link` said nothing. Held for 12 seconds: `link` wrote the line, then today's refusal, with status 2 after 10 seconds.
+
+## Known gaps
+
+- **`pause` on a file system without locks** has a loop of its own in `crates/cli/src/pause.rs`, which waits up to 10 seconds for a drain to end. It still says nothing, because that file is not in my list. It needs the two steps that `ask` in `place.rs` has: add the pause to `machine.waits()`, and call `say_wait` when it is due.
+- **Not tried**: a `sync` with several remotes whose waits add up. The adding is tested with `link` on a machine of the tests that is used for several waits.
+
+## Needs a decision
+
+1. **"At a time" in the line.** The packet asks for how long at most. One wait ends after 10 seconds, but `repair` or a `sync` can wait more than once, so "for at most 10 seconds" alone would not always be true. I recommend to keep "at a time".
+2. **What the second counts.** You wrote that the time counts from the first wait of the command. I add up the time spent waiting and leave out the work between two waits. Otherwise a `sync` that waited for a moment, then worked for five seconds, would speak at the next short wait. I recommend to keep it.
+
+## Texts for the architect
+
+- **ARCHITECTURE §7.5**, after the paragraph about a `sync` that waits for a key:
+  "A command that a person typed and that waits for another gitregister command says so once, when it has waited for one second in all, with one line on standard error: `gitregister: waiting for another gitregister command to finish, for at most 10 seconds at a time.` This holds for the lock of the store and for the lock on its directory while a store is made or deleted. The command's output, its status and the refusal after a wait in vain do not change, and `--json` is as for the line about a key. A hook, `drain` and every command in the background write nothing."
+- **ARCHITECTURE §7.5, how a session is named**, beside the texts of step 1: "An address of `serve` has a whole session ID or a key. Such an ID is compared with session IDs only, never with an agent's own ID."
+
+# Step 1
 
 Items 50 and 49 are built. Item 51 was taken out of the packet by the architect while it was being worked on; see "Not done".
 

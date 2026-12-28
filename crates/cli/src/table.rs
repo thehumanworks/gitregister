@@ -226,7 +226,7 @@ pub const ALL: Opt = Opt {
     name: "--all",
     value: None,
     repeats: false,
-    summary: "Show withdrawn links too",
+    summary: "Show every link, withdrawn ones too",
 };
 
 /// Whether `help` lists every command.

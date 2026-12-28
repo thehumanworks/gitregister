@@ -4,8 +4,8 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
 use super::{HOOKS, World, lines};
-use crate::REFUSED;
 use crate::import::EXAMPLE;
+use crate::{REFUSED, WAITS};
 use register_core::json::Json;
 
 fn text<'j>(json: &'j Json, key: &str) -> &'j str {
@@ -150,7 +150,8 @@ fn the_data_is_deleted_only_when_asked() {
     let mut uninstall = world.command(&world.program(), &["uninstall", "--delete-data"]);
     let output = uninstall.output().unwrap();
     assert_eq!((output.status.code(), output.stdout.len()), (Some(2), 0));
-    assert_eq!(String::from_utf8(output.stderr).unwrap(), REFUSED);
+    let said = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(said, [WAITS, REFUSED].concat());
     assert_eq!(world.files(), before);
     drop(queue);
 

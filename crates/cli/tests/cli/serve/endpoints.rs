@@ -197,6 +197,40 @@ fn a_session_without_a_transcript_has_a_summary() {
     assert_eq!(answer.of(200, JSON), expected);
 }
 
+// REQ-SERVE-001, REQ-SERVE-002: the ID in an address is that of one session. What other agents call theirs changes nothing,
+// not even when it is the same digits: every link of the pages would end at a refusal.
+#[test]
+fn an_id_is_not_taken_for_the_own_id_of_another_session() {
+    let fixture = Fixture::with_store("sha1");
+    fixture.imported(EXAMPLE);
+    let head = fixture.id("HEAD");
+    let id = |session: &str| key(session).id().as_str().to_string();
+    let unknown = "ab".repeat(32);
+    let alike = [KEY, "codex:linked"].map(|session| format!("codex:{}", id(session)));
+    let longer = format!("codex:{}-x", id(KEY));
+    let mut machine = real(&fixture.code);
+    let mut site = Site::new(&mut machine);
+    let mut of = |session: &str| {
+        let paths = ["/view/session/", "/agent_sessions/"];
+        paths.map(|path| site.get(&format!("{path}{session}")))
+    };
+    fixture.add(vec![linked(&head, "codex:linked", &["files:1"], None)]);
+    let sessions = [KEY, "codex:linked"];
+    let before = sessions.map(|session| of(&id(session)));
+    let others = [&alike[0], &alike[1], &longer, &format!("codex:{unknown}")];
+    let others = others.map(|session| linked(&head, session, &["files:1"], None));
+    fixture.add(others.to_vec());
+    for (session, [page, document]) in sessions.iter().zip(before) {
+        let [page_now, document_now] = of(&id(session));
+        assert_eq!(page_now.page(), page.page());
+        assert_eq!(document_now.of(200, JSON), document.of(200, JSON));
+    }
+    // Nor is one found that only has these digits as its own ID.
+    let [page, document] = of(&unknown);
+    assert!(page.of(404, TEXT).contains("no session with this ID"));
+    document.json(404);
+}
+
 // REQ-SERVE-002: the server lives while the register is damaged, and is not ready.
 #[test]
 fn the_two_probes() {

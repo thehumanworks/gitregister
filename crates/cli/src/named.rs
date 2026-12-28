@@ -25,9 +25,11 @@ const MOST_LISTED: usize = 10;
 pub enum Name {
     /// The key, which names one whether the ledger knows it or not.
     Key(SessionKey),
-    /// What can be the first digits of a session ID, the start of an agent's own ID, or both, as it was given. The sessions
-    /// that either reading finds count together, so that no reading hides a session of the other.
-    Digits(String),
+    /// A session ID, as a page links to it. It is never taken for an agent's own ID, so nobody else's changes what it names.
+    Id(SessionId),
+    /// What can be the first digits of a session ID, the start of an agent's own ID, or both, as a person typed it. The
+    /// sessions that either reading finds count together, so that no reading hides a session of the other.
+    Start(String),
 }
 
 /// Reads a name. The error is that it is none, which needs no look at the ledger.
@@ -43,7 +45,7 @@ pub fn parse(name: &str, program: &str) -> Result<Name, String> {
             repeated(name)
         ));
     }
-    Ok(Name::Digits(name.to_string()))
+    Ok(Name::Start(name.to_string()))
 }
 
 /// The digits of a session ID that a name can be the start of, if it can be one.
@@ -56,14 +58,10 @@ impl Name {
     /// The session. The start of an ID has to be that of exactly one that `ledger` knows, by whatever record (ARCHITECTURE
     /// section 7.5).
     pub fn among(&self, ledger: &Ledger, program: &str) -> Result<SessionKey, String> {
-        let start = match self {
-            Name::Key(key) => return Ok(key.clone()),
-            Name::Digits(start) => start,
-        };
-        with_start(ledger, start)?.ok_or_else(|| {
+        self.find(ledger)?.ok_or_else(|| {
             format!(
                 "no session is recorded whose ID starts with '{}', neither its session ID nor the agent's own ID. '{program} sessions' lists the keys, and '{program} sessions --json' also the session IDs.",
-                repeated(start)
+                repeated(self.given())
             )
         })
     }
@@ -80,7 +78,8 @@ impl Name {
     ) -> Result<SessionKey, String> {
         let start = match self {
             Name::Key(key) => return Ok(key.clone()),
-            Name::Digits(start) => start,
+            Name::Id(id) => id.as_str(),
+            Name::Start(start) => start,
         };
         let Some(start) = &as_digits(start) else {
             return Err(only_of_the_agent(start));
@@ -96,15 +95,33 @@ impl Name {
             )
         })
     }
+
+    /// The session, if a key names it or `ledger` knows it. The error is that several have the start.
+    fn find(&self, ledger: &Ledger) -> Result<Option<SessionKey>, String> {
+        match self {
+            Name::Key(key) => Ok(Some(key.clone())),
+            Name::Id(id) => Ok(sessions(ledger).find(|key| key.id() == id)),
+            Name::Start(start) => only(start, sessions(ledger)),
+        }
+    }
+
+    /// The name as it was given.
+    fn given(&self) -> &str {
+        match self {
+            Name::Key(key) => key.as_str(),
+            Name::Id(id) => id.as_str(),
+            Name::Start(start) => start,
+        }
+    }
 }
 
-/// The one session that the ledger knows, by whatever record, and that has an ID with this start, if there is any.
-fn with_start(ledger: &Ledger, start: &str) -> Result<Option<SessionKey>, String> {
+/// The sessions that the ledger knows, by whatever record. One can come more than once.
+fn sessions(ledger: &Ledger) -> impl Iterator<Item = SessionKey> {
     // The list has no session that is only withdrawn from commits.
     let rows = session_list(ledger, &Filter::default()).into_iter();
     let linked = ledger.pairs().into_iter();
     let linked = linked.map(|pair| pair.session().clone());
-    only(start, rows.map(|row| row.facts.key).chain(linked))
+    rows.map(|row| row.facts.key).chain(linked)
 }
 
 /// The session for a command about one that is recorded: a key too names one only when a record of the ledger at `head` is
@@ -130,7 +147,7 @@ pub fn known(
     // A session that was never captured is known by its links alone, and a link is filed under its commit.
     let Some(ledger) = whole_ledger(&mut store, head).map_err(of_store)? else {
         return match name {
-            Name::Digits(_) => name
+            Name::Id(_) | Name::Start(_) => name
                 .among_captured(machine, layout, head, program)
                 .map(Some),
             Name::Key(key) => Err(format!(
@@ -140,16 +157,13 @@ pub fn known(
         };
     };
     let is_linked = |key: &SessionKey| ledger.pairs().iter().any(|pair| pair.session() == key);
-    let (given, found) = match name {
-        Name::Digits(start) => (start.as_str(), with_start(&ledger, start)?),
-        Name::Key(key) => (key.as_str(), Some(key.clone())),
-    };
     // A list also has the sessions that only a record of a newer version is about. Nothing is known of those.
+    let found = name.find(&ledger)?;
     let found = found.filter(|key| ledger.session(key).is_some() || is_linked(key));
     match found {
         None if ledger.unknown_format() > 0 => Err(format!(
             "whether a session '{}' is recorded here cannot be told: the register has records written by a newer gitregister that this one cannot read, and nothing was changed. Update gitregister, then run the command again.",
-            repeated(given)
+            repeated(name.given())
         )),
         found => Ok(found),
     }

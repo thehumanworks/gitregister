@@ -28,9 +28,11 @@ impl Run {
         String::from_utf8_lossy(&self.stdout).into_owned()
     }
 
-    /// Standard error as text.
+    /// Standard error as text, without the sentence that the command waited for another one, such as the drain of a hook: how
+    /// long that takes depends on what else the machine does.
     pub fn err(&self) -> String {
-        String::from_utf8_lossy(&self.stderr).into_owned()
+        const WAITS: &str = "gitregister: waiting for another gitregister command to finish, for at most 10 seconds at a time.\n";
+        String::from_utf8_lossy(&self.stderr).replacen(WAITS, "", 1)
     }
 
     /// Both outputs, for a text that may stand in neither.
