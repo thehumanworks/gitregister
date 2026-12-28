@@ -58,6 +58,18 @@ With pieces of one entry in the shell only the test that counts commands fails; 
 
 - `a_drain_in_turns_leaves_what_one_drain_leaves` fails at seed 45264, size 25. The code of round 1 (`48fa6fc`) fails at the same seed, so part 1 did not bring it. No link is lost: both ways of draining link the same commits to the same sessions. The rewrites of that case lead in a circle, and the reason of one copied link (`codex:three`) is `amend` in the one drain and `rebase` in the other. I did not trace which step chooses it. The test's comment allows one more link for a circle, but not another reason. The suite's 3,000 cases do not reach it, and round 1 did not run this property with more. I changed nothing.
 
+### Checked by the lead
+
+- The failure at seed 45264 of `a_drain_in_turns_leaves_what_one_drain_leaves` is older than this packet: the unchanged code and test of `main` (`1594ff8`) fail at the same seed and size.
+- Cost of a drain, release builds, one after the other on the same machine, 1,500 sessions in the store, processor time (median of 7):
+
+| Drain | `main` (`1594ff8`) | Round 1 | Round 2, part 1 |
+|---|---|---|---|
+| Decides a commit | 333 ms | 513 ms | 535 ms |
+| A commit waits for a session that only its marker names, and a turn ends of a session that can have made it | 305 ms | 490 ms | 499 ms |
+
+  The second line is no idle wait: the turn is news for the commit, so it is decided again, on `main` too. A turn that is no news for a waiting commit asks the store nothing (the counted test above). What is left is about 120 ms of processor time for each 1,000 sessions in a drain that decides a commit (5,000 sessions: 409 and 1,005 ms, measured on round 1).
+
 ### Not done, not verified
 
 - Part 2.
