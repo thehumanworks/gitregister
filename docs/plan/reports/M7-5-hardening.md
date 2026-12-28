@@ -57,7 +57,7 @@ In this order. The first group is what a user can meet.
 
 ## Needs a decision of the architect
 
-My proposal stands beside each. Nothing here holds me up.
+My proposal stands beside each. **Decided the same day (DECISIONS D100):** 24, 49, 50 and 51 as proposed; 65 is built at once; 66 is not built; 74 as the tests have it; 109 is mine.
 
 | Item | Proposal |
 |---|---|

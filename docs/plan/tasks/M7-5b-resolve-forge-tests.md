@@ -2,14 +2,15 @@
 Milestone: M7    Agent: implementer    Depends on: M7-5 (its list and `docs/plan/reports/M7-5-hardening.md`)
 
 ## Goal
-Items 35, 36, 37, 45, 61 (in part), 80, 95 b, 96, 98, 119 and 131 of `docs/plan/tasks/M7-5-hardening.md` are closed, each with a test that fails first or a guard that is shown to be held. The text of an item is there; below is only what is fixed on top of it.
+Items 65 (first, see point 0), 35, 36, 37, 45, 61 (in part), 80, 95 b, 96, 98, 119 and 131 of `docs/plan/tasks/M7-5-hardening.md` are closed, each with a test that fails first or a guard that is shown to be held. The text of an item is there; below is only what is fixed on top of it.
 
 ## Requirements
 - REQ-LINEAGE-004, REQ-LINEAGE-003: `resolve` finds what a rewrite left, and says when it could not look.
-- REQ-FORGE-001, REQ-FORGE-002: one comment of its own on a request.
+- REQ-FORGE-005: which forge a remote is on. REQ-FORGE-001, REQ-FORGE-002: one comment of its own on a request.
 - REQ-NFR-006, REQ-INST-005.
 
 ## Design
+0. **65, first and by itself** (DECISIONS D100 point 4, REQ-FORGE-005 as changed). Today `register.forge = gitlab` holds for every remote of the clone whose host is not public, so `forge sync --remote <other>` sends the enterprise token to that host. `register.<remote>.forge` (`github`, `gitlab`, `none`) says the forge of that remote's host; it wins over `register.forge`, and it counts from the same places as that one does (`none` from everywhere, the other two from the repository's own configuration alone). `register.forge` as `github` or `gitlab` holds only while the fetch URLs of all remotes, as Git resolves them, name one host that is not public; with more than one, a run that would use it is refused with status 2 before anything is asked, and the message names the hosts and the command that sets the new key. Remotes without a host (a path) do not count. A public host is never changed by either key, and neither is the host that a pipeline names. Two ports of one host are two servers. The invariant for a property test: a token goes to a host only if that host is public, is the pipeline's, or a setting that holds names it. Give the sentences for ARCHITECTURE §5.11 and the table of the configuration (line 132). `crates/cli/src/config.rs` and `crates/cli/src/table.rs` (the help page) may change for this point, as little as possible: two other threads add lines there.
 1. **36.** Ask `is_refused` after the first failure and not after 500; "no patch was ever made" gives `candidatesNotSearched` true and, with `--write --accept-candidates`, status 2, as FORMATS §8 and ARCHITECTURE §5.7 say. One damaged commit among good ones must not stop the search. The expectation of `the_search_ends_when_git_fails_too_often` changes for this reason only.
 2. **37.** A linked commit gets no patch when every commit asked about with the same paths has failed, and the linked commits have a limit of their own. The text says how many commits the limit stands for when directories are lost.
 3. **35.** One line after the write, only when `trailer` links were written and `--accept-candidates` was given. At the limit of failures the answer names a refused setting as a possible cause. Leave `diff-tree --always` alone.
@@ -24,7 +25,7 @@ Items 35, 36, 37, 45, 61 (in part), 80, 95 b, 96, 98, 119 and 131 of `docs/plan/
 none for `resolve` and the tests: no protocol. `forge comment` (point 4): the model `comment`; no step of it changes, only what a stopped run says.
 
 ## Files
-May create or change: `crates/cli/src/resolve.rs`, `crates/cli/src/resolve/**`, `crates/cli/src/forge.rs`, `crates/cli/src/forge/**`, `crates/core/src/forge.rs`, `crates/core/src/forge/**`, `crates/core/src/query/**` and `crates/core/src/resolve/**` for a seam of a test, their tests, `crates/cli/tests/cli/{resolve,forge}*`, `crates/cli/tests/cli/went/sharing.rs`, `crates/cli/tests/cli/sync/shared_with.rs`, `tests/e2e/**`.
+May create or change: `crates/cli/src/resolve.rs`, `crates/cli/src/resolve/**`, `crates/cli/src/forge.rs`, `crates/cli/src/forge/**`, for point 0 `crates/cli/src/{config,table}.rs`, `crates/core/src/forge.rs`, `crates/core/src/forge/**`, `crates/core/src/query/**` and `crates/core/src/resolve/**` for a seam of a test, their tests, `crates/cli/tests/cli/{resolve,forge}*`, `crates/cli/tests/cli/went/sharing.rs`, `crates/cli/tests/cli/sync/shared_with.rs`, `tests/e2e/**`.
 Must not change: `crates/cli/src/{code,table,sync,serve,scan,drain,purge,fetch}*`, `crates/host/src/**`, `crates/adapters/**`, everything of packet M7-5a.
 
 ## Acceptance
