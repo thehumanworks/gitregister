@@ -58,7 +58,7 @@ fn mistyped(name: &str) -> String {
 /// The exit status of each command when it is given what it requires, outside a repository and with a file that is not
 /// there. `doctor` answers no; `help` needs nothing; `redact` never does what it was asked without `--check`; a hook and
 /// the drain never fail.
-const STATUS_NOWHERE: [(&str, u8); 29] = [
+const STATUS_NOWHERE: [(&str, u8); 30] = [
     ("init", 2),
     ("import", 2),
     ("link", 2),

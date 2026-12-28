@@ -59,19 +59,21 @@ fn a_child_does_not_inherit_the_lock() {
 
 /// A `git` that for `command` prints an error, leaves a program behind that runs until there is a file `go`, and ends.
 /// Everything else is the real one. The program gives up after a minute, so that a call that waits for it fails the test. It has
-/// the standard error of that `git`, or for `index-pack`, whose errors are read, its standard input.
+/// the standard error of that `git`, or for `index-pack`, whose errors are read, its standard input. That goes by another number, because
+/// a shell can give a program in the background `/dev/null` as its standard input before it looks at what is written there.
 fn git_with_a_child(dir: &TempDir, command: &str) -> String {
     let body = format!(
         "for arg; do [ \"$arg\" = {command} ] && found=yes; done
         [ -z \"$found\" ] && exec '{}' \"$@\"
         echo complaint >&2
+        exec 3<&0
         (n=0; while [ ! -e '{go}' ] && [ $n -lt 3000 ]; do sleep 0.02; n=$((n + 1)); done; echo > '{go}ne') {keeps} > /dev/null &
         exit 0",
         real_git(),
         go = dir.at("go"),
         keeps = match command {
-            "index-pack" => "<&0 2> /dev/null",
-            _ => "< /dev/null",
+            "index-pack" => "<&3 2> /dev/null",
+            _ => "< /dev/null 3<&-",
         },
     );
     fake_git(dir, &body)

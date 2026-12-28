@@ -173,12 +173,7 @@ fn unindexed(
                 None => "",
             };
             let list = match needed {
-                // By default Git looks at the object of each ref, and stops at the first that only the pack has.
-                Some(Needed::ByOthers) => format!(
-                    "'{} for-each-ref --format='%(refname)'' lists the refs, and the file {:?} says what `HEAD` is; ",
-                    place.git(),
-                    format!("{}/HEAD", place.layout.store())
-                ),
+                Some(Needed::ByOthers) => format!("{}; ", place.all_refs()),
                 _ => String::new(),
             };
             let or_alone = match place.is_alone {

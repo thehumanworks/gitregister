@@ -8,6 +8,8 @@ mod events;
 mod leftovers;
 mod show;
 
+use std::collections::BTreeSet;
+
 use register_core::ids::Time;
 use register_host::{Damage, Host, Layout, Locked, Packed, Store, StoreError};
 
@@ -42,6 +44,18 @@ impl Step {
             done: done.into(),
             remaining: Vec::new(),
         }
+    }
+
+    /// The same step taken once more in one run. What the earlier one did is still so, and what it left undone was looked at again.
+    fn after(mut self, earlier: Step) -> Step {
+        let has_done = |step: &Step| step.done.starts_with("removed ");
+        if has_done(&earlier) {
+            self.done = match has_done(&self) {
+                true => format!("{}; then {}", earlier.done, self.done),
+                false => earlier.done,
+            };
+        }
+        self
     }
 }
 
@@ -106,6 +120,16 @@ impl Place<'_> {
         let store = self.layout.store().replace('\'', "'\\''");
         format!("git --git-dir='{store}'")
     }
+
+    /// How a person finds every ref of the store, and what its `HEAD` is. By default Git looks at the object of each ref, and stops
+    /// at the first that it does not find.
+    fn all_refs(&self) -> String {
+        format!(
+            "'{} for-each-ref --format='%(refname)'' lists the refs, and the file {:?} says what `HEAD` is",
+            self.git(),
+            format!("{}/HEAD", self.layout.store())
+        )
+    }
 }
 
 /// The answer of `gitregister repair`.
@@ -138,7 +162,7 @@ fn repair(machine: &mut impl Machine, is_alone: bool, program: &str) -> Result<V
         let rest = rest.map(|name| Step::new(name, damaged::NOT_LOOKED_AT));
         return Ok([leftovers].into_iter().chain(rest).collect());
     };
-    let mut found = captures::read(machine, &place, at);
+    let mut found = captures::read(machine, &place, at, &BTreeSet::new());
     let mut caches = caches::step(machine, &place, &found.seen());
     // Where sessions cannot be read, an event would fail once more for nothing.
     let has_to_wait = place.has_unindexed && !found.seen().is_whole;
@@ -165,15 +189,21 @@ fn repair(machine: &mut impl Machine, is_alone: bool, program: &str) -> Result<V
             place.lock = lock;
             let can_help = !has_met_loss || (!found.has_damaged_ref() && losses.can_be_packed());
             let (packing, is_packed) = pack(machine, &place, can_help, &mut losses);
-            if losses.has_object() && is_packed {
-                // The `gc` read what is whole and took the rest away, so only now it is known what is lost.
-                found = captures::read(machine, &place, at).after(found);
-                losses = match found.has_met_loss() {
-                    true => damaged::Losses::look(machine, &place, &stay),
-                    false => damaged::Losses::none(&stay),
+            if losses.has_object() {
+                // A `gc` that ended well read what is whole and took the rest away, so only now it is known what is lost.
+                let lost = match is_packed {
+                    true => BTreeSet::new(),
+                    false => losses.ids(),
                 };
-                if !caches.remaining.is_empty() {
-                    caches = caches::step(machine, &place, &found.seen());
+                found = captures::read(machine, &place, at, &lost).after(found);
+                if is_packed {
+                    losses = match found.has_met_loss() {
+                        true => damaged::Losses::look(machine, &place, &stay),
+                        false => damaged::Losses::none(&stay),
+                    };
+                    if !caches.remaining.is_empty() {
+                        caches = caches::step(machine, &place, &found.seen()).after(caches);
+                    }
                 }
             }
             packing
@@ -252,6 +282,10 @@ fn pack(
         // What is said about the file says why.
         Err(StoreError::Host(_)) if losses.has_file() => {
             step.done = "not done, because Git stops at a damaged file".to_string();
+        }
+        Err(StoreError::Host(_)) if let Some(why) = losses.without_file(place) => {
+            step.done = "not done".to_string();
+            step.remaining.push(why);
         }
         Err(error) => {
             step.done = "not done".to_string();

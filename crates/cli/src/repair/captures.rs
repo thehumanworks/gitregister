@@ -12,8 +12,8 @@ use register_core::plan::{StorePlan, Word};
 use register_core::record::{Body, Record};
 use register_core::session_tree::SessionTreeProblem;
 use register_core::verify::{Fault, Lost};
-use register_host::{Applied, Heads, Host, SessionManifests, Store, StoreError};
-use register_kernel::names::{self, LEDGER_REF, LedgerPath};
+use register_host::{Applied, Damage, Heads, Host, SessionManifests, Store, StoreError};
+use register_kernel::names::{self, LEDGER_REF, LedgerPath, SessionPath};
 
 use super::{FILE_FIRST, PACK_FIRST, Place, Remaining, Step};
 use crate::machine::Machine;
@@ -106,13 +106,19 @@ impl Found {
     }
 }
 
-/// Reads the sessions and the ledger, and completes the captures.
-pub fn read(machine: &mut impl Machine, place: &Place<'_>, at: Time) -> Found {
+/// Reads the sessions and the ledger, and completes the captures. Of a transcript this sees whether it is there and its size, which
+/// one that was cut has too. So `lost` has the IDs of the objects that are known to be unreadable.
+pub fn read(
+    machine: &mut impl Machine,
+    place: &Place<'_>,
+    at: Time,
+    lost: &BTreeSet<String>,
+) -> Found {
     let mut store = place.open(machine);
     let mut found = Found::default();
     match store.heads() {
         Ok(heads) => {
-            look(&mut store, place, at, &heads, &mut found);
+            look(&mut store, place, at, lost, &heads, &mut found);
             found.heads = Some(heads);
         }
         Err(error) => {
@@ -192,6 +198,7 @@ fn look<H: Host>(
     store: &mut Store<'_, H>,
     place: &Place<'_>,
     at: Time,
+    lost: &BTreeSet<String>,
     heads: &Heads,
     found: &mut Found,
 ) {
@@ -243,7 +250,7 @@ fn look<H: Host>(
         rest = later;
         let mut good = Vec::new();
         for ((session, commit), read) in now.iter().zip(read) {
-            match read.and_then(whole) {
+            match read.and_then(|manifests| whole(manifests, lost)) {
                 Ok(manifests) => good.push((session, manifests)),
                 Err(error) => invalid(place, session, commit, &error, found),
             }
@@ -264,12 +271,24 @@ fn look<H: Host>(
     }
 }
 
-/// Refuses a session of which a transcript is missing, or has another size than its manifest states.
-fn whole(manifests: SessionManifests) -> Result<SessionManifests, StoreError> {
+/// Refuses a session of which a transcript is missing or among those that are `lost`, or has another size than its manifest states.
+fn whole(
+    manifests: SessionManifests,
+    lost: &BTreeSet<String>,
+) -> Result<SessionManifests, StoreError> {
     for snapshot in manifests.snapshots() {
         let stated = manifests.manifest(snapshot);
         let stated = stated.map(|manifest| manifest.body().transcript().bytes());
-        manifests.check_size(snapshot, stated.unwrap_or_default())?;
+        let blob = manifests.check_size(snapshot, stated.unwrap_or_default())?;
+        if lost.contains(&blob.id) {
+            let snapshot = snapshot.as_str();
+            let path = SessionPath::Transcript { snapshot };
+            return Err(StoreError::Damaged {
+                name: names::session_path(path).unwrap_or_default(),
+                id: None,
+                damage: Damage::Missing,
+            });
+        }
     }
     Ok(manifests)
 }

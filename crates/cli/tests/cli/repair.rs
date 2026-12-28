@@ -1217,7 +1217,7 @@ fn beside_a_pack_that_git_refused_nothing_is_called_missing() {
                     "what is not found can be in that pack",
                     "if you know that the pack is bad, move ",
                     &pack,
-                    " out of the store and run 'gitregister repair' again",
+                    " out of the store, keep it, and run 'gitregister repair' again",
                     "not done, because a pack has no index",
                     &format!("none is known to be wrong; {sessions} session"),
                 ] {
@@ -2611,6 +2611,25 @@ fn a_kept_pack_costs_no_whole_copy() {
     }
 }
 
+// REQ-STORE-007, DECISIONS D96 point 9: the same word is given to the `gc` of a drain.
+#[test]
+fn the_gc_of_a_drain_reads_what_a_kept_pack_has_too() {
+    let fixture = Fixture::with_store("sha1");
+    let transcript = fixture.place("p/s.jsonl", CLAUDE);
+    fixture.stop(1, &claude(CLAUDE_ID), &transcript);
+    let mut machine = Disturbed::new(&fixture.code);
+    fixture.drain_with(&mut machine);
+    let packs = machine
+        .git
+        .iter()
+        .filter(|command| command.contains(" gc "));
+    let packs: Vec<&String> = packs.collect();
+    let [pack] = packs[..] else {
+        panic!("{:?}", machine.git)
+    };
+    assert!(pack.contains("-c repack.packKeptObjects=true"), "{pack}");
+}
+
 // REQ-INST-006, REQ-STORE-007: a ref names nothing. Every object that is there is there afterwards, and also what Git cannot
 // be asked about any more stays.
 // model: Store.WhatIsNeededIsNeverDeleted
@@ -2724,6 +2743,146 @@ fn repair_names_the_damaged_file_and_not_the_ref() {
                 is_whole_after_one(&planted, &program, &what);
             }
         }
+    }
+}
+
+// REQ-INST-006, DECISIONS D96 points 7 and 8: the file of a transcript is damaged, and so is the copy in the pack. A person who moved the
+// file out of the store was promised to hear what is lost. The size of such a transcript is right, so a look at that finds nothing.
+// Of a file whose object the pack has whole nobody says that it is lost.
+#[test]
+fn whoever_moved_the_damaged_file_out_hears_what_is_lost() {
+    let names = [1, 2].map(|number| session_ref(session(number).id().as_str()).unwrap());
+    for program in gits() {
+        let twice = Twice::new(Planted::new("sha1"), Second::Pack);
+        let planted = &twice.planted;
+        let place = |path: &str| {
+            let is_it = |id: &(String, usize)| path == file_of(&planted.store, &id.0);
+            twice.objects.iter().position(is_it).unwrap()
+        };
+        let lost = single_transcript(planted);
+        harm(&lost, Harm::End);
+        twice.harm_in_pack(place(&lost));
+        let whole_in_pack = single(planted, &format!("{LEDGER_REF}:format"));
+        harm(&whole_in_pack, Harm::End);
+
+        let (ran, _) = with_git(planted, &program, &["repair"]);
+        let left = remains(&ran);
+        assert_eq!(ran.status, 2, "{}", ran.out);
+        let packing = "not done, because Git stops at a damaged file";
+        assert_eq!(says(&ran, "packing"), packing, "{}", ran.out);
+        for word in ["whole copy", "update-ref", "import"] {
+            assert!(!ran.out.contains(word), "{word}: {}", ran.out);
+        }
+        // Both have the same transcript.
+        assert_eq!(says(&ran, "sessions"), "2 sessions not valid");
+        for name in &names {
+            let of = left.iter().find(|line| line.starts_with(name)).unwrap();
+            assert!(of.contains("/transcript: "), "{of}");
+            let first = "; see first what is said about the damaged file";
+            assert!(of.ends_with(first), "{of}");
+        }
+        for path in [&lost, &whole_in_pack] {
+            // The older Git reads the pack first, and never sees the second one.
+            if path == &lost || program == gits()[0] {
+                let file = format!("{path:?} is damaged and could not be put right");
+                assert!(left.iter().any(|line| line.starts_with(&file)), "{left:?}");
+            }
+            fs::rename(path, planted.fixture.dir.at("moved")).unwrap();
+        }
+
+        for json in [false, true] {
+            let arguments = &["repair", "--json"][..if json { 2 } else { 1 }];
+            let (ran, _) = with_git(planted, &program, arguments);
+            assert_eq!(ran.status, 2, "{}", ran.out);
+            for name in &names {
+                let command = format!("update-ref --no-deref -d {name}' and import the file again");
+                assert!(ran.out.contains(&command), "{}", ran.out);
+            }
+            let why = "Git cannot read 1 object that a ref of the store or its `HEAD` needs";
+            assert!(ran.out.contains(why), "{}", ran.out);
+            assert!(!ran.out.contains("damaged file"), "{}", ran.out);
+        }
+    }
+}
+
+// REQ-INST-006, DECISIONS D96: only a ref of a person is broken, so Git is asked to pack, and fails. The reason is said, and a person who
+// does what is advised finds the ref. `verify` alone would find nothing.
+#[test]
+fn a_broken_ref_of_a_person_is_named_as_the_reason() {
+    for program in gits() {
+        for (content, why) in [
+            (
+                "2222222222222222222222222222222222222222",
+                "Git cannot read 1 object that a ref of the store or its `HEAD` needs, and no whole copy is there",
+            ),
+            (
+                "garbage",
+                "a ref of the store, or its `HEAD`, holds no object ID",
+            ),
+        ] {
+            let planted = Planted::new("sha1");
+            let file = format!("{}/refs/heads/mine", planted.store);
+            write(&file, format!("{content}\n").as_bytes());
+            let (ran, commands) = with_git(&planted, &program, &["repair"]);
+            assert_eq!(ran.status, 2, "{}", ran.out);
+            assert!(commands.iter().any(|command| command.contains(" gc ")));
+            assert_eq!(says(&ran, "sessions"), "all valid");
+            let [reason] = remains(&ran)[..] else {
+                panic!("{}", ran.out)
+            };
+            let start = format!("the store cannot be packed, because {why}; run ");
+            assert!(reason.starts_with(&start), "{reason}");
+            assert!(!ran.out.contains("fsck") && !ran.out.contains("refs/heads"));
+            assert_eq!(planted.verify().status, 0);
+
+            let json = with_git(&planted, &program, &["repair", "--json"]).0;
+            let steps = json.json();
+            let steps = steps.get("steps").unwrap().as_array().unwrap();
+            let left = steps[5].get("remaining").unwrap().as_array().unwrap();
+            let member = |name: &str| left[0].get(name).unwrap().as_str().unwrap().to_string();
+            let said = format!("{}; {}", member("what"), member("advice"));
+            assert_eq!(said, *reason);
+
+            let (_, command) = reason.rsplit_once("'git ").unwrap();
+            let (command, _) = command.split_once("' lists the refs").unwrap();
+            let listed = std::process::Command::new("/bin/sh")
+                .envs([crate::support::ceiling()])
+                .args(["-c", &format!("'{}' {command} 2>&1", program.display())])
+                .output()
+                .unwrap();
+            let listed = String::from_utf8(listed.stdout).unwrap();
+            assert!(listed.contains("refs/heads/mine"), "{listed}");
+        }
+    }
+}
+
+// REQ-INST-006: the ledger can be read only after the store was packed, so the files that are compared with it are looked at again
+// then. What went at the first look is not forgotten.
+#[test]
+fn what_both_looks_removed_is_said() {
+    for program in gits() {
+        let planted = Planted::new("sha1");
+        let path = single(&planted, &format!("{LEDGER_REF}:format"));
+        let whole = fs::read(&path).unwrap();
+        git(&planted.store, &["repack", "-a", "-d", "-q"]);
+        put(&path, &harmed(&whole, Harm::End));
+        let fixture = Fixture::with_store("sha1");
+        fixture.imported(EXAMPLE);
+        let of_nobody = fs::read(fixture.state_file()).unwrap();
+        let state = format!("{}/state/captured", planted.fixture.register());
+        for (number, content) in [(3, b"garbage".to_vec()), (4, of_nobody)] {
+            let path = format!("{state}/{}", session(number).id().as_str());
+            write(&path, &content);
+        }
+        let ran = is_whole_after_one(&planted, &program, "the format");
+        let rest = "; a command that needs such a file makes it again";
+        // The older Git reads the pack first, and there is one look.
+        let expected = match program == gits()[0] {
+            true => format!("removed 1 file{rest}; then removed 1 file{rest}"),
+            false => format!("removed 2 files{rest}"),
+        };
+        assert_eq!(says(&ran, "caches"), expected);
+        assert_eq!(fs::read_dir(&state).unwrap().count(), 0);
     }
 }
 

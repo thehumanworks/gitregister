@@ -1,6 +1,8 @@
 //! Damaged files of single objects: those that are no object, which go before anything is written, and those that Git stops at when
 //! it packs the store (ARCHITECTURE section 5.1, "Leftovers"; DECISIONS D96, points 7 and 8).
 
+use std::collections::BTreeSet;
+
 use register_host::{Damaged, Locked, StoreError, Unread, Why};
 
 use super::{Place, Remaining, Step};
@@ -144,6 +146,38 @@ impl Losses {
         !self.named.is_empty() || objects.any(|object| object.file.is_some())
     }
 
+    /// The IDs of the objects that were found.
+    pub fn ids(&self) -> BTreeSet<String> {
+        let unread = self.unread.as_ref().ok();
+        let objects = unread.into_iter().flat_map(|unread| &unread.objects);
+        objects.map(|object| object.id.clone()).collect()
+    }
+
+    /// Why a `git gc` failed, when something was found and there is no file to say it of. `verify` knows only what is the
+    /// register's, so nobody is sent there alone.
+    pub fn without_file(&self, place: &Place<'_>) -> Option<Remaining> {
+        let unread = self.unread.as_ref().ok()?;
+        let count = u64::try_from(unread.objects.len()).unwrap_or(u64::MAX);
+        let why = match count {
+            0 if unread.has_broken_ref => {
+                "a ref of the store, or its `HEAD`, holds no object ID".to_string()
+            }
+            0 => return None,
+            count => format!(
+                "Git cannot read {} that a ref of the store or its `HEAD` needs, and no whole copy is there",
+                things(count, "object")
+            ),
+        };
+        Some(Remaining::new(
+            format!("the store cannot be packed, because {why}"),
+            format!(
+                "run '{} verify', which names what is wrong with the register; when that is nothing, look at the other refs of the store: {}",
+                place.program,
+                place.all_refs()
+            ),
+        ))
+    }
+
     /// What there is to say of each file, but for those about which it was said.
     pub fn remaining(self, place: &Place<'_>) -> Vec<Remaining> {
         let unread = match self.unread {
@@ -158,7 +192,7 @@ impl Losses {
         let files = files.map(|file| {
             let path = format!("{}/{file}", place.layout.store());
             Remaining::new(
-                format!("{path:?} is damaged, and Git found no whole copy of that object, which a ref of the store needs"),
+                format!("{path:?} is damaged and could not be put right, and a ref of the store needs that object"),
                 to_move(place, &path),
             )
         });
