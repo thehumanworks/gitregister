@@ -46,8 +46,8 @@ fn a_look_tells_the_ledger_the_sessions_and_the_heads() {
     assert_eq!((ledger.refs().len(), ledger.heads().len()), (1, 0));
     let one = seen(&output, &[Ask::Ref(session('7'))]);
     assert_eq!((one.refs().len(), one.at(&session('7'))), (1, Some(&b)));
-    let other = seen(&output, &[Ask::Ref(session('8'))]);
-    assert_eq!(other, Seen::default());
+    let asked = [Ask::Ref(session('8'))];
+    assert_eq!(seen(&output, &asked), seen("", &asked));
     let sessions = seen(&output, &[Ask::Sessions]);
     assert_eq!(
         (sessions.refs().len(), sessions.at(&RemoteRef::ledger())),
@@ -56,6 +56,29 @@ fn a_look_tells_the_ledger_the_sessions_and_the_heads() {
     let heads = seen(&output, &[Ask::Heads]);
     assert_eq!((heads.refs().len(), heads.heads().len()), (0, 3));
     assert_eq!(seen(&output, &[]), Seen::default());
+}
+
+// REQ-SYNC-009, REQ-PRIV-002: that a ref is not there is known only of what the look asked for.
+#[test]
+fn a_ref_that_nobody_asked_for_is_not_missing() {
+    let ledger = RemoteRef::ledger();
+    let output = format!("{}\t{}\n", commit('b').as_str(), session('7').as_str());
+    let lacks = |asked: &[Ask]| {
+        let seen = seen(&output, asked);
+        [&ledger, &session('7'), &session('8')].map(|name| seen.lacks(name))
+    };
+    for (asked, expected) in [
+        (vec![], [false; 3]),
+        (vec![Ask::Heads], [false; 3]),
+        (vec![Ask::Ref(ledger.clone())], [true, false, false]),
+        (vec![Ask::Ref(session('7'))], [false; 3]),
+        (vec![Ask::Ref(session('8'))], [false, false, true]),
+        (vec![Ask::Sessions], [false, false, true]),
+        (everything().to_vec(), [true, false, true]),
+    ] {
+        assert_eq!(lacks(&asked), expected, "{asked:?}");
+    }
+    assert!(!Seen::default().lacks(&ledger));
 }
 
 // REQ-SYNC-009: a pattern matches the end of a longer name too, and Git then ends with 0.
@@ -98,7 +121,8 @@ fn a_line_that_is_not_whole_is_nothing() {
         format!("ref: refs/heads/main\tHEAD\n{HEAD}\tHEAD\n"),
         format!("{HEAD}\trefs/heads/\n{HEAD}\trefs/tags/\n{HEAD}\trefs/head/x\n"),
     ] {
-        assert_eq!(seen(&output, &everything()), Seen::default(), "{output:?}");
+        let nothing = seen("", &everything());
+        assert_eq!(seen(&output, &everything()), nothing, "{output:?}");
     }
     // The rest counts, also after names that are not UTF-8.
     let output = [
