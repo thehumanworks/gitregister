@@ -204,6 +204,16 @@ impl<H: Host> Machine for &mut With<H> {
         })
     }
 
+    fn discover_each_for_hook(
+        &mut self,
+        directories: &[&str],
+    ) -> Vec<Result<HookPlace, HostError>> {
+        let directories = directories.iter();
+        directories
+            .map(|directory| self.discover_for_hook(Some(directory), false))
+            .collect()
+    }
+
     fn return_to(&mut self, _: &str) -> bool {
         // Every directory is in the one repository that there is.
         self.layout.is_ok()

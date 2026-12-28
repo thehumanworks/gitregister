@@ -1,9 +1,11 @@
 //! Running a program to its end.
 
 use std::fs::File;
-use std::io::{self, Read, Write};
-use std::os::unix::process::ExitStatusExt;
-use std::process::{Child, Command, Stdio};
+use std::io::{self, ErrorKind, Read, Write};
+use std::os::fd::OwnedFd;
+use std::os::unix::net::UnixStream;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread::{Builder, JoinHandle, sleep};
 use std::time::{Duration, Instant};
 
@@ -23,8 +25,18 @@ const SIGPIPE: i32 = 13;
 /// The exit status that a shell gives for a program that this signal ended.
 const LOST_ITS_READER: i32 = 128 + SIGPIPE;
 
-/// How often it is asked whether a program has ended that can wait for a person.
+/// How often it is asked whether a program has ended that can wait for a person or for ever.
 const STEP: Duration = Duration::from_millis(5);
+
+/// The most that is read of the answer of a program that has only some time. It is a few paths.
+const MAX_SHORT_BYTES: usize = 64 * 1024;
+
+/// How long it is waited for the end of the programs that were killed. Each that can end does so at once.
+const TIME_TO_END: Duration = Duration::from_millis(100);
+
+/// Kills the processes and groups that it is given. Most shells need the `--` before a group. That of busybox takes it for a
+/// process that is not there, so the shell is asked first, about itself.
+const KILL: &str = "if kill -s 0 -- $$; then kill -s KILL -- \"$@\"; else kill -s KILL \"$@\"; fi";
 
 /// What to do once when a program is still at work after some time.
 pub(crate) struct Late<'a> {
@@ -143,18 +155,7 @@ fn converse(
     }
 
     let status = child.wait().map_err(failed("wait for"))?;
-    let status = match status.signal() {
-        // The reader that went is not this process, which has read all of the output. It is a program that this one talked
-        // to, such as Git's helper for a remote. So this one failed, and what was written as errors says why.
-        Some(SIGPIPE) => LOST_ITS_READER,
-        Some(signal) => {
-            return Err(HostError::Killed {
-                program: program.to_string(),
-                signal,
-            });
-        }
-        None => status.code().unwrap_or(-1),
-    };
+    let status = number_of(status, program)?;
     match finish(writer) {
         // A program may end without reading all of its input. Its status is then the answer.
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {}
@@ -164,6 +165,162 @@ fn converse(
         status,
         stderr: finish(reader).map_err(failed("read the errors of"))?,
     })
+}
+
+/// The exit status of a program that has read and written all that it was to.
+fn number_of(status: ExitStatus, program: &str) -> Result<i32, HostError> {
+    match status.signal() {
+        // The reader that went is not this process, which has read all of the output. It is a program that this one talked
+        // to, such as Git's helper for a remote. So this one failed, and what was written as errors says why.
+        Some(SIGPIPE) => Ok(LOST_ITS_READER),
+        Some(signal) => Err(HostError::Killed {
+            program: program.to_string(),
+            signal,
+        }),
+        None => Ok(status.code().unwrap_or(-1)),
+    }
+}
+
+/// Runs the commands beside each other, without an input, and gives what each wrote to standard output, in their order. They
+/// have `time` together: whichever has not ended by then has failed, and is ended with what it started.
+///
+/// A program can be where no signal reaches it, in a directory of a network that is gone, and it may never end. So nothing
+/// here waits for one without a limit, or leaves a thread behind that does. A command must not name a working directory that
+/// can be such a place, because to start it waits until it is there: the program is to go there itself. Then it has no file
+/// of this process open but its own end of the socket.
+pub(crate) fn capture_each(
+    commands: Vec<Command>,
+    program: &str,
+    time: Duration,
+) -> Vec<Result<Output, HostError>> {
+    let end = Instant::now() + time;
+    let start = |command| Timed::start(command, program);
+    let mut started: Vec<_> = commands.into_iter().map(start).collect();
+    // To wait for one costs the others nothing: they go on, and one that has ended by the end of the time has answered.
+    let answer = |timed: &mut Result<Timed, HostError>| match timed {
+        Ok(timed) => timed.answer(program, end),
+        Err(error) => Err(error.clone()),
+    };
+    let answers = started.iter_mut().map(answer).collect();
+    end_all(started.into_iter().flatten().map(|timed| timed.child));
+    answers
+}
+
+/// A program at work that has only some time.
+struct Timed {
+    child: Child,
+    /// Its standard output. A pipe cannot be read with a limit of time, and a socket can.
+    output: UnixStream,
+}
+
+/// What there was to read.
+#[derive(PartialEq, Eq)]
+enum Got {
+    Something,
+    Nothing,
+    TheEnd,
+}
+
+impl Timed {
+    /// Starts it in a group of its own, so that it can be ended with what it started.
+    fn start(mut command: Command, program: &str) -> Result<Timed, HostError> {
+        let sockets = || {
+            let (output, written) = UnixStream::pair()?;
+            output.set_read_timeout(Some(STEP))?;
+            Ok((output, OwnedFd::from(written)))
+        };
+        let (output, written) = sockets().map_err(HostError::io("make a socket for", program))?;
+        // The other end goes with the command here, so that the output ends with the program.
+        let child = command
+            .stdin(Stdio::null())
+            .stdout(written)
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .map_err(HostError::io("start", program))?;
+        Ok(Timed { child, output })
+    }
+
+    /// What it wrote and how it ended, if it has ended by `end`. A program that it left behind can hold the output open:
+    /// nobody waits for that one.
+    fn answer(&mut self, program: &str, end: Instant) -> Result<Output, HostError> {
+        let failed = |operation| HostError::io(operation, program);
+        let mut stdout = Vec::new();
+        let mut pause = Duration::from_micros(50);
+        let status = loop {
+            if let Some(status) = self.child.try_wait().map_err(failed("wait for"))? {
+                break status;
+            }
+            if Instant::now() >= end {
+                return Err(failed("wait for")(ErrorKind::TimedOut.into()));
+            }
+            // Mostly it ends with its output, a moment later.
+            if self.read(program, &mut stdout)? == Got::TheEnd {
+                sleep(pause);
+                pause = STEP.min(pause * 2);
+            }
+        };
+        // All that it wrote is there now.
+        let all = self.output.set_nonblocking(true);
+        all.map_err(failed("read the output of"))?;
+        while self.read(program, &mut stdout)? == Got::Something {}
+        Ok(Output {
+            status: number_of(status, program)?,
+            stdout,
+            stderr: Vec::new(),
+        })
+    }
+
+    /// Adds the next part of what it wrote to `stdout`, and waits for it no longer than the socket says.
+    fn read(&mut self, program: &str, stdout: &mut Vec<u8>) -> Result<Got, HostError> {
+        let mut part = [0; 4096];
+        match self.output.read(&mut part) {
+            Ok(0) => return Ok(Got::TheEnd),
+            Ok(length) => stdout.extend_from_slice(&part[..length]),
+            Err(error) => match error.kind() {
+                ErrorKind::WouldBlock | ErrorKind::TimedOut => return Ok(Got::Nothing),
+                // Somebody asks again.
+                ErrorKind::Interrupted => {}
+                _ => return Err(HostError::io("read the output of", program)(error)),
+            },
+        }
+        match stdout.len() > MAX_SHORT_BYTES {
+            true => Err(HostError::OutputTooLarge {
+                program: program.to_string(),
+                limit: MAX_SHORT_BYTES as u64,
+            }),
+            false => Ok(Got::Something),
+        }
+    }
+}
+
+/// Ends those of the programs that are still at work, each with its group. One that cannot end is left to the system, which
+/// ends it as soon as it can.
+fn end_all(children: impl Iterator<Item = Child>) {
+    let mut children: Vec<Child> = children.collect();
+    children.retain_mut(|child| !matches!(child.try_wait(), Ok(Some(_))));
+    if children.is_empty() {
+        return;
+    }
+    // Nobody asks for the status of one before its group was killed: until then its number is given to no other process.
+    let mut groups = Vec::new();
+    for child in &mut children {
+        let _ = child.kill();
+        groups.push(format!("-{}", child.id()));
+    }
+    let mut kill = Command::new("/bin/sh");
+    kill.args(["-c", KILL, "sh"]).args(groups);
+    kill.env_clear().current_dir("/");
+    kill.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut kill = kill.spawn();
+    let end = Instant::now() + TIME_TO_END;
+    for child in kill.iter_mut().chain(&mut children) {
+        while matches!(child.try_wait(), Ok(None)) && Instant::now() < end {
+            sleep(Duration::from_millis(1));
+        }
+    }
 }
 
 /// Waits for the end of `child`, but no longer than until it is late, which is told then. Nothing is told of one that has

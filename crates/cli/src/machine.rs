@@ -17,6 +17,10 @@ pub trait Machine: Host + Sized {
         directory: Option<&str>,
         with_head: bool,
     ) -> Result<HookPlace, HostError>;
+    /// The same for each of these absolute directories, in their order and at the same time. One for which Git does not answer
+    /// in time has failed, and takes nothing from the others.
+    fn discover_each_for_hook(&mut self, directories: &[&str])
+    -> Vec<Result<HookPlace, HostError>>;
     /// Goes back to where [`Machine::discover_for_hook`] was for this absolute path, without a run of Git. False when that
     /// found no repository there.
     fn return_to(&mut self, directory: &str) -> bool;
@@ -60,6 +64,13 @@ impl Machine for RealHost {
         with_head: bool,
     ) -> Result<HookPlace, HostError> {
         RealHost::discover_for_hook(self, directory, with_head)
+    }
+
+    fn discover_each_for_hook(
+        &mut self,
+        directories: &[&str],
+    ) -> Vec<Result<HookPlace, HostError>> {
+        RealHost::discover_each_for_hook(self, directories)
     }
 
     fn return_to(&mut self, directory: &str) -> bool {

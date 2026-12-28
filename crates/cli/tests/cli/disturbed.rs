@@ -315,6 +315,10 @@ impl Machine for &mut Disturbed {
         panic!("this command is no hook")
     }
 
+    fn discover_each_for_hook(&mut self, _: &[&str]) -> Vec<Result<HookPlace, HostError>> {
+        panic!("this command is no hook")
+    }
+
     fn return_to(&mut self, _: &str) -> bool {
         panic!("this command is no hook")
     }
