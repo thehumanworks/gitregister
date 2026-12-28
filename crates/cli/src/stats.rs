@@ -9,7 +9,7 @@ use register_core::stats::{Commit, Count, MOST_BYTES, Stats};
 use register_render::terminal::Safe;
 
 use crate::advice;
-use crate::code::{Code, Facts, Given, MOST_FAILURES, Question, top_paths};
+use crate::code::{Code, Facts, Given, MOST_FAILURES, NO_COMMIT, Question, top_paths};
 use crate::machine::Machine;
 use crate::output::{Answer, integer, object};
 use crate::place::enter_store;
@@ -30,6 +30,8 @@ struct Found {
     stats: Stats,
     /// Whether the clone may lack a part of the range, and why.
     cut: Option<&'static str>,
+    /// Whether the branch has no commit yet, so that the default range has none.
+    has_no_commit: bool,
     /// How many commits may have more sessions than were counted.
     unsure: u64,
     /// The commits whose author or message could not be read.
@@ -60,7 +62,12 @@ fn count(machine: &mut impl Machine, range: &str, program: &str) -> Result<Found
     if let Some(problem) = code.would_fetch(what) {
         return Err(format!("{problem}."));
     }
-    let mut walk = code.walk(range)?;
+    let Some(mut walk) = code.walk_unless_unborn(range)? else {
+        return Ok(Found {
+            has_no_commit: true,
+            ..Found::default()
+        });
+    };
     let ends = code.listed_ends()?;
     let is_shallow = ends.is_some();
     let ends = ends.unwrap_or_default();
@@ -223,7 +230,10 @@ fn lines(found: &Found) -> Vec<Safe> {
     table(&mut lines, "linked", "path", rows);
     lines.push(String::new());
     let cut = found.cut.map(str::to_string).into_iter();
-    let notes: Vec<String> = cut.chain(found.missing()).collect();
+    let mut notes: Vec<String> = cut.chain(found.missing()).collect();
+    if found.has_no_commit {
+        notes.push(format!("{NO_COMMIT}, so there is nothing to count."));
+    }
     if !notes.is_empty() {
         lines.extend(notes);
         lines.push(String::new());

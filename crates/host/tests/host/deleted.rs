@@ -46,30 +46,39 @@ fn the_directory_of_the_register_goes_last() {
 }
 
 // REQ-INST-004: what is gone when its turn comes, such as a log that a hook has just given its other name, stops no
-// deletion. The directory is read many names at a time, so with this many some are always gone by then.
+// deletion. The directory is read many names at a time, so once the first file is gone, the hundred after it are the next
+// ones that the deletion takes, whether they are there or not. Who is faster is chance, so it is tried until the other
+// thread was, once.
 #[test]
 fn files_that_go_meanwhile_stop_no_deletion() {
     let (_dir, code) = with_repository();
     let register = format!("{code}/.git/register");
     let mut host = host(&code);
-    assert_eq!(host.ensure_store(), Ok(true));
-    let files: Vec<_> = (0..4000).map(|n| format!("{register}/{n}")).collect();
-    for file in &files {
-        fs::write(file, "").unwrap();
-    }
-    let gone = std::thread::scope(|scope| {
-        let others = scope.spawn(|| {
-            files
-                .iter()
-                .filter(|at| fs::remove_file(at).is_ok())
-                .count()
-        });
-        wait_until("the first to go", || !Path::new(&files[0]).exists());
-        assert_eq!(host.remove_register(), Ok(()));
-        others.join().unwrap()
+    wait_until("a file to go before its turn", || {
+        assert_eq!(host.ensure_store(), Ok(true));
+        for name in 0..4000 {
+            fs::write(format!("{register}/{name}"), "").unwrap();
+        }
+        let names = fs::read_dir(&register).unwrap();
+        let files = names.map(|entry| entry.unwrap().path());
+        let files = files.filter(|path| path.is_file());
+        let files: Vec<_> = files.take(100).collect();
+        let is_over = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let others = scope.spawn(|| {
+                while files[0].exists() && !is_over.load(Ordering::SeqCst) {
+                    std::thread::yield_now();
+                }
+                let gone = files.iter().rev().filter(|at| fs::remove_file(at).is_ok());
+                gone.count()
+            });
+            let removed = host.remove_register();
+            is_over.store(true, Ordering::SeqCst);
+            assert_eq!(removed, Ok(()));
+            assert!(!Path::new(&register).exists());
+            others.join().unwrap() > 0
+        })
     });
-    assert!(0 < gone && gone < files.len(), "{gone}");
-    assert!(!Path::new(&register).exists());
 }
 
 // REQ-INST-004, REQ-STORE-007: a deletion that waited while another one finished. The register that it was asked to delete

@@ -232,6 +232,8 @@ Must not change: formats (`docs/spec/FORMATS.md` is the architect's: a format qu
 139. **`deleted::files_that_go_meanwhile_stop_no_deletion`** (tests of host) failed once under load (report of M7-7): its other thread had removed all 4,000 files before the deletion began. Let the test wait for a sign and not for time.
 140. **The end-to-end sandbox shares `/dev/null` as its global Git configuration.** `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM` are `/dev/null` (`tests/e2e/src/sandbox.rs`), so a `git config --global` that a test runs as root replaces the machine's `/dev/null` with a regular file; it happened once. Use an empty file inside the sandbox for each.
 141. **A `pushed` marker of a remote for which no `sync` runs stays for good.** A remote that is not shared, or was renamed, gets one more file in `events/` with each push (model `AutoSync`, `docs/plan/reports/MODEL-auto-sync.md`). Find a rule for removing them; model first if it touches the queue.
+142. **A drain hangs on a dead mount that a transcript names, and keeps the lock**, so nothing is recorded in the repository until the mount answers (M7-5d, seen with a FUSE mount that never answers; as old as the comparison by real names). A packet of its own: every look at a path from a transcript gets a time limit.
+143. **Small ends of M7-5d and M7-5f:** `forge::capture_within` waits without a limit after its kill and leaves what the child started; `sessions --path` on a branch without a commit still ends with status 2.
 
 ## Out of scope
 New commands or flags. Performance work (M7-1). Linux (M7-4).
