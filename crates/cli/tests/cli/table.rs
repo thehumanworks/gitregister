@@ -501,7 +501,7 @@ fn the_usage_line_shows_the_arguments() {
             "Usage: x share <remote> [<level>] [<options>]",
             "Usage: x fetch [<remote>] [<options>]",
             "Usage: x sync [<remote>] [<options>]",
-            "Usage: x forge <what> <range> [<options>]",
+            "Usage: x forge <what> [<target>] [<options>]",
             "Usage: x uninstall [<options>]",
             "Usage: x hook <name> [<arg>...]",
             "Usage: x drain",

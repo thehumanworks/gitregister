@@ -105,7 +105,8 @@ pub(super) struct Run<'a> {
 }
 
 impl Run<'_> {
-    fn receive<M: Machine>(&self, machine: &mut M, seen: &mut Seen) -> Result<Done, Stop> {
+    /// Whether the state files of the remote may be used. They may not when they are those of another name, or behind a link.
+    pub(super) fn may_use_files(&self, machine: &mut impl Machine) -> Result<(), Stop> {
         if let Some(path) = self.files.of_other() {
             // That another remote has that name is said by the look at the settings.
             let place = Transport::new(machine, self.layout).remote(self.remote);
@@ -118,6 +119,11 @@ impl Run<'_> {
             let problem = advice::of_link(&link);
             return Err(Stop::for_now(Outcome::Incomplete, problem));
         }
+        Ok(())
+    }
+
+    fn receive<M: Machine>(&self, machine: &mut M, seen: &mut Seen) -> Result<Done, Stop> {
+        self.may_use_files(machine)?;
         let mut asks = vec![Ask::Ref(RemoteRef::ledger())];
         asks.extend(self.asked.with_heads.then_some(Ask::Heads));
         asks.extend(self.asked.with_sessions.then_some(Ask::Sessions));
