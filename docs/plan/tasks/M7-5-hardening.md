@@ -231,6 +231,7 @@ Must not change: formats (`docs/spec/FORMATS.md` is the architect's: a format qu
 138. **`touched_sessions` builds every pair of the ledger** (report of M7-7): 0.07 s of 100,000 links, also when no record has a newer format (`crates/cli/src/content.rs`).
 139. **`deleted::files_that_go_meanwhile_stop_no_deletion`** (tests of host) failed once under load (report of M7-7): its other thread had removed all 4,000 files before the deletion began. Let the test wait for a sign and not for time.
 140. **The end-to-end sandbox shares `/dev/null` as its global Git configuration.** `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM` are `/dev/null` (`tests/e2e/src/sandbox.rs`), so a `git config --global` that a test runs as root replaces the machine's `/dev/null` with a regular file; it happened once. Use an empty file inside the sandbox for each.
+141. **A `pushed` marker of a remote for which no `sync` runs stays for good.** A remote that is not shared, or was renamed, gets one more file in `events/` with each push (model `AutoSync`, `docs/plan/reports/MODEL-auto-sync.md`). Find a rule for removing them; model first if it touches the queue.
 
 ## Out of scope
 New commands or flags. Performance work (M7-1). Linux (M7-4).
