@@ -283,6 +283,10 @@ impl Run<'_> {
     fn of_push(&self, error: TransportError) -> Ended {
         match error {
             TransportError::Store(StoreError::Busy) => Ended::Busy,
+            // Nothing leads to what was made for the remote, so another command can have removed it.
+            TransportError::NotWhole { .. } => {
+                Ended::NotWhole(Stop::for_now(Outcome::Incomplete, error.to_string()))
+            }
             error => {
                 let published = match &error {
                     TransportError::Refused(_) => Published::Unfit,
@@ -291,9 +295,9 @@ impl Run<'_> {
                 };
                 // About a fetch these say that what came is not valid. Here it is what this clone has.
                 let own = match &error {
-                    TransportError::NotCommit { .. }
-                    | TransportError::NotWhole { .. }
-                    | TransportError::Incomplete { .. } => Some(error.to_string()),
+                    TransportError::NotCommit { .. } | TransportError::Incomplete { .. } => {
+                        Some(error.to_string())
+                    }
                     _ => None,
                 };
                 let mut stop = self.of_transport(error);

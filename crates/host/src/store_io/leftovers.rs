@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
 
 use register_core::ids::CommitId;
-use register_core::plan::{TempRef, delete_temporary};
+use register_core::plan::{Run, TempRef, delete_temporary};
 
 use super::index::{Giver, Needed, Unindexed};
 use super::refs::{Found, REFS, TEMP_REFS};
@@ -77,6 +77,8 @@ pub enum Leftover {
     Keep,
     /// What `fast-import` wrote about its own failure.
     CrashReport,
+    /// The directory of a run that waited for a signature (ARCHITECTURE section 5.5, "Signing"). It is beside the store.
+    Signature,
     /// A ref among the temporary ones whose name this version does not make, whether it is text or not. It can belong to
     /// a newer version, and what it leads to is there because of it alone, so nobody removes it, on nobody's word (DECISIONS
     /// D101).
@@ -195,6 +197,9 @@ struct Seen {
 pub(super) struct Swept {
     tidied: Tidied,
     without_index: Vec<String>,
+    /// The first directory of a signature that could not be looked at or removed. It is beside the store and has no text of a
+    /// session, so it is told by the tidying of a repair and does not keep a removal open.
+    of_signing: Option<StoreError>,
 }
 
 impl Seen {
@@ -224,11 +229,12 @@ impl<H: Host> Store<'_, H> {
         for path in indexed.removed {
             tidied.removed.add_file(Leftover::PackWithoutIndex, path);
         }
+        let of_signing = swept.of_signing.filter(|_| giver == Giver::Repair);
         Tidied {
             indexed: indexed.given,
             without_index: indexed.without_index,
             needed: indexed.needed,
-            problem: tidied.problem.or(indexed.problem),
+            problem: tidied.problem.or(indexed.problem).or(of_signing),
             ..tidied
         }
     }
@@ -243,9 +249,8 @@ impl<H: Host> Store<'_, H> {
     /// What killed writers left, as far as that can be known: without locks, only what is older than an hour, but for a pack
     /// without its index, which counts at any age.
     /// [`Store::tidy`] removes it, except for such packs, the strange refs, the files of a `git gc` and, without locks, the other
-    /// kinds with a fixed name. When
-    /// the lock is busy, this is what would be left if whoever holds it were gone. The error is the first thing that
-    /// cannot be looked at.
+    /// kinds with a fixed name. When the lock is busy, this is what would be left if whoever holds it were gone. The error is the
+    /// first thing that cannot be looked at.
     pub fn leftovers(&mut self, lock: Locked) -> Result<Leftovers, StoreError> {
         let others = Others::with(lock).unwrap_or(Others::Excluded);
         let mut seen = self.look();
@@ -255,6 +260,9 @@ impl<H: Host> Store<'_, H> {
         }
         for path in std::mem::take(&mut seen.without_index) {
             leftovers.add_file(Leftover::PackWithoutIndex, path);
+        }
+        for _ in self.left_signing(others, &mut seen) {
+            leftovers.add(Leftover::Signature);
         }
         let found = self.find(&[TEMP_REFS])?;
         for _ in self.left_refs(&found, others) {
@@ -298,6 +306,13 @@ impl<H: Host> Store<'_, H> {
                 Err(error) => seen.note(error),
             }
         }
+        let mut signing = Seen::default();
+        for directory in self.left_signing(others, &mut signing) {
+            match self.remove_own(&directory) {
+                Ok(()) => removed.add(Leftover::Signature),
+                Err(error) => signing.note(error),
+            }
+        }
 
         let found = self.find(&[&[TEMP_REFS], names].concat())?;
         // Git deletes no ref that holds nothing, and each `gc` stops at it. Nothing but the writer that made it ever reads one.
@@ -320,8 +335,7 @@ impl<H: Host> Store<'_, H> {
         }
         for run in std::mem::take(&mut seen.runs) {
             let name = format!("{TEMP_REFS}/{run}");
-            let place = TempRef::parse(&format!("{name}/ledger"));
-            let is_old = place.is_some_and(|place| self.is_old(place.run().nanoseconds()));
+            let is_old = Run::parse(&run).is_some_and(|run| self.is_old(run.nanoseconds()));
             if others != Others::Possible || is_old {
                 // One that is not empty stays, and an empty one is in nobody's way.
                 let _ = self.host.remove_dir(&self.path(&name));
@@ -338,6 +352,7 @@ impl<H: Host> Store<'_, H> {
         let swept = Swept {
             tidied,
             without_index,
+            of_signing: signing.problem,
         };
         Ok((found, swept, stays))
     }
@@ -461,6 +476,40 @@ impl<H: Host> Store<'_, H> {
             });
         }
         files
+    }
+
+    /// The directories of the runs that waited for a signature and are over. A run at work has the lock on a file in its own, also
+    /// when a person says that there is none; without locks one that is older than an hour counts as over, or each with the word of
+    /// that person. A name that this version does not make is left alone.
+    fn left_signing(&mut self, others: Others, seen: &mut Seen) -> Vec<String> {
+        let entries = match self.host.list_dir(&self.signing) {
+            Ok(listing) => listing.entries,
+            // Most registers have none.
+            Err(error) if error.is_not_found() => return Vec::new(),
+            Err(error) => {
+                seen.note(error);
+                return Vec::new();
+            }
+        };
+        let mut left = Vec::new();
+        for entry in entries {
+            let Some(run) = Run::parse(&entry.name).filter(|_| entry.kind == EntryKind::Dir) else {
+                continue;
+            };
+            let directory = format!("{}/{}", self.signing, entry.name);
+            let is_over = match others {
+                Others::Excluded | Others::Nobody => {
+                    self.is_at_work(&directory).map(|is_at_work| !is_at_work)
+                }
+                Others::Possible => Ok(self.is_old(run.nanoseconds())),
+            };
+            match is_over {
+                Ok(true) => left.push(directory),
+                Ok(false) => {}
+                Err(error) => seen.note(error),
+            }
+        }
+        left
     }
 
     /// Those of the refs that are temporary and that no writer uses any more.

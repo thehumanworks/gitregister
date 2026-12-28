@@ -1,9 +1,14 @@
 //! What the rest of the program may ask of the machine.
 
 use std::io::ErrorKind;
+use std::time::Duration;
 
 use crate::forge::Bounds;
 use crate::{HostError, Layout};
+
+/// How long a Git that waits for a person may take before the person is told what it waits for (ARCHITECTURE section 5.5,
+/// "Signing").
+pub const PATIENCE: Duration = Duration::from_secs(2);
 
 /// The repository that a Git command works on. For the last two a host makes a small repository with links to that part of
 /// the store for each command, and removes it. A machine without such links gives an error.
@@ -104,6 +109,17 @@ pub trait Host {
     /// a caller that wrote, or that waited for somebody else who did, asks again and has nothing else to do: a new object is
     /// found, also when an earlier answer said that it is missing, and a name that begins with a ref is looked up again.
     fn git(&mut self, repo: Repo, args: &[&str], stdin: &[u8]) -> Result<Output, HostError>;
+    /// The same for the one command that can wait for a person. `waits` is called once when Git is still at work after
+    /// [`crate::PATIENCE`], and while it is. A host without a clock of its own never calls it.
+    fn git_with_a_person(
+        &mut self,
+        repo: Repo,
+        args: &[&str],
+        stdin: &[u8],
+        _waits: &mut dyn FnMut(),
+    ) -> Result<Output, HostError> {
+        self.git(repo, args, stdin)
+    }
     /// The same, and what Git prints takes the place of what is in `printed`, whose memory is used again: whoever asks for
     /// one large answer after the other and makes room for the largest first holds no more than that. Only the process that
     /// answers questions about the objects of the store brings memory of its own. It gives the exit status, and what Git
@@ -178,7 +194,8 @@ pub trait Host {
     fn rename(&mut self, from: &str, to: &str) -> Result<(), HostError>;
     /// Removes a file. One that is not there counts as removed.
     fn remove_file(&mut self, path: &str) -> Result<(), HostError>;
-    /// Removes a directory that is empty. One that is not there counts as removed.
+    /// Removes a directory that is empty, but for temporary files of this program, which no listing shows and which go with it. So
+    /// it is for a directory that nobody writes to any more. One that is not there counts as removed.
     fn remove_dir(&mut self, path: &str) -> Result<(), HostError>;
     /// What a directory holds, unless it has more than [`crate::MAX_DIR_ENTRIES`] entries.
     fn list_dir(&mut self, path: &str) -> Result<Listing, HostError>;
@@ -272,7 +289,7 @@ pub trait Host {
 }
 
 /// What the register has, beside the directories in `state`.
-const OWN_NAMES: [&str; 7] = [
+const OWN_NAMES: [&str; 8] = [
     "store.git",
     "state",
     "events",
@@ -280,6 +297,7 @@ const OWN_NAMES: [&str; 7] = [
     "lock",
     "log",
     "log.1",
+    "signing",
 ];
 
 /// None for what is not there, also because what should be a directory above it is none.

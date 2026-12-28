@@ -19,6 +19,7 @@ mod remote_error;
 mod restore;
 mod select;
 mod sharing;
+pub mod sign;
 pub mod transport;
 mod trusted;
 mod view;

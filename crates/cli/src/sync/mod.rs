@@ -21,6 +21,7 @@ mod restore;
 mod sent;
 mod sessions;
 pub mod settings;
+mod signed;
 pub mod state;
 mod stop;
 pub mod synced;

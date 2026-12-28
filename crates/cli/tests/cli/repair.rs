@@ -104,7 +104,7 @@ fn everything_that_a_killed_writer_left_is_put_in_order() {
         let ran = repairs(&planted.fixture, &["repair"]);
         // Git itself takes the `gc.pid` over, which names no process.
         assert!(!fs::exists(format!("{}/gc.pid", planted.store)).unwrap());
-        let removed = "removed 1 temporary ref, 4 locks, 1 crash report, 4 unfinished files";
+        let removed = "removed 1 temporary ref, 4 locks, 1 crash report, 4 unfinished files, 1 unfinished signature";
         assert_eq!(says(&ran, "leftovers"), removed);
         let completed = "completed 1 capture, which had no entry in the ledger";
         assert_eq!(says(&ran, "captures"), completed);
@@ -604,9 +604,13 @@ fn without_locks_what_is_young_stays_until_a_person_says_that_nothing_is_running
     let planted = Planted::new("sha1");
     leave_everything(&planted.store);
     leave(&planted.store, GC_LOCK);
+    // The name of the directory of a run says how old it is, and this one is from now.
+    let now = register_host::Host::now(&crate::real(&planted.fixture.code));
+    let signing = format!("{}/signing", planted.fixture.register());
+    fs::rename(format!("{signing}/1-2-3"), format!("{signing}/{now}-2-3")).unwrap();
     let run = |arguments: &[&str]| {
         let mut machine = Disturbed::new(&planted.fixture.code);
-        machine.now = register_host::Host::now(&crate::real(&planted.fixture.code));
+        machine.now = now;
         machine.without_locks = true;
         run_on(arguments, &mut machine)
     };
@@ -620,7 +624,7 @@ fn without_locks_what_is_young_stays_until_a_person_says_that_nothing_is_running
         planted.store
     );
     assert!(packing.contains(&lock), "{packing}");
-    let what = "1 temporary ref, 4 locks, 1 crash report, 4 unfinished files from the last hour";
+    let what = "1 temporary ref, 4 locks, 1 crash report, 4 unfinished files, 1 unfinished signature from the last hour";
     assert!(remains.starts_with(what), "{remains}");
     assert!(
         remains.ends_with("run 'gitregister repair --nothing-running'"),
@@ -639,7 +643,7 @@ fn without_locks_what_is_young_stays_until_a_person_says_that_nothing_is_running
         locked.out
     );
     run(&["repair", "--nothing-running"]);
-    let removed = "removed 1 temporary ref, 5 locks, 1 crash report, 4 unfinished files";
+    let removed = "removed 1 temporary ref, 5 locks, 1 crash report, 4 unfinished files, 1 unfinished signature";
     assert_eq!(says(&ran, "leftovers"), removed);
     assert_eq!(run(&["repair"]).out, NOTHING);
 }

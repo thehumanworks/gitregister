@@ -13,6 +13,7 @@ mod races;
 mod restore;
 mod sessions;
 mod shared_with;
+pub mod signing;
 mod stopped;
 mod went;
 
@@ -38,7 +39,7 @@ pub struct Two {
     pub a: Fixture,
     pub b: Fixture,
     pub remote: String,
-    git: PathBuf,
+    pub git: PathBuf,
 }
 
 impl Two {
@@ -215,7 +216,7 @@ impl Fixture {
     }
 
     /// What the store keeps of `origin`: names after the remote's own and values.
-    fn kept(&self) -> Vec<(String, String)> {
+    pub fn kept(&self) -> Vec<(String, String)> {
         let start = "refs/register/remotes/origin/";
         let refs = refs(&self.store(), start).into_iter();
         refs.map(|(name, id)| (name.replacen(start, "refs/register/", 1), id))

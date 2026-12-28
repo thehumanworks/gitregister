@@ -71,7 +71,7 @@ impl Found {
         Some(())
     }
 
-    fn add_all(&mut self, output: &Output) -> Result<(), StoreError> {
+    pub(super) fn add_all(&mut self, output: &Output) -> Result<(), StoreError> {
         lines(output).try_for_each(|line| {
             self.add(line).ok_or(StoreError::Unexpected {
                 operation: OPERATION,

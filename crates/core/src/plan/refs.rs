@@ -30,6 +30,18 @@ impl Run {
     pub fn nanoseconds(self) -> u64 {
         self.nanoseconds
     }
+
+    /// Its name, which no other attempt has: the three numbers.
+    pub fn name(self) -> String {
+        format!("{}-{}-{}", self.nanoseconds, self.process, self.number)
+    }
+
+    /// The attempt with this name, when the name is exactly what [`Run::name`] gives.
+    pub fn parse(name: &str) -> Option<Run> {
+        // The names of the temporary refs have it as one part, and the kernel reads those.
+        let run = TempRef::parse(&format!("refs/register/tmp/{name}/ledger"))?.run;
+        (run.name() == name).then_some(run)
+    }
 }
 
 /// A temporary ref.

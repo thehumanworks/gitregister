@@ -25,7 +25,7 @@ const HOUR: u64 = 3_600_000_000_000;
 const LEFT: u64 = 1_766_430_000_000_000_000;
 
 /// Everything that an interrupted Git leaves, by kind.
-const LEFT_FILES: [(Leftover, &str); 17] = [
+const LEFT_FILES: [(Leftover, &str); 18] = [
     (RefLock, "refs/register/ledger.lock"),
     (RefLock, "refs/register/sessions/ab/codex_1.lock"),
     (RefLock, "refs/register/tmp/5-6-7/ledger.lock"),
@@ -42,6 +42,7 @@ const LEFT_FILES: [(Leftover, &str); 17] = [
     (UnfinishedObject, "objects/tmp_obj_Ab12"),
     (Keep, "objects/pack/pack-1.keep"),
     (CrashReport, "fast_import_crash_77"),
+    (Signature, "../signing/1766430000000000000-2-3/lock"),
     (
         TemporaryRef,
         "refs/register/tmp/1766430000000000000-2-3/ledger",
@@ -100,6 +101,7 @@ fn counts(found: &Leftovers) -> Vec<(Leftover, usize)> {
         UnfinishedObject,
         Keep,
         CrashReport,
+        Signature,
     ];
     let counts = all.map(|kind| (kind, found.of(kind)));
     let some: Vec<_> = counts.into_iter().filter(|(_, count)| *count > 0).collect();
@@ -268,6 +270,7 @@ fn everything_goes_at_once_and_is_counted() {
         (UnfinishedObject, 2),
         (Keep, 1),
         (CrashReport, 1),
+        (Signature, 1),
     ];
     let rest = [
         (TemporaryRef, 1),
@@ -748,6 +751,40 @@ fn what_vanishes_meanwhile_is_no_problem() {
     let mut store = Store::new(&mut watched, &fixture.layout, Limits::default());
     assert!(store.leftovers(Locked::Unsupported).unwrap().is_empty());
     assert_eq!(watched.vanishes, None);
+}
+
+// REQ-STORE-007: the directory of a signature goes while this takes it away: its own run ends, or another command is at the same.
+// model: Signing.NothingStaysOfAKilledRun
+#[test]
+fn a_directory_of_a_signature_that_goes_meanwhile_is_no_problem() {
+    let fixture = Fixture::new("sha1");
+    let run = "../signing/1766430000000000000-2-3";
+    let own = format!("{}/{run}", fixture.layout.store());
+    for who in [Who::WithLock, Who::WithoutLocks, Who::Person] {
+        let (mut calls, mut of_directory) = (1, 0);
+        for call in 1.. {
+            if call > calls {
+                break;
+            }
+            for name in ["about", "lock", "pack/pack-1.pack"] {
+                put(&fixture.layout.store(), &format!("{run}/{name}"), "");
+            }
+            let mut watched = at(&fixture, LEFT + 2 * HOUR);
+            let gone = own.clone();
+            watched.before_call = Some((
+                call,
+                Box::new(move || {
+                    let _ = fs::remove_dir_all(gone);
+                }),
+            ));
+            let tidied = tidy(&mut watched, &fixture, who);
+            assert_eq!(tidied.problem, None, "{who:?} {call}: {:#?}", watched.log);
+            assert!(!fs::exists(&own).unwrap());
+            of_directory += usize::from(watched.log[call - 1].contains("/signing/"));
+            calls = watched.calls;
+        }
+        assert!(of_directory > 5, "{of_directory} of {calls}");
+    }
 }
 
 // REQ-STORE-007: a transaction that fails is explained by a lock only when there is one, and what cannot be looked at is

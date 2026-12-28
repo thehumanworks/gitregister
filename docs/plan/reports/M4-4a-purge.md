@@ -1296,3 +1296,127 @@ The text of D101 in `MODEL-store-17a517e.md` holds for what is built, but for po
 6. **`docs/plan/kit/audit-m44a-r6/breaks3.py`**, the break `says-verify`: `(RL, "repair' again, which then says what is lost, if anything is", "repair' again")`.
 7. **`docs/plan/tasks/M4-4a-purge.md`**, point 14b: taken back by D101.
 8. New file that Git does not track yet: `crates/host/src/store_io/packs.rs`.
+
+# Joined with signing
+
+PACKET: M4-4a-purge (joined with `main`: signing, M4-3; D101; M7-5 groups 2 and 3)
+STATUS: done
+REQS: REQ-PRIV-002, REQ-LEDGER-004, REQ-SYNC-001, REQ-SYNC-005, REQ-STORE-007, REQ-INST-003, REQ-INST-006
+
+A purge now signs what it publishes by the rules of every other `publish` commit. No step was needed that `Signing.tla` or `Purge.tla` does not have. The merge is resolved in the working tree and not staged: `git ls-files -u` still lists 16 files, none of them has a marker.
+
+## How the conflicts were resolved
+
+Where both sides added something, both are there. These needed judgment:
+
+| Where | Resolution |
+|---|---|
+| `host/src/store_io/leftovers.rs` | The purge knows three kinds of "others" (`Excluded`, `Possible`, `Nobody`), main two. A person's word (`Nobody`) does not make a run that waits for a key a leftover: its directory goes only when its lock is free, also with `repair --nothing-running`. Without locks its age decides, or that word |
+| the same, new | A signing directory that cannot be looked at or removed does not keep a removal open: nothing of a session is in it, and "is anything left?" is about the store. The tidying of `repair` says it |
+| `host/src/store_io/remotes.rs` | Main's `published_ledgers` stands on the purge's reading of ref names as bytes; main's `remote_of` and `is_ledger_of` went |
+| `host/src/lib.rs`, `tests/store/commands.rs` | `InTheWay`, `in_the_way`, `clear_the_way` stay away (D101) |
+| `host/src/code_commands.rs` | No conflict, and wrong: main tells the signing commands by "not the store", and the purge has two more kinds of store (`Loose`, `Packs`). It is "the code repository" now |
+| `cli/src/repair/leftovers.rs` | "unfinished signature" is a kind of its own, before "unindexed pack", which has to be the last (each of those has a sentence of its own). My first order was wrong, and five tests of `repair` said so |
+| `cli/src/doctor/checks.rs` | Leftovers have five counts, and signatures count for "none" |
+| `cli/src/sync/gate.rs` | Main closes the gate when the setting about signing cannot be read. A deletion must not stop there, so `gate()` is for sharing and `consent()` is the same without that question |
+| `cli/src/sync/pushed.rs`, `removal.rs` | No conflict, and incomplete: main's new ending `NotWhole` ("the commit is not whole in the store any more") has to start a visit of a purge again too |
+
+## What was built
+
+- `publish_ledger` passes its draft to `make_ledger`, for sharing and for a purge. The line of a waiting key comes in a purge as in a `sync`.
+- The last look of a deletion asks for the place and whether commits are to be signed now (rule 8 of D99), before the push of the tombstone and before that of the ref. A setting that cannot be read is never "no".
+- *No signature* (the key says no, signs nothing or writes rubbish, or the setting cannot be read): the remote ends as `not signed`, status 2, the tombstone waits in `purging/`, and the session's ref is deleted all the same (D57 point 3). The error then ends with "The transcripts of the session are deleted there all the same." When the deletion fails after a No, what it failed with is said, and `unsigned` is remembered, or the automatic sync would ask the key again.
+- *A No is heeded by the whole command at that remote*: not asked again when the transcripts moved before their deletion, not for a second session that waits, not for the sharing half of the same `sync`. A good signature serves in the same way.
+- The sentences of signing say "so it was not sent" in the place of "so nothing was sent", which a purge would make untrue.
+- `a_purge_finishes_while_a_key_waits` runs a real `purge`: the key answers when the purge has deleted its refs and has the lock. `every_order_beside_a_waiting_key_keeps_the_promises` runs a real `purge` too where it put a tombstone into the store.
+
+**Point 3 of the join, checked.**
+- What a run copies into `register/signing/<run>/` is a tree and a commit of the ledger. No text of a session is in either, so nothing of a transcript can come back from there.
+- `hash-object -w` runs with the lock, so it falls before a removal (which drops the commit: no ref names it) or after its question. It can then bring a commit whose tree the removal took. That commit is never pushed (the last look sees the ledger or the missing tree), disturbs neither `repair` nor `purge`, and goes with the next removal. Tested with both Gits.
+- That is `ARemovalIsNotDenied`, `WhatLandsIsWhole` and `WhatWasPurgedMeanwhileIsNotPublished` of the model.
+
+**Tests.** New: 13 in `crates/cli/tests/cli/purge/signing.rs`; `a_directory_of_a_signature_that_goes_meanwhile_is_no_problem` (host, `leftovers.rs`); `a_directory_of_a_signature_that_stays_keeps_no_removal_open` (host, `unreferenced.rs`).
+
+## Changed expectations
+
+| Test | Before | Now | Why |
+|---|---|---|---|
+| host `a_removal_in_which_one_call_fails_says_so` | every failed call is told, or nothing is left | the same, but for the look at `register/signing/`: it is not told, and the rest goes as if no call had failed | the rule above |
+| host `the_store_runs_these_commands_and_no_other` | two lists | one with both; `prepare_to_sign` moved up, before the test damages the packs | join |
+| `doctor::` and `repair::` counts of leftovers | purge: 4 counts; main: 6 locks | 5 counts; the purge's locks (`gc.pid` is Git's) and main's "1 unfinished signature" | both sides keep theirs |
+
+## Evidence
+
+| What | Result |
+|---|---|
+| `scripts/gate fast`, after the last edit of a source file (the open merge did not disturb it) | `RESULT: PASS`, at the third run |
+| All tests of `cli` and of `register-host`, with both Gits | in that gate, 0 failed; `cli` has 1,307 |
+| `purge::`, `sync::`, `repair::`, `doctor::` without `GITREGISTER_OLD_GIT` and `GITREGISTER_TEST_OLD_GIT` | 405 passed, 0 failed |
+| All of `register-host` the same way | 477 passed, 0 failed |
+| `cargo build --workspace && cargo test -p e2e --no-fail-fast`, once | 488 passed, 0 failed |
+| `clippy --workspace --all-targets -D warnings`, `fmt --check` | clean |
+
+The first two gate runs failed at one test each, both by the tests' own timing:
+
+- `a_purge_beside_a_sync_that_waits_for_its_key` (new) put an answer down for a question that one of its cases never asks, so the next question could read it. It answers only where a question comes now.
+- `purge::given_up::a_remote_can_be_given_up_by_name` (from this packet) found `lock.wait` where it compares every file. A program that another test starts can hold a copy of the lock for a moment, so the command had waited. It calls `wait_for_lock()` before it now, as other tests do.
+
+The one-Git and end-to-end runs came after the first of these corrections and before the second, which is one line in that test.
+
+**Breaks by hand** (one rule taken out in a copy of the tree, then the tests that should see it): 22, all caught.
+
+| Break | Caught by |
+|---|---|
+| a purge publishes unsigned | `the_tombstone_is_published_in_a_signed_commit` |
+| the last look forgets signing, for a purge; for a consent | `signing_that_is_switched_on_during_a_purge_counts`; also `sync::…::signing_that_is_switched_on_meanwhile_counts` |
+| an unreadable setting closes the deletion; counts as "no" | `a_setting_that_cannot_be_read_keeps_only_the_tombstone` |
+| "not signed" is "unreachable"; no word of the deletion | `without_a_signature_the_transcripts_go_and_the_tombstone_waits` |
+| the No is forgotten in the visit; after the visit; by the sharing half | `a_command_that_heard_no_does_not_ask_again` |
+| only the last stop is remembered | `a_failure_of_the_key_is_remembered_whatever_comes_after_it` |
+| a directory that went ends the purge; is called "others changed it" | `a_purge_whose_directory_goes_starts_again` |
+| the signature is not kept | `a_purge_beside_the_key_of_another_purge` |
+| a run at work loses its directory, to a writer; to `--nothing-running` | host `the_directory_of_a_run_at_work_stays` |
+| a purge leaves the directory of a killed run | `a_purge_takes_the_directory_of_a_killed_run` |
+| a signing directory keeps a removal open; its problem is not said | host `a_directory_of_a_signature_that_stays_keeps_no_removal_open` |
+| a directory that went is a problem | host `a_directory_of_a_signature_that_goes_meanwhile_is_no_problem` |
+| the order of the kinds in `repair` | `repair::a_pack_that_waits_is_named_once`, `repair::without_locks_…` |
+| `doctor` does not count signatures | `doctor::leftovers_are_counted_by_kind` |
+
+One more break survived in its first form: it showed that a tolerance I had added to `sign.rs` was already in the contract of `Host::remove_file`. I took that change back, and `sign.rs` is main's again.
+
+**By hand**, built binary, bare remote, SSH key of the trial, Git 2.56.1 and 2.34.8 (`.work/_scratch/purge-join/trial.sh`): three sessions published without a signature; signing on; `purge` of the first: a commit that Git finds good, ref and words gone from the remote. A program that says no after three seconds; `purge` of the second: the line of the waiting key, `origin: not signed`, status 2, its words gone from the remote, no new commit there. `sync` with the same program: status 2, asked once. With the key back `sync` ends the deletion with a signed commit and status 0. `verify --require-signed` accepts both and names only the first, unsigned publication. `doctor`: no leftovers.
+
+## Known gaps
+
+- When the directory of the run goes at each of five tries (a full disk), the purge ends as `unreachable` and the transcripts stay on the remote until the next try. ARCHITECTURE §5.6 says so of a fault on this side.
+- A real passphrase prompt or hardware key was not tried, nor OpenPGP with a purge: the test's program stands in for the key.
+- Not run: `scripts/gate full`, mutation testing, macOS, the models (none changed).
+
+## For the architect
+
+**The list of the section before this one, against `main` as it is now:**
+
+| Point | Now |
+|---|---|
+| 1, D101 point 4 (`index-pack --verify`) | still needed: D101 still names `git show-index`. ARCHITECTURE §5.1 has the paragraph on a damaged pack or index now; its sentence "Otherwise its index is, when the store lacks an object that the new one names" needs: "Otherwise its index is, when `git index-pack --verify` finds that it is not the one that belongs to the pack" |
+| 2, D101 point 3 (names Git does not take, `packed-refs`) | still needed, in D101 and in §5.1 ("A ref that holds no ID no command of Git removes") |
+| 3, D96 point 7.4 | still needed |
+| 4, §5.1 "Leftovers" and `doctor` | still needed: "When it had met one, …" is still there |
+| 5, `verification/models/README.md` | still needed: the rows still say "to write" |
+| 6, `breaks3.py`, `says-verify` | still needed |
+| 7, packet, point 14b | still needed |
+| 8, new file `packs.rs` | done, it is tracked |
+
+**New:**
+
+1. New file that Git does not track yet: `crates/cli/tests/cli/purge/signing.rs`.
+2. ARCHITECTURE §4.5, the directory of a signature: "of one `sync`" becomes "of one `sync` or `purge`". §5.5, "A key that waits", and §7 (the line of a `sync` that waits for a key): the same.
+3. ARCHITECTURE §5.5, "Signing", after "so that the automatic sync does not ask the user's key agent again at every push": "Nothing else in the same command asks the key for that remote either: not a deletion that waits there, and not the sharing after it."
+4. The same paragraph, after "a `--dry-run` and a `--restore` end so too": "Only the deletion of a purged session's ref goes on (§5.6): the purge ends as `not signed`, and nothing is remembered." The words "lets no run send anything" need "but for one thing" then.
+5. ARCHITECTURE §5.6, "`not signed`", at its end: "When the deletion of the ref then fails too, the remote ends as that failure says, and `unsigned` is what is remembered."
+6. ARCHITECTURE §5.1, the directory of a run that waited for a signature, at its end: "A run at work keeps its directory beside `repair --nothing-running` too. One that cannot be removed does not keep a purge open, because nothing of a session is in it; `repair` names it."
+7. `verification/models/README.md`, rows of `Signing`, all in `crates/cli/tests/cli/purge/signing.rs`: `NothingUnsignedLands`: `the_tombstone_is_published_in_a_signed_commit`, `signing_that_is_switched_on_during_a_purge_counts`; `WhatLandsIsWhole` and `TheSameIsSignedOnce`: `a_purge_beside_the_key_of_another_purge`; `WhatWasPurgedMeanwhileIsNotPublished` and `NobodyIsRefusedForAKey`: `a_purge_beside_a_sync_that_waits_for_its_key`; `OnlyTheKeysFailureIsRemembered` and `ARunEnds`: `a_purge_whose_directory_goes_starts_again`; `ANoIsHeeded`: `a_command_that_heard_no_does_not_ask_again`; `NothingStaysOfAKilledRun`: `a_purge_takes_the_directory_of_a_killed_run`.
+
+## Needs a decision
+
+Nothing.

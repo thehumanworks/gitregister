@@ -21,6 +21,7 @@ fn a_remote_can_be_given_up_by_name() {
         fs::rename(&two.remote, format!("{}.away", two.remote)).unwrap();
 
         // Nothing waits yet, so there is nothing to give up, and nothing is purged by such a command.
+        two.a.wait_for_lock();
         let before = two.a.everything();
         let said = two.a.refused(&["purge", SESSION, "--give-up", "alpha"]);
         assert!(

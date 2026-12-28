@@ -5,6 +5,7 @@ use std::path::Path;
 use std::process::Command;
 
 use register_core::ids::CommitId;
+use register_core::plan::Run;
 
 use crate::environment::Environment;
 use crate::process::capture;
@@ -120,6 +121,16 @@ impl Layout {
     /// The file whose lock the one process has that changes the store.
     pub fn lock(&self) -> String {
         format!("{}/register/lock", self.common_dir)
+    }
+
+    /// Where the runs that wait for a signature have their directories.
+    pub fn signing(&self) -> String {
+        format!("{}/register/signing", self.common_dir)
+    }
+
+    /// The directory of such a run. It is made as an object directory of Git.
+    pub(crate) fn signing_of(&self, run: Run) -> String {
+        format!("{}/{}", self.signing(), run.name())
     }
 }
 

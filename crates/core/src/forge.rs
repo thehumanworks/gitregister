@@ -71,19 +71,44 @@ pub struct Servers {
     gitlab: Option<String>,
 }
 
+/// The server of a pipeline of GitLab, from the values of `CI_SERVER_HOST` and `CI_SERVER_PORT`. The port is there for the usual
+/// one too, and what is no port says nothing.
+pub fn server_of_gitlab(host: Option<&str>, port: Option<&str>) -> Option<String> {
+    let host = host_name(host?)?;
+    let port = port.and_then(port_number);
+    Some(match port {
+        None | Some(HTTPS_PORT | HTTP_PORT) => host,
+        Some(port) => format!("{host}:{port}"),
+    })
+}
+
+/// Whether the server of a pipeline of GitLab is that of a remote on this host. The address of a remote with ssh has no port of
+/// the web, so its host alone is compared.
+fn is_gitlab(server: &str, host: &str, is_web: bool) -> bool {
+    let Some((name, port)) = host_and_port(server) else {
+        return false;
+    };
+    match port {
+        Some(port) if is_web => format!("{name}:{port}") == host,
+        _ => name == host,
+    }
+}
+
 impl Servers {
-    /// From the values of `GITHUB_SERVER_URL`, an address, and `CI_SERVER_HOST`, a host. A value of another shape names none.
-    pub fn new(github_url: Option<&str>, gitlab_host: Option<&str>) -> Servers {
+    /// From `GITHUB_SERVER_URL`, an address, and what [`server_of_gitlab`] gives. A value of another shape names none.
+    pub fn new(github_url: Option<&str>, gitlab: Option<&str>) -> Servers {
         Servers {
             github: github_url.and_then(server_host),
-            gitlab: gitlab_host.and_then(host_name),
+            gitlab: gitlab.map(str::to_string),
         }
     }
 
     /// The forge that a host is, when exactly one kind of pipeline names it.
-    fn forge(&self, host: &str) -> Option<Forge> {
-        let is = |server: &Option<String>| server.as_deref() == Some(host);
-        match (is(&self.github), is(&self.gitlab)) {
+    fn forge(&self, host: &str, is_web: bool) -> Option<Forge> {
+        let is_github = self.github.as_deref() == Some(host);
+        let gitlab = self.gitlab.as_deref();
+        let is_gitlab = gitlab.is_some_and(|server| is_gitlab(server, host, is_web));
+        match (is_github, is_gitlab) {
             (true, false) => Some(Forge::GitHub),
             (false, true) => Some(Forge::GitLab),
             _ => None,
@@ -123,6 +148,8 @@ pub struct Project {
     forge: Forge,
     /// In small letters, with its port when that is not the usual one.
     host: String,
+    /// Whether the address of the remote is one of the web, so that the host is said with its port.
+    is_web: bool,
     path: String,
 }
 
@@ -171,8 +198,8 @@ impl Project {
             Some(Setting::Forge(forge)) => Some(forge),
             None => None,
         };
-        let Address { host, path } = address(url).ok_or(NoProject::NoHost)?;
-        let known = of_public(&host).or_else(|| servers.forge(&host));
+        let Address { host, is_web, path } = address(url).ok_or(NoProject::NoHost)?;
+        let known = of_public(&host).or_else(|| servers.forge(&host, is_web));
         let Some(forge) = known.or(said) else {
             return Err(NoProject::UnknownHost(host));
         };
@@ -180,7 +207,12 @@ impl Project {
             return Err(NoProject::NoPath { forge, host });
         };
         let path = path.to_string();
-        Ok(Project { forge, host, path })
+        Ok(Project {
+            forge,
+            host,
+            is_web,
+            path,
+        })
     }
 
     pub fn forge(&self) -> Forge {
@@ -247,6 +279,7 @@ struct Address<'a> {
     /// With the port of an address of the web, unless it is the usual one: something else answers there. That of ssh or of
     /// Git's own protocol says nothing about the API.
     host: String,
+    is_web: bool,
     path: &'a str,
 }
 
@@ -272,13 +305,23 @@ fn address(url: &str) -> Option<Address<'_>> {
     let usual = match protocol.as_str() {
         "https" => HTTPS_PORT,
         "http" => HTTP_PORT,
-        _ => return Some(Address { host, path }),
+        _ => {
+            return Some(Address {
+                host,
+                is_web: false,
+                path,
+            });
+        }
     };
     let host = match port.filter(|port| *port != usual) {
         Some(port) => format!("{host}:{port}"),
         None => host,
     };
-    Some(Address { host, path })
+    Some(Address {
+        host,
+        is_web: true,
+        path,
+    })
 }
 
 /// The form without a protocol. Git takes it for one only when no slash stands before the colon. The host can be in
@@ -309,7 +352,11 @@ fn short_address(url: &str) -> Option<Address<'_>> {
             (host_and_port(without_user(place))?.0, path)
         }
     };
-    Some(Address { host, path })
+    Some(Address {
+        host,
+        is_web: false,
+        path,
+    })
 }
 
 /// What stands after the name and the password of a user.
@@ -333,10 +380,14 @@ fn host_and_port(place: &str) -> Option<(String, Option<u16>)> {
     if port.is_empty() {
         return Some((host, None));
     }
+    port_number(port).map(|port| (host, Some(port)))
+}
+
+fn port_number(port: &str) -> Option<u16> {
     // `parse` alone would also take a sign.
     let is_number = port.bytes().all(|byte| byte.is_ascii_digit());
     let port = port.parse::<u16>().ok().filter(|port| *port > 0);
-    port.filter(|_| is_number).map(|port| (host, Some(port)))
+    port.filter(|_| is_number)
 }
 
 fn host_name(host: &str) -> Option<String> {

@@ -9,8 +9,8 @@ use crate::machine::Machine;
 use crate::words::things;
 
 /// The kinds that are counted together, by a name for one of them. `gc.pid` is in none: nobody removes it, and the packing says
-/// what it is in the way of.
-const KINDS: [(&str, &[Leftover]); 5] = [
+/// what it is in the way of. The last one is told apart from the others: something is said about each such pack.
+const KINDS: [(&str, &[Leftover]); 6] = [
     ("temporary ref", &[Leftover::TemporaryRef]),
     (
         "lock",
@@ -29,6 +29,7 @@ const KINDS: [(&str, &[Leftover]); 5] = [
             Leftover::Keep,
         ],
     ),
+    ("unfinished signature", &[Leftover::Signature]),
     ("unindexed pack", &[Leftover::PackWithoutIndex]),
 ];
 

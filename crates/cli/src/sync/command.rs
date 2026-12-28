@@ -12,7 +12,7 @@ use super::purging::{self, Notes};
 use super::removal::{self, Waited};
 use super::report;
 use super::settings::{self, Key, Settings};
-use super::synced::{Asking, Synced, Wish};
+use super::synced::{Asking, Signatures, Synced, Wish};
 use super::{leaving, left};
 use crate::advice;
 use crate::fetch::{fail, fail_of, known};
@@ -134,17 +134,19 @@ pub fn sync(
     let is_plain = asking.wish == Wish::Plain;
     let mut tried = BTreeSet::new();
     let mut waited = Ok(Vec::new());
+    let mut signatures = Signatures::default();
     if is_plain {
-        waited = removal::finish(machine, layout, remote, &mut tried, asking);
+        waited = removal::finish(machine, layout, remote, &mut tried, &mut signatures, asking);
     }
-    let mut done = publish(machine, layout, remote, asking);
+    let mut done = publish(machine, layout, remote, signatures, asking);
     // It can bring a purge, or cross one of this clone. In a dry run nothing new is noted.
     let is_after = match is_plain {
         true => !asking.is_dry,
         false => done.is_done(),
     };
     if is_after && let Ok(before) = &mut waited {
-        match removal::finish(machine, layout, remote, &mut tried, asking) {
+        let signatures = &mut done.signatures;
+        match removal::finish(machine, layout, remote, &mut tried, signatures, asking) {
             Ok(more) => before.extend(more),
             Err(problem) => waited = Err(problem),
         }

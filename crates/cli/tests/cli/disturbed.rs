@@ -1,6 +1,8 @@
 //! The real machine with a clock that a test sets, and with one disturbance if it asks for it.
 
+use std::io::Write;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use register_cli::Machine;
@@ -154,6 +156,28 @@ pub struct Disturbed {
     pub opened: Vec<String>,
     /// Each directory that was listed.
     pub listed: Vec<String>,
+    /// What was said on standard error before the end of the command.
+    pub said: Said,
+}
+
+/// Standard error of a machine, which another thread can read while the command runs.
+#[derive(Debug, Clone, Default)]
+pub struct Said(Arc<Mutex<Vec<u8>>>);
+
+impl Said {
+    pub fn text(&self) -> String {
+        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+    }
+}
+
+impl Write for Said {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 impl Disturbed {
@@ -219,6 +243,7 @@ impl Disturbed {
             read: Vec::new(),
             opened: Vec::new(),
             listed: Vec::new(),
+            said: Said::default(),
         }
     }
 
@@ -390,6 +415,10 @@ impl Machine for &mut Disturbed {
             meanwhile();
         }
     }
+
+    fn messages(&mut self) -> Box<dyn Write> {
+        Box::new(self.said.clone())
+    }
 }
 
 fn without_a_word() -> Output {
@@ -402,6 +431,17 @@ fn without_a_word() -> Output {
 
 impl Host for &mut Disturbed {
     fn git(&mut self, repo: Repo, args: &[&str], stdin: &[u8]) -> Result<Output, HostError> {
+        self.git_with_a_person(repo, args, stdin, &mut || panic!("this Git asks nobody"))
+    }
+
+    fn git_with_a_person(
+        &mut self,
+        repo: Repo,
+        args: &[&str],
+        stdin: &[u8],
+        waits: &mut dyn FnMut(),
+    ) -> Result<Output, HostError> {
+        let asks = args.contains(&"commit-tree");
         let command = format!("{repo:?}: git {}", args.join(" "));
         let is_refused = self.refuses.is_some_and(|word| command.contains(word));
         let is_lost = |(word, answered, _): &mut (&str, usize, Lost)| {
@@ -474,7 +514,10 @@ impl Host for &mut Disturbed {
             if !is_whole && stdin.is_empty() {
                 return Err(HostError::NoStore);
             }
-            host.git(repo, args, &stdin[..end])
+            match asks {
+                true => host.git_with_a_person(repo, args, &stdin[..end], waits),
+                false => host.git(repo, args, &stdin[..end]),
+            }
         });
         self.took.push(start.elapsed());
         self.in_git += start.elapsed();
@@ -614,8 +657,9 @@ impl Host for &mut Disturbed {
     }
 
     fn append(&mut self, path: &str, line: &[u8]) -> Result<(), HostError> {
-        // An empty file that is made to see whether the store can be written, and removed at once, needs no sync.
-        let is_probe = path.ends_with("/tmp_gitregister") && line.is_empty();
+        // A file that is made to see whether a directory takes one, and removed at once, needs no sync. In the store it is empty.
+        let is_empty = line.is_empty() || path.contains("/register/signing/");
+        let is_probe = path.ends_with("/tmp_gitregister") && is_empty;
         assert!(self.drains || is_probe, "wrote to {path}");
         self.changes.push(self.calls + 1);
         self.whole(|host| host.append(path, line))

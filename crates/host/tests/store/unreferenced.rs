@@ -1,11 +1,12 @@
 //! Removing from the store what nothing refers to any more, in whatever form it is there (REQ-PRIV-002).
 
 use std::collections::BTreeSet;
-use std::fs;
+use std::fs::{self, Permissions};
+use std::os::unix::fs::PermissionsExt;
 
 use register_core::ids::CommitId;
 use register_core::plan::{StorePlan, Word};
-use register_host::{Limits, Locked, RealHost, Store, StoreError};
+use register_host::{Leftover, Limits, Locked, RealHost, Store, StoreError};
 use register_kernel::names::{remote_session_ref, session_ref};
 
 use crate::make::{adding, at, link, manifest, redacted, session, snapshot};
@@ -364,6 +365,36 @@ fn a_young_crash_report_that_stays_is_told() {
     assert!(fs::exists(&crash).unwrap());
 }
 
+// REQ-PRIV-002, REQ-STORE-007: nothing of a session is in the directory of a signature. One that cannot be taken away does not keep
+// a removal open, and the tidying of a repair says so.
+#[test]
+fn a_directory_of_a_signature_that_stays_keeps_no_removal_open() {
+    for format in FORMATS {
+        let fixture = Fixture::new(format);
+        let store = fixture.layout.store();
+        let kept = commit_with(&store, 1, STAYS);
+        point(&store, 1, &kept);
+        commit_with(&store, 2, MARKER);
+        let own = format!("{}/1766430000000000000-2-3", fixture.layout.signing());
+        fs::create_dir_all(&own).unwrap();
+        fs::write(format!("{own}/lock"), "").unwrap();
+        let mode = |mode| fs::set_permissions(&own, Permissions::from_mode(mode)).unwrap();
+        mode(0o500);
+        let mut own_host = host(&fixture.code);
+        let mut of_store = Store::new(&mut own_host, &fixture.layout, Limits::default());
+        assert_eq!(of_store.remove_unreferenced(Locked::Held), Ok(()));
+        let tidied = of_store.tidy(Locked::Held).unwrap();
+        assert!(tidied.problem.is_some());
+        assert_eq!(tidied.removed.of(Leftover::Signature), 0);
+        assert!(is_clean(&mut own_host, &fixture, &kept));
+        assert!(fs::exists(&own).unwrap());
+        mode(0o700);
+        let mut of_store = Store::new(&mut own_host, &fixture.layout, Limits::default());
+        assert_eq!(of_store.remove_unreferenced(Locked::Held), Ok(()));
+        assert!(!fs::exists(&own).unwrap());
+    }
+}
+
 // REQ-PRIV-002: whichever call fails, it is told, or nothing of the session is left all the same.
 #[test]
 fn a_removal_in_which_one_call_fails_says_so() {
@@ -395,11 +426,14 @@ fn a_removal_in_which_one_call_fails_says_so() {
             // Without locks the objects stay, and the caller finds them.
             let is_clean = is_clean(&mut host(&fixture.code), &fixture, &kept);
             assert_eq!(is_clean, lock == Locked::Held);
+            // Nothing of a session is in the directories of signatures. When the look at them fails, the rest goes on as if no call
+            // had failed, and without locks that lets a young pack stay.
+            let of_signatures = format!("list {}/signing", fixture.layout.register());
+            let is_of_signatures = watched.log.get(call - 1) == Some(&of_signatures);
             for name in odd {
-                assert!(
-                    !fs::exists(format!("{store}/{name}")).unwrap(),
-                    "{call}: {name}"
-                );
+                let is_young = is_of_signatures && lock != Locked::Held && name == odd[1];
+                let is_there = fs::exists(format!("{store}/{name}")).unwrap();
+                assert_eq!(is_there, is_young, "{call}: {name}");
             }
         }
         assert!(failed > 3, "{failed} of {calls}");

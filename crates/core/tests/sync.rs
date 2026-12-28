@@ -28,6 +28,8 @@ mod review;
 mod scenarios;
 #[path = "sync/sharing.rs"]
 mod sharing;
+#[path = "sync/sign.rs"]
+mod sign;
 mod support;
 #[path = "sync/transport/mod.rs"]
 mod transport;
