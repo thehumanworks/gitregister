@@ -7,13 +7,13 @@ const MAX_SCHEME: usize = 16;
 
 pub(super) fn find(unit: &Unit) -> Vec<Finding> {
     let mut found = Vec::new();
-    for gap in &unit.gaps {
+    for gap in unit.gaps() {
         // Neither a user nor a password holds a slash, so no byte is read for more than one of these.
-        for (at, separator) in gap.text.match_indices("://") {
+        for at in gap.places.schemes.iter().copied() {
             if !ends_with_scheme(gap.before(at)) {
                 continue;
             }
-            let user = at.saturating_add(separator.len());
+            let user = at.saturating_add("://".len());
             let user_end = gap.find(user, |byte| byte == b':' || !is_part(byte));
             let Some(password) = gap.skip(user_end, ":") else {
                 continue;

@@ -5,13 +5,13 @@ use super::value::{Quote, Value, is_blank, quote_at, skip_blanks, skip_quote};
 use super::{ASSIGNMENT, Finding};
 
 /// What the name of a secret ends in, whatever stands before it.
-const ENDINGS: &[&str] = &["TOKEN", "SECRET", "PASSWORD", "PASSWD", "PASSPHRASE"];
+pub(super) const ENDINGS: &[&str] = &["TOKEN", "SECRET", "PASSWORD", "PASSWD", "PASSPHRASE"];
 
 /// The same after `_` or `-` only: `PWD` alone is the working directory.
-const SHORT_ENDINGS: &[&str] = &["PASS", "PWD"];
+pub(super) const SHORT_ENDINGS: &[&str] = &["PASS", "PWD"];
 
 /// What stands before `KEY` when the key is a secret.
-const KEYS: &[&str] = &[
+pub(super) const KEYS: &[&str] = &[
     "API",
     "ACCESS",
     "PRIVATE",
@@ -28,14 +28,26 @@ const MIN_LEN: usize = 6;
 /// True when `key` is a name whose value is a secret (DETECTORS section 3, "Name").
 pub fn is_secret_name(key: &str) -> bool {
     let key = key.as_bytes();
-    key.iter().all(|byte| is_name_byte(*byte)) && has_secret_ending(key)
+    has_secret_ending(key) && key.iter().all(|byte| is_name_byte(*byte))
 }
 
 fn is_name_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-')
 }
 
-fn has_secret_ending(name: &[u8]) -> bool {
+/// True when `name` ends in the name of a secret, whatever stands before that. Nothing but bytes of a name is looked at.
+pub(super) fn has_secret_ending(name: &[u8]) -> bool {
+    // Most names are none, and the last two letters of these words tell nearly all of them apart.
+    let [.., before_last, last] = name else {
+        return false;
+    };
+    let is_likely = matches!(
+        (before_last.to_ascii_lowercase(), last.to_ascii_lowercase()),
+        (b'e', b'n' | b't' | b'y') | (b'r' | b'w', b'd') | (b's', b'e' | b's')
+    );
+    if !is_likely {
+        return false;
+    }
     let before = |endings: &[&str]| endings.iter().find_map(|ending| before(name, ending));
     let is_joint = |byte: &u8| matches!(byte, b'_' | b'-');
     let is_key = |rest: &[u8]| {
@@ -58,17 +70,13 @@ fn before<'n>(name: &'n [u8], ending: &str) -> Option<&'n [u8]> {
 
 pub(super) fn find(unit: &Unit) -> Vec<Finding> {
     let mut found = Vec::new();
-    for gap in &unit.gaps {
+    for gap in unit.gaps() {
         let mut ends = Ends::default();
-        let mut at = 0;
-        loop {
-            let start = gap.find(at, is_name_byte);
-            at = gap.find(start, |byte| !is_name_byte(byte));
-            if at == start {
-                break;
-            }
-            let name = gap.bytes().get(start..at).unwrap_or_default();
-            if (start == 0 && gap.after_marker) || !has_secret_ending(name) {
+        for at in gap.places.names.iter().copied() {
+            let name = gap.before(at).iter().rev();
+            let len = name.take_while(|byte| is_name_byte(**byte)).count();
+            let start = at.saturating_sub(len);
+            if start == 0 && gap.after_marker {
                 continue;
             }
             let value = separator(gap, start, at)
@@ -83,7 +91,7 @@ pub(super) fn find(unit: &Unit) -> Vec<Finding> {
 
 /// The string that a JSON object holds under the name of a secret, unless it is none.
 pub(super) fn find_in_member(unit: &Unit) -> Option<Finding> {
-    let gap = unit.gaps.first()?;
+    let gap = &unit.first;
     let value = Value::new(gap, 0, gap.text.len());
     is_secret(&value).then(|| gap.finding(value.start, value.end, ASSIGNMENT))
 }

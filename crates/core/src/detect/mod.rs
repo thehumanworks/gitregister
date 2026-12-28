@@ -1,13 +1,15 @@
 //! Secret detection: hand-written scanners for the grammars of `docs/spec/DETECTORS.md`.
 //!
-//! Every detector reads the unit alone and does not know what the others find. `unit` cuts the text at its markers,
-//! which is how redacting twice gives the same as redacting once: a marker is never read, and it ends what is read.
-//! A value that ends that way is cut; `value` has the exceptions for those.
+//! Every detector reads the unit alone and does not know what the others find. One pass over the text finds the places
+//! that they look at (`places`), so a text costs about the same however many detectors there are. `unit` cuts the text at
+//! its markers, which is how redacting twice gives the same as redacting once: a marker is never read, and it ends what
+//! is read. A value that ends that way is cut; `value` has the exceptions for those.
 
 mod assignment;
 mod authorization;
 mod aws;
 mod custom;
+mod places;
 mod private_key;
 mod tokens;
 mod unit;
@@ -133,7 +135,9 @@ pub(crate) fn scan_member(text: &str, custom: &Custom, role: Role) -> Vec<Findin
     };
     let mut found = custom.find(&unit);
     found.extend(by_role);
-    found.extend(DETECTORS.iter().flat_map(|find| find(&unit)));
+    if !unit.is_plain() {
+        found.extend(DETECTORS.iter().flat_map(|find| find(&unit)));
+    }
     // Each kind comes from one detector, so the order in which the detectors ran leaves no trace.
     found.sort_by_key(|finding| KINDS.iter().position(|kind| *kind == finding.kind));
     found

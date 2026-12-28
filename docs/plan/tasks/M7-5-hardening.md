@@ -227,6 +227,9 @@ Must not change: formats (`docs/spec/FORMATS.md` is the architect's: a format qu
 134. **A ref in the way of one session holds back a whole round of the drain** (model `store`, round 7c, read and not run). A round is one transaction, so when Git refuses one ref every event of the round that needs a record counts as failed, and after three drains they are set aside until the next `repair`. Nothing is lost and `status` shows it. A drain could look for the refs in the way before it plans, and leave out only what they block.
 135. **`doctor` over the pieces of a deleted register** (report of M7-5a) gives a third advice beside the one of `init` and `share`. Let it say theirs.
 136. **`https:///host/group/project` as the project of a forge** (report of M7-5b): `shown_url` and curl take the slashes too many aside; `forge` reads the project by its own rule, and nobody looked. A test first.
+137. **`Transcript::New` is used by tests only** (report of M7-7). Take it out, with the tests in `crates/cli/tests` that name it.
+138. **`touched_sessions` builds every pair of the ledger** (report of M7-7): 0.07 s of 100,000 links, also when no record has a newer format (`crates/cli/src/content.rs`).
+139. **`deleted::files_that_go_meanwhile_stop_no_deletion`** (tests of host) failed once under load (report of M7-7): its other thread had removed all 4,000 files before the deletion began. Let the test wait for a sign and not for time.
 
 ## Out of scope
 New commands or flags. Performance work (M7-1). Linux (M7-4).

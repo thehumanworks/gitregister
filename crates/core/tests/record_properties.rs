@@ -190,11 +190,14 @@ fn is_title(text: &str) -> bool {
         && text.chars().all(|c| c >= ' ' && c != '\u{7f}')
 }
 
-/// `parse` gives a record only for the bytes that the record encodes to.
+/// `parse` gives a record only for the bytes that the record encodes to, and it says all that is in them: what it holds
+/// makes the same record.
 fn known_records_are_their_bytes(bytes: &[u8]) -> bool {
     match parse(bytes) {
         Ok(Parsed::Known(record)) => {
-            record.encode() == bytes && record.id().as_str() == sha256::hex_digest(bytes)
+            record.encode() == bytes
+                && record.id().as_str() == sha256::hex_digest(bytes)
+                && Record::new(record.body().clone()) == Ok(record)
         }
         Ok(Parsed::Unknown { v, .. }) => v > 0,
         Err(_) => true,

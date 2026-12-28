@@ -1,7 +1,7 @@
 //! Whether a transcript is something new, and what to write (ARCHITECTURE section 5.3, steps 1 and 5 to 8).
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use super::{Captured, Prepared, prefix};
 use crate::ids::{CommitId, SnapshotId, Time};
@@ -94,7 +94,7 @@ impl Writing {
         let mut snapshots = kept;
         snapshots.push(Snapshot {
             manifest: self.manifest.clone(),
-            transcript: Transcript::New(&prepared.transcript),
+            transcript: Transcript::Hashed(&prepared.transcript),
         });
         plan.replace_session(prepared.session(), old, snapshots)?;
         Ok(plan)
@@ -247,13 +247,13 @@ fn replaced(prepared: &Prepared<'_>, known: &Known<'_>) -> BTreeSet<SnapshotId> 
         .iter()
         .map(|id| (id, transcripts(known, id)))
         .collect();
-    let lengths = stated
-        .iter()
-        .flat_map(|(_, of_one)| of_one.iter().map(|info| info.bytes()));
-    let digests = prefix::digests(prepared.transcript.as_bytes(), &lengths.collect());
+    let is_beginning = |info: &&TranscriptInfo| {
+        let own = prepared.transcript.sha256_of_first(info.bytes());
+        own.as_deref() == Some(info.sha256())
+    };
     let by_content = stated
         .iter()
-        .filter(|(_, of_one)| of_one.iter().all(|info| is_beginning(info, &digests)))
+        .filter(|(_, of_one)| of_one.iter().all(is_beginning))
         .map(|(id, _)| SnapshotId::clone(id));
     let mut replaced: BTreeSet<SnapshotId> = by_content.collect();
 
@@ -267,16 +267,14 @@ fn replaced(prepared: &Prepared<'_>, known: &Known<'_>) -> BTreeSet<SnapshotId> 
         let stated = transcripts(known, &captured.snapshot);
         let lengths = stated.iter().map(|info| info.bytes()).collect();
         let digests = prefix::digests(prepared.source.bytes, &lengths);
-        if stated.iter().all(|info| is_beginning(info, &digests)) {
+        let is_beginning = |info: &&TranscriptInfo| {
+            digests.get(&info.bytes()).map(String::as_str) == Some(info.sha256())
+        };
+        if stated.iter().all(is_beginning) {
             replaced.insert(captured.snapshot.clone());
         }
     }
     replaced
-}
-
-/// True when the text whose beginnings have these digests, by their lengths, starts with that transcript.
-fn is_beginning(info: &TranscriptInfo, digests: &BTreeMap<u64, String>) -> bool {
-    digests.get(&info.bytes()).map(String::as_str) == Some(info.sha256())
 }
 
 /// What is stated about the transcript of a current snapshot: by its manifest, which cannot be wrong about it, or else
