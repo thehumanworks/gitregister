@@ -857,12 +857,8 @@ fn a_repair_of_many_single_objects_that_ends_anywhere_is_finished_by_the_next_on
 /// misses a program that is just being started, which then goes on with the work.
 fn kill_all(mut first: std::process::Child) {
     let group = format!("-{}", first.id());
-    let kill = ["-c", "kill -9 -- \"$1\" 2>/dev/null", "sh", &group];
     let is_there = || {
-        let status = std::process::Command::new("/bin/sh")
-            .envs([crate::support::ceiling()])
-            .args(kill)
-            .status();
+        let status = crate::running::kill("KILL", &group).status();
         status.unwrap().success()
     };
     is_there();

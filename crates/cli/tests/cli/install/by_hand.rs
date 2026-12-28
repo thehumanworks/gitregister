@@ -1,7 +1,7 @@
 //! A call that a person added to a hook in the repository's own hooks directory, and a hook that only prints the words.
 
 use super::shared::{captures, events, install_in_config, sections, two};
-use super::{World, lines, read};
+use super::{World, for_bash, lines, read};
 use crate::doctor::expect;
 
 const INIT: Option<&str> = Some("gitregister init");
@@ -93,7 +93,7 @@ const LINES_AND_CALL: &str =
 #[test]
 fn init_takes_its_lines_away_beside_a_call_that_was_added_by_hand() {
     // Git runs this hook, and a system need not have `/bin/bash`.
-    for theirs in ["", "#!/usr/bin/env bash\ntrue\n"] {
+    for theirs in ["", &format!("{}\ntrue\n", for_bash())] {
         for (way, set) in [
             (&["--hooks", "files"][..], 0),
             (&["--hooks", "config"], 3),
