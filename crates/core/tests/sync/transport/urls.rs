@@ -100,7 +100,25 @@ fn a_url_is_shown_without_what_is_private() {
             "https://corp/ada:SECRET@host.example/x",
             "https://corp/ada:SECRET@host.example/x",
         ),
+        // With a `/` too many. curl takes up to three for two, so Git logs in to `host` with the first of these. Git reads a
+        // path without a host in the one of `ssh`, and a host `https` in those with one `/` or none.
+        ("https:///user:pw@host/x", "https:///host/x"),
+        ("http:///token@host:80/x?pw", "http:///host:80/x"),
+        ("https:////user:pw@host/x", "https:////host/x"),
+        ("https:///user:p/w@host/x", "https:///user"),
+        ("ssh:///user:pw@host/x", "ssh:///host/x"),
+        ("ssh:///user%40host/x", "ssh:///host/x"),
+        ("git:///user:pw@host/x", "git:///host/x"),
+        ("a::https:///user:pw@host/x", "a::https:///host/x"),
+        ("https:///host/x@y", "https:///host/x@y"),
+        ("https:///", "https:///"),
+        ("https:/user:pw@host/x", "https:host/x"),
+        ("https:user:pw@host/x", "https:host/x"),
+        ("https:/host/x", "https:/host/x"),
         // Paths.
+        ("file:///a:b@c/x", "file:///a:b@c/x"),
+        ("a::file:///a:b@c/x", "a::file:///a:b@c/x"),
+        ("file:////a@b/x", "file:////a@b/x"),
         ("/a/b@c/x?y#z", "/a/b@c/x?y#z"),
         ("../a:b@c", "../a:b@c"),
         ("", ""),
@@ -171,6 +189,11 @@ fn a_name_leaves_the_words_in_every_shape() {
         ("", "mail ada@host: no", "mail ada@host: no"),
         ("", "https://ada:SEC'RET@host/x y", "https://host/x y"),
         ("", "https://host?a@b c", "https://host c"),
+        // With a `/` too many, and a path.
+        ("", "https:///ada:SEC'RET@host/x y", "https:///host/x y"),
+        ("", "'https:////SECRET@host/x'", "'https:////host/x'"),
+        ("", "https:/ada:SECRET@host/x", "https:/host/x"),
+        ("", "at file:///a@b/x y", "at file:///a@b/x y"),
         // The name in the URL of the remote goes wherever it stands, when it has the 8 bytes of a secret.
         ("https://longname@host/x", "a longname, longname@b", "a , b"),
         (
@@ -251,6 +274,9 @@ fn words_are_held_back_unless_every_url_is_plain() {
     let odd = [
         // A password.
         "https://ada:SECRET@host/x",
+        "https:///ada:SECRET@host/x",
+        "https:/ada:SECRET@host/x",
+        "https:///longname@host/x",
         "https://:SECRET@host/x",
         "ssh://me%40example.com:SECRET%2FRET@host/x",
         "ada:SECRET@host/x",
@@ -419,6 +445,8 @@ fn no_words_are_passed_on_for_any_url_with_a_password() {
             "",
             "ssh://",
             "https://",
+            "https:///",
+            "ssh:////",
             "git://",
             "a::",
             "a::https://",
@@ -441,11 +469,12 @@ fn nothing_private_is_ever_shown() {
         let odd: Vec<char> = "ab:@%+-._~!$&*(),;=[]".chars().collect();
         let secret: String = (0..size).map(|_| *rng.pick(&odd)).collect();
         let host = *rng.pick(&["host", "host:80", "[::1]:80"]);
+        let slashes = *rng.pick(&["", "", "/", "//"]);
         let end = *rng.pick(&["", "/", "/x", "/x@y"]);
         let query = *rng.pick(&["", "?SECRET", "#SECRET", "?a=SECRET#SECRET"]);
-        let shown = format!("{helper}https://{host}{end}");
+        let shown = format!("{helper}https://{slashes}{host}{end}");
         (
-            format!("{helper}https://USER:{secret}SECRET@{host}{end}{query}"),
+            format!("{helper}https://{slashes}USER:{secret}SECRET@{host}{end}{query}"),
             shown,
         )
     };

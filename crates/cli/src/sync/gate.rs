@@ -1,11 +1,12 @@
 //! Whether anything may be sent to a remote now (REQ-SYNC-001). It is asked before the selection and again before every
 //! push, because what holds can change while a command runs. What counts then is what the selection was made from: the
-//! decisions of the user, where the remote is, and the ledger of this clone.
+//! decisions of the user, where the remote is, whether commits are to be signed, and the ledger of this clone.
 
 use register_core::event::RemoteName;
 use register_core::ids::CommitId;
 use register_core::sync::consent::{Changed, Resolved, Standing, standing};
 use register_core::sync::receive::Last;
+use register_core::sync::sign::{Key as SigningKey, Required, Signing};
 use register_core::sync::transport::Remote;
 use register_core::sync::{Level, States, check_one_push_url};
 use register_host::transport::{Transport, TransportError};
@@ -16,6 +17,8 @@ use super::settings::{Key, Settings};
 use super::state::Files;
 use super::stop::Stop;
 use super::synced::{Ended, Published};
+use crate::advice;
+use crate::config::ConfigError;
 use crate::machine::Machine;
 use crate::place::open;
 
@@ -65,12 +68,14 @@ pub(super) struct Basis {
     /// The commit of the ledger of this clone. Another command can have recorded that a session was purged, or that it worked
     /// elsewhere too.
     pub ledger: Option<CommitId>,
+    /// The key for the commit that is published, when that has to be signed.
+    pub key: Option<SigningKey>,
 }
 
 /// Whether something may be sent.
 pub(super) enum Answer {
     /// What these decisions allow.
-    Open(Basis),
+    Open(Box<Basis>),
     /// Nothing is to be sent, and that is as it should be.
     NotShared,
     /// Nothing may be sent until somebody acts.
@@ -152,18 +157,22 @@ impl Run<'_> {
                 };
                 match standing(consent.as_ref(), *level, now) {
                     Standing::Never => Answer::NotShared,
-                    Standing::Good(level) => {
-                        let states = self.states(machine)?;
-                        // It is looked at last, so that nothing recorded before the answer is missed.
-                        let ledger = open(machine, self.layout).ledger_head();
-                        Answer::Open(Basis {
-                            place: place.clone(),
-                            level,
-                            commits: commits.clone(),
-                            states,
-                            ledger: ledger.map_err(|error| self.of_store(error))?,
-                        })
-                    }
+                    Standing::Good(level) => match key(&settings.signing, self.asked.program) {
+                        Err(problem) => Answer::Closed(Published::NotSigned, problem),
+                        Ok(key) => {
+                            let states = self.states(machine)?;
+                            // It is looked at last, so that nothing recorded before the answer is missed.
+                            let ledger = open(machine, self.layout).ledger_head();
+                            Answer::Open(Box::new(Basis {
+                                place: place.clone(),
+                                level,
+                                commits: commits.clone(),
+                                states,
+                                ledger: ledger.map_err(|error| self.of_store(error))?,
+                                key,
+                            }))
+                        }
+                    },
                     Standing::Changed(changed) => {
                         again(changed, &what_changed(changed, consent.is_some()))
                     }
@@ -185,8 +194,37 @@ impl Run<'_> {
         basis: &Basis,
     ) -> Result<(), Ended> {
         match self.gate(machine).map_err(Ended::here)?.answer {
-            Answer::Open(now) if now == *basis => Ok(()),
+            Answer::Open(now) if now.allows(basis) => Ok(()),
             _ => Err(Ended::Moved),
+        }
+    }
+}
+
+impl Basis {
+    /// Whether what rests on `before` may still go. A signed commit may also go when none is required any more, and with which
+    /// key it is signed is no question for this clone.
+    fn allows(&self, before: &Basis) -> bool {
+        let is_signed_enough = before.key.is_some() || self.key.is_none();
+        let now = Basis {
+            key: before.key.clone(),
+            ..self.clone()
+        };
+        is_signed_enough && now == *before
+    }
+}
+
+/// The key for the published commit, or none when it needs no signature. The error is for a setting of which that cannot be
+/// told, which is never taken for "no".
+fn key(signing: &Signing, program: &str) -> Result<Option<SigningKey>, String> {
+    match signing.required {
+        Required::No => Ok(None),
+        Required::Yes => Ok(Some(signing.key.clone())),
+        Required::Unknown(key) => {
+            let problem = format!(
+                "{key} is neither true nor false, so it cannot be told whether its ledger commit has to be signed, and nothing was sent"
+            );
+            let error = ConfigError::unusable(key, problem);
+            Err(advice::of_config(&error, program))
         }
     }
 }

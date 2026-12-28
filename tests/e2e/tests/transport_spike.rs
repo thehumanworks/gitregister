@@ -388,16 +388,18 @@ fn fact_02_an_ext_remote_gets_the_object_variables_and_breaks() {
     // REQ-SYNC-009. NOT AS WRITTEN: ARCHITECTURE §9.1 has `ext::` as the stand-in for ssh. Git clears the variables for
     // the other end of a path or `file://` remote, but not for the program of an `ext::` one. That program sees the store,
     // so it leaves out the objects that it finds there.
+    // A sandbox allows no way but a path.
+    let allowed = ("GIT_ALLOW_PROTOCOL", "file:ext");
     with_each_git(|git| {
         let field = Field::new(git, Format::Sha1);
         let (a, b, remote) = (&field.a, &field.b, &field.remote);
         for repo in [a, b] {
-            repo.git(&["config", "protocol.ext.allow", "always"]);
             let command = format!("ext::git %s {}", text(&remote.dir));
             repo.git(&["remote", "add", "ext", &command]);
         }
         let commit = register_commit(a, "one", &[]);
-        let run = Call::push(a).run(&["ext", &to_ledger(&commit)]);
+        let push = Call::push(a).variable(allowed.0, allowed.1);
+        let run = push.run(&["ext", &to_ledger(&commit)]);
         assert_eq!(pushed_one(run.ok()).flag, '*', "the push says it worked");
         assert!(!code_has(remote, &commit), "the remote has the commit");
         assert_ne!(
@@ -407,8 +409,10 @@ fn fact_02_an_ext_remote_gets_the_object_variables_and_breaks() {
 
         remote.git(&["update-ref", "-d", LEDGER]);
         push_ledger(a, &commit).ok();
-        Call::look(b).run(&["ext", LEDGER]).ok().says(&commit);
+        let look = Call::look(b).variable(allowed.0, allowed.1);
+        look.run(&["ext", LEDGER]).ok().says(&commit);
         Call::fetch(b)
+            .variable(allowed.0, allowed.1)
             .run(&["ext", LEDGER])
             .refused(128)
             .says("not our ref");

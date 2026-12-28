@@ -461,6 +461,14 @@ pub const FULL: Opt = Opt {
     summary: "Check everything, not only what is new",
 };
 
+/// Whether `verify` checks signatures though the configuration does not ask for them.
+pub const REQUIRE_SIGNED: Opt = Opt {
+    name: "--require-signed",
+    value: None,
+    repeats: false,
+    summary: "Check the signatures of what was published",
+};
+
 /// What the person says before `repair` removes what a running program could still need.
 pub const NOTHING_RUNNING: Opt = Opt {
     name: "--nothing-running",
@@ -799,11 +807,12 @@ pub const COMMANDS: &[Command] = &[
         is_daily: false,
         summary: "Check that what is recorded can be believed",
         positionals: &[],
-        options: &[FULL],
+        options: &[FULL, REQUIRE_SIGNED],
         json: true,
         help: &[
-            "Prints four results, each pass, fail or not checked. Structure: every record is valid and at its place. History: no commit of the ledger removed or changed a record. Signatures: not checked, because nothing asks for them. Content: every transcript here is the one that was recorded.",
-            "Below them stands a line for each problem, at most 50 for a result; --json has up to 10,000. A session whose transcript is not here is counted and not checked.",
+            "Prints four results, each pass, fail or not checked. Structure: every record is valid and at its place. History: no commit of the ledger removed or changed a record. Signatures: Git accepts the signature of every commit in the ledgers of the remotes, as last seen here. Content: every transcript here is the one that was recorded.",
+            "Below them stands a line for each problem, at most 50 for a result and 10 for signatures; --json has up to 10,000. A session whose transcript is not here is counted and not checked.",
+            "Signatures are checked when signing is required: register.sign is true, or it is not set and commit.gpgSign is true. --require-signed asks for it once. Git decides with your keys and your trust. After a change of these --full asks again about commits that an earlier check accepted.",
             "The exit status is 0 when nothing failed, 1 when something did, and 2 when the check could not be made.",
             "It looks at what came since the last check that found nothing wrong, and each line says so. The first check and --full look at everything, so --full also finds damage to what is older. Nothing changes but the note about the last good check.",
         ],

@@ -16,7 +16,10 @@ mod refs;
 mod remotes;
 mod session;
 mod sessions;
+mod sign;
+mod signatures;
 mod walk;
+pub(crate) mod writable;
 
 pub use apply::Applied;
 pub use check::{Earlier, Heads};
@@ -29,6 +32,8 @@ pub use pack::Packed;
 pub use remotes::{Drafted, OfRemote};
 pub use session::{SessionContent, SessionManifests, SnapshotFiles};
 pub use sessions::ReadSession;
+pub use sign::{NotSigned, Signed};
+pub use signatures::Published;
 
 use register_core::session_tree::MAX_SNAPSHOTS;
 
@@ -64,6 +69,8 @@ pub struct Store<'h, H: Host> {
     host: &'h mut H,
     /// The directory of the store.
     directory: String,
+    /// The directory beside it with those of the runs that wait for a signature.
+    signing: String,
     limits: Limits,
 }
 
@@ -73,6 +80,7 @@ impl<'h, H: Host> Store<'h, H> {
         Store {
             host,
             directory: layout.store(),
+            signing: layout.signing(),
             limits,
         }
     }

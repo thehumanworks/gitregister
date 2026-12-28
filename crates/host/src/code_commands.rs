@@ -10,14 +10,20 @@
 //! `blame` is no plumbing command and runs in one form alone, which is built to write nothing (section 5.7). `diff-tree`
 //! for `resolve` runs in two forms.
 //!
+//! The published commit is signed, and its signature is checked, by the user's own Git, so those two commands run here too, each
+//! in one exact form (section 5.5, "Signing", and section 5.8). The only place for objects is a directory of the run's own for the
+//! first, and the store for the second.
+//!
 //! There are two exceptions to reading, both in the configuration of the repository: `init` and `uninstall` set and remove
 //! the four hooks of gitregister (ARCHITECTURE section 5.9), and `share` and `fetch` set what gitregister does with a remote
 //! (section 5.5): the keys `share`, `fetch` and `commits` below `register.<remote>`. Nothing else in it is written.
 
 use register_core::event::RemoteName;
-use register_core::ids::CommitId;
+use register_core::ids::{CommitId, Time};
 use register_core::install::git::Hook;
+use register_core::plan::Run;
 use register_core::sync::Level;
+use register_core::sync::sign::{ToSign, parse_place, place};
 use register_core::sync::transport::{Command, Operation};
 
 use crate::{HostError, Repo};
@@ -229,7 +235,13 @@ fn compares_without_settings(args: &[&str]) -> bool {
 const RUN_PROGRAMS: [&str; 3] = ["--textconv", "--ext-diff", "--filters"];
 
 /// The subcommands that write to the store. A new one has to be added here before it is used.
-pub const STORE_WRITERS: [&str; 4] = ["fast-import", "gc", "index-pack", "update-ref"];
+pub const STORE_WRITERS: [&str; 5] = [
+    "fast-import",
+    "gc",
+    "hash-object",
+    "index-pack",
+    "update-ref",
+];
 
 /// The commands on the store that also see the objects of the code repository, to copy what a fetch left out because it is
 /// there. They only read. Nothing but these exact arguments sees both.
@@ -248,6 +260,47 @@ pub(crate) const MEASURE_FROM_BOTH: [&str; 2] =
 /// A pack of the objects that standard input names.
 pub(crate) const PACK_FROM_BOTH: [&str; 3] = ["pack-objects", "--stdout", "-q"];
 
+/// Where a pack goes in the directory of a run that signs, from the store, in which the command runs.
+const PACK_IN_OWN: [&str; 2] = ["../signing/", "/pack/pack"];
+
+/// A command on the store whose objects are in the directory of a run that signs (ARCHITECTURE section 5.5, "Signing").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InOwn {
+    /// It copies objects of the store there, and writes nothing else.
+    Copy(Run),
+    /// It reads a commit that only this directory has.
+    Read(Run),
+}
+
+/// Copies the objects that standard input names into the directory of a run.
+pub(crate) fn copy_to(run: Run) -> [String; 3] {
+    let [start, end] = PACK_IN_OWN;
+    let pack = format!("{start}{}{end}", run.name());
+    ["pack-objects".to_string(), "-q".to_string(), pack]
+}
+
+/// Prints a commit that is in the directory of a run.
+pub(crate) fn read_in(run: Run, commit: &CommitId) -> [String; 5] {
+    let place = place(run);
+    ["-c", &place, "cat-file", "commit", commit.as_str()].map(str::to_string)
+}
+
+/// Which of those two this is, if it is one.
+pub(crate) fn in_own(args: &[&str]) -> Option<InOwn> {
+    match args {
+        ["pack-objects", "-q", pack] => {
+            let [start, end] = PACK_IN_OWN;
+            let run = pack.strip_prefix(start)?.strip_suffix(end)?;
+            Run::parse(run).map(InOwn::Copy)
+        }
+        ["-c", place, "cat-file", "commit", commit] => {
+            CommitId::new(commit)?;
+            parse_place(place).map(InOwn::Read)
+        }
+        _ => None,
+    }
+}
+
 /// Whether a command on the store is one that sees the objects of both repositories.
 pub(crate) fn sees_both(args: &[&str]) -> bool {
     args == LIST_FROM_BOTH || args == MEASURE_FROM_BOTH || args == PACK_FROM_BOTH
@@ -259,6 +312,34 @@ pub(crate) fn transport(repo: Repo, args: &[&str]) -> Option<Operation> {
     command.map(|command| command.operation())
 }
 
+/// How the signature of a commit is checked, before the ID of the commit. Without `--raw` Git leaves out what tells a
+/// program that did not run from a signature that is refused.
+pub(crate) const CHECK_SIGNATURE: [&str; 2] = ["verify-commit", "--raw"];
+
+/// A command about the signature of a published commit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OfSignature {
+    /// It makes the signed commit, whose author and committer have this time, in the directory of this run.
+    Make(Time, Run),
+    /// It checks the signature of a commit.
+    Check,
+}
+
+/// Which command about a signature this is, if it is one.
+pub(crate) fn of_signature(repo: Repo, args: &[&str]) -> Option<OfSignature> {
+    if repo == Repo::Store {
+        return None;
+    }
+    let commit = match args.strip_prefix(&CHECK_SIGNATURE[..]) {
+        Some([commit]) => CommitId::new(commit),
+        _ => None,
+    };
+    match commit {
+        Some(_) => Some(OfSignature::Check),
+        None => ToSign::time_and_place(args).map(|(at, run)| OfSignature::Make(at, run)),
+    }
+}
+
 /// True for a command that writes to the store. Options of Git itself can stand before the subcommand, so the word
 /// counts wherever it is: a command that is given the lock for nothing only loses what it prints as errors.
 pub(crate) fn writes(args: &[&str]) -> bool {
@@ -266,7 +347,7 @@ pub(crate) fn writes(args: &[&str]) -> bool {
 }
 
 /// Refuses a command on the user's repository that is not known to read only, but for the hooks and the remotes of
-/// gitregister in its configuration and for the transport commands. The subcommand comes first: no option of Git itself, such as `-c`, can
+/// gitregister in its configuration, for the transport commands and for those about a signature. The subcommand comes first: no option of Git itself, such as `-c`, can
 /// stand before it, unless the whole command is one that is built here or in the core.
 pub(crate) fn check(repo: Repo, args: &[&str]) -> Result<(), HostError> {
     let command = args.first().copied().unwrap_or_default();
@@ -297,6 +378,7 @@ pub(crate) fn check(repo: Repo, args: &[&str]) -> Result<(), HostError> {
         || args == CHANGED_FILES
         || args == PATCHES
         || transport(repo, args).is_some()
+        || of_signature(repo, args).is_some()
         || (reads && !args.iter().any(is_refused) && !compares_without_settings(args))
     {
         return Ok(());

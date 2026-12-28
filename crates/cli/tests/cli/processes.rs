@@ -42,7 +42,7 @@ pub fn gits() -> Vec<PathBuf> {
 pub struct Counted {
     path: String,
     log: String,
-    code: String,
+    pub code: String,
     home: String,
 }
 
@@ -432,7 +432,8 @@ fn a_check_starts_the_same_for_any_number_of_commits() {
         .map(|one| format!("{}/state/verified", one.register()))
         .collect();
     let noted: Vec<Vec<u8>> = states.iter().map(|path| fs::read(path).unwrap()).collect();
-    let refs = ["for-each-ref"; 3];
+    // Whether signatures are asked for is one question, and nobody asks for them here.
+    let refs = ["config", "for-each-ref", "for-each-ref", "for-each-ref"];
     let plain = after_found(
         &[
             &refs[..],

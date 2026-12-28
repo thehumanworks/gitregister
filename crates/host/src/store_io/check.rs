@@ -15,11 +15,11 @@ use super::walk::{Entry, Visitor, Walk};
 use super::{Damage, ObjectKind, Store, StoreError};
 use crate::{Host, HostError};
 
-const REV_LIST: &str = "rev-list";
+pub(super) const REV_LIST: &str = "rev-list";
 const DIFF_TREE: &str = "diff-tree";
 
 /// Parents may be read from a file that Git keeps beside the commits. The check is about the commits themselves.
-const COMMITS_ONLY: [&str; 2] = ["-c", "core.commitGraph=false"];
+pub(super) const COMMITS_ONLY: [&str; 2] = ["-c", "core.commitGraph=false"];
 
 /// How often the refs are read again when somebody wrote meanwhile.
 const MAX_RESTARTS: usize = 3;
@@ -328,7 +328,7 @@ impl<H: Host> Store<'_, H> {
 }
 
 /// The object IDs in a line.
-fn read_ids(line: &[u8]) -> Option<Vec<CommitId>> {
+pub(super) fn read_ids(line: &[u8]) -> Option<Vec<CommitId>> {
     let text = std::str::from_utf8(line).ok()?;
     text.split(' ').map(CommitId::new).collect()
 }

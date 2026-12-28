@@ -710,6 +710,7 @@ fn pipeline(product: Product, project: &str, number: u64) -> Vec<(&'static str, 
         ],
         Product::GitLab => vec![
             ("CI_SERVER_HOST", "gitlab.com".to_string()),
+            ("CI_SERVER_PORT", "443".to_string()),
             ("CI_MERGE_REQUEST_PROJECT_PATH", project.to_string()),
             ("CI_MERGE_REQUEST_IID", number.to_string()),
         ],
@@ -785,9 +786,17 @@ fn the_number_of_a_pipeline_is_for_its_own_project() {
             Product::GitLab => "git.example.com".to_string(),
         };
         cases.push((vec![], elsewhere));
+        // Two servers of one host, told by the port. The remote is on the usual one.
+        if way.0 == Product::GitLab {
+            let mut port = pipeline(way.0, "group/project", 7);
+            port[1].1 = "8443".to_string();
+            cases.push((vec![], port));
+        }
         // It does not say which project it is.
         let mut silent = pipeline(way.0, "group/project", 7);
-        silent.remove(1);
+        silent.retain(|(name, _)| {
+            !["GITHUB_REPOSITORY", "CI_MERGE_REQUEST_PROJECT_PATH"].contains(name)
+        });
         cases.push((vec![], silent));
         for (args, more) in cases {
             let more = more.iter().map(|(name, value)| (*name, value.as_str()));

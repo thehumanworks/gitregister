@@ -52,6 +52,9 @@ pub const NAMES: [&str; 14] = [
 /// The name of the line that is there only for a person who has that program.
 pub const GROK_BUILD: &str = "grok build";
 
+/// The name of the line that is there only when it cannot be told whether published commits are to be signed.
+pub const SIGNING: &str = "signing";
+
 pub fn ok(found: impl Into<String>) -> Outcome {
     Outcome::Ok(found.into())
 }
@@ -301,17 +304,18 @@ pub fn leftovers(
         Leftover::UnfinishedObject,
         Leftover::Keep,
     ]);
+    let signatures = of(&[Leftover::Signature]);
     let strange = match of(&[Leftover::StrangeRef]) {
         0 => String::new(),
         strange => format!(
             "; {strange} refs under refs/register/tmp/ that this version did not make, which do no harm; when no other gitregister or Git is at work here, {program} repair --nothing-running removes them"
         ),
     };
-    if refs + locks + crash_reports + files == 0 {
+    if refs + locks + crash_reports + files + signatures == 0 {
         return ok(format!("none{strange}"));
     }
     let found = format!(
-        "from an interrupted write, or from one that is running: {refs} temporary refs, {locks} locks, {crash_reports} crash reports, {files} unfinished files"
+        "from an interrupted write, or from one that is running: {refs} temporary refs, {locks} locks, {crash_reports} crash reports, {files} unfinished files, {signatures} unfinished signatures"
     );
     if locks > 0 && *lock == Ok(Some(Locked::Unsupported)) {
         warn(
@@ -385,6 +389,19 @@ pub fn ledger(fact: &Result<bool, StoreError>, program: &str) -> Outcome {
         Err(error) => error.to_string(),
     };
     fail(found, format!("{program} verify"))
+}
+
+/// A setting that is no boolean, and the file that has it. The value is not repeated.
+pub fn signing(key: &str, file: Option<&str>) -> Outcome {
+    let place = file.map_or(String::new(), |file| format!(" in {file}"));
+    fail(
+        format!(
+            "{key}{place} is neither true nor false, so it cannot be told whether to sign, and sync sends nothing"
+        ),
+        format!(
+            "correct or remove it there; git config --show-origin --get-all {key} shows each place that has it"
+        ),
+    )
 }
 
 /// What answers to the name `git-register`.

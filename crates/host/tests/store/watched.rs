@@ -30,6 +30,11 @@ pub fn denied(path: &str) -> HostError {
     }
 }
 
+/// Whether this is in the directory of a run that signs. All else that the store writes it writes with Git.
+fn is_of_signing(path: &str) -> bool {
+    path.contains("/register/signing/")
+}
+
 /// What another process does.
 type Happens = Box<dyn FnOnce()>;
 
@@ -232,7 +237,10 @@ impl Host for Watched {
         panic!("the store reads files whole")
     }
 
-    fn write_file_atomic(&mut self, _: &str, _: &[u8]) -> Result<(), HostError> {
+    fn write_file_atomic(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {
+        if is_of_signing(path) {
+            return self.inner.write_file_atomic(path, bytes);
+        }
         panic!("the store writes no file itself")
     }
 
@@ -324,16 +332,19 @@ impl Host for Watched {
         panic!("the store follows no link")
     }
 
-    fn probe_lock(&mut self, _: &str) -> Result<Option<Locked>, HostError> {
-        panic!("the lock is the caller's")
+    fn probe_lock(&mut self, path: &str) -> Result<Option<Locked>, HostError> {
+        assert!(is_of_signing(path), "the lock is the caller's");
+        self.inner.probe_lock(path)
     }
 
-    fn try_lock(&mut self, _: &str) -> Result<Locked, HostError> {
-        panic!("the lock is the caller's")
+    fn try_lock(&mut self, path: &str) -> Result<Locked, HostError> {
+        assert!(is_of_signing(path), "the lock is the caller's");
+        self.inner.try_lock(path)
     }
 
-    fn unlock(&mut self, _: &str) -> Result<(), HostError> {
-        panic!("the lock is the caller's")
+    fn unlock(&mut self, path: &str) -> Result<(), HostError> {
+        assert!(is_of_signing(path), "the lock is the caller's");
+        self.inner.unlock(path)
     }
 
     fn env(&self, name: &str) -> Option<String> {
