@@ -42,7 +42,8 @@ impl Product {
         }
     }
 
-    fn api(self) -> &'static str {
+    /// Where the API of the public host is.
+    pub fn api(self) -> &'static str {
         match self {
             Product::GitHub => "https://api.github.com",
             Product::GitLab => "https://gitlab.com/api/v4",
@@ -306,6 +307,12 @@ printf '\n%s' "$status"
         let input = std::fs::read_to_string(self.dir.join("input")).unwrap_or_default();
         let inputs = input.split_terminator("--\n");
         inputs.map(str::to_string).collect()
+    }
+
+    /// Forgets every call, so that the next look is at the later ones alone.
+    pub fn forget(&self) {
+        self.take("calls");
+        self.take("input");
     }
 
     fn take(&self, name: &str) -> String {

@@ -12,12 +12,12 @@ pub mod question;
 pub mod shown;
 pub mod way;
 
+use std::collections::BTreeSet;
 use std::fmt;
 
 use crate::record::Forge;
 
-/// The value of `register.forge` that counts. For which hosts one counts depends on where it is set, too: see
-/// [`Project::find`].
+/// The value of a setting that says which forge a host is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Setting {
     /// A host that is none of the two public ones is a forge of this kind.
@@ -38,15 +38,27 @@ impl Setting {
     }
 }
 
+/// What the configuration says of the forge of one remote, as far as it counts there (DECISIONS D67).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Said {
+    Nothing,
+    /// By `register.<remote>.forge`, which is about the host of this remote.
+    OfRemote(Setting),
+    /// By `register.forge`, which names no host.
+    OfAll(Setting),
+}
+
 /// Why the URL of a remote leads to no project of a forge.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NoProject {
-    /// `register.forge` is `none`.
+    /// The setting is `none`.
     SwitchedOff,
     /// It is a path on this machine, or no address that has a host.
     NoHost,
     /// Nothing says which forge the host is. It is not guessed.
     UnknownHost(String),
+    /// `register.forge` would say it, and the remotes name more than one host that is not public: these.
+    SeveralHosts(BTreeSet<String>),
     /// The path is not that of a project of this forge.
     NoPath { forge: Forge, host: String },
 }
@@ -87,6 +99,12 @@ fn public(forge: Forge) -> &'static str {
     }
 }
 
+/// The forge whose public host this is.
+fn of_public(host: &str) -> Option<Forge> {
+    let mut both = [Forge::GitHub, Forge::GitLab].into_iter();
+    both.find(|forge| public(*forge) == host)
+}
+
 /// The most bytes in the path of a project.
 const MAX_PATH_BYTES: usize = 1_024;
 
@@ -109,9 +127,40 @@ pub struct Project {
 }
 
 impl Project {
+    /// The project that the fetch URL of a remote names, by what the configuration says of that remote. Whoever is asked is
+    /// given a token, so `register.forge`, which names no host, holds only while the remotes name one that is not public
+    /// (DECISIONS D100). `urls` gives the fetch URLs of all remotes after every rewrite, and is asked only when that matters.
+    pub fn of_remote<E>(
+        url: &str,
+        said: Said,
+        servers: &Servers,
+        urls: impl FnOnce() -> Result<Vec<String>, E>,
+    ) -> Result<Result<Project, NoProject>, E> {
+        let of_all = match said {
+            Said::OfAll(setting @ Setting::Forge(_)) => setting,
+            Said::OfAll(Setting::None) => return Ok(Err(NoProject::SwitchedOff)),
+            Said::OfRemote(setting) => return Ok(Project::find(url, Some(setting), servers)),
+            Said::Nothing => return Ok(Project::find(url, None, servers)),
+        };
+        let host = match Project::find(url, None, servers) {
+            Err(NoProject::UnknownHost(host)) => host,
+            found => return Ok(found),
+        };
+        let urls = urls()?;
+        let hosts = urls.iter().filter_map(|url| address(url));
+        let hosts = hosts.map(|address| address.host);
+        let mut hosts: BTreeSet<String> = hosts.filter(|host| of_public(host).is_none()).collect();
+        hosts.insert(host);
+        Ok(if hosts.len() > 1 {
+            Err(NoProject::SeveralHosts(hosts))
+        } else {
+            Project::find(url, Some(of_all), servers)
+        })
+    }
+
     /// The project that the fetch URL of a remote names. The two public hosts are what they are, so that the token of one
-    /// forge never goes to the other. For any other host the setting decides, and has to come from the configuration of the
-    /// repository itself. Without one it has to be the server of the pipeline.
+    /// forge never goes to the other, and so is the server of the pipeline. For any other host the setting decides, which
+    /// has to be about this host.
     pub fn find(
         url: &str,
         setting: Option<Setting>,
@@ -123,9 +172,8 @@ impl Project {
             None => None,
         };
         let Address { host, path } = address(url).ok_or(NoProject::NoHost)?;
-        let mut both = [Forge::GitHub, Forge::GitLab].into_iter();
-        let public = both.find(|forge| public(*forge) == host);
-        let Some(forge) = public.or(said).or_else(|| servers.forge(&host)) else {
+        let known = of_public(&host).or_else(|| servers.forge(&host));
+        let Some(forge) = known.or(said) else {
             return Err(NoProject::UnknownHost(host));
         };
         let Some(path) = project_path(forge, path) else {

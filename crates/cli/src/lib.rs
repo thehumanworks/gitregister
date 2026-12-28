@@ -79,7 +79,7 @@ pub use machine::Machine;
 use output::{Answer, Form, Status, print};
 use parse::{Request, UsageError, Value, parse};
 use table::{Action, COMMANDS, DIRECTORY, HELP, JSON};
-use words::repeated;
+use words::{repeated, without_login};
 
 /// The version of the program.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -284,12 +284,10 @@ fn answer<M: Machine>(
             }
             Answer::done(Vec::new())
         }
-        Action::Redact if !request.has(&table::CHECK) => {
-            let file = file(request);
-            Answer::failed(format!(
-                "'redact' never changes a file, it only reports. Run '{program} redact --check {file}'."
-            ))
-        }
+        Action::Redact if !request.has(&table::CHECK) => Answer::failed(format!(
+            "'redact' never changes a file, it only reports. Run '{program} redact --check {}'.",
+            without_login(file(request))
+        )),
         Action::Redact => with(machine(), program, |machine| {
             redact::run(machine, file(request), program)
         }),

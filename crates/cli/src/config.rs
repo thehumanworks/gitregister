@@ -1,7 +1,8 @@
-//! The configuration of the user that a capture reads (ARCHITECTURE section 4.5), and the key for the forge (section 5.11).
+//! The configuration of the user that a capture reads (ARCHITECTURE section 4.5), and the keys for the forge (section 5.11).
 
 use register_core::capture::{Exclude, Rules};
-use register_core::forge::Setting;
+use register_core::event::RemoteName;
+use register_core::forge::{Said, Setting};
 use register_host::{Host, HostError, MAX_OUTPUT_BYTES, Repo};
 
 use crate::VERSION;
@@ -19,7 +20,7 @@ const MAX_BYTES: &str = "register.maxTranscriptBytes";
 const LITERAL: &str = "register.redact.literal";
 const ENV: &str = "register.redact.env";
 const EXCLUDE: &str = "register.exclude";
-/// Which forge the remotes are on.
+/// Which forge the one host is that is not public. For one remote it is [`forge_of`].
 pub const FORGE: &str = "register.forge";
 
 /// The keys that are read, as Git writes them.
@@ -46,14 +47,14 @@ pub enum ConfigError {
     Host(HostError),
     /// The value of a key is of no use. The text names the key and never holds the value.
     Unusable {
-        key: &'static str,
+        key: String,
         problem: String,
     },
 }
 
 impl ConfigError {
-    fn unusable(key: &'static str, problem: impl ToString) -> ConfigError {
-        let problem = problem.to_string();
+    fn unusable(key: &str, problem: impl ToString) -> ConfigError {
+        let (key, problem) = (key.to_string(), problem.to_string());
         ConfigError::Unusable { key, problem }
     }
 }
@@ -63,31 +64,51 @@ pub fn read(host: &mut impl Host) -> Result<Config, ConfigError> {
     from_entries(&entries(host, KEYS)?, |name| host.env(name))
 }
 
-/// What `register.forge` says, as far as it counts. `none` counts from everywhere. Which forge a host is says only the
-/// repository's own configuration: a value of the user or the system would hold in every clone, and whoever is asked is given a
-/// token (DECISIONS D67).
-pub fn forge(host: &mut impl Host) -> Result<Option<Setting>, ConfigError> {
+/// The key that says which forge the host of a remote is.
+pub fn forge_of(remote: &RemoteName) -> String {
+    format!("register.{}.forge", remote.as_str())
+}
+
+/// What the configuration says of the forge of a remote, or of all when there is none to ask about. The key of the remote comes
+/// first: when it says something, the other one does not matter (DECISIONS D100).
+pub fn forge(host: &mut impl Host, remote: Option<&RemoteName>) -> Result<Said, ConfigError> {
     let args = [
         "config",
         "--get-regexp",
         "--show-scope",
         "-z",
-        r"^register\.forge$",
+        r"^register\.(.+\.)?forge$",
     ];
     let printed = printed(host, &args)?;
-    let problem = format!("{FORGE} is none of github, gitlab and none");
+    if let Some(remote) = remote
+        && let Some(setting) = setting_of(&forge_of(remote), &printed)?
+    {
+        return Ok(Said::OfRemote(setting));
+    }
+    Ok(setting_of(FORGE, &printed)?.map_or(Said::Nothing, Said::OfAll))
+}
+
+/// What a key says, as far as it counts. `none` counts from everywhere. Which forge a host is says only the repository's own
+/// configuration: a value of the user or the system would hold in every clone, and whoever is asked is given a token (DECISIONS
+/// D67).
+fn setting_of(key: &str, printed: &[u8]) -> Result<Option<Setting>, ConfigError> {
+    let problem = format!("{key} is none of github, gitlab and none");
     let mut found = Ok(None);
     // Git has the later ones count: the system, the user, the repository, its worktree, the command line.
     let mut parts = printed.split(|byte| *byte == 0);
     while let (Some(scope), Some(entry)) = (parts.next(), parts.next()) {
-        let value = entry.splitn(2, |byte| *byte == b'\n').nth(1);
+        let mut entry = entry.splitn(2, |byte| *byte == b'\n');
+        if entry.next() != Some(key.as_bytes()) {
+            continue;
+        }
+        let value = entry.next();
         let value = value.and_then(|value| std::str::from_utf8(value).ok());
         found = match (value.and_then(Setting::parse), scope) {
             (Some(Setting::None), _) => Ok(Some(Setting::None)),
             (Some(setting), b"local" | b"worktree") => Ok(Some(setting)),
             // It does not count, so it takes nothing back either.
             (Some(_), _) => found,
-            (None, _) => Err(ConfigError::unusable(FORGE, &problem)),
+            (None, _) => Err(ConfigError::unusable(key, &problem)),
         };
     }
     found
@@ -223,14 +244,14 @@ mod tests {
 
     use super::*;
 
-    /// What the setting is when Git prints this.
-    fn forge_of(status: i32, printed: &[u8]) -> Result<Option<Setting>, ConfigError> {
+    /// What is said of the remote `a.b` when Git prints this.
+    fn said(status: i32, printed: &[u8]) -> Result<Said, ConfigError> {
         let args = [
             "config",
             "--get-regexp",
             "--show-scope",
             "-z",
-            r"^register\.forge$",
+            r"^register\.(.+\.)?forge$",
         ];
         let mut host = FakeHost::new();
         let (stdout, stderr) = (printed.to_vec(), Vec::new());
@@ -240,7 +261,7 @@ mod tests {
             stderr,
         };
         host.expect(Call::git(Repo::Code, &args, b""), Ok(output));
-        let found = forge(&mut host);
+        let found = forge(&mut host, RemoteName::new("a.b").as_ref());
         assert!(host.unexpected().is_empty());
         found
     }
@@ -248,9 +269,9 @@ mod tests {
     // REQ-FORGE-005, REQ-NFR-006, DECISIONS D67: which value counts, by where it is.
     #[test]
     fn the_forge_of_a_host_is_set_in_the_repository() {
-        let github = Ok(Some(Setting::Forge(Forge::GitHub)));
-        let gitlab = Ok(Some(Setting::Forge(Forge::GitLab)));
-        let (none, nothing) = (Ok(Some(Setting::None)), Ok(None));
+        let github = Some(Setting::Forge(Forge::GitHub));
+        let gitlab = Some(Setting::Forge(Forge::GitLab));
+        let (none, nothing) = (Some(Setting::None), None);
         for (entries, expected) in [
             (&[][..], &nothing),
             (&[("local", "github")], &github),
@@ -281,14 +302,21 @@ mod tests {
             (&[("local", "github"), ("command", "gitlab")], &github),
             (&[("local", "github"), ("command", "none")], &none),
         ] {
-            let printed = entries.iter().map(|(scope, value)| {
-                let entry = format!("{scope}\0register.forge\n{value}\0");
-                entry.into_bytes()
-            });
-            let printed = Vec::from_iter(printed).concat();
-            assert_eq!(&forge_of(0, &printed), expected, "{entries:?}");
+            for key in ["register.forge", "register.a.b.forge"] {
+                let printed = entries.iter().map(|(scope, value)| {
+                    let entry = format!("{scope}\0{key}\n{value}\0");
+                    entry.into_bytes()
+                });
+                let printed = Vec::from_iter(printed).concat();
+                let expected = match (*expected, key) {
+                    (None, _) => Said::Nothing,
+                    (Some(setting), "register.forge") => Said::OfAll(setting),
+                    (Some(setting), _) => Said::OfRemote(setting),
+                };
+                assert_eq!(said(0, &printed), Ok(expected), "{key} {entries:?}");
+            }
         }
-        assert_eq!(forge_of(1, b""), nothing);
+        assert_eq!(said(1, b""), Ok(Said::Nothing));
     }
 
     // REQ-FORGE-005, REQ-NFR-006: one of three words, and no other value is shown.
@@ -305,14 +333,52 @@ mod tests {
         ] {
             let problem = "register.forge is none of github, gitlab and none";
             let expected = Err(ConfigError::unusable(FORGE, problem));
-            assert_eq!(forge_of(0, printed), expected);
+            assert_eq!(said(0, printed), expected);
         }
         let status = 3;
         let failed = HostError::GitFailed {
             operation: "config",
             status,
         };
-        assert_eq!(forge_of(status, b""), Err(ConfigError::Host(failed)));
+        assert_eq!(said(status, b""), Err(ConfigError::Host(failed)));
+    }
+
+    // REQ-FORGE-005, DECISIONS D100 point 4: the key of the remote comes before the other, wherever each stands. That of another
+    // remote says nothing, nor does a value that does not count.
+    #[test]
+    fn the_key_of_the_remote_comes_first() {
+        let (hub, lab) = (Setting::Forge(Forge::GitHub), Setting::Forge(Forge::GitLab));
+        let cases: [(&[u8], Said); 6] = [
+            (
+                b"local\0register.a.b.forge\ngitlab\0local\0register.forge\ngithub\0",
+                Said::OfRemote(lab),
+            ),
+            (
+                b"global\0register.a.b.forge\nnone\0local\0register.forge\ngithub\0",
+                Said::OfRemote(Setting::None),
+            ),
+            (
+                b"global\0register.a.b.forge\ngitlab\0local\0register.forge\ngithub\0",
+                Said::OfAll(hub),
+            ),
+            (
+                b"local\0register.forge\nhunter2\0local\0register.a.b.forge\ngitlab\0",
+                Said::OfRemote(lab),
+            ),
+            (
+                b"local\0register.b.forge\nhunter2\0local\0register.A.b.forge\ngithub\0local\0register.a.forge\nnone\0",
+                Said::Nothing,
+            ),
+            (b"local\0register.\xff.forge\ngithub\0", Said::Nothing),
+        ];
+        for (printed, expected) in cases {
+            assert_eq!(said(0, printed), Ok(expected), "{expected:?}");
+        }
+        let key = "register.a.b.forge";
+        let problem = "register.a.b.forge is none of github, gitlab and none";
+        let printed = b"local\0register.a.b.forge\nhunter2\0local\0register.forge\ngithub\0";
+        let expected = Err(ConfigError::unusable(key, problem));
+        assert_eq!(said(0, printed), expected);
     }
 
     fn config(entries: &[&[u8]]) -> Result<Config, ConfigError> {
@@ -356,7 +422,7 @@ mod tests {
                 panic!("{text}");
             };
             assert_eq!(key, "register.maxTranscriptBytes");
-            assert!(problem.starts_with(key));
+            assert!(problem.starts_with(&key));
             assert!(!problem.contains("abcd"));
         }
         // The last one counts, as Git has it.
@@ -391,7 +457,7 @@ mod tests {
                 panic!("{entries:?}");
             };
             assert_eq!(key, expected);
-            assert!(problem.contains(key), "{problem}");
+            assert!(problem.contains(&key), "{problem}");
             for value in ["xyz", "REDACTED ", "xxx"] {
                 assert!(!problem.contains(value), "{problem}");
             }

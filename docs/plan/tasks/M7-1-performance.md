@@ -31,5 +31,8 @@ Must not change: any product crate (a number that misses its bound goes into the
 3. The report in the repository comes from a run the report itself calls quiet, or says plainly that no quiet run was possible and gives the load.
 4. `scripts/gate fast` passes; the gate does not run the measurements.
 
+## After the first pass (2026-12-28)
+The program and the fixture are landed. Owed: the run on a quiet machine, and the measurements of commands that landed since (`stats`, `export`, `purge`, `scan`, `why` with many sub-agents, `learn_all`), at the close of M7.
+
 ## Out of scope
 Changing the product to meet a bound. Linux numbers (M7-4). A benchmark in CI.
