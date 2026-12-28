@@ -338,6 +338,14 @@ pub const KIND: Opt = Opt {
     summary: "Only entries of this kind: prompt, tool or response",
 };
 
+/// Lets `transcript` use the network, which nothing else does for a transcript.
+pub const FETCH: Opt = Opt {
+    name: "--fetch",
+    value: None,
+    repeats: false,
+    summary: "Ask the remotes for it when it is not here",
+};
+
 /// One of several states of a session.
 pub const SNAPSHOT: Opt = Opt {
     name: "--snapshot",
@@ -733,13 +741,14 @@ pub const COMMANDS: &[Command] = &[
         is_daily: true,
         summary: "Print a session",
         positionals: &[SESSION],
-        options: &[FORM, KIND, SNAPSHOT],
+        options: &[FORM, KIND, SNAPSHOT, FETCH],
         json: true,
         help: &[
             "Prints the whole session: its facts, then every prompt, tool call and response. Secrets were replaced when it was recorded. --json is the same as --format json.",
             "A session is named by its key, which is the agent, a colon and the agent's own ID (my-agent:run_42), or by at least 8 digits of its session ID.",
             "It prints a whole session or nothing. When there is no transcript to print, because it is not in this clone, was never captured or was purged, the message says which and what to do, and the exit status is 2. '{program} show' and '{program} sessions' print what is known of such a session.",
-            "It first records what the hooks have queued, for which it waits a moment when another gitregister command is at work. Beside that it only reads.",
+            "It first records what the hooks have queued, for which it waits a moment when another gitregister command is at work. Beside that it only reads, unless --fetch is given.",
+            "A session that only others captured is not here. --fetch gets this one from a remote that '{program} fetch' reads, checks it against the ledger and keeps it apart: it is never sent on. A transcript that is here needs no network. On a file system without locks --fetch gets nothing, because a purge could not be kept out.",
         ],
     },
     Command {

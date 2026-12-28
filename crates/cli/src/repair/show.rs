@@ -18,7 +18,9 @@ pub fn answer(steps: &[Step]) -> Answer {
             Json::Array(steps.iter().map(json).collect()),
         )],
         page: None,
+        warning: None,
         notes: Vec::new(),
+        git: Vec::new(),
         problem: (remaining > 0).then(|| {
             format!(
                 "{} {verb} that 'repair' cannot put right. The output says what to do about each.",

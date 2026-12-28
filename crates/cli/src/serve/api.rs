@@ -109,8 +109,10 @@ pub fn session(
         form: Form::Json,
         kinds: Kinds::ALL,
         snapshot: None,
+        // The viewer uses no network.
+        fetch: false,
     };
-    let answer = transcript::run(machine, &asked, program);
+    let answer = transcript::here(machine, &asked, program);
     // One without a page and without a document has nothing but a failure to tell.
     if let (None, true, Some(problem)) = (&answer.page, answer.json.is_empty(), &answer.problem) {
         return Err(Problem::Unavailable(problem.clone()));

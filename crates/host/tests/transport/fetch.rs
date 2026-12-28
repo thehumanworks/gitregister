@@ -161,6 +161,159 @@ fn a_ref_that_changed_since_the_look_is_told_apart() {
     });
 }
 
+// REQ-SYNC-005, REQ-SYNC-007, DECISIONS D93: Git brings what the ref has now. That the store had the commit of the look before, or
+// that the code repository has it, says nothing about what was brought, so the caller looks again.
+#[test]
+fn a_commit_that_was_here_before_is_not_taken_for_what_came() {
+    each_git(|program| {
+        for name in [session('7'), RemoteRef::ledger()] {
+            let field = Field::new(program, "sha1");
+            let (mut a, mut b) = (field.clone("a"), field.clone("b"));
+            let one = a.commit(&[("one", "1\n")], &[]);
+            // One that replaced it, and one that continues it.
+            let nexts = [
+                a.commit(&[("one", "2\n")], &[]),
+                a.commit(&[("one", "1\n"), ("two", "2\n")], &[&one]),
+            ];
+            let points = |to: &CommitId| {
+                crate::git(&field.remote, &["update-ref", name.as_str(), to.as_str()]);
+            };
+            for next in [&one, &nexts[0], &nexts[1]] {
+                let change = Change::write(session('8'), next.clone(), None);
+                assert_eq!(a.push_one(change), End::Taken);
+                let gone = Change::delete(session('8'), next.clone()).unwrap();
+                points(next);
+                assert_eq!(a.push_one(gone), End::Taken);
+            }
+            // In the store.
+            points(&one);
+            assert_eq!(b.fetch(&name, &one, None), Ok(Fetched::Whole));
+            assert_eq!(b.fetch(&name, &one, None), Ok(Fetched::Whole));
+            for next in &nexts {
+                points(next);
+                assert_eq!(b.fetch(&name, &one, None), Ok(Fetched::Moved));
+                assert_eq!(b.fetch(&name, next, None), Ok(Fetched::Whole));
+                b.assert_whole(next);
+            }
+            // In the code repository alone.
+            let mut c = field.clone("c");
+            points(&one);
+            let by_hand = format!("{}:refs/byhand/one", name.as_str());
+            crate::git(&c.code, &["fetch", "-q", "origin", &by_hand]);
+            points(&nexts[0]);
+            assert_eq!(c.fetch(&name, &one, None), Ok(Fetched::Moved));
+            points(&one);
+            assert_eq!(c.fetch(&name, &one, None), Ok(Fetched::Whole));
+            c.assert_whole(&one);
+        }
+    });
+}
+
+// REQ-SYNC-006, REQ-SYNC-007, DECISIONS D93: what the model `sharing/OnDemand.tla` takes from Git (the report of its third round, section
+// 2). By its ID Git brings a commit or fails, whatever the ref has by then: with protocols 0 and 1 the remote refuses one that no
+// ref has any more, with protocol 2 only when it has thrown the objects away. This fails when a Git changes its mind.
+#[test]
+fn a_fetch_by_id_brings_that_commit_or_fails() {
+    each_git(|program| {
+        for format in ["sha1", "sha256"] {
+            let field = Field::new(program, format);
+            let name = session('7');
+            let make = |text: &str, parents: &[&CommitId]| {
+                crate::make_commit(&field.remote, &[("one", text)], parents)
+            };
+            let (one, other) = (make("1\n", &[]), make("2\n", &[]));
+            let child = make("3\n", &[&one]);
+            let points = |to: Option<&CommitId>| {
+                let delete = ["update-ref", "-d", name.as_str()];
+                match to {
+                    Some(to) => git(&field.remote, &["update-ref", name.as_str(), to.as_str()]),
+                    None => git(&field.remote, &delete),
+                }
+            };
+            for protocol in ["0", "1", "2"] {
+                let clone = |kind: &str| {
+                    let clone = field.clone(&format!("{kind}-{protocol}"));
+                    git(&clone.code, &["config", "protocol.version", protocol]);
+                    // A branch with the ID for its name leads to something else.
+                    git(&clone.code, &["branch", one.as_str(), "HEAD"]);
+                    clone
+                };
+                let holds = |clone: &crate::Clone, id: &CommitId| {
+                    let ids = git(
+                        &clone.layout.store(),
+                        &[
+                            "cat-file",
+                            "--batch-all-objects",
+                            "--batch-check=%(objectname)",
+                        ],
+                    );
+                    ids.contains(id.as_str())
+                };
+                points(Some(&one));
+                let mut same = clone("same");
+                let before = same.footprint();
+                assert_eq!(same.fetch_commit(&name, &one), Ok(Fetched::Whole));
+                same.assert_whole(&one);
+                assert_same(&before, &same.footprint());
+                // One that is below the ref, one that it has no more, and one when it is gone.
+                for (now, ended) in [
+                    (Some(&child), Fetched::Moved),
+                    (Some(&other), Fetched::Moved),
+                    (None, Fetched::Missing),
+                ] {
+                    points(now);
+                    let mut moved = clone(&format!(
+                        "moved-{:.4}",
+                        now.map_or("gone", |now| now.as_str())
+                    ));
+                    let is_given = protocol == "2";
+                    let expected = if is_given { Fetched::Whole } else { ended };
+                    let told = format!("{format} {protocol} {now:?}");
+                    assert_eq!(moved.fetch_commit(&name, &one), Ok(expected), "{told}");
+                    assert_eq!(holds(&moved, &one), is_given, "{told}");
+                    // What the ref has did not come.
+                    assert!(!now.is_some_and(|now| holds(&moved, now)), "{told}");
+                }
+                // What is here whole is asked of nobody: in the store, and among the code.
+                points(Some(&one));
+                let code = clone("code");
+                let by_hand = format!("{}:refs/kept/one", name.as_str());
+                git(&code.code, &["fetch", "-q", "origin", &by_hand]);
+                for mut here in [same, code] {
+                    git(
+                        &here.code,
+                        &["remote", "set-url", "origin", &field.at("nowhere")],
+                    );
+                    assert_eq!(here.fetch_commit(&name, &one), Ok(Fetched::Whole));
+                    here.assert_whole(&one);
+                }
+                // Where the code repository has a part of it, everything comes.
+                points(Some(&child));
+                for (kind, option) in [("shallow", "--depth=1"), ("partial", "--filter=blob:none")]
+                {
+                    let mut part = clone(kind);
+                    let by_hand = ["fetch", "-q", option, "origin", &by_hand];
+                    git(&part.code, &by_hand);
+                    assert_eq!(
+                        part.fetch_commit(&name, &child),
+                        Ok(Fetched::Whole),
+                        "{kind}"
+                    );
+                    part.assert_whole(&child);
+                }
+            }
+            // The remote has thrown it away.
+            points(None);
+            git(&field.remote, &["prune", "--expire=now"]);
+            for protocol in ["0", "1", "2"] {
+                let mut late = field.clone(&format!("late-{protocol}"));
+                git(&late.code, &["config", "protocol.version", protocol]);
+                assert_eq!(late.fetch_commit(&name, &one), Ok(Fetched::Missing));
+            }
+        }
+    });
+}
+
 // REQ-SYNC-009, REQ-NFR-009: that a remote gives no answer is a result of its own.
 #[test]
 fn a_remote_that_gives_no_answer_says_why() {

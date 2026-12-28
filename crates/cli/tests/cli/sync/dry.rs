@@ -132,9 +132,11 @@ fn a_dry_run_remembers_no_connection_that_was_cut() {
     two.a.did("codex:1", "one", 1, "HEAD");
     two.sync(&two.a, &[], 0);
     let (cut, seen) = (two.b.dir.at("cut"), two.b.dir.at("seen"));
+    let at = two.b.dir.at("at");
     // The look, the ledger, and then the transcript.
+    fs::write(&at, "3").unwrap();
     let script = format!(
-        "echo x >> '{seen}'; [ $(wc -l < '{seen}') -eq 3 ] && exit 1\nexec git-upload-pack \"$@\""
+        "echo x >> '{seen}'; [ $(wc -l < '{seen}') -eq $(cat '{at}') ] && exit 1\nexec git-upload-pack \"$@\""
     );
     two.b.script(&cut, &script);
     git(&two.b.code, &["config", "remote.origin.uploadpack", &cut]);
@@ -142,8 +144,11 @@ fn a_dry_run_remembers_no_connection_that_was_cut() {
     let one = two.sync(&two.b, &["--dry-run"], 2);
     assert_eq!(text(&one, "published"), "not tried");
     assert_eq!((state(&two, &two.b), two.b.error()), (before, None));
+    // The dry run left the commit of the ledger in the store, so the run looks once more when it has fetched it (DECISIONS D93).
+    fs::write(&at, "4").unwrap();
     fs::remove_file(&seen).unwrap();
-    two.sync(&two.b, &[], 2);
+    let one = two.sync(&two.b, &[], 2);
+    assert_eq!(ends(&one), as_ends("merged", "not tried"), "{one:?}");
     assert_eq!(two.b.error(), Some("incomplete"));
 }
 
