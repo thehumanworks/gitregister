@@ -1,6 +1,6 @@
 //! What a command gives back, and the one place that prints it.
 
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::io::{self, ErrorKind, Write};
 
 use register_adapters::{Entry, write_filtered_view};
@@ -93,11 +93,13 @@ pub fn integer(number: u64) -> Json {
 }
 
 /// Prints an answer as text or as one JSON document, and gives the exit status of the program. A reader that has gone
-/// ends the program quietly.
+/// ends the program quietly, and turns no failure into a success.
 pub fn print(mut answer: Answer, as_json: bool, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+    let mut error = None;
     if as_json {
         if let Some(problem) = &answer.problem {
             let problem = Json::String(problem.clone());
+            error = Some(Safe::json(&problem));
             answer.json.push(("error".to_string(), problem));
         }
         answer.lines = vec![Safe::json(&Json::Object(answer.json))];
@@ -106,11 +108,15 @@ pub fn print(mut answer: Answer, as_json: bool, out: &mut dyn Write, err: &mut d
     // When standard error is closed, the exit status still tells.
     let _ = write_lines(&Vec::from_iter(answer.warning.iter().map(message)), err);
     let written = match answer.page {
-        Some(page) => write_page(page, out),
+        Some(page) => write_page(page, error, out),
         None => write_lines(&answer.lines, out),
     };
     match written {
-        Err(error) if error.kind() == ErrorKind::BrokenPipe => return Status::Done as u8,
+        Err(error) if error.kind() == ErrorKind::BrokenPipe => {
+            if answer.status == Status::Done {
+                return Status::Done as u8;
+            }
+        }
         Err(error) => {
             let problem = format!(
                 "cannot write the output: {}. Check the place that it goes to, and run the command again.",
@@ -130,7 +136,11 @@ pub fn print(mut answer: Answer, as_json: bool, out: &mut dyn Write, err: &mut d
 
 /// The place where a page is written. It takes a session in one of its forms and nothing else, so everything on it was
 /// written by `render`.
-pub struct Sheet<'o>(Pieces<'o>);
+pub struct Sheet<'o> {
+    pieces: Pieces<'o>,
+    /// What the command could not do beside the page. The JSON form says it itself.
+    error: Option<Safe>,
+}
 
 impl Sheet<'_> {
     /// Writes a session. `entries` are those of the whole stored transcript, whatever `kinds` says: those of other kinds
@@ -146,7 +156,7 @@ impl Sheet<'_> {
         kinds: Kinds,
         started: Option<u64>,
     ) -> fmt::Result {
-        let out = &mut self.0;
+        let out = &mut self.pieces;
         let entries = Some(entries);
         match form {
             Form::Text { has_colour } => {
@@ -164,15 +174,17 @@ impl Sheet<'_> {
                 let is_shown = |entry: &Entry| kinds.contains(entry.kind);
                 let (manifest, links) = (session.manifest, session.links);
                 let mut json = JsonText::new(out);
+                let mut first = String::from("{");
+                if let Some(error) = &self.error {
+                    write!(first, "\"error\":{},", error.as_str())?;
+                }
                 if is_older {
                     // A snapshot ID is hexadecimal digits.
                     let snapshot = manifest.snapshot_id().as_str();
-                    let first = format!("{{\"current\":false,\"snapshot\":\"{snapshot}\",");
-                    let mut json = Members::after(&first, &mut json)?;
-                    write_filtered_view(manifest, links, entries, is_shown, &mut json)?;
-                } else {
-                    write_filtered_view(manifest, links, entries, is_shown, &mut json)?;
+                    write!(first, "\"current\":false,\"snapshot\":\"{snapshot}\",")?;
                 }
+                let mut json = Members::after(&first, &mut json)?;
+                write_filtered_view(manifest, links, entries, is_shown, &mut json)?;
                 fmt::Write::write_char(out, '\n')
             }
         }
@@ -186,7 +198,7 @@ struct Members<'o, W> {
 }
 
 impl<'o, W: fmt::Write> Members<'o, W> {
-    /// `first` is the start of an object, up to the comma after its last member.
+    /// `first` is the start of an object: its brace, and each member before with a comma.
     fn after(first: &str, out: &'o mut W) -> Result<Members<'o, W>, fmt::Error> {
         out.write_str(first)?;
         Ok(Members {
@@ -238,17 +250,18 @@ impl fmt::Write for Pieces<'_> {
     }
 }
 
-fn write_page(page: Page, out: &mut dyn Write) -> io::Result<()> {
-    let mut sheet = Sheet(Pieces {
+fn write_page(page: Page, error: Option<Safe>, out: &mut dyn Write) -> io::Result<()> {
+    let pieces = Pieces {
         out,
         waiting: String::new(),
         error: None,
-    });
-    let written = page(&mut sheet).and_then(|()| sheet.0.pass_on());
-    match (written, sheet.0.error) {
+    };
+    let mut sheet = Sheet { pieces, error };
+    let written = page(&mut sheet).and_then(|()| sheet.pieces.pass_on());
+    match (written, sheet.pieces.error) {
         (_, Some(error)) => Err(error),
         (Err(fmt::Error), None) => Err(ErrorKind::Other.into()),
-        (Ok(()), None) => sheet.0.out.flush(),
+        (Ok(()), None) => sheet.pieces.out.flush(),
     }
 }
 

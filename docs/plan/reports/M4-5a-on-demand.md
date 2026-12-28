@@ -1,6 +1,76 @@
 PACKET: M4-5a-on-demand
-STATUS: done (round 4; round 5, the merge that was cut, comes after `M4-7`)
+STATUS: done (round 4 and a second pass; round 5, the merge that was cut, comes after `M4-7`)
 REQS: REQ-SYNC-007 (the part on demand), REQ-QUERY-005, REQ-QUERY-009, REQ-PRIV-002, REQ-SYNC-006, REQ-NFR-009
+
+# Second pass
+
+A new look at the committed change, without this report, by an implementer with a fresh context. Six faults are corrected. **I found no way in which a purged, scrubbed or refused transcript is printed or gets a ref.** One fault let refused content stay in the store for longer than it had to, without a ref: when its removal had failed and the next remote served the transcript (number 3). The others are in what the command says and in who can read what it fetched.
+
+## What was found and corrected
+
+| | Fault | Now |
+|---|---|---|
+| 1 | **`why` did not read a fetched transcript.** After `transcript X --fetch` it still said "transcript not here" and advised the same command again. It read only what this clone captured itself | It takes the clone's own copy as before. Without a whole one it looks where `transcript` looks. The answers for a session that is damaged, newer or not here are the same as before |
+| 2 | **An error at a later step hid what earlier steps had to say.** With `--snapshot` of a state that the fetched ledger had just replaced, or with the lock busy at the second remote, the sentence "may still be in the store", the notes and Git's words were lost | They are said with every error |
+| 3 | **"May still be in the store" was said when it was no longer true.** A removal that failed at one remote was reported, with status 2, although a later one had cleaned the store. When the next remote served the transcript, no later removal was tried, so the refused content did stay | The last removal decides. A removal that failed is tried again before a transcript is accepted from the next remote |
+| 4 | **`--json` with status 2 had no `error` beside a printed transcript**, against ARCHITECTURE section 7.5. Without a transcript, `error` lacked the sentence about what is left and the one about an unfinished purge | `error` is there, once, with all of it |
+| 5 | **A closed pipe turned status 2 into 0** (`transcript X --fetch \| head`), and the sentence about what is left was not printed. Section 7.5 forbids that | `print` ends quietly only when the status is 0. This holds for every command, because the rule is in one place |
+| 6 | **Digits were looked up again after the fetch.** When the ledger that came had another session with the same eight digits, the command failed although it had the transcript | The session found at the start is kept |
+
+One sentence changed too. With a store that cannot be written the command said "nothing was fetched" and then "what was fetched ... may still be in the store". It now says that the store could not be cleaned, and so what was fetched and is not kept may still be there.
+
+## What changed
+
+| File | Change |
+|---|---|
+| `crates/cli/src/why/search.rs` | `transcript` only: fault 1. Allowed by the architect for this pass |
+| `crates/cli/src/transcript/bring.rs` | `Told` collects over all remotes what is to be said; it replaces `Brought`, which was made anew for each. The steps are the same but for the removal of fault 3. 402 lines, from 417 |
+| `crates/cli/src/transcript/fetch.rs` | The questions are in `ask`; `fetch` adds what is left, at one place, to whatever came of them |
+| `crates/cli/src/output.rs` | The page of a transcript gets the `error`; faults 4 and 5 |
+| `crates/cli/tests/cli/transcript/undone.rs` (new), `why.rs`, `transcript.rs` | Seven tests and one. `world` is `pub` for `why.rs` |
+
+`receive.rs`, `taken.rs`, `core` and `host` were not touched.
+
+## Evidence
+
+- gate: `RESULT: PASS` (`scripts/gate fast`, Linux, after the last edit of code and tests)
+- `cli`, filters `why::` and `transcript::`: 96 passed. Before the last two tests and the new sentence, also `outcome:: drain::readers log:: verify:: doctor:: fetch:: serve::`; the gate ran all of them on the last state.
+
+| Test | Fault | Red |
+|---|---|---|
+| `a_transcript_that_came_from_a_remote_is_read` (`why.rs`) | 1 | with the old `search.rs`: "transcript not here". Its first run failed for a mistake in the test and proves nothing |
+| `an_error_after_a_remote_was_asked_hides_nothing` | 2 | before the change; again with the error passed straight on |
+| `what_was_removed_later_is_not_said_to_be_left` | 3 | before the change; again without the second removal |
+| `what_is_left_is_said_beside_a_transcript` | 4, 5 | before the change (no `error`); again without the member, and with the old rule for a closed pipe |
+| `what_is_left_is_in_the_error_without_a_transcript` | 4 | before the change |
+| `digits_name_the_same_session_after_the_fetch` | 6 | before the change; again with the digits |
+| `what_is_left_of_a_ledger_that_is_refused_is_said`, `a_purge_that_came_and_is_not_finished_is_said` | none, two holes in the tests | Two breaks were green at first: the result of the removal after a refused ledger thrown away, and unfinished purges not told. Each is red now |
+
+Each break was made in one line, and the files were compared by SHA-256 after they were put back.
+
+## Looked at and found right
+
+- **Other readers of content.** Only `why` had the gap. `transcript`, `show`, `sessions`, `status` and the viewer look at what was fetched too. These read this clone's own content on purpose: `purge/here.rs`, `repair/captures.rs`, `sync/trees.rs`, `sync/there.rs`, `import/tree.rs`, `drain/view.rs`, `drain/look/facts.rs`, and `older` in `transcript.rs`.
+- **All callers of `Seen`.** Only `ledger` and session refs exist, and a `Seen` from no look says nothing of either. An ordinary `fetch` takes the `purging/` file away (there is a test).
+- **The steps against the model.** The extra removal of fault 3 is the model's removal at the end of a try, done once more. The model has no removal that fails.
+- **By hand**, with the built binary in `mktemp -d` repositories. SHA-1 and the variables with Git 2.56.1 were tried with the binary from before this pass; everything else with the new one:
+  - SHA-1 and SHA-256 with Git 2.56.1, SHA-256 with 2.34.8; protocols 0 and 2.
+  - `transfer.fsckObjects`, `fetch.prune`, `tagOpt --tags`, `writeCommitGraph`; shallow, partial and `--reference` clones.
+  - A remote's name with a dot, and addresses with quotes, spaces, `$`, `%41` and `ü`.
+  - 16 `GIT_*` variables with both Gits. 12 change nothing with 2.34.8, and 11 with 2.56.1, where `GIT_QUARANTINE_PATH` makes the command fail. `GIT_NAMESPACE`, `GIT_PROTOCOL_FROM_USER=0` and `GIT_ALLOW_PROTOCOL=https` end with status 2 and a reason. `GIT_OBJECT_DIRECTORY` with a path that does not exist gives "is not in a Git repository", which is wrong; it comes from how every command finds its repository, so I left it.
+  - Control bytes, C1, bidi and invalid UTF-8 in a remote's words: escaped on standard error, absent from `--json`.
+  - Eight commands at once for two sessions: all status 0, two refs, nothing without a ref, no lock file of Git left.
+  - A lock held for long: status 2 after 10 seconds, "another gitregister command is running".
+  - `objects` or the store without write permission, and a full disk of 2 MiB: status 2, nothing of the transcript left, and the next run works.
+
+## What stays open
+
+- **"Run the command again" does not always help.** When one remote's transcript was refused, the store could not be cleaned, and another remote then served the transcript, a second run finds it here and removes nothing. No command exists that only cleans the store; a later purge does it. The sentence is true, its advice is not enough.
+- `FORMATS` section 8 does not say that the document of a printed transcript can have `error`. Section 7.5 does for every command. One clause there would settle it.
+- A damaged copy of this clone's own is never healed by `--fetch`: `transcript` says that it is damaged and asks nobody.
+- When the ref or the remote's ledger moved before anything was fetched, the store is cleaned all the same. That is slow and harmless.
+- On a full disk `error` says only that the commit could not be fetched. Git's "No space left on device" is on standard error.
+- The end-to-end tests, the full gate, a real forge and macOS were not run in this pass. Of the end-to-end tests only `a_closed_pipe_ends_a_command_quietly` ran, because fault 5 is about it: it passes.
 
 # Round 4: the fetch names the commit, a second look, and a tombstone that nobody asked about
 
@@ -121,7 +191,7 @@ After Anna's purge of `run-7` and Ben's `sync`, `--fetch` says "was purged at" a
 - `a_merge_that_was_cut_since_the_look_is_ended_in_the_hold` and its code: round 5, after `M4-7`.
 - D93 point 7: what a remote sends beside the commit that was asked for can stay.
 - `scrub` is not covered by this text.
-- A second `transcript --fetch` of the same session at the same time (M7-5 item 121).
+- A second `transcript --fetch` of the same session at the same time (M7-5 item 121). (The second pass tried eight at once by hand; there is no test.)
 - Only a local path and `file://` were tried, no forge (M7-5 item 122).
 - With protocol 0, a ref that is away at the fetch and back at the look after it gives "could not fetch … although it is there", also when a tombstone came meanwhile. Nothing is kept. Packet point 4 asks for the ref alone there.
 - The tests leave out, as not this command's, objects of a newer ledger that came with a fetch of the ledger by its name.
@@ -503,7 +573,7 @@ The script and both outputs are `trial.sh`, `trial-new.txt` and `trial-old.txt` 
 ## Not done / known gaps
 
 - The `here` note for a scrubbed session (decision 1).
-- I rely on the result of the removal routine: `Bringing::remove` in `bring.rs` calls `remove_unreferenced` and then `unreached`. When either reports something, the command says that what was fetched "may still be in the store of this clone", with the routine's reason, and ends with status 2, also when another remote then served the transcript. The copy has rounds 1 to 4 of the purge. The behaviour of D89 and D90 without locks was not tried.
+- I rely on the result of the removal routine: `Bringing::remove` in `bring.rs` calls `remove_unreferenced` and then `unreached`. When either reports something, the command says that what was fetched "may still be in the store", with the routine's reason, and ends with status 2, also when another remote then served the transcript. (Since the second pass: only when the last removal of the command failed too, and `error` has it as well.) The copy has rounds 1 to 4 of the purge. The behaviour of D89 and D90 without locks was not tried.
 - `receive` asks for the pattern of all session refs in its one `ls-remote`, not for two names. I called it as it is.
 - `crates/host/src/store_io/session.rs` has 412 lines and `crates/cli/src/status/show.rs` 437, over the guide of about 400.
 - No real network remote was used.

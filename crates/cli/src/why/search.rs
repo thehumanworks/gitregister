@@ -166,22 +166,28 @@ fn transcript(
     current: &Current,
 ) -> Result<Result<Vec<u8>, Content>, StoreError> {
     let mut store = open(machine, layout);
-    let read = match store.read_session(key) {
+    let own = match store.read_session(key) {
         Ok(Some(manifests)) => store.read_transcript(&manifests, &current.shown),
         Ok(None) => Ok(None),
         Err(error) => Err(error),
+    };
+    // Nearly always this clone captured it itself, and then no other transcript is read. Else a remote can have served it.
+    let is_enough = match &own {
+        Ok(transcript) => transcript.is_some(),
+        Err(error) => !error.is_about_content(),
+    };
+    let read = match is_enough {
+        true => own,
+        false => store
+            .read_shown_content(key, &current.shown)
+            .map(|content| Some(content?.transcript()?.to_vec())),
     };
     match read {
         Ok(transcript) => Ok(transcript.ok_or(Content::NotHere)),
         Err(StoreError::Session { error, .. }) if error.problem == SessionTreeProblem::Newer => {
             Ok(Err(Content::Newer))
         }
-        Err(
-            StoreError::Session { .. }
-            | StoreError::SessionCommit { .. }
-            | StoreError::TooLarge { .. }
-            | StoreError::Damaged { .. },
-        ) => Ok(Err(Content::Damaged)),
+        Err(error) if error.is_about_content() => Ok(Err(Content::Damaged)),
         Err(error) => Err(error),
     }
 }
