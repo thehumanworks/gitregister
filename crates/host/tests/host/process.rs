@@ -164,7 +164,7 @@ fn a_detached_process_has_no_streams_and_a_group_of_its_own() {
         [ -e go ] || echo waited for > out
         null=; for fd in 0 1 2; do [ /dev/fd/$fd -ef /dev/null ] && null=\"$null $fd\"; done
         echo $null >> out
-        kill -s 0 -- -$$ && echo leader >> out
+        { kill -s 0 -- -$$ || kill -s 0 -$$; } && echo leader >> out # busybox: without the `--`
         pwd >> out; echo \"$1\" >> out; echo end >> out";
     let mut host = host(dir.path());
     host.spawn_detached(&["-c", script, "sh", "an argument; $x"])

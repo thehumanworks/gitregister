@@ -4,7 +4,7 @@ use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
 
-use super::{HOOKS, World, lines, read};
+use super::{HOOKS, World, for_bash, lines, read};
 use crate::doctor::expect;
 use crate::git;
 
@@ -92,10 +92,7 @@ fn a_hook_keeps_its_arguments_and_its_input() {
             &["init", "--hooks", "files"],
         ));
     }
-    cases.push((
-        "#!/usr/bin/env bash".to_string(),
-        &["init", "--hooks", "files"],
-    ));
+    cases.push((for_bash(), &["init", "--hooks", "files"]));
     std::thread::scope(|scope| {
         for (first, args) in &cases {
             scope.spawn(move || {

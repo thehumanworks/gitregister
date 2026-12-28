@@ -93,11 +93,7 @@ fn output(command: &mut Command, input: &[u8], what: &str) -> Output {
 
 /// Sends a signal to every process of a group, and says whether there is one. The signal `0` only asks.
 fn signal(group: u32, name: &str) -> bool {
-    let kill = format!("kill -s {name} -- -{group} 2>/dev/null");
-    let done = Command::new("/bin/sh")
-        .envs([support::ceiling()])
-        .args(["-c", &kill])
-        .status();
+    let done = running::kill(name, &format!("-{group}")).status();
     done.unwrap().success()
 }
 
