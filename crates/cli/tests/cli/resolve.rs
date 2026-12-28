@@ -10,6 +10,7 @@ use register_host::Output;
 use crate::disturbed::Disturbed;
 use crate::import::EXAMPLE;
 use crate::machines::{With, Writes, printed, watched};
+use crate::random::{Rng, check};
 use crate::recorded::{key, linked, tombstone};
 use crate::{Fixture, Ran, git, real, run_on, write};
 
@@ -623,7 +624,8 @@ fn the_search_ends_when_git_fails_too_often() {
                 .unwrap()
         };
         let failed = count("Git makes no patch of the change");
-        assert!(failed <= MOST, "{failed}");
+        // As the words say.
+        assert!((MOST / 2..=MOST).contains(&failed), "{failed}");
         // Those that change nothing are among them when their files were not listed.
         let rest = count(NOT_LOOKED_AT);
         let linked = if command == FILES { 1_201 } else { all.len() };
@@ -668,9 +670,14 @@ fn a_refused_setting_is_told_from_damaged_commits() {
         ("color.diff.meta", "bad"),
     ] {
         git(&fixture.code, &["config", key, value]);
-        let [files, patches] = refused_everything(&fixture);
-        // A failure, and the question whether Git refuses to start. `cat-file` can have said it already.
-        assert!(files <= 2 && patches == 0, "{key}: {files} {patches}");
+        // In a partial clone a directory can be missing, and that is not why.
+        for is_partial in ["false", "true"] {
+            fixture.configure("remote.origin.promisor", is_partial);
+            let [files, patches] = refused_everything(&fixture);
+            // A failure, and the question whether Git refuses to start. `cat-file` can have said it already.
+            assert!(files <= 2 && patches == 0, "{key}: {files} {patches}");
+        }
+        fixture.configure("remote.origin.promisor", "false");
         git(&fixture.code, &["config", "--unset", key]);
     }
     // And this one when it makes the patch of a file.
@@ -701,6 +708,15 @@ fn one_damaged_commit_is_no_refusal() {
             assert_eq!(ran.out.matches(&original).count(), 2 * found, "{command}");
         }
     }
+    // One that changes nothing has nothing to compare, so it does not matter that Git fails on each of the others.
+    git(
+        &fixture.code,
+        &["commit", "-q", "--allow-empty", "-m", "Empty"],
+    );
+    let mut machine = watched(real(&fixture.code));
+    machine.broken = Some((FILES, [damaged, original].into()));
+    let ran = run_on(&["resolve", "HEAD", "--json"], &mut machine);
+    assert!(ran.out.contains("\"candidatesNotSearched\":false"));
 }
 
 // REQ-NFR-009, REQ-LINEAGE-003, ARCHITECTURE section 5.7: a rebase of 1,000 commits, and Git fails on many of them and of their
@@ -742,6 +758,106 @@ fn the_commits_asked_about_use_up_no_limit_of_the_linked_ones() {
         let calls = asked(&machine, command);
         assert!(calls <= most_calls, "{command}: {calls}");
     }
+}
+
+// REQ-NFR-005, REQ-NFR-009, REQ-LINEAGE-003, FORMATS section 8: whichever commits Git fails on, and however much of an answer there
+// is room for, each other commit gets its original, and what could not be compared is said, by the commit and in all.
+#[test]
+fn whatever_git_fails_on_nothing_else_is_missed() {
+    const COUNT: usize = 12;
+    let fixture = Fixture::with_store("sha1");
+    let has_change = |number: usize| number % 4 != 3;
+    let mut stream = String::new();
+    for branch in ["old", "new"] {
+        stream += &format!("reset refs/heads/{branch}\n");
+        for number in 0..COUNT {
+            stream += &format!(
+                "commit refs/heads/{branch}\ncommitter A <a@example.com> {number} +0000\ndata 3\n{branch}"
+            );
+            if has_change(number) {
+                let name = number % 3;
+                stream += &format!("M 644 inline {name}\ndata <<END\n{number}\nEND\n");
+            }
+            stream += "\n";
+        }
+    }
+    let args = ["fast-import", "--quiet"];
+    crate::plant::git_with(&fixture.code, &args, stream.as_bytes());
+    let [old, new] = ["old", "new"].map(|branch| {
+        let listed = git(&fixture.code, &["rev-list", "--reverse", branch]);
+        Vec::from_iter(listed.lines().map(str::to_string))
+    });
+    let links = old.iter();
+    let links = links.map(|id| linked(id, "codex:old", &["tool-commit"], None));
+    fixture.add(links.collect());
+
+    // The command, for how many commits its answer has room, how many are asked about, and on which of the old and the new ones
+    // it fails.
+    let generate = |rng: &mut Rng, size: usize| {
+        let command = *rng.pick(&[FILES, PATCHES]);
+        let room = 1 + rng.below(2 * COUNT);
+        let count = 1 + rng.below(COUNT - 1);
+        let broken = [(); 2].map(|()| {
+            let numbers = 0..COUNT;
+            Vec::from_iter(numbers.filter(|_| rng.below(COUNT) < size))
+        });
+        (command, room, count, broken)
+    };
+    let holds = |(command, room, count, broken): &(&'static str, usize, usize, [Vec<usize>; 2])| {
+        let [bad_old, bad_new] = broken;
+        let mut machine = watched(real(&fixture.code));
+        machine.too_large = Some((*command, *room));
+        let bad = bad_old.iter().map(|at| &old[*at]);
+        let bad = bad.chain(bad_new.iter().map(|at| &new[*at]));
+        machine.broken = Some((*command, bad.cloned().collect()));
+        let range = format!("new~{count}..new");
+        let ran = run_on(&["resolve", &range, "--json"], &mut machine);
+        assert_eq!((ran.status, ran.err.as_str()), (0, ""));
+
+        let asked = COUNT - count..COUNT;
+        let is_file = *command == FILES;
+        let is_path_of =
+            |one: usize, other: usize| has_change(one) && has_change(other) && one % 3 == other % 3;
+        // Those among the old ones that Git is asked about, and whether it made nothing of any commit.
+        let is_given = |number: usize| is_file || asked.clone().any(|one| is_path_of(one, number));
+        let is_new_given = |number: &usize| is_file || has_change(*number);
+        let given_old = Vec::from_iter((0..COUNT).filter(|number| is_given(*number)));
+        let given_new = Vec::from_iter(asked.clone().filter(is_new_given));
+        let is_made = |given: &[usize], bad: &[usize]| {
+            let mut made = given.iter().filter(|number| !bad.contains(number));
+            made.any(|number| has_change(*number))
+        };
+        let has_bad = |given: &[usize], bad: &[usize]| given.iter().any(|one| bad.contains(one));
+        let is_none = !is_made(&given_old, bad_old)
+            && !is_made(&given_new, bad_new)
+            && has_bad(&given_old, bad_old)
+            && has_bad(&given_new, bad_new);
+        let json = ran.json();
+        assert_eq!(
+            json.get("candidatesNotSearched"),
+            Some(&Json::Bool(is_none))
+        );
+
+        let commits = json.get("commits").unwrap().as_array().unwrap();
+        assert_eq!(commits.len(), *count);
+        // The last one is the first of the answer.
+        for (number, one) in asked.clone().rev().zip(commits) {
+            let is_bad = bad_new.contains(&number) && is_new_given(&number);
+            let candidates = one.get("candidates").unwrap().as_array().unwrap().iter();
+            let found = candidates.map(|one| one.get("origin").and_then(Json::as_str).unwrap());
+            let is_found = has_change(number) && !is_bad && !bad_old.contains(&number);
+            let expected = is_found.then_some(old[number].as_str());
+            assert_eq!(Vec::from_iter(found), Vec::from_iter(expected), "{number}");
+            // Of an old one without a list of its files nobody knows whether they are the same.
+            let mut bad = bad_old.iter();
+            let is_unsure = bad.any(|other| is_file || is_path_of(number, *other));
+            let expected = is_bad || (has_change(number) && is_unsure);
+            let says = one.get("mayBeIncomplete");
+            assert_eq!(says, Some(&Json::Bool(expected)), "{number}");
+        }
+        true
+    };
+    check(120, COUNT, generate, holds);
 }
 
 // REQ-LINEAGE-003, REQ-INST-005, ARCHITECTURE section 5.7: a commit that got its link from its message can be a candidate now, and
@@ -802,7 +918,8 @@ fn a_search_that_ended_is_not_begun_again() {
         ran.out,
         ran.err
     );
-    assert_eq!(asked(&machine, FILES), 1);
+    // And once whether Git refuses to start.
+    assert_eq!(asked(&machine, FILES), 2);
 }
 
 // REQ-LINEAGE-005, REQ-STORE-007: what was compared at the first look is not lost when a commit that is linked meanwhile is

@@ -110,6 +110,11 @@ fn a_url_is_shown_without_what_is_private() {
         ("ssh:///user%40host/x", "ssh:///host/x"),
         ("git:///user:pw@host/x", "git:///host/x"),
         ("a::https:///user:pw@host/x", "a::https:///host/x"),
+        // The same with every other scheme, with capital letters, and with a sign that curl takes for a part of the name.
+        ("HTTPS:///user:pw@host/x", "HTTPS:///host/x"),
+        ("a::HTTP:///user:pw@host/x", "a::HTTP:///host/x"),
+        ("ftp:///user:pw@host/x", "ftp:///host/x"),
+        ("https:///\\user:pw@host/x", "https:///host/x"),
         ("https:///host/x@y", "https:///host/x@y"),
         ("https:///", "https:///"),
         ("https:/user:pw@host/x", "https:host/x"),
