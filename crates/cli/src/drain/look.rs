@@ -124,6 +124,12 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
         self.view.as_ref()
     }
 
+    /// Whether the ledger says that the session was purged, as far as it was asked about it.
+    pub fn is_purged(&self, session: &SessionKey) -> bool {
+        let state = self.view.as_ref().and_then(|view| view.state(session));
+        state.is_some_and(SessionState::purged)
+    }
+
     /// What the ledger has of these commits.
     pub fn links(&mut self, commits: &[CommitId]) -> Result<Ledger, Fault> {
         self.view().ok_or(Fault::Git)?;

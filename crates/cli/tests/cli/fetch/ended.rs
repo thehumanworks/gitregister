@@ -47,7 +47,8 @@ fn interrupt_everywhere(is_first: bool, fault: Fault, words: [&str; 2]) {
     let mut machine = Disturbed::new(&pair.here.code);
     let one = pair.fetch_on(&mut machine, 0);
     let calls = machine.calls;
-    assert!((40..140).contains(&calls), "{calls}");
+    // A purge arrives: its file, a removal that asks the store, and a look at the remote after it.
+    assert!((40..280).contains(&calls), "{calls}");
     // What ends before a call has the disk of what ends after the one before it. So only a call with an input can also
     // end within.
     let every = (1..=calls).map(|at| (at, fault));

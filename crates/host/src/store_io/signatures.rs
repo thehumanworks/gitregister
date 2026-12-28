@@ -49,7 +49,7 @@ impl<H: Host> Store<'_, H> {
         from: &BTreeMap<String, CommitId>,
         accepted: &BTreeSet<CommitId>,
     ) -> Result<Result<Published, NotInLedger>, StoreError> {
-        let accepted_earlier = self.reached(accepted, from)?;
+        let accepted_earlier = self.up_to(accepted, from)?;
         let mut listed = Vec::with_capacity(heads.len());
         for (remote, head) in heads {
             let commits = match head {
@@ -65,7 +65,7 @@ impl<H: Host> Store<'_, H> {
 
     /// These commits and all before them, without what any remote leaves out: another one that has the same commits may no
     /// longer do so. One that is gone counts for nothing, and neither do all when Git cannot list them.
-    fn reached(
+    fn up_to(
         &mut self,
         commits: &BTreeSet<CommitId>,
         from: &BTreeMap<String, CommitId>,

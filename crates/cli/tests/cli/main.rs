@@ -43,6 +43,7 @@ mod pause;
 mod plant;
 mod private;
 mod processes;
+mod purge;
 #[path = "../../../core/tests/support/mod.rs"]
 mod random;
 mod ranges;
@@ -68,6 +69,7 @@ mod table;
 mod transcript;
 mod typed;
 mod verify;
+mod waiting;
 mod went;
 mod why;
 
@@ -151,15 +153,25 @@ const PATIENCE: Duration = Duration::from_secs(120);
 /// What a command of a person says when somebody else had the lock for the ten seconds that it waits (ARCHITECTURE section
 /// 5.1).
 const REFUSED: &str = "gitregister: another gitregister command is running; try again.\n";
+/// What it says before that, after the first second. The program writes it to standard error at once; a machine of a test keeps
+/// it apart from what the command prints in the end.
+const WAITS: &str = "gitregister: waiting for another gitregister command to finish, for at most 10 seconds at a time.\n";
 const TEN_SECONDS: Duration = Duration::from_millis(199 * 50);
 
 /// What a command says in the end that was run at `since` and gave `first`. While others are at work with the lock for
 /// longer than it waits, it is run again as it says, which is always safe. A machine that does much else can take that long
 /// for the work of a moment. The command has to wait its time before it says so, and has to have the lock in the end. Until
-/// then it has done nothing, so it printed nothing, or what `init` finds before it waits.
+/// then it has done nothing, so it printed nothing, or what `init` finds before it waits. That it waited is no part of what
+/// this gives.
 fn in_the_end(mut since: Instant, first: Ran, mut again: impl FnMut() -> Ran) -> Ran {
+    let without_the_wait = |mut ran: Ran| {
+        if let Some(rest) = ran.err.strip_prefix(WAITS) {
+            ran.err = rest.to_string();
+        }
+        ran
+    };
     let start = Instant::now();
-    let mut ran = first;
+    let mut ran = without_the_wait(first);
     while ran.err == REFUSED {
         assert!(since.elapsed() >= TEN_SECONDS, "it did not wait");
         assert_eq!(ran.status, 2);
@@ -169,7 +181,7 @@ fn in_the_end(mut since: Instant, first: Ran, mut again: impl FnMut() -> Ran) ->
         );
         assert!(start.elapsed() < PATIENCE, "nobody can have the lock");
         since = Instant::now();
-        ran = again();
+        ran = without_the_wait(again());
     }
     ran
 }

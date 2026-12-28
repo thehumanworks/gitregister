@@ -22,7 +22,7 @@ use crate::{DirEntry, EntryKind, HostError, Listing, Locked, Metadata};
 pub const MAX_DIR_ENTRIES: usize = 100_000;
 
 /// The name under which a new content is written. A listing leaves out every name that starts with it.
-const TEMPORARY: &str = ".gitregister.tmp";
+pub const TEMPORARY: &str = ".gitregister.tmp";
 
 /// How long a writer waits for another one in the same directory. A hook may be waiting for it.
 const PATIENCE: Duration = Duration::from_millis(250);
@@ -432,7 +432,7 @@ fn arrange(found: Vec<(OsString, EntryKind, u64)>) -> Listing {
 /// as long as the file is open, here or in a process that was given it. A request that fails for any reason but that
 /// there are no locks is an error (DECISIONS D35).
 pub(crate) fn open_lock(at: &Path) -> io::Result<(File, Locked)> {
-    open_and_lock(at, |file| request(PATIENCE, false, || file.try_lock()))
+    open_and_lock(at, |file| request(PATIENCE, None, || file.try_lock()))
 }
 
 fn open_and_lock(
@@ -486,31 +486,46 @@ pub(crate) fn probe_lock(at: &Path, path: &str) -> Result<Option<Locked>, HostEr
         Ok(_) => {}
     }
     let file = File::open(at).map_err(failed)?;
-    let locked = request(PATIENCE, false, || file.try_lock());
+    let locked = request(PATIENCE, None, || file.try_lock());
     locked.map(Some).map_err(HostError::io("lock", path))
 }
 
 /// Locks `file`, and waits a bounded time for whoever has the lock.
 pub(crate) fn lock_within(patience: Duration, file: &File) -> io::Result<Locked> {
-    request(patience, true, || file.try_lock())
+    lock_and_count(patience, file, &mut |_| {})
 }
 
-/// Asks for a lock. A request that was interrupted is made again, and with `waits` also one that came while somebody had
+/// The same, and it gives `waited` the time since the last call each time that somebody still has the lock.
+pub(crate) fn lock_and_count(
+    patience: Duration,
+    file: &File,
+    waited: &mut dyn FnMut(Duration),
+) -> io::Result<Locked> {
+    request(patience, Some(waited), || file.try_lock())
+}
+
+/// Asks for a lock. A request that was interrupted is made again, and with `waited` also one that came while somebody had
 /// the lock, both for no longer than `patience`.
 fn request(
     patience: Duration,
-    waits: bool,
+    mut waited: Option<&mut dyn FnMut(Duration)>,
     mut ask: impl FnMut() -> Result<(), TryLockError>,
 ) -> io::Result<Locked> {
     let start = Instant::now();
+    let mut counted = Duration::ZERO;
     loop {
         let answer = answer(ask());
         let is_open = match &answer {
-            Ok(locked) => waits && *locked == Locked::Busy,
+            Ok(locked) => waited.is_some() && *locked == Locked::Busy,
             Err(error) => error.kind() == ErrorKind::Interrupted,
         };
-        if !is_open || start.elapsed() > patience {
+        let elapsed = start.elapsed();
+        if !is_open || elapsed > patience {
             return answer;
+        }
+        if let Some(waited) = &mut waited {
+            waited(elapsed.saturating_sub(counted));
+            counted = elapsed;
         }
         std::thread::sleep(PAUSE);
     }

@@ -5,10 +5,13 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::process::Command;
 
-use register_host::{Applied, HostError, Leftover, Locked, Output, StoreError, Tidied};
+use register_host::{
+    Applied, HostError, Leftover, Limits, Locked, Output, Store, StoreError, Tidied,
+};
 use register_kernel::names::{LEDGER_REF, session_ref};
 
 use crate::make::{adding, link, redacted, session, snapshot};
+use crate::reader::{Noted, gits};
 use crate::watched::Watched;
 use crate::{FORMATS, Fixture, host, moves, plant};
 
@@ -93,9 +96,11 @@ fn all_refs(store: &str) -> String {
 }
 
 // REQ-STORE-007, REQ-NFR-008: a ref among the temporary ones that this version would not have made can be that of a newer
-// one. Each is counted alone, every writer leaves it at any age, and the word of a person removes it, and only it.
+// one, and what it leads to is there because of it alone. Each is counted alone, and everybody leaves it at any age, with the
+// word of a person too (DECISIONS D101).
+// model: Store.ARefOfOthersIsLeftToThem
 #[test]
-fn a_temporary_ref_of_another_shape_goes_only_on_the_word_of_a_person() {
+fn a_temporary_ref_of_another_shape_stays() {
     let id = "a".repeat(64);
     let names = [
         "refs/register/tmp/other".to_string(),
@@ -133,11 +138,14 @@ fn a_temporary_ref_of_another_shape_goes_only_on_the_word_of_a_person() {
                     };
                     assert_eq!(fixture.store().tidy(lock), Ok(expected), "{how} {name}");
                 }
-                assert_eq!(all_refs(&store), planted);
-
-                let tidied = fixture.store().tidy_undisturbed().unwrap();
-                assert_eq!(tidied.removed.of(Leftover::StrangeRef), 1, "{how} {name}");
-                assert_eq!((tidied.strange_refs, tidied.problem), (0, None), "{how}");
+                let expected = Tidied {
+                    strange_refs: 1,
+                    ..Tidied::default()
+                };
+                let tidied = fixture.store().tidy_undisturbed();
+                assert_eq!(tidied, Ok(expected), "{how} {name}");
+                assert_eq!(all_refs(&store), planted, "{how} {name}");
+                fixture.git(&["update-ref", "--no-deref", "-d", name]);
                 assert_eq!(all_refs(&store), clean, "{how} {name}");
             }
             // Writers pass by.
@@ -152,7 +160,59 @@ fn a_temporary_ref_of_another_shape_goes_only_on_the_word_of_a_person() {
                 assert!(moves(applied).ledger.is_some());
                 assert!(fixture.refs().contains(&names[0]));
             }
-            fixture.store().tidy_undisturbed().unwrap();
+            fixture.git(&["update-ref", "--no-deref", "-d", &names[0]]);
+        }
+    }
+}
+
+// REQ-STORE-007, DECISIONS D101: a crash of the machine can leave one of our own temporary refs with nothing in it, or with other bytes.
+// Git does not delete it, and no `git gc` gets through beside it. It goes as a file, by the rules for one that holds an ID.
+// model: Store.NothingTemporaryStays
+#[test]
+fn a_temporary_ref_of_ours_without_an_id_goes() {
+    const HOUR: u64 = 3_600_000_000_000;
+    const LEFT: u64 = 1_766_430_000_000_000_000;
+    let session = session_ref(session(1).id().as_str()).unwrap();
+    let id = session.rsplit_once('/').unwrap().1;
+    for git in gits() {
+        for content in ["", "\0\0\0", "garbage\n"] {
+            for below in ["ledger", id] {
+                let site = Noted::new("sha1", &git);
+                let layout = &site.fixture.layout;
+                let store = layout.store();
+                let mut watched = Watched::new(site.host());
+                moves(watched.apply(layout, &adding(None, vec![link(1, 1, 0)]), Locked::Held));
+                let name = format!("refs/register/tmp/{LEFT}-2-3/{below}");
+                let file = format!("{store}/{name}");
+                let of_others = format!("{store}/refs/register/tmp/other");
+                let mut left = |who: Option<Locked>, time: u64| {
+                    fs::create_dir_all(file.rsplit_once('/').unwrap().0).unwrap();
+                    fs::write(&file, content).unwrap();
+                    fs::write(&of_others, content).unwrap();
+                    watched.time = Some(time);
+                    let mut asked = Store::new(&mut watched, layout, Limits::default());
+                    let found = asked.leftovers(who.unwrap_or(Locked::Held)).unwrap();
+                    let tidied = match who {
+                        Some(lock) => asked.tidy(lock),
+                        None => asked.tidy_undisturbed(),
+                    };
+                    let tidied = tidied.unwrap();
+                    assert_eq!(tidied.problem, None);
+                    let counts = [&found, &tidied.removed].map(|of| of.of(Leftover::TemporaryRef));
+                    assert_eq!(counts[0], counts[1], "{who:?}");
+                    assert_eq!(fs::exists(&file).unwrap(), counts[0] == 0, "{who:?}");
+                    // Whose the other one is nobody knows.
+                    assert!(fs::exists(&of_others).unwrap());
+                    counts[0]
+                };
+                assert_eq!(left(Some(Locked::Held), LEFT), 1);
+                assert_eq!(left(None, LEFT), 1);
+                assert_eq!(left(Some(Locked::Unsupported), LEFT + HOUR / 2), 0);
+                assert_eq!(left(Some(Locked::Unsupported), LEFT + 2 * HOUR), 1);
+                fs::remove_file(&of_others).unwrap();
+                let mut store = Store::new(&mut watched, layout, Limits::default());
+                assert!(store.pack(Locked::Held).is_ok(), "{content:?}");
+            }
         }
     }
 }
@@ -219,41 +279,6 @@ fn a_writer_that_gives_up_takes_nothing_but_its_temporary_refs() {
         assert_ne!(Some(&head), first.ledger.as_ref());
         let expected = format!("{LEDGER_REF} {}", head.as_str());
         assert_eq!(all_refs(&store), expected);
-    }
-}
-
-// REQ-STORE-007, REQ-NFR-008: a name that is not text goes as well where the filesystem takes it, since Git makes a lock
-// file of that name first. Where it does not, that is the problem that is reported, and the other refs go all the same.
-#[test]
-fn a_person_removes_strange_refs_as_far_as_the_filesystem_allows() {
-    use std::os::unix::ffi::OsStrExt;
-    let mut fixture = Fixture::new("sha1");
-    let store = fixture.layout.store();
-    let first = moves(fixture.apply(&adding(None, vec![link(1, 1, 0)])));
-    let id = first.ledger.unwrap();
-    for name in [STRANGE[0], b"refs/register/tmp/z", STRANGE[2]] {
-        plant::point_packed(&store, name, id.as_str());
-    }
-    let probe = fixture
-        .dir
-        .path()
-        .join(std::ffi::OsStr::from_bytes(b"a\xff"));
-    let takes_it = std::fs::write(probe, "").is_ok();
-    let tidied = fixture.store().tidy_undisturbed().unwrap();
-    let removed = tidied.removed.of(Leftover::StrangeRef);
-    let there = listed(&store);
-    assert!(!there.contains(&b"refs/register/tmp/z".to_vec()));
-    assert!(there.contains(&STRANGE[2].to_vec()), "no temporary ref");
-    assert_eq!(there.contains(&STRANGE[0].to_vec()), !takes_it);
-    if takes_it {
-        assert_eq!((removed, tidied.strange_refs, tidied.problem), (2, 0, None));
-    } else {
-        assert_eq!((removed, tidied.strange_refs), (1, 1));
-        let refused = HostError::GitFailed {
-            operation: "update-ref",
-            status: 128,
-        };
-        assert_eq!(tidied.problem, Some(StoreError::Host(refused)));
     }
 }
 
@@ -345,7 +370,7 @@ fn a_ref_listing_that_git_would_not_give_is_an_error() {
     let mut answers = answers
         .map(|(printed, strange)| (printed.into_bytes(), strange))
         .to_vec();
-    // One that is not text and no temporary ref either is nobody's to count, and so nobody's to remove.
+    // One that is not text and no temporary ref either is nobody's to count.
     let elsewhere = [b"refs/register/sessions/\xff ", id.as_bytes(), b"\n"].concat();
     answers.push((elsewhere, Some(0)));
     for (printed, strange) in answers {

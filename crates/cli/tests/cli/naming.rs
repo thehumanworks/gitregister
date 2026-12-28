@@ -1,4 +1,4 @@
-//! Which session the digits of an ID name (ARCHITECTURE section 7.5).
+//! Which session the start of an ID names (ARCHITECTURE section 7.5).
 
 use register_core::ids::SessionKey;
 
@@ -73,6 +73,114 @@ fn digits_of_a_captured_and_of_a_linked_session_name_none() {
                 assert!(err.contains(one.as_str()), "{err}");
             }
             assert_eq!(fixture.refs(), refs);
+        }
+    }
+}
+
+/// An agent's own ID of a session, as most agents make them.
+const OWN: &str = "3f9a0c1d-77aa-41d4-9c1e-0123456789ab";
+
+// REQ-QUERY-010: what the agent shows to the person names the session in every command that takes one, whatever the ledger
+// knows it by: a capture, a link or a tombstone.
+#[test]
+fn a_session_is_named_by_the_start_of_the_own_id_of_its_agent() {
+    let fixture = Fixture::with_store("sha1");
+    let captured = format!("claude-code:{OWN}");
+    fixture.record(&captured, "A prompt", 1);
+    fixture.ok(&["link", "HEAD", "codex:run_42_of_Monday"]);
+    fixture.add(vec![tombstone("codex:0.9_purged-one", None)]);
+    for (start, session) in [
+        (OWN, captured.as_str()),
+        (&OWN[..8], &captured),
+        (&OWN[..13], &captured),
+        ("run_42_o", "codex:run_42_of_Monday"),
+        ("run_42_of_Monday", "codex:run_42_of_Monday"),
+        ("0.9_purg", "codex:0.9_purged-one"),
+    ] {
+        let state = format!(
+            "{}/state/sharing/{}",
+            fixture.register(),
+            key(session).id().as_str()
+        );
+        for (command, says) in [
+            (&["private", start][..], format!("{session} is private: ")),
+            (&["allow", start], format!("{session} may be shared ")),
+            // It is linked again when an earlier name of the same session did it before.
+            (&["link", "HEAD~1", start], format!("  {session}  to ")),
+            (&["unlink", "HEAD~1", start], format!("  {session}  from ")),
+        ] {
+            let out = fixture.ok(command);
+            assert!(out.contains(&says), "{command:?}: {out}");
+        }
+        assert!(std::fs::exists(state).unwrap());
+    }
+    assert!(fixture.ok(&["transcript", &OWN[..8]]).contains("A prompt"));
+    // Seven characters are too few, letters are compared as they are, and only the start counts.
+    for (name, says) in [
+        (&OWN[..7], "does not name a session"),
+        ("Run_42_of_Monday", "no session is recorded whose ID starts"),
+        ("un_42_of_Monday", "no session is recorded whose ID starts"),
+        (
+            "run_42_of_Monday2",
+            "no session is recorded whose ID starts",
+        ),
+        ("run_42 of", "does not name a session"),
+        (&"r".repeat(129), "does not name a session"),
+    ] {
+        for command in [
+            &["link", "HEAD", name][..],
+            &["unlink", "HEAD", name],
+            &["transcript", name],
+        ] {
+            let refs = fixture.refs();
+            let err = fixture.refused(command);
+            assert!(err.contains(says), "{err}");
+            // Each sentence says all ways to name one.
+            assert!(
+                err.contains("key") && err.contains("agent's own ID") && err.contains("session ID"),
+                "{err}"
+            );
+            assert_eq!(fixture.refs(), refs);
+        }
+    }
+}
+
+// REQ-QUERY-010: a name that fits the own IDs of two sessions, or the session ID of one and the own ID of another, names
+// neither. The refusal has their keys, and nothing is changed.
+#[test]
+fn a_name_of_two_sessions_is_refused_with_their_keys() {
+    let digits = key("codex:first").id().as_str()[..8].to_string();
+    let own = format!("my-agent:{digits}-and-more");
+    for (name, one, other) in [
+        // Two agents have the same ID, and one agent has two that begin alike.
+        (OWN, format!("codex:{OWN}"), format!("my-agent:{OWN}")),
+        (
+            "run_4242",
+            "codex:run_4242".to_string(),
+            "codex:run_42421".to_string(),
+        ),
+        (&digits, "codex:first".to_string(), own),
+    ] {
+        let fixture = Fixture::with_store("sha1");
+        fixture.record(&one, "A prompt", 1);
+        assert!(fixture.ok(&["transcript", name]).contains("A prompt"));
+        fixture.ok(&["link", "HEAD", &other]);
+        let before = fixture.everything();
+        for command in [
+            &["transcript", name][..],
+            &["link", "HEAD~1", name],
+            &["unlink", "HEAD", name],
+            &["private", name],
+            &["allow", name],
+        ] {
+            let err = fixture.refused(command);
+            assert!(
+                err.contains(&format!("'{name}' is the start of the IDs of 2 sessions: "))
+                    && err.contains(&format!("{one} ("))
+                    && err.contains(&format!("{other} (")),
+                "{err}"
+            );
+            assert_eq!(fixture.everything(), before, "{command:?}");
         }
     }
 }

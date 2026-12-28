@@ -729,7 +729,10 @@ fn a_temporary_ref_is_read_back_only_from_its_own_name() {
             "12-34-5",
         ] {
             let name = format!("refs/register/tmp/{run}/{of}");
-            assert_eq!(TempRef::parse(&name).unwrap().name(), name);
+            let parsed = TempRef::parse(&name).unwrap();
+            assert_eq!(parsed.name(), name);
+            let of_session = parsed.session().map(|id| id.as_str());
+            assert_eq!(of_session, (of != "ledger").then_some(of));
         }
     }
     let parsed = TempRef::parse("refs/register/tmp/12-34-5/ledger").unwrap();

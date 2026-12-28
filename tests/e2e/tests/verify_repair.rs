@@ -620,10 +620,10 @@ fn a_write_keeps_temporary_refs_of_another_shape_and_doctor_counts_them() {
     store.assert_sound();
 }
 
-// REQ-INST-006, REQ-STORE-007: `repair` would remove what a newer version is using, or say nothing about it; or nothing would
-// ever remove it, or something else would go with it.
+// REQ-INST-006, REQ-STORE-007: `repair` would remove what a newer version or a person made, on the person's word or without it, or say
+// nothing about it (DECISIONS D101).
 #[test]
-fn repair_removes_temporary_refs_of_another_shape_only_on_the_persons_word() {
+fn repair_leaves_temporary_refs_of_another_shape_and_counts_them() {
     let sandbox = Sandbox::new();
     let repo = recorded(&sandbox);
     let store = repo.store();
@@ -632,20 +632,24 @@ fn repair_removes_temporary_refs_of_another_shape_only_on_the_persons_word() {
         .path
         .join(format!("objects/pack/pack-{}.keep", "b".repeat(40)));
     std::fs::write(&foreign, "kept by the backup program\n").unwrap();
-    // The second run has nothing left to do, so what the third says beyond it is about the refs.
+    // The second run has nothing left to do, so what the later ones say beyond it is about the refs.
     repo.register(&["repair"]).ok();
     let clean = repo.register(&["repair"]);
     clean.ok();
     plant_other_refs(&store);
     let planted = store.refs();
-    let run = repo.register_watched(&["repair"]);
-    run.assert_no_panic();
-    assert_counts_the_other_refs(&clean, &run);
-    assert_eq!(store.refs(), planted, "repair changed a ref");
-
-    repo.register_watched(&["repair", "--nothing-running"]).ok();
-    assert_eq!(store.refs(), refs, "the two refs and no other are gone");
+    for arguments in [&["repair"][..], &["repair", "--nothing-running"]] {
+        let run = repo.register_watched(arguments);
+        run.ok();
+        assert_counts_the_other_refs(&clean, &run);
+        assert_eq!(store.refs(), planted, "{arguments:?} changed a ref");
+    }
     assert!(foreign.is_file(), "a file of somebody else was removed");
+    // Without the two, which the check of the harness does not accept, the store is sound.
+    for name in OTHER_REFS {
+        store.git(&["update-ref", "-d", name]);
+    }
+    assert_eq!(store.refs(), refs);
     assert_same_content(&store, &ledger, &session);
 }
 

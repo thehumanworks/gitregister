@@ -8,6 +8,7 @@ use register_host::{EntryKind, Host};
 
 use crate::install::step::{ByHand, Done, RunAgain, Step};
 use crate::install::{Edit, File, Manner, look};
+use crate::shell;
 
 /// The most that is read of a hook file. Nothing larger is written either: nobody could take the lines out again.
 const MOST_READ: u64 = 1024 * 1024;
@@ -267,7 +268,7 @@ fn run_again(path: &str) -> RunAgain {
 
 /// The command that gives a file its executable bits, for a POSIX shell, whatever is in its path.
 pub(super) fn make_executable(path: &str) -> String {
-    format!("chmod +x '{}'", path.replace('\'', "'\\''"))
+    format!("chmod +x {}", shell::quoted(path.as_bytes()))
 }
 
 /// Says of a file that stays after [`Directory::pass_by`] why Git does not run it, if it is still without its bits.
