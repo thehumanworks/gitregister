@@ -1,8 +1,9 @@
 //! The state of the store and of the small files beside it, as far as looking at them tells.
 
+use std::io::Write;
 use std::time::Duration;
 
-use register_host::{EntryKind, Host, HostError, Layout, Limits, Listing, Locked, Store};
+use register_host::{EntryKind, Host, HostError, Layout, Limits, Listing, Locked, Store, Waits};
 
 use crate::advice;
 use crate::machine::Machine;
@@ -15,10 +16,11 @@ const LOCK_PAUSE: Duration = Duration::from_millis(50);
 /// Who waits for the lock of the store.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Waiting {
-    /// A command that somebody waits for: every one but `drain`. It says that it waits as soon as it finds the lock busy.
+    /// A command that somebody waits for: every one but `drain`. It gives the drains a sign as soon as it finds the lock
+    /// busy, and after a second it tells the person who typed it.
     Command,
-    /// The command `drain`, which the hooks start. It lets the others go first, and does not say that it waits: otherwise
-    /// drains would make each other give way after every round.
+    /// The command `drain`, which the hooks start. It lets the others go first, and gives no sign that it waits: otherwise
+    /// drains would make each other give way after every round. There is no person whom it could tell.
     Drain,
 }
 
@@ -234,6 +236,9 @@ fn ask<M: Machine>(
     for attempt in 0..LOCK_TRIES {
         if attempt > 0 {
             machine.pause(LOCK_PAUSE);
+            if let Some(waits) = machine.waits() {
+                waits.add(LOCK_PAUSE);
+            }
         }
         may_ask(machine)?;
         // A command that is stopped and not killed keeps its sign, and may not keep every drain away with it. One that is well
@@ -243,14 +248,31 @@ fn ask<M: Machine>(
             continue;
         }
         match machine.try_lock(path)? {
-            Locked::Busy if waiting == Waiting::Command && !*has_signed => {
-                *has_signed = give_sign(machine, sign);
+            Locked::Busy if waiting == Waiting::Command => {
+                if !*has_signed {
+                    *has_signed = give_sign(machine, sign);
+                }
+                if machine.waits().is_some_and(Waits::is_due) {
+                    say_wait(&mut machine.messages());
+                }
             }
             Locked::Busy => {}
             lock => return Ok(Some(lock)),
         }
     }
     Ok(None)
+}
+
+/// Tells the person who typed a command that it waits, when [`Waits::is_due`] says so. An [`Answer`] would come too late,
+/// at the end. The time is that of one wait, and a command can have several.
+pub fn say_wait(said: &mut dyn Write) {
+    let tries = u32::try_from(LOCK_TRIES).unwrap_or(u32::MAX);
+    let most = LOCK_PAUSE.saturating_mul(tries).as_secs();
+    let line = format!(
+        "gitregister: waiting for another gitregister command to finish, for at most {most} seconds at a time.\n"
+    );
+    // When standard error is closed, there is nobody to tell.
+    let _ = said.write_all(line.as_bytes());
 }
 
 /// None for what is not there.

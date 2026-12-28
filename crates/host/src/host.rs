@@ -10,6 +10,31 @@ use crate::{HostError, Layout};
 /// "Signing").
 pub const PATIENCE: Duration = Duration::from_secs(2);
 
+/// How long a command waits for others before the person who typed it is told (ARCHITECTURE section 7.5).
+const UNTIL_TOLD: Duration = Duration::from_secs(1);
+
+/// How long one command has waited for other commands of gitregister so far, however often, and whether the person who typed
+/// it was told.
+#[derive(Debug, Default)]
+pub struct Waits {
+    time: Duration,
+    is_told: bool,
+}
+
+impl Waits {
+    /// Counts some more time of waiting.
+    pub fn add(&mut self, time: Duration) {
+        self.time = self.time.saturating_add(time);
+    }
+
+    /// Whether the person has to be told now, asked while the command still waits. It is so once.
+    pub fn is_due(&mut self) -> bool {
+        let is_due = !self.is_told && self.time >= UNTIL_TOLD;
+        self.is_told |= is_due;
+        is_due
+    }
+}
+
 /// The repository that a Git command works on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Repo {

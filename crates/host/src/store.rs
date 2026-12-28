@@ -8,7 +8,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use crate::environment::{Environment, store_options};
-use crate::files::{LOCK_TRIES, create_dir, is_same, lock_within, unique_name};
+use crate::files::{LOCK_TRIES, create_dir, is_same, lock_and_count, unique_name};
 use crate::process::capture;
 use crate::{GitVersion, HostError, Layout, Locked};
 
@@ -38,11 +38,13 @@ pub enum Removal {
     Emptied,
 }
 
-/// Creates the store unless it is there. True when this call created it.
+/// Creates the store unless it is there. True when this call created it. `waited` is given the time that this waits for
+/// others, bit by bit.
 pub(crate) fn ensure(
     git: &Path,
     layout: &Layout,
     environment: &Environment,
+    waited: &mut dyn FnMut(Duration),
 ) -> Result<bool, HostError> {
     let register = layout.register();
     let is_whole = exists(layout);
@@ -54,7 +56,8 @@ pub(crate) fn ensure(
     // The lock on the directory itself keeps two creators apart, so that one cannot take the other's
     // unfinished store for a leftover. It is not `register/lock`, which the caller may hold.
     let patience = if is_whole { Duration::ZERO } else { PATIENCE };
-    let (_directory, locked) = create_and_lock(&register, |file| lock_within(patience, file))?;
+    let lock = |file: &File| lock_and_count(patience, file, waited);
+    let (_directory, locked) = create_and_lock(&register, lock)?;
     match locked {
         // Left by creators that were killed. Best effort: the Git of a killed creator can still be at
         // work, and then the next call takes away what it leaves.
@@ -96,7 +99,7 @@ pub(crate) fn ensure(
 /// lock.
 fn create_and_lock(
     register: &str,
-    lock: impl Fn(&File) -> io::Result<Locked>,
+    mut lock: impl FnMut(&File) -> io::Result<Locked>,
 ) -> Result<(File, io::Result<Locked>), HostError> {
     let failed = |operation| HostError::io(operation, register);
     let mut tries = 0;
@@ -119,13 +122,14 @@ fn create_and_lock(
 
 /// Removes the register with the store and everything else in it. The caller has the lock of the store, so nobody writes to
 /// it. A hook takes no lock, and can put an event there until the directory is gone. `step` is called at each step.
-/// `lock` is the open file of the lock that the caller has, if there are locks.
+/// `lock` is the open file of the lock that the caller has, if there are locks. `waited` is as for [`ensure`].
 pub(crate) fn remove(
     layout: &Layout,
     lock: Option<&File>,
     step: &mut dyn FnMut(Removal),
+    waited: &mut dyn FnMut(Duration),
 ) -> Result<(), HostError> {
-    remove_by(layout, lock, step, &|path| fs::metadata(path))
+    remove_by(layout, lock, step, waited, &|path| fs::metadata(path))
 }
 
 /// The same, where `look` says what is at a path.
@@ -133,6 +137,7 @@ fn remove_by(
     layout: &Layout,
     lock: Option<&File>,
     step: &mut dyn FnMut(Removal),
+    waited: &mut dyn FnMut(Duration),
     look: &dyn Fn(&str) -> io::Result<fs::Metadata>,
 ) -> Result<(), HostError> {
     let register = layout.register();
@@ -143,7 +148,7 @@ fn remove_by(
     };
     step(Removal::Waits);
     // As in `ensure`: nobody creates a store in what is taken away here.
-    match lock_within(PATIENCE, &directory) {
+    match lock_and_count(PATIENCE, &directory, waited) {
         Ok(Locked::Held | Locked::Unsupported) => {}
         Ok(Locked::Busy) => return Err(failed("lock")(io::ErrorKind::WouldBlock.into())),
         Err(error) => return Err(failed("lock")(error)),
@@ -388,7 +393,8 @@ mod tests {
             fs::create_dir_all(format!("{}/refs", layout.store())).unwrap();
             fs::write(layout.lock(), "").unwrap();
             let lock = has_lock.then(|| File::open(layout.lock()).unwrap());
-            let removed = remove_by(&layout, lock.as_ref(), &mut |_| {}, &look);
+            let (step, waited) = (&mut |_| {}, &mut |_| {});
+            let removed = remove_by(&layout, lock.as_ref(), step, waited, &look);
             assert_eq!(removed, Ok(()));
             assert!(!fs::exists(layout.register()).unwrap(), "{has_lock}");
         }

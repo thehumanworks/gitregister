@@ -119,7 +119,7 @@ fn about(
     session: &LinkedSession,
     read: &Read,
     shown: &Shown<'_>,
-    with_withdrawn: bool,
+    with_all: bool,
     ink: &Ink,
     program: &str,
 ) -> Vec<Safe> {
@@ -141,7 +141,13 @@ fn about(
         let words = format!("withdrawn at {}", minute(one.at));
         lines.push(labelled("link", &ink.yellow(&words)));
     }
-    for link in &session.links {
+    // They are sorted by kind, the strongest first, and it is the first that says what the session is to the commit. A commit
+    // that was decided twice has two (DECISIONS D100).
+    let shown_links = match with_all {
+        true => session.links.len(),
+        false => 1,
+    };
+    for link in session.links.iter().take(shown_links) {
         let kind = link.kind().as_str();
         for (number, reason) in reasons(link).iter().enumerate() {
             let (label, kind) = if number == 0 {
@@ -155,8 +161,18 @@ fn about(
             ));
         }
     }
+    let left_out = match session.links.len().saturating_sub(shown_links) {
+        0 => None,
+        1 => Some(format!("1 more link: '{program} show --all' shows it")),
+        more => Some(format!(
+            "{} more links: '{program} show --all' shows them",
+            digits(more as u64)
+        )),
+    };
+    // Under the reasons, whose place is after the kind.
+    lines.extend(left_out.map(|words| labelled("", &Safe::escape(&format!("{:9}  {words}", "")))));
     let answered = session.withdrawals.iter().filter(|one| one.answered);
-    for one in answered.filter(|_| with_withdrawn) {
+    for one in answered.filter(|_| with_all) {
         let at = minute(one.at);
         let words = format!("at {at}, and linked again by hand afterwards");
         lines.push(labelled("withdrawn", &Safe::escape(&words)));
