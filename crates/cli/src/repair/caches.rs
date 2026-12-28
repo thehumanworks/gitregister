@@ -40,6 +40,8 @@ pub fn step(machine: &mut impl Machine, place: &Place<'_>, seen: &Seen) -> Step 
         Some(StateFile::Known(verified)) => {
             match place.open(machine).has_commit(&verified.commit) {
                 Ok(true) => {}
+                // The commit can be in the pack.
+                Ok(false) if place.has_unindexed => {}
                 Ok(false) => remove(machine, &mut step, &path),
                 Err(error) => {
                     step.remaining
@@ -94,7 +96,7 @@ pub fn step(machine: &mut impl Machine, place: &Place<'_>, seen: &Seen) -> Step 
                 }
             }
             Err(remaining) => {
-                step.remaining.push(remaining);
+                step.remaining.extend(remaining);
                 break;
             }
         }
@@ -129,15 +131,16 @@ fn read<T>(
     }
 }
 
-/// The paths of the files whose session the ledger does not name. These sessions have no ref.
+/// The paths of the files whose session the ledger does not name. These sessions have no ref. An error without words is that
+/// something of the ledger can be in a pack without its index.
 fn absent(
     host: &mut impl Host,
     place: &Place<'_>,
     files: &[(SessionId, String)],
-) -> Result<Vec<String>, Remaining> {
+) -> Result<Vec<String>, Option<Remaining>> {
     let failed = |error| {
         let what = "files in state/captured cannot be compared with the ledger";
-        Remaining::failed(what, &error, place.program)
+        (!place.can_wait(&error)).then(|| Remaining::failed(what, &error, place.program))
     };
     let mut store = place.open(host);
     let Some(head) = store.ledger_head().map_err(failed)? else {

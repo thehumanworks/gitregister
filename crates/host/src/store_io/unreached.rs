@@ -21,7 +21,7 @@ const EVERY: [&str; 3] = [
 ];
 
 /// Every object that the commits on standard input reach. No graph of commits is used: one can name commits that are gone.
-const REACHED: [&str; 6] = [
+pub(super) const REACHED: [&str; 6] = [
     "-c",
     "core.commitGraph=false",
     "rev-list",

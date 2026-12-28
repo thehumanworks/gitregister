@@ -45,6 +45,8 @@ pub struct Watched {
     pub log: Vec<String>,
     /// An answer that is given for a Git command with this word, once, without running it.
     pub answer: Option<(&'static str, Output)>,
+    /// The same, and it is given each time.
+    pub refusal: Option<(&'static str, Output)>,
     /// What happens in another process just before a Git command with this word, once.
     pub before: Option<(&'static str, Happens)>,
     /// The time, if it is not that of the clock.
@@ -71,6 +73,7 @@ impl Watched {
             calls: 0,
             log: Vec::new(),
             answer: None,
+            refusal: None,
             before: None,
             time: None,
             not_utf8: None,
@@ -150,15 +153,24 @@ impl Watched {
 
 impl Host for Watched {
     fn git(&mut self, repo: Repo, args: &[&str], stdin: &[u8]) -> Result<Output, HostError> {
-        assert_eq!(
+        assert_ne!(
             repo,
-            Repo::Store,
+            Repo::Code,
             "the store has nothing to ask the code repository"
         );
-        let words = args.iter().map(|arg| arg.to_string()).collect();
+        let part = (repo != Repo::Store).then(|| format!("{repo:?}:"));
+        let words = args.iter().map(|arg| arg.to_string());
+        let words = part.into_iter().chain(words).collect();
         self.git.push((words, stdin.to_vec()));
         if let Some((_, output)) = self.answer.take_if(|(word, _)| args.contains(word)) {
             return Ok(output);
+        }
+        if let Some((_, output)) = self
+            .refusal
+            .as_ref()
+            .filter(|(word, _)| args.contains(word))
+        {
+            return Ok(output.clone());
         }
         if let Some((word, is_large)) = self.too_large
             && args.contains(&word)
@@ -230,8 +242,14 @@ impl Host for Watched {
         })
     }
 
-    fn read_start(&mut self, _: &str, _: u64) -> Result<Vec<u8>, HostError> {
-        panic!("the store reads files whole")
+    fn read_start(&mut self, path: &str, limit: u64) -> Result<Vec<u8>, HostError> {
+        // Whether there is anything in the file of a single object, and whether it can be read.
+        let is_single = path.contains("/store.git/objects/") && !path.contains("/pack/");
+        assert!(is_single && limit == 1, "the store reads files whole");
+        self.meets(path)?;
+        self.pass(format!("read {path}"), |host, _| {
+            host.read_start(path, limit)
+        })
     }
 
     fn write_file_atomic(&mut self, _: &str, _: &[u8]) -> Result<(), HostError> {

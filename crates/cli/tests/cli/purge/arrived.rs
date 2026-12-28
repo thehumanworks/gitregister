@@ -118,9 +118,51 @@ fn a_clone_with_nothing_of_the_session_writes_no_file() {
     assert_eq!(two.b.names("state/purging"), [""; 0]);
 }
 
+// REQ-PRIV-002, REQ-STORE-007: a writer was killed in this clone, and what it left of the session is all that is here: a
+// temporary ref, or the ref of the session without an entry in the ledger. The tombstone takes the objects too, and the file
+// comes before.
+// model: Purge.FinishedHereIsGoneHere, Purge.OwedIsRemembered
+#[test]
+fn what_a_killed_writer_left_alone_is_something() {
+    let id = key(SESSION).id().as_str().to_string();
+    let own = crate::sync::session_name(SESSION);
+    let draft = format!("refs/register/tmp/1766430000000000000-2-3/{id}");
+    for name in [&draft, &own] {
+        let two = Two::sharing("all", gits()[0].clone());
+        let (one, other) = (&two.a, &two.b);
+        // A clone with a ledger, so that the tombstone arrives like any record.
+        other.did("codex:7", "stays", 1, "HEAD");
+        let before = git(other.store(), &["rev-parse", "refs/register/ledger"]);
+        other.did(SESSION, MARKER, 1, "HEAD");
+        let commit = git(other.store(), &["rev-parse", &own]);
+        git(other.store(), &["update-ref", "-d", &own]);
+        git(
+            other.store(),
+            &["update-ref", "refs/register/ledger", before.trim()],
+        );
+        git(other.store(), &["update-ref", name, commit.trim()]);
+        for state in ["captured", "facts", "sessions"] {
+            let _ = fs::remove_file(format!("{}/state/{state}/{id}", other.register()));
+        }
+        one.did(SESSION, &format!("{MARKER} of a"), 1, "HEAD");
+        two.sync(one, &[], 0);
+        two.purge(one, 0);
+        assert!(other.holds(MARKER));
+        assert!(files_written(&two, other) > 0, "{name}");
+        assert!(!other.holds(MARKER), "{name}");
+        assert_eq!(other.names("state/purging"), [""; 0]);
+        other.shows_purged();
+    }
+}
+
 /// Two clones that both know a second remote. The first one purged the session, which that remote never had, and then the other
 /// one, which has not learned of it, shared the session there.
 fn shared_after_the_purge(has_consent: bool) -> (Two, String) {
+    shared_after_a_purge(has_consent, true)
+}
+
+/// The same after a purge that `origin` refused, so that the first clone still has its file.
+fn shared_after_a_purge(has_consent: bool, is_finished: bool) -> (Two, String) {
     let two = Two::sharing("all", gits()[0].clone());
     let (one, other) = (&two.a, &two.b);
     let second = one.dir.at("second.git");
@@ -133,8 +175,15 @@ fn shared_after_the_purge(has_consent: bool) -> (Two, String) {
     one.ok(&["share", "alpha", level]);
     one.did(SESSION, MARKER, 1, "HEAD");
     two.sync(one, &[], 0);
-    two.purge(one, 0);
-    assert_eq!(one.names("state/purging"), [""; 0]);
+    if is_finished {
+        two.purge(one, 0);
+        assert_eq!(one.names("state/purging"), [""; 0]);
+    } else {
+        let hook = "case \"$1\" in refs/register/sessions/*) exit 1;; esac";
+        two.hook("update", hook);
+        two.purge(one, 2);
+        assert_eq!(one.waits(SESSION).len(), 1);
+    }
 
     git(&other.code, &["fetch", "-q", "alpha"]);
     other.did(SESSION, MARKER, 2, "HEAD");
@@ -176,6 +225,71 @@ fn records_that_come_back_name_their_remote() {
         assert_eq!(two.run(other, &["fetch", "alpha"]).status, 0);
         assert!(!other.holds(MARKER));
     }
+}
+
+// REQ-PRIV-002: a person ordered the deletion in this clone and it is not finished. The remote that comes to the file then is
+// ordered as well, so the next `sync` deletes the session there without a consent.
+// model: Purge.WhatStaysThereIsSaid, Purge.NothingUnasked
+#[test]
+fn a_remote_that_comes_to_an_ordered_file_is_ordered() {
+    let (two, second) = shared_after_a_purge(false, false);
+    let one = &two.a;
+    assert_eq!(two.run(one, &["fetch", "alpha"]).status, 0);
+    let Ok(Parsed::Known(purging)) = Purging::parse(&fs::read(one.note(SESSION)).unwrap()) else {
+        panic!("it cannot be read");
+    };
+    let ordered = purging.remotes().iter();
+    let ordered: Vec<_> = ordered
+        .map(|one| (one.remote.as_str(), one.is_ordered))
+        .collect();
+    assert_eq!(ordered, [("alpha", true), ("origin", true)]);
+    let ran = two.run(one, &["sync", "alpha"]);
+    assert_eq!(ran.status, 0, "{}", ran.err);
+    assert!(!has_session(&second));
+    let waits = one.waits(SESSION).into_iter().map(|(name, _)| name);
+    assert_eq!(waits.collect::<Vec<_>>(), ["origin"]);
+}
+
+/// Makes a second remote that both clones know and that one of them shares with.
+fn second_remote(two: &Two, sharing: &Fixture, others: &[&Fixture]) -> String {
+    let second = two.a.dir.at("second.git");
+    git("/", &["init", "-q", "--bare", &second]);
+    for clone in others.iter().copied().chain([sharing]) {
+        git(&clone.code, &["remote", "add", "alpha", &second]);
+    }
+    git(&sharing.code, &["push", "-q", "alpha", "main"]);
+    git(&sharing.code, &["fetch", "-q", "alpha"]);
+    sharing.ok(&["share", "alpha", "all"]);
+    second
+}
+
+// REQ-PRIV-002, DECISIONS D75 and D77: what the store has as the ledger of the remote cannot be read, so nobody knows which
+// records are new. Each of the session counts as one, and the remote comes to the file.
+// model: Purge.WhatStaysThereIsSaid
+#[test]
+fn records_beside_a_copy_that_cannot_be_read_count_as_new() {
+    let two = Two::sharing("all", gits()[0].clone());
+    let (one, other) = (&two.a, &two.b);
+    let second = second_remote(&two, other, &[one]);
+    other.did("codex:7", "stays", 1, "HEAD");
+    assert_eq!(two.run(other, &["sync", "alpha"]).status, 0);
+    assert_eq!(two.run(one, &["fetch", "alpha"]).status, 0);
+    one.did(SESSION, MARKER, 1, "HEAD");
+    two.sync(one, &[], 0);
+    two.purge(one, 0);
+    // The other clone has not learned of the purge.
+    other.did(SESSION, MARKER, 2, "HEAD");
+    assert_eq!(two.run(other, &["sync", "alpha"]).status, 0);
+    let files = [crate::plant::file("no", "ledger")];
+    let damaged = crate::plant::commit(&one.store(), &files);
+    let copy = "refs/register/remotes/alpha/ledger";
+    git(one.store(), &["update-ref", copy, damaged.as_str()]);
+    let ran = two.run(one, &["fetch", "alpha"]);
+    assert_eq!(ran.status, 0, "{}", ran.err);
+    let waits = one.waits(SESSION).into_iter().map(|(name, _)| name);
+    assert_eq!(waits.collect::<Vec<_>>(), ["alpha"]);
+    two.purge(one, 0);
+    assert!(!has_session(&second));
 }
 
 // REQ-PRIV-002, REQ-NFR-007: the same over a file that cannot be read. A damaged one is written anew with every remote that may hold

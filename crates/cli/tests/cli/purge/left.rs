@@ -8,6 +8,7 @@ use register_core::sync::purge::Waiting;
 
 use super::*;
 use crate::disturbed::Fault;
+use crate::plant;
 
 /// A ref of a person in the store, on the session of the tests.
 const MINE: &str = "refs/heads/mine";
@@ -403,7 +404,7 @@ fn a_file_of_a_newer_version_stops_the_merge() {
 }
 
 /// Puts a pack beside the others that has all of theirs and no index. Gives its path.
-fn without_index(one: &Fixture) -> String {
+pub(super) fn without_index(one: &Fixture) -> String {
     let store = one.store();
     git(&store, &["repack", "-q", "-a", "-d"]);
     let packs = format!("{store}/objects/pack");
@@ -442,6 +443,136 @@ fn what_is_in_a_pack_without_its_index_goes() {
     }
 }
 
+// REQ-PRIV-002, REQ-STORE-007, DECISIONS D96: a damaged single copy makes Git refuse a good pack. A purge does not try it in
+// another way: it names the pack and stays open. A repair puts it right, and then the purge finishes.
+#[test]
+fn a_purge_beside_a_damaged_single_copy_is_finished_after_a_repair() {
+    for git_program in gits() {
+        let two = Two::with_session("all", git_program);
+        let one = &two.a;
+        let store = one.store();
+        let odd = without_index(one);
+        let whole = fs::read(&odd).unwrap();
+        let packs = format!("{store}/objects/pack");
+        for entry in fs::read_dir(&packs).unwrap() {
+            fs::remove_file(entry.unwrap().path()).unwrap();
+        }
+        plant::git_with(&store, &["unpack-objects", "-q"], &whole);
+        fs::write(&odd, &whole).unwrap();
+        let ledger = git(&store, &["rev-parse", "refs/register/ledger:format"]);
+        let (start, end) = ledger.trim_end().split_at(2);
+        let copy = format!("{store}/objects/{start}/{end}");
+        fs::remove_file(&copy).unwrap();
+        fs::write(&copy, "garbage").unwrap();
+
+        let ran = two.run(one, &["purge", SESSION]);
+        assert_eq!(ran.status, 2, "{ran:?}");
+        assert!(ran.err.contains("repair"), "{ran:?}");
+        assert!(fs::exists(&odd).unwrap() && fs::exists(&copy).unwrap());
+        let ran = two.run(one, &["repair"]);
+        let done = "removed 1 damaged file; made the index of 1 pack that had none";
+        assert!(ran.status == 0 && ran.out.contains(done), "{ran:?}");
+        assert!(one.holds(MARKER));
+        assert_eq!(two.run(one, &["purge", SESSION]).status, 0);
+        one.is_rid();
+    }
+}
+
+/// The ID of a transcript of a session.
+fn transcript(one: &Fixture, session: &str) -> String {
+    let name = crate::sync::session_name(session);
+    let inside = git(one.store(), &["ls-tree", "-r", &name]);
+    let line = inside.lines().find(|line| line.ends_with("/transcript"));
+    line.unwrap().split_whitespace().nth(2).unwrap().to_string()
+}
+
+/// The file that a single object has.
+fn single(one: &Fixture, id: &str) -> String {
+    let (start, end) = id.split_at(2);
+    format!("{}/objects/{start}/{end}", one.store())
+}
+
+/// Makes every object a single one, and gives the file of the transcript of a session.
+fn single_transcript(one: &Fixture, session: &str) -> String {
+    let store = one.store();
+    let id = transcript(one, session);
+    git(&store, &["repack", "-q", "-a", "-d"]);
+    let packs = format!("{store}/objects/pack");
+    let mut whole = Vec::new();
+    for entry in fs::read_dir(&packs).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().unwrap() == "pack" {
+            whole = fs::read(&path).unwrap();
+        }
+        fs::remove_file(path).unwrap();
+    }
+    plant::git_with(&store, &["unpack-objects", "-q"], &whole);
+    single(one, &id)
+}
+
+// REQ-PRIV-002, REQ-STORE-007, DECISIONS D96 point 7: beside a file that is no object the newer Git ends its `gc` with an error when no
+// ref reaches the object whose name the file has. The purge takes the file away first, whatever object it was.
+// model: Store.FinishedHereIsGone, Store.APurgeIsFinished
+#[test]
+fn a_purge_beside_a_file_that_is_no_object_is_finished() {
+    for git_program in gits() {
+        for of in ["nothing", "the session", "the ledger"] {
+            for content in ["", "garbage"] {
+                let two = Two::with_session("all", git_program.clone());
+                let one = &two.a;
+                let store = one.store();
+                let name = match of {
+                    "nothing" => "12".repeat(20),
+                    "the session" => transcript(one, SESSION),
+                    _ => git(&store, &["rev-parse", "refs/register/ledger:format"]),
+                };
+                git(&store, &["repack", "-q", "-a", "-d"]);
+                let copy = single(one, name.trim_end());
+                crate::write(&copy, content.as_bytes());
+
+                let ran = two.run(one, &["purge", SESSION]);
+                assert_eq!(ran.status, 0, "{of}, {content:?}: {ran:?}");
+                assert!(!fs::exists(&copy).unwrap(), "{of}, {content:?}");
+                one.is_rid();
+            }
+        }
+    }
+}
+
+// REQ-PRIV-002, REQ-STORE-007, DECISIONS D96 point 7: a `gc` that stops drops nothing, and neither does a purge whose question
+// about the single files has no answer. The content is still there, so the purge stays open and says so.
+// model: Store.FinishedHereIsGone
+#[test]
+fn a_gc_that_drops_nothing_ends_no_removal() {
+    for git_program in gits() {
+        let two = Two::with_session("all", git_program);
+        let one = &two.a;
+        // The other session needs it, and there is no other copy.
+        let copy = single_transcript(one, "codex:7");
+        let whole = fs::read(&copy).unwrap();
+        fs::remove_file(&copy).unwrap();
+        for content in [&whole[..whole.len() - 4], b"garbage"] {
+            crate::write(&copy, content);
+            let ran = two.run(one, &["purge", SESSION]);
+            assert_eq!(ran.status, 2, "{ran:?}");
+            assert!(!ran.out.contains("removed from this clone"), "{ran:?}");
+            assert!(one.is_open_here());
+            assert_eq!(fs::read(&copy).unwrap(), content);
+        }
+        crate::write(&copy, &whole);
+        assert!(one.holds(MARKER));
+        let mut machine = two.machine(one);
+        machine.refuses = Some("Loose: git");
+        let ran = crate::run_on(&["purge", SESSION], &mut machine);
+        assert_eq!(ran.status, 2, "{ran:?}");
+        assert!(one.is_open_here() && one.holds(MARKER));
+        assert!(!machine.git.iter().any(|command| command.contains(" gc ")));
+        drop(machine);
+        assert_eq!(two.run(one, &["purge", SESSION]).status, 0);
+        one.is_rid();
+    }
+}
+
 // REQ-PRIV-002, REQ-STORE-007: Git cannot make the index of a pack that was cut short. Nobody can tell what is in it, so it is named and
 // nothing is called done until a person says that nothing is running.
 #[test]
@@ -476,6 +607,7 @@ fn a_pack_that_cannot_get_an_index_keeps_the_purge_open() {
         }
         let ran = one.run(&["doctor"]);
         assert!(ran.out.contains("1 unfinished files"), "{}", ran.out);
+        assert!(ran.out.contains(&path), "{}", ran.out);
         assert!(fs::exists(&odd).unwrap());
 
         let ran = two.run(one, &["repair", "--nothing-running"]);

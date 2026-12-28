@@ -269,16 +269,17 @@ fn what_could_not_be_done_is_an_error() {
     assert!(matches!(failed, Err(StoreError::Host(_))), "{failed:?}");
     fs::remove_dir(&keep).unwrap();
 
-    // Without locks everything goes too: whoever asks for this does not wait an hour.
+    // Without locks no object goes, and that is no failure: the caller asks what is left.
     let done = fixture.store().remove_unreferenced(Locked::Unsupported);
     assert_eq!(done, Ok(()));
-    assert!(!everything(&store).contains(MARKER));
+    assert!(everything(&store).contains(MARKER));
+    assert!(fixture.store().unreached().unwrap().is_some());
 }
 
-// REQ-PRIV-002, REQ-STORE-003: without locks a crash report goes at any age, because nobody reads one. A pack that an import is
-// working on, as far as anybody can tell, keeps its file, and one that somebody else keeps does not.
+// REQ-PRIV-002, REQ-STORE-003, DECISIONS D89: without locks a crash report goes at any age, because nobody reads one. Every pack
+// stays, and the file that keeps one, whoever wrote it: Git is not asked to delete anything.
 #[test]
-fn without_locks_an_import_at_work_keeps_its_pack() {
+fn without_locks_every_object_and_every_kept_pack_stays() {
     let mut fixture = Fixture::new("sha1");
     let store = fixture.layout.store();
     let kept = commit_with(&store, 1, STAYS);
@@ -288,19 +289,27 @@ fn without_locks_an_import_at_work_keeps_its_pack() {
     let pack = packs(&store, ".pack").remove(0);
     let keep = pack.replace(".pack", ".keep");
     let crash = format!("{store}/fast_import_crash_77");
-    for (reason, is_at_work) in [("fast-import", true), ("fetch-pack 12 on host", false)] {
+    plant::object(&store, "blob", b"of a writer that no ref names yet");
+    let graph = format!("{store}/objects/info/commit-graph");
+    fs::write(&graph, "of a person").unwrap();
+    let before = everything(&store);
+    for reason in ["fast-import", "fetch-pack 12 on host"] {
         fs::write(&keep, reason).unwrap();
         fs::write(&crash, MARKER).unwrap();
-        let done = fixture.store().remove_unreferenced(Locked::Unsupported);
-        assert_eq!(done, Ok(()));
-        assert_eq!(fs::exists(&keep).unwrap(), is_at_work, "{reason}");
+        let mut watched = Watched::new(host(&fixture.code));
+        let mut own = Store::new(&mut watched, &fixture.layout, Limits::default());
+        assert_eq!(own.remove_unreferenced(Locked::Unsupported), Ok(()));
+        assert!(!watched.log.iter().any(|call| call.contains(" gc ")));
+        assert_eq!(fs::read_to_string(&keep).unwrap(), reason);
         assert!(!fs::exists(&crash).unwrap(), "{reason}");
     }
-    assert_eq!(fixture.store().still_here(&set([&gone])), Ok(set([])));
+    fs::remove_file(&graph).unwrap();
+    assert!(everything(&store) == before);
+    assert_eq!(fixture.store().still_here(&set([&gone])), Ok(set([&gone])));
 }
 
 // REQ-PRIV-002, REQ-STORE-007: a pack without its index can hold what is to go, and no Git reads it. It gets the index, so what
-// nothing leads to goes in the same run. The ref can lead into that pack too.
+// nothing leads to goes in the same run, or is seen where nobody has the lock. The ref can lead into that pack too.
 #[test]
 fn what_is_in_a_pack_without_its_index_goes() {
     for git in gits() {
@@ -319,7 +328,9 @@ fn what_is_in_a_pack_without_its_index_goes() {
             let mut own = site.host();
             let mut of_store = Store::new(&mut own, &site.fixture.layout, Limits::default());
             assert_eq!(of_store.remove_unreferenced(lock), Ok(()));
-            assert!(is_clean(&mut own, &site.fixture, &kept));
+            assert_eq!(of_store.has_commit(&gone), Ok(lock != Locked::Held));
+            let is_clean = is_clean(&mut own, &site.fixture, &kept);
+            assert_eq!(is_clean, lock == Locked::Held);
             assert_eq!(packs(&store, ".idx").len(), packs(&store, ".pack").len());
         }
     }
@@ -345,8 +356,6 @@ fn a_young_crash_report_that_stays_is_told() {
         let at = watched.log.iter().position(|one| *one == call);
         (done, at.unwrap() + 1)
     };
-    // The first run packs the store. The calls of the next ones are the same.
-    assert_eq!(run(None).0, Ok(()));
     let (done, at) = run(None);
     assert_eq!(done, Ok(()));
     let (done, _) = run(Some((at, Fault::Fails)));
@@ -382,7 +391,9 @@ fn a_removal_in_which_one_call_fails_says_so() {
                 failed += 1;
                 continue;
             }
-            assert!(is_clean(&mut host(&fixture.code), &fixture, &kept));
+            // Without locks the objects stay, and the caller finds them.
+            let is_clean = is_clean(&mut host(&fixture.code), &fixture, &kept);
+            assert_eq!(is_clean, lock == Locked::Held);
             for name in odd {
                 assert!(
                     !fs::exists(format!("{store}/{name}")).unwrap(),
@@ -392,4 +403,62 @@ fn a_removal_in_which_one_call_fails_says_so() {
         }
         assert!(failed > 3, "{failed} of {calls}");
     }
+}
+
+// REQ-PRIV-002, DECISIONS D76 and D89: Git refuses beside the file of another `git gc`. The removal does not take the file
+// away, however old a `gc.pid.lock` is, and says which one it is. A `gc.pid` that nobody has any more is Git's to take over.
+#[test]
+fn a_removal_names_the_file_of_another_gc() {
+    for git in gits() {
+        for (name, hours, is_refused) in [
+            ("gc.pid", 1, true),
+            ("gc.pid", 13, false),
+            ("gc.pid.lock", 1000, true),
+        ] {
+            let site = Noted::new("sha1", &git);
+            let store = site.store();
+            let kept = commit_with(&store, 1, STAYS);
+            point(&store, 1, &kept);
+            let gone = commit_with(&store, 2, MARKER);
+            let path = format!("{store}/{name}");
+            fs::write(&path, "1 another-machine").unwrap();
+            let time = std::time::SystemTime::now() - std::time::Duration::from_secs(hours * 3_600);
+            let file = fs::File::options().write(true).open(&path).unwrap();
+            file.set_modified(time).unwrap();
+            let mut own = site.host();
+            let mut of_store = Store::new(&mut own, &site.fixture.layout, Limits::default());
+            let done = of_store.remove_unreferenced(Locked::Held);
+            let refused = StoreError::GcAtWork {
+                file: name.to_string(),
+            };
+            let expected = if is_refused { Err(refused) } else { Ok(()) };
+            assert_eq!(done, expected, "{name} {hours}");
+            assert_eq!(of_store.has_commit(&gone), Ok(is_refused));
+            assert_eq!(fs::exists(&path).unwrap(), is_refused);
+        }
+    }
+}
+
+// REQ-PRIV-002: a `gc` that fails without such a file failed for a reason of its own.
+#[test]
+fn a_gc_that_fails_alone_is_told_as_it_is() {
+    let fixture = Fixture::new("sha1");
+    let store = fixture.layout.store();
+    point(&store, 1, &commit_with(&store, 1, STAYS));
+    let mut watched = Watched::new(host(&fixture.code));
+    let output = register_host::Output {
+        status: 128,
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+    };
+    watched.answer = Some(("gc", output));
+    let mut own = Store::new(&mut watched, &fixture.layout, Limits::default());
+    let refused = register_host::HostError::GitFailed {
+        operation: "gc",
+        status: 128,
+    };
+    assert_eq!(
+        own.remove_unreferenced(Locked::Held),
+        Err(StoreError::Host(refused))
+    );
 }

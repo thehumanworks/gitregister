@@ -297,23 +297,43 @@ pub(super) fn sync_crossed_by(
     machine: &mut Disturbed,
     others: impl FnOnce() + Send + 'static,
 ) -> Ran {
+    crossed_at(
+        "refs/register/*",
+        two,
+        one,
+        &["sync", "origin"],
+        machine,
+        others,
+    )
+}
+
+/// The same for any command, while the remote takes the first ref of these names.
+pub(super) fn crossed_at(
+    names: &str,
+    two: &Two,
+    one: &Fixture,
+    command: &[&str],
+    machine: &mut Disturbed,
+    others: impl FnOnce() + Send + 'static,
+) -> Ran {
     let (at_work, go_on) = (one.dir.at("at-work"), one.dir.at("go-on"));
     let (refuses, once) = (one.dir.at("refuses"), one.dir.at("refuses-once"));
     // Only the first of them waits: the purge can have something to do with that ref too.
     two.hook(
         "update",
         &format!(
-            "case \"$1\" in refs/register/sessions/*) ! rm '{once}' 2>/dev/null || exit 1;; esac; case \"$1\" in refs/register/*) if mkdir '{at_work}' 2>/dev/null; then while ! test -e '{go_on}'; do sleep 0.05; done; fi;; esac; case \"$1\" in refs/register/sessions/*) ! test -e '{refuses}';; esac"
+            "case \"$1\" in refs/register/sessions/*) ! rm '{once}' 2>/dev/null || exit 1;; esac; case \"$1\" in {names}) if mkdir '{at_work}' 2>/dev/null; then {waits}; fi;; esac; case \"$1\" in refs/register/sessions/*) ! test -e '{refuses}';; esac",
+            waits = hook_waits(&go_on),
         ),
     );
     let others = std::thread::spawn(move || {
         waits_for(&at_work);
         let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(others));
-        // Otherwise the remote would wait for ever.
+        // Otherwise the remote would wait until it gives up.
         fs::write(go_on, "").unwrap();
         ended.unwrap();
     });
-    let ran = run_on(&["sync", "origin"], machine);
+    let ran = run_on(command, machine);
     others.join().unwrap();
     ran
 }

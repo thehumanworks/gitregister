@@ -282,14 +282,15 @@ fn digits_name_a_session_once() {
     }));
     let ran = run_on(&["purge", &digits], &mut machine);
     drop(machine);
-    assert_eq!(ran.status, 0, "{}", ran.err);
+    // The try that came too late left objects, and without locks nobody deletes one (DECISIONS D89).
+    assert_eq!(ran.status, 2, "{}", ran.err);
     let ledger = fixture.ledger();
     let is_purged = [&one, &other].map(|session| {
         let state = ledger.session(session);
         state.is_some_and(|state| state.purged())
     });
     assert_eq!(is_purged, [true, false]);
-    assert_eq!(fixture.names("state/purging"), [""; 0]);
+    assert_eq!(fixture.names("state/purging"), [one.id().as_str()]);
     // Now they name two, and nothing is written.
     let refs = fixture.refs();
     fixture.refused(&["purge", &digits]);

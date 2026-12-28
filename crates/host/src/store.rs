@@ -2,7 +2,7 @@
 
 use std::fs::{self, File};
 use std::io;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -89,6 +89,79 @@ pub(crate) fn ensure(
         let _ = fs::remove_dir_all(&unfinished);
     }
     created
+}
+
+/// A repository that has a part of the objects of the store and nothing else, for one question to Git (DECISIONS D96, point
+/// 7). It has links to directories of the store, and goes when this is dropped. It has the kind of name that a store has
+/// before it is complete, so the next creator removes one that a killed process left.
+pub(crate) struct Part {
+    path: String,
+    /// Open for the lock on it: a creator does not take away what is here meanwhile.
+    _register: File,
+}
+
+impl Part {
+    /// One with the packs of the store, or one with its single objects.
+    pub(crate) fn make(layout: &Layout, is_of_packs: bool) -> Result<Part, HostError> {
+        let register = layout.register();
+        let failed = |operation| HostError::io(operation, &register);
+        let directory = File::open(&register).map_err(failed("open"))?;
+        // On a filesystem without locks no creator removes anything.
+        if lock_within(PATIENCE, &directory).map_err(failed("lock"))? == Locked::Busy {
+            return Err(failed("lock")(io::ErrorKind::WouldBlock.into()));
+        }
+        let path = format!("{register}/{}", unique_name(UNFINISHED));
+        // What has the name of a process with the number of this one is of one that has ended.
+        let _ = fs::remove_dir_all(&path);
+        let part = Part {
+            path,
+            _register: directory,
+        };
+        let filled = part.fill(&layout.store(), is_of_packs);
+        filled.map_err(failed("link to the objects of the store in"))?;
+        Ok(part)
+    }
+
+    pub(crate) fn path(&self) -> &str {
+        &self.path
+    }
+
+    fn fill(&self, store: &str, is_of_packs: bool) -> io::Result<()> {
+        let (from, to) = (
+            Path::new(store).join("objects"),
+            Path::new(&self.path).join("objects"),
+        );
+        create_dir(&to)?;
+        create_dir(&Path::new(&self.path).join("refs"))?;
+        fs::write(format!("{}/HEAD", self.path), "ref: refs/heads/none\n")?;
+        // It says which hash function the store has.
+        fs::copy(format!("{store}/config"), format!("{}/config", self.path))?;
+        for entry in fs::read_dir(&from)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let is_wanted = match is_of_packs {
+                true => name == "pack",
+                false => name.to_str().is_some_and(is_fan),
+            };
+            if is_wanted && entry.file_type()?.is_dir() {
+                symlink(entry.path(), to.join(name))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Part {
+    fn drop(&mut self) {
+        // The links go and not what they lead to.
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+/// Whether a directory with this name has single objects: the first two digits of their IDs.
+pub(crate) fn is_fan(name: &str) -> bool {
+    let is_digit = |byte: u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
+    name.len() == 2 && name.bytes().all(is_digit)
 }
 
 /// Creates the directory of the register unless it is there, and locks it. A lock on one that a deletion took while this

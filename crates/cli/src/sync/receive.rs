@@ -591,6 +591,7 @@ impl Run<'_> {
                         let has_scrubbed = is_unfinished && scrubs_any(&merged);
                         left =
                             self.take_away(machine, &mut arriving, has_scrubbed, &cleaned, lock)?;
+                        notes.append(&mut arriving.notes);
                     }
                     let has_moved = moves.ledger.is_some();
                     let merge = Merge {

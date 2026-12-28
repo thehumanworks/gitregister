@@ -121,11 +121,15 @@ pub struct Disturbed {
     pub refuses: Option<&'static str>,
     /// What another program does before the first of them.
     pub before_refusal: Option<Box<dyn FnOnce()>>,
+    /// A word of a command of Git that is not run, and what it answers.
+    pub answers: Option<(&'static str, Output)>,
     /// A program that a command may ask for and that is not there.
     pub lacks: Option<&'static str>,
     /// A word of a command of Git that does its work and whose answer is lost, how many of them are answered before, and how it
     /// is lost.
     pub loses: Option<(&'static str, usize, Lost)>,
+    /// What happens after each answer of a remote to the question which refs it has.
+    pub after_look: Option<Box<dyn FnMut()>>,
     /// What happens before each push.
     pub before_push: Option<Box<dyn FnMut()>>,
     /// How the connection to every remote is lost since then: a look ends without a word.
@@ -195,8 +199,10 @@ impl Disturbed {
             drains: false,
             refuses: None,
             before_refusal: None,
+            answers: None,
             lacks: None,
             loses: None,
+            after_look: None,
             before_push: None,
             is_cut: None,
             ends_after_writing: None,
@@ -409,6 +415,11 @@ impl Host for &mut Disturbed {
             self.is_cut = self.is_cut.filter(|_| lost == Lost::Away);
             return Ok(without_a_word());
         }
+        if let Some((word, answer)) = &self.answers
+            && args.contains(word)
+        {
+            return Ok(answer.clone());
+        }
         if is_refused {
             if let Some(before) = self.before_refusal.take() {
                 before();
@@ -456,6 +467,9 @@ impl Host for &mut Disturbed {
         });
         self.took.push(start.elapsed());
         self.in_git += start.elapsed();
+        if is_look && let Some(after) = &mut self.after_look {
+            after();
+        }
         let Some((_, _, lost)) = lost else {
             return output;
         };

@@ -5,7 +5,8 @@ use std::io::ErrorKind;
 use crate::forge::Bounds;
 use crate::{HostError, Layout};
 
-/// The repository that a Git command works on.
+/// The repository that a Git command works on. For the last two a host makes a small repository with links to that part of
+/// the store for each command, and removes it. A machine without such links gives an error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Repo {
     /// The user's repository. Only the commands of [`crate::CODE_COMMANDS`] run on it, which write nothing, and those that
@@ -13,6 +14,10 @@ pub enum Repo {
     Code,
     /// The private repository `register/store.git` inside it.
     Store,
+    /// The single objects of the store and nothing else: no pack and no other repository. Only `cat-file` runs on it.
+    Loose,
+    /// The packs of the store and nothing else, in the same way.
+    Packs,
 }
 
 /// What a program that ended by itself gave.
@@ -89,9 +94,9 @@ pub struct Metadata {
 /// never the register itself. When somebody has deleted that, or is deleting it, a write that fails says
 /// [`HostError::NoStore`]. The machine in memory finds no repository, so it creates every directory.
 pub trait Host {
-    /// Runs `git` on one of the two repositories, with the rules of ARCHITECTURE section 7.1. While this host holds the
-    /// lock of the store, a command of [`crate::STORE_WRITERS`] on the store keeps that lock until it has ended, and
-    /// what it prints as errors is lost. A `fetch` and a `push` of [`crate::transport`] keep the lock too.
+    /// Runs `git` on one of the two repositories, with the rules of ARCHITECTURE section 7.1. While this host holds the lock of
+    /// the store, a command of [`crate::STORE_WRITERS`] on the store keeps that lock until it has ended, and what it prints as
+    /// errors is lost, but for `index-pack` without an input. A `fetch` and a `push` of [`crate::transport`] keep the lock too.
     ///
     /// Two commands on the store only look at objects: `cat-file --batch-check --buffer` and `cat-file --batch --buffer`. A
     /// host may let one process answer all of them until it starts a program that can change the store, or ends. What that

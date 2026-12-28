@@ -11,6 +11,7 @@ mod held;
 mod index;
 mod ledger;
 mod leftovers;
+mod loose;
 mod objects;
 mod pack;
 mod refs;
@@ -19,6 +20,7 @@ mod session;
 mod sessions;
 mod strangers;
 mod unreached;
+mod unreadable;
 mod unreferenced;
 mod walk;
 
@@ -26,8 +28,10 @@ pub use apply::Applied;
 pub use check::{Earlier, Heads};
 pub use error::{Damage, ObjectKind, StoreError};
 pub use held::HeldSnapshot;
+pub use index::{Needed, Unindexed, WhyNot};
 pub use ledger::LedgerPart;
 pub use leftovers::{InTheWay, Leftover, Leftovers, Tidied};
+pub use loose::{Damaged, NoObjects, Why};
 pub use objects::Object;
 pub use pack::Packed;
 pub use remotes::{Drafted, OfRemote};
@@ -35,10 +39,11 @@ pub use session::{SessionContent, SessionManifests, SnapshotFiles};
 pub use sessions::ReadSession;
 pub use strangers::Overview;
 pub use unreached::{MOST_KEEPERS, Unreached};
+pub use unreadable::{Unread, Unreadable};
 
 use register_core::session_tree::MAX_SNAPSHOTS;
 
-use crate::{Host, HostError, Layout, Output, Repo};
+use crate::{Host, HostError, Layout, ObjectFormat, Output, Repo};
 
 /// How much one read accepts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,6 +75,8 @@ pub struct Store<'h, H: Host> {
     host: &'h mut H,
     /// The directory of the store.
     directory: String,
+    /// The hash function of the store.
+    object_format: ObjectFormat,
     limits: Limits,
 }
 
@@ -79,6 +86,7 @@ impl<'h, H: Host> Store<'h, H> {
         Store {
             host,
             directory: layout.store(),
+            object_format: layout.object_format,
             limits,
         }
     }

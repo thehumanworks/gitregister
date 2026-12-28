@@ -131,9 +131,9 @@ fn is_kept(git_path: &Path, way: &str, is_slow: bool) {
     if is_slow {
         let (hook, reached) = (world.hook("post-commit"), world.dir.at("reached"));
         let own = std::fs::read_to_string(&hook).unwrap();
-        // It ends when the directory of the test is gone.
+        // It ends when the directory of the test is gone, and at the latest after five minutes.
         let waits = format!(
-            "[ \"$GIT_COMMITTER_NAME\" = Another ] || exit 0\ntouch '{reached}'\nwhile [ -e '{reached}' ]; do sleep 0.05; done\n"
+            "[ \"$GIT_COMMITTER_NAME\" = Another ] || exit 0\ntouch '{reached}'\nn=0; while [ -e '{reached}' ]; do n=$((n + 1)); [ $n -gt 6000 ] && exit 1; sleep 0.05; done\n"
         );
         world.put(&hook, format!("{own}\n{waits}").as_bytes(), 0o755);
     }

@@ -1,14 +1,16 @@
 //! What the store has beside what the refs of the register reach, and what keeps it (ARCHITECTURE section 5.6).
 
+use std::fs;
+
 use register_core::ids::CommitId;
-use register_host::{Limits, Locked, Store, StoreError, Unreached};
+use register_host::{HostError, Limits, Locked, Store, StoreError, Unreached};
 use register_kernel::names::{LEDGER_REF, remote_ledger_ref, remote_session_ref, session_ref};
 
-use crate::FORMATS;
-use crate::make::session;
+use crate::make::{adding, link, session};
 use crate::plant::{self, File, file, git_with};
 use crate::reader::{Noted, gits};
 use crate::watched::{Fault, Watched};
+use crate::{FORMATS, moves};
 
 /// The ID of what a commit has at a path, or its tree when that is empty.
 fn within(store: &str, commit: &CommitId, path: &str) -> String {
@@ -359,5 +361,35 @@ fn a_question_that_fails_is_no_answer() {
     for call in 1..=calls {
         let (found, _) = ask(Some((call, Fault::Fails)));
         assert!(found.is_err(), "{call}: {found:?}");
+    }
+}
+
+// REQ-PRIV-002: a graph of commits names what is gone. With it the question what the refs reach would have an answer although a
+// commit of the ledger is missing, and nobody would hear that the answer rests on less than the store should have.
+#[test]
+fn a_graph_of_commits_does_not_stand_for_a_commit() {
+    for git in gits() {
+        let mut site = Noted::new("sha1", &git);
+        let mut heads = Vec::new();
+        for number in 1..=3 {
+            let head = heads.last().cloned();
+            let plan = adding(head, vec![link(number, 1, 0)]);
+            heads.extend(moves(site.fixture.apply(&plan)).ledger);
+        }
+        let store = site.store();
+        git_with(&store, &["commit-graph", "write", "--reachable"], b"");
+        assert!(fs::exists(format!("{store}/objects/info/commit-graph")).unwrap());
+        let mut own = site.host();
+        let layout = &site.fixture.layout;
+        let ask = |own: &mut _| Store::new(own, layout, Limits::default()).unreached();
+        assert_eq!(ask(&mut own), Ok(None));
+        let middle = heads[1].as_str();
+        let (start, end) = middle.split_at(2);
+        fs::remove_file(format!("{store}/objects/{start}/{end}")).unwrap();
+        let refused = HostError::GitFailed {
+            operation: "rev-list",
+            status: 128,
+        };
+        assert_eq!(ask(&mut own), Err(StoreError::Host(refused)));
     }
 }

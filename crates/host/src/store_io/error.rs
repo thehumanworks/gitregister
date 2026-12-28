@@ -6,6 +6,7 @@ use register_core::ids::CommitId;
 use register_core::ledger::TreeError;
 use register_core::session_tree::SessionTreeError;
 
+use super::leftovers::GC_LOCK;
 use crate::HostError;
 
 /// What kind of object an ID names.
@@ -91,6 +92,11 @@ pub enum StoreError {
     LockedByGit { path: String },
     /// A pack has no index and Git did not make one, so the packs were left as they are. The path starts in the store.
     PackWithoutIndex { path: String },
+    /// A pack has no index and gets none, and nothing is packed, while this file says that a `git gc` can be at work. Both paths
+    /// start in the store.
+    PackWaits { path: String, file: String },
+    /// Git did not pack the store beside this file of another `git gc`.
+    GcAtWork { file: String },
     /// Somebody else holds the lock of the store.
     Busy,
 }
@@ -156,9 +162,30 @@ impl fmt::Display for StoreError {
             ),
             StoreError::PackWithoutIndex { path } => write!(
                 f,
-                "A pack in the store has no index and Git cannot make one, so nobody can read it or empty it: {}. If no other Git or gitregister is running here, `git register repair --nothing-running` removes it.",
+                "A pack in the store has no index and Git cannot make one, so nobody can read it or empty it: {}. Run `git register repair`, which tries it in another way too. If that does not help and no other Git or gitregister is running here, `git register repair --nothing-running` removes it, unless the register needs it.",
                 path.escape_debug()
             ),
+            StoreError::PackWaits { path, file } => write!(
+                f,
+                "A pack in the store has no index, and it gets none while {file} is there, because a `git gc` at work may be deleting it: {}. If no other Git or gitregister is running here, `git register repair --nothing-running` makes the index.",
+                path.escape_debug()
+            ),
+            StoreError::GcAtWork { file } => {
+                write!(
+                    f,
+                    "Git does not pack the store while {file} is there, which a `git gc` at work has. "
+                )?;
+                match file == GC_LOCK {
+                    true => write!(
+                        f,
+                        "If no other Git or gitregister is running here, one that was interrupted left it, and `git register repair --nothing-running` removes it."
+                    ),
+                    false => write!(
+                        f,
+                        "Run the command again when it has ended. When it was interrupted, Git takes the file over by itself, and after 12 hours also when it ran on another machine."
+                    ),
+                }
+            }
             StoreError::Busy => write!(
                 f,
                 "Another gitregister is writing to the register. Run the command again."

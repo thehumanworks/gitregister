@@ -246,7 +246,7 @@ pub fn clear(
     problems.extend(
         removed
             .unreached
-            .map(|unreached| kept_by(layout, &unreached)),
+            .map(|unreached| kept_by(layout, &unreached, lock, program)),
     );
     Ok(Cleared {
         here: Here {

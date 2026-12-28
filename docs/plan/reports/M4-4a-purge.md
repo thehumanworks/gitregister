@@ -1,11 +1,57 @@
 PACKET: M4-4a-purge
-STATUS: done
+STATUS: partial. Rounds 1 to 5 and points 1 to 9 and 11 to 13 of round 6 were reported before; points 10, 14a and 14b were paused by the owner: see the next section
 REQS: REQ-PRIV-002. Held by tests of this packet too: REQ-LEDGER-001, REQ-STORE-004, REQ-STORE-007, REQ-NFR-006, REQ-CAPTURE-005, REQ-SYNC-004, REQ-SYNC-005.
+
+## State at the pause (2026-12-28)
+
+The code and tests of points 10a to 10h, 14a and 14b are written. They have not been through the gate, Linux, the sweep, a hand trial or breaks by hand. One existing test is red. Nothing is committed. My changes since points 1 to 9 are unstaged, and three files are **untracked**, so a patch made with `git diff` alone leaves them out: `crates/cli/src/repair/damaged.rs`, `crates/host/src/store_io/loose.rs`, `crates/host/src/store_io/unreadable.rs`. No process of mine is running, here or on the build machine.
+
+**The last runs, all on macOS**
+
+- CLI, `repair:: doctor:: purge::left`: 109 passed, 1 failed (`~/.cache/gitregister/m44a/r6/p10d.log`). No code was changed after it.
+- Host, `leftovers:: commands::` of the `store` tests: 20 passed. Before that the whole `store` binary: 187 passed, 1 failed, which was the list in `commands.rs`; it is corrected and in the 20. The other host tests were not run again after that correction and the new tests.
+- `cargo clippy` was last seen with one error and one warning, both in tests and both corrected since. No clean run was seen after that. `forbidden.sh`, `own-repo.sh` and the lengths of comments were not checked.
+
+**The red test**: `repair::beside_a_pack_that_git_refused_nothing_is_called_missing` (`crates/cli/tests/cli/repair.rs:1220`) expects "out of the store and run"; point 14a changed the words to "out of the store, keep it, and run". It is an expectation to change, and to put into the table of changed expectations.
+
+| Point | State |
+|---|---|
+| 10a, the question | Written: `store_io/loose.rs`, `store::Part`, `Repo::{Loose, Packs}`. Host tests pass with both Gits, SHA-1 and SHA-256 |
+| 10b, what goes and stays | Written, same tests. A question that cannot be put ends `repair` with 2: tested |
+| 10c, who asks | Written: `repair` and `remove_unreferenced`. `doctor` asks too, and removes nothing |
+| 10d, `repair` and its `gc` | Written: `repair.rs`, `repair/damaged.rs`, `repair/captures.rs`. Tests pass; see the first doubt below |
+| 10e, `packKeptObjects` | Written, also for `gc --auto` in `drain.rs` (one argument; that file belongs to other packets) |
+| 10f, the advice | Written; tests pass for the text. That `--json` says the same was not looked at on its own |
+| 10g, `doctor` | Written; `doctor::a_file_that_is_no_object_is_named` passes |
+| 10h, the tests by name | All 13 are there and passed in the last run, so did the two that waited for this point and `a_store_with_lost_objects_loses_nothing_more` |
+| 10i, the sweep | **Not begun** |
+| 10j, the known gaps | Only to be said: they are the three of the packet, and none is built |
+| 14a, the advised command | Written; `the_refs_are_listed_beside_a_pack_that_has_the_commit_of_one` runs it with both Gits, text and `--json`, and passes. The red test above comes from here |
+| 14b, the sentence left out | Asserted in the test for a pack that only others need. The break `says-verify` was **not** run against it |
+| 14c | Nothing built. `d35.sh` was not run with this program. From reading only: the refs go in the step for leftovers, before anything of point 10, and no `gc` runs beside a refused pack, so I expect the two runs to do what they did |
+
+**Half done**: no function is half written. The report of point 10 itself, with its table of changed expectations, is missing.
+
+**Doubts for whoever goes on**
+
+1. Point 10d leaves the `gc` out when a ref is damaged. The program looks for that only after it met a loss of its own. With a broken `refs/heads/mine` alone the `gc` runs and Git may fail. I first wrote `a_ref_that_leads_nowhere_costs_nothing` to forbid it, then limited that to refs under `refs/register/`. The architect should say whether that is enough.
+2. The same test leaves out a `HEAD` with garbage in it: Git then takes the store for no repository, and `repair` ends with 2 after the leftovers.
+3. In `a_file_at_which_git_stops_stays_and_is_named` the older Git reads the pack first, and its `gc` takes the damaged file away. The test allows that when the object is needed, and asks that `verify` ends with 0.
+4. `a_gc_that_drops_nothing_ends_no_removal` asks for the marker only after the whole file is put back, because the damaged transcript cannot be read before.
+5. `captures.rs` now gives the "file first" words also for a session that is damaged in itself, because an import writes nothing while the damaged file has the name.
+
+**The next three steps**
+
+1. Correct the expectation at `repair.rs:1220`. Run `cargo fmt`, `cargo clippy --workspace --all-targets`, `scripts/qa/forbidden.sh`, then the filtered CLI tests (`repair:: doctor:: purge::`) and the host's `store` and `host` tests. Settle doubt 1.
+2. Build the binary and do the sweep of 10i with both Gits: a copy of the modeler's `pp34.py` (it needs the head of `pp19.py`) and the auditor's `sweep.sh <git> <binary>`, run from a scratch directory of your own. Then the hand trial of the packet, `d35.sh` for what 14c asks, and the breaks by hand, `says-verify` among them.
+3. `scripts/remote -- scripts/gate fast` after the last edit. Then write "# Round 6, point 10" with the table of changed expectations, and correct the `STATUS` line.
+
+## The report before the pause
 
 `gitregister purge <session>` works with the built binary, with `--dry-run` and `--json`, and `sync` finishes what a purge left at a remote. The base is `b07164a`. Nothing is committed or staged, so `nix build` does not see the new files yet. Six points need a decision; none stops the packet.
 
 
-**Rounds 2 to 4 are at the end. Where they differ from what is above, the later one holds. Of round 1 the gaps 1, 2 and 5 and the points under "Needs a decision" of round 1 are closed or decided.**
+**Rounds 2 to 6 are at the end. Where they differ from what is above, the later one holds. Of round 1 the gaps 1, 2 and 5 and the points under "Needs a decision" of round 1 are closed or decided.**
 
 ## What changed
 
@@ -634,3 +680,240 @@ The trial found one wrong sentence, corrected since: a clone that had purged the
 ## Out-of-scope observations
 
 - The message about a pack without its index says `git register repair --nothing-running`, and the lines beside it say `gitregister repair`.
+
+# Round 5
+
+STATUS: partial. The eight points are built, except one half of point 1: `repair` cannot say *why* Git made no index, because the host does not keep it. The change for that is outside the packet's files (first point under "Needs a decision").
+
+## The join
+
+Nothing of rounds 1 to 4 got lost in the four files.
+
+## Point by point
+
+Each new rule was also broken by hand, one at a time, and a test failed for each (see Evidence).
+
+| Point | What was built | Tests |
+|---|---|---|
+| 1, D90 | `give_indexes` gives every index first. Only then, and only for `--nothing-running`, it walks all refs of gitregister (`rev-list --objects`, without the graph of commits). If the walk or the list of refs fails, the pack stays and is named, status 2. | host `index::{a_pack_that_a_ref_needs_stays_when_git_makes_no_index, a_damaged_pack_goes_only_when_every_ref_can_be_walked, the_index_over_all_packs_does_not_vouch_for_a_pack}`; `repair::{a_pack_that_the_refs_need_stays_whatever_git_says_of_it, a_damaged_pack_that_no_ref_needs_goes_on_the_word_of_a_person}` |
+| 2, gc files | Nobody removes `gc.pid`. Only `repair --nothing-running` removes `gc.pid.lock`. When Git refuses the removal's `gc`, the purge stays open and names the file. | `purge::gc` (2 tests), `repair::a_file_of_a_gc_alone_is_not_passed_over`, host `leftovers`, `unreferenced::a_removal_names_the_file_of_another_gc` |
+| 3, D80 | The look before the work and again just before the rename. `--nothing-running` does not ask. | host `index::{a_pack_gets_no_index_while_a_gc_can_be_at_work, a_gc_that_begins_while_the_index_is_made_is_seen, a_look_for_a_gc_that_fails_gives_no_index}` |
+| 4, D89 | Without locks no `gc` runs and no object goes; status 2; the text names `repair --nothing-running` and no cause. `events/` goes before `events/failed/`. | `purge::lockless` (4 tests) |
+| 5 | `sync --json` counts what a deletion that waited sent: tombstone, ref, path. `published` is then `done` instead of `nothing to send`. The text is unchanged. | `purge::document` |
+| 6 | See the next table. | |
+| 7, D87 | Behaviour was right already, so this test was never red. | `purge::state::a_later_event_brings_back_the_state_of_the_session_alone` |
+| 8 | Fast gate: every third write, and lock requests 6, 18, 30, …; with `GITREGISTER_TESTS=whole` every one. Every push and the nine seeded tests always. | `purge::steps` |
+
+**The seven breaks of finding 5.** An input shows each of them, so none is left without a test.
+
+| Break | Test that fails with it |
+|---|---|
+| the stamp is read after the look (required) | `senders::a_push_that_is_noted_during_the_last_look_is_seen` |
+| a killed writer's draft is "nothing here" (required) | `arrived::what_a_killed_writer_left_alone_is_something` |
+| the own session ref is "nothing here" | the same test, second case |
+| the graph of commits answers the walk | host `strangers::a_graph_of_commits_does_not_stand_for_a_commit` |
+| an ordered file does not order the remote that arrives | `arrived::a_remote_that_comes_to_an_ordered_file_is_ordered` |
+| `sync --restore` does not ask after its push | `senders::a_restore_asks_after_its_push_too` |
+| a copy that cannot be read brings nothing | `arrived::records_beside_a_copy_that_cannot_be_read_count_as_new` |
+
+## Changed expectations
+
+| Test | Before | After | Why |
+|---|---|---|---|
+| `repair::everything_that_a_killed_writer_left_is_put_in_order` | 6 locks removed | 4; Git takes over `gc.pid` | point 2 |
+| `repair::without_locks_what_is_young_stays_…` | 6 locks | 4, and 5 with `--nothing-running`; it plants `gc.pid.lock` itself | point 2 |
+| `repair`: `leave_everything` (used by `a_store_with_lost_objects…`, `a_busy_register…`, `a_repair_that_ends_anywhere…`), `a_repair_on_the_word_of_a_person_that_ends_anywhere…` | plants `gc.pid.lock` for all | only the last one plants it | plain `repair` ends with 2 beside it |
+| `repair::a_gc_that_was_killed_is_made_good` | plain `repair` finishes at every moment | status 2 in two states that a kill can leave: a pack without index beside a young `gc.pid` (M2-9 names it), or a `gc.pid.lock` (it does not: this follows from point 2). Then `--nothing-running` finishes. The test tells the state from the files, not from the pause | points 2 and 3 |
+| `repair::after_a_killed_gc_the_store_is_packed_again` | both files removed | as M2-9 acceptance 2 says | point 2 |
+| `purge::here::digits_name_a_session_once` (without locks) | status 0 | status 2, the file stays | D89 point 1 |
+| host `leftovers::{each_kind_is_found_and_removed, everything_goes_at_once_and_is_counted}` | gc files are locks that go | `gc.pid` is a kind of its own that stays; the lock goes on a person's word alone | point 2 |
+| host `unreferenced::without_locks_an_import_at_work_keeps_its_pack` | the rest goes | now `without_locks_every_object_and_every_kept_pack_stays` | D89 point 1 |
+| host `unreferenced::{what_is_in_a_pack_without_its_index_goes, a_removal_in_which_one_call_fails_says_so, a_young_crash_report_that_stays_is_told, what_could_not_be_done_is_an_error}` | without locks objects go | they stay; the first run of the third test is dropped, it had nothing to show any more | D89 point 1 |
+| host `index::a_pack_that_cannot_get_an_index_stays_and_is_named` | the path | path and reason | D90 |
+| host `commands` (closed list) | | the `rev-list` of D90 | D90 |
+
+M2-9 and the packet name only `a_gc_that_was_killed_is_made_good` and `after_a_killed_gc_the_store_is_packed_again`. The other rows follow from the points in their last column; please look at them.
+
+## For M4-5a and other callers outside `purge/`
+
+- `Store::remove_unreferenced`: same signature. With `Locked::Unsupported` it now returns `Ok` and **deletes no object**.
+- New `StoreError::{PackWaits { path, file }, GcAtWork { file }}`.
+- `Tidied.without_index` is `Vec<Unindexed>`. New public `Unindexed` and `WhyNot` (`Refused(Option<String>)`). New `Leftover::GcPid`, `Leftovers::without`.
+- In `cli/src/sync`: `left::kept_by` also takes the lock and the program name; `Arriving.notes` is filled by `take_away` too, so take the notes after it. `leaving::remove`, `Removed` and `tell` are as before.
+
+## Evidence
+
+- **Linux** (`scripts/remote -- scripts/gate fast`): `RESULT: PASS` on the final sources, in 76 minutes, on a build that is surely of them. It took four runs:
+  1. PASS, before the last small edits.
+  2. PASS, but not evidence. I had edited files while run 1 was compiling, so with the old `scripts/remote` this run may have tested an old build.
+  3. **FAIL**, repeated for that reason, with the time of every source set anew on that machine. Three tests of the hooks failed: `install::news::every_commit_of_a_session_that_a_search_found_is_linked`, `install::rewritten::{an_amended_commit_has_the_session_of_the_old_one, commits_that_wait_for_a_transcript_pass_the_session_on}`. Events still waited when a drain should have handled them. Cargo then did not run the crates after the CLI.
+  4. PASS, the same sources and build as run 3.
+
+  Between 3 and 4 the two groups of these tests ran 8 times on Linux at a load of 36 and passed each time; `install::rewritten` passed once here too. `drain.rs` did not change in round 5. A drain does call the tidying that I changed (`tidy_and_find`), but that takes a new way only where a pack has no index or a file of a `gc` is there. So I think it was the load, but I did not find the cause.
+- **macOS**, filtered: `repair::` 37, host `index::` 14, host `commands:: index:: leftovers:: check:: unreferenced::` 81, `strangers::` 7, `purge::steps` 13, all passed. Clippy with all targets, `cargo fmt --check` and `scripts/qa/forbidden.sh` are clean on the final sources.
+- **Red first**: 8 of the 10 tests written first for points 1 to 5 and 7 failed on the old code. The two others hold behaviour that must stay.
+- **Breaks by hand**: 29 runs, 28 caught. The one that was not caught was a needless option of mine (`core.multiPackIndex=false`): both Gits refuse a pack without its index also with that index over all packs, for commits and for blobs. I removed the option. All breaks are undone, checked against a copy.
+- **Built binary, both Gits**: a good pack without index under a file-size limit (it stays; without the limit `repair` makes the index and `log` works), a `gc.pid.lock`, a young and an old `gc.pid`, and the JSON of a `sync` that finished a deletion.
+
+**Time of `steps.rs`** (macOS, load average 20 to 40). The four sweeping tests alone: 97 s for 35 places sampled, 214 s for 89 places whole. The whole file: 139 s and 216 s sampled, 220 s whole. The load moves the time more than the sampling does, and the nine seeded tests are now most of it.
+
+## Not done / known gaps
+
+- Three hook tests failed once on Linux, without a cause that I can prove (see Evidence, run 3).
+- The whole sweep ran on macOS only. End-to-end tests, `scripts/gate full` and `cargo mutants` did not run in round 5.
+- Not verified: a real full disk, a real file system without locks, a real `git gc` that crosses the removal, network remotes.
+- The walk of D90 proves that objects exist; it does not read the content of loose ones.
+- `sync --dry-run --json` has no member for a deletion that waits. The text says it. FORMATS §8 names none.
+- `published: "done"` for a run in which only the waiting deletion sent something is my reading of §8.
+- `.keep` files go before a `gc` that Git then refuses.
+- `doctor` counts both gc files as locks and advises `repair`, which then names them.
+
+## Needs a decision
+
+1. **Why Git made no index is lost.** While the lock is held, `crates/host/src/real.rs` lends the lock's file to a Git that writes to the store as its standard error, so what `index-pack` says goes nowhere. My tests with a stand-in show the reason; the real program says "what it said is not known" (a test holds that). The change would be to lend the file as standard input for `index-pack`, as a fetch does already: it reads no input there, and I know of no child process that it starts. `real.rs` is not in the packet's list and the lock belongs to M2-9 and M3-22, so I left it.
+2. **Until M4-8, no command finishes a purge without locks.** The purge names `repair --nothing-running`. The packet says that it "goes on removing the objects as it does today", but it does not: in a trial it ended with 0, the content was still in the store, and `sync` and `purge` ended with 2 again. Its `gc` runs with `--prune=2.weeks.ago`, so it keeps young objects. I suggest that M4-8 lands together with this.
+3. The model `Store` (near line 444) still lets a person's word remove `gc.pid`. D89 is newer, and the code follows D89.
+
+## Adaptations
+
+- `packs()` counts only names that begin with `pack-`. An unfinished `.tmp-…pack` of a killed `gc` was named as a pack without an index.
+- Outside the packet's list, changed again: `cli/src/advice.rs`, `cli/src/repair/leftovers.rs`, `cli/src/doctor/checks.rs`, `host/src/lib.rs`, `tests/cli/disturbed.rs` (a hook after each look, and an answer in place of Git's).
+
+## Out-of-scope observations
+
+- Beside a good pack without index, `repair` still advises to delete the session's ref with `update-ref -d` and to import again. Whoever follows that loses what a later `repair` would bring back.
+- `scripts/remote` differs in this copy because the architect replaced it. It compares by content, so a file that the old script had already sent with an old time keeps that time there. Other copies may need their sources touched once on that machine.
+- The full disk of 16:25 to 16:40 touched nothing of mine; no run was repeated for it.
+- The guard hook refused two read-only commands of mine because of words in their text: a search in the sources and a list of my processes. I did not run them in another form.
+
+# Round 6
+
+STATUS: done for points 1 to 9 as they stand after your last message. Point 10 is not built, as you said, so with Git 2.56.1 `repair` still ends with status 2 beside a damaged single copy.
+
+`git prune-packed` was ordered and taken back while I worked. I had written it (the word in `code_commands.rs`, a step in `repair`, five tests) and took all of it out again. `code_commands.rs` is as it was. My own trial had found one of its two faults before your second message came: beside a held `git gc`, a commit that a ref names was gone, with 2.34.8 and with 2.56.1 (the latter with `gc.cruftPacks=false`).
+
+## Point by point
+
+1. **The second try** (`store_io/index.rs`). When Git refuses a pack in the store, a repair runs `index-pack` once more without any repository: `git --git-dir=/dev/null index-pack --object-format=<that of the store> --no-rev-index -o <temporary name in the store> <pack>`. The look of D80 comes after it, as after the first one. Afterwards the pack has its index with both Gits and both hash functions, for a copy that is empty, garbage or cut. A pack that is damaged itself is refused both times.
+2. **The walk reads.** The plumbing is `rev-list --objects --no-object-names --stdin` (the form that `Store::unreached` has), then `cat-file --batch-check --buffer` and `cat-file --batch --buffer` for every object it names, through the host's own reader: in parts of at most 64 MiB, under the usual limit. An object without a size, one that cannot be read to its end, and one that is too large each keep the pack.
+3. **Every ref and `HEAD`.** `for-each-ref … refs`; `HEAD` is read as a file. A broken ref of anybody keeps the pack.
+4. **Git's reason.** `real.rs` lends the lock's file as standard input to an `index-pack` that has no input. `repair` prints the reason through `cut_words`. It is that of the second try, which is about the pack alone.
+5. **Advice.** While a pack waits for its index (a `gc` can be at work, or Git could not be asked), `repair` calls nothing missing and names no `update-ref`. It says that the ledger or how many sessions cannot be read before the pack has its index, and for how long the pack waits at most: 12 hours for `gc.pid`, until the file is gone for `gc.pid.lock`. It also keeps the caches that it cannot judge, and leaves failed events where they are when sessions cannot be read, because each would lose a try. `doctor` names the first pack and the gc file with their full paths.
+6. **The two breaks.** `a_pack_that_git_was_not_asked_about_stays` (`Failed`, for each of the two tries) and `nobody_makes_an_index_beside_a_gc` (without the first look Git reads a whole pack for nothing).
+7. **Lock requests.** From 1 with a step of 5; the comment says 1, 6 and 11 of the 12 of a `sync`.
+8. **The hook tests** use `drains()`. `an_amended_commit…` had no drain of its own; it has one before each of its two `show`s now. What they expect of the ledger is as it was.
+9. **Only a repair tries twice.** A removal tries once, leaves the pack, and says: "Run `git register repair`, which tries it in another way too. If that does not help …", with `--nothing-running` after it as before.
+
+## Changed expectations
+
+| Test | Before | After | Why |
+|---|---|---|---|
+| host `index::a_damaged_pack_goes_only_when_every_ref_can_be_walked` | a pack goes though `refs/heads/mine` names what is not there | it stays, also when that ref is garbage; it goes when the ref is gone | point 3 |
+| host `index::a_pack_that_a_ref_needs_stays_when_git_makes_no_index` | the reason escaped by the host | as Git said it; the output escapes it | point 4 |
+| the same, and others with `short_of_memory` | Git fails once | each time, or the second try succeeds | point 1 |
+| host `lock::a_git_that_writes_has_the_lock_until_its_last_program_ends` | nothing that Git prints is heard | `index-pack` is heard; its child has the lock by standard input | point 4 |
+| host `commands` (closed list) | | the second `index-pack`, `for-each-ref … refs` | points 1, 3 |
+| `repair::a_damaged_pack_that_no_ref_needs_goes_on_the_word_of_a_person` | "what it said is not known" | Git's reason | point 4 |
+| `doctor::leftovers_are_counted_by_kind` | counts | the same counts, and the gc file by name | point 5 |
+
+## Evidence
+
+- **Linux**: `scripts/remote -- scripts/gate fast` gives `RESULT: PASS` on the final sources (about 2 hours; two other gates ran on that machine). A run before it on the same sources ended with FAIL: the disk there was full while rustc compiled the tests of the CLI ("No space left on device"), so no test ran. I deleted nothing there. Afterwards 4.9 GB of 317 GB were free, and the tree of this copy has 11 GB in `target`.
+- **macOS**, filtered: all of `--test host` (147) and `--test store` (186), `repair:: doctor:: purge::left` (87), `install::news install::rewritten crosses_anywhere` (10), all passed. After that only one needless `format!` in a test changed. Clippy with all targets, `cargo fmt` and `forbidden.sh` are clean.
+- **Red first**: the tests of points 1 to 5 failed on the old code for their reasons. `repair::a_damaged_single_copy_costs_no_pack` was written after the host's change and was never red; break 1a turns its host twin red. The two tests of point 6 describe what the code did already.
+- **Breaks by hand** (22, 21 caught; restored and compared with a copy):
+  - Point 1: no second try; the second try in the store too; the wrong hash function; every writer tries twice.
+  - Point 2: the content is not read; an object without a size is passed over; the end of the walk is not looked at. The first was **not** caught at first, because an empty copy and garbage fail already when Git is asked for the size. The case of a copy that was cut catches it.
+  - Point 3: only the register's refs; without `refs/register/remotes/`; without `HEAD`; a broken ref of a person counts as none. Not caught: a `HEAD` that is neither an ID nor the name of a ref. I believe that no input shows it, because Git then takes the store for no repository and the commands before it fail; I did not try that.
+  - Points 4 to 6: ten, all caught.
+- **Case E by hand** (the auditor's `d90e.sh`, built binary), three kinds of damage with each Git: the index is made, the pack stays, and `verify` ends with 0 in 6 of 6. With memory short as well: the pack stays with its reason in 6 of 6. The status of `repair` is 0 with 2.34.8 and **2 with 2.56.1**, where `git gc` refuses the store ("unable to add cruft objects"). That is what point 10 waits for, and the tests say so in a comment. Case F: the pack stays, with both.
+
+## Not done / known gaps
+
+- With Git 2.56.1 `repair` stays at status 2 beside a damaged single copy, and a read stops at a copy that was cut (point 10).
+- **A hand trial that I did not make**: the built binary beside a pack that waits for a `gc.pid`. The permission check of this session refused the command, probably because my script deletes files in its scratch repository. I did not try it in another way. The tests of point 5 cover it with the real host and real Git, 2.56.1 only.
+- `scripts/gate full`, the end-to-end tests, `cargo mutants` and the whole sweep (`GITREGISTER_TESTS=whole`) did not run in round 6.
+
+## Adaptations
+
+- **No repository in place of an empty object directory** (point 1). It needs no change to the environment that the host gives Git, and no directory to make and remove. I tried both forms with both Gits and both hash functions: same index.
+- Point 5 speaks of a pack that waits. For a pack that Git *refused* `repair` still says what is missing and may name `update-ref`, because there it is what the person has left. If memory was short, that advice is as harmful as before. **Settled by point 11, below.**
+- Outside the packet's list: `host/src/host.rs` (one sentence of a doc comment, which point 4 made untrue), and `host/tests/**` as before. `cli/src/repair/{caches,captures,leftovers}.rs` belong to point 5.
+- `Leftovers::first` is new and public in the host; `doctor` needs it for the names.
+
+## Needs a decision
+
+1. Point 10, as you said.
+2. Decided: point 11, below.
+
+# Round 6, points 11, 12 and 13
+
+STATUS: done. Point 10 is not begun, and nothing is built for findings 1 and 4 of the audit.
+
+## What changed
+
+- **One rule for every pack without an index** (`cli/src/repair.rs`, `repair/{leftovers,captures,caches}.rs`). Point 5 held only for a pack that waits. It now holds for one that Git refused too, with and without `--nothing-running`: what is not found is not called missing, the ledger and the sessions "cannot be read while a pack has no index", the caches that cannot be judged stay, and failed events are left where they are when sessions cannot be read.
+- **What is said about a refused pack**: its path, Git's reason, "nobody can read it, and what is not found can be in that pack"; then to see that there is room in memory and on the disk and to run it again; without `--nothing-running` also that word, "which removes the pack if the store can be read whole without it"; with it why the pack stays (point 13b); and "if you know that the pack is bad, move "<full path>" out of the store and run 'gitregister repair' again, which then says what is lost, if anything is".
+- **No `update-ref` at all beside such a pack.** Two more places named it: a session's ref that leads to an object of the wrong kind or to one that is too large, and a ref in the way that Git did not delete. Both say what is wrong as before, and as advice "see first what is said about the pack that has no index". The packing says the same where it sent to `verify`.
+- `doctor` needed no change: it names each kind of pack without an index with its full path.
+- **Point 12: test hooks that never ended.** Six hooks waited for the test without a number of rounds; each now gives up after about five minutes and fails. Three `update` hooks, by `hook_waits` in `purge/mod.rs`:
+  - `purge::senders::two_senders_and_a_purge_do_not_lose_the_remote`;
+  - `purge::senders::a_push_that_is_noted_during_the_last_look_is_seen`, which you did not name and which had the same loop;
+  - `crossed_at` in `purge/traces.rs`, which is behind `sync_crossed_by` and `sync_crossed_by_purge`.
+
+  Three hooks of `cli/tests/cli/install/`, which is in the packet's list since point 8:
+  - `begins_before_a_move` in `install/moved.rs` (`pre-commit`), which had no end either;
+  - `is_kept` in `install/amended.rs` and the `post-commit` hook in `install/news.rs`. These two ended already when the directory of the test was gone; now they end without that too.
+
+  No other hook of a test in the packet's files waits without an end (searched for in `cli/tests` and `host/tests`). What the tests expect is unchanged.
+- **Point 13a, no code changed.** `index::a_damaged_pack_stays_whichever_blob_is_cut`: a refused pack, a single copy of every object, and each of the six blobs (the format and five links) cut in turn, with both Gits and both hash functions. The pack stays each time, and goes when nothing is cut.
+- **Point 13b: who needs the refused pack.** With `--nothing-running` the host now also asks whether the ledger and the sessions alone can be read to their ends (`Tidied.needed`: `ByRegister` or `ByOthers`; the same commands as the first walk, only when a refused pack stays). Then `repair` says one of three things:
+  - "the pack stays, because the register cannot be read whole without it", which is now true when it is said;
+  - "the pack stays, because a ref of the store that is neither the ledger nor a session of the register, or its `HEAD`, cannot be read whole without it", with the advice "'git --git-dir='…' for-each-ref' lists the refs". It names no ref and does not point at `verify`. It also leaves out "which then says what is lost", because no later `repair` says that of a ref of others;
+  - only "the pack stays", when this was not found out, or when nothing needs the pack and it could not be removed. The reason stands in its own line then, as before.
+
+  Without `--nothing-running` nobody walks the refs, so `repair` gives no reason there.
+- **Point 13c**: a test for each of the five breaks, below. `refused-is-wait` is now what point 11 orders, so the tests hold the opposite.
+
+## Changed expectations
+
+| Test | Before | After | Why |
+|---|---|---|---|
+| `repair::beside_a_pack_that_waits_nothing_is_called_missing` (of round 6) | "not done, because a pack waits for its index"; "cannot be read before a pack has its index" | "because a pack has no index"; "cannot be read while a pack has no index" | a refused pack may never get one, and the words are for both kinds |
+| host `index::a_pack_that_a_ref_needs_stays_when_git_makes_no_index`, `every_ref_of_the_store_and_its_head_keep_a_pack`, `a_damaged_pack_goes_only_when_every_ref_can_be_walked`, `a_damaged_pack_stays_beside_an_object_that_cannot_be_read` (of round 6) | the pack stays | the same, and who needs it | point 13b |
+
+## Evidence
+
+- **Linux**: `scripts/remote -- scripts/gate fast` gives `RESULT: PASS` on the final sources of all three points. It also passed once with points 11 and 12 alone. I started it twice more and stopped my own run each time, because the sources changed (point 12).
+- **Red first**: `repair::beside_a_pack_that_git_refused_nothing_is_called_missing` and `beside_a_pack_without_an_index_no_ref_is_to_be_removed` failed on the code before for their reasons ("missing in the store", `update-ref`). The test of what the packing says was written after the code; its break turned it red.
+- The first one runs with Git 2.56.1 and 2.34.8. The pack has one wrong byte at its end, so Git itself refuses it twice. Two cases each: everything is only in the pack; one tree is only in it. Each with and without `--nothing-running`, as text and as `--json`. Then the pack is taken out of the store, and `repair` names what is missing and the `update-ref`. Then the good pack comes back, and `repair` and `verify` end with 0 and the refs are as at the start. `beside_a_pack_without_an_index_no_ref_is_to_be_removed` runs with 2.56.1 only.
+- **macOS**, filtered: `repair:: doctor:: purge::left`, 93 passed; host `index:: leftovers:: commands:: unreferenced::`, 52 passed; both on the final sources. Clippy with all targets, `cargo fmt` and `forbidden.sh` are clean.
+- **Breaks by hand**, 7 of 7 caught, restored: a refused pack does not count; it counts only without the word of a person; `update-ref` for an object of the wrong kind; `update-ref` for a ref in the way; the packing sends to `verify`; nothing about moving the pack out; nothing about what can be in it.
+
+- **Point 12**: `purge::senders purge::traces`, 18 passed. With a limit of 2 rounds instead of 6,000, eight of the nine tests that I ran fail, among them some for each of the three hooks, and no hook is left running. The three hooks of `install/` ran with their tests (`install::moved install::amended install::news`, 23 passed), without such a trial of the limit. I did not wait for the five minutes.
+- **Point 13, red first**: `repair::a_refused_pack_that_only_others_need_is_not_put_on_the_register` (both Gits, text and `--json`, `verify` ends with 0; `refs/heads/mine` that leads to nothing and that is garbage, a copy of a remote, `HEAD`), `a_refused_pack_that_cannot_be_removed_is_needed_by_nobody`, and the sentence about the register in the test of point 11 failed on the code before. The tests of 13a and 13c hold what the code did already, so only their breaks turn them red.
+- **Point 13, breaks by hand**, 12 of 12 caught, restored:
+
+| Break | Caught by |
+|---|---|
+| `last-object-only` (`=` in place of `&=`) | `index::a_damaged_pack_stays_whichever_blob_is_cut`, and by no other test of `index::` |
+| `first-words` | `index::what_git_said_of_the_pack_alone_is_the_reason` (both Gits) |
+| `failed-is-no-wait` | `repair::beside_a_pack_that_git_was_not_asked_about_nothing_is_called_missing` |
+| `refused-is-wait`, turned round: a refused pack does not count | `repair::beside_a_pack_that_git_refused_nothing_is_called_missing` and one more |
+| `any-error-waits` | `repair::beside_a_pack_without_an_index_no_ref_is_to_be_removed`, which now also has a pack that waits |
+| `named-twice` | `repair::a_pack_that_waits_is_named_once` |
+| always the register; always others; a broken session ref or a broken ledger ref is not counted | host `index::` |
+| the refs are not listed; a pack that could not be removed is called needed | the two new tests of `repair::` |
+
+## Not done / known gaps
+
+- No trial by hand with the built binary. I did not run the auditor's `one.sh` and `sweep3.sh`.
+
+## Needs a decision
+
+None for these points.
+
+## Out-of-scope observations
+
+- `repair --nothing-running` itself still deletes refs that are in the way of the register's refs (D35), also beside a refused pack. What only such a ref names is then needed by nobody, so if nothing else needs the pack, the next `--nothing-running` removes the pack. I read this in the code and did not try it. Point 11 is about advice, so I changed nothing there.
+- Two hooks outside this packet's files wait without an end in the same way: the `post-receive` hook of `sync::answers::a_store_that_is_taken_after_a_push_is_said_as_it_is`, and the program in place of Git in `sync::meanwhile::a_push_that_finds_the_store_taken_is_made_again`.

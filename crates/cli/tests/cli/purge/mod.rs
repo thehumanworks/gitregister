@@ -3,11 +3,14 @@
 
 mod arrived;
 mod cut;
+mod document;
 mod failed;
 mod gaps;
+mod gc;
 mod given_up;
 mod here;
 mod left;
+mod lockless;
 mod meanwhile;
 mod others;
 mod remotes;
@@ -32,6 +35,14 @@ use crate::{Fixture, Ran, git, run_on};
 /// A word that only the transcripts of the session that is purged have.
 const MARKER: &str = "zorblax";
 const SESSION: &str = "codex:1";
+
+/// The part of a hook that waits until the test makes this file. After five minutes the hook fails, so none stays when the test
+/// ended early.
+fn hook_waits(path: &str) -> String {
+    format!(
+        "i=0; while ! test -e \"{path}\"; do i=$((i + 1)); [ $i -gt 6000 ] && exit 1; sleep 0.05; done"
+    )
+}
 
 impl Fixture {
     /// Whether any object of the store, in any form, has these words.

@@ -503,7 +503,14 @@ fn leftovers_are_counted_by_kind() {
     };
     for (path, count) in LEFTOVERS {
         leave(&store, path);
-        warns(&leftovers_say(count));
+        let file = match path.starts_with("gc.pid") {
+            true => format!(
+                "; the file {:?} is of a `git gc` that is at work or was interrupted",
+                format!("{store}/{path}")
+            ),
+            false => String::new(),
+        };
+        warns(&(leftovers_say(count) + &file));
         if path.contains("/tmp/") {
             git(&store, &["update-ref", "-d", path]);
         } else {
@@ -514,7 +521,75 @@ fn leftovers_are_counted_by_kind() {
     for (path, _) in LEFTOVERS {
         leave(&store, path);
     }
-    warns(&leftovers_say([1, 6, 1, 4]));
+    let files = format!(
+        "; the file {:?} is of a `git gc` that is at work or was interrupted",
+        format!("{store}/gc.pid.lock")
+    );
+    warns(&(leftovers_say([1, 6, 1, 4]) + &files));
+}
+
+// REQ-INST-003, DECISIONS D80: a pack without its index is named, and so is the file of the `git gc` that it waits for.
+#[test]
+fn a_pack_without_its_index_is_named() {
+    let fixture = Fixture::with_store("sha1");
+    let store = fixture.store();
+    let packs = ["pack-1.pack", "pack-2.pack"].map(|name| format!("{store}/objects/pack/{name}"));
+    let says = |count: [usize; 4], rest: &str| {
+        let ran = fixture.run(&["doctor"]);
+        let found = leftovers_say(count) + rest;
+        expect(
+            &ran,
+            "leftovers",
+            "warn",
+            &found,
+            Some("gitregister repair"),
+        );
+    };
+    write(&packs[0], b"PACK");
+    let pack = format!(
+        "; the pack {:?} has no index, so nobody can read it",
+        packs[0]
+    );
+    says([0, 0, 0, 1], &pack);
+    write(&packs[1], b"PACK");
+    let pack = format!(
+        "; the pack {:?} (and 1 more) has no index, so nobody can read it",
+        packs[0]
+    );
+    says([0, 0, 0, 2], &pack);
+    let file = format!("{store}/gc.pid");
+    write(&file, b"1 another-machine");
+    says(
+        [0, 1, 0, 2],
+        &format!("{pack}; the file {file:?} is of a `git gc` that is at work or was interrupted"),
+    );
+}
+
+// REQ-INST-003, DECISIONS D96 point 7: a single file in which Git finds no object is named, however it is damaged. One that Git
+// takes for an object is not looked into. Nothing is written for the question.
+#[test]
+fn a_file_that_is_no_object_is_named() {
+    let fixture = Fixture::with_store("sha1");
+    let store = fixture.store();
+    plant::object(&store, "blob", b"whole");
+    expect(&fixture.run(&["doctor"]), "leftovers", "ok", "none", None);
+    let single = |two: &str| format!("{store}/objects/{two}/{}", two.repeat(19));
+    write(&single("12"), b"");
+    let before = fixture.everything();
+    let says = |rest: &str| {
+        let first = format!("; the file {:?}{rest}", single("12"));
+        let found = leftovers_say([0; 4]) + &first;
+        let fix = Some("gitregister repair");
+        expect(&fixture.run(&["doctor"]), "leftovers", "warn", &found, fix);
+    };
+    says(" is damaged: Git finds no object in it");
+    let left = crate::differences(&before, &fixture.everything());
+    assert!(left.is_empty(), "{left}");
+    write(&single("ab"), b"garbage");
+    says(" (and 1 more) is damaged: Git finds no object in it");
+    // What is in a directory of another name is no object of anybody.
+    write(&format!("{store}/objects/xy/{}", "1".repeat(38)), b"");
+    says(" (and 1 more) is damaged: Git finds no object in it");
 }
 
 // REQ-INST-003, DECISIONS D31: what the next write would leave alone gives no warning.

@@ -11,6 +11,13 @@ use super::{Damage, ObjectKind, Store, StoreError, failed};
 use crate::{Host, Output};
 
 const OPERATION: &str = "for-each-ref";
+
+/// The file that says what the store has checked out, as Git calls it.
+const HEAD: &str = "HEAD";
+
+/// The most that is read of it.
+const HEAD_BYTES: u64 = 4096;
+
 const NAME_AND_ID: &str = "--format=%(refname) %(objectname)";
 
 /// How many names go into one command. The operating system limits the length of a command line.
@@ -185,6 +192,47 @@ impl<H: Host> Store<'_, H> {
         let broken = named.filter(|session| !sessions.contains_key(session));
         let broken = broken.collect();
         Ok((sessions, broken))
+    }
+
+    /// What every ref of the store names, whoever made it, and its `HEAD`. None when one of them holds no object ID.
+    pub(super) fn everything_named(&mut self) -> Result<Option<Vec<CommitId>>, StoreError> {
+        let (ids, is_broken) = self.named()?;
+        Ok((!is_broken).then_some(ids))
+    }
+
+    /// What those name that hold an object ID, and whether one of them holds none.
+    pub(super) fn named(&mut self) -> Result<(Vec<CommitId>, bool), StoreError> {
+        let output = self.find_some(&[ALL_REFS])?;
+        let is_broken = warned(&output).any(|name| name.starts_with(ALL_REFS));
+        let ids = lines(&output).map(|line| Some(read_ref(line)?.1));
+        let ids: Option<Vec<CommitId>> = ids.collect();
+        let mut ids = ids.ok_or(StoreError::Unexpected {
+            operation: OPERATION,
+        })?;
+        let head = self.host.read_file(&self.path(HEAD), HEAD_BYTES)?;
+        let head = std::str::from_utf8(&head).unwrap_or_default().trim_end();
+        // The name of a ref, which was among the others when it is there.
+        let is_name = head
+            .strip_prefix("ref:")
+            .is_some_and(|name| name.trim_start().starts_with("refs/"));
+        match CommitId::new(head) {
+            Some(id) => ids.push(id),
+            None if is_name => {}
+            None => return Ok((ids, true)),
+        }
+        Ok((ids, is_broken))
+    }
+
+    /// What the ledger and the sessions name. None when one of these refs holds no object ID, or the ledger leads to none.
+    pub(super) fn register_names(&mut self) -> Result<Option<Vec<CommitId>>, StoreError> {
+        let ledger = match self.ledger_head() {
+            Ok(ledger) => ledger,
+            Err(StoreError::Damaged { .. }) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let (sessions, broken) = self.sessions_and_broken()?;
+        let named = ledger.into_iter().chain(sessions.into_values());
+        Ok(broken.is_empty().then(|| named.collect()))
     }
 
     /// The refs whose names keep Git from making a ref that this version writes: it is a directory where that one has to be

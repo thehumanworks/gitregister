@@ -8,6 +8,7 @@ use register_core::sync::{Held, Item, Level, Why};
 use register_render::terminal::Safe;
 
 use super::removal::Waited;
+use super::sent::Sent;
 use super::synced::{Published, Synced};
 use super::view;
 use crate::output::{Answer, integer, object};
@@ -43,7 +44,24 @@ fn session(key: &SessionKey) -> Json {
     object([("key", text(key.as_str())), ("id", text(key.id().as_str()))])
 }
 
+/// Everything that the run sent: what was shared, and what the deletions that waited published and deleted there.
+fn all_sent(done: &Synced) -> Sent {
+    let mut sent = done.sent.clone();
+    for waited in &done.waited {
+        if let Waited::Tried(removed) = waited {
+            sent.add(removed.done.sent.clone());
+        }
+    }
+    sent
+}
+
 fn members(done: &Synced) -> Vec<(String, Json)> {
+    let sent = all_sent(done);
+    let published = match done.published {
+        // The text has a line of its own for the deletion.
+        Published::NothingToSend if !sent.is_empty() => Published::Done,
+        published => published,
+    };
     let mut members = view::members(&done.received);
     // It is the last one.
     let error = members.iter().position(|(name, _)| name == "error");
@@ -60,15 +78,15 @@ fn members(done: &Synced) -> Vec<(String, Json)> {
             "urls",
             object([("fetch", urls(fetch)), ("push", urls(push))]),
         ),
-        ("published", text(done.published.as_str())),
+        ("published", text(published.as_str())),
     ];
     if let Published::ShareAgain(changed) = done.published {
         let names = changed.names().into_iter().map(text);
         more.push(("changed", Json::Array(names.collect())));
     }
-    let records = done.sent.records;
-    let paths = done.sent.paths.iter().map(|path| text(path)).collect();
-    let transcripts = done.sent.transcripts.iter().map(|one| {
+    let records = sent.records;
+    let paths = sent.paths.iter().map(|path| text(path)).collect();
+    let transcripts = sent.transcripts.iter().map(|one| {
         object([
             ("session", session(&one.session)),
             ("snapshot", text(one.snapshot.as_str())),
@@ -76,7 +94,7 @@ fn members(done: &Synced) -> Vec<(String, Json)> {
             ("redactions", integer(one.redactions)),
         ])
     });
-    let refs = done.sent.refs.iter().map(|(key, action)| {
+    let refs = sent.refs.iter().map(|(key, action)| {
         object([("session", session(key)), ("action", text(action.as_str()))])
     });
     more.extend([

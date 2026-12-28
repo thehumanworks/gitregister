@@ -128,6 +128,60 @@ fn an_event_with_a_file_elsewhere_is_dropped_too() {
     );
 }
 
+// REQ-PRIV-002, REQ-CAPTURE-005: the agent goes on after its session was purged. A hook's event then makes the state of the
+// session again, by which the drain knows of it, and nothing else: no ref, no content, and in that file no prompt, answer or
+// path of a file that was edited (DECISIONS D87 point 1). The next purge takes it away.
+#[test]
+fn a_later_event_brings_back_the_state_of_the_session_alone() {
+    for git_program in gits() {
+        let two = Two::sharing("all", git_program);
+        let one = &two.a;
+        let session = recorded_by_hooks(one);
+        for name in one.queued() {
+            fs::remove_file(format!("{}/events/{name}", one.register())).unwrap();
+        }
+        purge_on(&mut two.machine(one), session.as_str(), 0);
+        assert!(!has_state(one));
+        let refs = one.refs();
+        let before = one.everything();
+
+        let more = another_prompt(&format!("{MARKER} again"));
+        let text = format!("{CLAUDE}{}{more}", another_prompt(MARKER));
+        let transcript = one.place("p/s.jsonl", text.replace("/work/garden", &one.code));
+        one.stop(4, &session, &transcript);
+        one.said_here(5, register_core::event::Phase::End, &session, &transcript);
+        for _ in 0..2 {
+            one.drain_with(&mut two.machine(one));
+        }
+        let id = session.id().as_str().to_string();
+        let path = format!("{}/state/sessions/{id}", one.register());
+        let now = one.everything();
+        let new: Vec<_> = now
+            .keys()
+            .filter(|path| !before.contains_key(*path))
+            .collect();
+        assert_eq!(new.len(), 1, "{new:?}");
+        assert!(new[0].ends_with(format!("state/sessions/{id}")), "{new:?}");
+        assert_eq!(one.refs(), refs);
+        assert!(!one.holds(MARKER) && one.queued().is_empty());
+        let content = fs::read_to_string(&path).unwrap();
+        for word in [
+            MARKER,
+            "plan.txt",
+            "north.txt",
+            "shed.txt",
+            "garden",
+            "prompt",
+            "text",
+        ] {
+            assert!(!content.contains(word), "{word}");
+        }
+
+        purge_on(&mut two.machine(one), session.as_str(), 0);
+        assert!(!fs::exists(path).unwrap() && !has_state(one));
+    }
+}
+
 // REQ-PRIV-002: the same for the command that does again what a killed run did not finish.
 #[test]
 fn a_state_file_that_stays_when_it_is_done_again_is_said() {
