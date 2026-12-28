@@ -2,6 +2,8 @@
 
 Written by the architect session (Claude Code session `98af8b21-13e7-471e-80ce-1043731aaa8a`) for a fresh session that knows nothing. It says what was true when it was written; where it and the repository differ, the repository is right. The newest rows of `docs/plan/STATUS.md` may be newer than this file. First written on 2026-12-27; rewritten on 2026-12-28 when the owner said: "safely stop the background agents", "update the handoff document", "commit and push the current state to remote". **Nothing runs: every agent stopped cleanly, and no process of the project is left on the Mac or on the build machine.**
 
+**Since 2026-12-28, 03:30 UTC, the work goes on in cloud threads: `docs/plan/CLOUD.md` says who does what and what is different there. GitLab is behind GitHub from then on.**
+
 **Read in this order:** this file; `AGENTS.md`; `.claude/skills/orchestrate/SKILL.md`; the first 15 rows of `docs/plan/STATUS.md`; `git log --oneline -15`. Then go to section 4 and take the first item.
 
 If the old session's transcript is still on this machine, it has every detail: `/Users/tomas/.claude/projects/-Users-tomas-experiments-gitregister/98af8b21-13e7-471e-80ce-1043731aaa8a.jsonl` (large; search it, do not read it whole).
