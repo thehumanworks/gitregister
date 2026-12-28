@@ -1,0 +1,8 @@
+2.56.1: packs of 824 MB, incremental: 2.3 to 2.7 s, packs after it 5
+2.56.1: packs of 824 MB, full: 6.2 to 7.6 s, packs after it 1
+2.34.8: packs of 870 MB, incremental: 3.4 to 4.3 s, packs after it 5
+2.34.8: packs of 870 MB, full: 6.7 to 8.2 s, packs after it 1
+2.56.1: packs of 2473 MB, incremental: 3.8 to 4.8 s, packs after it 5
+2.56.1: packs of 2473 MB, full: 15.9 to 23.7 s, packs after it 1
+fatal: EOF in data (906491 bytes remaining)
+fast-import: dumping crash report to /private/tmp/claude-501/s/316734722964/scratchpad/r7c-wdqyd0jp/base/fast_import_crash_33971

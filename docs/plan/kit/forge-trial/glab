@@ -1,0 +1,3 @@
+#!/bin/sh
+# The real glab with its own login (the keychain needs the real home); gitregister itself keeps the scratch home.
+HOME=/Users/tomas exec /nix/store/1pzkm94pcwqhpvqr8m7yib0q5ib4ynnf-glab-1.140.0/bin/glab "$@"

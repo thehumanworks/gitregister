@@ -1,0 +1,57 @@
+== fresh_first 48 s ['test result: FAILED. 251 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.77s'] 
+    ends::a_transcript_that_grows_in_every_round_does_not_keep_the_drain_going
+    held_up::no_event_is_held_up
+       the property fails for seed 2, size 3
+== until_read 31 s ['test result: FAILED. 251 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.31s'] 
+    ends::what_was_read_before_is_not_enough_for_a_capture
+    held_up::no_event_is_held_up
+       the property fails for seed 2, size 3
+== first_again 29 s ['test result: FAILED. 251 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.84s'] 
+    ends::what_was_read_before_is_not_enough_for_a_capture
+    held_up::no_event_is_held_up
+       the property fails for seed 15, size 6
+== family_news 26 s ['test result: FAILED. 250 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.67s'] 
+    failures::what_another_commit_reads_is_news_for_one_that_has_the_last_capture
+    failures::what_the_event_of_the_main_session_reads_is_news_for_those_in_the_middle
+    properties::two_drains_that_take_turns_decide_every_event
+       the property fails for seed 131, size 12
+== last_capture 22 s ['test result: FAILED. 248 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.91s'] 
+    failures::a_last_capture_counts_only_when_it_reaches_past_the_commit
+    failures::a_session_that_is_found_and_cannot_be_read_has_its_last_capture
+    failures::an_old_session_that_cannot_be_read_holds_up_no_commit
+    overlooked::no_link_is_overlooked
+    properties::two_drains_that_take_turns_decide_every_event
+       the property fails for seed 35, size 18
+       the property fails for seed 942, size 23
+== gone_sub 34 s ['test result: FAILED. 251 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.56s'] 
+    failures::a_sub_session_whose_file_is_gone_gets_its_link
+    overlooked::no_link_is_overlooked
+       the property fails for seed 2147, size 14
+== reach_past 32 s ['test result: FAILED. 251 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.99s'] 
+    failures::a_last_capture_counts_only_when_it_reaches_past_the_commit
+    overlooked::no_link_is_overlooked
+       the property fails for seed 20, size 1
+== failed_whole_drain 23 s ['test result: FAILED. 251 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.70s'] 
+    overlooked::no_link_is_overlooked
+    properties::two_drains_that_take_turns_decide_every_event
+       the property fails for seed 35, size 18
+       the property fails for seed 1622, size 23
+== failed_dropped 27 s ['test result: FAILED. 250 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.85s'] 
+    failures::a_failure_of_an_earlier_round_holds_up_a_commit
+    overlooked::no_link_is_overlooked
+    turns::a_commit_is_not_decided_without_what_failed_in_an_earlier_turn
+       the property fails for seed 13, size 14
+== third_place 42 s ['test result: FAILED. 251 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 28.19s'] 
+    failures::a_session_that_is_found_and_cannot_be_read_has_its_last_capture
+    overlooked::no_link_is_overlooked
+       the property fails for seed 143, size 24
+== item90 37 s ['test result: FAILED. 251 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.61s'] 
+    chains::the_file_names_a_rewrite_like_a_commit
+    rewrites::a_rebase_waits_with_a_temporary_commit
+== pause 26 s ['test result: FAILED. 251 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.45s'] 
+    failures::a_commit_waits_for_a_paused_session_that_cannot_be_read
+    overlooked::no_link_is_overlooked
+       the property fails for seed 21, size 11
+== pause_counts 24 s ['test result: FAILED. 252 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.26s'] 
+    failures::a_commit_waits_for_a_paused_session_that_cannot_be_read
+== had_room_failed 22 s ['test result: ok. 253 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.52s'] 

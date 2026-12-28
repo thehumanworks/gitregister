@@ -1,0 +1,7 @@
+- [Codex CLI invocation](codex-cli-invocation.md) — flags needed for gpt-6.3-astra here
+- [gitregister roles and direction](gitregister-roles.md) — architect vs Opus vs codex; plain Rust, Nix, commits on dev
+- [Pushing gitregister](gitregister-remote-push.md) — every push goes to both: GitLab dev, then the same commit to GitHub main (`gh`); credential helpers; no asking, report when the tool is complete
+- [Real agent runs approved](gitregister-real-agent-runs.md) — real claude -p / codex exec in a scratch repo for the capture check; what it does not cover
+- [No Modal; Beelink for remote builds](gitregister-modal-sandbox.md) — user stopped Modal for budget; one Linux run at a time on the NixOS Beelink via scripts/remote
+- [TLA+ first, more agents, do not share](gitregister-tla-first.md) — model before implementation, property tests after; interview early January 2027
+- [Handoff for a fresh session](gitregister-handoff.md) — docs/plan/HANDOFF.md: read first when resuming, rewrite when pausing

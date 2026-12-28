@@ -1,0 +1,30 @@
+2.56.1 | gc --auto | more keys: none | {'LOST': 3} | 
+2.56.1 | gc | more keys: none | {'read': 3} | 
+2.56.1 | maintenance run --auto | more keys: none | {'LOST': 3} | 
+2.56.1 | maintenance run | more keys: none | {'LOST': 3} | 
+2.56.1 | fetch | more keys: none | {'LOST': 3} | {'maintenance run --auto'}
+2.56.1 | gc --auto | more keys: gc.auto=0 | {'read': 3} | 
+2.56.1 | gc | more keys: gc.auto=0 | {'read': 3} | 
+2.56.1 | maintenance run --auto | more keys: gc.auto=0 | {'LOST': 3} | 
+2.56.1 | maintenance run | more keys: gc.auto=0 | {'LOST': 3} | 
+2.56.1 | fetch | more keys: gc.auto=0 | {'read': 3} | {''}
+2.56.1 | gc --auto | more keys: gc.auto=0 maintenance.auto=false | {'read': 3} | 
+2.56.1 | gc | more keys: gc.auto=0 maintenance.auto=false | {'read': 3} | 
+2.56.1 | maintenance run --auto | more keys: gc.auto=0 maintenance.auto=false | {'LOST': 3} | 
+2.56.1 | maintenance run | more keys: gc.auto=0 maintenance.auto=false | {'LOST': 3} | 
+2.56.1 | fetch | more keys: gc.auto=0 maintenance.auto=false | {'read': 3} | {''}
+2.34.8 | gc --auto | more keys: none | {'LOST': 3} | 
+2.34.8 | gc | more keys: none | {'read': 3} | 
+2.34.8 | maintenance run --auto | more keys: none | {'LOST': 3} | 
+2.34.8 | maintenance run | more keys: none | {'read': 3} | 
+2.34.8 | fetch | more keys: none | {'LOST': 3} | {'gc --auto maintenance run --auto'}
+2.34.8 | gc --auto | more keys: gc.auto=0 | {'read': 3} | 
+2.34.8 | gc | more keys: gc.auto=0 | {'read': 3} | 
+2.34.8 | maintenance run --auto | more keys: gc.auto=0 | {'read': 3} | 
+2.34.8 | maintenance run | more keys: gc.auto=0 | {'read': 3} | 
+2.34.8 | fetch | more keys: gc.auto=0 | {'read': 3} | {'maintenance run --auto'}
+2.34.8 | gc --auto | more keys: gc.auto=0 maintenance.auto=false | {'read': 3} | 
+2.34.8 | gc | more keys: gc.auto=0 maintenance.auto=false | {'read': 3} | 
+2.34.8 | maintenance run --auto | more keys: gc.auto=0 maintenance.auto=false | {'read': 3} | 
+2.34.8 | maintenance run | more keys: gc.auto=0 maintenance.auto=false | {'read': 3} | 
+2.34.8 | fetch | more keys: gc.auto=0 maintenance.auto=false | {'read': 3} | {''}

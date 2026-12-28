@@ -1,0 +1,22 @@
+evaluation warning: stdenv.isLinux is deprecated, use stdenv.hostPlatform.isLinux instead
+   Compiling register-kernel v0.1.0 (/Users/tomas/experiments/gitregister/.work/_scratch/audit-m321/dev/crates/kernel)
+   Compiling register-core v0.1.0 (/Users/tomas/experiments/gitregister/.work/_scratch/audit-m321/dev/crates/core)
+    Finished `test` profile [optimized + debuginfo] target(s) in 22.66s
+     Running tests/drain/main.rs (/Users/tomas/experiments/gitregister/.work/_scratch/audit-m321/repo/target/debug/deps/drain-b1fb8452898cc3c2)
+
+running 5 tests
+test probe::p1_state_unwritten_and_capture_fails_same_drain ... P1 ([], false, false)
+ok
+test probe::p1b_state_unwritten_and_capture_succeeds_same_drain ... P1b ([], false, false)
+ok
+test probe::p1c_next_drain ... P1c (["claude-code:one assisted files:1"], false, false) (["claude-code:one assisted files:1"], false, false)
+ok
+test probe::p1d_all_at_first_look ... P1d reads=false more=true commit left after first=true links=[] ev5=false ev1=false
+P1d reads=true more=true commit left after first=true links=[] ev5=false ev1=false
+ok
+test probe::p2_gone_sub_with_its_own_event ... P2 unreadable: after first drain commit waits=false session waits=true; at the end links=[] queue=0
+P2 gone: after first drain commit waits=false session waits=true; at the end links=[] queue=0
+ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 235 filtered out; finished in 0.00s
+

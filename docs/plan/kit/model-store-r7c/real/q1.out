@@ -1,0 +1,30 @@
+2.56.1 | none | blob | status 0 | packs 1 | left ['idx', 'pack', 'rev'] | can be read True | 
+2.56.1 | none | tree | status 0 | packs 1 | left ['idx', 'pack', 'rev'] | can be read True | 
+2.56.1 | none | commit | status 0 | packs 1 | left ['idx', 'pack', 'rev'] | can be read True | 
+2.56.1 | empty | blob | status 128 | packs 0 | left ['tmp_pack'] | can be read False | error: object file /private/tmp/claude-501/s/316734722964/scratchpad/r7c-dujcqu_c/s/objects/d9/0d7b684db4c992b
+2.56.1 | empty | tree | status 128 | packs 0 | left ['tmp_pack'] | can be read False | error: object file /private/tmp/claude-501/s/316734722964/scratchpad/r7c-dujcqu_c/s/objects/f4/432f6387db4ff91
+2.56.1 | empty | commit | status 128 | packs 0 | left [] | can be read False | error: object file /private/tmp/claude-501/s/316734722964/scratchpad/r7c-dujcqu_c/s/objects/a9/584a7da724de03d
+2.56.1 | nothing | blob | status 128 | packs 0 | left ['tmp_pack'] | can be read False | error: inflate: data stream error (unknown compression method)
+2.56.1 | nothing | tree | status 128 | packs 0 | left ['tmp_pack'] | can be read False | error: inflate: data stream error (unknown compression method)
+2.56.1 | nothing | commit | status 128 | packs 0 | left [] | can be read False | error: inflate: data stream error (unknown compression method)
+2.56.1 | cut | blob | status 128 | packs 0 | left ['tmp_pack'] | can be read False | error: corrupt loose object '44e3724ecd1fe3c03866e68472ffbcbf5a01f01a'
+2.56.1 | cut | tree | status 128 | packs 0 | left ['tmp_pack'] | can be read False | error: corrupt loose object '8d35899841ace8026f19e49fb76a8053d86235c5'
+2.56.1 | cut | commit | status 128 | packs 0 | left [] | can be read False | error: corrupt loose object 'a5ba6d1d9e79d12118add79b0173a811fdc3aea2'
+2.56.1 | empty, removed before | blob | status 0 | packs 1 | left ['idx', 'pack', 'rev'] | can be read True | 
+2.56.1 | empty, removed before | tree | status 0 | packs 1 | left ['idx', 'pack', 'rev'] | can be read True | 
+2.56.1 | empty, removed before | commit | status 0 | packs 1 | left ['idx', 'pack', 'rev'] | can be read True | 
+2.34.8 | none | blob | status 0 | packs 1 | left ['idx', 'pack'] | can be read True | 
+2.34.8 | none | tree | status 0 | packs 1 | left ['idx', 'pack'] | can be read True | 
+2.34.8 | none | commit | status 0 | packs 1 | left ['idx', 'pack'] | can be read True | 
+2.34.8 | empty | blob | status 128 | packs 0 | left ['tmp_pack'] | can be read False | error: object file /private/tmp/claude-501/s/316734722964/scratchpad/r7c-dujcqu_c/s/objects/e9/4405ed5d2e827ff
+2.34.8 | empty | tree | status 128 | packs 0 | left ['tmp_pack'] | can be read False | error: object file /private/tmp/claude-501/s/316734722964/scratchpad/r7c-dujcqu_c/s/objects/85/36f9ab2b6af1dcd
+2.34.8 | empty | commit | status 128 | packs 0 | left [] | can be read False | error: object file /private/tmp/claude-501/s/316734722964/scratchpad/r7c-dujcqu_c/s/objects/0b/a2069a61c9913bf
+2.34.8 | nothing | blob | status 128 | packs 0 | left ['tmp_pack'] | can be read False | error: inflate: data stream error (unknown compression method)
+2.34.8 | nothing | tree | status 128 | packs 0 | left ['tmp_pack'] | can be read False | error: inflate: data stream error (unknown compression method)
+2.34.8 | nothing | commit | status 128 | packs 0 | left [] | can be read False | error: inflate: data stream error (unknown compression method)
+2.34.8 | cut | blob | status 128 | packs 0 | left ['tmp_pack'] | can be read False | error: corrupt loose object '2a6e0d1e66bba3ff43ec3e3a801b654cc0fd85d6'
+2.34.8 | cut | tree | status 128 | packs 0 | left ['tmp_pack'] | can be read False | error: corrupt loose object '2ba448dc23616e316d43e126e1bf7eb07bc2ecb9'
+2.34.8 | cut | commit | status 128 | packs 0 | left [] | can be read False | error: corrupt loose object 'd0cf8dc48c2496807797956b6aa5c46641474495'
+2.34.8 | empty, removed before | blob | status 0 | packs 1 | left ['idx', 'pack'] | can be read True | 
+2.34.8 | empty, removed before | tree | status 0 | packs 1 | left ['idx', 'pack'] | can be read True | 
+2.34.8 | empty, removed before | commit | status 0 | packs 1 | left ['idx', 'pack'] | can be read True | 

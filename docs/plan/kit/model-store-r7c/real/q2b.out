@@ -1,0 +1,12 @@
+2.56.1 | maintenance run --auto | more keys: gc.auto=0 maintenance.strategy=gc | {'read': 3} | {'0 maintenance'}
+2.56.1 | maintenance run | more keys: gc.auto=0 maintenance.strategy=gc | {'read': 3} | {'0 gc, maintenance, pack-objects, prune, reflog, repack, rerere, worktree'}
+2.56.1 | maintenance run --auto | more keys: gc.auto=0 maintenance.strategy=none | {'read': 3} | {'128 maintenance'}
+2.56.1 | maintenance run | more keys: gc.auto=0 maintenance.strategy=none | {'read': 3} | {'128 maintenance'}
+2.56.1 | maintenance run --auto | more keys: gc.auto=0 maintenance.geometric-repack.enabled=false | {'read': 3} | {'0 maintenance'}
+2.56.1 | maintenance run | more keys: gc.auto=0 maintenance.geometric-repack.enabled=false | {'read': 3} | {'0 commit-graph, maintenance, pack-refs, reflog, rerere, worktree'}
+2.34.8 | maintenance run --auto | more keys: gc.auto=0 maintenance.strategy=gc | {'read': 3} | {'0 maintenance'}
+2.34.8 | maintenance run | more keys: gc.auto=0 maintenance.strategy=gc | {'read': 3} | {'0 gc, maintenance, pack-objects, prune, reflog, repack, rerere, worktree'}
+2.34.8 | maintenance run --auto | more keys: gc.auto=0 maintenance.strategy=none | {'read': 3} | {'0 maintenance'}
+2.34.8 | maintenance run | more keys: gc.auto=0 maintenance.strategy=none | {'read': 3} | {'0 gc, maintenance, pack-objects, prune, reflog, repack, rerere, worktree'}
+2.34.8 | maintenance run --auto | more keys: gc.auto=0 maintenance.geometric-repack.enabled=false | {'read': 3} | {'0 maintenance'}
+2.34.8 | maintenance run | more keys: gc.auto=0 maintenance.geometric-repack.enabled=false | {'read': 3} | {'0 gc, maintenance, pack-objects, prune, reflog, repack, rerere, worktree'}

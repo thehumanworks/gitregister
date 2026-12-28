@@ -1,0 +1,27 @@
+evaluation warning: stdenv.isLinux is deprecated, use stdenv.hostPlatform.isLinux instead
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/private/tmp/claude-501/s/316734722964/scratchpad/tlc-java-i2x56ne4
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 61 and seed -5082061593095150390 with 2 workers on 28 cores with 21845MB heap and 64MB offheap memory (Mac OS X 27.4 aarch64, Azul Systems, Inc. 1.8.0_514 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /Users/tomas/experiments/gitregister/.work/_scratch/model-store/round7c/variants/n-new/Store.tla
+Parsing file /private/tmp/claude-501/s/316734722964/scratchpad/tlc-java-i2x56ne4/Naturals.tla
+Parsing file /private/tmp/claude-501/s/316734722964/scratchpad/tlc-java-i2x56ne4/FiniteSets.tla
+Parsing file /private/tmp/claude-501/s/316734722964/scratchpad/tlc-java-i2x56ne4/Sequences.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module Store
+Starting... (2026-12-28 02:34:13)
+Computing initial states...
+Computed 2 initial states...
+Computed 4 initial states...
+Computed 8 initial states...
+Finished computing initial states: 13 distinct states generated at 2026-12-28 02:34:13.
+Progress(35) at 2026-12-28 02:34:16: 40,484 states generated (40,484 s/min), 21,571 distinct states found (21,571 ds/min), 919 states left on queue.
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 4.6E-11
+58215 states generated, 29685 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 64.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 5 and the 95th percentile is 2).
+Finished in 05s at (2026-12-28 02:34:17)

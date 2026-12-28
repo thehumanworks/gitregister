@@ -1,0 +1,4 @@
+2.56.1 | everything | due True, status 0, due after False || due False, status 0, due after False || due False, status 0, due after False
+2.56.1 | --auto, as today | due True, status 0, says warning: There are too many unreachable loose objects; run ', due after True || due True, status 0, says warning: There are too many unreachable loose objects; run ', due after True || due True, status 0, says warning: There are too many unreachable loose objects; run ', due after True
+2.34.8 | everything | due True, status 0, due after True || due True, status 0, due after True || due True, status 0, due after True
+2.34.8 | --auto, as today | due True, status 0, says warning: There are too many unreachable loose objects; run ', due after True || due True, status 0, says warning: There are too many unreachable loose objects; run ', due after True || due True, status 0, says warning: There are too many unreachable loose objects; run ', due after True

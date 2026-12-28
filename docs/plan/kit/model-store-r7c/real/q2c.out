@@ -1,0 +1,24 @@
+2.56.1 | gc | more keys: none | status 0 | the refs were packed: False
+2.56.1 | gc --auto | more keys: none | status 0 | the refs were packed: False
+2.56.1 | maintenance run --auto | more keys: none | status 0 | the refs were packed: True
+2.56.1 | maintenance run | more keys: none | status 0 | the refs were packed: True
+2.56.1 | gc | more keys: gc.auto=0 | status 0 | the refs were packed: False
+2.56.1 | gc --auto | more keys: gc.auto=0 | status 0 | the refs were packed: False
+2.56.1 | maintenance run --auto | more keys: gc.auto=0 | status 0 | the refs were packed: True
+2.56.1 | maintenance run | more keys: gc.auto=0 | status 0 | the refs were packed: True
+2.56.1 | gc | more keys: gc.auto=0 maintenance.strategy=gc | status 0 | the refs were packed: False
+2.56.1 | gc --auto | more keys: gc.auto=0 maintenance.strategy=gc | status 0 | the refs were packed: False
+2.56.1 | maintenance run --auto | more keys: gc.auto=0 maintenance.strategy=gc | status 0 | the refs were packed: False
+2.56.1 | maintenance run | more keys: gc.auto=0 maintenance.strategy=gc | status 0 | the refs were packed: False
+2.34.8 | gc | more keys: none | status 0 | the refs were packed: False
+2.34.8 | gc --auto | more keys: none | status 0 | the refs were packed: False
+2.34.8 | maintenance run --auto | more keys: none | status 0 | the refs were packed: False
+2.34.8 | maintenance run | more keys: none | status 0 | the refs were packed: False
+2.34.8 | gc | more keys: gc.auto=0 | status 0 | the refs were packed: False
+2.34.8 | gc --auto | more keys: gc.auto=0 | status 0 | the refs were packed: False
+2.34.8 | maintenance run --auto | more keys: gc.auto=0 | status 0 | the refs were packed: False
+2.34.8 | maintenance run | more keys: gc.auto=0 | status 0 | the refs were packed: False
+2.34.8 | gc | more keys: gc.auto=0 maintenance.strategy=gc | status 0 | the refs were packed: False
+2.34.8 | gc --auto | more keys: gc.auto=0 maintenance.strategy=gc | status 0 | the refs were packed: False
+2.34.8 | maintenance run --auto | more keys: gc.auto=0 maintenance.strategy=gc | status 0 | the refs were packed: False
+2.34.8 | maintenance run | more keys: gc.auto=0 maintenance.strategy=gc | status 0 | the refs were packed: False
