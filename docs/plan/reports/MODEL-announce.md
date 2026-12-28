@@ -1,5 +1,41 @@
 MODEL: announce
 
+STATUS: done (a small round beside 7b of `store`: D94 is the text). Nobody asked for it; it can be left out without harm to `Store.tla`.
+REQS: REQ-CAPTURE-009, REQ-STORE-007, REQ-PRIV-002
+
+**Why.** The header still called two rules proposed that D94 has decided. And in most worlds a removal still announced itself, waited and looked at its own directory. Of the 12 worlds with a removal that check states, 3 had one that does none of these (the field `quiet`), and of the 5 that check the promises over time none. So over time the gate did not check what D94 point 1 decides.
+
+**What changed**
+
+- `Announce.tla`: a removal (`purge`, `sync`) deletes the state files and then the events, whoever is at work. Only `repair` announces itself, waits, takes announcements away and looks at its own directory. The field `quiet` is gone, and with it the worlds that were there twice.
+- In their place the fast gate has one world more (a `sync` brings the tombstone beside a hook and a reader, and an hour can pass), and in the world with `purge`, `sync` and `repair` an hour can pass too.
+- Drains alone are as before, to the state (26,845 states in `Announce.cfg`).
+- The configurations are the same files. `verification/models/README.md`: two rows.
+
+**Every promise holds**, on the final bytes, with two workers:
+
+| Configuration | Gate | Distinct states | Depth | Time |
+|---|---|---|---|---|
+| `Announce.cfg` | fast | 26,845 | 28 | 37 s |
+| `Announce.purge.cfg` | fast | 281,344 | 48 | 12 s |
+| `Announce.ends.cfg` | fast | 16,602 | 40 | 21 s |
+| `Announce.full.cfg` | full | 367,578 | 35 | 1200 s |
+| `Announce.purge.full.cfg` | full | 3,255,370 | 80 | 120 s |
+
+The large configuration for removals has fewer states than before (4,732,175), because a removal without a directory has fewer steps. The lines for `verification/models.txt` are in `MODEL-store.md`.
+
+**To leave it out:** keep the main tree's `Announce.tla`, and run `python3 .work/_scratch/model-store/round7b/report/readme7b.py without`. That writes the README in my copy without the two rows. Of the lines for `models.txt` take only those of `Store.tla` then.
+
+**Every rule about `repair` and a removal, taken back again**, 14 rows of the header's table: each fails as before. A removal that ends itself now fails after 12 states (17 with all that D89 had). When `repair` gives way at once, it can lose every time (a loop of 20 states in this run, 19 in round 7).
+
+**Not closed**, as D94 says: two commands that replace `purging/<session id>` at once.
+
+---
+
+The report of round 7, as it was. Its decisions are taken as D94.
+
+MODEL: announce
+
 STATUS: done (round 7: D89 is the gated text of `Announce.tla` and `Store.tla`). Two decisions are open, and M4-8 should not be built before them. Part B and your three later questions are in `MODEL-store.md`.
 REQS: REQ-CAPTURE-009, REQ-STORE-007, REQ-PRIV-002
 

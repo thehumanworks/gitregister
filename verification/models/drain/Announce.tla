@@ -1,19 +1,15 @@
 ------------------------------ MODULE Announce ------------------------------
-\* Drains on a file system without locks, and beside them `repair` and the removal of a purge: each command announces itself,
-\* looks for others, and waits or gives way (DECISIONS D41, D85, D87, D89).
+\* Drains on a file system without locks, and beside them `repair` and the removal of a purge: each drain and each `repair`
+\* announces itself, looks for others, and gives way or waits (DECISIONS D41, D85, D94).
 \*
 \* WHAT IT MODELS. ARCHITECTURE 5.1: of "Leftovers" the command that announces itself, from "Two drains at once would also
 \* fold" to "the ordinary case of a busy lock"; of "Drain", step 3, that state files are replaced and "the events last"; of
-\* "The order of `repair`" that it "puts events back", and what `--nothing-running` does with announcements and with a
-\* removal, steps 1, 3 and 5. Of 5.6 the removal here as far as it is about files: "the session's state files and its events",
-\* the mark `here` in the file `purging/<session id>`, and who does it: `purge`, "every `sync` and every `fetch`", "a clone
-\* that a tombstone reaches". DECISIONS D41, D85, D87, of D89 the points 5 to 7 and who ends a removal, and D35 for what
-\* "without locks" is. Packets M3-22 and M4-8. REQ-CAPTURE-009, REQ-STORE-007, REQ-PRIV-002. All of it as of commit 049ced5.
-\*
-\* TWO RULES ARE PROPOSED and are not in the text yet. When it has them, or something better, this paragraph goes.
-\*   - Only `repair --nothing-running` says that a removal is finished ("Who ends a removal", below).
-\*   - That command waits like the others before it takes announcements away (`TakesTheRestAway`). The files here do not need
-\*     that; the store does (`store/Store.tla`).
+\* "The order of `repair`" that it "puts events back", and what `--nothing-running` does with announcements, with a removal
+\* and with `here`, steps 1, 4, 5 and 6. Of 5.6 the removal here as far as it is about files: "the session's state files and
+\* its events", the mark `here` in the file `purging/<session id>`, and who does it: `purge`, "every `sync` and every
+\* `fetch`", "a clone that a tombstone reaches". DECISIONS D41, D85, D87 (point 1), D89 (points 5 and 7), D94 (points 1 to 3),
+\* and D35 for what "without locks" is. Packets M3-22 and M4-8. REQ-CAPTURE-009, REQ-STORE-007, REQ-PRIV-002. All of it as of
+\* commit a83de3c.
 \*
 \* Where there are locks, `Drain.tla` has one drain at work at a time, and `purge/Purge.tla` has the removal in one hold of
 \* the lock. Without locks two commands can be at work at once. The refs of the store are safe then, since Git moves each only
@@ -24,13 +20,13 @@
 \* A drain announces itself by a directory of its own, looks at those of the others, and gives way or goes on. Then it reads
 \* the queue and the state, replaces the state, deletes the events, and takes its directory away.
 \*   - Somebody types `purge` (`PurgeComes`), or a `sync` or a `fetch` does the removal here again or brings the tombstone
-\*     (`SyncComes`). Such a command announces itself in the same way, waits for those that it sees, and removes the state
-\*     files and then the events. The removal is not finished then: `note` stays "here".
-\*   - Somebody types `repair` (`RepairComes`). It announces itself and waits too, and moves the events that were set aside
-\*     back into the queue. With `--nothing-running` it takes away what is still there when its wait is over, does the removal
-\*     once more, looks at its own directory, says that the removal is finished (`note = "done"`), and then puts events back.
-\*   - The file with `here` and the tombstone are there before anything goes. `purge` writes them when it has found nobody, a
-\*     `sync` before it announces itself, and with `purge` doing that too every promise holds as well (tried).
+\*     (`SyncComes`). Such a command removes the state files and then the events, whoever is at work, and has no directory.
+\*     The removal is not finished then: `note` stays "here".
+\*   - Somebody types `repair` (`RepairComes`). It announces itself and waits until those are gone that it saw, and moves the
+\*     events that were set aside back into the queue. With `--nothing-running` it takes away what is still there when its
+\*     wait is over, does the removal once more, looks at its own directory, says that the removal is finished (`note =
+\*     "done"`), and then puts events back.
+\*   - The file with `here` and the tombstone are there before anything goes.
 \*   - At any moment a command can be killed, and an hour can pass. The announcement is called `file` here, and in the name of
 \*     one promise, because it was a file until D85.
 \*
@@ -48,31 +44,30 @@
 \*
 \* Without the point every promise holds as long as no drain at work is older than an hour (tried, the two about time too).
 \*
-\* WHO ENDS A REMOVAL (PROPOSED). By the text a `purge`, `sync` or `fetch` takes `here` out itself when its own directory is
-\* still there at its end and the store has no object that nothing reaches. Each half has a trace against it in which no
-\* person said anything wrong. Here: a plain `repair` has listed the events that were set aside and stands still for an hour.
-\* A purge takes its directory away and removes the events that wait. `repair` goes on and moves an event back to them, which
-\* is one rename in `events/` and asks for no directory. The purge removes the events that were set aside, finds its own
-\* directory, and says "finished": FinishedHereIsGoneHere, 17 states. In `store/Store.tla` it is an `import` that has read the
-\* ledger before the tombstone and brings the content afterwards. Nobody can see the one or the other. So here only `repair
-\* --nothing-running` ends a removal: with the person's word neither of them is at work.
+\* WHO ENDS A REMOVAL (D94, point 1). By D89 a `purge`, `sync` or `fetch` announced itself, waited, and took `here` out itself
+\* when its own directory was still there at its end and the store had no object that nothing reaches. Each half has a trace
+\* against it in which no person said anything wrong. Here: a plain `repair` has listed the events that were set aside and
+\* stands still for an hour. A purge takes its directory away and removes the events that wait. `repair` goes on and moves an
+\* event back to them, which is one rename in `events/` and asks for no directory. The purge removes the events that were set
+\* aside, finds its own directory, and says "finished": FinishedHereIsGoneHere, 17 states with all that D89 had, and 12 when
+\* it announces nothing. In `store/Store.tla` it is an `import` that has read the ledger before the tombstone and brings the
+\* content afterwards. Nobody can see the one or the other. So only `repair --nothing-running` ends a removal: with the
+\* person's word neither of them is at work.
 \*
 \* That costs nothing where the store had content of the session, because then only that command can remove it (D89, point 1).
-\* And then a removal without the word needs no announcement, no wait and no look at its own directory. With `w.quiet` it has
-\* none of the three: it removes at once, whoever is at work, and every promise holds. What a drain beside it puts back, the
-\* end of the removal takes away.
+\* And then a removal without the word needs no announcement, no wait and no look at a directory of its own. What a drain
+\* beside it puts back, the end of the removal takes away.
 \*
-\* WHY THE END OF A REMOVAL LOOKS AT ITS OWN DIRECTORY (D87, point 2). Nothing stops a removal as a rename stops a
-\* replacement. One that stood still for an hour goes on beside a drain that has taken its directory away, and that drain puts
-\* state files back. (A hook comes whatever a person said.) So it looks when everything is removed. A directory that is there
-\* then was there all the time. Who came later gave way; and who comes after that look knows of the tombstone. So one look is
-\* enough, and the hour may pass between the look and the word (it does here).
+\* WHY THE END OF A REMOVAL LOOKS AT ITS OWN DIRECTORY. Nothing stops a removal as a rename stops a replacement. A `repair
+\* --nothing-running` that stood still for an hour goes on beside a drain that has taken its directory away, and that drain
+\* puts state files back. (A hook comes whatever a person said.) So it looks when everything is removed. A directory that is
+\* there then was there all the time. Who came later gave way; and who comes after that look knows of the tombstone. So one
+\* look is enough, and the hour may pass between the look and the word (it does here).
 \*
-\* WHY A REMOVAL AND `repair` WAIT (D89, point 6). They keep their directory until those are gone that they saw at their first
-\* look. Who comes later sees it and gives way, so the wait has an end, also beside an agent whose hooks come one after
-\* another. `repair` waits for the same reason as `purge`: a person typed it, and when it gives way at once it can lose every
-\* time (a loop of 19 states; `purge` 27). Two that wait for each other both give up after the 10 seconds. A directory that a
-\* killed command left is in the way for an hour, and only `--nothing-running` takes it away earlier, after its wait.
+\* WHY `repair` WAITS (D94, point 3). It keeps its directory until those are gone that it saw at its first look. Who comes
+\* later sees it and gives way, so the wait has an end, also beside an agent whose hooks come one after another. A person
+\* typed it, and when it gives way at once it can lose every time (a loop of 19 or 20 states). A directory that a killed
+\* command left is in the way for an hour, and only `--nothing-running` takes it away earlier, after its wait.
 \*
 \* LEFT OUT, AND WHY THAT IS SAFE. "Tried", here and below, means: on a changed copy of this file, for all promises but those
 \* about time, in the worlds of `Announce.cfg` and `Announce.full.cfg`, or in those of the two configurations with a removal.
@@ -103,17 +98,17 @@
 \*     (tried).
 \*   - The drain of `repair`: one more reader, which announces itself when the directory of `repair` is gone. And that its
 \*     events go back into the queue in one listing; one that is set aside later waits for the next `repair`.
-\*   - What a removal does to refs and objects, and the rest of the five steps of `repair --nothing-running`:
+\*   - What a removal does to refs and objects, and the rest of the six steps of `repair --nothing-running`:
 \*     `store/Store.tla`. There `here` leaves the file only when the store has no "object that no ref of gitregister reaches"
 \*     (5.6). That can keep the word "finished" back, and never brings it early.
 \*   - What `Purge.tla` has, with locks: a kill between the file and the tombstone, which are one step here, and the remotes
 \*     in the file. THIS IS A GAP: without locks two commands can replace that file at once, and no model has it. (Packet M4-8
 \*     has the file read again right before `here` is taken out. That makes the gap small and does not close it.)
 \*   - `import`. It announces nothing, and so it "writes no `state/captured/<id>`" where there are no locks (D89, point 5).
-\*     With that file FinishedHereIsGoneHere fails when a removal ends itself, 12 states, without a kill or an hour; and when
-\*     only the person's word ends it, it holds, as long as no `import` is at work then.
+\*     With that file FinishedHereIsGoneHere fails when a removal ends itself, 8 states, without a kill or an hour; and when
+\*     only the person's word ends it, it holds, as long as no `import` is at work then. So now the rule is for a wrong word.
 \*   - A step of the removal that fails: `here` stays, as after a kill. Other sessions: a removal touches no file of theirs.
-\*     The drain with which `purge` begins: one more reader, whose directory is gone before the removal makes one.
+\*     The drain with which `purge` begins: one more reader, whose directory is gone before the removal begins.
 \*
 \* SMALL NUMBERS, AND WHY THEY STILL SHOW THE FAULTS. The fault of D41 needs two drains and two events. Here are up to three
 \* events, which wait or which hooks bring, and up to four drains at once. Two kills at most, and two drains that are older
@@ -145,7 +140,7 @@
 \*     removal hold without them.
 \*   - A person who has been told so starts nothing but `repair --nothing-running`, and waits for a moment in which nothing
 \*     else runs. The worlds with `luck` have that for a removal. Without it a `purge`, a plain `repair` and a reader that
-\*     come one after another for ever leave no such moment (ARemovalIsFinished, a loop of 27 states).
+\*     come one after another for ever leave no such moment (ARemovalIsFinished, a loop of 37 states).
 \*   - Kills are finite in number, and so are commands that get older than an hour. (Where two clocks are always more than an
 \*     hour apart there is no end to them. No event is lost then either, tried in the worlds of `Announce.cfg`, but two that
 \*     keep coming at the same time take each other's directory away for ever.)
@@ -175,27 +170,25 @@
 \*   no time has to pass                                  EveryEventIsTaken 15
 \*   the first piece of luck; the second; both            EveryEventIsTaken 18; EveryEventIsTaken 17; EveryEventIsTaken 16
 \*   `repair` and the removal
-\*   a removal ends itself, as D89 has it                 FinishedHereIsGoneHere 17
-\*   the same, and it announces nothing                   FinishedHereIsGoneHere 14
-\*   the same, and it does not look at its directory      FinishedHereIsGoneHere 14
+\*   a removal ends itself                                FinishedHereIsGoneHere 12
 \*   `repair --nothing-running` announces nothing         FinishedHereIsGoneHere 16
 \*   it does not look at its own directory at the end     FinishedHereIsGoneHere 19
 \*   it looks, but before it removes the events           FinishedHereIsGoneHere 19
-\*   a removal or `repair` goes on beside those that it   NoTwoFoldAtOnce 7, WhoWritesHasSeenWhatIsThere 11, NoEventIsLost 13,
-\*     sees                                               FinishedHereIsGoneHere 18
-\*   it removes the events that were set aside before     FinishedHereIsGoneHere 43
-\*     those that wait
+\*   `repair` goes on beside those that it sees           NoTwoFoldAtOnce 7, WhoWritesHasSeenWhatIsThere 11, NoEventIsLost 13,
+\*                                                        FinishedHereIsGoneHere 18
+\*   a removal takes the events that were set aside       FinishedHereIsGoneHere 39
+\*     before those that wait
 \*   it forgets the events that were set aside            FinishedHereIsGoneHere 16
 \*   D85 point 1 is not there for a drain                 WhoWritesHasSeenWhatIsThere 12, NoEventIsLost 14,
 \*                                                        FinishedHereIsGoneHere 19
-\*   a drain writes `captured/` and `facts/` also for a   FinishedHereIsGoneHere 26
+\*   a drain writes `captured/` and `facts/` also for a   FinishedHereIsGoneHere 23
 \*     session that it knows to be purged
 \*   `repair` puts events back and announces nothing      NoEventIsLost 11, WhoWritesHasSeenWhatIsThere 17
-\*   the promise without D87 point 1: no event at all;    19; 26
+\*   the promise without D87 point 1: no event at all;    17; 23
 \*     no state file at all
-\*   nobody types `repair --nothing-running`              ARemovalIsFinished 11
+\*   nobody types `repair --nothing-running`              ARemovalIsFinished 17
 \*   nobody types a plain `repair`                        WhatWasSetAsideComesBack 11
-\*   no time has to pass                                  EveryEventIsTaken 14, WhatWasSetAsideComesBack 12
+\*   no time has to pass                                  EveryEventIsTaken 7, WhatWasSetAsideComesBack 13
 \* What the rules are about does happen here: two drains both give way (8 states), and a rename finds nothing to rename (10).
 \* `repair --nothing-running` finds its own directory gone (14), or loses it between its look and its word (15). A plain
 \* `repair` moves an event back when the tombstone is there (8), and a drain that knows of the tombstone writes the one file
@@ -207,7 +200,7 @@
 \* that looks whether its announcement is still there: NoEventIsLost fails (17 states), because a whole other drain can come
 \* between that look and the replacement.
 \*
-\* ANOTHER WAY FOR A REMOVAL (tried). It ends itself, as D89 has it, and `repair` moves an event back by way of its own
+\* ANOTHER WAY FOR A REMOVAL (tried). It ends itself, as D89 had it, and `repair` moves an event back by way of its own
 \* directory, so that the rename finds nothing when that is gone. Between the two renames a drain can set the event aside once
 \* more, and `repair` then takes it away: NoEventIsLost, 25 states.
 \*
@@ -236,7 +229,7 @@ VARIABLES
   file,   \* the announcement of each command, its directory in `state/drains/`: "none", "young", or "old" when it is older
           \* than an hour
   left,   \* the directories there of commands that were killed: {}, {"young"}, {"old"} or both. Two of one age are one here
-  sees,   \* whom a command that waits saw at its first look and who is still there; "killed" stands for `left`
+  sees,   \* whom a `repair` that waits saw at its first look and who is still there; "killed" stands for `left`
   queue,  \* the events that wait
   state,  \* the events that the state files know of; for a session that is purged, those that `state/sessions/<id>` knows of
   came,   \* all events that ever came
@@ -259,7 +252,7 @@ Init ==
   /\ pc = [d \in Commands |-> "off"]
   /\ view = [d \in Commands |-> Nothing]
   /\ file = [d \in Commands |-> "none"]
-  /\ left = {} /\ sees = [r \in Askers |-> {}]
+  /\ left = {} /\ sees = {}
   /\ queue = w.waiting /\ came = w.waiting \cup w.failed /\ state = {}
   /\ kills = w.kills /\ hours = w.hours
   /\ tomb = FALSE /\ note = "none" /\ facts = FALSE /\ aside = w.failed /\ late = {}
@@ -289,27 +282,27 @@ FindsNothing(d) ==
   /\ Goes(d, "off")
   /\ UNCHANGED <<w, view, file, left, queue, state, came, kills, hours>> /\ UNCHANGED ofPurge
 
-\* Somebody runs `purge` for the session, and again as long as the removal here is not finished. (`w.quiet`: a removal without
-\* the person's word announces nothing. The text wants it to; the header says what it is still good for.) Somebody can type it
-\* also while `repair --nothing-running` is at work, against what the person said. In a world with `luck` the person starts
+\* Somebody runs `purge` for the session, and again as long as the removal here is not finished. "A removal (`purge`, `scrub`,
+\* and every `sync` and `fetch` that does the removal here) announces nothing and waits for nobody" (5.1). Somebody can type
+\* it also while `repair --nothing-running` is at work, against what the person said. In a world with `luck` the person starts
 \* nothing but that command once a removal has said that it is needed.
 HasWord == view["repair"].knows
 
 PurgeComes ==
   /\ "purge" \in w.askers /\ pc["purge"] = "off" /\ note # "done"
   /\ w.luck => note = "none"
-  /\ Goes("purge", IF w.quiet THEN "buries" ELSE "begun")
+  /\ Goes("purge", "buries")
   /\ UNCHANGED <<w, view, file, left, queue, state, came, kills, hours>> /\ UNCHANGED ofPurge
 
 \* "Every `sync` and every `fetch` do the removal here again before anything else". And in a world without `purge` the
 \* tombstone comes with a `sync` from another clone: "it writes the file: `here`, [...]. Then the merge, the removal here".
-\* The file and the merge need no announcement: no drain touches the one, and the other moves a ref.
+\* No drain touches the file, and the merge moves a ref.
 SyncComes ==
   /\ "sync" \in w.askers /\ pc["sync"] = "off"
   /\ \/ note = "here" /\ UNCHANGED <<note, tomb>>
      \/ note = "none" /\ "purge" \notin w.askers /\ note' = "here" /\ tomb' = TRUE
   /\ w.luck => note = "none"
-  /\ Goes("sync", IF w.quiet THEN "buries" ELSE "begun")
+  /\ Goes("sync", "buries")
   /\ UNCHANGED <<w, view, file, left, sees, queue, state, came, kills, hours, facts, aside, late>>
 
 \* Somebody runs `repair` while events are set aside, or because a removal said that only `repair --nothing-running` ends it.
@@ -326,10 +319,10 @@ RepairComes(word) ==
 \* It announces itself and looks around.
 
 \* A directory of `gone` is not there any more, so nobody waits for it. (A later one of the same command has another name.)
-NobodyWaitsFor(gone) == sees' = [r \in Askers |-> sees[r] \ gone]
+NobodyWaitsFor(gone) == sees' = sees \ gone
 
-\* "So a drain there announces itself first [...]: it makes a directory with a name of its own in `state/drains/`". And
-\* "whichever command does the removal here [...] announce themselves in the same way".
+\* "So a drain there announces itself first [...]: it makes a directory with a name of its own in `state/drains/`". So does
+\* `repair`, because it changes what a drain replaces.
 Announces(d) ==
   /\ pc[d] = "begun"
   /\ file' = [file EXCEPT ![d] = "young"]
@@ -341,7 +334,7 @@ SomebodyIsThere(d) == Neighbours(d) # {}
 Old(d) == {x \in Commands \ {d} : file[x] = "old"} \cup (IF left = {"old"} THEN {"killed"} ELSE {})
 
 \* What it does first when it has found nobody.
-Begins(d) == IF d = "repair" /\ ~HasWord THEN "gathers" ELSE "buries"
+Begins == IF HasWord THEN "buries" ELSE "gathers"
 
 \* It "lists `state/drains/`, and ends without touching anything when it sees that of another drain that is younger than one
 \* hour". One that is older "is that of a killed drain, or of one that stood still [...]. Any drain takes it away before it
@@ -353,46 +346,39 @@ LooksAround(d) ==
   /\ left' = left \ {"old"}
   /\ IF d \in Drains
        THEN Goes(d, IF SomebodyIsThere(d) THEN "leaves" ELSE "reads") /\ NobodyWaitsFor(Old(d))
-       ELSE /\ Goes(d, IF SomebodyIsThere(d) THEN "waits" ELSE Begins(d))
-            /\ sees' = [r \in Askers |-> IF r = d THEN Neighbours(d) ELSE sees[r] \ Old(d)]
+       ELSE Goes(d, IF SomebodyIsThere(d) THEN "waits" ELSE Begins) /\ sees' = Neighbours(d)
   /\ UNCHANGED <<w, view, queue, state, came, kills, hours, tomb, note, facts, aside, late>>
 
-\* "A removal does not give way at once: it keeps its directory and waits, 10 seconds at most as for a busy lock, until those
-\* are gone that it saw at its first look; who comes later sees it and gives way" (D89, point 6). `repair` does the same. One
-\* that gets older than an hour meanwhile is taken away like any other. There is no clock here, so it can give up at any
-\* moment. In a world with `luck` it does so only where the wait does not end by itself: for one that was killed, and for
-\* another that waits for it.
-Waits(r) ==
-  /\ pc[r] = "waits"
-  /\ \/ /\ sees[r] = {}
-        /\ Goes(r, Begins(r)) /\ UNCHANGED <<file, left, sees>>
-     \/ /\ Old(r) # {}
-        /\ file' = [x \in Commands |-> IF x # r /\ file[x] = "old" THEN "none" ELSE file[x]]
+\* "`repair` does not give way at once: it keeps its directory and waits, 10 seconds at most as for a busy lock, until those
+\* are gone that it saw at its first look; who comes later sees it and gives way" (5.1; D94, point 3). One that gets older
+\* than an hour meanwhile is taken away like any other. There is no clock here, so it can give up at any moment. In a world
+\* with `luck` it does so only where the wait does not end by itself: for one that was killed.
+Waits ==
+  /\ pc["repair"] = "waits"
+  /\ \/ /\ sees = {}
+        /\ Goes("repair", Begins) /\ UNCHANGED <<file, left, sees>>
+     \/ /\ Old("repair") # {}
+        /\ file' = [x \in Commands |-> IF x # "repair" /\ file[x] = "old" THEN "none" ELSE file[x]]
         /\ left' = left \ {"old"}
-        /\ NobodyWaitsFor(Old(r)) /\ UNCHANGED pc
-     \/ /\ sees[r] # {}
-        /\ w.luck => "killed" \in sees[r] \/ \E x \in sees[r] \cap Askers : r \in sees[x]
-        /\ IF r = "repair" /\ HasWord THEN Goes(r, "takes") /\ UNCHANGED sees
-                                       ELSE Goes(r, "leaves") /\ sees' = [sees EXCEPT ![r] = {}]
+        /\ NobodyWaitsFor(Old("repair")) /\ UNCHANGED pc
+     \/ /\ sees # {} /\ (w.luck => "killed" \in sees)
+        /\ IF HasWord THEN Goes("repair", "takes") /\ UNCHANGED sees ELSE Goes("repair", "leaves") /\ sees' = {}
         /\ UNCHANGED <<file, left>>
   /\ UNCHANGED <<w, view, queue, state, came, kills, hours, tomb, note, facts, aside, late>>
 
-\* "It takes all announcements away" (5.1, "The order of `repair`", step 1). PROPOSED: when the wait is over, and only those
-\* that it still waits for. The text has it take them away at once, before it makes its own. For the files here that is as
-\* good (tried), and for the store it is not: one of them can be that of a drain at work, which came after the person had
-\* typed the command, or which the person did not see (`store/Store.tla`).
+\* With `--nothing-running` it "only then takes away what is left of these" (5.1, "The order of `repair`", step 1). For the
+\* files here it would be as good to take all away at once (tried), and for the store it is not: one of them can be that of a
+\* drain at work, which came after the person had typed the command, or which the person did not see (`store/Store.tla`).
 TakesTheRestAway ==
   /\ pc["repair"] = "takes"
-  /\ file' = [d \in Commands |-> IF d \in sees["repair"] THEN "none" ELSE file[d]]
-  /\ left' = IF "killed" \in sees["repair"] THEN {} ELSE left
-  /\ NobodyWaitsFor(sees["repair"])
-  /\ Goes("repair", Begins("repair"))
+  /\ file' = [d \in Commands |-> IF d \in sees THEN "none" ELSE file[d]]
+  /\ left' = IF "killed" \in sees THEN {} ELSE left
+  /\ NobodyWaitsFor(sees)
+  /\ Goes("repair", Begins)
   /\ UNCHANGED <<w, view, queue, state, came, kills, hours, tomb, note, facts, aside, late>>
 
 \* "Two drains that start in the same instant both give way; the events wait for the next hook or the next reader that comes
-\* alone". "A `repair` or a `purge` that has to give way ends as one that meets a busy lock, with status 2", and has written
-\* nothing. "A `sync` or `fetch` that has to give way leaves the removal here undone, goes on, and ends with status 2; `here`
-\* stays in the file".
+\* alone". "A `repair` that has to give way ends as one that meets a busy lock, with status 2", and has written nothing.
 GivesWay(d) ==
   /\ pc[d] = "leaves"
   /\ file' = [file EXCEPT ![d] = "none"] /\ NobodyWaitsFor({d})
@@ -454,46 +440,45 @@ Ends(d) ==
 -----------------------------------------------------------------------------
 \* The removal here.
 
-\* `repair` goes on to the events that were set aside: "its drain and the rest of `repair` come last".
-AndThen(r) == IF r = "repair" THEN "gathers" ELSE "ends"
-
 \* `purge` writes the file `purging/<session id>` with "the mark that the removal here is not finished (`here`)", and then the
 \* tombstone. The two are one step here. `sync` has both, and reads the file again: another command can have finished meanwhile.
 Buries(r) ==
   /\ pc[r] = "buries"
   /\ IF r = "purge"
        THEN note' = "here" /\ tomb' = TRUE /\ Goes(r, "clears")
-       ELSE UNCHANGED <<note, tomb>> /\ Goes(r, IF note = "here" THEN "clears" ELSE AndThen(r))
+       ELSE /\ UNCHANGED <<note, tomb>>
+            /\ Goes(r, IF note = "here" THEN "clears" ELSE IF r = "repair" THEN "gathers" ELSE "ends")
   /\ UNCHANGED <<w, view, file, left, sees, queue, state, came, kills, hours, facts, aside, late>>
 
-\* It deletes "the session's state files and its events". Nothing stops a removal whose directory was taken away.
+\* It deletes "the session's state files and its events". Nothing stops a removal, also not that of a `repair` whose directory
+\* was taken away.
 RemovesState(r) ==
   /\ pc[r] = "clears"
   /\ state' = {} /\ facts' = FALSE
   /\ Goes(r, "drops")
   /\ UNCHANGED <<w, view, file, left, sees, queue, came, kills, hours, tomb, note, aside, late>>
 
-\* "First those in `events/` and then those in `events/failed/` (a drain that lost its directory can still move one into the
-\* second while the removal is in the first)" (5.6; D89, point 7). PROPOSED: a `purge`, `sync` or `fetch` ends there, and
-\* `here` stays. Only `repair --nothing-running` takes it out, because only then nobody is at work behind the removal: no
-\* `repair` that stood still for an hour and now moves an event back, which is a rename the other way, and no `import` that
-\* has read the ledger before the tombstone (`store/Store.tla`).
+\* "First those in `events/` and then those in `events/failed/`": a drain that lost its directory can still move one into the
+\* second while the removal is in the first (5.6; D89, point 7). A `purge`, `sync` or `fetch` ends there, and `here` stays:
+\* "without locks no removal says that it is finished here" (5.1; D94, point 1). Only `repair --nothing-running` takes it out,
+\* because only then nobody is at work behind the removal: no `repair` that stood still for an hour and now moves an event
+\* back, which is a rename the other way, and no `import` that has read the ledger before the tombstone (`store/Store.tla`).
 RemovesEvents(r) ==
   /\ \/ pc[r] = "drops" /\ queue' = {} /\ Goes(r, "drops more") /\ UNCHANGED aside
      \/ pc[r] = "drops more" /\ aside' = {} /\ Goes(r, IF r = "repair" THEN "checks" ELSE "ends") /\ UNCHANGED queue
   /\ UNCHANGED <<w, view, file, left, sees, state, came, kills, hours, tomb, note, facts, late>>
 
-\* It "says that the removal here is finished only when its directory is still there at its end; otherwise `here` stays in the
-\* file".
-LooksAtItsOwn(r) ==
-  /\ pc[r] = "checks"
-  /\ Goes(r, IF file[r] = "none" THEN "ends" ELSE "says")
+\* "Only `repair --nothing-running` takes it out, when its own directory is still there at its end" (5.1): that is when it has
+\* removed everything, and before the rest of the command.
+LooksAtItsOwn ==
+  /\ pc["repair"] = "checks"
+  /\ Goes("repair", IF file["repair"] = "none" THEN "ends" ELSE "says")
   /\ UNCHANGED <<w, view, file, left, queue, state, came, kills, hours>> /\ UNCHANGED ofPurge
 
-SaysFinished(r) ==
-  /\ pc[r] = "says"
+SaysFinished ==
+  /\ pc["repair"] = "says"
   /\ note' = "done"
-  /\ Goes(r, AndThen(r))
+  /\ Goes("repair", "gathers")
   /\ UNCHANGED <<w, view, file, left, sees, queue, state, came, kills, hours, tomb, facts, aside, late>>
 
 -----------------------------------------------------------------------------
@@ -535,7 +520,7 @@ Kill(d) ==
   /\ view' = [view EXCEPT ![d] = Nothing]
   /\ file' = [file EXCEPT ![d] = "none"]
   /\ left' = left \cup ({file[d]} \ {"none"})
-  /\ sees' = [r \in Askers |-> IF r = d THEN {} ELSE IF d \in sees[r] THEN (sees[r] \ {d}) \cup {"killed"} ELSE sees[r]]
+  /\ sees' = IF d = "repair" THEN {} ELSE IF d \in sees THEN (sees \ {d}) \cup {"killed"} ELSE sees
   /\ UNCHANGED <<w, queue, state, came, hours, tomb, note, facts, aside, late>>
 
 \* A command at work is older than an hour: it replaced nothing for so long, or it "stood still (a machine that slept, a program
@@ -557,8 +542,8 @@ AnHourPassesForTheKilled ==
 Step(d) ==
   \/ Announces(d) \/ LooksAround(d) \/ GivesWay(d) \/ Ends(d)
   \/ d \in Drains /\ (FindsNothing(d) \/ ReadsQueue(d) \/ ReadsState(d) \/ WritesState(d) \/ DeletesEvent(d))
-  \/ d \in Askers /\ (Waits(d) \/ Buries(d) \/ RemovesState(d) \/ RemovesEvents(d) \/ LooksAtItsOwn(d) \/ SaysFinished(d))
-  \/ d = "repair" /\ (TakesTheRestAway \/ Gathers \/ WritesTried \/ PutsBack)
+  \/ d \in Askers /\ (Buries(d) \/ RemovesState(d) \/ RemovesEvents(d))
+  \/ d = "repair" /\ (Waits \/ TakesTheRestAway \/ LooksAtItsOwn \/ SaysFinished \/ Gathers \/ WritesTried \/ PutsBack)
 
 Finished ==
   /\ \A d \in Commands : pc[d] = "off"
@@ -602,8 +587,9 @@ TypeOK ==
   /\ view \in [Commands -> [events : SUBSET Events, state : SUBSET Events, knows : BOOLEAN, fails : SUBSET Events]]
   /\ file \in [Commands -> {"none", "young", "old"}]
   /\ left \subseteq {"young", "old"}
-  /\ \A r \in Askers : /\ sees[r] \subseteq {x \in Commands : file[x] # "none"} \cup {"killed"}
-                       /\ sees[r] # {} => pc[r] \in {"waits", "takes"}
+  /\ sees \subseteq {x \in Commands : file[x] # "none"} \cup {"killed"}
+  /\ sees # {} => pc["repair"] \in {"waits", "takes"}
+  /\ file["purge"] = "none" /\ file["sync"] = "none"
   /\ came \subseteq Events /\ queue \subseteq came /\ state \subseteq came
   /\ kills \in 0..w.kills /\ hours \in 0..w.hours
   /\ tomb \in BOOLEAN /\ note \in {"none", "here", "done"} /\ facts \in BOOLEAN
@@ -612,7 +598,7 @@ TypeOK ==
   /\ w.askers \cap {"purge", "sync"} = {} => ~tomb
 
 \* No two drains fold the state of one session at once: of those that found nobody else, one at most can still replace it, in
-\* this round or in a later one. And no removal that still has its directory is at work beside one.
+\* this round or in a later one. And no `repair` that still has its directory is at work beside one.
 CanWrite(d) == pc[d] \in AtWork /\ file[d] # "none"
 NoTwoFoldAtOnce == \A d, x \in Commands : CanWrite(d) /\ CanWrite(x) => d = x
 
@@ -657,8 +643,8 @@ ARemovalIsFinished == note = "here" ~> note = "done"
 -----------------------------------------------------------------------------
 \* The worlds. `luck` where two commands come again and again: only there are the promises over time asked of a removal.
 World(hooks, readers) ==
-  [waiting |-> {"start"}, failed |-> {}, hooks |-> hooks, readers |-> readers, askers |-> {}, quiet |-> FALSE, kills |-> 0,
-   hours |-> 0, luck |-> FALSE, fails |-> FALSE]
+  [waiting |-> {"start"}, failed |-> {}, hooks |-> hooks, readers |-> readers, askers |-> {}, kills |-> 0, hours |-> 0,
+   luck |-> FALSE, fails |-> FALSE]
 
 Killed == [World({"stop", "end"}, {"show"}) EXCEPT !.kills = 1]
 Slept == [World({"end"}, {"show"}) EXCEPT !.kills = 1, !.hours = 1]
@@ -683,16 +669,16 @@ Both    == [Purged EXCEPT !.askers = Askers]
 Aside   == [Purged EXCEPT !.hooks = {}, !.failed = {"stop"}, !.hours = 1]
 Fails   == [Purged EXCEPT !.hooks = {}, !.fails = TRUE, !.hours = 1]
 SmallRemovals ==
-  { Purged, Aside, Fails, [Aside EXCEPT !.quiet = TRUE],
+  { Purged, Aside, Fails, [Reached EXCEPT !.hours = 1],
     [Reached EXCEPT !.hooks = {}, !.hours = 1, !.kills = 1],
-    [Both EXCEPT !.hooks = {}, !.kills = 1],
+    [Both EXCEPT !.hooks = {}, !.hours = 1, !.kills = 1],
     [Repaired EXCEPT !.kills = 1] }
 
 LargeRemovals ==
   { [Purged EXCEPT !.hours = 1, !.kills = 1],
-    [Reached EXCEPT !.hours = 1], [Reached EXCEPT !.kills = 1],
-    Both, [Both EXCEPT !.quiet = TRUE, !.hours = 1],
-    [Aside EXCEPT !.fails = TRUE, !.quiet = TRUE],
+    [Reached EXCEPT !.hours = 1, !.kills = 1],
+    [Both EXCEPT !.hours = 1],
+    [Aside EXCEPT !.fails = TRUE],
     [Repaired EXCEPT !.fails = TRUE, !.hours = 1],
     [Repaired EXCEPT !.waiting = {}, !.hooks = Hooks] }
 

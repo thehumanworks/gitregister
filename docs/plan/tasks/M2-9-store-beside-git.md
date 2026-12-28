@@ -12,7 +12,7 @@ REQ-STORE-007 (a crash or a second writer never loses what was reported), REQ-IN
 
 ## Design
 ARCHITECTURE §5.1 "Leftovers", "Packing", "The order of `repair`"; §5.6 for what a purge says. Fixed:
-1. No writer removes `gc.pid`. `repair` runs its `gc` also when a `gc.pid` is all that is there; when Git refuses, `repair` says so with the words it has for a store without locks; `repair --nothing-running` removes the file. `gc.pid.lock` goes when older than one hour (with locks), and only with `--nothing-running` without them.
+1. No writer removes `gc.pid`. `repair` runs its `gc` also when a `gc.pid` is all that is there; when Git refuses, `repair` says so with the words it has for a store without locks; nobody removes the file, `repair --nothing-running` neither (D89 point 3; the section "After round 7" below). `gc.pid.lock` goes when older than one hour (with locks), and only with `--nothing-running` without them.
 2. The store's own `config` gets `gc.pruneExpire=never` and `gc.packRefs=false`: when the store is made, and by `init` and `repair` in a store that lacks them. gitregister's own `gc` passes `gc.packRefs=true` and its pruning on the command line: two weeks with locks, none without (but for `--nothing-running`). D27 stays: no command of ours reads these keys.
 3. The drain packs nothing while a pack without its index is there, of any age (M7-5 item 63).
 4. `repair`: events back and the drain first; then one hold of the lock for leftovers, completion, packing, the look and the answer.
@@ -57,6 +57,9 @@ Must not change: the plan of refs in `crates/core/src/plan/` (rule 5 of D72 is `
 2. "`repair --nothing-running` does not ask" before it gives a pack its index stays right with locks; without locks it holds only after that look (`M4-8`).
 3. `a_killed_drain_is_not_in_the_way_when_nothing_is_running`: one run is still enough, and it now takes the 10 seconds of the wait, so the test needs the clock of `drain/announce.rs`.
 4. gitregister's own `gc` has `gc.packRefs=false` for the two that `repair --nothing-running` runs without locks.
+
+## After round 7b of the model `store` (2026-12-28, DECISIONS D96 points 9 and 10)
+Not before round 7c of the model has it as its text: beside the two keys of D72 the store's own `config` gets `repack.packKeptObjects=true` and `gc.bigPackThreshold=0`, written where the other two are written, so that a `git gc` that a person types in the store leaves out nothing by name (trials `pp32.py`, `pp39.py` of the round). What a drain packs with, and the empty files that go before a write, are packet `M3-23`.
 
 ## Out of scope
 Rule 5 (`M2-10`). `scrub` (its packet gives a pack its index as `purge` does). The documentation of what not to type in the store (M7-3).
