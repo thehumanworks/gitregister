@@ -3,6 +3,9 @@
 
 use std::rc::Rc;
 
+use register_cli::sync::command::{Asked, run};
+use register_host::Limits;
+
 use super::super::history::mirror;
 use super::super::*;
 use super::cut::{before_the_lock_when, is_cut, killed_when};
@@ -158,6 +161,46 @@ fn a_restore_joins_what_somebody_else_put_back() {
     }
 }
 
+// REQ-LEDGER-005, ARCHITECTURE section 7.2: two histories that are together over a limit are not joined on the remote. No clone could
+// read that ledger, and the one that is there now can be read.
+#[test]
+fn two_histories_are_not_joined_over_the_limits() {
+    let two = Two::sharing("ledger", gits()[0].clone());
+    two.b.did("codex:1", "one", 1, "HEAD");
+    two.sync(&two.b, &[], 0);
+    two.sync(&two.a, &[], 0);
+    two.a.did("codex:2", "two", 1, "HEAD");
+    two.sync(&two.a, &[], 0);
+    mirror(&two);
+    two.b.did("codex:3", "three", 1, "HEAD");
+    two.sync(&two.b, &["--accept"], 0);
+    let before = (two.refs(), two.a.ledger());
+    let restore = |ledger_files: usize, is_dry: bool| {
+        let asked = Asked {
+            had_register: true,
+            remote: Some("origin"),
+            is_dry,
+            accept: false,
+            restore: true,
+        };
+        let limits = Limits {
+            ledger_files,
+            ..Limits::default()
+        };
+        run(&mut &mut two.machine(&two.a), &asked, limits, "gitregister")
+    };
+    // Each side has four records and the file `format`, and both together have six and that file.
+    for is_dry in [true, false] {
+        let said = restore(6, is_dry).notes.join(" ");
+        let says = "together over the limit of 6 files";
+        assert!(said.contains(says), "dry: {is_dry}: {said}");
+        assert_eq!((two.refs(), two.a.ledger()), before);
+    }
+    assert_eq!(two.a.error(), Some("invalid"));
+    assert_eq!(restore(7, false).notes, [""; 0]);
+    assert_eq!((two.records_on_remote().len(), two.a.error()), (6, None));
+}
+
 // REQ-LEDGER-005, REQ-SYNC-005: the transcripts that a restore did not get to, or that whoever put the ledger back did not have, go
 // with the next restore, although the remote has its ledger.
 // model: Sharing.ARestoreLeavesNothingBehind
@@ -183,8 +226,14 @@ fn a_second_restore_finishes_the_first() {
                 two.sync(&two.a, &["--restore"], 0);
             }
             assert_eq!((two.refs().len(), sessions_there(&two)), (1, 0));
-            let dry = two.sync(&two.b, &["--restore", "--dry-run"], 0);
-            let one = two.sync(&two.b, &["--restore"], 0);
+            let restore = |more: &[&str]| {
+                let ran = [&["sync", "origin", "--json", "--restore"], more].concat();
+                let ran = two.run(&two.b, &ran);
+                assert_eq!(ran.status, 0, "{}", ran.err);
+                assert!(!ran.err.contains("nothing to restore"), "{}", ran.err);
+                about(&ran, "origin")
+            };
+            let (dry, one) = (restore(&["--dry-run"]), restore(&[]));
             assert_eq!(transcripts(&one), ["codex:1", "codex:2"], "{is_killed}");
             assert_eq!(dry.get("transcripts"), one.get("transcripts"));
             assert_eq!((two.refs(), two.b.error()), (before, None));

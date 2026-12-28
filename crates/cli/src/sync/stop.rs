@@ -135,10 +135,10 @@ impl Run<'_> {
         );
         let problem = match last {
             Last::Unreadable => format!(
-                "the record of what was accepted from it cannot be read, because it is damaged or a newer gitregister wrote it, so nothing was merged. Update gitregister if there is a newer one; otherwise {accept}."
+                "the record of what was accepted from it cannot be read, because it is damaged or a newer gitregister wrote it, so the ledger that is there now was not merged. Update gitregister if there is a newer one; otherwise {accept}."
             ),
             Last::Nothing | Last::Commit(_) => format!(
-                "its ledger does not continue the one that was accepted from it before, so somebody replaced the shared history, and nothing was merged. Ask those who push there. {restore}, and {accept}."
+                "its ledger does not continue the one that was accepted from it before, so somebody replaced the shared history, and it was not merged. Ask those who push there. {restore}, and {accept}."
             ),
         };
         Stop::remembered(Outcome::Replaced, Reason::Replaced, problem)
@@ -152,7 +152,7 @@ impl Run<'_> {
         let cause = place.ok().and_then(|place| two_places(&place));
         let cause = cause.unwrap_or_default();
         let problem = format!(
-            "the ledger that was accepted from it is gone from there, and nothing was changed here.{cause} '{program} sync --restore {remote}' publishes it again, and '{program} sync --accept {remote}' accepts that there is none."
+            "the ledger that was accepted from it is gone from there. What is recorded here stays.{cause} '{program} sync --restore {remote}' publishes it again, and '{program} sync --accept {remote}' accepts that there is none."
         );
         Stop::remembered(Outcome::Missing, Reason::Missing, problem)
     }

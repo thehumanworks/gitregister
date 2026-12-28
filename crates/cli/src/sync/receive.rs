@@ -14,35 +14,30 @@ use std::collections::BTreeSet;
 
 use register_core::event::RemoteName;
 use register_core::ids::CommitId;
-use register_core::ledger::{Ledger, TreeProblem};
+use register_core::ledger::Ledger;
 use register_core::plan::{Moves, StorePlan, Word};
 use register_core::sync::receive::{Decision, Facts, Last, decide, is_as_left};
 use register_core::sync::transport::{Ask, RemoteRef, Seen};
 use register_core::sync::{Trusted, arrived, cut_words, new_conflicts};
 use register_host::transport::{Fetched, Transport, Wanted};
-use register_host::{Applied, Damage, Earlier, HostError, Layout, Locked, Store, StoreError};
-use register_kernel::names::FORMAT_PATH;
+use register_host::{Applied, Earlier, Layout, Locked, Store, StoreError};
 
 use super::letters;
 pub use super::received::{Asked, Merge, Outcome, Received};
 use super::state::{Files, Name};
 pub use super::stop::Stop;
-use super::stop::{NOT_VALID, invalid, not_valid};
+use super::stop::invalid;
 use super::taken::{Arriving, Merging};
 use super::unfinished::Known;
 use crate::advice;
 use crate::machine::Machine;
 use crate::place::{open, wait_for_lock_of_store};
-use crate::words::digits;
 
 /// How often a remote is looked at when it moves between a look and the fetch.
 const LOOKS: usize = 5;
 
 /// How often the merge is planned, when other writers without a lock move the ledger meanwhile.
 const TRIES: usize = 3;
-
-/// What stands in a message for a file in the ledger of a remote. Whoever wrote the ledger chose its name (DECISIONS D93).
-const ONE_FILE: &str = "one of its files";
 
 /// Receives from one remote. The store is there. What went wrong is in the answer, so that the other remotes go on.
 pub fn receive(
@@ -270,7 +265,7 @@ impl Run<'_> {
         Err(Stop::for_now(
             Outcome::Incomplete,
             format!(
-                "its ledger was changed by others at each of {LOOKS} tries, and nothing was merged. Run the command again."
+                "its ledger was changed by others at each of {LOOKS} tries, so it was not merged. Run the command again."
             ),
         ))
     }
@@ -490,87 +485,6 @@ impl Run<'_> {
         taken
     }
 
-    /// The ledger in a commit that was accepted, when the store has it.
-    pub(super) fn accepted(
-        &self,
-        machine: &mut impl Machine,
-        commit: &CommitId,
-    ) -> Result<Option<Ledger>, Stop> {
-        let mut store = open(machine, self.layout);
-        let of_store = |error| self.of_store(error);
-        if !store.has_commit(commit).map_err(of_store)? {
-            return Ok(None);
-        }
-        store.read_ledger(commit).map(Some).map_err(of_store)
-    }
-
-    /// Reads the ledger of a commit, and checks that the commits since `since` only added to it. Every record that one of
-    /// them added is in the last one then, where each is checked. The inner error says what is wrong with the ledger.
-    pub(super) fn read<M: Machine>(
-        &self,
-        store: &mut Store<'_, M>,
-        commit: &CommitId,
-        since: Option<&CommitId>,
-    ) -> Result<Result<Ledger, String>, Stop> {
-        let ledger = match store.read_ledger(commit) {
-            Ok(ledger) => ledger,
-            Err(error) => return self.of_ledger(store, commit, error).map(Err),
-        };
-        let history = store.check_history(commit, since);
-        let history = history.map_err(|error| self.of_store(error))?;
-        Ok(match history.problems().first().first() {
-            None => Ok(ledger),
-            Some(problem) => Err(format!(
-                "its ledger does not only grow, and nothing was merged. Commit {}, {ONE_FILE}: {}. {NOT_VALID}",
-                problem.commit.as_ref().map_or("", CommitId::as_str),
-                problem.fault
-            )),
-        })
-    }
-
-    /// What is wrong with a ledger that cannot be read, when that is the fault of whoever wrote it.
-    fn of_ledger<M: Machine>(
-        &self,
-        store: &mut Store<'_, M>,
-        commit: &CommitId,
-        error: StoreError,
-    ) -> Result<String, Stop> {
-        let is_newer = matches!(
-            &error,
-            StoreError::Ledger { error, .. } if error.problem == TreeProblem::BadFormat
-        );
-        if is_newer && store.is_ledger_newer(commit).unwrap_or(false) {
-            return Ok(
-                "its ledger was written by a newer gitregister, and nothing was merged. Update gitregister, then run the command again."
-                    .to_string(),
-            );
-        }
-        let is_theirs = match &error {
-            StoreError::Ledger { .. } | StoreError::TooLarge { .. } => true,
-            // The ref leads to something that is no ledger commit.
-            StoreError::Damaged { damage, .. } => matches!(damage, Damage::Kind { .. }),
-            StoreError::Host(HostError::OutputTooLarge { .. }) => true,
-            _ => false,
-        };
-        if !is_theirs {
-            return Err(self.of_store(error));
-        }
-        let error = match error {
-            // An ID: for a file there is an error of its own.
-            StoreError::Damaged { name, .. } => {
-                format!("{} is not what a ledger has there", name.escape_debug())
-            }
-            StoreError::Ledger { commit, mut error } => {
-                if error.path != FORMAT_PATH {
-                    error.path = ONE_FILE.to_string();
-                }
-                format!("{}: {error}", commit.as_str())
-            }
-            error => error.to_string(),
-        };
-        Ok(not_valid(&error))
-    }
-
     /// Moves the ref for the ledger of the remote, in a transaction of its own. False when another writer moved a ref meanwhile.
     fn move_copy<M: Machine>(
         &self,
@@ -700,23 +614,6 @@ impl Run<'_> {
                 "the register was changed {TRIES} times by others meanwhile, and nothing was merged. Run the command again."
             ),
         ))
-    }
-
-    /// Refuses a merge that this clone could not read any more: its ledger has the limits of one from a remote.
-    fn check_size(&self, merged: &Ledger) -> Result<(), Stop> {
-        let limits = self.asked.limits;
-        let bytes = merged.files().map(|(_, content)| content.len() as u64);
-        let bytes = bytes.fold(0, u64::saturating_add);
-        let limit = if merged.files().count() > limits.ledger_files {
-            format!("{} files", digits(limits.ledger_files as u64))
-        } else if bytes > limits.ledger_bytes {
-            format!("{} bytes", digits(limits.ledger_bytes))
-        } else {
-            return Ok(());
-        };
-        Err(invalid(format!(
-            "its ledger and the one of this clone are together over the limit of {limit} for one ledger, and nothing was merged. Each of them is good by itself, and what is recorded here stays as it is. Look for a newer gitregister, which can have a higher limit."
-        )))
     }
 
     /// Gives up what was accepted from the remote, if anything was: the user takes it that the remote has nothing.

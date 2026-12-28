@@ -169,6 +169,16 @@ struct Played {
 }
 
 impl Played {
+    /// Something happens beside the programs, if it can, with everything that is promised about it.
+    fn happens(&mut self, event: Event, rng: &mut Rng) -> bool {
+        let before = Before::of(&self.world, None);
+        let did = self.world.happens(event, rng);
+        if did {
+            after_step(&mut self.kept, &before, &self.world, Did::Step);
+        }
+        did
+    }
+
     /// One step of a program, with everything that is promised about it.
     fn step(&mut self, number: usize) -> Did {
         let (world, kept) = (&mut self.world, &mut self.kept);
@@ -246,11 +256,7 @@ fn play(kind: &Kind, seed: u64) -> Played {
             at = rng.below(kind.homes.len());
         }
         if played.world.left > 0 && rng.below(kind.pace) == 0 {
-            let event = *rng.pick(kind.events);
-            let before = Before::of(&played.world, None);
-            if played.world.happens(event, rng) {
-                after_step(&mut played.kept, &before, &played.world, Did::Step);
-            }
+            played.happens(*rng.pick(kind.events), rng);
         } else if played.world.runs[at].at == At::Idle {
             let command = *rng.pick(kind.commands);
             played.world.begin(at, command);
@@ -297,6 +303,52 @@ fn settles(played: &mut Played, rng: &mut Rng) {
     };
     let holds = played.is_settled();
     played.kept.promise(name, holds, &played.world);
+}
+
+/// An order of steps that chance finds too seldom, made step by step. The promises are asked as in every other run.
+struct Story {
+    played: Played,
+    rng: Rng,
+}
+
+impl Story {
+    fn new(homes: &[usize]) -> Story {
+        let world = World::new(homes, false, false, [Level::All; 2], 100);
+        let kept = Kept::default();
+        Story {
+            played: Played { world, kept },
+            rng: Rng::new(1),
+        }
+    }
+
+    /// Begins a command and stops it after the step that leads there.
+    fn until(&mut self, number: usize, command: Command, at: At) {
+        self.played.world.begin(number, command);
+        while self.played.world.runs[number].at != at {
+            let did = self.played.step(number);
+            assert!(!matches!(did, Did::Nothing | Did::Refused | Did::Done));
+        }
+    }
+
+    fn loses(&mut self) {
+        assert!(self.played.happens(Lose, &mut self.rng));
+    }
+
+    /// The first clone captures more.
+    fn captures(&mut self) {
+        let own = self.played.world.clones[0].own.clone();
+        while self.played.world.clones[0].own == own {
+            self.played.happens(Capture, &mut self.rng);
+        }
+    }
+
+    #[track_caller]
+    fn keeps_all(&self) {
+        let broken = self.played.kept.broken.iter().next();
+        if let Some((name, trace)) = broken {
+            panic!("{name} does not hold.\n{trace}");
+        }
+    }
 }
 
 /// What came of all runs.
@@ -395,6 +447,45 @@ fn a_sync_that_ends_leaves_nothing_whatever_was_cut_before() {
 #[test]
 fn what_was_accepted_last_never_goes_back() {
     hold(&["TrustedNeverGoesBack", "ADoneSyncIsNoted", "NoFalseAlarm"]);
+}
+
+// REQ-LEDGER-005: another program of the clone took in more than this one pushed. Then the remote lost its register, the user accepted
+// that, and that program was killed when it had given up one of the two notes. The answer to the push comes after all that.
+// model: Sharing.TrustedNeverGoesBack
+#[test]
+fn a_late_answer_is_not_noted_over_a_note_that_is_half_given_up() {
+    let mut story = Story::new(&[0, 0]);
+    story.until(0, Command::Sync, At::Pushed);
+    story.played.whole(1, Command::Sync);
+    story.captures();
+    story.played.whole(1, Command::Sync);
+    story.loses();
+    story.until(1, Command::Accept, At::Merged);
+    assert!(story.played.world.cut(1));
+    let clone = &story.played.world.clones[0];
+    assert!(clone.kept.is_none() && clone.file.is_some());
+    story.played.ends(0);
+    story.keeps_all();
+}
+
+// REQ-LEDGER-005, REQ-SYNC-007: a clone accepted the ledger of somebody who knew less, and still keeps its own transcript of the remote.
+// After another loss it puts that ledger back, which has no entry for the transcript.
+// model: Sharing.ARestoredTranscriptHasItsEntry
+#[test]
+fn a_transcript_does_not_go_back_with_a_ledger_that_lacks_its_entry() {
+    let mut story = Story::new(&[0, 1]);
+    for number in [0, 1] {
+        story.played.whole(number, Command::Sync);
+    }
+    story.loses();
+    story.played.whole(0, Command::Restore);
+    story.until(1, Command::Accept, At::Trusted);
+    assert!(story.played.world.cut(1));
+    story.loses();
+    story.played.whole(1, Command::Restore);
+    story.keeps_all();
+    // It went after its entry.
+    assert_eq!(story.played.world.hub.refs.len(), 1);
 }
 
 // REQ-SYNC-004, REQ-LINK-009
