@@ -284,6 +284,31 @@ fn without_a_repository_the_rest_is_skipped() {
     );
 }
 
+// REQ-INST-003, REQ-INST-005: over what the Git of a drain left of a deleted register `doctor` gives the advice of `init`, and it works.
+#[test]
+fn over_the_pieces_of_a_deleted_register_it_says_what_init_says() {
+    for file in ["", "tmp_idx_a1b2c3", "pack-1.keep"] {
+        let fixture = Fixture::new("sha1");
+        let store = fixture.store();
+        fs::create_dir_all(format!("{store}/objects/pack")).unwrap();
+        if !file.is_empty() {
+            write(&format!("{store}/objects/pack/{file}"), b"PACK");
+        }
+        let ran = fixture.run(&["doctor"]);
+        let found = format!("what is left of a deleted register is in the way, in {store:?}");
+        let fix = "'gitregister uninstall --delete-data' removes it; then run 'gitregister init'";
+        expect(&ran, "store", "fail", &found, Some(fix));
+        assert_eq!(ran.status, 1);
+        let init = fixture.run(&["init"]).err;
+        assert!(init.contains(&found) && init.contains(fix), "{init}");
+
+        let ran = fixture.run(&["uninstall", "--delete-data"]);
+        assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{}", ran.out);
+        assert_eq!(fixture.run(&["init"]).status, 0);
+        expect(&fixture.run(&["doctor"]), "store", "ok", &store, None);
+    }
+}
+
 // REQ-INST-003: warnings alone give 0.
 #[test]
 fn without_a_register_it_warns() {
@@ -877,6 +902,54 @@ fn a_lock_that_cannot_be_taken_is_a_failure_with_its_reason() {
     let fix = "try again; if it stays, check the permissions of that path, the disk, and that its filesystem has locks to give";
     expect(&ran, "lock", "fail", found, Some(fix));
     assert_eq!(ran.status, 1);
+}
+
+// REQ-INST-003, ARCHITECTURE section 7.2: what is no regular file at the place of the sign with which a command says that it waits is
+// named, and is only looked at. The fix is enough. Where there are no locks nobody gives such a sign.
+#[test]
+fn what_is_in_the_place_of_the_sign_of_a_waiting_command_is_named() {
+    let fixture = Fixture::with_store("sha1");
+    let sign = format!("{}/lock.wait", fixture.register());
+    let lock = format!("{}/lock", fixture.register());
+    let aside = fixture.dir.at("aside");
+    let nowhere = fixture.dir.at("nowhere");
+    let fix = format!("move {sign:?} to another place; a command that waits makes the file again");
+    for is_used in [false, true] {
+        if is_used {
+            write(&lock, b"");
+        }
+        let state = if is_used { "free" } else { "not used yet" };
+        for (what, is_link) in [("a symbolic link", true), ("a directory", false)] {
+            match is_link {
+                true => symlink(&nowhere, &sign).unwrap(),
+                false => fs::create_dir(&sign).unwrap(),
+            }
+            let ran = fixture.run(&["doctor"]);
+            assert_eq!(ran.status, 0, "{}", ran.out);
+            let found = format!(
+                "{state}; {sign:?} is {what}, so a command that waits for the lock cannot say so, and drains can go before it"
+            );
+            expect(&ran, "lock", "warn", &found, Some(&fix));
+            assert!(!fs::exists(&nowhere).unwrap());
+            if is_used {
+                let mut machine = watched(real(&fixture.code));
+                machine.without_locks = true;
+                let ran = run_on(&["doctor"], &mut machine);
+                let fix = Some("keep the repository on a local disk");
+                expect(&ran, "lock", "warn", "two commands at once are safe", fix);
+                assert!(!ran.out.contains("lock.wait"), "{}", ran.out);
+            }
+            fs::rename(&sign, &aside).unwrap();
+            expect(&fixture.run(&["doctor"]), "lock", "ok", state, None);
+            match is_link {
+                true => fs::remove_file(&aside).unwrap(),
+                false => fs::remove_dir(&aside).unwrap(),
+            }
+        }
+        write(&sign, b"");
+        expect(&fixture.run(&["doctor"]), "lock", "ok", state, None);
+        fs::remove_file(&sign).unwrap();
+    }
 }
 
 // REQ-INST-003, DECISIONS D29: an empty directory that a killed Git left is no leftover.

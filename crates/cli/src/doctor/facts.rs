@@ -10,13 +10,13 @@ use register_host::{
 };
 
 use super::checks::{
-    self, BinaryFact, Check, GROK_BUILD, Left, NAMES, Outcome, SIGNING, StoreFact,
+    self, BinaryFact, Check, GROK_BUILD, Left, NAMES, NoSign, Outcome, SIGNING, StoreFact,
 };
 use super::hooks::Hooks;
 use crate::VERSION;
 use crate::config::entries;
 use crate::machine::Machine;
-use crate::place::{StoreState, list, store_state, there};
+use crate::place::{StoreState, in_the_way, list, store_state, there};
 use crate::sync::settings::last_with_place;
 
 /// Everything that is looked at.
@@ -34,6 +34,7 @@ struct Inside {
     store: Result<StoreFact, HostError>,
     permissions: Result<Option<u32>, HostError>,
     lock: Result<Option<Locked>, HostError>,
+    no_sign: Option<NoSign>,
     binary: BinaryFact,
     hooks: Hooks,
     /// A setting about signing that is no boolean, if there is one, and the file that has it, if Git names one.
@@ -56,13 +57,13 @@ struct Content {
     ledger: Result<bool, StoreError>,
 }
 
-pub fn gather(machine: &mut impl Machine) -> Facts {
+pub fn gather(machine: &mut impl Machine, program: &str) -> Facts {
     let git = git_version(machine);
     let repository = machine.discover();
     let inside = repository
         .as_ref()
         .ok()
-        .map(|layout| inside(machine, layout));
+        .map(|layout| inside(machine, layout, program));
     Facts {
         git,
         repository,
@@ -82,13 +83,14 @@ impl Facts {
         };
         let mut outcomes = vec![git, repository];
         if let (Ok(layout), Some(inside)) = (&self.repository, &self.inside) {
+            let init = inside.hooks.init(program);
             if let Some(link) = &inside.link {
-                outcomes.push(checks::link(link, program));
+                outcomes.push(checks::link(link, &init));
                 outcomes.extend([(); 5].map(|()| skip("needs a register without a symbolic link")));
             } else {
-                outcomes.push(checks::store(&inside.store, layout, program));
+                outcomes.push(checks::store(&inside.store, layout, &init, program));
                 outcomes.push(checks::permissions(&inside.permissions, layout));
-                outcomes.push(checks::lock(&inside.lock));
+                outcomes.push(checks::lock(&inside.lock, inside.no_sign.as_ref()));
                 match &inside.content {
                     Some(content) => outcomes.extend([
                         checks::leftovers(
@@ -139,7 +141,7 @@ fn git_version(host: &mut impl Host) -> Result<GitVersion, HostError> {
     GitVersion::parse(&output.stdout).ok_or(HostError::GitVersionUnknown)
 }
 
-fn inside(host: &mut impl Host, layout: &Layout) -> Inside {
+fn inside(host: &mut impl Machine, layout: &Layout, program: &str) -> Inside {
     // What cannot be looked at now cannot be looked at below either, and the check of that part says so.
     if let Ok(Some(link)) = host.link_in_register(layout) {
         return Inside {
@@ -147,6 +149,7 @@ fn inside(host: &mut impl Host, layout: &Layout) -> Inside {
             store: Ok(StoreFact::Absent),
             permissions: Ok(None),
             lock: Ok(None),
+            no_sign: None,
             binary: binary(host),
             hooks: Hooks::look(host, layout),
             signing: signing(host),
@@ -156,7 +159,8 @@ fn inside(host: &mut impl Host, layout: &Layout) -> Inside {
     let register = layout.register();
     let permissions = there(host.metadata(&register)).map(|found| found.map(|found| found.mode));
     let lock = host.probe_lock(&layout.lock());
-    let mut store = store(host, layout);
+    let no_sign = no_sign(host, layout);
+    let mut store = store(host, layout, program);
     let is_readable = matches!(store, Ok(StoreFact::Repository { .. }));
     let content = is_readable.then(|| {
         let unread = unread(host, layout).ok();
@@ -186,6 +190,7 @@ fn inside(host: &mut impl Host, layout: &Layout) -> Inside {
         store,
         permissions,
         lock,
+        no_sign,
         binary: binary(host),
         hooks: Hooks::look(host, layout),
         signing: signing(host),
@@ -208,9 +213,24 @@ fn signing(host: &mut impl Host) -> Option<(&'static str, Option<String>)> {
     Some((key, file))
 }
 
-fn store(host: &mut impl Host, layout: &Layout) -> Result<StoreFact, HostError> {
+/// Looks at the place of the sign of a waiting command (`place::sign`) and does not follow a link there.
+fn no_sign(host: &mut impl Host, layout: &Layout) -> Option<NoSign> {
+    let path = format!("{}/lock.wait", layout.register());
+    let what = match host.metadata(&path).ok()?.kind {
+        EntryKind::File => return None,
+        EntryKind::Link => "a symbolic link",
+        EntryKind::Dir => "a directory",
+        EntryKind::Other => "no regular file",
+    };
+    Some(NoSign { path, what })
+}
+
+fn store(host: &mut impl Machine, layout: &Layout, program: &str) -> Result<StoreFact, HostError> {
     match store_state(host, layout)? {
         StoreState::Absent => return Ok(StoreFact::Absent),
+        StoreState::Broken if in_the_way(host, layout, program).is_some() => {
+            return Ok(StoreFact::Pieces);
+        }
         StoreState::Broken => return Ok(StoreFact::NotARepository),
         StoreState::Present => {}
     }

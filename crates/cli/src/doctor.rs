@@ -13,7 +13,7 @@ use checks::{Check, Outcome};
 
 /// The answer of `gitregister doctor`.
 pub fn run(machine: &mut impl Machine, program: &str, colour: bool) -> Answer {
-    let checks = facts::gather(machine).checks(program);
+    let checks = facts::gather(machine, program).checks(program);
     let has_failed = |check: &Check| matches!(check.outcome, Outcome::Fail { .. });
     Answer {
         lines: checks

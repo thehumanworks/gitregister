@@ -25,6 +25,9 @@ use crate::words::things;
 /// How often the ledger is read again when other writers without a lock move it.
 const TRIES: usize = 3;
 
+/// What is known of the captures and the sessions without the refs.
+const NO_REFS: &str = "not looked at, because the refs of the store cannot be read";
+
 /// What the later steps want to know.
 pub struct Seen {
     /// The refs, or none when they cannot be read.
@@ -161,7 +164,9 @@ pub fn steps(
     place: &Place<'_>,
     losses: &Losses,
 ) -> (Step, Step) {
+    let has_refs = found.heads.is_some();
     let mut done = match found.completed {
+        0 if !has_refs => NO_REFS.to_string(),
         0 => "none was half done".to_string(),
         completed => format!(
             "completed {}, which had no entry in the ledger",
@@ -197,6 +202,7 @@ pub fn steps(
         remaining: said(found.captures),
     };
     let mut done = match invalid {
+        0 if !has_refs => NO_REFS.to_string(),
         0 if found.waiting > 0 => "none is known to be wrong".to_string(),
         0 => "all valid".to_string(),
         invalid => format!(

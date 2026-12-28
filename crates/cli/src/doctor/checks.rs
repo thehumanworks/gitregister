@@ -160,6 +160,8 @@ pub fn repository(layout: &Result<Layout, HostError>) -> Outcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StoreFact {
     Absent,
+    /// What the Git of a drain made again after somebody deleted the register.
+    Pieces,
     /// A directory that Git does not take for a repository.
     NotARepository,
     Repository {
@@ -171,15 +173,26 @@ pub enum StoreFact {
     },
 }
 
-pub fn store(fact: &Result<StoreFact, HostError>, layout: &Layout, program: &str) -> Outcome {
+/// `init` is the command that creates a store and leaves the hooks as they are.
+pub fn store(
+    fact: &Result<StoreFact, HostError>,
+    layout: &Layout,
+    init: &str,
+    program: &str,
+) -> Outcome {
     let path = layout.store();
     let expected = layout.object_format.as_str();
-    let replace = format!("move {path:?} to another place, then run '{program} init'");
+    let replace = format!("move {path:?} to another place, then run '{init}'");
     match fact {
         Err(error) => unreadable(error),
         Ok(StoreFact::Absent) => warn(
             "there is no register yet, so nothing is recorded here",
-            format!("{program} init"),
+            init,
+        ),
+        // The words of `place::in_the_way`, which stops `init` and `share` there.
+        Ok(StoreFact::Pieces) => fail(
+            format!("what is left of a deleted register is in the way, in {path:?}"),
+            format!("'{program} uninstall --delete-data' removes it; then run '{program} init'"),
         ),
         Ok(StoreFact::NotARepository) => fail(format!("{path:?} is not a Git repository"), replace),
         Ok(StoreFact::Repository { is_bare: false, .. }) => {
@@ -203,11 +216,11 @@ pub fn store(fact: &Result<StoreFact, HostError>, layout: &Layout, program: &str
 }
 
 /// The outcome of `store` when one of the register's own names is a symbolic link.
-pub fn link(path: &str, program: &str) -> Outcome {
+pub fn link(path: &str, init: &str) -> Outcome {
     fail(
         format!("{path:?} is a symbolic link, and the register is never used through one"),
         format!(
-            "look at where it leads, remove the link if you did not make it, then run '{program} init'"
+            "look at where it leads, remove the link if you did not make it, then run '{init}'"
         ),
     )
 }
@@ -235,8 +248,29 @@ pub fn permissions(fact: &Result<Option<u32>, HostError>, layout: &Layout) -> Ou
     }
 }
 
+/// Something that is no regular file, where a command puts the file with which it says that it waits for the lock.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoSign {
+    pub path: String,
+    /// What is there.
+    pub what: &'static str,
+}
+
 /// `fact` is none when there is no lock file.
-pub fn lock(fact: &Result<Option<Locked>, HostError>) -> Outcome {
+pub fn lock(fact: &Result<Option<Locked>, HostError>, no_sign: Option<&NoSign>) -> Outcome {
+    match (of_lock(fact), no_sign) {
+        // The lock itself is in order (ARCHITECTURE section 7.2).
+        (Outcome::Ok(state), Some(NoSign { path, what })) => warn(
+            format!(
+                "{state}; {path:?} is {what}, so a command that waits for the lock cannot say so, and drains can go before it"
+            ),
+            format!("move {path:?} to another place; a command that waits makes the file again"),
+        ),
+        (outcome, _) => outcome,
+    }
+}
+
+fn of_lock(fact: &Result<Option<Locked>, HostError>) -> Outcome {
     match fact {
         Err(
             error @ HostError::Io {
