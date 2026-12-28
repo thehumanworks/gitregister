@@ -591,7 +591,10 @@ fn the_head_before_the_real_one_is_left_out() {
     assert_eq!(curl_prints(&printed).unwrap().body, body);
 }
 
-// REQ-NFR-008, REQ-NFR-006: headers that are too long, or that do not end, are refused like an answer that is too large, and no
+/// The settings that say which forge a host is.
+const SETTINGS: &str = "Check with register.<remote>.forge or register.forge that";
+
+// REQ-NFR-008, REQ-NFR-006, REQ-FORGE-005: headers that are too long, or that do not end, are refused like an answer that is too large, and no
 // word of them is in the sentence.
 #[test]
 fn headers_have_a_limit() {
@@ -627,6 +630,7 @@ fn headers_have_a_limit() {
         assert_eq!(answer, too_large(by_curl));
         let words = answer.unwrap_err().to_string();
         assert!(words.contains("larger than 64 KiB"), "{words}");
+        assert!(words.contains(SETTINGS), "{words}");
         assert!(!words.contains("secret") && !words.contains("MiB"));
     }
     // All heads together.
@@ -641,7 +645,9 @@ fn headers_have_a_limit() {
     assert_eq!(curl_prints(&printed).unwrap().body.len(), LIMIT);
     let printed = [head(200).as_bytes(), &vec![b' '; LIMIT + 1], b"\n200"].concat();
     let host = by_curl.to_string();
-    assert_eq!(curl_prints(&printed), Err(ForgeError::TooLarge { host }));
+    let too_large = curl_prints(&printed).unwrap_err();
+    assert_eq!(too_large, ForgeError::TooLarge { host });
+    assert!(too_large.to_string().contains(SETTINGS), "{too_large}");
 }
 
 fn bounds(bytes: u64, time: Duration) -> Bounds {

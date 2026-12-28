@@ -1,7 +1,7 @@
 //! What `resolve` records and what it leaves out (ARCHITECTURE section 5.7, FORMATS section 8).
 
 use std::collections::BTreeSet;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use register_core::ids::{CommitId, SessionKey, Time};
 use register_core::ledger::{Content, Leaf, Ledger, LogicalLink, MODE_FILE, Pair};
@@ -659,16 +659,21 @@ fn the_commit_itself_comes_before_a_withdrawal() {
     assert_eq!(left_out(&resolution), expected);
 }
 
-/// The most that a resolution of the tests below may take. This is a time and proves nothing about growth. The sizes are
-/// such that a look at every link for each commit, or at every class for each commit, takes minutes, and what is right a
-/// second at most, so the bound holds on a busy machine too.
-const PATIENCE: Duration = Duration::from_secs(30);
-
-fn timed(ledger: &Ledger, range: &[CommitId]) -> Resolution {
+/// Resolves a range, and holds the time against that of one `look` for each commit of it. A look goes once through all links,
+/// or all classes, and is the least that the wrong way does for each commit, or twice that when it stops where it finds the
+/// one. So the wrong way takes longer than a quarter of the looks on any machine, and the right one a small part of it.
+fn resolved(ledger: &Ledger, range: &[CommitId], look: impl Fn() -> usize) -> Resolution {
+    let looks = (0..10).map(|_| {
+        let start = Instant::now();
+        assert_eq!(look(), 1);
+        start.elapsed()
+    });
+    // The least of ten: whatever else the machine does can only add to one.
+    let looks = looks.min().unwrap() * u32::try_from(range.len()).unwrap();
     let start = Instant::now();
     let resolution = ask(ledger, &said(&[]), Statement::Range(range));
     let elapsed = start.elapsed();
-    assert!(elapsed < PATIENCE, "{elapsed:?}");
+    assert!(elapsed < looks / 4, "{elapsed:?}, and the looks {looks:?}");
     resolution
 }
 
@@ -696,12 +701,13 @@ fn a_long_range_of_one_session_is_resolved_again_without_a_look_at_each_link_for
         );
         assert!(ledger.insert(Record::new(Body::Link(link.unwrap())).unwrap()));
     }
-    let first = timed(&ledger, &range);
+    let look = || range.iter().filter(|one| **one == range[0]).count();
+    let first = resolved(&ledger, &range, look);
     assert_eq!((first.written.len(), first.left_out.len()), (LINKS, 0));
     for written in first.written {
         assert!(ledger.insert(written.record));
     }
-    let second = timed(&ledger, &range);
+    let second = resolved(&ledger, &range, look);
     assert_eq!((second.written.len(), second.left_out.len()), (0, LINKS));
     let recorded = |left: &LeftOut| left.reason == Reason::AlreadyRecorded;
     assert!(second.left_out.iter().all(recorded));
@@ -733,13 +739,15 @@ fn a_long_range_is_resolved_without_a_look_at_each_class_for_each_commit() {
         });
         Ledger::read(leaves).unwrap()
     };
-    let resolution = timed(&ledger_of(&|_| commit(2)), &range);
+    let classes: Vec<String> = (0..CLASSES).map(|class| of(&range[0], class)).collect();
+    let look = || classes.iter().filter(|path| **path == classes[0]).count();
+    let resolution = resolved(&ledger_of(&|_| commit(2)), &range, look);
     assert!(!resolution.may_be_incomplete);
     let last = |class: usize| match class {
         0 => range[COMMITS - 1].clone(),
         _ => commit(2),
     };
-    assert!(timed(&ledger_of(&last), &range).may_be_incomplete);
+    assert!(resolved(&ledger_of(&last), &range, look).may_be_incomplete);
 }
 
 // REQ-NFR-007, REQ-LINEAGE-002: a record that this version cannot read may change any of it, on the commit and on an

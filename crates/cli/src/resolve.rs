@@ -25,6 +25,7 @@ use crate::place::{enter_store, open};
 use crate::show::why_cut;
 use crate::words::digits;
 use compare::{Comparison, Obstacle};
+pub use page::{left_out, list, written};
 
 /// The most commits of one range.
 const MAX_COMMITS: usize = 1_000;

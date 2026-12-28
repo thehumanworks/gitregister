@@ -283,6 +283,8 @@ fn the_other_remotes_are_not_asked_any_more() {
     assert_eq!(run_on(&["fetch"], &mut machine), none_is_there());
     let looks = machine.git.iter().filter(|git| git.contains("ls-remote"));
     assert_eq!(looks.count(), 1, "{:?}", machine.git);
+    // The register went while this one waited, and Git was not started again for anything.
+    assert_eq!(machine.git_before_lock, [machine.git.len()]);
 }
 
 // REQ-STORE-007, REQ-INST-004: a `fetch` waits for the lock while the register goes and the Git of a drain makes its

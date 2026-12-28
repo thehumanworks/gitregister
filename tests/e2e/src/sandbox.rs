@@ -48,7 +48,10 @@ impl Env {
             .env("TMPDIR", self.root.join("tmp"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_SYSTEM", "/dev/null");
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            // Remotes of the tests have the names of real hosts. Git refuses every other way to a remote before it looks for
+            // the host, whatever a command or the configuration of a repository says.
+            .env("GIT_ALLOW_PROTOCOL", "file");
         command
     }
 

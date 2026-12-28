@@ -158,6 +158,48 @@ fn nothing_of_the_callers_git_reaches_a_repository() {
     assert_eq!(repo.head(), again.head());
 }
 
+// Remotes of the tests have the names of real hosts, because the forge is told by its name. Whatever a test or a helper
+// runs there, nothing is asked. The hosts of this test do not exist, so it asks nobody without the guard either.
+#[test]
+fn no_remote_of_a_test_reaches_a_host() {
+    let sandbox = Sandbox::new();
+    let repo = sandbox.repo("code");
+    repo.register(&["init"]).ok();
+    for (url, protocol) in [
+        (
+            "https://someone:hunter2@forge.invalid/group/project.git",
+            "https",
+        ),
+        ("http://forge.invalid/group/project.git", "http"),
+        ("ssh://git@forge.invalid/group/project.git", "ssh"),
+        ("git@forge.invalid:group/project.git", "ssh"),
+        ("git://forge.invalid/group/project.git", "git"),
+    ] {
+        repo.git(&["config", "remote.origin.url", url]);
+        // What a repository allows does not count.
+        repo.git(&["config", "protocol.allow", "always"]);
+        let refused = format!("transport '{protocol}' not allowed");
+        for args in [
+            &["fetch", "origin"][..],
+            &["push", "origin", "HEAD"],
+            &["ls-remote", "origin"],
+        ] {
+            let run = repo.git_run(args);
+            assert_eq!(run.status, Some(128), "{args:?} {url}");
+            run.says(&refused);
+        }
+        for args in [["fetch", "origin"], ["sync", "origin"]] {
+            let run = repo.register(&args);
+            assert_eq!(run.status, Some(2), "{args:?} {url}");
+            run.hides("hunter2");
+            // The words of Git are held back where the URL has a login.
+            if !url.contains('@') || !url.starts_with("http") {
+                run.says(&refused);
+            }
+        }
+    }
+}
+
 #[test]
 fn a_search_finds_a_text_in_loose_packed_and_unreachable_objects_and_in_plain_files() {
     let sandbox = Sandbox::new();
