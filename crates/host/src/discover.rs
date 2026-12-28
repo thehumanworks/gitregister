@@ -187,6 +187,12 @@ const QUESTIONS: [&str; 6] = [
 /// The last question. Where there is no worktree Git answers the ones before it and then fails.
 const TOP_LEVEL: &str = "--show-toplevel";
 
+/// Whether this is an answer to the first question, `--is-bare-repository`. A Git that does not know the option before it
+/// repeats that option instead, and then each line would be taken for the answer to another question.
+fn is_first_answer(line: &str) -> bool {
+    matches!(line, "true" | "false")
+}
+
 fn ask(
     git: &Path,
     cwd: &Path,
@@ -217,6 +223,9 @@ fn read_answer_for_hook(
     let mut lines = text.split(|byte| *byte == b'\n').map(str::from_utf8);
     let mut next = || lines.next().ok_or(failed.clone());
     let (is_bare, format) = (next()?, next()?);
+    if !is_bare.is_ok_and(is_first_answer) {
+        return Err(failed);
+    }
     let (common_dir, git_dir) = (next()?, next()?);
     let head = if with_head { Some(next()?) } else { None };
     let (Ok(common_dir), Ok(git_dir)) = (common_dir, git_dir) else {
@@ -266,6 +275,9 @@ fn read_answer(
         return Err(HostError::UnsupportedPath { directory });
     };
     let lines: Vec<&str> = text.split_terminator('\n').collect();
+    if lines.first().is_some_and(|line| !is_first_answer(line)) {
+        return Err(failed);
+    }
     let (is_bare, format, common_dir, git_dir, worktree) = match (answer.status, lines.as_slice()) {
         (0, [bare, format, common, git, top]) => (*bare, *format, *common, *git, Some(*top)),
         (128, [bare, format, common, git]) => (*bare, *format, *common, *git, None),
