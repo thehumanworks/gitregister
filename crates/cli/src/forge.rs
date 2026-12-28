@@ -6,7 +6,7 @@ mod page;
 mod sync;
 
 use register_core::event::RemoteName;
-use register_core::forge::{NoProject, Project, Said, Servers, Setting, name};
+use register_core::forge::{NoProject, Project, Said, Servers, Setting, name, server_of_gitlab};
 use register_core::record::Forge;
 use register_core::sync::transport::{READ_SETTINGS, Settings, shown_url};
 use register_host::transport::{Transport, TransportError};
@@ -91,7 +91,7 @@ fn project(
     let url = place.fetch_urls().first().map_or("", String::as_str);
     let (github, gitlab) = (
         machine.env("GITHUB_SERVER_URL"),
-        machine.env("CI_SERVER_HOST"),
+        gitlab_of_pipeline(machine),
     );
     let servers = Servers::new(github.as_deref(), gitlab.as_deref());
     let urls = || fetch_urls(machine, &remote);
@@ -108,6 +108,12 @@ fn project(
         };
         refused(&why, remote.as_str(), set, to_set)
     })
+}
+
+/// The server that the environment of a pipeline of GitLab names, with its port when that is not the usual one.
+fn gitlab_of_pipeline(machine: &impl Machine) -> Option<String> {
+    let [host, port] = ["CI_SERVER_HOST", "CI_SERVER_PORT"].map(|name| machine.env(name));
+    server_of_gitlab(host.as_deref(), port.as_deref())
 }
 
 /// The fetch URLs of all remotes after every rewrite, but for those of a program and those that are no address. A remote can

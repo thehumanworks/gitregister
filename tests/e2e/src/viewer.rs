@@ -374,6 +374,15 @@ impl Viewer {
             .is_none()
     }
 
+    /// Lets the server stand still, or go on again. While it stands it keeps all that it holds, and gives nobody up.
+    #[track_caller]
+    pub fn stand_still(&self, is_still: bool) {
+        let signal = if is_still { "-STOP" } else { "-CONT" };
+        let id = self.child.id().to_string();
+        let sent = Command::new("kill").args([signal, &id]).status();
+        assert!(sent.expect("`kill` starts").success(), "kill {signal}");
+    }
+
     /// Ends the server and returns all that it wrote to standard output and standard error.
     pub fn stop(mut self) -> (String, String) {
         self.end();

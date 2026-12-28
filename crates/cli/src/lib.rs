@@ -400,7 +400,7 @@ fn pair<'r>(request: &'r Request<'_>) -> (&'r str, &'r str) {
 
 /// The range of a command that takes one and nothing else: all of `HEAD` when none is named.
 fn range<'r>(request: &'r Request<'_>) -> &'r str {
-    text(request.positionals.first()).unwrap_or("HEAD")
+    text(request.positionals.first()).unwrap_or(log::DEFAULT)
 }
 
 fn log_asked<'r>(request: &'r Request<'_>, has_colour: bool) -> Result<log::Asked<'r>, String> {
