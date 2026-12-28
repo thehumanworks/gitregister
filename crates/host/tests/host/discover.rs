@@ -14,10 +14,12 @@ fn discover(cwd: &str) -> Result<Layout, HostError> {
     host(cwd).discover()
 }
 
-/// A `git` that prints `version` and then `answer`, both in the notation of `printf`.
+/// A `git` that prints `version` and then `answer`, both in the notation of `printf`. The `--` is for an answer that begins
+/// with a `-`: without it most shells print nothing and fail.
 fn answering_git(dir: &TempDir, version: &str, answer: &str) -> String {
-    let body =
-        format!("if [ \"$1\" = version ]; then printf '{version}'; else printf '{answer}'; fi");
+    let body = format!(
+        "if [ \"$1\" = version ]; then printf -- '{version}'; else printf -- '{answer}'; fi"
+    );
     fake_git(dir, &body)
 }
 
@@ -213,8 +215,16 @@ fn a_missing_old_or_unknown_git_is_an_error_each() {
     assert!(error.to_string().contains("2.33") && error.to_string().contains("2.34"));
     let odd = answering_git(&dir, "not a version", "");
     assert_eq!(with(&odd), Err(HostError::GitVersionUnknown));
-    let oldest = answering_git(&dir, "git version 2.34.0", "");
-    assert!(matches!(with(&oldest), Err(HostError::GitFailed { .. })));
+    // The second does not know the first question, whatever its version says, and repeats it.
+    let repeated = r"--path-format=absolute\nfalse\nsha1\n.git\n.git\n/x\n";
+    for answer in ["", repeated] {
+        let oldest = answering_git(&dir, "git version 2.34.0", answer);
+        let answer = with(&oldest);
+        assert!(
+            matches!(answer, Err(HostError::GitFailed { .. })),
+            "{answer:?}"
+        );
+    }
 }
 
 // REQ-NFR-008: a repository can hold a program called git, and PATH can hold relative entries.
