@@ -1,4 +1,4 @@
-//! Which session a person means: its key, its session ID, or the start of that ID.
+//! Which session a person means: its key, or the start of its session ID or of the agent's own ID (REQ-QUERY-010).
 
 use std::collections::BTreeSet;
 
@@ -6,13 +6,14 @@ use register_core::ids::{CommitId, SessionId, SessionKey};
 use register_core::ledger::Ledger;
 use register_core::query::{Filter, session_list};
 use register_host::{Host, HostError, Layout, Repo, Store, StoreError};
+use register_kernel::names::is_native_id;
 
 use crate::advice;
 use crate::place::open;
 use crate::words::{digits, repeated};
 
-/// The fewest digits of a session ID that name a session.
-const FEWEST_DIGITS: usize = 8;
+/// The fewest digits of a session ID, or characters of an agent's own ID, that name a session.
+const FEWEST: usize = 8;
 
 /// The digits of a whole session ID.
 const ALL_DIGITS: usize = 64;
@@ -24,7 +25,8 @@ const MOST_LISTED: usize = 10;
 pub enum Name {
     /// The key, which names one whether the ledger knows it or not.
     Key(SessionKey),
-    /// The first digits of a session ID, in small letters.
+    /// What can be the first digits of a session ID, the start of an agent's own ID, or both, as it was given. The sessions
+    /// that either reading finds count together, so that no reading hides a session of the other.
     Digits(String),
 }
 
@@ -34,20 +36,25 @@ pub fn parse(name: &str, program: &str) -> Result<Name, String> {
     if let Some(key) = SessionKey::new(name) {
         return Ok(Name::Key(key));
     }
-    let start = name.to_ascii_lowercase();
-    let is_hex = start.bytes().all(|byte| byte.is_ascii_hexdigit());
-    if !is_hex || !(FEWEST_DIGITS..=ALL_DIGITS).contains(&start.len()) {
+    // Every start of a session ID is one of an agent's own ID too, as far as the characters go.
+    if name.len() < FEWEST || !is_native_id(name) {
         return Err(format!(
-            "'{}' does not name a session. Give its key, which is the agent in small letters, a colon and the agent's own ID, such as my-agent:run_42; or at least {FEWEST_DIGITS} digits of its session ID. '{program} sessions' lists the keys.",
+            "'{}' does not name a session. Give its key, which is the agent in small letters, a colon and the agent's own ID, such as my-agent:run_42; at least {FEWEST} digits of its session ID; or at least {FEWEST} characters of the agent's own ID. '{program} sessions' lists the keys.",
             repeated(name)
         ));
     }
-    Ok(Name::Digits(start))
+    Ok(Name::Digits(name.to_string()))
+}
+
+/// The digits of a session ID that a name can be the start of, if it can be one.
+fn as_digits(name: &str) -> Option<String> {
+    let is_hex = name.bytes().all(|byte| byte.is_ascii_hexdigit());
+    (is_hex && name.len() <= ALL_DIGITS).then(|| name.to_ascii_lowercase())
 }
 
 impl Name {
-    /// The session. Digits have to be those of exactly one that `ledger` knows, by whatever record (ARCHITECTURE section
-    /// 7.5).
+    /// The session. The start of an ID has to be that of exactly one that `ledger` knows, by whatever record (ARCHITECTURE
+    /// section 7.5).
     pub fn among(&self, ledger: &Ledger, program: &str) -> Result<SessionKey, String> {
         let start = match self {
             Name::Key(key) => return Ok(key.clone()),
@@ -55,14 +62,15 @@ impl Name {
         };
         with_start(ledger, start)?.ok_or_else(|| {
             format!(
-                "no session is recorded whose ID starts with '{start}'. '{program} sessions' lists the sessions, and '{program} sessions --json' also their IDs."
+                "no session is recorded whose ID starts with '{}', neither its session ID nor the agent's own ID. '{program} sessions' lists the keys, and '{program} sessions --json' also the session IDs.",
+                repeated(start)
             )
         })
     }
 
-    /// The same for the ledger at `head`, which is too large to be read whole. Digits are then the whole ID of a session that
-    /// was captured or purged. Fewer name none: a session that only a link names can have the same start, and nobody would
-    /// see it (ARCHITECTURE section 7.5).
+    /// The same for the ledger at `head`, which is too large to be read whole. Only the whole session ID of a session that was
+    /// captured or purged is taken then. Everything else can also be the start of the ID of a session that only a link names,
+    /// and nobody would see that one (ARCHITECTURE section 7.5).
     pub fn among_captured(
         &self,
         machine: &mut impl Host,
@@ -73,6 +81,9 @@ impl Name {
         let start = match self {
             Name::Key(key) => return Ok(key.clone()),
             Name::Digits(start) => start,
+        };
+        let Some(start) = &as_digits(start) else {
+            return Err(only_of_the_agent(start));
         };
         let captured = captured(machine, layout, head, start);
         let captured = captured.map_err(|error| advice::of_store(&error, program))?;
@@ -87,7 +98,7 @@ impl Name {
     }
 }
 
-/// The one session that the ledger knows, by whatever record, and whose ID has this start, if there is any.
+/// The one session that the ledger knows, by whatever record, and that has an ID with this start, if there is any.
 fn with_start(ledger: &Ledger, start: &str) -> Result<Option<SessionKey>, String> {
     // The list has no session that is only withdrawn from commits.
     let rows = session_list(ledger, &Filter::default()).into_iter();
@@ -144,12 +155,18 @@ pub fn known(
     }
 }
 
-/// The one session whose ID has this start, if there is any. The error is that there are several.
+/// The one session whose session ID or whose agent's own ID has this start, if there is any. The error is that there are
+/// several, whichever of the two IDs of each has it.
 fn only(
     start: &str,
     known: impl Iterator<Item = SessionKey>,
 ) -> Result<Option<SessionKey>, String> {
-    let fitting = known.filter(|key| key.id().as_str().starts_with(start));
+    let digits = as_digits(start);
+    let has_digits = |key: &SessionKey| {
+        let digits = digits.as_deref();
+        digits.is_some_and(|digits| key.id().as_str().starts_with(digits))
+    };
+    let fitting = known.filter(|key| key.native().starts_with(start) || has_digits(key));
     let fitting: BTreeSet<SessionKey> = fitting.collect();
     if fitting.len() > 1 {
         let keys: Vec<SessionKey> = fitting.into_iter().collect();
@@ -173,7 +190,8 @@ pub fn whole_ledger<H: Host>(
 /// The words for the start of several IDs.
 fn ambiguous(start: &str, keys: &[SessionKey]) -> String {
     format!(
-        "'{start}' is the start of the IDs of {} sessions: {}. Give the key of one, or more digits.",
+        "'{}' is the start of the IDs of {} sessions: {}. Give the key of one, or more characters of its ID.",
+        repeated(start),
         digits(keys.len() as u64),
         listed(keys)
     )
@@ -188,6 +206,14 @@ fn only_a_start(start: &str, captured: &[SessionKey]) -> String {
     };
     format!(
         "'{start}' is only the start of a session ID, and the register is too large for its links to be read: a session that only a link names may have the same start. Give the key of the session, such as my-agent:run_42, or the whole ID of {ALL_DIGITS} digits of one that was captured or purged.{fitting}"
+    )
+}
+
+/// The same for what can only be the start of an agent's own ID. Which sessions have it would take a look at every record.
+fn only_of_the_agent(start: &str) -> String {
+    format!(
+        "'{}' can only be an agent's own ID or its start, and the register is too large for its links to be read: a session that only a link names may have the same start. Give the key of the session, such as my-agent:run_42.",
+        repeated(start)
     )
 }
 
@@ -263,24 +289,4 @@ pub fn ids_below(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    // REQ-LINK-009: a message stays readable however many sessions fit.
-    #[test]
-    fn at_most_ten_sessions_are_listed() {
-        let keys = |count| -> Vec<SessionKey> {
-            let keys = (0..count).map(|number| SessionKey::new(&format!("codex:{number}")));
-            keys.map(Option::unwrap).collect()
-        };
-        let ten = ambiguous("abcdef01", &keys(10));
-        assert!(ten.starts_with("'abcdef01' is the start of the IDs of 10 sessions: codex:0 ("));
-        assert!(
-            ten.contains("codex:9 (") && !ten.contains(" more. "),
-            "{ten}"
-        );
-        let eleven = ambiguous("abcdef01", &keys(11));
-        assert!(eleven.contains("), and 1 more. Give the key"), "{eleven}");
-        assert!(eleven.contains("codex:9 (") && !eleven.contains("codex:10"));
-    }
-}
+mod tests;

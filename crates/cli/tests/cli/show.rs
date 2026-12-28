@@ -111,7 +111,7 @@ fn a_commit_with_sessions_in_every_state() {
     link        agent      the committing process had the agent's marker (env:my-agent)
                            the session edited 2 files of the commit (files:2)
                            heuristic: a shell command of the session ran when the commit was made, and names a committing Git command or printed the ID (tool-commit)
-    link        manual     linked by hand
+                           1 more link: 'gitregister show --all' shows it
     transcript  here
     prompt      Pick up issue 1.
 ",
@@ -119,7 +119,63 @@ fn a_commit_with_sessions_in_every_state() {
         origin = &origin[..12],
     );
     pretty(&out, &expected);
+    // With `--all` the other link has its own rows, and nothing else is different.
+    let all = expected.replace(
+        "                           1 more link: 'gitregister show --all' shows it\n",
+        "    link        manual     linked by hand\n",
+    );
+    pretty(&fixture.ok(&["show", "HEAD", "--all"]), &all);
     assert_eq!(fixture.everything(), before);
+}
+
+// REQ-QUERY-001, DECISIONS D100: a commit was decided twice for one session, first `assisted` and then `agent`, and copied
+// from two others besides. Its one row has the strongest kind with all evidence of that link, and says
+// how many links it leaves out. JSON has all of them, with `--all` and without.
+#[test]
+fn a_session_of_a_commit_has_one_row() {
+    let fixture = Fixture::with_store("sha1");
+    let [head, before] = ["HEAD", "HEAD~1"].map(|name| fixture.id(name));
+    let kinds = |arguments: &[&str]| -> Vec<String> {
+        let json = fixture.run(&[arguments, &["--json"]].concat()).json();
+        let commit = &json.get("commits").unwrap().as_array().unwrap()[0];
+        let session = &commit.get("sessions").unwrap().as_array().unwrap()[0];
+        let links = session.get("links").unwrap().as_array().unwrap().iter();
+        let kinds = links.map(|link| link.get("kind").unwrap().as_str().unwrap().to_string());
+        kinds.collect()
+    };
+    let rows = |arguments: &[&str]| -> Vec<String> {
+        let out = fixture.ok(arguments);
+        let lines = out.lines().skip(2).map(|line| line.trim().to_string());
+        lines
+            .take_while(|line| !line.starts_with("transcript"))
+            .collect()
+    };
+    let one = ["show", "HEAD"];
+    let all = ["show", "HEAD", "--all"];
+
+    let assisted = "link        assisted   the session edited 2 files of the commit (files:2)";
+    fixture.add(vec![linked(&head, KEY, &["files:2"], None)]);
+    assert_eq!(rows(&one), [assisted]);
+    assert_eq!(rows(&all), [assisted]);
+
+    let agent = [
+        "link        agent      the committing process had the agent's marker (env:my-agent)",
+        "the session edited 3 files of the commit (files:3)",
+    ];
+    fixture.add(vec![linked(&head, KEY, &["env:my-agent", "files:3"], None)]);
+    let more = "1 more link: 'gitregister show --all' shows it";
+    assert_eq!(rows(&one), [agent[0], agent[1], more]);
+    assert_eq!(rows(&all), [agent[0], agent[1], assisted]);
+    assert_eq!(kinds(&one), ["agent", "assisted"]);
+    assert_eq!(kinds(&all), kinds(&one));
+
+    fixture.add(vec![linked(&head, KEY, &["rewrite:amend"], Some(&before))]);
+    let more = "2 more links: 'gitregister show --all' shows them";
+    assert_eq!(rows(&one), [agent[0], agent[1], more]);
+    assert_eq!(rows(&all).len(), 4);
+    assert_eq!(kinds(&one), ["agent", "assisted", "rewritten"]);
+    // The others count a session once too.
+    assert!(fixture.ok(&["log", "-n", "1"]).contains(" 1 my-agent "));
 }
 
 /// Compares two texts, and shows them as they are when they differ.
