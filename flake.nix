@@ -122,7 +122,9 @@
               pkgs.zstd
               pkgs.hostname
               pkgs.openssh
-            ];
+            ]
+            # `ps` and `kill`, as in the dev shell.
+            ++ lib.optionals pkgs.stdenv.isLinux [ pkgs.procps ];
             # `git register …` finds the tool under this name.
             postInstall = ''
               ln -s gitregister "$out/bin/git-register"
