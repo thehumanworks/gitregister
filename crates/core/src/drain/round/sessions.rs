@@ -65,6 +65,14 @@ impl Begun {
                 round.changed.insert(session.clone());
             }
         }
+        let taken = round.batch.sessions.iter();
+        let taken = taken.map(|queued| (queued.name, queued.event.session.id()));
+        let stayed = round.batch.stayed.iter();
+        let stayed = stayed.map(|(event, session)| (*event, session));
+        let unread = taken.chain(stayed);
+        let unread = unread.filter(|(_, session)| unreadable.contains(*session));
+        let unread = unread.map(|(event, _)| event);
+        round.carried.unread_states.extend(unread);
         let mut to_capture = BTreeSet::new();
         for queued in std::mem::take(&mut round.batch.sessions) {
             let session = &queued.event.session;
@@ -73,9 +81,7 @@ impl Begun {
                     let about = Some(About::Session(session.id().clone()));
                     let failure = (Operation::Capture, Kind::State, about);
                     round.fail_session(queued.name, session, failure);
-                    round.carried.unread_states.insert(queued.name);
                 } else {
-                    round.holds_commits |= unreadable.contains(session.id());
                     round.fates.insert(queued.name, Fate::Kept);
                 }
                 continue;

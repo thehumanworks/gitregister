@@ -226,7 +226,7 @@ fn assert_done(before: &World, world: &World, name: &str) {
             assert_eq!(commit.standing, Standing::Here);
             // A marker that names a session with a state is evidence without any transcript.
             for named in event.markers.sessions() {
-                if before.state(&named).is_some() {
+                if before.state(&named).is_some() && !before.is_state_unread(named.id()) {
                     let pair = world.ledger.pair(&event.commit, &named);
                     assert!(!pair.links().is_empty(), "{name}");
                 }
@@ -451,10 +451,12 @@ pub fn queued(world: &World) -> Vec<event::Commit> {
     commits.collect()
 }
 
-/// What the state files say of the sessions.
+/// What the state files that can be read say of the sessions.
 pub fn states(world: &World) -> BTreeMap<SessionKey, SessionState> {
     let states = world.states.iter();
-    let states = states.filter(|((directory, _), _)| *directory == Directory::Sessions);
+    let states = states.filter(|((directory, session), _)| {
+        *directory == Directory::Sessions && !world.is_state_unread(session)
+    });
     let states = states.filter_map(|(_, bytes)| match SessionState::parse(bytes) {
         Ok(Parsed::Known(state)) => Some((state.session().clone(), state)),
         _ => None,

@@ -203,15 +203,12 @@ impl Round {
     /// Keeps every commit when not all sessions are known that can have made it: decided without them it would lose its
     /// links for good. Nothing is wrong with the events, so no try is counted.
     fn hold_commits(&mut self) {
-        let kind = self.unlisted.map(|why| match why {
-            Unlisted::Failed => Kind::State,
-            Unlisted::TooMany => Kind::Limit,
-        });
-        if let Some(kind) = kind {
-            self.lines.note(Operation::Link, kind, None);
-        } else if !self.holds_commits {
-            return;
-        }
+        let kind = match self.unlisted {
+            Some(Unlisted::Failed) => Kind::State,
+            Some(Unlisted::TooMany) => Kind::Limit,
+            None => return,
+        };
+        self.lines.note(Operation::Link, kind, None);
         for commit in std::mem::take(&mut self.batch.commits) {
             self.fates.insert(commit.name, Fate::Kept);
         }

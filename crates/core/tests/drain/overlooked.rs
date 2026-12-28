@@ -6,10 +6,10 @@ use register_core::drain::{History, Member, Presence, SessionState, Standing, ca
 use register_core::event::{self, Body, EventName, Phase};
 use register_core::ids::SessionKey;
 
-use crate::events::{path, time, transcript_of};
+use crate::events::{ONE, TWO, key, path, time, transcript_of};
 use crate::properties::{
-    SUBS, Told, a_family_at_work, a_world, family_step, go_on, is_broken, is_folded, is_of,
-    known_or_found, step, trouble, turn,
+    DEEP, SUB, SUBS, Told, a_family_at_work, a_world, family_step, go_on, is_broken, is_folded,
+    is_of, known_or_found, step, trouble, turn,
 };
 use crate::support::{Rng, check};
 use crate::world::World;
@@ -17,7 +17,7 @@ use crate::world::World;
 /// The sessions that can have made a commit, each with the main one through which it can, as the round knows them. The states are
 /// those that `after` has, with what the events in the queue said and what the round found for the marker of any commit. A session that
 /// only the marker of this one names is one when there is something of it. One whose file is not listed any more is one when the store
-/// has it: otherwise nobody can tell who started it.
+/// has it: otherwise nobody can tell who started it. One whose state file cannot be read is not looked for.
 fn can_have_made(
     before: &World,
     after: &World,
@@ -27,6 +27,7 @@ fn can_have_made(
     let worktrees: Vec<_> = after.worktrees.iter().map(|one| path(one)).collect();
     let found = candidates(commit, &states, &worktrees);
     let searched = found.search.iter();
+    let searched = searched.filter(|session| !before.is_state_unread(session.id()));
     let searched = searched.filter(|session| before.facts(session).is_some());
     let mut all = BTreeSet::new();
     for main in found.sessions.iter().chain(searched) {
@@ -123,6 +124,10 @@ pub fn asks_for_capture(bytes: &[u8]) -> bool {
 /// That each commit whose event is done has the links that it should have, and that no commit fails which can be decided.
 fn assert_linked(before: &World, after: &World) {
     let is_well = !before.store_fails && !before.search_fails;
+    // Nobody knows where such a session works, as long as its event is there.
+    let is_state_unread = !before.of_unread_states().is_empty();
+    let mut unread = after.unread_states.iter();
+    let was_state_unread = unread.any(|name| before.queue.contains_key(name));
     for (name, bytes) in &before.queue {
         let Ok(event::Parsed::Known(event)) = event::parse(bytes) else {
             continue;
@@ -137,12 +142,12 @@ fn assert_linked(before: &World, after: &World) {
         let is_aside = after.set_aside.contains(name);
         if is_aside || after.tries(&event) > before.tries(&event) {
             assert!(
-                !is_well || is_missing(before, after, commit, true),
+                !is_well || was_state_unread || is_missing(before, after, commit, true),
                 "{name} failed"
             );
         } else if !after.queue.contains_key(name) {
             assert!(
-                !is_missing(before, after, commit, false),
+                !is_state_unread && !is_missing(before, after, commit, false),
                 "{name} was decided"
             );
             for session in makers(before, after, commit) {
@@ -164,6 +169,10 @@ fn assert_folded(before: &World, after: &World) {
             continue;
         };
         match event.body() {
+            // It is set aside for that.
+            Body::Session(event) if before.is_state_unread(event.session.id()) => {
+                assert!(after.set_aside.contains(name), "{name}");
+            }
             Body::Session(event) => {
                 assert!(is_folded(after, event), "{name} was not written down");
             }
@@ -179,6 +188,18 @@ fn assert_folded(before: &World, after: &World) {
                 }
             }
             _ => {}
+        }
+    }
+}
+
+/// The state file of a session cannot be read, or it can again. Or somebody pauses the capture in the middle of a round.
+fn state_trouble(rng: &mut Rng, world: &mut World) {
+    world.is_paused_meanwhile = rng.below(20) == 0;
+    if rng.below(6) == 0 {
+        let all = [ONE, TWO, "codex:three", SUB, DEEP];
+        let state = key(rng.pick(&all)).id().as_str().to_string();
+        if !world.unreadable.remove(&state) {
+            world.unreadable.insert(state);
         }
     }
 }
@@ -203,9 +224,13 @@ fn whatever_fails(watch: fn(&World, &World)) {
                 false => step(&mut rng, &mut world, &SUBS, n),
             }
             trouble(&mut rng, &mut world);
+            state_trouble(&mut rng, &mut world);
             // When nobody else had the lock since then, it can go on in the same turn.
             let has_lock = rounds == world.rounds && rng.below(2) == 0;
             if rng.below(2) == 0 {
+                if drain.is_none() {
+                    world.unread_states.clear();
+                }
                 world.writes = (rng.below(6) == 0).then(|| rng.below(12));
                 drain = match drain {
                     Some(drain) if has_lock => go_on(&mut world, drain, 1, true),

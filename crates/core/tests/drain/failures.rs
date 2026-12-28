@@ -167,6 +167,23 @@ fn a_state_that_cannot_be_written_counts_no_try() {
     }
 }
 
+// REQ-CAPTURE-008 (DECISIONS D102): neither the store nor the state file of a session can be written. The event of the session
+// stays, or the commit whose marker alone names it. No try is counted, and the log says both.
+#[test]
+fn a_state_that_cannot_be_written_hides_no_other_failure() {
+    for event in [1, 5] {
+        let mut world = with_commit(&[ONE]);
+        let left = name(event).to_string();
+        world.queue.retain(|file, _| *file == left);
+        world.store_fails = true;
+        world.fail_states(&[ONE], true);
+        world.drain();
+        let lines = [Kind::Git, Kind::State].map(|kind| (Operation::Write, kind, 0, 0));
+        assert_eq!(kinds(&world), lines, "{event}");
+        assert!(world.has_event(event) && world.tries(&name(event)) == 0);
+    }
+}
+
 // REQ-CAPTURE-008 (DECISIONS D102): the log has one line for the session in a drain, however many rounds and turns that has and
 // however many events of the session come meanwhile. The next drain says it again.
 #[test]
@@ -245,32 +262,122 @@ fn a_state_that_a_later_round_wrote_stays() {
 }
 
 // REQ-CAPTURE-008, REQ-LINK-008 (ARCHITECTURE section 5.2, "Not without its session", DECISIONS D102): the pause kept the event
-// of a session, or its state file could not be written. Then capture goes on, or the file can be written, before the next round
-// of the same turn, and a commit comes. The event is still tried again, so the commit is not decided while the transcript cannot
-// be read.
+// of a session, also one that began in the middle of the round, or its state file could not be written. Then capture goes on, or
+// the file can be written, before the next round of the same turn, and a commit comes. The event is still tried again, so the
+// commit is not decided while the transcript cannot be read.
 // model: Drain.NoEventIsLost (PausedFull, UnwrittenFull)
 #[test]
 fn an_event_that_the_pause_kept_is_tried_again() {
-    for by_pause in [true, false] {
+    let ways: [fn(&mut World, bool); 3] = [
+        |world, is_so| world.is_paused = is_so,
+        |world, is_so| {
+            world.is_paused_meanwhile = is_so;
+            // The shell sees the pause before it reads the transcript.
+            let at = transcript_of(ONE);
+            match is_so {
+                true => world.unreadable.remove(&at),
+                false => world.unreadable.insert(at),
+            };
+        },
+        |world, is_so| world.fail_states(&[ONE], is_so),
+    ];
+    for (way, keep) in ways.into_iter().enumerate() {
         let mut world = a_session();
         world.unreadable.insert(transcript_of(ONE));
-        world.is_paused = by_pause;
-        world.fail_states(&[ONE], !by_pause);
+        keep(&mut world, true);
         let mut carried = world.round(Carried::default()).carried;
-        world.is_paused = false;
-        world.fail_states(&[ONE], false);
+        keep(&mut world, false);
         // A round that writes the file does not change that.
         carried = world.round(carried).carried;
         assert!(world.state(&key(ONE)).is_some() && world.has_event(1));
         world.made(&id(), 101, &["src/a.rs"]);
         world.add(5, Body::Commit(commit(101, &id(), &[])));
         world.round(carried);
-        assert!(world.has_event(5) && world.links().is_empty(), "{by_pause}");
-        assert_eq!((world.tries(&name(1)), world.tries(&name(5))), (0, 1));
+        assert!(world.has_event(5) && world.links().is_empty(), "{way}");
+        let tries = (world.tries(&name(1)), world.tries(&name(5)));
+        assert_eq!(tries, (0, 1), "{way}");
         world.unreadable.clear();
         world.drain();
         assert!(world.queue.is_empty());
         assert_eq!(world.links(), ["claude-code:one assisted files:1"]);
+    }
+}
+
+// REQ-CAPTURE-008, REQ-LINK-008, REQ-PRIV-004 (ARCHITECTURE section 5.2, "Not without its session"): the state file of a session with
+// an event cannot be read while capture is paused, so nobody knows where the session works. A commit that comes for a later round of
+// the same turn is not decided without it, whether the pause goes on or not. Only without the pause that counts as a try.
+#[test]
+fn a_state_that_nobody_could_read_during_a_pause_holds_up_later_commits() {
+    for goes_on in [true, false] {
+        let mut world = a_session();
+        let state = (Directory::Sessions, key(ONE).id().clone());
+        world.unreadable.insert(state.1.as_str().to_string());
+        world.states.insert(state, Vec::new());
+        world.is_paused = true;
+        let carried = world.round(Carried::default()).carried;
+        world.is_paused = goes_on;
+        world.made(&id(), 101, &["src/a.rs"]);
+        world.add(5, Body::Commit(commit(101, &id(), &[])));
+        world.round(carried);
+        assert!(world.has_event(1) && world.has_event(5), "{goes_on}");
+        assert_eq!(world.tries(&name(5)), u64::from(!goes_on));
+        world.is_paused = false;
+        world.unreadable.clear();
+        world.drain();
+        assert!(world.queue.is_empty());
+        assert_eq!(world.links(), ["claude-code:one assisted files:1"]);
+    }
+}
+
+// REQ-CAPTURE-008, REQ-LINK-008 (ARCHITECTURE section 5.2, "Not without its session"): a round has left the event of a session in the
+// queue, for a pause or for a transcript that cannot be read. In a later round of the same turn that is over, and the state file
+// cannot be read. The commit that came is not decided, although no round looks at the event again.
+#[test]
+fn a_state_that_nobody_can_read_counts_for_an_event_that_stays() {
+    for phase in [Phase::Start, Phase::End] {
+        let mut world = a_session();
+        world.queue.clear();
+        world.add(1, Body::Session(session(160, ONE, phase)));
+        world.is_paused = phase == Phase::Start;
+        world.unreadable.insert(transcript_of(ONE));
+        let carried = world.round(Carried::default()).carried;
+        assert!(world.has_event(1) && world.state(&key(ONE)).is_some());
+        world.is_paused = false;
+        world.unreadable.clear();
+        world.unreadable.insert(key(ONE).id().as_str().to_string());
+        world.made(&id(), 101, &["src/a.rs"]);
+        world.add(5, Body::Commit(commit(101, &id(), &[])));
+        world.round(carried);
+        assert!(world.has_event(1) && world.has_event(5), "{phase:?}");
+        world.unreadable.clear();
+        world.drain();
+        assert_eq!(world.links().len(), 1, "{phase:?}");
+    }
+}
+
+// REQ-CAPTURE-008 (ARCHITECTURE section 5.2, "Not without its session"): the event of a session fails for the third time and is set
+// aside. Nobody tries it again, so a commit that comes for a later round of the same turn does not wait for it.
+#[test]
+fn an_event_that_was_set_aside_holds_up_no_commit() {
+    for is_state in [true, false] {
+        let mut world = a_session();
+        match is_state {
+            true => {
+                let state = (Directory::Sessions, key(ONE).id().clone());
+                world.unreadable.insert(state.1.as_str().to_string());
+                world.states.insert(state, Vec::new());
+            }
+            false => drop(world.unreadable.insert(transcript_of(ONE))),
+        }
+        world.drain();
+        world.drain();
+        assert!(world.has_event(1), "{is_state}");
+        let carried = world.round(Carried::default()).carried;
+        assert_eq!(world.set_aside, [name(1).to_string()]);
+        world.made(&id(), 101, &["src/a.rs"]);
+        world.add(5, Body::Commit(commit(101, &id(), &[])));
+        world.round(carried);
+        assert!(!world.has_event(5), "{is_state}");
     }
 }
 

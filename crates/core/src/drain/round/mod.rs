@@ -169,7 +169,6 @@ pub fn begin(opening: Opening) -> Begun {
         damaged: BTreeSet::new(),
         news: opening.news,
         unlisted: None,
-        holds_commits: false,
         families: BTreeMap::new(),
         to_store: BTreeSet::new(),
         known: BTreeMap::new(),
@@ -247,8 +246,6 @@ struct Round {
     news: BTreeSet<SessionKey>,
     /// Why nobody knows all sessions that can have made a commit.
     unlisted: Option<Unlisted>,
-    /// Whether the pause keeps the event of a session whose state could not be read. Its commits wait with it.
-    holds_commits: bool,
     families: BTreeMap<SessionKey, Family>,
     /// The families whose captures are written.
     to_store: BTreeSet<SessionKey>,

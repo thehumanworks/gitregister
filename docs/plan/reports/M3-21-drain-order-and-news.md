@@ -168,6 +168,8 @@ One thing that the properties still let pass is in `no_link_is_overlooked`, fami
 
 ### Seen, not changed
 
+(The first three are fixed now and the fourth is explained: see "Fresh pass 1" at the end.)
+
 - During a pause an event whose state file cannot be *read* stays, but later rounds of the same turn decide commits without that session. `unread_states` is filled only when capture is not paused.
 - After such an event is set aside, `unread_states` goes on holding up commits until the turn ends.
 - When the capture of a session fails and its state file cannot be written either, the log has only the line about the state file.
@@ -420,3 +422,58 @@ One run of the gate before the last failed in `drain::turns::of_two_commands_tha
 - A commit that is decided in the same round in which another commit's marker names a session for the first time is decided without that session. The model does the same.
 - `crates/cli/src/drain/queue.rs` has more than 1,000 lines and `crates/core/tests/drain/properties.rs` about 870. I put the two new properties into files of their own (`overlooked.rs`, `held_up.rs`).
 - New files of round 1, committed since: `crates/cli/src/drain/above.rs`, `crates/core/tests/drain/overlooked.rs`, `crates/core/tests/drain/held_up.rs`, this report.
+
+## Fresh pass 1
+
+An implementer with a fresh context worked the finished change again (DECISIONS D98), from `0f2dcf5`. Three ways to lose a link and one way to fail a commit for nothing are closed, and two lines that the log lacked are written. All of it is in `core`.
+
+### Faults found and fixed
+
+| Fault | Test, red before | Fix |
+|---|---|---|
+| **A link is lost.** During a pause the state file of a session with an event cannot be read. The round keeps the event, but a later round of the same turn decided a commit without that session | `a_state_that_nobody_could_read_during_a_pause_holds_up_later_commits` | `Carried::unread_states` has the event also during a pause (`round/sessions.rs`) |
+| **A link is lost.** An earlier round of the turn left the event in the queue (a pause, or a transcript that could not be read). Later the state file cannot be read when a commit comes. No round looks at that event again, so nobody noticed | `a_state_that_nobody_can_read_counts_for_an_event_that_stays` | The batch names the events of sessions that stayed, and they count too (`queue.rs`, `round/sessions.rs`) |
+| **A link is lost.** Somebody pauses the capture in the middle of a round. The event stays, but the drain did not note that it asks for a capture. When the pause ends before the next round and the transcript cannot be read, the commit went without its link | `an_event_that_the_pause_kept_is_tried_again`, new second row | Such an event is kept as one of a pause that was there from the beginning (`Applied::answer`) |
+| **A commit fails for nothing.** An event whose state file cannot be read is set aside after its third try. Until the end of the turn every later commit still failed for it, with a counted try | `an_event_that_was_set_aside_holds_up_no_commit` | It leaves `unread_states`, as it leaves `asking` (`Round::end`). I added this fix before its test and saw the test fail with the line taken out |
+| **The log hides a failure.** The store cannot be written and the state file cannot either. The log had only the line about the state file. The same for a commit that stays for such a file | `a_state_that_cannot_be_written_hides_no_other_failure`, two rows | Both lines are written, the failure without a try (`Applied::answer`, `keep_commits`) |
+
+The first two follow ARCHITECTURE 5.2 word for word ("or in which the state file of a session that has an event could not be read"). The model has no state file that cannot be read (its header says so), so TLC has not checked them. They add no step: they use what the turn carries already.
+
+`no_link_is_overlooked` and `no_event_leaves_unfolded` now also have state files that cannot be read and a pause that begins in the middle of a round. Without the fixes the first one fails at seed 36, size 18 (first row), 31, 32 (second), 55581, 22 (third) and 5639, 20 (fourth). The suite reaches the first two.
+
+### The four seeds
+
+**62185, 109063 and 177033: the drain should not have tried those events, and the program stays as it is.** Each event that differs is a `rewrite` that leads on from a commit whose own event stays. Such a rewrite waits for that commit, because copied links would be incomplete.
+- In 62185 and 109063 one drain handles the commit and the rewrite in the same round. The store cannot be written, so both fail with one try each. With turns the commit fails in an earlier round, and then the rewrite waits for it without a try.
+- 177033 is the other way round. In one drain the rewrites 16 and 31 wait with a commit that stays for its state file (step 12). In turns they are handled in a round of their own, and fail.
+- I ran seeds 0 to 250,000. Beside 45264 there are six differences, and all six are of this kind (checked by a program in a copy).
+
+No link and no event is lost in any of them. What is too strong is one sentence of the test: "What failed in the one fails in the other". I did not touch it.
+
+**45264: the step is `Round::copy` in `round/rewrites.rs`, by way of `Round::replacements`.** It asks which commits Git only made on the way (`Replacements::on_the_way`), and a link names no such commit as its origin. Event 1 is a rebase that names only commits that it left as they were. It alone says that B1 was given to a rebase, and it is done in the first round. In one drain `chains.replaced` still knows it, and the link names B1 with `amend`. `for_next_turn` drops it, as a new drain would, so B1 counts as made on the way and the link names A2 with `rebase`. With `chains.replaced` carried into the next turn, in a copy, the seed passes. Only the origin and the reason differ, never which session a commit is linked to. I left it, because round 3 changes the handling of rewrites.
+
+### Simpler
+
+- The field `Round::holds_commits` and its branch in `hold_commits` are gone: a pause and a failure hold commits up by one rule now.
+- `Matched::weigh` had about 120 lines. It is now three steps with names: `take_searched`, `complete`, `fate_undecided`. What it does is the same.
+- Left as they are: the net of step 10 (d) and "unless they failed" of step 12. I found no way to reach the first, but the model's table names both.
+
+### Looked at and found right
+
+- Steps 1 to 8 and 10 to 14 of the table, against the code. Step 9 is not built, as the packet says.
+- The end of a drain: `note_settled`, the stalled end, the rule for the first commit with 10 (e), and the halving in `pieces.rs`.
+- When the whole store is asked: only when a commit is due and a session can have made it.
+- `status/unwritten.rs`. One limit: an event that comes after the one log line of a drain is counted only after the next drain.
+
+### Evidence
+
+- gate: `RESULT: PASS` (`scripts/gate fast` on Linux, on the final code). After it I only wrote this line into the report.
+- In release, on the final code of `core`: `no_link_is_overlooked` and `no_event_leaves_unfolded` hold for 200,000 seeds before `weigh` was split. After it they hold for 100,000 with a silent store, a directory of states that cannot be listed and cache files that cannot be written as well (only in a copy). There I had to excuse one case in `no_event_leaves_unfolded`: a commit that failed three times for a silent store, while an event of the same session is still in the queue.
+- `no_event_is_held_up`, `every_event_is_decided_by_some_drain`, `two_drains_that_take_turns_decide_every_event` and `a_drain_is_bounded_however_the_transcripts_grow` hold for 60,000.
+- Mutation by hand: each of the six changed places was taken back alone, and the test of its row failed each time. `cargo mutants` was not run.
+
+### Still open
+
+- **A marker names a session whose state file cannot be read, and the session has no event.** The commit is decided without it, and the link is lost (`Round::candidates` does not look for such a session). ARCHITECTURE 5.2 lets a session without an event hold nothing up. But here the marker itself says that there is a session. It was so before this packet.
+- **A state file that cannot be read hurts commits of other sessions.** While an event stays for it, every due commit fails with a counted try and is set aside after three drains. That is the rule of 5.2 (the model's report names it too, "cure A"). The second fix makes it a little more frequent.
+- While a pause holds commits for an unreadable state file, each drain asks Git about these commits again. Before, the first round did not. It is the price of having one rule, and it is a rare state.

@@ -48,7 +48,8 @@ pub struct Carried {
     /// state file that cannot be written. This turn does not look at the event again, and while the transcript cannot be read no
     /// commit that the session can have made is decided without it.
     pub(super) asking: BTreeMap<EventName, SessionKey>,
-    /// The events of sessions whose state file could not be read, so that nobody knows where these work.
+    /// The events in the queue of sessions whose state file could not be read, also in a round that did not take the event. Nobody
+    /// knows where these sessions work, so no commit is decided while there are any.
     pub(super) unread_states: BTreeSet<EventName>,
     /// The sessions whose state file this turn could not write, with what it would say. Nobody else writes these files while the
     /// drain has the lock. In the next turn it would undo what others did meanwhile, and the events that said it are taken again.
@@ -155,6 +156,8 @@ pub struct Batch {
     pub sessions: Vec<Queued<event::Session>>,
     pub commits: Vec<Queued<event::Commit>>,
     pub rewrites: Vec<Queued<event::Rewrite>>,
+    /// The events of sessions that an earlier round of this drain has left in the queue.
+    pub(super) stayed: Vec<(EventName, SessionId)>,
     /// The files that the drain does not handle: those of a newer version, and `pushed` events.
     pub left: Vec<String>,
     /// The files that are no events, to be moved to `events/failed/`.
@@ -209,6 +212,9 @@ pub fn batch(files: impl IntoIterator<Item = File>, carried: &Carried) -> Batch 
         match event {
             Body::Pushed(_) => batch.left.push(text),
             Body::Rewrite(event) if carried.is_done(&name) => batch.elsewhere.add(event),
+            Body::Session(event) if carried.is_done(&name) => {
+                batch.stayed.push((name, event.session.id().clone()));
+            }
             _ if carried.is_done(&name) => {}
             Body::Session(_) if taken >= MAX_EVENTS => batch.more = true,
             Body::Session(event) => {

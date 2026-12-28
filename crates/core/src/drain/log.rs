@@ -143,6 +143,11 @@ impl Lines {
         self.0.entry((operation, kind, about)).or_default();
     }
 
+    /// The same for a failure that is not counted.
+    pub fn failure(&mut self, (operation, kind, about): (Operation, Kind, Option<About>)) {
+        self.note(operation, kind, about);
+    }
+
     /// One event more. It has failed `tries` times.
     pub fn event(&mut self, operation: Operation, kind: Kind, about: Option<About>, tries: u64) {
         let numbers = self.0.entry((operation, kind, about)).or_default();

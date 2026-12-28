@@ -292,7 +292,10 @@ impl Applied {
                     round.fates.insert(queued.name, Fate::Postponed);
                 }
                 // Only the event says where the session works. Nothing is wrong with it, whatever became of the capture.
-                _ if unwritten.contains(event.session.id()) => {
+                outcome if unwritten.contains(event.session.id()) => {
+                    if let Err(failure) = outcome {
+                        round.lines.failure(failure);
+                    }
                     // As in `Begun::answer`. Of a start that asks for nothing a commit can have had the session captured.
                     let state = round.states.get(&event.session);
                     let is_outside = state.is_some_and(SessionState::is_outside);
@@ -301,6 +304,8 @@ impl Applied {
                     round.keep_session(queued, asks);
                     round.lacks_state = true;
                 }
+                // Somebody paused the capture when the round had begun.
+                Ok(Fate::Kept) => round.keep_session(queued, true),
                 Ok(fate) => {
                     round.fates.insert(queued.name, fate);
                 }
@@ -361,7 +366,9 @@ impl Applied {
             }
             if !lacking.is_empty() {
                 round.fates.insert(queued.name, Fate::Kept);
-                round.failures.remove(&queued.name);
+                if let Some(failure) = round.failures.remove(&queued.name) {
+                    round.lines.failure(failure);
+                }
                 round.lacks_state = true;
                 kept.insert(&queued.event.commit);
             }
@@ -477,8 +484,7 @@ impl Applied {
                         None => continue,
                     },
                 };
-                let (operation, kind, about) = failed_capture(session, kind);
-                round.lines.note(operation, kind, about);
+                round.lines.failure(failed_capture(session, kind));
             }
         }
     }
@@ -560,6 +566,7 @@ impl Round {
                 Fate::Failed if third.contains(&event) => {
                     // Nobody tries it again.
                     carried.asking.remove(&event);
+                    carried.unread_states.remove(&event);
                     ended.set_aside.push(event.to_string());
                     continue;
                 }

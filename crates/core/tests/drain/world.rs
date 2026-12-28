@@ -50,6 +50,8 @@ pub type Learned = BTreeMap<SessionKey, (String, bool, Remembered)>;
 pub struct World {
     pub now: u64,
     pub is_paused: bool,
+    /// Somebody pauses capture when a round has begun.
+    pub is_paused_meanwhile: bool,
     pub queue: BTreeMap<String, Vec<u8>>,
     /// What rewrites replaced for which the queue that a round is given has no place.
     pub replaced: Replacements,
@@ -77,6 +79,9 @@ pub struct World {
     pub unwritten: BTreeSet<SessionId>,
     /// What those files would say, by what the last turn knew.
     pub lost: BTreeMap<SessionId, SessionState>,
+    /// The events that were in the queue when a round could not read the file in `sessions/` of their session. The test that looks at
+    /// them forgets them.
+    pub unread_states: BTreeSet<String>,
     /// Whether the files that only save work cannot be written, which nobody is told.
     pub cache_fails: bool,
     pub search_fails: bool,
@@ -208,6 +213,25 @@ impl World {
 
     pub fn has_event(&self, n: u64) -> bool {
         self.queue.contains_key(&name(n).to_string())
+    }
+
+    /// Whether the file in `sessions/` is there and cannot be read.
+    pub fn is_state_unread(&self, session: &SessionId) -> bool {
+        let file = (Directory::Sessions, session.clone());
+        self.unreadable.contains(session.as_str()) && self.states.contains_key(&file)
+    }
+
+    /// The events in the queue of sessions of which that is so.
+    pub fn of_unread_states(&self) -> BTreeSet<String> {
+        let events = self.queue.iter();
+        let events = events.filter(|(_, bytes)| match event::parse(bytes) {
+            Ok(event::Parsed::Known(event)) => match event.body() {
+                Body::Session(event) => self.is_state_unread(event.session.id()),
+                _ => false,
+            },
+            _ => false,
+        });
+        events.map(|(name, _)| name.clone()).collect()
     }
 
     pub fn state(&self, session: &SessionKey) -> Option<SessionState> {
@@ -342,6 +366,8 @@ impl World {
         });
 
         let asked = begun.states();
+        let unread = self.of_unread_states();
+        self.unread_states.extend(unread);
         let mut states = BTreeMap::new();
         for ((directory, id), bytes) in &self.states {
             let is_asked = match &asked {
@@ -957,7 +983,7 @@ impl World {
         if let Some(looked) = remembered.as_ref().and_then(known) {
             return looked;
         }
-        if self.is_paused {
+        if self.is_paused || self.is_paused_meanwhile {
             return Looked::Paused;
         }
         if (self.room).is_some_and(|room| held.prepared.len() >= room.max(1)) {
