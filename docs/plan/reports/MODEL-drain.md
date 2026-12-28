@@ -1,6 +1,271 @@
 MODEL: drain
-STATUS: done, round 5b. Decision 2 is the model's text, as the rule `until-read`. Every promise holds in all six configurations, and `NoEventIsHeldUp` has no exception left. One new thing for M3-21 (point 2): when only the flag in the program changes for decision 2, commits are still held up. It leaves you one small choice.
+STATUS: done, round 6. Your cure B holds, in a simpler form and with one rule more: every round also folds the `session` events that an earlier round of the drain took and that are still in the queue, and an event whose session's state file cannot be written stays without a counted try. Cure A fails. A gone sub-session has to count for an event of its own. All six configurations pass, and between them they check all seventeen promises. Three things need your decision, and a fourth small one is about the time of the full gate.
 REQS: REQ-CAPTURE-008, REQ-CAPTURE-009, REQ-NFR-004
+
+## Round 6: the state file of a session cannot be written (M7-5, item 128)
+
+**1. The fault, in words** (`Unwritten`, 13 steps, with the rules as they stand today; nothing is killed and every transcript can be read).
+- The turns of two sessions S and Z ended, and each made a commit whose marker names nobody. The register knows of S only by its event. A round has room for one transcript.
+- Round 1 reads and stores S. Z has no room, so the commits wait. Then the state file of S cannot be written: its event fails, and a try is counted.
+- Round 2 does not take S's event again, and no file says where S works. It reads Z and decides both commits. For S's commit it knows nobody, so that event goes, although the store has the transcript with the call.
+
+No capture has to fail for this. `NoLinkIsOverlooked` and `NoEventIsLost` fail. The same happens after a pause (`UnwrittenPaused`, 18 steps). A paused drain keeps the event of a session, and its state file cannot be written. Then somebody resumes, the agent commits, and the next round of the same drain decides that commit without the session. No event failed there, so a cure that hangs on a failure does not reach it.
+
+**2. The rule.** Two sentences for §5.1, at the end of "What the drain does with what it cannot handle":
+
+> "Besides the `session` events that it takes, every round folds those that an earlier round of the drain took and that are still in the queue [...] When the state file of a session cannot be written, the events of that session stay in the queue and no try is counted, also when its capture failed in the same round, because nothing is wrong with them [...]"
+
+The whole text, with what stands between them, is below under "Text for the specification". In the model they are `fold-again` and `unwritten-stays`.
+
+**3. The cures compared.** Each was checked with all seventeen promises in the seven scenarios in which the state file of a session with an event cannot be written, once or never again. The number after a scenario is the length of the trace, and in the last column the number of states.
+
+| Cure | What fails | Where all seventeen hold |
+|---|---|---|
+| None (today) | `NoLinkIsOverlooked`: `Unwritten` 14, `UnwrittenEver` 14, `UnwrittenTurns` 15, `UnwrittenFull` 21. `NoEventIsLost`: the same four, and `UnwrittenPaused` 18. `NoEventLeavesUnfolded`: `UnwrittenEver` 38, `UnwrittenFull` 41, `UnwrittenBusy` 33 | `UnwrittenTold` 138 |
+| A, "unread" | `NoCommitFailsForAnother`: `Unwritten` 13, `UnwrittenEver` 13, `UnwrittenTurns` 15, `UnwrittenPaused` 14, `UnwrittenFull` 12, `UnwrittenTold` 14. `NoEventIsLost`: `UnwrittenPaused` 18, `UnwrittenEver` 49. `QuietQueueIsDecided`: `UnwrittenEver` 42. `NoEventLeavesUnfolded`: `UnwrittenEver` 38, `UnwrittenFull` 53, `UnwrittenBusy` 33 | nowhere |
+| A without a counted try | `EveryEventIsDecided` and `NoEventIsHeldUp`: `UnwrittenFull` 47 | `Unwritten` 4,928, `UnwrittenEver` 3,951, `UnwrittenTurns` 59,956, `UnwrittenPaused` 4,437, `UnwrittenBusy` 4,908, `UnwrittenTold` 116 |
+| B with a counted try | `NoEventLeavesUnfolded`: `UnwrittenEver` 38, `UnwrittenFull` 44, `UnwrittenBusy` 33. `NoLinkIsOverlooked` and `NoEventIsLost`: `UnwrittenEver` 51 and 49, `UnwrittenFull` 53 and 54. `QuietQueueIsDecided`: `UnwrittenEver` 42 | `Unwritten` 6,481, `UnwrittenTurns` 72,514, `UnwrittenPaused` 4,736, `UnwrittenTold` 138 |
+| The event stays, and nothing is folded again | `NoLinkIsOverlooked`: `Unwritten` 14, `UnwrittenEver` 14, `UnwrittenFull` 19. `NoEventIsLost`: the same three, and `UnwrittenPaused` 18 | `UnwrittenTurns` 59,956, `UnwrittenBusy` 4,908, `UnwrittenTold` 115 |
+| C, the drain ends there | `EveryEventIsDecided` and `NoEventIsHeldUp`: `UnwrittenEver` 20, `UnwrittenBusy` 20, `UnwrittenFull` 21 | `Unwritten` 4,450, `UnwrittenTurns` 59,680, `UnwrittenPaused` 3,647, `UnwrittenTold` 112 |
+| **B with both rules (chosen)** | nothing | `Unwritten` 4,705, `UnwrittenEver` 3,361, `UnwrittenTurns` 59,956, `UnwrittenPaused` 4,502, `UnwrittenFull` 3,058, `UnwrittenBusy` 4,908, `UnwrittenTold` 115 |
+
+`OnlyFailuresCount` and `ADrainEnds` hold with every cure.
+
+- **A hurts commits that have nothing to do with the session.** That is the counterexample of your message (seed 916), and the new promise `NoCommitFailsForAnother` names it. When a family writes on and its state can never be written, the commit of an idle session is set aside after three drains, although it could be decided (55 steps, in an older copy). A also leaves the case of the pause open.
+- **A without a counted try** keeps every commit for the rest of the turn, as when the state files cannot be listed. That loses no link and sets nothing aside. But commits are then decided only in the round that takes the event itself. Where that round never has a place for them, because events of such sessions fill the batch, they wait for as long as the file cannot be written.
+- **B as you worded it needs no memory over turns.** The event is in the queue for as long as it matters, so folding what is in the queue says the same. What a drain remembers of a state must not outlast the turn. A `purge` between two turns takes the events and the state file of a session away, and the memory brings the file back (21 steps, in a copy with a purge). A folded state that takes the place of the file also undoes what another drain wrote between the two turns (27 steps).
+- **B with a counted try fails when the file can never be written.** Three drains count a try each, the event is set aside, and then nobody knows the session. Its waiting commit is decided without it. So the event has to stay. The program has the same rule (it stays, and no try is counted) in three places already: for the commits while the state files cannot be listed, for the event of a session whose state file is of a newer version, and for the pause.
+- **C, which I tried beside them**: the drain ends when it cannot write a state file, as it ends when it cannot write `tried`. It is the simplest and loses nothing. But a file that can never be written then stops every drain at that place, so the events of others wait for ever.
+
+**4. Your questions about B.**
+- *Between two turns*: nothing has to be remembered. Each round goes by the queue and the files as they are then. If the event has gone, another drain has written the state file before it deleted the event (`NoEventLeavesUnfolded`). Or a purge took both away, and then the session has to stay away.
+- *The later round tries the write again*: it may. It need not: a copy without it holds every promise in all twelve new scenarios (96,294 states). The event stays in any case until the next turn or drain takes it. It must not go because of that write: Git can have refused the capture in the round in which the write failed, and then the event would go although the store lacks what it asked for (`Unwritten`, 19 steps).
+- *No commit of another session waits or fails.* A commit of that session is decided when its transcript can be read or its last capture reaches past the commit. Otherwise it fails by the rule that exists for a session that cannot be read.
+- *An event whose transcripts had no room* must not stay. It goes to the next round as today. If it stayed, it would never have room beside an agent that writes on (`UnwrittenEver`, `NoEventIsHeldUp`, 34 steps).
+- *Kills between the writes* are in `Unwritten`, `UnwrittenFound` and `UnwrittenFoundEver`, at every point. *A file that can never be written* is in `UnwrittenEver`, `UnwrittenFull`, `UnwrittenBusy` and `UnwrittenFoundEver`.
+
+**5. A sub-session that is gone (audit, finding 2).** There was no scenario. It is `SubGone` now. **Yes, `missing` has to count a sub-session that is gone and that has an event of its own that is tried again.** Without that the link is lost after 10 steps. With it every promise holds, `NoEventIsHeldUp` and `EveryEventIsDecided` among them (548 states). §5.2 says so already ("its file was unreadable or is missing ... and is tried again for an event of its own"), so the program is wrong here and not the text.
+- It must *not* count when only the session that started it has an event. In the program the event of that session does not fail for a sub-session that is gone, so nothing is tried again. If the commit failed all the same, it would fail in every drain that sees a turn of that session end, and after three it would be set aside without need (31 steps, in a copy). With the right rule that never happens (296 states).
+- When the file never comes back, the commit is set aside in the third drain, together with the sub-session's event (30 steps). That is as for a main session today, and `repair` brings both back.
+
+**6. The extra drain (audit, finding 3).** The scenario is `Resumed`: `HeldBoth` with a commit that waits for a session Z. Z went on after its last stop, and its transcript has reached past the commit. Its `start` event is in the queue. **Yes, by the model the commit must be decided in a drain in which the busy transcripts grow.** Round 2 of M3-21 has the test so by now (your main tree, `1771889`), and that is right.
+- The extra drain itself is needed. When the first round begins, the state file still says that Z stopped, so nobody looks at Z's file, and the commit waits. From round 2 on the file says that Z began. But news from the disk counts once in a drain (rule 1), and the commit has waited in this one already. So this drain can leave with the commit in the queue (21 steps). That fits the seed 3562 in the report of M3-21.
+- One is enough. Each drain that did not itself take that `start` event decides the commit, although S and its sub-session write on between any two rounds. I checked that with an invariant of its own in a copy, also when the turns of S keep ending, when the `start` comes late, and when each round gives way (1,907 to 6,804 states).
+- None of the suite's 3,000 cases needs that drain, as the report of M3-21 counted. So the case should be there by hand: `resumed`.
+
+**7. What the model showed beside your questions.** The first two are choices of yours. The other two are part of the steps below.
+- *A session that the marker of another commit names* loses a link, and no file has to fail for it (decision 2). Nobody has told of S. The marker of its first commit names S, that of its second one names nobody, and one round takes both. The round matches its commits with the sessions before it looks for S's file. So it decides the second commit without S, and the link is lost for good (`NoLinkIsOverlooked` fails after 7 steps, `NoEventIsLost` after 12). The implementer of M3-21 saw the behaviour, and `can_have_made` in `overlooked.rs` excuses it. No scenario of the gate has it, because it breaks `NoEventIsLost`. The header of the model says so.
+- *A session that only a marker names, and neither of its files could be written* (decision 3). §5.1 says that a session without a file in `captured/` counts as changed. In the program one counts only when `captured/` has it and `state/sessions/` does not (`crates/cli/src/drain/news.rs`, `news`). With neither file nobody looks at it again, and a commit without a marker that waited for it is decided without it (`UnwrittenFound`, 18 steps). It takes two failures in one round: both files, or the state file and a kill before `captured/`. The model has the specification's rule, and with it every promise holds.
+- *An event that the pause kept is tried again too, and the program forgets that.* By §5.2 a commit fails when a session that can have made it cannot be read "and is tried again for an event of its own". `Round::asked` counts the events of this round and what failed in an earlier one. An event that an earlier round of the same turn kept for the pause is neither. So when capture goes on while the drain runs, a later round can decide a commit without that session (`PausedFull`, 17 steps; in the program by reading). It takes a pause that ends during a drain, a commit that the first rounds did not take, and a transcript that cannot be read just then. The model had the rule right, and now it has the scenario. It is step 5 of the table.
+- *A commit that waits has to hear of a new snapshot also when the state of that session cannot be written.* The program keeps it from the commit today (`tell_commits` in `round/news.rs`), and with today's rules that is right, because the next round does not know the session. With `fold-again` it does. When those lines stay, the commit waits until its day is over although the store has all it needs (`UnwrittenTold`, 28 steps). This is step 7 of the table.
+
+## Text for the specification
+
+The model quotes the sentences marked (q). They have to stay word for word.
+
+**§5.1, at the end of the paragraph "What the drain does with what it cannot handle":**
+
+> (q) "Besides the `session` events that it takes, every round folds those that an earlier round of the drain took and that are still in the queue": one that failed, one that waits for the end of a pause, one whose state file could not be written. Folding an event twice changes nothing (FORMATS §6), so every round knows where each session works that these events name, whatever became of the files. (A drain may as well carry what it folded from round to round until it gives `lock` back: nobody else writes these files meanwhile.) (q) "When the state file of a session cannot be written, the events of that session stay in the queue and no try is counted, also when its capture failed in the same round, because nothing is wrong with them"; the log gets one line, and a reader says that events wait. An event whose transcripts had no room goes to the next round like any other. The next turn or drain takes what stayed again, also when a later round has written the file meanwhile (model `drain`, `NoEventLeavesUnfolded` and `NoLinkIsOverlooked`, scenarios `Unwritten` and `UnwrittenEver`; DECISIONS D101).
+
+**§5.1, "A drain ends"**, in the second rule, the sentence that begins "In the same way, once each":
+
+> (q) "In the same way, once each: a session's event that is kept for the first time while capture is paused or because its state file could not be written, and a waiting commit that gives up its place in a full batch."
+
+At the end of the third rule, after "... after a number of drains that depends on the queue alone.":
+
+> "An event whose session's state file still cannot be written stays as well, for as long as that is so."
+
+**§5.1, the paragraph on the commands that answer from the store:**
+
+> "... or ends with an event whose handling failed, or whose session's state file could not be written, and that will be tried again, ..."
+
+**§5.2, "Not without its session"**, after the first sentence. It says nothing new, but the program has both wrong:
+
+> "An event is tried again for as long as it is in the queue, whatever keeps it there: a failure, the pause, a state file that could not be written. A sub-session whose file is gone is such a session when an event of its own is tried again, and not when only the session that started it has one, because the event of that one does not fail for it."
+
+**§5.3, "A session that only a marker names"**, only with decision 2, after "A file that is found is treated as if a `session` event had named it":
+
+> "..., for every commit of the round and not only for the one whose marker names it"
+
+**FORMATS §6, `session-state`**: "folded so that the order in which they are read does not matter" gets "and neither does a repeat". The code has it, and a property test checks it (`neither_the_order_nor_a_repeat_matters`, `crates/core/tests/drain/sessions.rs`). No text says it yet, and the new rule rests on it.
+
+**Two sentences that say what the program does already**, if you want them. The model has both.
+- §5.2, "Decided again", after the sentence on a session whose agent has told nothing: "One that was captured and has no state file counts as changed too: only the marker can find it again."
+- §5.9, after "waits with it": "So does a commit whose session cannot be read and is not tried again before the pause is over, with no try counted."
+
+## Text for DECISIONS: D101
+
+D98 to D100 are taken or kept on `main`, so this one is D101. The architect gives the final number.
+
+> **## D101. The drain, after the model's round 6: a session's state file that cannot be written, and a sub-session that is gone and has an event of its own (2026-12-28) — refines D73, D82, D88**
+>
+> **Found by** the implementer and the auditor of M3-21 (M7-5 item 128; `docs/plan/reviews/M3-21-audit-partial.md`, findings 1 to 3), and by the model `drain`, round 6 (`docs/plan/reports/MODEL-drain.md`).
+>
+> 1. *`fold-again`.* Besides the `session` events that it takes, every round folds those that an earlier round of the drain took and that are still in the queue. Before, a round folded only what it took. When the state file of a session could not be written, its event failed and no later round of the drain knew where the session works, so a commit without a marker was decided without it, its event went, and the link was lost for good, although the store had the transcript that shows it (`Unwritten`, 13 steps; on the released code as well). No capture has to fail for that. After a pause that ends while a drain runs it was the same (`UnwrittenPaused`, 18).
+> 2. *`unwritten-stays`.* When the state file of a session cannot be written, its events stay and no try is counted, also when the capture failed in the same round. So an event of a session leaves the queue, done or set aside, only when the state file says what it said (`NoEventLeavesUnfolded`). With a counted try the event is set aside after three drains when the file can never be written, and then nobody knows the session (`UnwrittenEver`, 49). An event whose transcripts had no room goes to the next round as before.
+> 3. Such an event settles something once in a drain (rule 2 of "A drain ends"), and a reader says that events wait.
+> 4. A sub-session whose file is gone is one that cannot be read (§5.2) when an event of its own is tried again: without that `SubGone` loses the link (10). It is none when only the session that started it has an event, because that event does not fail for it. The commit would fail in drain after drain and be set aside without need (31).
+> 5. An event is tried again for as long as it is in the queue, whatever keeps it there. The program forgot one that the pause had kept in an earlier round of the same turn, when capture went on before the next round (`PausedFull`, 17).
+>
+> **What it costs.** For as long as the file cannot be written the events stay. Each drain then takes the lock, looks at the session's files, tries the write and puts a line into the log, and each reader says that events wait. All other events go on as always.
+>
+> **Not closed.** A state file that is there and cannot be *read* makes every due commit fail with a counted try (§5.2), whoever made it: the same harm as alternative A. A session that the marker of another commit names for the first time in the same round (7 steps). A session that only a marker names, when neither its state file nor its file in `captured/` could be written: §5.1 counts it as changed, and the program does not (`UnwrittenFound`, 18; it takes two failures in one round).
+>
+> **Alternatives.** A, the event joins `carried.unread_states`, and in the rest of the drain no commit is decided: commits that have nothing to do with the session fail with a counted try and are set aside after three drains, and the case of the pause stays open. A without a counted try: commits that have no place in the round that takes the event wait for as long as the file cannot be written (`UnwrittenFull`, 47). A memory of the state that outlasts a turn: it brings back the state file of a session that was purged between two turns (21), and undoes what another drain wrote there (27). A counted try: point 2. C, the drain ends when it cannot write a state file, as it does for `tried`: nothing is lost, but one file then stops every event behind it, in every drain (`UnwrittenEver`, 20).
+
+(The third thing under "Not closed" goes when you take decision 3, and the second one with decision 2.)
+
+## The steps for the implementer
+
+The names are those of your main tree at `822941f`, which I read for this. The clone is older than round 2 of M3-21.
+
+The program need not fold events again. While a drain has the lock nobody else writes `state/sessions/`. So it can carry the folded state of such a session to the later rounds of the same turn, in the place of what the file says. That says the same, and less has to change: a file that is done keeps having no place in `Queue::keep` and `batch`. I checked it in a copy in which no round folds an event again: the twelve new scenarios with all seventeen promises (101,940 states), and eleven of them with nine older ones, with one transcript more and one round more that fail (3,326,361 states). The other way gives `Body::Session` events that are done back to each round only to be folded, and each round then has to read their state files too.
+
+| # | Where (`crates/core/src/drain/`) | What |
+|---|---|---|
+| 1 | `queue.rs`, `Carried` | One new field: for each session whose file this turn could not write, its folded `SessionState`. **`for_next_turn` leaves it out**: the events are still in the queue, and the next turn takes them again. If it stayed, the next turn would undo what another drain wrote meanwhile (27 steps), or bring back the state file of a session that was purged (21) |
+| 2 | `round/finish.rs`, `Applied::answer` | Fills it: each session in `round.changed` whose file is in `unwritten`, whatever became of its event, also while capture is paused, and also when only a marker found it. One whose file the round did write leaves it |
+| 3 | `round/sessions.rs`, `Begun::answer` | Uses it: what is carried takes the place of what the file says, before the events of the round are folded. The session counts as changed, so the write is tried again (the model allows that, and does not need it). A file that is `barred` in this round is not written over, as today |
+| 4 | `round/finish.rs`, `Applied::answer` | The event of such a session, when capture is not paused: its outcome is worked out as for any other. `Postponed` stays `Postponed`. Everything else (`Settled`, `SetAside`, a failure) becomes `Fate::Kept` with one log line (`Operation::Write`, `Kind::State`, the session). It does not go into `failures`, so no try is counted |
+| 5 | the same | **`carried.failed` gets the session of every event that stays and asks for a capture**: of one that step 4 keeps, when `to_store` has the session (`fail_session` does it today), and of one that the pause keeps, when it is no start (new). It stays there for the turn, also when a later round has written the file |
+| 6 | `round/finish.rs`, `Round::end` | `is_unread` is true when step 4 kept an event. One that the pause keeps still says nothing |
+| 7 | `round/news.rs`, `tell_commits` | The lines go that take the unwritten sessions out of `round.states`: the next round knows them now. `a_drain_whose_states_cannot_be_written_ends` has to stay green without them |
+| 8 | `round/candidates.rs`, `missing` | Goes over `family.gone(main)` too. A gone sub-session counts (`Kind::Missing`) when `asked` has that session itself, it is not open and waited for, and its last capture does not reach past the commit. That `asked` has the main session is not enough |
+| 9 | `crates/cli/src/drain/news.rs`, `news` (only with decision 3) | A named session without a state file is news also when it has no file in `captured/` and its transcript is at one of the places that the adapter names |
+| 10 | `round/candidates.rs`, `Matched::weigh` (only with decision 2) | First all that was found goes into `round.states`, and then each case is matched once more |
+
+Two of them are easy to miss:
+- **Step 5.** Without it a later round decides a commit without a session that cannot be read and is tried again, and the link is lost (`NoEventIsLost`: `UnwrittenFull` 23 steps, `PausedFull` 17). It is the same when the session leaves `carried.failed` as soon as a later round has written the file (23).
+- **Step 7.** Without it a commit waits until its day is over although the store has all it needs (`UnwrittenTold`, 28).
+
+`note_settled` and `batch` need no change: a `Kept` event is judged once in a drain, and one that is done has no place in a batch. The shell needs none for steps 1 to 8: `crates/cli/src/drain/round.rs` gives `answer` the sessions whose file in `state/sessions/` could not be written, and only those.
+
+## Property tests
+
+**The generator cannot see `fold-again` as it is.** `no_link_is_overlooked` runs one round in each turn (`turn(.., 1, ..)`), and a new turn takes every event again that stays. So it passes when steps 1 to 3 are missing, and it never comes to the case of the pause. No other property lets a fault come or go between two rounds of one turn either. (By reading; I ran no test.) So in `no_link_is_overlooked` a drain has to go on in the same turn half of the time: the `Carried` of the round before goes into `World::round` as it is, without `for_next_turn`, and what `step` and `trouble` do comes in between.
+
+| Promise or scenario | Test | What it does, and what it must stop excusing |
+|---|---|---|
+| `NoLinkIsOverlooked`, `NoEventIsLost` (`Unwritten`, `UnwrittenFull`, `SubGone`) | `crates/core/tests/drain/overlooked.rs`: `no_link_is_overlooked` | More than one round in a turn, as above. `has_unwritten_state` goes: no round is skipped. What a round knows of the sessions is the state files with the queue's `session` events folded in (`can_have_made`, `makers`). `is_missing` counts a sub-session that is not listed any more when `asks(&session)` holds for itself. With decision 2 `can_have_made` also loses its exception for a session that the marker of another commit named |
+| `NoCommitFailsForAnother` (new) | the same, its assertion "failed" | `is_well` loses `!before.states_fail`. The one exception left is a state file that cannot be read. This is what fails with cure A (your seed 916) |
+| `NoEventLeavesUnfolded` (new) | new there: `no_event_leaves_unfolded` | `has_unwritten_state` turned round: for each `session` event that left the queue in a round, done or set aside, the state file has what it said. In the same run as `no_link_is_overlooked`, after every round and every kill |
+| The same, for step 1 of the table | `turns.rs`: new `a_state_that_another_drain_wrote_between_two_turns_stays` | One round cannot write the state of a session, and the drain gives way. Another drain takes the `end` of that session. The next turn of the first one, with `for_next_turn`, leaves the state file as it is |
+| `EveryEventIsDecided`, `QuietQueueIsDecided` (`UnwrittenEver`, `UnwrittenFull`, `UnwrittenTold`, `UnwrittenFoundEver`) | `properties.rs`: `every_event_is_decided_by_some_drain` | In `is_kept` a session's event stays also when its own state cannot be written and the file lacks what it says. `is_held` and `is_decided` lose `world.states_fail`: a commit never stays for that |
+| `NoEventIsHeldUp` (`Resumed`, `UnwrittenEver`) | `held_up.rs`: `no_event_is_held_up` | The state of one session cannot be written. The busy transcripts grow in the extra drain already |
+| `ADrainIsBounded`, `ADrainEnds` (`UnwrittenBusy`) | `properties.rs`: `a_drain_is_bounded_however_the_transcripts_grow` | The state of some sessions cannot be written, and of others it can |
+| `OnlyFailuresCount` (`UnwrittenEver`) | `failures.rs`: new `a_state_that_cannot_be_written_counts_no_try` | The row with `states_fail` leaves the table of `a_failed_capture_is_tried_three_times`, where it expects three tries today. `what_failed_is_done_by_the_next_drain` stays as it is |
+| `NoEventIsLost` (`PausedFull`) | `failures.rs`: new `an_event_that_the_pause_kept_is_tried_again` | One round while capture is paused takes the end of a session. Then capture goes on, a commit comes, and the transcript cannot be read. The next round of the same turn fails the commit and does not decide it |
+| By hand, with real Git | `crates/cli/tests/cli/drain/scenarios.rs`: new `unwritten`, `unwritten_ever`, `unwritten_paused`, `unwritten_full`, `unwritten_told`, `sub_gone`, `resumed`; `readers.rs`: new `a_reader_says_when_a_state_could_not_be_written` | The test machine can do it already: `Disturbed::unwritten = Some("/state/sessions/")`, as `ends.rs` does for `captured/` |
+
+**The world of these tests needs one change first** (`crates/core/tests/drain/world.rs`): `states_fail` is all or nothing, it also keeps the files of `captured/` and `facts/` from being written, and it puts the sessions of all files into `unwritten`. It has to be a set of sessions, only for `Directory::Sessions`, and independent of `cache_fails`.
+
+## Lines for `verification/models.txt`
+
+They replace the six lines of `Drain.tla` that are there. The lines of `Announce.tla` stay.
+
+```
+fast verification/models/drain/Drain.tla Drain.cfg 78000 TypeOK OneWriter NoEventIsLost NoEventLeavesUnfolded NoLinkIsOverlooked NothingIsWrittenTwice AnEntryHasItsSnapshot NoLinkWithoutItsSession OnlyFailuresCount AHookNeverWaits AnAnswerSaysWhatItLacks QuietQueueIsDecided ADrainIsBounded NoCommitFailsForAnother ADrainEnds EveryEventIsDecided NoEventIsHeldUp
+fast verification/models/drain/Drain.tla Drain.news.cfg 26000 TypeOK OneWriter NoEventIsLost NoEventLeavesUnfolded NoLinkIsOverlooked NothingIsWrittenTwice AnEntryHasItsSnapshot NoLinkWithoutItsSession OnlyFailuresCount AHookNeverWaits QuietQueueIsDecided ADrainIsBounded NoCommitFailsForAnother ADrainEnds EveryEventIsDecided NoEventIsHeldUp
+fast verification/models/drain/Drain.tla Drain.files.cfg 121000 TypeOK OneWriter NoEventIsLost NoEventLeavesUnfolded NoLinkIsOverlooked NothingIsWrittenTwice AnEntryHasItsSnapshot NoLinkWithoutItsSession OnlyFailuresCount AHookNeverWaits QuietQueueIsDecided ADrainIsBounded NoCommitFailsForAnother ADrainEnds EveryEventIsDecided NoEventIsHeldUp
+full verification/models/drain/Drain.tla Drain.files.full.cfg 8275000 TypeOK OneWriter NoEventIsLost NoEventLeavesUnfolded NoLinkIsOverlooked NothingIsWrittenTwice AnEntryHasItsSnapshot NoLinkWithoutItsSession OnlyFailuresCount AHookNeverWaits AnAnswerSaysWhatItLacks QuietQueueIsDecided ADrainIsBounded NoCommitFailsForAnother
+full verification/models/drain/Drain.tla Drain.ends.cfg 205000 TypeOK ADrainEnds EveryEventIsDecided NoEventIsHeldUp
+full verification/models/drain/Drain.tla Drain.full.cfg 4718000 TypeOK OneWriter NoEventIsLost NoEventLeavesUnfolded NoLinkIsOverlooked NothingIsWrittenTwice AnEntryHasItsSnapshot NoLinkWithoutItsSession OnlyFailuresCount AHookNeverWaits AnAnswerSaysWhatItLacks QuietQueueIsDecided ADrainIsBounded NoCommitFailsForAnother
+```
+
+New against the lines that stand there now: `NoEventLeavesUnfolded` and `NoCommitFailsForAnother` in five of the six, and the numbers. No scenario and no promise left a configuration.
+
+## What changed
+
+All in the clone `.work/model-drain`, nine files:
+- `verification/models/drain/Drain.tla`: the step `CannotWriteStates` with the constant `StatesFail`; the rules `fold-again` and `unwritten-stays`; the promises `NoEventLeavesUnfolded` and `NoCommitFailsForAnother`; twelve scenarios (`Resumed`, `SubGone`, `PausedFull`, `Unwritten`, `UnwrittenEver`, `UnwrittenTurns`, `UnwrittenPaused`, `UnwrittenFull`, `UnwrittenTold`, `UnwrittenBusy`, `UnwrittenFound`, `UnwrittenFoundEver`); 19 rows of changes that bite. Four older things are closer to the specification or the program now, and no promise got weaker by them:
+  - a paused drain folds the events that it keeps, as the program does, and a hook writes nothing while capture is paused (§5.9);
+  - while capture is paused a commit whose session cannot be read stays too, without a counted try, as the program has it;
+  - a session that was captured and has no state file is news for the commits whose marker names it, as the program has it;
+  - what settles something (rule 2) and what is kept on purpose are said exactly for the events of sessions.
+- `Drain.cfg`, `Drain.news.cfg`, `Drain.files.cfg`, `Drain.files.full.cfg`, `Drain.ends.cfg`, `Drain.full.cfg`: the two rules, `StatesFail`, the two promises, and the new scenarios where they fit. In `Drain.files.full.cfg` each scenario now also has one round more in which states cannot be written.
+- `verification/models/README.md`: the rows of `drain`. What packet M3-21 has written since is named as there, and what is still to write says "item 128".
+- `docs/plan/reports/MODEL-drain.md`: this report.
+
+The model quotes three sentences that are not in `docs/spec` yet (they are marked (q) above). A script compared the other 132 quotations with `docs/spec`, word for word.
+
+## Evidence
+
+TLC 2.19 through `scripts/qa/tla.sh one`, two workers, one run at a time. The machine has four processors.
+
+| Configuration | Gate | Distinct states | Depth | Time | Result | States in round 5b |
+|---|---|---|---|---|---|---|
+| `Drain.cfg` | fast | 78,534 | 66 | 36 to 38 s | no error | 73,325 |
+| `Drain.news.cfg` | fast | 26,632 | 94 | 15 to 16 s | no error | 24,725 |
+| `Drain.files.cfg` | fast | 121,387 | 100 | 40 to 43 s | no error | 104,914 |
+| `Drain.ends.cfg` | full | 205,678 | 65 | 4 min 53 s | no error | 129,345 |
+| `Drain.files.full.cfg` | full | 8,275,529 | 166 | 8 min 6 s | no error | 2,462,697 |
+| `Drain.full.cfg` | full | 4,718,803 | 86 | 7 min 36 s | no error | 4,671,875 |
+
+The three fast ones take 94 seconds together. Those of round 5b take 76 on this machine; I measured both in turn, twice. The three of the full gate ran before the last changes, which TLC does not see: comments, and for `Drain.ends.cfg` also the scenario `PausedFull`, which it does not name.
+
+**That each new condition bites**, each switched off or changed in a copy of the final text. The numbers are those of the header. From run to run TLC finds a trace that is a step longer or shorter, and for a promise over time one that can be much longer:
+
+| Change | Scenario | What failed | Steps |
+|---|---|---|---|
+| Without `fold-again` | `Unwritten`; `UnwrittenEver`; `UnwrittenFull`; `UnwrittenPaused` | `NoLinkIsOverlooked` in the first three; `NoEventIsLost` | 13; 14; 20; 18 |
+| Without `unwritten-stays` | `UnwrittenEver`; `UnwrittenFull`; `UnwrittenBusy` | `NoEventLeavesUnfolded` | 39; 44; 33 |
+| The same | `UnwrittenEver` | `QuietQueueIsDecided`; `NoEventIsLost` | 42; 49 |
+| Without both (the program today) | `Unwritten`; `UnwrittenTurns` | `NoLinkIsOverlooked` | 13; 15 |
+| Cure A in their place | `Unwritten` | `NoCommitFailsForAnother` | 12 |
+| Cure C in their place | `UnwrittenEver` | `EveryEventIsDecided`, `NoEventIsHeldUp` | 20 |
+| The drain goes on as if the file had been written | `Unwritten` | `NoEventLeavesUnfolded`, `NoLinkIsOverlooked` | 11, 14 |
+| The state files are written when the events have gone | `Kill` | `NoEventLeavesUnfolded` | 9 |
+| Only what failed is folded again, and not what stays | `Unwritten` | `NoLinkIsOverlooked` | 14 |
+| A paused drain folds nothing | `UnwrittenPaused` | `NoEventIsLost` | 11 |
+| The event goes when a later round has written the file | `Unwritten` | `NoEventIsLost` | 19 |
+| It stays only when its capture went well, and is counted otherwise | `UnwrittenEver` with `FilesFail` | `QuietQueueIsDecided`, `NoEventIsLost` | 36, 43 |
+| An event whose transcripts had no room stays as well | `UnwrittenEver` | `NoEventIsHeldUp` | 34 |
+| An event that stays settles nothing | `UnwrittenFull` | `EveryEventIsDecided` | 36 |
+| It settles something in every turn | `UnwrittenBusy` | `ADrainIsBounded`, `ADrainEnds` | 147, 158 |
+| It keeps its place in each batch of the turn | `UnwrittenFull` | `EveryEventIsDecided` | 35 |
+| A later round forgets that it is tried again, at once or when the file was written | `UnwrittenFull` | `NoEventIsLost` | 23, 23 |
+| The same for an event that the pause keeps (the program today) | `PausedFull` | `NoEventIsLost` | 17 |
+| A commit that waits hears nothing of a snapshot whose session's state could not be written | `UnwrittenTold` | `QuietQueueIsDecided`, `EveryEventIsDecided` | 28, 29 |
+| A reader does not say that it waits | `UnwrittenPaused` | `AnAnswerSaysWhatItLacks` | 12 |
+| A gone sub-session does not count for its own event | `SubGone` | `NoEventIsLost` | 10 |
+| A session that was captured and has no state file is no news | `UnwrittenFound` | `NoEventIsLost` | 18 |
+| A session with neither file is no news (the program today) | `UnwrittenFound` | `NoEventIsLost`, `QuietQueueIsDecided` | 18, 29 |
+
+**What else I checked, in copies:**
+- *The way of the table of steps*: no round folds an event again, and the drain carries the folded state to the later rounds of its turn. The twelve new scenarios with all seventeen promises: 101,940 states. Eleven of them and nine older ones (`Paused`, `Kill`, `Broken`, `Silent`, `NewsElsewhere`, `NewsMeanwhile`, `Vanishes`, `SubVanishes`, `Appears`), with one transcript more and one round more that fail, with the thirteen invariants and `NoCommitFailsForAnother`: 3,326,361 states.
+- *A purge between two turns, and another drain that folds a later event of the session meanwhile*, with two promises of their own: a purged session has no state file, and the state file goes on saying what an event said that left the queue. Both hold with the rule (2,154 and 25,863 states) and with the way of the table (2,160 and 25,863). When the carried state outlasts the turn, the first fails after 21 steps and the second after 27.
+- *A later round that does not write the state again*: the twelve new scenarios, all promises, 96,294 states.
+- *Really never a file written*, so that each drain of a quiet queue counts: the four scenarios in which none can be written, with a transcript more that fails, all promises: 3,488 to 18,393 states.
+- *Commits matched once more after the search* (decision 2): nine scenarios, all promises, 38,034 states.
+- *The program's rule for a gone sub-session* (point 5): five scenarios, all promises, 64 to 29,759 states.
+- *The older things again on this round's text*, because a new rule can take the work away from an older scenario: each of the changes in the header's table and each older rule switched off. Each breaks the promise that it broke before.
+- *The three promises over time with one transcript more and one round more that fail*, which no configuration of the gate checks: in each of the 42 scenarios of `Drain.files.full.cfg` by itself. They hold in 34 (585 to 346,172 states). The other eight did not finish; see the gaps.
+
+## Not done / known gaps
+
+- I ran none of the program's tests, and neither `scripts/gate` nor cargo, as you asked. What I say of the program is from reading: the clone, and for the table of steps your main tree at `822941f`.
+- **The bounds**: three sessions, four events, two drains, one round in which states cannot be written or all of them, one kill or failed write beside it. What more of them do together the model does not say.
+- **A state file that is there and cannot be read**, or one of a newer version, is not in the model. The header says so now.
+- **A `purge` between two turns** is only in copies, as far as the state file goes (point 3).
+- **A sub-session that is gone and that was never captured.** Then neither its file nor the ledger says who started it, and no rule here helps its commit. The model always knows the families.
+- **More than 10,000 events that stay**, which a directory `state/sessions/` without the permission to write can lead to. By the model they have no place in a batch (`UnwrittenFull`), so what is behind them is done. How long the program takes to look through them nobody has measured.
+- **That the model lets a session's event fail for a gone sub-session too.** The program does not. In a copy with the program's rule every promise holds, as long as nobody asks for what was in a file that is gone (point 5). The header says so.
+- **`UnwrittenTold` is not in `Drain.files.full.cfg`**, and its comment says why. When the file of a session cannot be read just while a drain handles its `start`, and can be read again afterwards, nobody says so. Its commits then wait for its next event or for the end of their day (20 steps, the same in the model of the last round). That is late and not lost, and §5.2 has it so ("costs nothing ... until there is news").
+- **The three promises over time in eight scenarios with both additional faults**: `Writer`, `Late`, `NewsBetween`, `Vanishes`, `SubVanishes`, `Stopped`, `Amend`, `UnwrittenTurns`. TLC had not finished there after two and a half minutes, and had found nothing. The gate has them without the two faults. With the faults it has two of the three as the promises with a number, but not `NoEventIsHeldUp`.
+- The guard hook refused no command. No fact in this report comes from a memory of earlier sessions.
+
+## Needs a decision
+
+1. **`unwritten-stays`: an event stays for as long as its session's state file cannot be written.** I recommend it, and all files have it. The other way, a counted try, loses the link when the file can never be written.
+2. **A session that the marker of another commit names** (point 7). A link is lost although nothing failed. It needs an agent without hooks and two commits in one round, of which only one has a marker with a name. I recommend to match the commits of a round once more after the search (step 10 of the table and the half sentence for §5.3). In a copy that does so every promise holds, in the two scenarios that fail today and in seven others with found sessions and several commits (38,034 states). When you take it, the two scenarios go into the gate; I left them out because the model as it is does not have the rule. If you would rather leave it, it stands under "Not closed" in D101.
+3. **A session that only a marker names, with neither file** (point 7). I recommend step 9 of the table, because §5.1 says so already. If you would rather leave it, it stands under "Not closed" in D101: it takes two failures in one round.
+4. **The time of the full gate**, a small one. `Drain.files.full.cfg` takes 8 minutes on this machine, because in every scenario one round more cannot write its states. With `StatesFail = FALSE` there it takes 3 minutes (3,113,260 states, no error). I would leave it on: it is the only place that puts this fault beside the older ones.
+
+## Out-of-scope observations
+
+- **A state file that cannot be read hurts commits that have nothing to do with it.** §5.2 lets every due commit fail with a counted try while the state file of a session with an event cannot be read, so after three drains commits of other sessions are set aside. That is the harm of cure A. Two ways that fit D101: keep the commits without a counted try, as for state files that cannot be listed, or fold the event onto nothing and go on. The first is one line in `missing`, and neither was checked.
+- **A state file of a newer version can cost a link** (by reading). Its session is barred and its events stay, but commits are decided without it: `candidates` leaves it out, and nothing holds the commits (`a_newer_state_bars_its_session` in `crates/core/tests/drain/failures.rs` even asserts it). So two versions of the program in one clone can lose the link of a commit without a marker.
+- **`nix develop -c` leaves an empty directory `/tmp/nix-develop-*` behind for each call.** There are some hundreds of them on this machine by now, one for each TLC run.
 
 ## Round 5b: the commits wait with a family only until each of its transcripts had room
 
@@ -41,7 +306,7 @@ So no small scenario is left out. Two things made room for it:
 - The promise is written as `[]<>~IsHeldUp(e)` now. That says the same as `IsHeldUp(e) ~> ~IsHeldUp(e)`, and TLC then has 3 branches to check and not 11. I ran both forms, with the same verdicts.
 - **`Late` moved from `Drain.cfg` to `Drain.ends.cfg`**, that is from the fast gate to the full one. With the promise, `Drain.cfg` took 61 seconds with `Late` and takes 37 to 45 without it. The fast gate still catches what `Late` is for: without `only-first` `LateStarts` fails there, and without `until-read` `HeldBoth` and `HeldBehind` do.
 
-## For packet M3-21
+### For packet M3-21, as in round 5b
 
 Two rows of the table change. The whole table stands below, under round 5, with these two in it.
 
@@ -56,7 +321,7 @@ What the packet should say beside it, for decision 2 (read in `dev`, where M3-20
 - A commit that waits for a session of such a family is decided once more when the family is stored. That is news like any other.
 - One scenario test more beside `held_up`: `held_behind`, with a commit of the busy agent in front.
 
-## Lines for `verification/models.txt`
+### The lines for `verification/models.txt` of round 5b (those of round 6 take their place)
 
 They replace the six lines of `Drain.tla` that are there. The lines of `Announce.tla` stay as they are.
 
@@ -73,7 +338,7 @@ New against the lines that stand there now: `NoEventIsHeldUp` in four of them, a
 - `Drain.full.cfg`, from the 4,955,000 that stand there now. With `fresh-first` a round has fewer ways to choose what it reads (as in round 5).
 - `Drain.cfg`, from the 93,000 of my round 5 report, because `Late` moved. It is still more than the 62,000 that stand there now.
 
-## What changed since the round 5 report
+### What round 5b changed
 
 All in `/Users/tomas/experiments/gitregister/.work/model-drain`. They are the same nine files as in round 5, so please copy these nine, one by one, and not the folder.
 - `verification/models/drain/Drain.tla`: the rule `until-read`; the scenarios `HeldBoth` and `HeldBehind`; `NoEventIsHeldUp` in its new form, and the comment beside it without the exception; one new row of changes that bite. The quotations are the decided sentences now: point 1 above, the one for `fresh-first`, the addition to 5.1, step 3, and the two for 5.2 (one of them is decision 3).
@@ -83,7 +348,7 @@ All in `/Users/tomas/experiments/gitregister/.work/model-drain`. They are the sa
 
 **The model quotes sentences that are not in `docs/spec` yet**, because you write them when you apply the files. I put all of them into a copy of `ARCHITECTURE.md` (main tree, 8cd96bc): each place is there exactly once, the text reads on, and each quotation of the model is found word for word. That copy is `.work/_scratch/model-drain/r9/ARCHITECTURE.after.md`, and `sentences.py` beside it has the replacements. Nothing that changed in 5.1 with D89 and D90 touches this model.
 
-## Evidence
+### Evidence of round 5b
 
 TLC 2.19 through `scripts/qa/tla.sh one`, two workers, one run at a time, on the final files under their real names, at a load of 16 to 35. It is the second run of each. The first was before I put the numbers into the comments, at a load of 30 to 140, with the same states and nearly the same times.
 
@@ -112,17 +377,17 @@ TLC 2.19 through `scripts/qa/tla.sh one`, two workers, one run at a time, on the
 - The three promises over time in each of the 31 scenarios of `Drain.files.full.cfg` by itself, so with one transcript more that fails: up to 396,902 states, no error.
 - `NoEventIsHeldUp` needs all four parts of the fairness, as `EveryEventIsDecided` does: without one of them it fails after 3 to 23 steps.
 
-## Not done / known gaps
+### Gaps, as in round 5b
 
 - I ran none of the program's tests, and neither `scripts/gate` nor cargo, as you asked. What I say of the program is from reading.
 - The bounds are those of round 5: three events (four in `Amend` and `NewsBetween`), three sessions, two drains, one kill or failed write. The other gaps are those of round 5 too, below.
 - The guard hook refused no command.
 
-## Needs a decision
+### Decisions of round 5b
 
 **A or B in point 2.** I recommend A, and all files have it. With B, three lines of the model and the text of 5.1 change.
 
-## Out-of-scope observations
+### Out-of-scope observations of round 5b
 
 - **Java itself crashed once under TLC**, one second into a run of `Drain.cfg` (SIGBUS in `libjvm`, Zulu 8 on Apple silicon). That was once in more than 2,000 runs of mine, and the same files passed right after. It says nothing about the model. But `scripts/qa/tla.sh` counts it as a failure, so a gate can be red for it, and Java leaves a file `hs_err_pid<n>.log` beside the model (I took it away). Two things would help: a newer Java for TLC in `flake.nix`, and in `tla.sh` one more try when Java crashed, with `-XX:ErrorFile=` in its own temporary directory.
 

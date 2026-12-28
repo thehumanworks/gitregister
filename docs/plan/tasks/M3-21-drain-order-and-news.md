@@ -42,7 +42,15 @@ Must not change: the specification, the models, `crates/cli/src/place.rs`, the r
 3. *The extra drain of `no_event_is_held_up` grows too* (finding 3): in it the busy transcripts grow between its rounds, as in the drain before it (`extra_grows` in `docs/plan/kit/audit-m321/mut.py`). If it then fails, that is a finding: stop and report the seed.
 4. *What the first report left out* (finding 6): `Looked::had_room` without `Failed` gets a test that fails when `Failed` is taken for one that had room, or the change goes; `is_kept` in `properties.rs`, "a rewrite may stay when a newer version wrote `tried`", goes into the table of changed expectations with its reason, or goes.
 
-**Part 2: after round 6 of the model `drain`** (it is being made; do not begin it before the lead says so): a session's state that cannot be written (finding 1, M7-5 item 128), and a sub-session whose file is gone and whose own event is tried again (finding 2).
+**Part 2: what the model's round 6 found** (`docs/plan/reports/MODEL-drain.md`, "Round 6"; the lead took all its recommendations). The rules are in its "Text for the specification" and count as fixed, although `docs/spec` does not have them yet.
+5. *The state file of a session that cannot be written* (`fold-again`, `unwritten-stays`; M7-5 item 128): steps 1 to 7 of the table "The steps for the implementer", as they stand there.
+6. *A sub-session that is gone and has an event of its own* (`SubGone`): step 8.
+7. *A session that only a marker names, with neither file* (`UnwrittenFound`; ARCHITECTURE 5.1 says it already): step 9.
+8. *A session that the marker of another commit of the same round names*: step 10. The model gets this rule first; begin it only when the lead says that the model has it.
+
+Tests of part 2: every row of the table "Property tests" in that report, with the change of `world.rs` that it asks for. An exception that the table takes away goes; none gets wider.
+
+Acceptance of part 2: each step taken back fails a test that the report names (steps 5 and 7 are the easy ones to miss); `no_link_is_overlooked`, `no_event_is_held_up`, `every_event_is_decided_by_some_drain` and `two_drains_that_take_turns_decide_every_event` hold for 200,000 cases run once (`--release`, side by side); the counted tests keep their numbers; `scripts/gate fast` passes; the report gets "Round 2, part 2".
 
 Acceptance of part 1: a test for each that is red before; for 1 one that counts the questions while a commit waits and an agent's turn ends (equal to `dev`'s), for 2 one with the limit made small (the size of a piece is a parameter in the test, or a store in pieces of the real size if that is quick) and one with a damaged entry beside the needed one; the report `docs/plan/reports/M3-21-drain-order-and-news.md` gets a section "Round 2" at its beginning and its older statements that are no longer true are corrected.
 
