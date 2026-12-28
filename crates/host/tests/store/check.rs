@@ -986,6 +986,31 @@ fn a_pack_that_somebody_keeps_is_not_counted() {
     assert_eq!(fixture.store().pack(Locked::Held), Ok(Packed::Before));
 }
 
+// REQ-STORE-007: Git is not started while a pack has no index, of any age, because an older one deletes it then. `tidy` gives it the
+// index before.
+#[test]
+fn nothing_is_packed_beside_a_pack_without_an_index() {
+    let fixture = Fixture::new("sha1");
+    grow(&fixture, 2);
+    let path = "objects/pack/pack-7.pack";
+    let odd = format!("{}/{path}", fixture.layout.store());
+    std::fs::create_dir_all(format!("{}/objects/pack", fixture.layout.store())).unwrap();
+    std::fs::write(&odd, "PACK").unwrap();
+    let now = register_host::Host::now(&host(&fixture.code));
+    for hours in [0, 1000] {
+        let mut watched = Watched::new(host(&fixture.code));
+        watched.time = Some(now + hours * 3_600_000_000_000);
+        let mut store = Store::new(&mut watched, &fixture.layout, Limits::default());
+        let path = path.to_string();
+        assert_eq!(
+            store.pack(Locked::Held),
+            Err(StoreError::PackWithoutIndex { path })
+        );
+        assert!(!watched.log.iter().any(|call| call.contains(" gc ")));
+        assert!(std::fs::exists(&odd).unwrap());
+    }
+}
+
 // REQ-INST-006: two packs of what nothing reaches become one. A store without the directory of the packs has none, and one
 // whose directory cannot be listed is not said to be packed.
 #[test]

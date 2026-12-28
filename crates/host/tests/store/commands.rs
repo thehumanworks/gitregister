@@ -19,6 +19,10 @@ fn shape(args: &[String]) -> String {
             "^<id>".to_string()
         } else if arg.starts_with("refs/register/sessions/") {
             "<session ref>".to_string()
+        } else if arg.contains("/objects/pack/tmp_idx_pack-7-") {
+            "<new index>".to_string()
+        } else if arg.ends_with("/objects/pack/pack-7.pack") {
+            "<pack>".to_string()
         } else {
             arg.clone()
         }
@@ -49,6 +53,9 @@ fn the_store_runs_these_commands_and_no_other() {
     store.ledger_head().unwrap();
     store.session_refs().unwrap();
     store.ledger_paths(&first).unwrap();
+    let packs = format!("{}/objects/pack", layout.store());
+    std::fs::create_dir_all(&packs).unwrap();
+    std::fs::write(format!("{packs}/pack-7.pack"), "PACK").unwrap();
     store.tidy(Locked::Unsupported).unwrap();
     store.tidy_undisturbed().unwrap();
     store.leftovers(Locked::Held).unwrap();
@@ -72,21 +79,32 @@ fn the_store_runs_these_commands_and_no_other() {
     store.check_history(&head, Some(&head)).unwrap();
     store.in_the_way().unwrap();
     store.clear_the_way().unwrap();
+    // A file that is no object, in the place of one that nothing needs.
+    let single = format!("{}/objects/12/{}", layout.store(), "3".repeat(38));
+    std::fs::create_dir_all(format!("{}/objects/12", layout.store())).unwrap();
+    std::fs::write(single, "garbage").unwrap();
+    assert_eq!(store.remove_no_objects().unwrap().removed, 1);
+    store.unreadable().unwrap();
     store.pack(Locked::Unsupported).unwrap();
 
     let seen: BTreeSet<String> = watched.git.iter().map(|(args, _)| shape(args)).collect();
     let expected = [
         "-c core.filesRefLockTimeout=1000 -c core.packedRefsTimeout=1000 update-ref --stdin",
+        "-c core.commitGraph=false rev-list --objects --no-object-names --stdin",
         "-c core.commitGraph=false rev-list --max-count=1 <id> ^<id>",
         "-c core.commitGraph=false rev-list --parents <id>",
         "-c core.commitGraph=false rev-list --parents <id> ^<id>",
         "-c core.fsync=loose-object fast-import --quiet",
-        "-c gc.cruftPacks=true -c rerere.enabled=false -c gc.writeCommitGraph=false gc --quiet --prune=2.weeks.ago",
+        "--git-dir=/dev/null index-pack --object-format=sha1 --no-rev-index -o <new index> <pack>",
+        "-c gc.cruftPacks=true -c rerere.enabled=false -c gc.writeCommitGraph=false -c repack.packKeptObjects=true gc --quiet --prune=2.weeks.ago",
+        "Loose: cat-file --batch-check --buffer",
+        "Packs: cat-file --batch-check --buffer",
         "cat-file --batch --buffer",
         "cat-file --batch-check --buffer",
         "count-objects -v",
         "diff-tree --stdin --always -r -z --no-renames --name-status --diff-filter=a",
         "diff-tree -r -z --raw --no-renames <id> <id>",
+        "for-each-ref --format=%(refname) %(objectname) refs",
         "for-each-ref --format=%(refname) %(objectname) refs/register",
         "for-each-ref --format=%(objectname) %(objecttype) <session ref>",
         "for-each-ref --format=%(objectname) %(objecttype) refs/register/ledge[r]",
@@ -94,6 +112,7 @@ fn the_store_runs_these_commands_and_no_other() {
         "for-each-ref --format=%(refname) %(objectname) refs/register/tmp",
         "for-each-ref --format=%(refname) %(objectname) refs/register/tmp refs/register/ledger",
         "for-each-ref --format=%(refname) %(objectname) refs/register/tmp refs/register/ledger <session ref>",
+        "index-pack --no-rev-index -o <new index> <pack>",
         "ls-tree -r -z -l <id>",
         "ls-tree -r -z <id>",
     ];

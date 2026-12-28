@@ -135,6 +135,7 @@ mod tests {
             removed_here: 0,
             kept_older: 0,
             conflicts: vec![(session, snapshot); conflicts],
+            notes: Vec::new(),
         }
     }
 

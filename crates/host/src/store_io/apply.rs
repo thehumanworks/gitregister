@@ -191,7 +191,8 @@ impl<H: Host> Store<'_, H> {
         let args = ["-c", "core.fsync=loose-object", FAST_IMPORT, "--quiet"];
         let output = self.git(&args, stream)?;
         if output.status != 0 {
-            self.remove_crash_files();
+            // What failed is told. The next write finds a file that stays.
+            let _ = self.remove_crash_files();
             return Err(failed(FAST_IMPORT, output.status));
         }
         Ok(output.stdout)

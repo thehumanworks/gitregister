@@ -259,7 +259,11 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
 
     fn member(&mut self, ask: &LookAt<'_>, relative: &Relative) -> Looked {
         if let Some(known) = &relative.known {
-            return known.clone();
+            // A purged session is that first, wherever its file lies (ARCHITECTURE section 5.6).
+            return match self.is_purged(&relative.session) {
+                true => Looked::Purged,
+                false => known.clone(),
+            };
         }
         let seen = self.seen.get(&relative.session);
         let had_no_room =

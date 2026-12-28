@@ -28,24 +28,32 @@ pub struct Drafted {
     pub sessions: BTreeMap<SessionId, CommitId>,
 }
 
+/// The remote that a ref with this name keeps something of, and the session, or none for the ledger.
+pub(super) fn place_of_remote(name: &str) -> Option<(&str, Option<SessionId>)> {
+    let below = name.strip_prefix(REMOTE_REFS)?.strip_prefix('/')?;
+    let (remote, _) = below.split_once('/')?;
+    if remote_ledger_ref(remote).as_deref() == Some(name) {
+        return Some((remote, None));
+    }
+    let session = SessionId::new(parse_remote_session_ref(remote, name)?)?;
+    Some((remote, Some(session)))
+}
+
 impl<H: Host> Store<'_, H> {
     /// What the store keeps of each remote that it keeps anything of, by the name of the remote and read at once. A ref that
     /// holds no object ID is not there.
     pub fn remotes(&mut self) -> Result<BTreeMap<String, OfRemote>, StoreError> {
         let mut remotes: BTreeMap<String, OfRemote> = BTreeMap::new();
         for (name, commit) in self.find(&[REMOTE_REFS])?.refs {
-            let below = name.strip_prefix(REMOTE_REFS);
-            let below = below.and_then(|below| below.strip_prefix('/')?.split_once('/'));
-            let Some((remote, _)) = below else {
+            let Some((remote, session)) = place_of_remote(&name) else {
                 continue;
             };
-            if remote_ledger_ref(remote).as_ref() == Some(&name) {
-                remotes.entry(remote.to_string()).or_default().ledger = Some(commit);
-            } else if let Some(session) = parse_remote_session_ref(remote, &name)
-                && let Some(session) = SessionId::new(session)
-            {
-                let of_remote = remotes.entry(remote.to_string()).or_default();
-                of_remote.sessions.insert(session, commit);
+            let of_remote = remotes.entry(remote.to_string()).or_default();
+            match session {
+                Some(session) => {
+                    of_remote.sessions.insert(session, commit);
+                }
+                None => of_remote.ledger = Some(commit),
             }
         }
         Ok(remotes)

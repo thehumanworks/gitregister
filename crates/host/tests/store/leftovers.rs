@@ -8,14 +8,17 @@ use std::time::{Duration, UNIX_EPOCH};
 use register_core::plan::StorePlan;
 use register_host::Leftover::{self, *};
 use register_host::{
-    Applied, Host, HostError, Leftovers, Limits, Locked, Output, Store, StoreError, Tidied,
+    Applied, Damaged, Host, HostError, Leftovers, Limits, Locked, NoObjects, Output, Repo, Store,
+    StoreError, Tidied, Why,
 };
 use register_kernel::names::{LEDGER_REF, session_ref};
 
 use crate::apply::leftovers;
 use crate::make::{adding, link, redacted, session, snapshot};
+use crate::plant::git_with;
+use crate::reader::{Noted, gits};
 use crate::watched::{Fault, Watched, denied};
-use crate::{Fixture, host, moves, plant, wait_until};
+use crate::{FORMATS, Fixture, host, moves, plant, wait_until};
 
 const HOUR: u64 = 3_600_000_000_000;
 /// When everything here was left behind.
@@ -30,7 +33,7 @@ const LEFT_FILES: [(Leftover, &str); 17] = [
     (RefLock, "refs/register/a/b/c/d.lock"),
     (PackedRefsLock, "packed-refs.lock"),
     (PackedRefsLock, "packed-refs.new"),
-    (GcLock, "gc.pid"),
+    (GcPid, "gc.pid"),
     (GcLock, "gc.pid.lock"),
     (UnfinishedPack, "objects/pack/.tmp-12-pack-ab.pack"),
     (UnfinishedPack, "objects/pack/tmp_pack_Ab12"),
@@ -46,7 +49,7 @@ const LEFT_FILES: [(Leftover, &str); 17] = [
 ];
 
 /// What looks like it and is not.
-const OTHER_FILES: [(&str, &str); 13] = [
+const OTHER_FILES: [(&str, &str); 15] = [
     ("objects/pack/pack-2.keep", ""),
     ("objects/pack/pack-3.keep", "reason\n"),
     ("objects/pack/pack-4.keep", "fast-import\n"),
@@ -55,6 +58,8 @@ const OTHER_FILES: [(&str, &str); 13] = [
         "fast-import, and many more words that say why somebody keeps this pack",
     ),
     ("objects/pack/pack-2.pack", "fast-import"),
+    ("objects/pack/pack-2.idx", ""),
+    ("objects/pack/other.pack", ""),
     ("objects/pack/keep", "fast-import"),
     ("objects/ab/keep.keep", "fast-import"),
     ("objects/ab/lock.lock", ""),
@@ -88,8 +93,10 @@ fn counts(found: &Leftovers) -> Vec<(Leftover, usize)> {
         TemporaryRef,
         RefLock,
         PackedRefsLock,
+        GcPid,
         GcLock,
         UnfinishedPack,
+        PackWithoutIndex,
         UnfinishedObject,
         Keep,
         CrashReport,
@@ -166,14 +173,27 @@ fn each_kind_is_found_and_removed() {
             // Only without locks the time matters.
             let time = LEFT + u64::from(who == Who::WithoutLocks) * (HOUR + 1);
             let mut who = who;
-            if who == Who::WithoutLocks && matches!(kind, RefLock | PackedRefsLock | GcLock) {
-                // A name that others take again stays, however old the file is, until a person says so (D35).
+            let stays = |who: Who| {
                 for time in [time, LEFT + 1000 * HOUR] {
                     let mut late = at(&fixture, time);
                     assert_eq!(tidy(&mut late, &fixture, who), Tidied::default(), "{path}");
                     assert!(fs::exists(&full).unwrap(), "{path}");
                 }
+            };
+            let is_fixed = matches!(kind, RefLock | PackedRefsLock);
+            if (who == Who::WithoutLocks && is_fixed)
+                || (who != Who::Person && matches!(kind, GcPid | GcLock))
+            {
+                // A name that others take again stays, however old the file is, until a person says so (D35). Those of a `git gc`
+                // stay with locks too, because a person starts one without the lock of the store (D76).
+                stays(who);
                 who = Who::Person;
+            }
+            if kind == GcPid {
+                // Only Git can tell whose it is, so nobody's word is enough (D89).
+                stays(who);
+                fs::remove_file(&full).unwrap();
+                continue;
             }
             assert_eq!(
                 tidy(&mut at(&fixture, time), &fixture, who),
@@ -253,7 +273,8 @@ fn everything_goes_at_once_and_is_counted() {
         (TemporaryRef, 1),
         (RefLock, 5),
         (PackedRefsLock, 2),
-        (GcLock, 2),
+        (GcPid, 1),
+        (GcLock, 1),
     ];
     let mut late = at(&fixture, LEFT + HOUR + 1);
     // Without locks the locks of Git stay (D35), and with them the ref that Git cannot delete meanwhile. They are found.
@@ -271,13 +292,14 @@ fn everything_goes_at_once_and_is_counted() {
     let found = reader.leftovers(Locked::Unsupported).unwrap();
     assert_eq!(counts(&found), rest);
     let tidied = tidy(&mut late, &fixture, Who::Person);
-    assert_eq!(
-        (counts(&tidied.removed), tidied.problem),
-        (rest.to_vec(), None)
-    );
+    // Nobody removes the `gc.pid`.
+    let mut gone = rest.to_vec();
+    gone.retain(|(kind, _)| *kind != GcPid);
+    assert_eq!((counts(&tidied.removed), tidied.problem), (gone, None));
+    assert!(fs::exists(format!("{store}/gc.pid")).unwrap());
 
     // Where no lock of Git is in the way, everything with a name of its own goes without locks too.
-    let is_own = |kind| !matches!(kind, RefLock | PackedRefsLock | GcLock);
+    let is_own = |kind| !matches!(kind, RefLock | PackedRefsLock | GcPid | GcLock);
     for (kind, path) in LEFT_FILES.into_iter().filter(|(kind, _)| is_own(*kind)) {
         match kind {
             TemporaryRef => plant::point(&store, path, first.ledger.as_ref().unwrap().as_str()),
@@ -752,4 +774,116 @@ fn a_transaction_that_fails_for_no_reason_that_can_be_seen() {
         assert_eq!(applied, Err(StoreError::Host(expected)));
         assert_eq!(fixture.refs(), "");
     }
+}
+
+/// What the directory of the register has in it.
+fn in_register(fixture: &Fixture) -> Vec<String> {
+    let names = fs::read_dir(fixture.layout.register()).unwrap();
+    let names = names.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+    let mut names: Vec<String> = names.collect();
+    names.sort();
+    names
+}
+
+// REQ-STORE-007, DECISIONS D96 point 7: which files are no object, with both Gits and both hash functions. Git ends at some of them, one
+// after the other and at both ends, and the names after each are asked again. Only what loses nothing goes, and the question leaves
+// nothing beside the store.
+#[test]
+fn git_says_which_files_are_no_object() {
+    // `blob` with a bit turned, in a block of `zlib` that is not packed.
+    let stops = b"\x78\x01\x01\x0c\x00\xf3\xffblnb 5\0hello\x19\xa0\x04\x08";
+    for git in gits() {
+        for format in FORMATS {
+            let mut noted = Noted::new(format, &git);
+            let fixture = &mut noted.fixture;
+            moves(fixture.apply(&adding(None, vec![link(1, 1, 0)])));
+            let store = fixture.layout.store();
+            let digits = if format == "sha1" { 38 } else { 62 };
+            let path = |two: &str| format!("objects/{two}/{}", "1".repeat(digits));
+            let all = [
+                ("00", &stops[..]),
+                ("01", b""),
+                ("02", b"garbage"),
+                ("03", stops),
+                ("04", stops),
+                ("05", b"\x78\x01"),
+                ("fe", b""),
+                ("ff", stops),
+            ];
+            for (two, content) in all {
+                put(&store, &path(two), "");
+                fs::write(format!("{store}/{}", path(two)), content).unwrap();
+            }
+            // These have no name of an object.
+            for other in ["objects/03/xyz", "objects/xy/11", "objects/FF/11"] {
+                put(&store, other, "");
+            }
+            // And this is one that a ref needs, of which nothing else is left.
+            let args = ["rev-parse", "refs/register/ledger:format"];
+            let needed = git_with(&store, &args, b"");
+            let (start, end) = needed.trim().split_at(2);
+            let needed = format!("objects/{start}/{end}");
+            fs::remove_file(format!("{store}/{needed}")).unwrap();
+            put(&store, &needed, "garbage");
+
+            let before = in_register(&noted.fixture);
+            let mut host = noted.host();
+            let mut asked = Store::new(&mut host, &noted.fixture.layout, Limits::default());
+            let mut every: Vec<String> = all.iter().map(|(two, _)| path(two)).collect();
+            every.push(needed.clone());
+            every.sort();
+            assert_eq!(asked.no_objects().unwrap(), every, "{format}");
+
+            let stay = |two: &str| Damaged {
+                path: path(two),
+                why: Why::GitStops,
+            };
+            let mut stay = vec![stay("00"), stay("03"), stay("04"), stay("ff")];
+            stay.push(Damaged {
+                path: needed,
+                why: Why::LastTrace,
+            });
+            stay.sort_by(|one, other| one.path.cmp(&other.path));
+            let found = NoObjects { removed: 4, stay };
+            assert_eq!(asked.remove_no_objects().unwrap(), found, "{format}");
+            let again = NoObjects {
+                removed: 0,
+                ..found
+            };
+            assert_eq!(asked.remove_no_objects().unwrap(), again, "{format}");
+            assert_eq!(in_register(&noted.fixture), before);
+            assert!(fs::exists(format!("{store}/objects/xy/11")).unwrap());
+        }
+    }
+}
+
+// REQ-STORE-004, REQ-STORE-007: on a part of the store runs nothing but the two questions about objects, because everything else could
+// write through the links. What a killed one left goes with the next creator, and what its links lead to stays.
+#[test]
+fn a_part_of_the_store_is_only_read() {
+    let mut fixture = Fixture::new("sha1");
+    moves(fixture.apply(&adding(None, vec![link(1, 1, 0)])));
+    let mut host = host(&fixture.code);
+    for repo in [Repo::Loose, Repo::Packs] {
+        for args in [
+            &["gc"][..],
+            &["cat-file", "--batch-all-objects", "--batch-check"],
+            &["update-ref", "--stdin"],
+        ] {
+            let command = args[0].to_string();
+            assert_eq!(
+                host.git(repo, args, b""),
+                Err(HostError::NotReading { command })
+            );
+        }
+    }
+    let store = fixture.layout.store();
+    let left = format!("{}/store.git.new.1.0", fixture.layout.register());
+    fs::create_dir_all(format!("{left}/objects")).unwrap();
+    std::os::unix::fs::symlink(format!("{store}/refs"), format!("{left}/objects/00")).unwrap();
+    wait_until("the part is gone", || {
+        host.ensure_store().unwrap();
+        !fs::exists(&left).unwrap()
+    });
+    assert!(fs::exists(format!("{store}/{LEDGER_REF}")).unwrap());
 }

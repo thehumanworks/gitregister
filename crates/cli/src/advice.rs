@@ -58,6 +58,9 @@ pub fn of_store(error: &StoreError, program: &str) -> String {
         | StoreError::Conflict { .. }
         | StoreError::NotAnAddition { .. }
         | StoreError::LockedByGit { .. }
+        | StoreError::PackWithoutIndex { .. }
+        | StoreError::PackWaits { .. }
+        | StoreError::GcAtWork { .. }
         | StoreError::Busy => error.to_string(),
     }
 }

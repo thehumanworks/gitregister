@@ -1,4 +1,5 @@
-//! Finding out the facts for the checks. Nothing is created or written.
+//! Finding out the facts for the checks. Nothing is written to the store. For one question to Git there is a directory with links
+//! beside it for a moment.
 
 use register_host::{
     EntryKind, GitVersion, Host, HostError, InTheWay, Layout, Leftovers, Limits, Locked,
@@ -36,6 +37,8 @@ struct Inside {
 struct Content {
     /// Also the names of refs that keep Git from writing one of the register.
     leftovers: Result<(Leftovers, InTheWay), StoreError>,
+    /// The paths in the store of the files of single objects in which Git finds no object.
+    damaged: Result<Vec<String>, StoreError>,
     loose: Result<usize, HostError>,
     ledger: Result<bool, StoreError>,
 }
@@ -75,7 +78,13 @@ impl Facts {
                 outcomes.push(checks::lock(&inside.lock));
                 match &inside.content {
                     Some(content) => outcomes.extend([
-                        checks::leftovers(&content.leftovers, &inside.lock, layout, program),
+                        checks::leftovers(
+                            &content.leftovers,
+                            &content.damaged,
+                            &inside.lock,
+                            layout,
+                            program,
+                        ),
                         checks::objects(&content.loose, program),
                         checks::ledger(&content.ledger, program),
                     ]),
@@ -120,6 +129,7 @@ fn inside(host: &mut impl Host, layout: &Layout) -> Inside {
     let is_readable = matches!(store, Ok(StoreFact::Repository { .. }));
     let content = is_readable.then(|| Content {
         leftovers: leftovers(host, layout, &lock),
+        damaged: damaged(host, layout, &lock),
         loose: loose(host, layout),
         ledger: ledger(host, layout),
     });
@@ -174,6 +184,18 @@ fn leftovers<H: Host>(
     let mut store = Store::new(host, layout, Limits::default());
     let leftovers = store.leftovers(lock.unwrap_or(Locked::Held))?;
     Ok((leftovers, store.in_the_way()?))
+}
+
+/// Without locks no repair of today takes such a file away (DECISIONS D96, point 7), so nobody is sent to one.
+fn damaged<H: Host>(
+    host: &mut H,
+    layout: &Layout,
+    lock: &Result<Option<Locked>, HostError>,
+) -> Result<Vec<String>, StoreError> {
+    if *lock == Ok(Some(Locked::Unsupported)) {
+        return Ok(Vec::new());
+    }
+    Store::new(host, layout, Limits::default()).no_objects()
 }
 
 fn loose(host: &mut impl Host, layout: &Layout) -> Result<usize, HostError> {

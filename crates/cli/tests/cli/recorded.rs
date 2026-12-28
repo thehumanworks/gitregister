@@ -95,6 +95,20 @@ impl Fixture {
         assert!(matches!(done, Ok(Applied::Done(_))));
     }
 
+    /// Records that a session is purged, as a clone has it that got the tombstone from somebody else: no ref leads to the
+    /// session any more. With one it would be a purge that was cut short.
+    pub fn learns_of_purge(&self, session: &str) {
+        self.add(vec![tombstone(session, None)]);
+        let id = key(session).id().as_str().to_string();
+        let refs = git(
+            self.store(),
+            &["for-each-ref", "--format=%(refname)", "refs/register"],
+        );
+        for name in refs.lines().filter(|name| name.ends_with(&id)) {
+            git(self.store(), &["update-ref", "-d", name]);
+        }
+    }
+
     /// Puts files into the ledger that no record of this version is, beside those that it has.
     pub fn plant(&self, files: &[(&str, &str)]) {
         let store = self.store();

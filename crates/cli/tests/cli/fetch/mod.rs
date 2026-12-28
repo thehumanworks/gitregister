@@ -263,7 +263,10 @@ fn without_a_remote_nothing_is_done() {
     ] {
         assert!(out.contains(next), "{out}");
     }
-    assert_eq!(pair.here.ok(&["fetch", "--json"]), "{\"remotes\":[]}\n");
+    assert_eq!(
+        pair.here.ok(&["fetch", "--json"]),
+        "{\"remotes\":[],\"purgingHere\":0}\n"
+    );
     // A name that is no remote is a typing error, and a URL is not repeated with its password.
     let refused = pair.here.refused(&["fetch", "orgin"]);
     assert!(refused.contains("there is no remote 'orgin' here"));

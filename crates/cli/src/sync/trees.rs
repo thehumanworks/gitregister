@@ -70,16 +70,35 @@ pub(super) fn keys(sessions: &[SessionState]) -> BTreeMap<&SessionId, &SessionKe
     keys.map(|session| (session.id(), session)).collect()
 }
 
+/// What a merge does with the sessions here.
+#[derive(Default)]
+pub(super) struct Cleaned {
+    /// What the refs of the sessions here held before.
+    pub trees: Trees,
+    /// How many are kept although the merge made them older ones.
+    pub kept_older: usize,
+    /// The commits that no ref names afterwards because of a tombstone, each with its session.
+    pub dropped: Vec<(SessionId, CommitId)>,
+}
+
+impl Cleaned {
+    /// How many snapshots went for a tombstone. Those of the sessions in `left` are still there.
+    pub fn removed(&self, merged: &Ledger, left: &BTreeSet<SessionId>) -> usize {
+        let trees = self.trees.iter().filter(|(id, _)| !left.contains(*id));
+        let trees = trees.map(|(id, tree)| (id.clone(), tree.clone())).collect();
+        removed_by_tombstones(merged, &trees)
+    }
+}
+
 impl Run<'_> {
-    /// Adds to the plan what becomes of the sessions here of which a tombstone removes something. Gives how many snapshots
-    /// go for one, and how many are kept although the merge made them older ones.
+    /// Adds to the plan what becomes of the sessions here of which a tombstone removes something.
     pub(super) fn clean<M: Machine>(
         &self,
         store: &mut Store<'_, M>,
         plan: &mut StorePlan<'_>,
         before: &Ledger,
         merged: &Ledger,
-    ) -> Result<(usize, usize), Stop> {
+    ) -> Result<Cleaned, Stop> {
         let of_store = |error| self.of_store(error);
         let refs = store.session_refs().map_err(of_store)?;
         let here: BTreeSet<SessionId> = refs.keys().cloned().collect();
@@ -90,6 +109,7 @@ impl Run<'_> {
         let cleanups = local_cleanup(merged, &trees);
         let states = merged.sessions();
         let keys = keys(&states);
+        let mut dropped = Vec::new();
         for (id, old) in sessions {
             let (Some(cleanup), Some(key)) = (cleanups.get(&id), keys.get(&id)) else {
                 continue;
@@ -105,14 +125,18 @@ impl Run<'_> {
                         .collect()
                 }
             };
+            dropped.push((id.clone(), old.clone()));
             let planned = match kept.is_empty() {
                 true => plan.delete_session(key, old),
                 false => plan.replace_session(key, Some(old), kept),
             };
             planned.map_err(|error| Stop::for_now(Outcome::Incomplete, error.to_string()))?;
         }
-        let removed = removed_by_tombstones(merged, &trees);
-        Ok((removed, kept_older(before, merged, &trees)))
+        Ok(Cleaned {
+            kept_older: kept_older(before, merged, &trees),
+            trees,
+            dropped,
+        })
     }
 
     /// Adds to the plan that the store forgets each session ref of any remote that has something which a tombstone removes.
@@ -122,6 +146,7 @@ impl Run<'_> {
         store: &mut Store<'_, M>,
         plan: &mut StorePlan<'_>,
         merged: &Ledger,
+        dropped: &mut Vec<(SessionId, CommitId)>,
     ) -> Result<(), Stop> {
         let states = merged.sessions();
         let removes = |state: &&SessionState| state.purged() || !state.scrubbed().is_empty();
@@ -141,6 +166,7 @@ impl Run<'_> {
             let trees = read(store, &sessions).map_err(of_store)?.trees;
             for (id, commit) in sessions {
                 if !is_clean(merged, &trees, &id) {
+                    dropped.push((id.clone(), commit.clone()));
                     let planned = plan.keep_remote_session(&remote, &id, Some(commit), None);
                     planned
                         .map_err(|error| Stop::for_now(Outcome::Incomplete, error.to_string()))?;

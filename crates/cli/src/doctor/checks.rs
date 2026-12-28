@@ -257,6 +257,7 @@ pub fn lock(fact: &Result<Option<Locked>, HostError>) -> Outcome {
 /// without locks (DECISIONS D35). The names of the fact are those of refs that no write can get past.
 pub fn leftovers(
     fact: &Result<(Leftovers, InTheWay), StoreError>,
+    damaged: &Result<Vec<String>, StoreError>,
     lock: &Result<Option<Locked>, HostError>,
     layout: &Layout,
     program: &str,
@@ -288,16 +289,22 @@ pub fn leftovers(
             fix,
         );
     }
+    let damaged = match damaged {
+        Err(error) => return unreadable(error),
+        Ok(damaged) => damaged,
+    };
     let of = |kinds: &[Leftover]| kinds.iter().map(|kind| left.of(*kind)).sum::<usize>();
     let refs = of(&[Leftover::TemporaryRef]);
     let locks = of(&[
         Leftover::RefLock,
         Leftover::PackedRefsLock,
+        Leftover::GcPid,
         Leftover::GcLock,
     ]);
     let crash_reports = of(&[Leftover::CrashReport]);
     let files = of(&[
         Leftover::UnfinishedPack,
+        Leftover::PackWithoutIndex,
         Leftover::UnfinishedObject,
         Leftover::Keep,
     ]);
@@ -307,11 +314,13 @@ pub fn leftovers(
             "; {strange} refs under refs/register/tmp/ that this version did not make, which do no harm; when no other gitregister or Git is at work here, {program} repair --nothing-running removes them"
         ),
     };
-    if refs + locks + crash_reports + files == 0 {
+    if refs + locks + crash_reports + files + damaged.len() == 0 {
         return ok(format!("none{strange}"));
     }
+    let mut named = named(left, layout);
+    named.push_str(&no_objects(damaged, layout));
     let found = format!(
-        "from an interrupted write, or from one that is running: {refs} temporary refs, {locks} locks, {crash_reports} crash reports, {files} unfinished files"
+        "from an interrupted write, or from one that is running: {refs} temporary refs, {locks} locks, {crash_reports} crash reports, {files} unfinished files{named}"
     );
     if locks > 0 && *lock == Ok(Some(Locked::Unsupported)) {
         warn(
@@ -321,6 +330,45 @@ pub fn leftovers(
     } else {
         warn(format!("{found}{strange}"), format!("{program} repair"))
     }
+}
+
+/// What no write removes and a person has to know of (DECISIONS D76, D80): a pack without its index, and the file that it waits
+/// for.
+fn named(left: &Leftovers, layout: &Layout) -> String {
+    let path = |kind| {
+        let path = left.first(kind)?;
+        Some(format!("{:?}", format!("{}/{path}", layout.store())))
+    };
+    let mut named = String::new();
+    if let Some(pack) = path(Leftover::PackWithoutIndex) {
+        let others = match left.of(Leftover::PackWithoutIndex) {
+            0 | 1 => String::new(),
+            count => format!(" (and {} more)", count.saturating_sub(1)),
+        };
+        named.push_str(&format!(
+            "; the pack {pack}{others} has no index, so nobody can read it"
+        ));
+    }
+    // Git makes the one from the other.
+    if let Some(file) = path(Leftover::GcLock).or_else(|| path(Leftover::GcPid)) {
+        named.push_str(&format!(
+            "; the file {file} is of a `git gc` that is at work or was interrupted"
+        ));
+    }
+    named
+}
+
+/// The first file of a single object in which Git finds none, beside which Git may not pack the store (DECISIONS D96, point 7).
+fn no_objects(damaged: &[String], layout: &Layout) -> String {
+    let Some(first) = damaged.first() else {
+        return String::new();
+    };
+    let first = format!("{}/{first}", layout.store());
+    let others = match damaged.len() {
+        1 => String::new(),
+        count => format!(" (and {} more)", count.saturating_sub(1)),
+    };
+    format!("; the file {first:?}{others} is damaged: Git finds no object in it")
 }
 
 /// How many loose objects Git's own `gc --auto` leaves alone, as files in one of the 256 directories: it divides its

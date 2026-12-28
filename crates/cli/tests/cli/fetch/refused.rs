@@ -272,6 +272,7 @@ fn a_ledger_over_the_limits_is_invalid() {
             is_dry: false,
             limits,
             program: "gitregister",
+            before: None,
         };
         receive(
             &mut &mut Disturbed::new(&pair.here.code),

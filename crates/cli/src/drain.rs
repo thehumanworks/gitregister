@@ -463,6 +463,9 @@ fn pack(machine: &mut impl Machine, layout: &Layout) {
         "gc.autoDetach=false",
         "-c",
         "gc.pruneExpire=2.weeks.ago",
+        // As for every `git gc` of this program (DECISIONS D96, point 9).
+        "-c",
+        "repack.packKeptObjects=true",
         "gc",
         "--auto",
         "--quiet",

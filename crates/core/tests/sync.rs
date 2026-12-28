@@ -14,6 +14,8 @@ mod lineage;
 mod places;
 #[path = "sync/properties.rs"]
 mod properties;
+#[path = "sync/purge.rs"]
+mod purge;
 #[path = "sync/push.rs"]
 mod push;
 #[path = "sync/receive.rs"]
