@@ -1292,3 +1292,19 @@ Whether the step is right without locks beside a writer is the model's to say (r
 **Why.** An audit names a fault and sends it back to the context that made it; the packets of M4 and M5 took up to six rounds that way. A fresh agent that may write corrects what it finds.
 
 **What it costs.** Nobody who only reads looks at the last pass. The gate, the property tests that carry the model's promises, the trial by hand and the architect's own reading of the diff are what is left there. The closing review of a milestone by a second model (ROADMAP) is not changed by this.
+
+## D99. (kept for signing outside the lock, `M4-3`: the text comes with its landing)
+
+## D100. Small decisions from the hardening list (2026-12-28)
+
+From the sorted list of `M7-5` (`docs/plan/reports/M7-5-hardening.md`).
+
+1. *Item 49.* `show` prints one row for a session of a commit, with the decision that counts; `--all` prints every record. JSON keeps all.
+2. *Item 50.* At least 8 characters of the agent's own session ID name a session too, when exactly one session fits among those that the key or the digits could mean; when several fit, the refusal lists their keys (REQ-QUERY-010). The person has that ID in front of them; today they are told that nothing is recorded.
+3. *Item 51.* A command that a person typed says once on standard error, after one second, that it waits for another gitregister command. Never `hook` or `drain`, never on standard output.
+4. *Item 65.* `register.<remote>.forge` says the forge of one remote. `register.forge` holds only while the remotes of the clone name one host that is not public; with more than one it is refused and the message names the new key. Before, a token could go to a host that the person did not mean (REQ-FORGE-005).
+5. *Item 66* is not built: one question more for each request, for a case in which `resolve` already offers the right candidate.
+6. *Item 74.* The readings that the tests of `M5-6` took are the specification.
+7. *Item 24.* One time limit for the lookups of Antigravity's hook, as a packet of its own after `M4-3`.
+
+**What it costs.** Point 4 refuses a setting that worked by chance in a clone with two such hosts. Point 2 makes two kinds of names for one thing; a key is still what the program prints.
