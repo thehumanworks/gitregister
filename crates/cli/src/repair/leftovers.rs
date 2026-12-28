@@ -7,7 +7,7 @@ use crate::machine::Machine;
 use crate::words::things;
 
 /// The kinds that are counted together, by a name for one of them.
-const KINDS: [(&str, &[Leftover]); 5] = [
+const KINDS: [(&str, &[Leftover]); 6] = [
     ("temporary ref", &[Leftover::TemporaryRef]),
     (
         "lock",
@@ -26,6 +26,7 @@ const KINDS: [(&str, &[Leftover]); 5] = [
             Leftover::Keep,
         ],
     ),
+    ("unfinished signature", &[Leftover::Signature]),
     ("strange ref", &[Leftover::StrangeRef]),
 ];
 

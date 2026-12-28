@@ -1,6 +1,6 @@
 //! The machine as a command sees it.
 
-use std::io::{Read, stdin};
+use std::io::{Read, Write, stderr, stdin};
 use std::time::Duration;
 
 use register_host::{HookPlace, Host, HostError, Layout, RealHost, random_bytes};
@@ -42,6 +42,10 @@ pub trait Machine: Host + Sized {
     /// What the program is given on its standard input. It is not read before somebody reads from this.
     fn input(&mut self) -> Box<dyn Read> {
         Box::new(stdin())
+    }
+    /// Standard error, for what a person has to know before the command ends: what it waits for.
+    fn messages(&mut self) -> Box<dyn Write> {
+        Box::new(stderr())
     }
 }
 

@@ -10,7 +10,9 @@ mod refs;
 mod stream;
 
 pub use draft::Draft;
+pub(crate) use draft::PUBLISH;
 pub use refs::{Decision, Moves, Refs, Run, TempRef, delete_temporary};
+pub(crate) use stream::WRITER;
 pub use stream::{Import, Written};
 
 use std::collections::BTreeMap;

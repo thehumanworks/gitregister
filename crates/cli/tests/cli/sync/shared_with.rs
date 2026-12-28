@@ -106,9 +106,10 @@ const AGAIN: &str = "share again";
 const UNFIT: &str = "unfit";
 const NOT_TRIED: &str = "not tried";
 const NOT_SHARED: &str = "not shared";
+const NOT_SIGNED: &str = "not signed";
 
 /// A state, how the remote is shared with before it, what changes, and what `sync` says then.
-const STATES: [(&str, &[&str], Change, &str); 30] = [
+const STATES: [(&str, &[&str], Change, &str); 32] = [
     ("nothing changed", LEDGER, |_| {}, OPEN),
     ("with a remote for commits", WITH_OTHER, |_| {}, OPEN),
     (
@@ -134,6 +135,18 @@ const STATES: [(&str, &[&str], Change, &str); 30] = [
         LEDGER,
         |one| one.git(&["config", "register.up.share", "some"]),
         AGAIN,
+    ),
+    (
+        "commits are to be signed",
+        LEDGER,
+        |one| one.git(&["config", "register.sign", "true"]),
+        OPEN,
+    ),
+    (
+        "whether they are to be is no boolean",
+        LEDGER,
+        |one| one.git(&["config", "register.sign", "perhaps"]),
+        NOT_SIGNED,
     ),
     (
         "a higher level",

@@ -54,7 +54,7 @@ impl Found {
         Some(())
     }
 
-    fn add_all(&mut self, output: &Output) -> Result<(), StoreError> {
+    pub(super) fn add_all(&mut self, output: &Output) -> Result<(), StoreError> {
         lines(output).try_for_each(|line| {
             self.add(line).ok_or(StoreError::Unexpected {
                 operation: OPERATION,
@@ -81,7 +81,7 @@ fn read_ref(line: &[u8]) -> Option<(&[u8], CommitId)> {
 
 /// The names of the refs that Git left out because they hold no object ID. It warns about each, and the name stands at the
 /// end of the warning.
-fn warned(output: &Output) -> impl Iterator<Item = String> {
+pub(super) fn warned(output: &Output) -> impl Iterator<Item = String> {
     let warnings = output.stderr.split(|byte| *byte == b'\n');
     let names = warnings.filter_map(|line| line.rsplit(|byte| *byte == b' ').next());
     names.map(|name| String::from_utf8_lossy(name).into_owned())
@@ -217,7 +217,7 @@ impl<H: Host> Store<'_, H> {
         Ok(found)
     }
 
-    fn find_some(&mut self, names: &[&str]) -> Result<Output, StoreError> {
+    pub(super) fn find_some(&mut self, names: &[&str]) -> Result<Output, StoreError> {
         let output = self.git(&[&[OPERATION, NAME_AND_ID], names].concat(), b"")?;
         match output.status {
             0 => Ok(output),

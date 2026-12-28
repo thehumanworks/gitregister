@@ -13,6 +13,7 @@ use register_kernel::names::LEDGER_REF;
 use crate::machines::{fake, layout, printed, watched};
 use crate::make::{link, session};
 use crate::plant::{self, file, ledger_format};
+use crate::processes::{Counted, gits};
 use crate::support::put_program;
 use crate::{Fixture, Ran, TempDir, git, make_repository, plain_env, real, run_on, take, write};
 
@@ -94,6 +95,55 @@ fn a_healthy_register_has_a_line_for_each_check() {
             expect(&ran, name, "ok", found, None);
         }
         assert_eq!(fixture.everything(), before, "doctor changes nothing");
+    }
+}
+
+// REQ-INST-003, REQ-LEDGER-004: a setting about signing that is no boolean has a line, which names it and the file that has it, and no
+// value. It is there for nothing else: not for a good value, and not for one that a better one hides.
+#[test]
+fn a_setting_about_signing_that_is_no_boolean_is_named() {
+    for git_program in gits() {
+        let fixture = Fixture::with_store("sha1");
+        let mut counted = Counted::new(&fixture, &git_program);
+        let of_user = fixture.dir.at("home/.gitconfig");
+        std::fs::create_dir_all(fixture.dir.at("home")).unwrap();
+        let set = |name: &str, value: &str| {
+            git("/", &["config", "--file", &of_user, name, value]);
+        };
+        let line = |counted: &Counted| {
+            let ran = run_on(&["doctor", "--json"], counted.host());
+            let is_there = ran.out.contains("signing");
+            assert!(!ran.out.contains("perhaps") && !ran.out.contains("a-secret-key"));
+            is_there.then(|| check(&run_on(&["doctor"], counted.host()), "signing"))
+        };
+        let said = |key: &str, file: &str| {
+            let found = format!(
+                "{key} in {file} is neither true nor false, so it cannot be told whether to sign, and sync sends nothing"
+            );
+            let fix = format!(
+                "correct or remove it there; git config --show-origin --get-all {key} shows each place that has it"
+            );
+            Some(("fail".to_string(), found, Some(fix)))
+        };
+        set("user.signingkey", "a-secret-key");
+        assert_eq!(line(&counted), None);
+        set("commit.gpgsign", "true");
+        assert_eq!(line(&counted), None);
+        set("commit.gpgsign", "perhaps");
+        assert_eq!(line(&counted), said("commit.gpgSign", &of_user));
+        // The one of the register counts before it, and the last file of several.
+        git(&fixture.code, &["config", "register.sign", "false"]);
+        assert_eq!(line(&counted), None);
+        set("register.sign", "true");
+        git(&fixture.code, &["config", "register.sign", "perhaps"]);
+        let of_repository = format!("{}/.git/config", fixture.code);
+        assert_eq!(line(&counted), said("register.sign", &of_repository));
+        // Without a register and with a store that is no directory it is the same.
+        std::fs::remove_dir_all(fixture.register()).unwrap();
+        assert_eq!(line(&counted), said("register.sign", &of_repository));
+        // Outside of a repository nothing is sent.
+        counted.code = fixture.dir.path().display().to_string();
+        assert_eq!(line(&counted), None);
     }
 }
 
@@ -461,25 +511,27 @@ fn the_lock_is_free_or_held_or_not_supported() {
     assert_eq!(ran.status, 0);
 }
 
-/// What is found in the store when there is only this, and its count: temporary refs, locks, crash reports, files.
-pub const LEFTOVERS: [(&str, [usize; 4]); 12] = [
-    ("refs/register/ledger.lock", [0, 1, 0, 0]),
-    ("refs/register/sessions/ab/codex_1.lock", [0, 1, 0, 0]),
-    ("packed-refs.lock", [0, 1, 0, 0]),
-    ("packed-refs.new", [0, 1, 0, 0]),
-    ("gc.pid", [0, 1, 0, 0]),
-    ("gc.pid.lock", [0, 1, 0, 0]),
-    ("fast_import_crash_12", [0, 0, 1, 0]),
-    ("objects/pack/tmp_pack_x", [0, 0, 0, 1]),
-    ("objects/pack/.tmp-7-pack-1.pack", [0, 0, 0, 1]),
-    ("objects/pack/pack-1.keep", [0, 0, 0, 1]),
-    ("objects/ab/tmp_obj_x", [0, 0, 0, 1]),
-    ("refs/register/tmp/1-2-3/ledger", [1, 0, 0, 0]),
+/// What is found in the store when there is only this, and its count: temporary refs, locks, crash reports, files, and
+/// signatures, which are beside it.
+pub const LEFTOVERS: [(&str, [usize; 5]); 13] = [
+    ("refs/register/ledger.lock", [0, 1, 0, 0, 0]),
+    ("refs/register/sessions/ab/codex_1.lock", [0, 1, 0, 0, 0]),
+    ("packed-refs.lock", [0, 1, 0, 0, 0]),
+    ("packed-refs.new", [0, 1, 0, 0, 0]),
+    ("gc.pid", [0, 1, 0, 0, 0]),
+    ("gc.pid.lock", [0, 1, 0, 0, 0]),
+    ("fast_import_crash_12", [0, 0, 1, 0, 0]),
+    ("objects/pack/tmp_pack_x", [0, 0, 0, 1, 0]),
+    ("objects/pack/.tmp-7-pack-1.pack", [0, 0, 0, 1, 0]),
+    ("objects/pack/pack-1.keep", [0, 0, 0, 1, 0]),
+    ("objects/ab/tmp_obj_x", [0, 0, 0, 1, 0]),
+    ("refs/register/tmp/1-2-3/ledger", [1, 0, 0, 0, 0]),
+    ("../signing/1-2-3/lock", [0, 0, 0, 0, 1]),
 ];
 
-fn leftovers_say([refs, locks, reports, files]: [usize; 4]) -> String {
+fn leftovers_say([refs, locks, reports, files, signatures]: [usize; 5]) -> String {
     format!(
-        "{refs} temporary refs, {locks} locks, {reports} crash reports, {files} unfinished files"
+        "{refs} temporary refs, {locks} locks, {reports} crash reports, {files} unfinished files, {signatures} unfinished signatures"
     )
 }
 
@@ -506,6 +558,8 @@ fn leftovers_are_counted_by_kind() {
         warns(&leftovers_say(count));
         if path.contains("/tmp/") {
             git(&store, &["update-ref", "-d", path]);
+        } else if path.contains("/signing/") {
+            fs::remove_dir_all(format!("{}/signing", fixture.register())).unwrap();
         } else {
             fs::remove_file(format!("{store}/{path}")).unwrap();
         }
@@ -514,7 +568,7 @@ fn leftovers_are_counted_by_kind() {
     for (path, _) in LEFTOVERS {
         leave(&store, path);
     }
-    warns(&leftovers_say([1, 6, 1, 4]));
+    warns(&leftovers_say([1, 6, 1, 4, 1]));
 }
 
 // REQ-INST-003, DECISIONS D31: what the next write would leave alone gives no warning.
@@ -543,9 +597,9 @@ fn things_of_others_are_no_leftovers() {
     machine.without_locks = true;
     let ran = run_on(&["doctor"], &mut machine);
     let fix = Some("gitregister repair");
-    let found = leftovers_say([0, 0, 0, 1]);
+    let found = leftovers_say([0, 0, 0, 1, 0]);
     expect(&ran, "leftovers", "warn", &found, fix);
-    let found = leftovers_say([0, 1, 0, 1]);
+    let found = leftovers_say([0, 1, 0, 1, 0]);
     expect(&fixture.run(&["doctor"]), "leftovers", "warn", &found, fix);
 }
 
@@ -565,12 +619,12 @@ fn without_locks_only_the_word_of_a_person_removes_a_lock_of_git() {
         let mut machine = watched(real(&fixture.code));
         machine.without_locks = true;
         let ran = run_on(&["doctor"], &mut machine);
-        let found = leftovers_say([0, 1, 0, 0]) + "; without locks no write removes the locks";
+        let found = leftovers_say([0, 1, 0, 0, 0]) + "; without locks no write removes the locks";
         let fix = "when no other gitregister or Git is at work here: gitregister repair --nothing-running";
         expect(&ran, "leftovers", "warn", &found, Some(fix));
         // Where there are locks, the next write removes it.
         let ran = fixture.run(&["doctor"]);
-        let found = leftovers_say([0, 1, 0, 0]);
+        let found = leftovers_say([0, 1, 0, 0, 0]);
         expect(
             &ran,
             "leftovers",
@@ -613,7 +667,7 @@ fn a_ref_with_a_strange_name_is_mentioned() {
         );
     }
     leave(&store, "refs/register/ledger.lock");
-    let found = format!("{}; {}", leftovers_say([0, 1, 0, 0]), says(2));
+    let found = format!("{}; {}", leftovers_say([0, 1, 0, 0, 0]), says(2));
     let ran = fixture.run(&["doctor"]);
     expect(
         &ran,

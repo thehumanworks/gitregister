@@ -235,10 +235,23 @@ pub(crate) fn remove(at: &Path) -> io::Result<()> {
     }
 }
 
-/// Removes the directory at `at`, if there is one. One that is not empty is an error.
+/// Removes the directory at `at`, if there is one. One that is not empty is an error, unless all that is in it are the temporary
+/// files of killed writers. They go with it: no listing shows them, so nobody else could take them away.
 pub(crate) fn remove_dir(at: &Path) -> io::Result<()> {
-    match fs::remove_dir(at) {
+    let remove_it = || match fs::remove_dir(at) {
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        removed => removed,
+    };
+    match remove_it() {
+        Err(error) if error.kind() == ErrorKind::DirectoryNotEmpty => {
+            let entries = fs::read_dir(at)?.map(|entry| Ok(entry?.file_name()));
+            let names: Vec<OsString> = entries.collect::<io::Result<_>>()?;
+            if !names.iter().all(|name| is_temporary(name)) {
+                return Err(error);
+            }
+            names.iter().try_for_each(|name| remove(&at.join(name)))?;
+            remove_it()
+        }
         removed => removed,
     }
 }
@@ -561,6 +574,12 @@ fn private_file() -> OpenOptions {
     let mut options = OpenOptions::new();
     options.create(true).mode(0o600);
     options
+}
+
+/// A new file for what a program prints, for its owner only, in a directory that is there. It can be read too.
+pub(crate) fn create_for_output(at: &Path) -> io::Result<File> {
+    let mut options = private_file();
+    options.create_new(true).read(true).write(true).open(at)
 }
 
 fn open_or_create(at: &Path) -> io::Result<File> {

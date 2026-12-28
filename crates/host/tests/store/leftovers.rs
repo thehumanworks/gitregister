@@ -22,7 +22,7 @@ const HOUR: u64 = 3_600_000_000_000;
 const LEFT: u64 = 1_766_430_000_000_000_000;
 
 /// Everything that an interrupted Git leaves, by kind.
-const LEFT_FILES: [(Leftover, &str); 17] = [
+const LEFT_FILES: [(Leftover, &str); 18] = [
     (RefLock, "refs/register/ledger.lock"),
     (RefLock, "refs/register/sessions/ab/codex_1.lock"),
     (RefLock, "refs/register/tmp/5-6-7/ledger.lock"),
@@ -39,6 +39,7 @@ const LEFT_FILES: [(Leftover, &str); 17] = [
     (UnfinishedObject, "objects/tmp_obj_Ab12"),
     (Keep, "objects/pack/pack-1.keep"),
     (CrashReport, "fast_import_crash_77"),
+    (Signature, "../signing/1766430000000000000-2-3/lock"),
     (
         TemporaryRef,
         "refs/register/tmp/1766430000000000000-2-3/ledger",
@@ -93,6 +94,7 @@ fn counts(found: &Leftovers) -> Vec<(Leftover, usize)> {
         UnfinishedObject,
         Keep,
         CrashReport,
+        Signature,
     ];
     let counts = all.map(|kind| (kind, found.of(kind)));
     let some: Vec<_> = counts.into_iter().filter(|(_, count)| *count > 0).collect();
@@ -248,6 +250,7 @@ fn everything_goes_at_once_and_is_counted() {
         (UnfinishedObject, 2),
         (Keep, 1),
         (CrashReport, 1),
+        (Signature, 1),
     ];
     let rest = [
         (TemporaryRef, 1),

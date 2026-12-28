@@ -99,6 +99,7 @@ M4 starts with a spike packet in `tests/e2e` against plain Git remotes, before a
 | `M4-2b-share-fetch` | core, cli: `share` (the view, the consent, the configuration) and `fetch` (look, fetch into the store, validate against what was trusted, merge): the receiving half that `sync` calls | M4-1, M4-2a, M2-6 |
 | `M4-2c-sync` | cli: `sync` with `--dry-run`, `--accept` and `--restore`: selection, the published ledger commit, the session refs, the retry when the remote moved, the second try and the remembered refusal | M4-2b |
 | `M4-3-signing` | core, host, cli: the published commit signed by the user's Git under gitregister's name (D47), a commit that cannot be signed is not published, and the `signatures` result of `verify` | M4-2c |
+| `M4-9-signed-from` | core, host, cli: `register.<remote>.signedFrom`, the commit up to which `verify` asks for no signature (REQ-LEDGER-006) | M4-3 |
 | `M4-4a-purge` | core, cli, host: `purge` (D48): tombstone, the session out of the store with its objects, on each remote the tombstone and the deletion of the ref, what is not finished kept in `purging/` and finished by `sync` | M4-2c |
 | `M4-4b-scrub` | core, cli: `scrub`: each current snapshot redacted again, replaced here and on the remotes, sent only where sending is allowed | M4-4a |
 | `M4-5a-on-demand` | core, cli, host: `transcript --fetch` (D49): one session from a remote, checked, kept under the remote's name, read from there and never sent on; shallow and partial clones (REQ-NFR-009) | M4-2c |

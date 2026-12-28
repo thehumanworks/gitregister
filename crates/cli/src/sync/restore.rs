@@ -90,7 +90,7 @@ impl Run<'_> {
         };
         let (program, remote) = (self.asked.program, self.remote.as_str());
         let mut basis = match gate.answer {
-            Answer::Open(basis) => basis,
+            Answer::Open(basis) => *basis,
             // The plain run says why nothing more goes.
             _ if back.is_some() => return Ok(None),
             Answer::Closed(published, problem) => {
@@ -151,8 +151,14 @@ impl Run<'_> {
             ledger.records_under("").map(|(path, _)| path.to_string()),
             arrived(&Ledger::new(), &ledger),
         );
+        let is_unsigned = basis.key.is_some() && {
+            let mut store = open(machine, self.layout);
+            let is_signed = store.is_signed(&commit);
+            !is_signed.map_err(|error| here(self.of_store(error)))?
+        };
         if self.asked.is_dry {
             done.sent.add(sent);
+            self.say_unsigned(is_unsigned, done);
             let mut sessions = sessions_of(&seen);
             for one in lost {
                 sessions.insert(one.id, one.commit);
@@ -185,6 +191,7 @@ impl Run<'_> {
             match pushed.ends.get(&name) {
                 Some(End::Taken) => {
                     done.sent.add(sent);
+                    self.say_unsigned(is_unsigned, done);
                     done.received.pushed = Some(commit.clone());
                     *back = Some(commit);
                 }
@@ -205,6 +212,17 @@ impl Run<'_> {
             self.put_back(machine, &basis, some, done)?;
         }
         Ok(None)
+    }
+
+    /// Says that the ledger goes back as it was, when its commit has no signature and commits are to be signed.
+    fn say_unsigned(&self, is_unsigned: bool, done: &mut Synced) {
+        if is_unsigned {
+            done.is_restored_unsigned = true;
+            done.notes.push(format!(
+                "the ledger goes back as it was accepted last, and that commit has no signature, though commits are to be signed. '{} sync' signs what it publishes after it.",
+                self.asked.program
+            ));
+        }
     }
 
     /// Why the ledger stays here, and what the user can do.

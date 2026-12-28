@@ -162,6 +162,24 @@ fn without_locks_every_writer_has_its_own_temporary_file() {
     assert_eq!(dir.names(), [""; 0]);
 }
 
+// REQ-STORE-007: what no listing shows does not keep a directory there, and nothing else goes with it.
+#[test]
+fn a_directory_goes_with_the_temporary_files_in_it_and_with_nothing_else() {
+    let dir = Dir::new();
+    let own = dir.0.join("own");
+    let temporary = own.join(unique_name(TEMPORARY));
+    fs::create_dir(&own).unwrap();
+    fs::write(&temporary, "").unwrap();
+    fs::write(own.join("other"), "").unwrap();
+    let failed = remove_dir(&own).unwrap_err();
+    assert_eq!(failed.kind(), ErrorKind::DirectoryNotEmpty);
+    assert!(fs::exists(own.join("other")).unwrap() && fs::exists(&temporary).unwrap());
+    fs::remove_file(own.join("other")).unwrap();
+    remove_dir(&own).unwrap();
+    remove_dir(&own).unwrap();
+    assert_eq!(dir.names(), [""; 0]);
+}
+
 // REQ-STORE-007: a writer that is stopped, or a slow disk, must not make the others fail.
 #[test]
 fn a_writer_that_waited_long_enough_uses_a_name_of_its_own() {
