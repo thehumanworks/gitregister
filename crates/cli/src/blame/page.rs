@@ -1,16 +1,14 @@
 //! What `blame` prints of what was found.
 
-use std::collections::BTreeSet;
-
 use register_core::blame::{Blame, Hunk};
 use register_core::ids::CommitId;
 use register_core::json::Json;
 use register_render::terminal::{Colour, Safe, Sessions as Of, sessions_column};
 
 use super::{Found, IS_CUT};
+use crate::log::column::Signs;
 use crate::named::short;
 use crate::output::integer;
-use crate::show::Sessions;
 use crate::view::{UNKNOWN_CLASSES, present, text};
 
 /// What stands in the place of a commit's digits.
@@ -19,30 +17,6 @@ const NOT_COMMITTED: &str = "not committed";
 /// The most bytes of the paths in one document (FORMATS section 8). A name can have any length, and the document has it again
 /// for each hunk.
 const MAX_ORIGINAL_PATHS: usize = 16 * 1024 * 1024;
-
-/// What a line says of the sessions of its commit.
-pub struct Column {
-    shown: Safe,
-    has_named: bool,
-    may_be_incomplete: bool,
-}
-
-/// The column of `log`.
-pub fn column(sessions: &Sessions) -> Column {
-    let linked = sessions.answer.sessions.iter();
-    let kinds: BTreeSet<&str> = linked.map(|one| one.facts.key.provider()).collect();
-    let may_be_incomplete = sessions.may_be_incomplete();
-    Column {
-        shown: sessions_column(&Of {
-            linked: sessions.answer.sessions.len(),
-            kinds: &Vec::from_iter(kinds),
-            named: sessions.named.len(),
-            may_be_incomplete,
-        }),
-        has_named: !sessions.named.is_empty(),
-        may_be_incomplete,
-    }
-}
 
 /// A line for each line of the file, as `git blame` has them: the commit, its sessions in the place of the author and the
 /// date, the number and the text.
@@ -90,21 +64,11 @@ pub fn lines(blame: &Blame<'_>, found: &Found, has_colour: bool, program: &str) 
 
 /// What explains the signs of the lines, and what may be missing.
 fn last_lines(found: &Found, program: &str) -> Vec<String> {
-    let mut last = Vec::new();
-    if found.columns.values().any(|column| column.has_named) {
-        last.push(format!(
-            "~ and a number: so many sessions are named in the message, not recorded. '{program} show <commit>' lists them."
-        ));
+    let mut signs = Signs::default();
+    for column in found.columns.values() {
+        signs.add(column.signs);
     }
-    if found
-        .columns
-        .values()
-        .any(|column| column.may_be_incomplete)
-    {
-        last.push(format!(
-            "?: the commit may have more sessions. '{program} show <commit>' says why."
-        ));
-    }
+    let mut last = signs.explained(program);
     if found.is_cut {
         last.push(IS_CUT.to_string());
     }
