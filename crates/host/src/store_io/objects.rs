@@ -77,15 +77,19 @@ impl<H: Host> Store<'_, H> {
         let mut rest = objects;
         while !rest.is_empty() {
             let (now, later) = rest.split_at(how_many(rest));
-            let ids: Vec<&str> = now.iter().map(|object| object.id.as_str()).collect();
-            let printed = self.ask(CAT_FILE, &CONTENT, &lines(&ids))?;
-            let mut printed = printed.as_slice();
-            for object in now {
-                contents.push(read_content(&mut printed, object)?.to_vec());
+            let printed = self.print(now)?;
+            for content in contents_in(&printed, now) {
+                contents.push(content?.to_vec());
             }
             rest = later;
         }
         Ok(contents)
+    }
+
+    /// What Git prints for the content of these objects, all of it at once.
+    pub(super) fn print(&mut self, objects: &[Object]) -> Result<Vec<u8>, StoreError> {
+        let ids: Vec<&str> = objects.iter().map(|object| object.id.as_str()).collect();
+        self.ask(CAT_FILE, &CONTENT, &lines(&ids))
     }
 
     /// Shows `see` the content of each of the objects, by its number among them, or none for one that Git cannot read. The
@@ -217,6 +221,15 @@ fn read_object(line: &str) -> Option<Object> {
     let kind = ObjectKind::parse(parts.next()?)?;
     let size = parts.next()?.parse().ok()?;
     Some(Object { id, kind, size })
+}
+
+/// The content of each of `objects` in what `print` gave for them.
+pub(super) fn contents_in<'p>(
+    mut printed: &'p [u8],
+    objects: &[Object],
+) -> impl Iterator<Item = Result<&'p [u8], StoreError>> {
+    let objects = objects.iter();
+    objects.map(move |object| read_content(&mut printed, object))
 }
 
 /// The content of `object` at the start of what `cat-file --batch` printed.

@@ -6,10 +6,11 @@
 //! process makes or removes the store, and at the latest with the host. When this process is killed its input ends, and so
 //! it ends by itself.
 
-use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
+use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::os::unix::process::ExitStatusExt;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::thread::Builder;
+use std::thread::{Builder, sleep};
+use std::time::Duration;
 
 use register_core::ids::CommitId;
 
@@ -94,7 +95,7 @@ struct Reader {
     child: Child,
     /// None after a question that Git did not take whole.
     stdin: Option<ChildStdin>,
-    stdout: Option<BufReader<ChildStdout>>,
+    stdout: Option<BufReader<Answers>>,
     answers_both: bool,
 }
 
@@ -118,7 +119,7 @@ impl Reader {
             .map_err(HostError::io("start", "git"))?;
         Ok(Reader {
             stdin: child.stdin.take(),
-            stdout: child.stdout.take().map(BufReader::new),
+            stdout: child.stdout.take().map(Answers::of),
             child,
             answers_both,
         })
@@ -160,6 +161,7 @@ impl Reader {
         let writer = Builder::new()
             .spawn(move || stdin.write_all(&input).ok().map(|()| stdin))
             .map_err(HostError::io("start a thread for", "git"))?;
+        stdout.get_mut().pace = Pace::default();
         let answers = read_answers(stdout, question, count, MAX_OUTPUT_BYTES)?;
         if answers.1 {
             self.stdin = writer.join().ok().flatten();
@@ -191,6 +193,73 @@ impl Drop for Reader {
             let _ = self.child.kill();
         }
         let _ = self.child.wait();
+    }
+}
+
+/// What a pipe holds at most.
+const PIPE_BYTES: usize = 64 * 1024;
+
+/// How much of an answer is read before the first pause in it, and between two of them. A piece as large as this is worth
+/// waking up for: Git writes the content of a large object in such pieces.
+const BETWEEN_PAUSES: usize = 16 * 1024;
+
+/// Long enough for Git to print a hundred small objects, and not for it to fill the pipe with them.
+const PAUSE: Duration = Duration::from_micros(200);
+
+/// What Git prints, taken in large pieces.
+///
+/// Git writes the content of each object by itself, however small it is. In an answer about many small objects a reader that
+/// waits for the next piece is woken once or twice for each of them, and that takes longer than all the rest. So in a
+/// large answer it pauses at times, and the pipe fills meanwhile.
+#[derive(Debug)]
+struct Answers {
+    pipe: ChildStdout,
+    pace: Pace,
+}
+
+impl Answers {
+    fn of(pipe: ChildStdout) -> BufReader<Answers> {
+        let pace = Pace::default();
+        BufReader::with_capacity(PIPE_BYTES, Answers { pipe, pace })
+    }
+}
+
+impl Read for Answers {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        if self.pace.is_pause_due() {
+            sleep(PAUSE);
+        }
+        let read = self.pipe.read(into)?;
+        self.pace.add(read);
+        Ok(read)
+    }
+}
+
+/// When to pause in the answer to one question.
+///
+/// `BETWEEN_PAUSES` bytes and more are read before each pause. So a small answer has none, the size of an answer bounds the
+/// time of all of them, however slowly Git prints it, and after the end of the output there is at most one.
+#[derive(Debug, Default)]
+struct Pace {
+    /// How much was read since the question or the last pause.
+    read: usize,
+    /// How much of that came last.
+    last: usize,
+}
+
+impl Pace {
+    fn add(&mut self, read: usize) {
+        self.read = self.read.saturating_add(read);
+        self.last = read;
+    }
+
+    /// Whether to pause before the next read. When the last one found much, Git is the faster one.
+    fn is_pause_due(&mut self) -> bool {
+        let is_due = self.read > BETWEEN_PAUSES && self.last < BETWEEN_PAUSES;
+        if is_due {
+            self.read = 0;
+        }
+        is_due
     }
 }
 
@@ -301,6 +370,42 @@ mod tests {
         ] {
             let answers = read(Question::Content, &format!("{other}abcde\n"), 1, 1_000);
             assert_eq!(answers.unwrap(), (other.len(), true));
+        }
+    }
+
+    /// The pauses in an answer that is read in these pieces.
+    fn pauses(pieces: impl IntoIterator<Item = usize>) -> usize {
+        let mut pace = Pace::default();
+        let mut pauses = 0;
+        for piece in pieces {
+            pauses += usize::from(pace.is_pause_due());
+            pace.add(piece);
+        }
+        pauses
+    }
+
+    // REQ-NFR-005: nobody waits longer than Git takes for a small answer or for a large object. In a large answer about small
+    // objects the pauses have a bound that Git has no part in, and one that ended is waited for once at most.
+    #[test]
+    fn only_a_large_answer_in_small_pieces_has_pauses_and_not_many() {
+        const LEAST: usize = BETWEEN_PAUSES;
+        for piece in [1, 100, 4_096, LEAST] {
+            assert_eq!(pauses(vec![piece; LEAST / piece + 1]), 0, "{piece}");
+        }
+        assert_eq!(pauses(vec![LEAST; 1_000]), 0);
+        assert_eq!(pauses(vec![PIPE_BYTES; 1_000]), 0);
+        // The pipe fills in each pause.
+        assert_eq!(
+            pauses([vec![100; 165], [30_000, 100].repeat(9)].concat()),
+            9
+        );
+        for piece in [1, 99, 4_096, LEAST - 1] {
+            let count = 100 * LEAST / piece;
+            let some = pauses(vec![piece; count]);
+            assert!((40..=100).contains(&some), "{piece}: {some}");
+            // The output ends, and whoever reads on finds nothing.
+            let ended = [vec![piece; count], vec![0; 1_000]].concat();
+            assert!(pauses(ended) <= some + 1, "{piece}");
         }
     }
 

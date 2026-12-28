@@ -173,31 +173,18 @@ impl Link {
         mut after: Vec<RecordId>,
         at: Time,
     ) -> Result<Link, RecordError> {
-        for item in &evidence {
-            // The variants can hold numbers and names that no tag has.
-            if Evidence::parse(&item.tag()).is_none() {
-                return Err(RecordError::BadValue("evidence"));
-            }
-            if matches!(item, Evidence::Env(provider) if provider != session.provider()) {
-                return Err(RecordError::Rule(
-                    "the env evidence must name the provider of the session",
-                ));
-            }
+        // The variants can hold numbers and names that no tag has.
+        if evidence
+            .iter()
+            .any(|item| Evidence::parse(&item.tag()).is_none())
+        {
+            return Err(RecordError::BadValue("evidence"));
         }
         evidence.sort_by_cached_key(Evidence::tag);
         evidence.dedup();
-        check_evidence(kind, &evidence)?;
-        check_origin(kind, &evidence, &commit, origin.as_ref())?;
-
         after.sort();
         after.dedup();
-        if !after.is_empty() && kind != LinkKind::Manual {
-            return Err(RecordError::Rule("only a manual link can have after"));
-        }
-        if after.len() > MAX_AFTER {
-            return Err(RecordError::Rule("after holds at most 16 IDs"));
-        }
-        Ok(Link {
+        let link = Link {
             commit,
             session,
             kind,
@@ -205,7 +192,34 @@ impl Link {
             origin,
             after,
             at,
-        })
+        };
+        link.checked()
+    }
+
+    /// The link itself, if it follows the rules of its kind. Its evidence has valid tags, and its lists are sorted and
+    /// without repeats.
+    fn checked(self) -> Result<Link, RecordError> {
+        let provider = self.session.provider();
+        let mut evidence = self.evidence.iter();
+        if evidence.any(|item| matches!(item, Evidence::Env(name) if name != provider)) {
+            return Err(RecordError::Rule(
+                "the env evidence must name the provider of the session",
+            ));
+        }
+        check_evidence(self.kind, &self.evidence)?;
+        check_origin(
+            self.kind,
+            &self.evidence,
+            &self.commit,
+            self.origin.as_ref(),
+        )?;
+        if !self.after.is_empty() && self.kind != LinkKind::Manual {
+            return Err(RecordError::Rule("only a manual link can have after"));
+        }
+        if self.after.len() > MAX_AFTER {
+            return Err(RecordError::Rule("after holds at most 16 IDs"));
+        }
+        Ok(self)
     }
 
     /// The commit.
@@ -252,15 +266,16 @@ impl Link {
         if after.as_ref().is_some_and(Vec::is_empty) {
             return Err(RecordError::Rule("after must not be empty; leave it out"));
         }
-        Link::new(
-            fields.required("commit", parsed(CommitId::new))?,
-            fields.required("session", parsed(SessionKey::new))?,
-            fields.required("kind", parsed(LinkKind::parse))?,
-            fields.required("evidence", sorted(Evidence::parse))?,
-            fields.optional("origin", parsed(CommitId::new))?,
-            after.unwrap_or_default(),
-            fields.required("at", time)?,
-        )
+        let link = Link {
+            commit: fields.required("commit", parsed(CommitId::new))?,
+            session: fields.required("session", parsed(SessionKey::new))?,
+            kind: fields.required("kind", parsed(LinkKind::parse))?,
+            evidence: fields.required("evidence", sorted(Evidence::parse))?,
+            origin: fields.optional("origin", parsed(CommitId::new))?,
+            after: after.unwrap_or_default(),
+            at: fields.required("at", time)?,
+        };
+        link.checked()
     }
 
     /// The canonical value of the record.

@@ -10,7 +10,7 @@ pub(super) fn find(unit: &Unit) -> Vec<Finding> {
     let mut found = Vec::new();
     // The part of the unit, up to and including its end, where a secret key may start. It can go on after a marker.
     let (mut from, mut to) = (1, 0);
-    for gap in &unit.gaps {
+    for gap in unit.gaps() {
         for at in gap.openings(b"A") {
             let Some(end) = access_key_end(gap, at) else {
                 continue;

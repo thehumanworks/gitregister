@@ -2,6 +2,7 @@
 
 use register_kernel::limits::MAX_TIME;
 use register_kernel::names;
+use register_kernel::sha256::hex_digest;
 
 /// The ID of a commit: 40 or 64 lowercase hex digits.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -23,19 +24,18 @@ impl CommitId {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SessionKey {
     text: String,
-    provider: String,
-    native: String,
+    /// Where the native ID starts, after the colon.
+    native: usize,
     id: SessionId,
 }
 
 impl SessionKey {
     /// The key that `text` is, if it is one.
     pub fn new(text: &str) -> Option<Self> {
-        let (provider, native) = names::split_session_key(text)?;
+        let (_, native) = names::split_session_key(text)?;
         Some(SessionKey {
             text: text.to_string(),
-            provider: provider.to_string(),
-            native: native.to_string(),
+            native: text.len().checked_sub(native.len())?,
             id: SessionId(names::session_id(text)?),
         })
     }
@@ -47,12 +47,13 @@ impl SessionKey {
 
     /// The name of the agent program.
     pub fn provider(&self) -> &str {
-        &self.provider
+        let provider = self.text.get(..self.native.saturating_sub(1));
+        provider.unwrap_or_default()
     }
 
     /// The agent program's own ID of the session.
     pub fn native(&self) -> &str {
-        &self.native
+        self.text.get(self.native..).unwrap_or_default()
     }
 
     /// The SHA-256 of the key, which names the session in refs and paths.
@@ -82,6 +83,11 @@ impl SessionId {
 pub struct RecordId(String);
 
 impl RecordId {
+    /// The ID of the record with these canonical bytes.
+    pub(crate) fn of(bytes: &[u8]) -> Self {
+        RecordId(hex_digest(bytes))
+    }
+
     /// The ID that `text` is, if it is one.
     pub fn new(text: &str) -> Option<Self> {
         names::is_hash_id(text).then(|| RecordId(text.to_string()))

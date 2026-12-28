@@ -22,6 +22,7 @@ pub mod detect;
 pub mod drain;
 pub mod event;
 pub mod forge;
+pub mod hashed;
 pub mod http;
 pub mod ids;
 pub mod install;
