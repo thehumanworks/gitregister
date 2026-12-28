@@ -7,10 +7,10 @@ use std::process::{Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use register_core::hashed::Hashed;
 use register_core::plan::Moves;
 use register_core::record::Record;
 use register_host::{Host, Layout, Limits, Locked, RealHost, Store};
-use register_kernel::redact::Redacted;
 
 use crate::apply::{check_history, leftovers};
 use crate::make::{adding, entry, link, redacted, session, snapshot};
@@ -21,7 +21,7 @@ use crate::{Fixture, PATIENCE, hold, host, moves, session_head, wait_until};
 const PLACE: &str = "GITREGISTER_TEST_PLACE";
 const ROUND: &str = "GITREGISTER_TEST_ROUND";
 
-fn text(round: u64) -> Redacted {
+fn text(round: u64) -> Hashed {
     redacted(&format!("text of round {round}\n"))
 }
 
