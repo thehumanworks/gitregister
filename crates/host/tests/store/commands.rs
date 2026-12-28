@@ -22,7 +22,7 @@ fn shape(args: &[String]) -> String {
             "<session ref>".to_string()
         } else if arg.contains("/objects/pack/tmp_idx_pack-7-") {
             "<new index>".to_string()
-        } else if arg.ends_with("/objects/pack/pack-7.pack") {
+        } else if arg.contains("/objects/pack/pack-") && arg.ends_with(".pack") {
             "<pack>".to_string()
         } else {
             arg.clone()
@@ -92,10 +92,21 @@ fn the_store_runs_these_commands_and_no_other() {
     std::fs::write(lost, format!("{}\n", "4".repeat(40))).unwrap();
     let mut whole = BTreeSet::new();
     let unread = store.unreadable(&mut whole).unwrap();
-    assert!(unread.objects.len() == 1 && unread.indexes.is_empty());
+    assert_eq!(unread.objects.len(), 1);
     let lost = CommitId::new(&"4".repeat(40)).unwrap();
     let ids = BTreeSet::from([lost.as_str().to_string()]);
-    assert_eq!(store.lost_below(&lost, &ids), Ok(ids));
+    assert_eq!(store.lost_below(&lost, &ids), Ok(ids.clone()));
+    std::fs::write(format!("{packs}/pack-7.pack"), "PACK").unwrap();
+    std::fs::write(format!("{packs}/pack-7.idx"), "").unwrap();
+    assert_eq!(store.bad_packs(&ids).unwrap().indexes.len(), 1);
+    for entry in std::fs::read_dir(&packs).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().unwrap() == "pack" {
+            std::fs::remove_file(&path).unwrap();
+            std::fs::write(&path, "PACK").unwrap();
+        }
+    }
+    store.bad_packs(&ids).unwrap();
 
     let seen: BTreeSet<String> = watched.git.iter().map(|(args, _)| shape(args)).collect();
     let expected = [
@@ -106,6 +117,7 @@ fn the_store_runs_these_commands_and_no_other() {
         "-c core.commitGraph=false rev-list --parents <id> ^<id>",
         "-c core.fsync=loose-object fast-import --quiet",
         "--git-dir=/dev/null index-pack --object-format=sha1 --no-rev-index -o <new index> <pack>",
+        "--git-dir=/dev/null index-pack --verify --object-format=sha1 --no-rev-index <pack>",
         "-c gc.cruftPacks=true -c rerere.enabled=false -c gc.writeCommitGraph=false -c repack.packKeptObjects=true gc --quiet --prune=2.weeks.ago",
         "Loose: cat-file --batch-check --buffer",
         "Packs: cat-file --batch-check --buffer",

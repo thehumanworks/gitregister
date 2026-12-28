@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::process::Command;
 
 use register_core::ids::{CommitId, SessionId};
 use register_core::session_tree::SessionTreeProblem;
@@ -867,6 +868,10 @@ fn the_refs_in_the_way_are_those_below_or_above_a_ref_of_the_register() {
         "refs/register/sessions/EF",
         "refs/register/sessions/ab/x/y",
         "refs/register/tmp/a/b",
+        "refs/register/remotes/origin/ledgers",
+        "refs/register/remotes/origin/sessions/xyz",
+        "refs/register/remotes/origin/x/ledger/y",
+        "refs/register/remotes/-x/ledger/y",
         "refs/registers",
         "refs/other/main",
     ];
@@ -904,6 +909,39 @@ fn the_refs_in_the_way_are_those_below_or_above_a_ref_of_the_register() {
         assert_eq!(in_the_way(&mut fixture), []);
     }
     moves(fixture.apply(&plan));
+    // The same below the name of each remote, where the copies of its refs are (DECISIONS D101, point 2).
+    let of_remote = |name: &str| name.replace("refs/register", "refs/register/remotes/origin");
+    let kept = [LEDGER_REF, &own].map(of_remote);
+    let kept_shard = of_remote(shard);
+    for name in [
+        "refs/register/remotes",
+        "refs/register/remotes/origin",
+        "refs/register/remotes/origin/ledger/x",
+        "refs/register/remotes/origin/sessions",
+        &kept_shard,
+        &format!("{}/x", kept[1]),
+    ] {
+        fixture = Fixture::new("sha1");
+        let store = fixture.layout.store();
+        plant::object(&store, "blob", b"x");
+        plant::point(&store, name, &blob);
+        let expected = [(name.to_string(), holds.clone())];
+        assert_eq!(in_the_way(&mut fixture), expected);
+        let is_made = |name: &str| {
+            let git = Command::new("git")
+                .envs([crate::support::ceiling()])
+                .args(["-C", &store, "update-ref", name, &blob])
+                .output();
+            git.unwrap().status.success()
+        };
+        let blocked = kept.iter().filter(|kept| !is_made(kept)).count();
+        assert!(blocked > 0, "{name}");
+        fixture.git(&["update-ref", "--no-deref", "-d", name, &blob]);
+        assert!(kept.iter().all(|kept| is_made(kept)), "{name}");
+        assert_eq!(in_the_way(&mut fixture), []);
+        let strangers = fixture.store().strangers().unwrap();
+        assert!(strangers.len() == 2 && strangers.iter().all(|one| one.is_copy));
+    }
     for name in [
         "refs/register",
         "refs/register/sessions",
@@ -934,8 +972,11 @@ fn a_ref_that_git_does_not_list_is_found() {
     for name in ["refs/register/sessions/cd", "refs/register/other", &own] {
         fs::write(format!("{store}/{name}"), "garbage\n").unwrap();
     }
+    // One of ours is what a killed writer left.
     fs::create_dir_all(format!("{store}/refs/register/tmp/1-2-3")).unwrap();
     fs::write(format!("{store}/refs/register/tmp/1-2-3/ledger"), "").unwrap();
+    // This one has no file.
+    plant::point_packed(&store, b"refs/heads/\xff..b", head.as_str());
     fs::write(
         format!("{store}/refs/heads/a b"),
         format!("{}\n", head.as_str()),
@@ -948,17 +989,17 @@ fn a_ref_that_git_does_not_list_is_found() {
     let found: Vec<(&str, &Holds, bool)> = strangers
         .iter()
         .map(|one| {
-            assert!(one.has_file);
-            let name = std::str::from_utf8(&one.name).unwrap();
+            let name = std::str::from_utf8(&one.name).unwrap_or("no text");
+            assert_eq!(one.has_file, name != "no text");
             (name, &one.holds, one.is_in_the_way)
         })
         .collect();
     let expected = [
         ("refs/heads/a b", &Holds::BadName, false),
+        ("no text", &Holds::BadName, false),
         ("refs/register/other", &Holds::Nothing, false),
         ("refs/register/sessions/cd", &Holds::Nothing, true),
         ("refs/register/sessions/ef", &Holds::Nowhere, true),
-        ("refs/register/tmp/1-2-3/ledger", &Holds::Nothing, false),
     ];
     assert_eq!(found, expected);
     let unread = fixture.store().unreadable(&mut BTreeSet::new()).unwrap();

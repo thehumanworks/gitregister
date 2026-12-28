@@ -687,13 +687,20 @@ fn a_ref_with_a_strange_name_is_mentioned() {
             None,
         );
     }
-    // Beside one that leads to what is not there Git packs nothing.
+    // Beside one that leads to what is not there Git packs nothing, so `repair` names it. So does this, and counts the others.
     let lost = format!("{} refs/register/tmp/a/b\n", "12".repeat(20));
-    fs::write(format!("{store}/packed-refs"), lost).unwrap();
+    fs::write(format!("{store}/packed-refs"), &lost).unwrap();
+    let fix = Some("gitregister repair");
     let ran = fixture.run(&["doctor"]);
-    let found = "none; 1 refs under refs/register/tmp/ that this version did not make";
-    expect(&ran, "leftovers", "ok", found, None);
-    assert!(!ran.out.contains("do no harm"), "{}", ran.out);
+    let found = "the ref refs/register/tmp/a/b leads to an object that is missing or damaged, so no `git gc` gets through";
+    expect(&ran, "leftovers", "fail", found, fix);
+    let twice = lost.clone() + &lost.replace("tmp/a/b", "tmp/a/c");
+    fs::write(format!("{store}/packed-refs"), twice).unwrap();
+    write(&format!("{store}/refs/heads/mine"), b"garbage\n");
+    let ran = fixture.run(&["doctor"]);
+    let found = "the ref refs/register/tmp/a/b (and 1 more) leads to an object that is missing or damaged, so no `git gc` gets through; 1 more ref is not in order";
+    expect(&ran, "leftovers", "fail", found, fix);
+    fs::remove_file(format!("{store}/refs/heads/mine")).unwrap();
 
     let both = [&*text, &not_text].concat();
     fs::write(format!("{store}/packed-refs"), both).unwrap();
@@ -750,7 +757,7 @@ fn a_ref_in_the_way_of_the_register_is_named_and_the_fix_says_how_it_goes() {
         assert_eq!(ran.status, 2, "{}", ran.out);
         let commands = ran.out.split("delete it with: ").skip(1);
         let commands: Vec<&str> = commands
-            .map(|rest| rest.split_once("; what ").unwrap().0)
+            .map(|rest| rest.split("; what ").next().unwrap())
             .collect();
         assert_eq!(commands.len(), names.len());
         for command in commands {
@@ -780,7 +787,7 @@ fn a_file_without_an_object_id_in_the_way_is_named() {
     for arguments in [&["repair"][..], &["repair", "--nothing-running"]] {
         let ran = fixture.run(arguments);
         let line = format!(
-            "  remains: {name} holds no object ID, so nobody can say what it led to, and no `git gc` gets through; when no Git is at work in the store, move the file '{file}' out of it and keep it; what no other ref leads to can then go with a later packing\n"
+            "  remains: {name} is in the way of a ref of the register, which Git cannot write, and it holds no object ID, so nobody can say what it led to, and no `git gc` gets through; gitregister does not remove it; when no Git is at work in the store, move the file '{file}' out of it and keep it; what no other ref leads to can then go with a later packing\n"
         );
         assert!(ran.out.contains(&line), "{}", ran.out);
         assert_eq!(ran.status, 2);
@@ -799,7 +806,7 @@ fn a_file_without_an_object_id_in_the_way_is_named() {
     let file = format!("{store}/refs/heads/mine");
     write(&file, b"garbage\n");
     let ran = fixture.run(&["doctor"]);
-    let found = "the ref refs/heads/mine cannot be read, so no `git gc` gets through";
+    let found = "the ref refs/heads/mine holds no object ID, so no `git gc` gets through";
     expect(&ran, "leftovers", "fail", found, fix);
 }
 

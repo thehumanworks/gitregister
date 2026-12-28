@@ -1181,57 +1181,118 @@ Read with the lock: a transcript that came during the reading, and what lay in a
 
 - `repair` reads a transcript whole but does not compare it with the hash in its manifest. A transcript that is a good object of Git and not the one that the manifest names is found by `verify` alone.
 - `doctor` warns of damaged packs and indexes. Of a missing object or a cut loose file it says nothing (the check "objects" is "ok"), although it now knows of them.
-- A copy of a remote's ref (`refs/register/remotes/...`) that leads to something missing is not named: only that Git cannot read an object, and how to list the refs.
-- A ref that holds no ID, whose name is no text and that stands in `packed-refs`: `repair` names a file for it that is not there.
 - When events "failed again", `repair` says "run this again". They are in the queue then, and the next drain takes them, not the next `repair`. As before this packet.
-- Points 2 to 6 and 9 of the modeler are not built. Point 9 concerns purge: a pack that a person moved out before a purge and puts back after it brings the purged session back.
 - Not run: `scripts/gate full`, mutation testing, macOS, the models (no model changed).
 
 ## For the architect
 
-The texts of `MODEL-store-2.md` for D101, D35, ARCHITECTURE sections 5.1 and 5.6 and `verification/models.txt` hold for what is built. These differences and additions:
+The list is at the end of the next section, brought up to date. The end-to-end test that stood here is in `tests/e2e/tests/verify_repair.rs` (committed with this pass).
 
-1. **D101, point 4, and the last paragraph of "Refs that are not the register's", in the place of "and while an object that the ref leads to has a damaged file":** "and while an object that the ref leads to has a damaged file, or a damaged copy in a pack, or a pack has an index that Git cannot read".
-2. **The same paragraph, about a ref without an ID, in the place of "A ref that holds no ID goes with no Git command: `repair` names its file, which the person moves out of the store and keeps":** "A ref that holds no ID, or has a name that Git does not take, has a file, which `repair` names and the person moves out of the store and keeps; one in `packed-refs` goes with the same command without an ID, which both Gits take".
+# Round 6, third pass, after the second modeler
+
+STATUS: done: the differences of `MODEL-store-17a517e.md` (point 14c, D101 as it is now). From HEAD `5b4b6f8`, on Linux. Not committed.
+
+## What changed
+
+| Rule | How it is now | Where |
+|---|---|---|
+| What everything can be read of has its command at once | also beside a pack without an index, a damaged index or a damaged file | `repair/damaged.rs`, `below` |
+| The only copy is damaged in a pack with a good index | the sentence about the pack first, then the command. For a session the advice stays: "delete no ref of a session because of it" | `repair/strangers.rs`, `advice.rs` |
+| Git cannot read an index | no command until the index is moved out (`INDEX_FIRST`). `repair` names it also when nothing needs the pack | `repair/damaged.rs`, `packing.rs` |
+| Is it the pack or the index? | Git says so (below). It is asked once, at the end of `repair`, and only when an object cannot be read, a ref holds no ID, or the `git gc` failed; and by `doctor` in the first two cases | `store_io/packs.rs` (new) |
+| A look that failed is no "none" | "see first why not all of the store could be tidied", "... why what the refs need cannot be read whole", "... why it was not found out which packs are damaged" | `repair/damaged.rs`, `first` |
+| `doctor` names what `repair` names | in the way; leads to something missing or damaged (`HEAD` and copies too); holds no ID; has a bad name. The first with its fault, and how many more there are | `doctor/{facts,checks}.rs` |
+| Copies of a remote's refs | named when they lead to something lost or hold no ID: with their command, and "as long as the remote has it, the next command that needs it fetches it again" | `store_io/strangers.rs` |
+| The words of the table | as they stand there; `Place::all_refs` is gone | `advice.rs`, `repair/*` |
+
+Two more parts of the rule, which the architect confirmed:
+
+- *An own temporary ref without an ID goes as a file* (`left_broken` in `store_io/leftovers.rs`): by the same rules as one with an ID, so without locks only when it is an hour old. `repair` and `doctor` count it as "temporary ref".
+- *The names below `refs/register/remotes/` count as in the way* (`is_beside_ours` in `store_io/refs.rs`).
+
+## What differs from the modeler's text
+
+1. **Pack or index: `git --git-dir=/dev/null index-pack --verify` in the place of a new index and a look for each of its objects.** The look has a hole that real Git shows: with a wrong place in the index Git often reads *some* object there. Of 150 random wrong places it said "nothing is missing" for 76 to 86 (both Gits, SHA-1 and SHA-256). `--verify` makes the same index in memory and compares it with the one in the store byte for byte. It saw all of them, the seven kinds of the modeler, a wrong check value and a wrong end; a whole index passes, in both index versions. It also **writes nothing**, so nothing can be left in `objects/pack` after a kill, tidy needs no new name, and `doctor` can ask it and says word for word what `repair` says.
+2. **A third answer: "it was not found out".** Git also ends with an error when memory or threads are short. Only Git's own words of damage count as damage (`early EOF`, `pack has bad object`, `pack is corrupted` and three more, from 700 random damages with both Gits). Everything else holds the command back like a damaged index, with a line of its own that has a way out: "see that there is room ...; if it stays, move the index out ...; when it cannot make one, copy that index back". It is left out when everything can be read, and beside a pack without an index, which has the same reason and comes first.
+3. **`d35.sh`, "others: moved out"**: the script still has its Git out of memory there, so `repair` cannot ask about the other pack and gives no command (by D101, point 4). With memory it says what the modeler expects: `what_was_moved_out_can_come_back_before_a_ref_is_deleted`.
+4. **A ref without an ID**: my variants stay, which the modeler does not know. One with a name that Git does not take says that; one in `packed-refs` has the command without an ID in the place of a file. New: that also holds when the name is no text, which was a known gap. The order before it is `PACK_FIRST` and `INDEX_FIRST`, as in the table.
+5. **A symbolic ref in the way that leads nowhere** has only its command: nothing goes with it, so there is no sentence about that.
+6. **A damaged file whose object a pack has whole is no disorder for `doctor`**: a `git gc` gets through there, and one `repair` puts it right.
+
+## Changed expectations
+
+| Test | Now |
+|---|---|
+| `repair::beside_a_pack_without_an_index_no_ref_is_to_be_removed` | the ref in the way has its command beside the pack too; a third ref, which leads to something not found, waits |
+| `repair::a_refused_pack_that_only_others_need_is_not_put_on_the_register` | no list of the refs; the copy of a remote's ledger is named; the new end of the sentence |
+| `repair::the_refs_are_listed_beside_a_pack_that_has_the_commit_of_one` | `a_ref_is_named_beside_a_pack_that_has_its_commit` |
+| `repair::a_ref_of_a_remote_that_leads_nowhere_is_the_reason` | the ref has its own line, the command works, then `repair` ends with 0 |
+| `repair::strangers::beside_a_damaged_pack_no_ref_of_others_is_to_be_deleted` | in two: `a_ref_whose_only_copy_is_damaged_in_a_pack_has_its_command` and `beside_an_index_that_git_cannot_read_no_ref_of_others_is_to_be_deleted` |
+| `repair::strangers::a_ref_that_git_only_warns_about_goes_as_it_is_said` | the own temporary ref goes by itself; a bad name that is no text |
+| `repair::strangers::a_ref_that_git_cannot_walk_is_named_wherever_it_is` | also a copy of a remote's ledger, and `doctor` each time |
+| `repair::in_pack::a_damaged_index_costs_no_session` | also the three kinds that `git show-index` takes for good |
+| `purge::left::a_purge_beside_a_ref_that_git_cannot_walk_ends_with_what_repair_says` | also with the only copy damaged in a pack |
+| `doctor::a_ref_with_a_strange_name_is_mentioned`, `a_file_without_an_object_id_in_the_way_is_named` | a strange ref that leads to nothing is a failure; "holds no object ID" for "cannot be read" |
+| host `commands` (the closed list), `check`, `unreadable` | the new `index-pack --verify`; the names below remotes; an own temporary ref is no stranger |
+
+New under the modeler's names: `a_look_that_failed_gives_no_command` (every call of `repair` fails once, in four worlds), `a_damaged_index_of_a_pack_that_nothing_needs_is_named`, `a_purge_after_a_pack_came_back_takes_what_it_brought`, host `a_damaged_index_is_told_from_a_damaged_pack` (ten kinds of a damaged index, three of a damaged pack, both index versions) and `a_temporary_ref_of_ours_without_an_id_goes`. New besides: `a_ref_whose_damaged_object_is_whole_in_a_pack_is_no_disorder`, host `a_pack_that_git_did_not_get_through_is_not_called_damaged`.
+
+## Evidence
+
+| What | Result |
+|---|---|
+| `scripts/gate fast`, after the last edit of a source file | `RESULT: PASS` |
+| `cargo test -p gitregister`, all of it, with both Gits | 1,349 passed, 0 failed (1,234 of them in `cli`) |
+| Host, `store`, with both Gits | 195 passed, 0 failed |
+| Without `GITREGISTER_OLD_GIT` and `GITREGISTER_TEST_OLD_GIT` | host, all: 455 passed; CLI `repair::`, `doctor::`, `purge::`: 255 passed; 0 failed |
+| End-to-end, once | as root 483 passed, 2 failed: `a_register_that_cannot_be_written` and `a_failure_is_shown_by_status` make a directory read-only, which does not stop root. The two files again without that right (`setpriv`): 53 passed, 0 failed |
+| `clippy --workspace --all-targets -D warnings`, `scripts/qa/own-repo.sh` | clean |
+| `d35.sh`, Git 2.56.1 and 2.34.8 | the same answers with both, and those of "What `d35.sh` then shows" but for "others: moved out" (above, 3). What was lost in the trial comes back whole each time |
+| `sweep.py`, both Gits | SHA-1 with 3 sessions: 784 of 840 good; SHA-256 with 2: 532 of 570. The other 56 and 38 are the one known kind, a damaged pack without an index: `repair` ends with 2 and nothing is lost, `repair --nothing-running` ends with 0 |
+| `edges.sh`, `edges2.sh`, `hand.sh`, `story.sh`, both Gits | against the third pass only the words that were to change, and what hangs on the length of the trial's path (bytes counted, which bytes the script damages) |
+
+**Breaks by hand** (`breaks.py`: one rule taken out in a copy of the tree, then the tests that should see it): 34 breaks, all caught. In the first run one was not caught (the line "not found out" beside a pack without an index); `a_ref_is_named_beside_a_pack_that_has_its_commit` now has a second, whole pack and sees it. One break did not compile and was written again.
+
+| Rule | Breaks |
+|---|---|
+| What can be read has its command | `whole-waits`, `doctor-whole` |
+| The order of what comes first | `pack-first`, `index-first`, `file-first`, `damaged-pack`, `undecided`, `undecided-twice` |
+| A look that failed | `not-looked`, `has-looked`, `needs-first`, `packs-first` |
+| Pack or index | `asked-after-gc`, `packing-index`, `index-words`, `pack-words`, `beside-nothing`, `doctor-packs` |
+| Copies of a remote's refs, names in the way | `copies-untold`, `copy-words`, `copy-stays`, `way-of-copies` |
+| An own temporary ref without an ID | `own-broken-stays`, `own-broken-age` |
+| The words | `both-halves`, `what-goes`, `moved-out`, `nowhere-tail`, `no-purge-reaches`, `of-session` |
+| `doctor`, `packed-refs` | `doctor-lost`, `doctor-no-id`, `doctor-count`, `packed-no-text` |
+
+## Measurements
+
+The question "pack or index", release build, one processor:
+
+| Pack | Git 2.56.1 | Git 2.34.8 | Memory |
+|---|---|---|---|
+| 417 MB, which is 1,000 MB of text | 5.3 to 7.4 s | 8.3 to 9.3 s | 13 MB |
+| 1,007 MB of random bytes | 5.2 to 7.9 s | 5.3 to 5.8 s | 19 to 21 MB |
+
+So 5 to 9 s for each GB of content. `repair` asks once, at its end and with the lock, and only when an object cannot be read, a ref holds no ID, or the `git gc` failed. `doctor` asks in the first two cases, without the lock. In a store in order nobody asks.
+
+## Known gaps
+
+- `repair` reads a transcript whole but does not compare it with the hash in its manifest; `verify` does.
+- `doctor` names a damaged index only when something cannot be read or a ref holds no ID. One of a pack that nothing needs it does not see: to ask costs a reading of every pack. `repair` finds it, because its `git gc` fails.
+- `doctor`'s check "objects" is still "ok" beside a session whose object is missing altogether. Refs of others are named now.
+- A pack that is damaged *and* has an index with a wrong ID in it: Git reads the pack first and says that the pack is damaged. When the wrong ID is that of the lost object, no line names the pack, and the object counts as missing. The advice then still begins with "if a pack or a file was moved out".
+- When events "failed again", the next drain takes them, not the next `repair`. As before this packet.
+- Not run: `scripts/gate full`, mutation testing, macOS, the models (no model changed).
+
+## For the architect
+
+The text of D101 in `MODEL-store-17a517e.md` holds for what is built, but for point 1. This list takes the place of the one of the third pass.
+
+1. **D101, point 4, the last sentence, in the place of "Whether the pack is damaged or its index, `git index-pack` says beside nothing; `git show-index` takes some damaged indexes for good ones.":** "Whether the pack is damaged or its index, `git index-pack --verify` says beside nothing: it compares the index with the one that belongs to the pack, byte for byte, and writes nothing. `git show-index` takes some damaged indexes for good ones, and from a wrong place Git often reads another object. When Git ends for another reason (memory, for one), that is not known, and counts as an index that Git cannot read." ARCHITECTURE section 5.1 needs the same where it speaks of a damaged pack or index.
+2. **D101, point 3, the last sentence, in the place of "For a ref that holds no ID it names the file, to be moved out and kept, and says that nobody knows what it led to.":** "For a ref that holds no ID, or has a name that Git does not take, it names the file, to be moved out and kept, and says that nobody knows what it led to; one that stands in `packed-refs` goes with the same command without an ID, which both Gits take."
 3. **D96, point 7.4, in the place of its last sentence ("When it had met such an object, ..."):** "`repair` reads everything that the refs of the store need, in every run, and calls a session valid only when its transcript was read to its end. It reads before it takes `lock`, so that nobody waits, and remembers only which transcripts it read whole; with the lock it looks once more, reads what is not among them, and only this look decides. After a `gc` that changed the store it looks again, and takes the step for captures and sessions once more when an object could not be read before or after it." In the Alternatives of point 7, the last clause ("and reads every transcript at each `repair`") is no longer a reason; add: "(`repair` does read every transcript since, without the lock: 1.4 to 5.3 s for each GB of text.)"
-4. **ARCHITECTURE section 5.1, Leftovers, in the place of "When it had met one, it takes the step for captures and sessions once more after the `gc`, before it says that something is lost, and when":** "It reads everything that the refs need, before it takes `lock`, and with the lock again what it had not read whole (DECISIONS D96, point 7.4). When something could not be read, it takes the step for captures and sessions once more after the `gc`, before it says that something is lost. When". The same goes for the note on `doctor`: "It reads without the lock, and looks twice when something seems lost, because a purge can run meanwhile."
-5. **`verification/models/README.md`**, the tests that carry the promises: `WhatOthersNamedIsNeverDeleted`: `what_a_ref_of_others_leads_to_is_never_deleted`, `beside_a_damaged_file_...`, `beside_a_damaged_pack_no_ref_of_others_is_to_be_deleted`, `what_was_moved_out_can_come_back_before_a_ref_is_deleted`; `ARefOfOthersIsLeftToThem`: `a_ref_of_others_is_left_to_them`, host `a_temporary_ref_of_another_shape_stays`; `RepairSaysInOrderOnlyWhenItIs`: `what_others_do_while_repair_reads_is_no_loss`, `a_ref_that_git_cannot_walk_is_named_wherever_it_is`.
+4. **ARCHITECTURE section 5.1, Leftovers, in the place of "When it had met one, it takes the step for captures and sessions once more after the `gc`, before it says that something is lost, and when":** "It reads everything that the refs need, before it takes `lock`, and with the lock again what it had not read whole (DECISIONS D96, point 7.4). When something could not be read, it takes the step for captures and sessions once more after the `gc`, before it says that something is lost. When". And of `doctor`: "It reads without the lock, and looks twice when something seems lost, because a purge can run meanwhile. It names the refs that `repair` names."
+5. **`verification/models/README.md`**: the tests exist under the modeler's names. Two more carry `WhatOthersNamedIsNeverDeleted`: `beside_a_pack_without_an_index_no_ref_is_to_be_removed` and `a_ref_is_named_beside_a_pack_that_has_its_commit`. `RepairSaysInOrderOnlyWhenItIs` has `what_others_do_while_repair_reads_is_no_loss` besides.
 6. **`docs/plan/kit/audit-m44a-r6/breaks3.py`**, the break `says-verify`: `(RL, "repair' again, which then says what is lost, if anything is", "repair' again")`.
 7. **`docs/plan/tasks/M4-4a-purge.md`**, point 14b: taken back by D101.
-
-**The end-to-end test**, in the place of `repair_removes_temporary_refs_of_another_shape_only_on_the_persons_word` with its comment (`tests/e2e/tests/verify_repair.rs`). It ran in a copy of the tree, where it passes:
-
-```rust
-// REQ-INST-006, REQ-STORE-007: `repair` would remove what a newer version or a person made, on the person's word or without it, or say
-// nothing about it (DECISIONS D101).
-#[test]
-fn repair_leaves_temporary_refs_of_another_shape_and_counts_them() {
-    let sandbox = Sandbox::new();
-    let repo = recorded(&sandbox);
-    let store = repo.store();
-    let (ledger, session, refs) = (store.ledger(), session_files(&store).0, store.refs());
-    let foreign = store
-        .path
-        .join(format!("objects/pack/pack-{}.keep", "b".repeat(40)));
-    std::fs::write(&foreign, "kept by the backup program\n").unwrap();
-    // The second run has nothing left to do, so what the later ones say beyond it is about the refs.
-    repo.register(&["repair"]).ok();
-    let clean = repo.register(&["repair"]);
-    clean.ok();
-    plant_other_refs(&store);
-    let planted = store.refs();
-    for arguments in [&["repair"][..], &["repair", "--nothing-running"]] {
-        let run = repo.register_watched(arguments);
-        run.ok();
-        assert_counts_the_other_refs(&clean, &run);
-        assert_eq!(store.refs(), planted, "{arguments:?} changed a ref");
-    }
-    assert!(foreign.is_file(), "a file of somebody else was removed");
-    // Without the two, which the check of the harness does not accept, the store is sound.
-    for name in OTHER_REFS {
-        store.git(&["update-ref", "-d", name]);
-    }
-    assert_eq!(store.refs(), refs);
-    assert_same_content(&store, &ledger, &session);
-}
-```
+8. New file that Git does not track yet: `crates/host/src/store_io/packs.rs`.

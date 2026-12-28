@@ -1,11 +1,12 @@
 //! A pack without its index: what a `git gc` leaves that ended between its two renames, and what one that is at work has for a
 //! moment (REQ-STORE-007, DECISIONS D72).
 
+use std::collections::BTreeSet;
 use std::fs;
 
 use register_host::Leftover::PackWithoutIndex;
 use register_host::{
-    Host, Limits, Locked, Needed, Output, Store, StoreError, Tidied, Unindexed, WhyNot,
+    BadPacks, Host, Limits, Locked, Needed, Output, Store, StoreError, Tidied, Unindexed, WhyNot,
 };
 use register_kernel::names::{LEDGER_REF, session_ref};
 
@@ -894,5 +895,161 @@ fn nobody_makes_an_index_beside_a_gc() {
             let why = &tidied.without_index[0].why;
             assert_eq!(*why, WhyNot::GcAtWork(file.to_string()));
         }
+    }
+}
+
+/// The index of a pack in the newer form, and where the parts of it are for this many objects.
+fn places(format: &str, index: &[u8]) -> (usize, usize, usize, usize) {
+    let raw = if format == "sha1" { 20 } else { 32 };
+    let count = u32::from_be_bytes(index[1028..1032].try_into().unwrap()) as usize;
+    let ids = 8 + 1024;
+    let checks = ids + count * raw;
+    (raw, ids, checks, checks + count * 4)
+}
+
+// REQ-INST-006, DECISIONS D101 point 4 and D96 point 7: whether the pack is damaged or its index. `git show-index` takes several of these for
+// good, and from a wrong place Git often reads another object. Nothing is written for the question, so nothing can be left of it.
+// model: Store.WhatOthersNamedIsNeverDeleted
+#[test]
+fn a_damaged_index_is_told_from_a_damaged_pack() {
+    type Harm = fn(&str, &mut Vec<u8>);
+    let of_index: [(&str, Harm); 10] = [
+        ("empty", |_, bytes| bytes.clear()),
+        ("cut", |_, bytes| bytes.truncate(bytes.len() / 2)),
+        ("without its end", |_, bytes| {
+            bytes.truncate(bytes.len() - 40);
+        }),
+        ("another beginning", |_, bytes| bytes[..8].fill(b'x')),
+        ("another table", |_, bytes| bytes[400..500].fill(0xff)),
+        ("a wrong ID", |format, bytes| {
+            let (_, ids, ..) = places(format, bytes);
+            bytes[ids + 1] ^= 1;
+        }),
+        ("a wrong place", |format, bytes| {
+            let (.., places) = places(format, bytes);
+            bytes[places + 3] ^= 1;
+        }),
+        ("the place of another", |format, bytes| {
+            let (.., places) = places(format, bytes);
+            bytes.copy_within(places + 4..places + 8, places);
+        }),
+        ("a wrong check", |format, bytes| {
+            let (_, _, checks, _) = places(format, bytes);
+            bytes[checks] ^= 1;
+        }),
+        ("a wrong end", |_, bytes| {
+            *bytes.last_mut().unwrap() ^= 1;
+        }),
+    ];
+    let of_pack: [(&str, Harm); 3] = [
+        ("bytes", |_, bytes| {
+            let middle = bytes.len() / 2;
+            bytes[middle..middle + 4]
+                .iter_mut()
+                .for_each(|byte| *byte ^= 0xff);
+        }),
+        ("cut", |_, bytes| bytes.truncate(bytes.len() / 2)),
+        ("its end", |_, bytes| *bytes.last_mut().unwrap() ^= 1),
+    ];
+    for git in gits() {
+        for format in FORMATS {
+            let mut site = Noted::new(format, &git);
+            let pack = pack(&mut site.fixture);
+            let fixture = &site.fixture;
+            let store = fixture.layout.store();
+            let mut own = site.host();
+            let index = format!("{pack}.idx");
+            let listed = git_with(&store, &["show-index"], &fs::read(&index).unwrap());
+            let ids = listed.lines().map(|line| line.split(' ').nth(1).unwrap());
+            let ids: BTreeSet<String> = ids.map(str::to_string).collect();
+            let in_store = |path: &str| path[store.len() + 1..].to_string();
+            let mut ask = |what: &str| {
+                let names = beside(fixture);
+                let mut store = Store::new(&mut own, &fixture.layout, Limits::default());
+                let bad = store.bad_packs(&ids).unwrap();
+                assert_eq!(beside(fixture), names, "{what}");
+                bad
+            };
+            // Git writes one or the other form, as the person configured it.
+            for version in ["2", "1"] {
+                let args = ["index-pack", &format!("--index-version={version}"), "-o"];
+                for end in ["idx", "rev"] {
+                    let _ = fs::remove_file(format!("{pack}.{end}"));
+                }
+                let file = format!("{pack}.pack");
+                git_with(&store, &[&args[..], &[&index, &file]].concat(), b"");
+                assert_eq!(ask("whole"), BadPacks::default(), "{version}");
+                let whole = fs::read(&index).unwrap();
+                for (what, harm) in of_index {
+                    let is_shown =
+                        version == "2" || ["empty", "cut", "a wrong end"].contains(&what);
+                    if !is_shown {
+                        continue;
+                    }
+                    let mut bytes = whole.clone();
+                    harm(format, &mut bytes);
+                    assert_ne!(bytes, whole, "{what}");
+                    fs::remove_file(&index).unwrap();
+                    fs::write(&index, bytes).unwrap();
+                    let expected = BadPacks {
+                        indexes: vec![in_store(&index)],
+                        ..BadPacks::default()
+                    };
+                    assert_eq!(ask(what), expected, "{what}");
+                }
+                fs::write(&index, whole).unwrap();
+            }
+            let file = format!("{pack}.pack");
+            let whole = fs::read(&file).unwrap();
+            for (what, harm) in of_pack {
+                let mut bytes = whole.clone();
+                harm(format, &mut bytes);
+                fs::remove_file(&file).unwrap();
+                fs::write(&file, bytes).unwrap();
+                let expected = BadPacks {
+                    packs: vec![(in_store(&file), ids.clone())],
+                    ..BadPacks::default()
+                };
+                assert_eq!(ask(what), expected, "{what}");
+            }
+        }
+    }
+}
+
+// REQ-INST-006, REQ-NFR-004: a Git that ends for another reason says nothing about the pack. Neither of the two is called damaged.
+#[test]
+fn a_pack_that_git_did_not_get_through_is_not_called_damaged() {
+    let (fixture, pack) = packed("sha1");
+    let names = beside(&fixture);
+    let index = format!("{pack}.idx");
+    let index = index[fixture.layout.store().len() + 1..].to_string();
+    for (status, said, expected) in [
+        (
+            128,
+            "fatal: Out of memory, malloc failed\n",
+            "Out of memory, malloc failed",
+        ),
+        (
+            128,
+            "fatal: unable to create thread: Resource temporarily unavailable\n",
+            "unable to create thread: Resource temporarily unavailable",
+        ),
+        (-9, "", ""),
+    ] {
+        let mut watched = Watched::new(host(&fixture.code));
+        let output = Output {
+            status,
+            stdout: Vec::new(),
+            stderr: said.into(),
+        };
+        watched.refusal = Some(("index-pack", output));
+        let mut store = Store::new(&mut watched, &fixture.layout, Limits::default());
+        let bad = store.bad_packs(&BTreeSet::new()).unwrap();
+        let expected = BadPacks {
+            undecided: vec![(index.clone(), expected.to_string())],
+            ..BadPacks::default()
+        };
+        assert_eq!(bad, expected);
+        assert_eq!(beside(&fixture), names);
     }
 }

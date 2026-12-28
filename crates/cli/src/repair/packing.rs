@@ -4,9 +4,12 @@ use register_host::{HostError, Packed, StoreError};
 
 use super::captures::Found;
 use super::damaged::Losses;
-use super::{GC_LOCK, PACK_FIRST, Place, Remaining, Step};
+use super::{GC_LOCK, INDEX_FIRST, PACK_FIRST, Place, Remaining, Step};
 use crate::machine::Machine;
 use crate::words::things;
+
+/// What is said of a store that is whole as far as it is needed.
+const CANNOT_PACK: &str = "the store cannot be packed: `git gc` failed, and everything that a ref of the store or its `HEAD` needs can be read";
 
 /// How it went.
 pub enum Packing {
@@ -21,6 +24,11 @@ impl Packing {
     /// Whether nothing in the store changed.
     pub fn changed_nothing(&self) -> bool {
         !matches!(self, Packing::Ended(Ok(Packed::Now { .. }) | Err(_)))
+    }
+
+    /// Whether Git began to pack and did not get through.
+    pub fn has_failed(&self) -> bool {
+        matches!(self, Packing::Ended(Err(StoreError::Host(_))))
     }
 }
 
@@ -93,8 +101,12 @@ pub fn step(
             step.remaining.extend(untold);
         }
         Packing::Ended(Err(error)) => step.remaining.push(match &error {
+            StoreError::Host(HostError::GitFailed { .. }) if losses.has_index() => Remaining::new(
+                CANNOT_PACK,
+                INDEX_FIRST,
+            ),
             StoreError::Host(HostError::GitFailed { .. }) => Remaining::new(
-                "the store cannot be packed: `git gc` failed, and everything that a ref of the store or its `HEAD` needs can be read",
+                CANNOT_PACK,
                 "see that there is room in memory and on the disk, then run this again; if it stays, an object can be damaged that nothing needs: that does no harm, and Git drops such an object when it is two weeks old",
             ),
             // Nobody of ours removes the other one, on nobody's word.
@@ -130,6 +142,8 @@ fn why(place: &Place<'_>, losses: &Losses) -> &'static str {
         "what the refs need could not be read"
     } else if losses.has_file() {
         "Git stops at a damaged file"
+    } else if losses.has_index() {
+        "Git cannot read the index of a pack"
     } else if losses.has_pack() {
         "Git stops at a damaged pack"
     } else {

@@ -260,6 +260,9 @@ impl<H: Host> Store<'_, H> {
         for _ in self.left_refs(&found, others) {
             leftovers.add(Leftover::TemporaryRef);
         }
+        for _ in self.left_broken(&found, others) {
+            leftovers.add(Leftover::TemporaryRef);
+        }
         for _ in &found.strange {
             leftovers.add(Leftover::StrangeRef);
         }
@@ -297,6 +300,14 @@ impl<H: Host> Store<'_, H> {
         }
 
         let found = self.find(&[&[TEMP_REFS], names].concat())?;
+        // Git deletes no ref that holds nothing, and each `gc` stops at it. Nothing but the writer that made it ever reads one.
+        for name in self.left_broken(&found, others) {
+            match self.host.remove_file(&self.path(&name)) {
+                Ok(()) => removed.add(Leftover::TemporaryRef),
+                Err(error) if error.is_not_found() => {}
+                Err(error) => seen.note(error),
+            }
+        }
         let left = self.left_refs(&found, others);
         if let Some(input) = delete_temporary(&left) {
             match self.update_refs(&input) {
@@ -458,9 +469,20 @@ impl<H: Host> Store<'_, H> {
             .refs
             .iter()
             .filter_map(|(name, id)| Some((TempRef::parse(name)?, id.clone())));
-        let is_left =
-            |place: &TempRef| others != Others::Possible || self.is_old(place.run().nanoseconds());
-        temporary.filter(|(place, _)| is_left(place)).collect()
+        temporary
+            .filter(|(place, _)| self.is_left(place, others))
+            .collect()
+    }
+
+    /// The names of those that hold no object ID.
+    fn left_broken(&self, found: &Found, others: Others) -> Vec<String> {
+        let broken = found.broken_temporary.iter();
+        let broken = broken.filter(|place| self.is_left(place, others));
+        broken.map(TempRef::name).collect()
+    }
+
+    fn is_left(&self, place: &TempRef, others: Others) -> bool {
+        others != Others::Possible || self.is_old(place.run().nanoseconds())
     }
 
     /// Whether a time, in nanoseconds since 1970, is more than an hour ago.

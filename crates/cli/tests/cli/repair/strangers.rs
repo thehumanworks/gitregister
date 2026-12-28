@@ -12,9 +12,11 @@ const MINE: &str = "refs/heads/mine";
 const BOTH: [&[&str]; 2] = [&["repair"], &["repair", "--nothing-running"]];
 
 /// What `repair` says of a store that a pack or a file was moved out of.
-const MOVED_OUT: &str = "; if a pack or a file was moved out of this store, copy it back while no other gitregister or Git command is at work in it, and run 'gitregister repair' again, because it can have what is missing; or ";
+const MOVED_OUT: &str = "; if a pack or a file was moved out of this store, copy it back while no other gitregister or Git command is at work in it, and run 'gitregister repair' again, because it can have what cannot be read; or ";
 
 const PACK_FIRST: &str = "; see first what is said about the pack that has no index";
+const INDEX_FIRST: &str = "; see first what is said about the damaged index of a pack";
+const COPY: &str = "refs/register/remotes/origin/ledger";
 
 /// A commit with something of its own, that no ref leads to. Gives the commit, its tree and its blob.
 fn own_work(store: &str) -> [String; 3] {
@@ -390,7 +392,7 @@ fn follow(planted: &Planted, line: &str) {
 #[test]
 fn a_ref_that_git_cannot_walk_is_named_wherever_it_is() {
     for program in gits() {
-        for name in [MINE, STRANGE, IN_THE_WAY, "HEAD"] {
+        for name in [MINE, STRANGE, IN_THE_WAY, COPY, "HEAD"] {
             for lost in ["commit", "tree", "blob", "", "garbage"] {
                 let has_no_id = ["", "garbage"].contains(&lost);
                 if name == "HEAD" && has_no_id {
@@ -419,12 +421,27 @@ fn a_ref_that_git_cannot_walk_is_named_wherever_it_is() {
                         panic!("{name} {lost}: {}", ran.out)
                     };
                     line = only.to_string();
-                    let start = match (name, has_no_id) {
-                        (_, true) => format!("{name} holds no object ID, so "),
-                        ("HEAD", _) => "the HEAD of the store leads to an object that is ".into(),
-                        _ => format!("{name} leads to an object that is missing or damaged, so "),
+                    let its = match name {
+                        IN_THE_WAY => format!(
+                            "{name} is in the way of a ref of the register, which Git cannot write, and it"
+                        ),
+                        "HEAD" => "the HEAD of the store".into(),
+                        _ => name.to_string(),
+                    };
+                    let start = match has_no_id {
+                        true => {
+                            format!("{its} holds no object ID, so nobody can say what it led to, ")
+                        }
+                        false => {
+                            format!("{its} leads to an object that is missing or damaged, so ")
+                        }
                     };
                     assert!(line.starts_with(&start), "{line}");
+                    let is_of_others = !["HEAD", COPY].contains(&name);
+                    let stays = "; gitregister does not remove it; ";
+                    assert_eq!(line.contains(stays), is_of_others, "{line}");
+                    let again = "; as long as the remote has it, the next command that needs it fetches it again";
+                    assert_eq!(line.ends_with(again), name == COPY, "{line}");
                     assert!(line.contains("no `git gc` gets through"), "{line}");
                     assert_eq!(line.contains(MOVED_OUT), !has_no_id, "{line}");
                     assert!(!line.contains("bundle"), "{line}");
@@ -434,6 +451,24 @@ fn a_ref_that_git_cannot_walk_is_named_wherever_it_is() {
                     assert_eq!(says(&ran, "sessions"), "all valid");
                     assert_eq!(fs::read(&place).unwrap(), held);
                 }
+                // `doctor` has the same ref.
+                let machine = Counted::new(&planted.fixture, &program).host();
+                let doctor = run_on(&["doctor"], machine);
+                let (result, found, fix) = crate::doctor::check(&doctor, "leftovers");
+                let expected = match (name, has_no_id) {
+                    (IN_THE_WAY, _) => {
+                        format!("the ref {name} is in the way of one of the register")
+                    }
+                    (_, true) => format!("the ref {name} holds no object ID, so no `git gc`"),
+                    ("HEAD", _) => {
+                        "the HEAD of the store leads to an object that is missing".into()
+                    }
+                    _ => {
+                        format!("the ref {name} leads to an object that is missing or damaged, so")
+                    }
+                };
+                assert!(result == "fail" && found.starts_with(&expected), "{found}");
+                assert_eq!(fix.as_deref(), Some("gitregister repair"));
                 follow(&planted, &line);
                 let ran = is_whole_after_one(&planted, &program, &line);
                 assert!(says(&ran, "packing").starts_with("packed "), "{}", ran.out);
@@ -443,40 +478,44 @@ fn a_ref_that_git_cannot_walk_is_named_wherever_it_is() {
 }
 
 // REQ-INST-006, DECISIONS D101: a ref of zeros, and names that Git takes for none, in the file that has many refs and in one of their own.
-// One that a killed writer of ours left empty is among those that hold no ID.
+// One that a killed writer of ours left empty goes by itself.
 #[test]
 fn a_ref_that_git_only_warns_about_goes_as_it_is_said() {
     let zeros = "0".repeat(40);
     for program in gits() {
         for (name, id, is_packed) in [
-            ("refs/heads/zeros", Some(&zeros), true),
-            ("refs/heads/zeros", Some(&zeros), false),
-            ("refs/heads/a..b", None, true),
-            ("refs/heads/a..b", None, false),
-            ("refs/heads/a b", None, false),
-            (
-                "refs/register/tmp/1766430000000000000-2-3/ledger",
-                Some(&String::new()),
-                false,
-            ),
+            (&b"refs/heads/zeros"[..], Some(&*zeros), true),
+            (b"refs/heads/zeros", Some(&zeros), false),
+            (b"refs/heads/a..b", None, true),
+            (b"refs/heads/a..b", None, false),
+            (b"refs/heads/a b", None, false),
+            (b"refs/heads/a..\xff", None, true),
         ] {
             let planted = Planted::new("sha1");
-            let id = id.map_or(planted.head.as_str(), |id| id);
+            let id = id.unwrap_or(planted.head.as_str());
+            let shown = String::from_utf8_lossy(name);
             match is_packed {
-                true => plant::point_packed(&planted.store, name.as_bytes(), id),
-                false => write(&format!("{}/{name}", planted.store), id.as_bytes()),
+                true => plant::point_packed(&planted.store, name, id),
+                false => write(&format!("{}/{shown}", planted.store), id.as_bytes()),
             }
             let (ran, _) = with_git(&planted, &program, &["repair"]);
-            assert_eq!(ran.status, 2, "{name}: {}", ran.out);
+            assert_eq!(ran.status, 2, "{shown}: {}", ran.out);
             let [line] = remains(&ran)[..] else {
-                panic!("{name}: {}", ran.out)
+                panic!("{shown}: {}", ran.out)
             };
-            assert!(line.starts_with(name), "{line}");
-            let is_name = !name.contains("a..b") && !name.contains(' ');
+            let start = shown.trim_end_matches('\u{fffd}');
+            assert!(line.contains(start), "{line}");
+            let is_name = shown.ends_with("zeros");
             assert_eq!(line.contains("does not take for a ref"), !is_name, "{line}");
+            assert_eq!(line.contains(", move the file "), !is_packed, "{line}");
             follow(&planted, line);
-            is_whole_after_one(&planted, &program, name);
+            is_whole_after_one(&planted, &program, &shown);
         }
+        let planted = Planted::new("sha1");
+        let ours = "refs/register/tmp/1766430000000000000-2-3/ledger";
+        write(&format!("{}/{ours}", planted.store), b"");
+        let ran = is_whole_after_one(&planted, &program, ours);
+        assert_eq!(says(&ran, "leftovers"), "removed 1 temporary ref");
     }
 }
 
@@ -498,12 +537,14 @@ fn a_symbolic_ref_that_leads_nowhere_matters_only_in_the_way() {
     assert_eq!(ran.status, 2);
     let command = command_for_ref(line);
     assert!(command.ends_with(&format!(" -d '{IN_THE_WAY}'")), "{line}");
+    // There is nothing to keep, and nothing that goes with it.
+    assert!(line.ends_with(command), "{line}");
     assert!(in_a_shell(command));
     repairs(&planted.fixture, &["repair"]);
     assert!(fs::exists(format!("{}/{MINE}", planted.store)).unwrap());
 }
 
-// REQ-INST-006, DECISIONS D101 and D96 point 8: a damaged file, or the damaged copy in a pack, can still have what the ref leads to. That
+// REQ-INST-006, DECISIONS D101 and D96 point 8: a damaged file can still have what the ref leads to. That
 // comes first, and no command is given for the ref. A ref that is only in the way beside it has its command.
 // model: Store.WhatOthersNamedIsNeverDeleted
 #[test]
@@ -526,6 +567,9 @@ fn beside_a_damaged_file_no_ref_of_others_is_to_be_deleted() {
                         name => name,
                     };
                     let line = line_of(&ran, start);
+                    // Both halves of what is wrong with that one.
+                    let halves = " which Git cannot write, and it leads to an object";
+                    assert_eq!(line.contains(halves), name == IN_THE_WAY, "{line}");
                     let first = "; see first what is said about the damaged file";
                     assert!(line.ends_with(first), "{way:?} {line}");
                     for word in ["update-ref", "symbolic-ref"] {
@@ -549,59 +593,229 @@ fn beside_a_damaged_file_no_ref_of_others_is_to_be_deleted() {
     }
 }
 
-// REQ-INST-006, DECISIONS D101 and D96 point 7: the same where the damaged copy is in a pack that has its index, or the index is damaged.
-// No output says to delete no ref because of the pack, and to delete one.
+/// Puts other bytes into a file that Git lets nobody write, and gives those that were there.
+fn change(path: &str, how: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
+    let whole = fs::read(path).unwrap();
+    let mut bytes = whole.clone();
+    how(&mut bytes);
+    assert_ne!(bytes, whole);
+    put(path, &bytes);
+    whole
+}
+
+/// Damages the copy of an object in a pack that has its index, and gives the bytes of the pack.
+fn harm_copy(store: &str, pack: &str, id: &str) -> Vec<u8> {
+    let index = pack.replace(".pack", ".idx");
+    let listed = git(store, &["verify-pack", "-v", &index]);
+    let line = listed.lines().find(|line| line.starts_with(id)).unwrap();
+    let at: usize = line.split_whitespace().nth(4).unwrap().parse().unwrap();
+    change(pack, |bytes| {
+        bytes[at + 5..at + 9]
+            .iter_mut()
+            .for_each(|byte| *byte ^= 0xff);
+    })
+}
+
+// REQ-INST-003, DECISIONS D101 and D96 point 7: the file of an object is damaged and a pack has it whole. A `git gc` gets through there, so the
+// ref that leads to it is no disorder, not for `doctor` either.
 #[test]
-fn beside_a_damaged_pack_no_ref_of_others_is_to_be_deleted() {
+fn a_ref_whose_damaged_object_is_whole_in_a_pack_is_no_disorder() {
     for program in gits() {
-        for is_index in [false, true] {
+        let planted = Planted::new("sha1");
+        let store = &planted.store;
+        let [commit, _, blob] = own_work(store);
+        plant::point(store, MINE, &commit);
+        let file = file_of(store, &blob);
+        let whole = fs::read(&file).unwrap();
+        into_pack(store, &all_of(store, &commit));
+        write(&file, &whole);
+        harm(&file, Harm::Half);
+        let doctor = || {
+            let machine = Counted::new(&planted.fixture, &program).host();
+            crate::doctor::check(&run_on(&["doctor"], machine), "leftovers")
+        };
+        assert_eq!(doctor().0, "ok", "{:?}", doctor());
+        is_whole_after_one(&planted, &program, MINE);
+        assert_eq!(doctor(), ("ok".into(), "none".into(), None));
+    }
+}
+
+// REQ-INST-006, REQ-PRIV-002, DECISIONS D101 point 4: the only copy is damaged in a pack that has its index. Nothing in the store can still
+// have it whole, so what is said of the pack comes first, and then the command. With it a purge ends, and with a whole copy of the pack
+// everything is there again.
+// model: Store.NoLeftoverStays
+#[test]
+fn a_ref_whose_only_copy_is_damaged_in_a_pack_has_its_command() {
+    for program in gits() {
+        for name in [MINE, IN_THE_WAY] {
+            for deletes in [true, false] {
+                let planted = Planted::new("sha1");
+                let store = &planted.store;
+                let [commit, _, blob] = own_work(store);
+                plant::point(store, name, &commit);
+                let objects = all_of(store, &commit);
+                let pack = into_pack(store, &objects);
+                let whole = harm_copy(store, &pack, &blob);
+                let mut line = String::new();
+                for arguments in BOTH {
+                    let (ran, _) = with_git(&planted, &program, arguments);
+                    assert_eq!(ran.status, 2, "{}", ran.out);
+                    line = line_of(&ran, name).to_string();
+                    let of_pack = line_of(&ran, &format!("the pack {pack:?} is damaged: "));
+                    assert!(of_pack.contains(
+                        "; keep that pack, and delete no ref of a session because of it: "
+                    ));
+                    assert!(of_pack.contains("from a backup of the store"), "{of_pack}");
+                    // The one sentence is about sessions, and this about the ref.
+                    let first = format!(
+                        "; see first what is said about the damaged pack{MOVED_OUT}delete the ref with: "
+                    );
+                    assert!(line.contains(&first), "{line}");
+                    assert!(line.contains(&format!(" -d '{name}' {commit}; ")), "{line}");
+                }
+                let key = session(1);
+                let purge = ["purge", key.as_str()];
+                if !deletes {
+                    put(&pack, &whole);
+                    let (ran, _) = with_git(&planted, &program, &["repair"]);
+                    assert_eq!(ran.status, 2 * u8::from(name == IN_THE_WAY), "{}", ran.out);
+                    for id in &objects {
+                        assert!(has(&planted, None, id), "{id}");
+                    }
+                    continue;
+                }
+                let (ran, _) = with_git(&planted, &program, &purge);
+                assert_eq!(ran.status, 2, "{}", ran.out);
+                assert!(in_a_shell(command_for_ref(&line)), "{line}");
+                let (ran, _) = with_git(&planted, &program, &purge);
+                assert_eq!(ran.status, 0, "{}{}", ran.out, ran.err);
+                is_whole_after_one(&planted, &program, name);
+            }
+        }
+    }
+}
+
+// REQ-INST-006, DECISIONS D101 point 4: Git cannot read the index of the pack that the ref leads into, or finds the wrong place in it. The
+// pack can be whole, so there is no command until the index is out of the way and made anew. The same while nobody knows which of the
+// two is damaged.
+// model: Store.WhatOthersNamedIsNeverDeleted
+#[test]
+fn beside_an_index_that_git_cannot_read_no_ref_of_others_is_to_be_deleted() {
+    for program in gits() {
+        for harm in ["cut", "without its end", "a wrong place", "not known"] {
             let planted = Planted::new("sha1");
             let store = &planted.store;
             let [commit, _, blob] = own_work(store);
             plant::point(store, MINE, &commit);
             let objects = all_of(store, &commit);
             let pack = into_pack(store, &objects);
-            let harmed = match is_index {
-                true => Path::new(&pack).with_extension("idx"),
-                false => PathBuf::from(&pack),
-            };
-            let harmed = harmed.to_str().unwrap().to_string();
-            let whole = fs::read(&harmed).unwrap();
-            let mut bytes = whole.clone();
-            if is_index {
-                bytes.truncate(100);
-            } else {
-                let index = pack.replace(".pack", ".idx");
-                let listed = git(store, &["verify-pack", "-v", &index]);
-                let line = listed.lines().find(|line| line.starts_with(&blob)).unwrap();
-                let at: usize = line.split_whitespace().nth(4).unwrap().parse().unwrap();
-                bytes[at + 5..at + 9]
-                    .iter_mut()
-                    .for_each(|byte| *byte ^= 0xff);
+            let index = pack.replace(".pack", ".idx");
+            match harm {
+                "cut" => drop(change(&index, |bytes| bytes.truncate(100))),
+                "without its end" => drop(change(&index, |bytes| bytes.truncate(bytes.len() - 40))),
+                // The places are the last thing before two sums of 20 bytes.
+                "a wrong place" => drop(change(&index, |bytes| {
+                    let from = bytes.len() - 40 - 4 * objects.len();
+                    bytes[from..from + 4 * objects.len()].fill(0);
+                })),
+                _ => drop(harm_copy(store, &pack, &blob)),
             }
-            put(&harmed, &bytes);
             // One that is in the way and whole has nothing to do with it.
             let other = plant::object(store, "blob", b"other");
             plant::point(store, IN_THE_WAY, &other);
             for arguments in BOTH {
-                let (ran, _) = with_git(&planted, &program, arguments);
+                let ran = run_with(&planted, &program, harm == "not known", arguments);
                 assert_eq!(ran.status, 2, "{}", ran.out);
                 let line = line_of(&ran, MINE);
                 assert!(line.starts_with(&format!("{MINE} leads to an object")));
-                let first = "; see first what is said about the damaged pack";
-                assert!(line.ends_with(first), "{line}");
+                assert!(line.ends_with(INDEX_FIRST), "{harm}: {line}");
+                let says = match harm {
+                    "not known" => format!(
+                        "it was not found out whether {index:?}, the index of a pack, or the pack is damaged (Git ended with: Out of memory, malloc failed), and "
+                    ),
+                    _ => format!("{index:?}, the index of a pack, is damaged: "),
+                };
+                let of_index = line_of(&ran, &says);
                 assert!(
-                    ran.out.contains("delete no ref because of it"),
-                    "{}",
-                    ran.out
+                    of_index.contains("; delete no ref because of it; "),
+                    "{of_index}"
                 );
+                assert!(of_index.contains(&format!(
+                    "move {index:?} out of the store, keep it, and run"
+                )));
+                let is_undone =
+                    of_index.ends_with("; when it cannot make one, copy that index back");
+                assert_eq!(is_undone, harm == "not known", "{of_index}");
                 assert!(command_for_ref(line_of(&ran, IN_THE_WAY)).ends_with(&other));
                 assert_eq!(ran.out.matches("update-ref").count(), 1, "{}", ran.out);
             }
-            put(&harmed, &whole);
+            fs::rename(&index, planted.fixture.dir.at("moved")).unwrap();
             git(store, &["update-ref", "-d", IN_THE_WAY]);
-            is_whole_after_one(&planted, &program, "whole");
+            if harm == "not known" {
+                // Then Git refuses the pack, and that is said as of any other.
+                let (ran, _) = with_git(&planted, &program, &["repair"]);
+                assert!(line_of(&ran, MINE).ends_with(PACK_FIRST), "{}", ran.out);
+                continue;
+            }
+            is_whole_after_one(&planted, &program, harm);
+            for id in &objects {
+                assert!(has(&planted, None, id), "{id}");
+            }
         }
+    }
+}
+
+// REQ-INST-006, DECISIONS D101 point 4: a look that failed is no "none". A ref of others leads into a pack that Git refuses, into one whose
+// index is damaged, or to a damaged file, and one call after the other of `repair` fails. Nobody hears a command for that ref.
+// model: Store.WhatOthersNamedIsNeverDeleted
+#[test]
+fn a_look_that_failed_gives_no_command() {
+    for (name, place) in [
+        (MINE, "refused"),
+        (IN_THE_WAY, "refused"),
+        (MINE, "index"),
+        (MINE, "file"),
+    ] {
+        let planted = Planted::new("sha1");
+        let store = &planted.store;
+        let [commit, _, blob] = own_work(store);
+        plant::point(store, name, &commit);
+        match place {
+            "refused" => drop(into_unindexed_pack(store, &all_of(store, &commit))),
+            "index" => {
+                let pack = into_pack(store, &all_of(store, &commit));
+                let index = pack.replace(".pack", ".idx");
+                change(&index, |bytes| bytes.truncate(bytes.len() - 40));
+            }
+            _ => drop(harm(&file_of(store, &blob), Harm::Half)),
+        }
+        let (register, start) = (planted.fixture.register(), planted.fixture.dir.at("start"));
+        copy(&register, &start);
+        let run = |fault: Option<usize>| {
+            copy(&start, &register);
+            let mut machine = Disturbed::new(&planted.fixture.code);
+            let refusal = register_host::Output {
+                status: 128,
+                stdout: Vec::new(),
+                stderr: b"fatal: Out of memory, malloc failed\n".to_vec(),
+            };
+            machine.answers = (place == "refused").then_some(("index-pack", refusal));
+            machine.fault = fault.map(|at| (at, Fault::Fails));
+            let ran = run_on(&["repair"], &mut machine);
+            (ran, machine.calls)
+        };
+        let (ran, calls) = run(None);
+        assert!(line_of(&ran, name).contains("; see first "), "{}", ran.out);
+        let mut unknown = 0;
+        for at in 1..=calls {
+            let (ran, _) = run(Some(at));
+            assert_eq!(ran.status, 2, "{name} {place} {at}: {}", ran.out);
+            for word in ["update-ref", "the damaged pack"] {
+                assert!(!ran.out.contains(word), "{name} {place} {at}: {}", ran.out);
+            }
+            unknown += usize::from(ran.out.contains("; see first why "));
+        }
+        assert!(unknown > 0, "{name} {place}");
     }
 }
 

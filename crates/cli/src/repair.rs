@@ -21,7 +21,6 @@ use crate::advice;
 use crate::machine::Machine;
 use crate::output::Answer;
 use crate::place::{self, enter_store, take_lock};
-use crate::shell;
 
 /// The file that a `git gc` makes when it begins. No `gc` begins while it is there.
 const GC_LOCK: &str = "gc.pid.lock";
@@ -32,8 +31,16 @@ const PACK_FIRST: &str = "see first what is said about the pack that has no inde
 /// The same where a damaged file is in the way: with it in its place an import writes nothing (DECISIONS D96, point 8).
 const FILE_FIRST: &str = "see first what is said about the damaged file";
 
-/// The same where the damaged copy is in a pack, or can be.
+/// The same where Git cannot read the index of a pack, or it is not known whether it can (DECISIONS D101, point 4).
+const INDEX_FIRST: &str = "see first what is said about the damaged index of a pack";
+
+/// What is said of a session whose only copy is damaged in a pack. A ref of others has its command after this.
 const DAMAGED_PACK_FIRST: &str = "see first what is said about the damaged pack";
+
+/// The looks that failed. What they would have found can be there.
+const STORE_FIRST: &str = "see first why not all of the store could be tidied";
+const NEEDS_FIRST: &str = "see first why what the refs need cannot be read whole";
+const PACKS_FIRST: &str = "see first why it was not found out which packs are damaged";
 
 /// What became of one of the kinds of things that are looked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,6 +114,8 @@ struct Place<'a> {
     /// Whether a pack of the store has no index, for whatever reason. Nobody can read what is in it, so what is not found can be
     /// there, and no advice of this command gives a ref up.
     has_unindexed: bool,
+    /// Whether this run has looked for all such packs. Before that the other says nothing.
+    has_looked: bool,
 }
 
 impl Place<'_> {
@@ -119,16 +128,6 @@ impl Place<'_> {
 
     fn open<'h, H: Host>(&self, host: &'h mut H) -> Store<'h, H> {
         place::open(host, self.layout)
-    }
-
-    /// How a person finds every ref of the store, and what its `HEAD` is. By default Git looks at the object of each ref, and stops
-    /// at the first that it does not find.
-    fn all_refs(&self) -> String {
-        format!(
-            "'{} for-each-ref --format='%(refname)'' lists the refs, and the file {:?} says what `HEAD` is",
-            shell::git(self.layout),
-            format!("{}/HEAD", self.layout.store())
-        )
     }
 }
 
@@ -156,12 +155,13 @@ fn repair(machine: &mut impl Machine, is_alone: bool, program: &str) -> Result<V
         is_alone,
         lock,
         has_unindexed: false,
+        has_looked: false,
     };
-    let (mut leftovers, has_unindexed) = leftovers::step(machine, &place);
-    place.has_unindexed = has_unindexed;
+    let mut leftovers = leftovers::step(machine, &mut place);
     // When the packs have their indexes, and before anything reads the store for a plan or writes into it.
     let Some(stay) = damaged::step(machine, &place, &mut leftovers) else {
         let losses = Losses::look(machine, &place, &[], &mut whole);
+        let losses = losses.ask_packs(machine, &place, false);
         strangers::name(machine, &place, &losses, &mut leftovers);
         leftovers.remaining.extend(losses.remaining(&place));
         let _ = machine.unlock(&path);
@@ -212,6 +212,8 @@ fn repair(machine: &mut impl Machine, is_alone: bool, program: &str) -> Result<V
         }
         Err(problem) => Packing::NoLock(problem),
     };
+    // Nothing is written any more.
+    let losses = losses.ask_packs(machine, &place, packing.has_failed());
     // An older Git takes away a file that it did not have to read, when a pack has the object.
     leftovers
         .remaining

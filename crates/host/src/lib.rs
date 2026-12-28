@@ -35,8 +35,8 @@ pub use random::random_bytes;
 pub use real::RealHost;
 pub use store::Removal;
 pub use store_io::{
-    Applied, Damage, Damaged, Drafted, Earlier, Heads, HeldSnapshot, Holds, LedgerPart, Leftover,
-    Leftovers, Limits, MOST_KEEPERS, Needed, NoObjects, Object, ObjectKind, OfRemote, Overview,
-    Packed, ReadSession, SessionContent, SessionManifests, SnapshotFiles, Store, StoreError,
-    Stranger, Tidied, Unindexed, Unreached, Unread, Unreadable, Why, WhyNot,
+    Applied, BadPacks, Damage, Damaged, Drafted, Earlier, Heads, HeldSnapshot, Holds, LedgerPart,
+    Leftover, Leftovers, Limits, MOST_KEEPERS, Needed, NoObjects, Object, ObjectKind, OfRemote,
+    Overview, Packed, ReadSession, SessionContent, SessionManifests, SnapshotFiles, Store,
+    StoreError, Stranger, Tidied, Unindexed, Unreached, Unread, Unreadable, Why, WhyNot,
 };

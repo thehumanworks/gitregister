@@ -183,12 +183,36 @@ fn a_removal_that_failed_is_done_by_the_next_command() {
 #[test]
 fn a_purge_beside_a_ref_that_git_cannot_walk_ends_with_what_repair_says() {
     for git_program in gits() {
-        for has_id in [true, false] {
+        for case in ["no commit", "no ID", "damaged in a pack"] {
+            let has_id = case != "no ID";
             let two = Two::with_session("all", git_program.clone());
             let one = &two.a;
-            let content = match has_id {
-                true => "2".repeat(40),
-                false => "garbage".to_string(),
+            let content = match case {
+                "no commit" => "2".repeat(40),
+                "no ID" => "garbage".to_string(),
+                _ => {
+                    // The only copy of what is in a blob, in a pack that has its index.
+                    let content = b"text of nobody else\n".repeat(20);
+                    let files = [plant::file("only/here", content)];
+                    let commit = plant::commit(&one.store(), &files);
+                    let blob = git(
+                        one.store(),
+                        &["rev-parse", &format!("{}:only/here", commit.as_str())],
+                    );
+                    plant::pack(&one.store(), blob.trim());
+                    let packs = fs::read_dir(format!("{}/objects/pack", one.store())).unwrap();
+                    let paths = packs.map(|entry| entry.unwrap().path());
+                    let newest = paths
+                        .filter(|path| path.extension().is_some_and(|end| end == "pack"))
+                        .min_by_key(|path| fs::metadata(path).unwrap().len());
+                    let pack = newest.unwrap();
+                    let mut bytes = fs::read(&pack).unwrap();
+                    // After the header of the pack and that of the object.
+                    bytes[20..24].iter_mut().for_each(|byte| *byte ^= 0xff);
+                    fs::remove_file(&pack).unwrap();
+                    fs::write(&pack, bytes).unwrap();
+                    commit.as_str().to_string()
+                }
             };
             let file = format!("{}/{MINE}", one.store());
             crate::write(&file, format!("{content}\n").as_bytes());
@@ -198,7 +222,9 @@ fn a_purge_beside_a_ref_that_git_cannot_walk_ends_with_what_repair_says() {
                 assert!(ran.err.contains("`git gc` failed"), "{}", ran.err);
                 assert!(ran.err.contains("Run 'gitregister repair'"), "{}", ran.err);
                 assert!(!ran.out.contains("removed from this clone"), "{}", ran.out);
-                assert!(one.is_open_here() && one.holds(MARKER));
+                assert!(one.is_open_here());
+                // Nobody lists what is in a damaged pack.
+                assert!(case == "damaged in a pack" || one.holds(MARKER));
             }
             let ran = two.run(one, &["repair"]);
             assert_eq!(ran.status, 2, "{}", ran.out);
@@ -486,6 +512,41 @@ fn what_is_in_a_pack_without_its_index_goes() {
                 one.is_rid();
             }
         }
+    }
+}
+
+// REQ-PRIV-002, DECISIONS D101 point 6: a pack that a person moved out of the store is out of reach of a purge. What it brings when it is
+// put back afterwards the same purge takes away once more.
+// model: Store.FinishedHereIsGone
+#[test]
+fn a_purge_after_a_pack_came_back_takes_what_it_brought() {
+    for git_program in gits() {
+        let two = Two::with_session("all", git_program);
+        let one = &two.a;
+        let odd = without_index(one);
+        let mut machine = two.machine(one);
+        let refusal = register_host::Output {
+            status: 128,
+            stdout: Vec::new(),
+            stderr: b"fatal: Out of memory, malloc failed\n".to_vec(),
+        };
+        machine.answers = Some(("index-pack", refusal));
+        assert!(!is_removed(&purge_on(&mut machine, SESSION, 2)));
+        let ran = run_on(&["repair"], &mut machine);
+        assert!(ran.status == 2 && ran.out.contains(&odd), "{}", ran.out);
+        drop(machine);
+        let outside = one.dir.at("outside.pack");
+        fs::rename(&odd, &outside).unwrap();
+        assert!(is_removed(&two.purge(one, 0)));
+        one.is_rid();
+
+        fs::copy(&outside, &odd).unwrap();
+        let ran = two.run(one, &["repair"]);
+        assert_eq!(ran.status, 0, "{}", ran.out);
+        assert!(ran.out.contains("made the index of 1 pack"), "{}", ran.out);
+        assert!(one.holds(MARKER));
+        assert_eq!(two.run(one, &["purge", SESSION]).status, 0);
+        one.is_rid();
     }
 }
 

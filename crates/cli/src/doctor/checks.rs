@@ -4,8 +4,8 @@ use std::fmt::Display;
 
 use register_core::ledger::TreeProblem;
 use register_host::{
-    Damage, GitVersion, Holds, HostError, Layout, Leftover, Leftovers, Locked, OLDEST_GIT,
-    ObjectFormat, ObjectKind, StoreError, Stranger, Unread,
+    BadPacks, Damage, GitVersion, Holds, HostError, Layout, Leftover, Leftovers, Locked,
+    OLDEST_GIT, ObjectFormat, ObjectKind, StoreError, Stranger, Unread,
 };
 
 use crate::advice;
@@ -254,22 +254,32 @@ pub fn lock(fact: &Result<Option<Locked>, HostError>) -> Outcome {
     }
 }
 
+/// What was found in the store that nothing of the register needs.
+pub struct Left {
+    pub leftovers: Leftovers,
+    /// The refs that are not the register's, and the copies of those of remotes.
+    pub strangers: Vec<Stranger>,
+    /// The names of those that lead to something that cannot be read.
+    pub leads_to_lost: Vec<Vec<u8>>,
+}
+
 /// What interrupted writes left in the store. The next write removes it, except for locks of Git on a filesystem
 /// without locks (DECISIONS D35). The fact has the refs too that gitregister did not make: of those that are a disorder `repair`
 /// says how they go (DECISIONS D101). Of the others it is said that they do no harm when everything that a ref needs `is_whole`.
 pub fn leftovers(
-    fact: &Result<(Leftovers, Vec<Stranger>), StoreError>,
+    fact: &Result<Left, StoreError>,
     damaged: &Result<Vec<String>, StoreError>,
     is_whole: bool,
     lock: &Result<Option<Locked>, HostError>,
     layout: &Layout,
     program: &str,
 ) -> Outcome {
-    let (left, strangers) = match fact {
+    let fact = match fact {
         Err(error) => return unreadable(error),
         Ok(fact) => fact,
     };
-    if let Some(found) = disorder(strangers) {
+    let left = &fact.leftovers;
+    if let Some(found) = disorder(fact) {
         return fail(found, format!("{program} repair"));
     }
     let alone = format!(
@@ -319,27 +329,58 @@ pub fn leftovers(
     }
 }
 
-/// The first of the refs that Git cannot write one of the register beside, or else of those beside which it cannot pack.
-fn disorder(strangers: &[Stranger]) -> Option<String> {
+/// The first of the refs that Git cannot write one of the register beside, or else of those beside which it cannot pack. `repair`
+/// names every one of them.
+fn disorder(left: &Left) -> Option<String> {
     let told = |refs: &[&Stranger], what: &str| {
-        let first = shell::shown(&refs.first()?.name);
+        let first = refs.first()?;
+        let first = match first.name == b"HEAD" {
+            true => "the HEAD of the store".to_string(),
+            false => format!("the ref {}", shell::shown(&first.name)),
+        };
         let others = match refs.len() {
             1 => String::new(),
             count => format!(" (and {} more)", count.saturating_sub(1)),
         };
-        Some(format!("the ref {first}{others} {what}"))
+        Some(format!("{first}{others} {what}"))
     };
-    let strangers = strangers.iter();
+    let strangers = left.strangers.iter();
     let (in_the_way, others): (Vec<&Stranger>, Vec<&Stranger>) =
         strangers.partition(|stranger| stranger.is_in_the_way);
-    let holds_nothing =
-        |stranger: &&Stranger| matches!(stranger.holds, Holds::Nothing | Holds::BadName);
-    let nothing: Vec<&Stranger> = others.into_iter().filter(holds_nothing).collect();
-    told(
-        &in_the_way,
-        "is in the way of one of the register, which Git cannot write until it is gone",
-    )
-    .or_else(|| told(&nothing, "cannot be read, so no `git gc` gets through"))
+    let (lost, others): (Vec<&Stranger>, Vec<&Stranger>) = others
+        .into_iter()
+        .partition(|stranger| left.leads_to_lost.contains(&stranger.name));
+    let of = |holds: Holds| {
+        let others = others.iter().copied();
+        let refs = others.filter(move |stranger| stranger.holds == holds);
+        refs.collect::<Vec<&Stranger>>()
+    };
+    let kinds = [
+        (
+            in_the_way,
+            "is in the way of one of the register, which Git cannot write until it is gone",
+        ),
+        (
+            lost,
+            "leads to an object that is missing or damaged, so no `git gc` gets through",
+        ),
+        (
+            of(Holds::Nothing),
+            "holds no object ID, so no `git gc` gets through",
+        ),
+        (
+            of(Holds::BadName),
+            "has a name that Git does not take for one, so no `git gc` gets through",
+        ),
+    ];
+    let mut kinds = kinds.iter().filter(|(refs, _)| !refs.is_empty());
+    let (refs, what) = kinds.next()?;
+    let found = told(refs, what)?;
+    Some(match kinds.map(|(refs, _)| refs.len()).sum::<usize>() {
+        0 => found,
+        1 => format!("{found}; 1 more ref is not in order"),
+        others => format!("{found}; {others} more refs are not in order"),
+    })
 }
 
 /// What no write removes and a person has to know of (DECISIONS D76, D80): a pack without its index, and the file that it waits
@@ -385,17 +426,19 @@ fn no_objects(damaged: &[String], layout: &Layout) -> String {
 /// limit of 6,700 by 256 and rounds up.
 const LOOSE_IN_ONE: usize = 27;
 
-/// `in_one` is the number of loose objects in the directory `17`. A pack that is damaged is said in the words of `repair`. Why
-/// anything else cannot be read `verify` and `repair` say.
+/// `in_one` is the number of loose objects in the directory `17`. A pack that is damaged, or its index, is said in the words of
+/// `repair`. Why anything else cannot be read `verify` and `repair` say.
 pub fn objects(
     in_one: &Result<usize, HostError>,
     unread: Option<&Unread>,
+    packs: &BadPacks,
     layout: &Layout,
     program: &str,
 ) -> Outcome {
-    let packs = unread.as_ref().map_or(Vec::new(), |unread| {
-        advice::of_damaged_packs(unread, layout, program)
-    });
+    let objects = unread.into_iter().flat_map(|unread| &unread.objects);
+    let with_file = objects.filter(|object| object.file.is_some());
+    let with_file = with_file.map(|object| object.id.clone()).collect();
+    let packs = advice::of_bad_packs(packs, &with_file, layout, program);
     if let Some((found, fix)) = packs.first() {
         let others = match packs.len() {
             1 => String::new(),

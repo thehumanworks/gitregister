@@ -1,10 +1,10 @@
-//! What cannot be read of all that the refs lead to, and which packs name it.
+//! What cannot be read of all that the refs lead to, and which packs have it.
 
 use std::collections::BTreeSet;
 use std::fs;
 
 use register_core::ids::CommitId;
-use register_host::Unread;
+use register_host::{BadPacks, Unread};
 use register_kernel::names::{LEDGER_REF, session_ref};
 
 use crate::make::{manifest, session};
@@ -12,6 +12,12 @@ use crate::plant::{self, git_with, ledger_format, session_commit};
 use crate::{FORMATS, Fixture, host};
 
 const TEXT: &[u8] = b"{\"kind\":\"prompt\",\"text\":\"hello\"}\n";
+
+/// What is said of the packs by a Git that starts now.
+fn asked(fixture: &mut Fixture, lost: &BTreeSet<String>) -> BadPacks {
+    fixture.host = host(&fixture.code);
+    fixture.store().bad_packs(lost).unwrap()
+}
 
 // REQ-INST-006, REQ-STORE-007, DECISIONS D96 point 7: the packs whose index names what is lost are found, with every kind of ID, and the
 // indexes that Git cannot read. A pack without an index and an index without a pack say nothing.
@@ -31,7 +37,6 @@ fn what_is_lost_in_a_pack_has_the_name_of_the_pack() {
         let nothing = Unread {
             has_broken_ref: false,
             objects: Vec::new(),
-            indexes: Vec::new(),
         };
         assert_eq!(
             fixture.store().unreadable(&mut BTreeSet::new()).unwrap(),
@@ -61,21 +66,30 @@ fn what_is_lost_in_a_pack_has_the_name_of_the_pack() {
         };
         assert_eq!(object.id, id);
         assert_eq!((&object.file, object.is_taken), (&None, false));
-        assert_eq!(object.packs, [format!("{pack}.pack")]);
-        assert!(unread.indexes.is_empty(), "{unread:?}");
+        let lost = BTreeSet::from([id.to_string()]);
+        let pack_file = format!("{pack}.pack");
+        let mut expected = BadPacks {
+            packs: vec![(pack_file, lost.clone())],
+            ..BadPacks::default()
+        };
+        let found = asked(&mut fixture, &lost);
+        assert_eq!(found, expected);
+        // One that has nothing of it is not named.
+        let nobody = BTreeSet::from(["1".repeat(id.len())]);
+        assert_eq!(asked(&mut fixture, &nobody), Default::default());
 
         // Now it is the index of a pack.
         fs::write(odd("pack"), "PACK").unwrap();
-        let unread = fixture.store().unreadable(&mut BTreeSet::new()).unwrap();
-        assert_eq!(unread.indexes, ["objects/pack/pack-7.idx"]);
-        assert_eq!(unread.objects[0].packs, [format!("{pack}.pack")]);
+        expected.indexes = vec!["objects/pack/pack-7.idx".to_string()];
+        let found = asked(&mut fixture, &lost);
+        assert_eq!(found, expected);
 
         // Without its index a pack is asked nothing.
         fs::remove_file(odd("pack")).unwrap();
         fs::remove_file(format!("{store}/{pack}.idx")).unwrap();
         let unread = fixture.store().unreadable(&mut BTreeSet::new()).unwrap();
-        assert!(unread.objects.len() > 1 && unread.indexes.is_empty());
-        assert!(unread.objects.iter().all(|one| one.packs.is_empty()));
+        assert!(unread.objects.len() > 1);
+        assert_eq!(asked(&mut fixture, &lost), Default::default());
     }
 }
 
