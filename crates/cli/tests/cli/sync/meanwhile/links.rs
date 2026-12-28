@@ -114,24 +114,29 @@ fn has_object(of: &Fixture, id: &str) -> bool {
     git(of.store(), &all).lines().any(|line| line == id)
 }
 
+/// A session with a commit that is only on the branch `x` of the remote `fork`, whose repository it gives too.
+fn with_a_fork(git_program: std::path::PathBuf) -> (Two, String) {
+    let two = Two::sharing("all", git_program);
+    let fork = two.a.dir.at("fork.git");
+    git("/", &["init", "-q", "--bare", &fork]);
+    git(&two.a.code, &["remote", "add", "fork", &fork]);
+    two.a.did("codex:1", "one", 1, "HEAD");
+    git(&two.a.code, &["checkout", "-q", "-b", "x"]);
+    two.a.committed("elsewhere");
+    two.a.ok(&["link", "HEAD", "codex:1"]);
+    git(&two.a.code, &["push", "-q", "fork", "x"]);
+    git(&two.a.code, &["checkout", "-q", "main"]);
+    git(&two.a.code, &["branch", "-q", "-D", "x"]);
+    (two, fork)
+}
+
 // REQ-PRIV-005, REQ-SYNC-001: a commit of the session is only on a branch of another remote. The session waits, and the reason names
 // that branch and what to do.
 // model: Sharing.WorkElsewhereIsHeldBack
 #[test]
 fn work_that_only_a_fork_has_is_held_back() {
     for git_program in gits() {
-        let two = Two::sharing("all", git_program);
-        let fork = two.a.dir.at("fork.git");
-        git("/", &["init", "-q", "--bare", &fork]);
-        git(&two.a.code, &["remote", "add", "fork", &fork]);
-        two.a.did("codex:1", "one", 1, "HEAD");
-        git(&two.a.code, &["checkout", "-q", "-b", "x"]);
-        two.a.committed("elsewhere");
-        two.a.ok(&["link", "HEAD", "codex:1"]);
-        git(&two.a.code, &["push", "-q", "fork", "x"]);
-        git(&two.a.code, &["checkout", "-q", "main"]);
-        git(&two.a.code, &["branch", "-q", "-D", "x"]);
-
+        let (two, fork) = with_a_fork(git_program);
         let ran = two.run(&two.a, &["sync", "origin"]);
         assert_eq!(ran.status, 0, "{}", ran.err);
         for says in [
@@ -158,4 +163,65 @@ fn work_that_only_a_fork_has_is_held_back() {
         let one = two.sync(&two.a, &[], 0);
         assert_eq!(transcripts(&one), ["codex:1"], "{one:?}");
     }
+}
+
+// REQ-PRIV-005, REQ-SYNC-001, DECISIONS D101: no fetch drops a branch that no remote of this clone brings any more, so the reason has
+// the command that does. Whoever pushed the branch chose its name.
+#[test]
+fn work_on_a_branch_that_no_remote_fetches_is_held_back() {
+    for (name, command) in [
+        ("x", "git branch -d -r 'fork/x'"),
+        ("it's;$(id)", r"git branch -d -r 'fork/it'\''s;$(id)'"),
+    ] {
+        let (two, _) = with_a_fork(gits()[0].clone());
+        let code = &two.a.code;
+        let tip = git(code, &["rev-parse", "refs/remotes/fork/x"]);
+        git(code, &["update-ref", "-d", "refs/remotes/fork/x"]);
+        let full = format!("refs/remotes/fork/{name}");
+        git(code, &["update-ref", &full, tip.trim()]);
+        // The remote goes from the configuration alone, as after `git remote set-branches`.
+        git(code, &["config", "--remove-section", "remote.fork"]);
+        let ran = two.run(&two.a, &["sync", "origin"]);
+        assert_eq!(ran.status, 0, "{}", ran.err);
+        assert!(!ran.out.contains("git fetch"), "{}", ran.out);
+        let says = format!("only 'fork/{name}' has commits");
+        assert!(ran.out.contains(&says), "{}", ran.out);
+        assert!(
+            ran.out.contains(&format!("{command} drops it")),
+            "{}",
+            ran.out
+        );
+        let done = std::process::Command::new("/bin/sh")
+            .envs([crate::support::ceiling()])
+            .args(["-c", command])
+            .current_dir(code)
+            .output();
+        assert!(done.unwrap().status.success());
+        assert_eq!(transcripts(&two.sync(&two.a, &[], 0)), ["codex:1"]);
+    }
+}
+
+// REQ-SYNC-005, REQ-PRIV-005: the name of that branch is only shown. Where Git does not give it, the session is held back all the
+// same, and the rest goes.
+#[test]
+fn a_branch_that_cannot_be_named_stops_nothing() {
+    let (two, _) = with_a_fork(gits()[0].clone());
+    let mut machine = two.machine(&two.a);
+    machine.refuses = Some("--parents --stdin");
+    let one = two.sync_on(&mut machine, &[], 0);
+    assert_eq!(ends(&one), as_ends("no ledger", "done"));
+    assert_eq!(two.a.error(), None);
+    let mut held = list(&one, "held").into_iter();
+    let session = held.find(|held| text(held, "what") == "session").unwrap();
+    assert_eq!(
+        (text(&session, "why"), session.get("branch")),
+        ("pending work".to_string(), None)
+    );
+    let mut machine = two.machine(&two.a);
+    machine.refuses = Some("--parents --stdin");
+    let ran = run_on(&["sync", "origin"], &mut machine);
+    let says = "only a branch of another remote has commits of the session";
+    assert!(ran.out.contains(says), "{}", ran.out);
+    // There is no name to say which command drops it.
+    assert!(!ran.out.contains("git fetch"), "{}", ran.out);
 }

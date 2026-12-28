@@ -33,6 +33,9 @@ use crate::machine::Machine;
 use crate::place::open;
 use crate::words::things;
 
+/// What a person is told when neither the ledger nor a transcript has to go back.
+pub(super) const HAS_ALL: &str = "nothing to restore: it has a ledger.";
+
 /// The most sessions that a sentence names.
 const MOST_NAMED: usize = 5;
 
@@ -135,8 +138,8 @@ impl Run<'_> {
         };
         let back = put_back(&last, there, continues);
         if there.is_some() && matches!(back, Back::Nothing | Back::IsThere) {
-            done.notes
-                .push("nothing to restore: it has a ledger.".to_string());
+            // The end of the run takes this back when a transcript goes.
+            done.notes.push(HAS_ALL.to_string());
             return Ok(None);
         }
         let (program, remote) = (self.asked.program, self.remote.as_str());
@@ -189,6 +192,10 @@ impl Run<'_> {
         });
         let after = going.both()?;
         let merged = both(&own.1, &after)?;
+        if going.theirs.is_some() {
+            // Nobody could read a ledger over the limits, and the one that is there now can be read.
+            self.check_size(&merged).map_err(here)?;
+        }
         let barred = barred(&going.ledger, &merged, &basis.states);
         if !barred.is_empty() {
             let problem = self.kept_back(&barred);

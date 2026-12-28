@@ -20,7 +20,7 @@ use super::gate::{Answer, Basis, Gate, Rests};
 use super::published;
 use super::pushed::Refused;
 use super::receive::{Asked, Outcome, Received, Run, receive};
-use super::restore::Remains;
+use super::restore::{HAS_ALL, Remains};
 use super::sent::Sent;
 use super::state::{Files, Name};
 use super::stop::Stop;
@@ -65,7 +65,12 @@ pub fn publish(
         files,
         asked: &asked,
     };
-    let stop = match run.tries(machine, asking.wish, &mut done) {
+    let ended = run.tries(machine, asking.wish, &mut done);
+    if !done.sent.transcripts.is_empty() {
+        // One that the remote had lost goes like any other when this clone captured it.
+        done.notes.retain(|note| note != HAS_ALL);
+    }
+    let stop = match ended {
         Ok(published) => {
             done.published = published;
             // The marker is over with a run that finished, whatever it is of (ARCHITECTURE section 4.5).
@@ -336,10 +341,9 @@ impl Run<'_> {
             here(stop)
         })?;
         done.held.clone_from(&selection.held);
-        done.elsewhere = found
-            .away
-            .branches(machine, &selection.elsewhere, program)
-            .map_err(|problem| here(Stop::for_now(Outcome::Incomplete, problem)))?;
+        // The names are only shown. What is held back is decided, so a Git that does not give them stops nothing.
+        let named = found.away.branches(machine, &selection.elsewhere, program);
+        done.elsewhere = named.unwrap_or_default();
 
         let mut current = base.commit.clone();
         if !selection.records.is_empty() {

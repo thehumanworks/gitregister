@@ -132,6 +132,8 @@ fn a_merge_that_was_cut_is_ended_before_anything_else() {
                 1,
                 "{case}"
             );
+            // It changed something here, whatever else came of it.
+            assert!(!ran.err.contains("nothing was"), "{case}");
             assert_eq!(
                 own(&two.a),
                 own(&two.b).union(&before).cloned().collect(),
@@ -183,6 +185,9 @@ fn a_push_is_not_noted_over_what_was_accepted_meanwhile() {
         // The person said yes to that history, and was not heard to the end.
         let one = two.sync(&two.a, &[], 2);
         assert_eq!(ends(&one), as_ends("replaced", "not tried"));
+        // The records of that history are here by now.
+        let said = text(&one, "error");
+        assert!(!said.contains("nothing was"), "{said}");
         assert!(own(&two.b).is_subset(&own(&two.a)));
         two.sync(&two.a, &["--accept"], 0);
         two.sync(&two.b, &[], 0);

@@ -65,8 +65,8 @@ fn add_left(left: &mut Option<Merge>, more: Option<Merge>) {
 }
 
 impl Run<'_> {
-    /// The same for a try that ends first what an earlier run left of a merge, and adds that to `left`. The lock is taken only when
-    /// there is something to end. A dry run leaves it.
+    /// Step 1 for a try that ends first what an earlier run left of a merge, and adds that to `left`. The lock is taken only when there
+    /// is something to end. A dry run leaves it.
     pub(super) fn end_and_look(
         &self,
         machine: &mut impl Machine,

@@ -13,6 +13,7 @@ use super::synced::{Published, Synced};
 use super::tracking::Branch;
 use super::view;
 use crate::output::{Answer, integer, object};
+use crate::shell;
 use crate::view::text;
 use crate::words::{digits, size, things};
 
@@ -212,14 +213,23 @@ fn meaning(why: &Why, branch: Option<&Branch>, program: &str) -> String {
             "the session has commits that are not pushed; push them, or share it now with '{program} allow <session>'"
         ),
         Why::PendingElsewhere(_) => {
-            let remote = branch.and_then(|branch| branch.remote.as_ref());
-            let remote = remote.map_or("--all", String::as_str);
-            let name = branch.map_or("a branch of another remote".to_string(), |branch| {
-                format!("'{}'", branch.name)
-            });
-            format!(
-                "only {name} has commits of the session; when that branch is gone there, 'git fetch --prune {remote}' drops it here, or share it now with '{program} allow <session>'"
-            )
+            let share = format!("share it now with '{program} allow <session>'");
+            let Some(Branch { name, remote }) = branch else {
+                return format!(
+                    "only a branch of another remote has commits of the session; {share}"
+                );
+            };
+            let drop = match remote {
+                Some(remote) => format!(
+                    "when that branch is gone there, 'git fetch --prune {remote}' drops it here"
+                ),
+                // Then it is below `refs/remotes/`, where this command looks for it.
+                None => format!(
+                    "no remote here fetches that branch any more, and git branch -d -r {} drops it",
+                    shell::quoted(name.as_bytes())
+                ),
+            };
+            format!("only '{name}' has commits of the session; {drop}, or {share}")
         }
         Why::Purged => "it was purged".to_string(),
         Why::UnknownFormat => {
