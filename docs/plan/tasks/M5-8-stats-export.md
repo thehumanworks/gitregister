@@ -51,5 +51,14 @@ The audit: `docs/plan/reviews/M5-8-audit.md`, FIX (narrow). Decided: DECISIONS D
 8. Report on top of the report file. The Linux gate is run alone: `scripts/remote` now waits for its turn on the build machine, so start it and wait. If one of the two tests outside the packet fails again, say the name and the count of tries; they are not yours to change.
 9. **Two widenings of the file list, asked by the implementer (2026-12-27, yes to both).** (a) For point 7: the body of `Run::states` in `crates/cli/src/sync/there.rs` becomes a free public function that `Run::states` calls, and `crates/cli/src/sync/mod.rs` makes it reachable; `sync` behaves as before and none of its tests changes. (b) For point 1: the patch is asked of the store, with the code repository's objects as alternates, as the three commands of `fetch` that see both; `-c core.attributesFile=/dev/null`; and `GIT_ATTR_NOSYSTEM=1` in `for_store` of `crates/host/src/environment.rs`. Shown also: `attr.tree` in the user's configuration, `GIT_ATTR_SOURCE` in the environment, an `info/attributes` in the store and a `.gitattributes` in the tree that the store's `HEAD` names change no record, with both Gits; a clone without blobs and a shallow clone give the records of points 2 and 3, and Git contacts no remote. ARCHITECTURE §7.1 gets the fourth command at landing.
 
+## Round 4: a fresh pass from the checkpoint (2026-12-28)
+The owner's rule since today: a complex change is not only reviewed; a fresh agent takes it over from the point where the last one said "done", looks for what is wrong or weak, and corrects it (three passes at most). The checkpoint is the commit "M5-8: merge the paused work on stats and export (round 3) onto main".
+
+1. Read the code of the packet as if somebody else will be blamed for it, against FORMATS §8 `stats`, §9, ARCHITECTURE §5.7 and D97. Find faults by trying: the built program in `mktemp -d` repositories, with both Gits and both object formats. Correct what you find, each with a test that failed before.
+2. Improve what is needlessly hard to read or repeated, where that is safe. No new behaviour without a requirement.
+3. Decided, do not open again: `-c attr.tree=` stays; a session with its own `allow` below a private one is exported when it has a link of its own; more than 100 sessions above one count as private; an `info/attributes` inside the store is a known gap; `export.rs` may stay a little under 400 lines as it is.
+4. "I found nothing of weight" is a good result if it is true: say what you tried. Do not change code to have something to show.
+5. The file list is that of the rounds before, and every file that this packet already changed. The report gets a part "Round 4" at its top.
+
 ## Out of scope
 Importing Agent Trace records. Other formats.
