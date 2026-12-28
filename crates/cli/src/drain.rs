@@ -5,6 +5,7 @@
 //! sessions said, `tried`, what is known of the transcripts, and only then the events. The hooks start it as a command of its own, and a command that is about to read the
 //! store calls [`before_reading`].
 
+mod above;
 mod announce;
 mod arena;
 mod family;
@@ -346,7 +347,7 @@ fn rounds(
     let carried = &before.carried;
     let mut carried = carried.for_next_turn(|event| queue.has(event));
     loop {
-        let news = news(machine, layout, queue).map_err(of_queue)?;
+        let news = news(machine, layout, queue).map_err(of_queue)?.sessions;
         let (files, others, replaced) = queue.give();
         let given = Given {
             files,

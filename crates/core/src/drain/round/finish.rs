@@ -400,6 +400,10 @@ impl Applied {
         let told: BTreeSet<&SessionKey> = told.map(|queued| &queued.event.session).collect();
         for (main, family) in &self.round.families {
             for (session, looked) in family.members(main) {
+                // No event asked for the file, and the commit has what the store says.
+                if !told.contains(main) && family.stored.contains_key(session) {
+                    continue;
+                }
                 let kind = match looked {
                     // Nothing is wrong with it. While a commit waits for more, each round would say it again.
                     Looked::Refused(Refused::Begun) if !told.contains(main) => continue,

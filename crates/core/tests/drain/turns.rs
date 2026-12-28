@@ -315,6 +315,47 @@ fn a_rewrite_follows_its_commit_when_another_drain_worked_between_two_turns() {
     assert_eq!(links.len(), 2, "{links:?}");
 }
 
+// REQ-CAPTURE-009, REQ-LINEAGE-001 (ARCHITECTURE section 5.1): the same, and the other drain decides the commit and is killed after any
+// of its writes, also when the commit has left the queue and its rewrite has not. `tried` does not call the rewrite handled by then, so
+// it does not wait on for a commit whose event is gone (seed 12066 of the audit of M3-20, M7-5 item 90).
+// model: Drain.QuietQueueIsDecided (Amend)
+#[test]
+fn a_rewrite_does_not_wait_for_a_commit_that_a_killed_drain_decided() {
+    let new = commit_id('b', 1);
+    let rewrite = event::Rewrite {
+        // Less than a minute ago, in which a rewrite that waits is left alone.
+        at: time(180),
+        worktree: path("/work/project"),
+        how: record::Rewrite::Amend,
+        pairs: Pairs::new(vec![(id(), new.clone())]).unwrap(),
+    };
+    let (mut start, first) = a_commit_that_waits(&[ONE], &[(12, Body::Rewrite(rewrite))]);
+    start.made(&new, 101, &[]);
+    *start.transcripts.get_mut(&transcript_of(ONE)).unwrap() += &moment(150);
+    start.add(20, stopped(151, ONE));
+    let mut alone = 0;
+    for writes in 0.. {
+        let mut world = start.clone();
+        let learned = std::mem::take(&mut world.remembered);
+        world.writes = Some(writes);
+        world.round(Carried::default());
+        let is_killed = world.writes.take() == Some(0);
+        if !world.has_event(11) && world.has_event(12) {
+            assert!(!world.tried().is_decided(&name(12)));
+            alone += 1;
+        }
+        world.remembered = learned;
+        go_on(&mut world, &first);
+        world.drain();
+        assert_eq!(world.queue.len(), 0, "{writes}");
+        assert_eq!(world.links().len(), 2, "{writes}");
+        if !is_killed {
+            break;
+        }
+    }
+    assert!(alone > 0);
+}
+
 // REQ-LINK-008 (FORMATS section 6): a later version wrote `tried` between the turns, so it says nothing. The commit waits on, and
 // its session is not read for it again. What a round of this turn finds is news all the same.
 #[test]

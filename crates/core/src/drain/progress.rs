@@ -31,6 +31,11 @@ impl Settled {
         self.judged.contains(event)
     }
 
+    /// The sessions that a round of this drain had room for.
+    pub fn looked(&self) -> &BTreeSet<SessionKey> {
+        &self.looked
+    }
+
     /// Each of these notes something, and says whether it is noted for the first time.
     pub fn judge(&mut self, event: EventName) -> bool {
         self.judged.insert(event)

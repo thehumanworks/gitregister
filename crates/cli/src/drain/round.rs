@@ -121,8 +121,12 @@ pub fn run(
     let (taken, prepared) = (Arena::new(), Arena::new());
     let base = given.head.clone().ok().flatten();
     let mut looker = Looker::new(machine, around, given.head, &taken, &prepared);
+    looker.had_room.clone_from(folded.had_room());
+    looker.has_commits = folded.has_commits();
     let families = looker.families(&folded.sessions());
     let captured = folded.answer(families);
+    let above = looker.above_all(&captured.silent());
+    let captured = captured.with_above(above);
 
     let none = Ledger::new();
     // The step names every commit. For one that waits without news nothing is asked, and the next step knows which do. The

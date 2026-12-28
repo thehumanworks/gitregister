@@ -15,7 +15,7 @@ use crate::place::open;
 use crate::redact::limits;
 
 /// The most bytes of `state/facts/<session id>` (FORMATS section 6).
-const MAX_FACTS: u64 = 32 * 1024 * 1024;
+pub const MAX_FACTS: u64 = 32 * 1024 * 1024;
 
 impl<M: Machine> Looker<'_, '_, '_, '_, M> {
     /// The file that this clone captured the session from.

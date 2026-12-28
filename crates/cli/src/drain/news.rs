@@ -1,12 +1,13 @@
 //! News of the sessions that the markers of commits name, when no event tells of it (ARCHITECTURE section 5.2, "Decided
 //! again"). All that this asks is the file system.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use register_core::drain::{Parsed, SessionState};
 use register_core::ids::SessionKey;
 use register_host::{HostError, Layout};
 
+use super::above::{line, parent};
 use super::files::{now, there};
 use super::places::Places;
 use super::queue::Queue;
@@ -15,16 +16,23 @@ use crate::import::captured;
 use crate::machine::Machine;
 use crate::place;
 
+/// Sessions with news of which no event tells, and those above them.
+#[derive(Debug, Default)]
+pub struct News {
+    /// As in [`Opening::news`](register_core::drain::round::Opening).
+    pub sessions: BTreeSet<SessionKey>,
+    /// What the state files say of them, which is where they work. So it is known for which commits it is news, beside those whose
+    /// markers name them.
+    pub states: BTreeMap<SessionKey, SessionState>,
+}
+
 /// Of the sessions that the markers of the commits in the queue name, those that this clone has captured without an event,
 /// as after an `import`, and those that are silent and whose transcript is another one since its capture, or was never compared
 /// with one. For each of them this looks at two state files and at how each file of the transcript is, and reads none but the
-/// start of one of Antigravity.
-pub fn news(
-    machine: &mut impl Machine,
-    layout: &Layout,
-    queue: &Queue,
-) -> Result<BTreeSet<SessionKey>, HostError> {
-    let mut news = BTreeSet::new();
+/// start of one of Antigravity. Of those with news it reads the start as well: a commit that waits for a sub-session can know only
+/// the session that started it.
+pub fn news(machine: &mut impl Machine, layout: &Layout, queue: &Queue) -> Result<News, HostError> {
+    let mut news = News::default();
     let mut places = Places::default();
     for session in queue.named_sessions() {
         let id = session.id().as_str();
@@ -45,7 +53,18 @@ pub fn news(
             Err(_) => false,
         };
         if is_new {
-            news.insert(session);
+            let above = line(&session, |one| parent(machine, layout, &mut places, one));
+            news.sessions.extend(above);
+            news.sessions.insert(session);
+        }
+    }
+    for session in &news.sessions {
+        let id = session.id().as_str();
+        let state = format!("{}/state/sessions/{id}", layout.register());
+        let state = machine.read_file(&state, MAX_SESSION_STATE).ok();
+        let state = state.and_then(|bytes| SessionState::parse(&bytes).ok());
+        if let Some(Parsed::Known(state)) = state {
+            news.states.insert(session.clone(), state);
         }
     }
     Ok(news)

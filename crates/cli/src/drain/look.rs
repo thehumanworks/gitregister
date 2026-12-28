@@ -18,6 +18,7 @@ use register_core::ledger::{Ledger, SessionState};
 use register_host::SnapshotFiles;
 
 use begun::is_only_begun;
+pub use facts::MAX_FACTS;
 
 use super::arena::Arena;
 use super::files::{Seen, now, parts, read_parts, seen, there};
@@ -56,7 +57,7 @@ pub struct Looker<'l, 'r, 'p, 's: 'p, M> {
     /// The commit of the ledger, or why it is not known.
     head: Result<Option<CommitId>, Fault>,
     /// What the store knows. None before somebody asks for it, and when it cannot be read.
-    view: Option<View>,
+    pub view: Option<View>,
     pub places: Places,
     neutral: BTreeMap<&'static str, Neutral>,
     taken: &'s Arena<Taken>,
@@ -74,6 +75,10 @@ pub struct Looker<'l, 'r, 'p, 's: 'p, M> {
     pub read: BTreeMap<SessionKey, (BTreeSet<Seen>, bool)>,
     /// How many bytes it holds.
     pub held: usize,
+    /// The sessions that an earlier round of the drain had room for. The others come before them.
+    pub had_room: BTreeSet<SessionKey>,
+    /// Whether commits are in the queue, so that what the store has of a session counts whose files cannot be used.
+    pub has_commits: bool,
 }
 
 /// What an earlier round of the drain found out about a session from these files.
@@ -107,6 +112,8 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
             newer: BTreeSet::new(),
             read: BTreeMap::new(),
             held: 0,
+            had_room: BTreeSet::new(),
+            has_commits: false,
         }
     }
 
@@ -129,6 +136,9 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
 
     /// Asks all that Git has to say about these sessions at once, before they are looked at one by one: what the ledger
     /// has of them, and whether what their files gave the last time is still here.
+    ///
+    /// While commits are in the queue the ledger says in the same answer which sessions these started, so that those are known whose
+    /// files are gone.
     pub fn prepare<'k>(&mut self, sessions: impl IntoIterator<Item = &'k SessionKey>) {
         let sessions = sessions.into_iter();
         let sessions: BTreeSet<&SessionKey> = sessions
@@ -140,8 +150,15 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
             return;
         };
         // One that cannot be asked about now is asked about alone when it is looked at.
-        let _ = view.learn(self.machine, layout, sessions.iter().copied());
-        for session in &sessions {
+        let _ = match self.has_commits {
+            true => view.learn_all(self.machine, layout, sessions.iter().copied()),
+            false => view.learn(self.machine, layout, sessions.iter().copied()),
+        };
+        let gone = match self.has_commits {
+            true => view.below(&sessions),
+            false => BTreeSet::new(),
+        };
+        for session in sessions.iter().copied().chain(&gone) {
             let id = session.id().as_str();
             let path = format!("{}/state/captured/{id}", layout.register());
             match captured(self.machine, &path) {

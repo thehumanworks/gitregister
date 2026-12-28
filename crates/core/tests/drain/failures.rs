@@ -7,7 +7,7 @@ use register_core::drain::{
     About, Carried, Fault, Kind, LogLine, Looked, Operation, Parsed, Refused, Replacements,
     SessionState, Standing, StateError, Tried,
 };
-use register_core::event::{Body, Phase};
+use register_core::event::{self, Body, Phase};
 use register_core::ledger::Ledger;
 
 use crate::events::{
@@ -167,19 +167,258 @@ fn a_commit_is_not_decided_without_a_session_that_is_tried_again() {
     }
 }
 
-// REQ-CAPTURE-008, REQ-LINK-008: a session without an event of its own holds up no commit, because it may never be readable
-// again.
+// REQ-CAPTURE-008, REQ-LINK-008 (DECISIONS D82): a session without an event of its own holds up no commit, because it may never be
+// readable again. What the store has of it decides, and nothing when the store does not have it any more.
 #[test]
 fn an_old_session_that_cannot_be_read_holds_up_no_commit() {
-    let mut world = a_session();
-    world.drain();
-    let text = world.transcripts[&transcript_of(ONE)].clone();
-    world.write(ONE, &(text + &moment(155)));
+    for is_stored in [true, false] {
+        let mut world = a_session();
+        world.drain();
+        let text = world.transcripts[&transcript_of(ONE)].clone();
+        world.write(ONE, &(text + &moment(155)));
+        world.unreadable.insert(transcript_of(ONE));
+        if !is_stored {
+            world.trees.clear();
+            world.ledger = Ledger::new();
+        }
+        world.made(&id(), 101, &["src/a.rs"]);
+        world.add(5, Body::Commit(commit(101, &id(), &[])));
+        world.drain();
+        assert!(world.queue.is_empty());
+        // What the store has did, so there is nothing to say.
+        assert_eq!(world.log.is_empty(), is_stored);
+        let expected = is_stored.then(|| "claude-code:one assisted files:1".to_string());
+        assert_eq!(world.links(), Vec::from_iter(expected));
+    }
+}
+
+// REQ-LINK-008 (DECISIONS D82): the event of a session is tried again, and the store has the session as it was. That is enough for a
+// commit only when it reaches past the commit: what the agent did in the same second can still be missing.
+#[test]
+fn a_last_capture_counts_only_when_it_reaches_past_the_commit() {
+    for (last, is_decided) in [(101, false), (102, true)] {
+        let mut world = a_session();
+        let text = header(ONE, None) + &edit(90, "src/a.rs") + &moment(last);
+        world.write(ONE, &text);
+        world.drain();
+        world.unreadable.insert(transcript_of(ONE));
+        world.add(2, Body::Session(session(170, ONE, Phase::End)));
+        world.made(&id(), 101, &["src/a.rs"]);
+        world.add(5, Body::Commit(commit(101, &id(), &[])));
+        world.drain();
+        assert!(world.has_event(2));
+        assert_eq!(world.has_event(5), !is_decided);
+        assert_eq!(world.links().len(), usize::from(is_decided));
+    }
+}
+
+// REQ-LINK-008 (DECISIONS D82): only a marker names the session, whose state is gone. Its file is found and says nothing, so the last
+// capture does.
+#[test]
+fn a_session_that_is_found_and_cannot_be_read_has_its_last_capture() {
+    let unreadable: fn(&mut World) = |world| {
+        world.unreadable.insert(transcript_of(ONE));
+    };
+    let missing: fn(&mut World) = |world| {
+        world.missing.insert(transcript_of(ONE));
+    };
+    for plant in [unreadable, missing] {
+        let mut world = a_session();
+        world.drain();
+        let state = (Directory::Sessions, key(ONE).id().clone());
+        assert!(world.states.remove(&state).is_some());
+        plant(&mut world);
+        world.made(&id(), 101, &["src/a.rs"]);
+        world.add(5, Body::Commit(commit(101, &id(), &[ONE])));
+        world.drain();
+        assert!(world.queue.is_empty());
+        let link = "claude-code:one agent env:claude-code files:1";
+        assert_eq!(world.links(), [link]);
+    }
+}
+
+// REQ-PRIV-004, REQ-LINK-008: the same when the transcript cannot be read either. The session's event is not tried while capture is
+// paused, so the commit is not decided without it, and nothing counts as a try.
+#[test]
+fn a_commit_waits_for_a_paused_session_that_cannot_be_read() {
+    let mut world = with_commit(&[]);
     world.unreadable.insert(transcript_of(ONE));
+    world.is_paused = true;
+    for _ in 0..5 {
+        world.drain();
+        assert!(world.has_event(1) && world.has_event(5));
+        assert_eq!(world.tries(&name(5)), 0);
+        world.now += DAY;
+    }
+    world.is_paused = false;
+    world.unreadable.clear();
+    world.drain();
+    assert!(world.queue.is_empty());
+    assert_eq!(world.links(), ["claude-code:one assisted files:1"]);
+}
+
+// REQ-NFR-004, REQ-LINK-008 (ARCHITECTURE section 5.2, "Decided again"): a commit waits for a sub-session of which only the marker of
+// another commit told. That it waits is known, so a drain without news does nothing for it.
+#[test]
+fn a_commit_that_waits_for_a_sub_session_costs_nothing() {
+    let sub = "claude-code:one.sub";
+    let mut world = a_session();
+    world.worktrees.push("/work/other".to_string());
+    world.write(ONE, &(header(ONE, None) + &moment(155)));
+    world.write(sub, &(header(sub, Some(ONE)) + &moment(90)));
+    world.made(&id(), 100, &[]);
+    let elsewhere = event::Commit {
+        worktree: path("/work/other"),
+        ..commit(100, &id(), &[sub])
+    };
+    world.add(4, Body::Commit(elsewhere));
+    world.drain();
+    world.add(5, Body::Commit(commit(100, &id(), &[])));
+    world.drain();
+    for _ in 0..2 {
+        assert!(world.has_event(4) && world.has_event(5));
+        (world.git, world.reads) = (0, Vec::new());
+        world.drain();
+        assert_eq!((world.git, world.reads.len()), (0, 0));
+    }
+}
+
+// REQ-NFR-004: what the store has of a session is asked only while commits are in the queue. Who started a session is asked only when a
+// commit would be decided again without it, and not for a commit that is new or that waits for a session of its own.
+#[test]
+fn nothing_is_asked_of_the_store_without_need() {
+    let mut world = World::new(200);
+    world.write(ONE, &(header(ONE, None) + &moment(90)));
+    world.add(1, Body::Session(session(80, ONE, Phase::Start)));
+    world.drain();
+    assert!(!world.has_event(1) && !world.asked_stored);
+    world.made(&id(), 100, &[]);
+    world.add(5, Body::Commit(commit(100, &id(), &[])));
+    for _ in 0..3 {
+        world.drain();
+        assert!(world.has_event(5) && world.asked_stored);
+        assert_eq!(world.asked_above, []);
+    }
+}
+
+// REQ-LINK-008 (ARCHITECTURE section 5.2, DECISIONS D82): the file of a sub-session is gone, and so is the one of the sub-session
+// that started it. The store knows whom it belongs to and what it wrote, so the commit gets its link.
+#[test]
+fn a_sub_session_whose_file_is_gone_gets_its_link() {
+    let (sub, deep) = ("claude-code:one.sub", "claude-code:one.sub.deep");
+    let mut world = a_session();
+    world.write(ONE, &(header(ONE, None) + &moment(155)));
+    world.write(sub, &(header(sub, Some(ONE)) + &moment(155)));
+    let wrote = edit(95, "src/a.rs") + &moment(155);
+    world.write(deep, &(header(deep, Some(sub)) + &wrote));
+    world.drain();
+    assert_eq!(world.trees.len(), 3);
+
+    for gone in [sub, deep] {
+        world.transcripts.remove(&transcript_of(gone));
+    }
     world.made(&id(), 101, &["src/a.rs"]);
     world.add(5, Body::Commit(commit(101, &id(), &[])));
     world.drain();
-    assert!(world.queue.is_empty() && world.links().is_empty());
+    let expected = "claude-code:one.sub.deep assisted files:1";
+    assert_eq!(world.links(), [expected]);
+}
+
+// REQ-LINK-008 (DECISIONS D82, D88): the last capture is for what cannot be read. A sub-session is gone for the family of `ONE`, because
+// the file of the one between them is gone, and it tells of itself. What it says now counts, and not what the store has from before.
+#[test]
+fn what_the_store_has_is_not_taken_for_what_a_file_says() {
+    let (sub, deep) = ("claude-code:one.sub", "claude-code:one.sub.deep");
+    let mut world = a_session();
+    world.write(ONE, &(header(ONE, None) + &moment(90)));
+    world.write(sub, &(header(sub, Some(ONE)) + &moment(90)));
+    world.write(deep, &(header(deep, Some(sub)) + &moment(90)));
+    world.drain();
+    assert_eq!(world.trees.len(), 3);
+
+    world.transcripts.remove(&transcript_of(sub));
+    let text = world.transcripts[&transcript_of(deep)].clone();
+    world.write(deep, &(text + &edit(95, "src/a.rs") + &moment(155)));
+    world.add(4, stopped(156, deep));
+    world.made(&id(), 101, &["src/a.rs"]);
+    world.add(5, Body::Commit(commit(101, &id(), &[])));
+    world.drain();
+    let expected = "claude-code:one.sub.deep assisted files:1";
+    assert_eq!(world.links(), [expected]);
+}
+
+// REQ-LINK-008, REQ-CAPTURE-009 (ARCHITECTURE section 5.2, "Decided again"): the same family, and the commit waits for the last one of
+// it. The round that decides the commit from what the store has reads the file for another commit. That is news for the first.
+#[test]
+fn what_another_commit_reads_is_news_for_one_that_has_the_last_capture() {
+    let (sub, deep) = ("claude-code:one.sub", "claude-code:one.sub.deep");
+    let mut world = World::new(200);
+    world.worktrees.push("/work/other".to_string());
+    world.write(ONE, &(header(ONE, None) + &moment(185)));
+    world.write(sub, &(header(sub, Some(ONE)) + &moment(185)));
+    world.write(deep, &(header(deep, Some(sub)) + &moment(90)));
+    world.add(1, Body::Session(session(185, ONE, Phase::End)));
+    world.made(&id(), 120, &[]);
+    let elsewhere = |at: u64| event::Commit {
+        worktree: path("/work/other"),
+        ..commit(at, &id(), &[deep])
+    };
+    world.add(2, Body::Commit(elsewhere(120)));
+    world.drain();
+    assert!(world.has_event(2) && world.trees.len() == 3);
+
+    world.transcripts.remove(&transcript_of(sub));
+    let text = world.transcripts[&transcript_of(deep)].clone();
+    world.write(deep, &(text + &moment(155)));
+    world.add(3, Body::Commit(commit(120, &id(), &[])));
+    world.drain();
+    assert_eq!(world.queue.len(), 0);
+}
+
+// REQ-LINK-008, REQ-CAPTURE-009 (ARCHITECTURE section 5.2, "Decided again"): the marker of a commit names a sub-session, and the commit
+// waits for the one that this started, whose turn ended. The event of the main session has all three captured. What the last one says
+// is news for the commit, which knows only the one in the middle.
+#[test]
+fn what_the_event_of_the_main_session_reads_is_news_for_those_in_the_middle() {
+    let (sub, deep) = ("claude-code:one.sub", "claude-code:one.sub.deep");
+    let mut world = World::new(200);
+    world.worktrees.push("/work/other".to_string());
+    world.write(ONE, &(header(ONE, None) + &moment(185)));
+    world.write(sub, &(header(sub, Some(ONE)) + &moment(155)));
+    world.write(deep, &(header(deep, Some(sub)) + &moment(90)));
+    world.add(1, stopped(95, deep));
+    world.made(&id(), 120, &[]);
+    let elsewhere = event::Commit {
+        worktree: path("/work/other"),
+        ..commit(120, &id(), &[sub])
+    };
+    world.add(2, Body::Commit(elsewhere));
+    world.drain();
+    assert!(world.has_event(2));
+
+    let text = world.transcripts[&transcript_of(deep)].clone();
+    world.write(deep, &(text + &moment(155)));
+    world.add(3, Body::Session(session(185, ONE, Phase::End)));
+    world.drain();
+    assert_eq!(world.queue.len(), 0);
+}
+
+// REQ-LINK-008 (ARCHITECTURE section 5.2): a commit was decided for the time being, and what it waited for is not known any more. No
+// news can come of it, so the next drain decides the commit for good.
+#[test]
+fn a_commit_that_waits_for_nothing_is_decided() {
+    let mut world = World::new(200);
+    world.write(ONE, &(header(ONE, None) + &moment(90)));
+    world.add(1, Body::Session(session(80, ONE, Phase::Start)));
+    world.made(&id(), 100, &[]);
+    world.add(5, Body::Commit(commit(100, &id(), &[])));
+    world.drain();
+    world.drain();
+    assert!(world.has_event(5));
+
+    world.states.clear();
+    world.drain();
+    assert!(world.queue.is_empty());
 }
 
 // REQ-PRIV-004, REQ-LINK-008: while capture is paused no event is tried, so nothing fails, and a commit waits with the session

@@ -3,10 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use register_core::drain::round::{LookAt, SearchFor, Searched};
-use register_core::drain::{Family, Fault, Looked, Refused, SubSessions};
+use register_core::drain::{Family, Fault, Looked, Refused, SessionFacts, SubSessions};
 use register_core::event::AbsolutePath;
 use register_core::ids::SessionKey;
 
+use super::above::{line, parent};
 use super::look::Looker;
 use super::places::{Child, Started, format_of, started};
 use super::search::{MAX_LOOKED, find};
@@ -43,10 +44,15 @@ impl Relative {
 }
 
 impl Relatives {
+    /// All of them, the session itself first.
+    fn all(&self) -> impl Iterator<Item = &Relative> {
+        let subs = self.subs.iter().map(|(_, sub)| sub);
+        [&self.main].into_iter().chain(subs)
+    }
+
     /// All the sessions.
     fn sessions(&self) -> impl Iterator<Item = &SessionKey> {
-        let subs = self.subs.iter().map(|(_, sub)| sub);
-        [&self.main].into_iter().chain(subs).map(|one| &one.session)
+        self.all().map(|one| &one.session)
     }
 }
 
@@ -68,8 +74,21 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
         let relatives: Vec<Relatives> = asks.iter().map(|ask| self.relatives(ask)).collect();
         let sessions = relatives.iter().flat_map(Relatives::sessions);
         self.prepare(sessions.chain(others.iter().copied()));
-        let asks = asks.iter().zip(&relatives);
-        asks.map(|(ask, relatives)| (ask.session.clone(), self.family(ask, relatives)))
+        // What is required comes first. Then the transcripts for which no round of this drain had room, of whichever family they are:
+        // an agent that writes on would have the room again and again.
+        let had_room = std::mem::take(&mut self.had_room);
+        let all = asks.iter().zip(&relatives);
+        for (ask, relatives) in all.clone().filter(|(ask, _)| ask.is_required) {
+            relatives.all().for_each(|one| drop(self.member(ask, one)));
+        }
+        for (ask, relatives) in all.clone() {
+            let new = relatives
+                .all()
+                .filter(|one| !had_room.contains(&one.session));
+            new.for_each(|one| drop(self.member(ask, one)));
+        }
+        self.had_room = had_room;
+        all.map(|(ask, relatives)| (ask.session.clone(), self.family(ask, relatives)))
             .collect()
     }
 
@@ -125,20 +144,6 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
                     family: Box::new(family),
                 };
                 searched.insert(search.session.clone(), found);
-            }
-        }
-        let directory = |session: &SessionKey| {
-            let ask = all.iter().find(|ask| ask.session == session);
-            ask.and_then(LookAt::directory)
-        };
-        for (session, family) in &mut families {
-            if matches!(
-                family.main,
-                Looked::Failed(Fault::Missing | Fault::Unreadable | Fault::Parts)
-                    | Looked::Refused(_)
-            ) && let Some(facts) = self.stored_facts(session, directory(session))
-            {
-                family.main = Looked::AsCaptured(facts);
             }
         }
         (families, searched)
@@ -244,17 +249,80 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
     /// Looks at everything that `ask` is about.
     fn family(&mut self, ask: &LookAt<'_>, relatives: &Relatives) -> Family {
         let main = self.member(ask, &relatives.main);
-        let mut subs = SubSessions::new();
-        // In the next round everything is asked again.
-        if matches!(main, Looked::NoRoom) {
-            return Family { main, subs };
-        }
+        let mut family = Family::alone(main);
         for (level, relative) in &relatives.subs {
             let looked = self.member(ask, relative);
-            subs.add(*level, relative.session.clone(), looked);
+            let session = relative.session.clone();
+            family.subs.add(*level, session, looked);
         }
-        (0..relatives.left_out).for_each(|_| subs.leave_out());
-        Family { main, subs }
+        (0..relatives.left_out).for_each(|_| family.subs.leave_out());
+        if self.has_commits {
+            family.stored = self.stored(ask, &family);
+            family.above = self.above_main(ask, &family.main);
+        }
+        family
+    }
+
+    /// What the store has of those of a family whose files cannot be used, or are gone.
+    fn stored(&mut self, ask: &LookAt<'_>, family: &Family) -> BTreeMap<SessionKey, SessionFacts> {
+        let is_of_no_use =
+            |looked: &Looked| matches!(looked, Looked::Failed(_) | Looked::Refused(_));
+        let mut wanted = BTreeSet::new();
+        if let Some(view) = &self.view {
+            wanted = view.below(&BTreeSet::from([ask.session]));
+        }
+        for (session, looked) in family.subs.iter() {
+            match is_of_no_use(looked) {
+                true => wanted.insert(session.clone()),
+                false => wanted.remove(session),
+            };
+        }
+        if is_of_no_use(&family.main) {
+            wanted.insert(ask.session.clone());
+        }
+        let wanted = wanted.into_iter();
+        let stored = wanted.filter_map(|session| {
+            let facts = self.stored_facts(&session, ask.directory())?;
+            Some((session, facts))
+        });
+        stored.collect()
+    }
+
+    /// The sessions above the main one of a family. Nearly always its transcript says that there is none.
+    fn above_main(&mut self, ask: &LookAt<'_>, main: &Looked) -> Vec<SessionKey> {
+        let parent = match main {
+            Looked::AsCaptured(facts) | Looked::Remembered(facts) | Looked::Read { facts, .. } => {
+                match facts.parent() {
+                    Some(parent) => parent.clone(),
+                    None => return Vec::new(),
+                }
+            }
+            Looked::Failed(_) => match self.parent(ask.session) {
+                Some(parent) => parent,
+                None => return Vec::new(),
+            },
+            _ => return Vec::new(),
+        };
+        let mut above = line(&parent, |session| self.parent(session));
+        above.insert(0, parent);
+        above
+    }
+
+    /// The sessions above each of these.
+    pub fn above_all(&mut self, asks: &[LookAt<'_>]) -> BTreeMap<SessionKey, Vec<SessionKey>> {
+        let asks = asks.iter();
+        let above = asks.map(|ask| {
+            let above = line(ask.session, |session| self.parent(session));
+            (ask.session.clone(), above)
+        });
+        above.collect()
+    }
+
+    /// The session that started one, by the files here, or by the ledger as far as it was read.
+    fn parent(&mut self, session: &SessionKey) -> Option<SessionKey> {
+        let here = parent(self.machine, self.around.layout, &mut self.places, session);
+        let state = self.view.as_ref().and_then(|view| view.state(session));
+        here.or_else(|| state?.parent().cloned())
     }
 
     fn member(&mut self, ask: &LookAt<'_>, relative: &Relative) -> Looked {

@@ -17,21 +17,17 @@ impl Round {
     /// The sessions of a decision: the candidates and those that they started.
     fn members<'r>(&'r self, candidates: &'r Candidates) -> BTreeMap<SessionKey, Member<'r>> {
         let mut members = BTreeMap::new();
-        for main in &candidates.sessions {
-            let Some(family) = self.families.get(main) else {
-                continue;
-            };
+        let families = candidates.sessions.iter();
+        let families = families.filter_map(|main| Some((main, self.families.get(main)?)));
+        for (main, family) in families.clone() {
             for (session, looked) in family.members(main) {
-                // Only an event says that a session is open, and most sub-sessions have none.
-                let state = self.states.get(session);
-                let is_open = state.is_some_and(SessionState::is_open);
-                let is_begun = *looked == Looked::Refused(Refused::Begun);
-                let is_unread = is_begun
-                    || looked.failed().is_some()
-                    || self.carried.failed.contains_key(session);
+                let facts = family.facts_of(session, looked);
+                // The last capture says how far the session had come.
+                let is_unread = facts.is_none()
+                    && (*looked == Looked::Refused(Refused::Begun) || looked.failed().is_some());
                 let member = Member {
-                    facts: looked.facts(),
-                    presence: match (is_open, is_unread) {
+                    facts,
+                    presence: match (self.is_open(session), is_unread) {
                         (false, _) => Presence::Closed,
                         (true, false) => Presence::Open,
                         (true, true) => Presence::Unread,
@@ -40,7 +36,26 @@ impl Round {
                 members.entry(session.clone()).or_insert(member);
             }
         }
+        // One that is gone for one family can have been found by another, which knows what its file says.
+        for (main, family) in families {
+            for (session, facts) in family.gone(main) {
+                let member = Member {
+                    facts: Some(facts),
+                    presence: match self.is_open(session) {
+                        false => Presence::Closed,
+                        true => Presence::Open,
+                    },
+                };
+                members.entry(session.clone()).or_insert(member);
+            }
+        }
         members
+    }
+
+    /// Only an event says that a session is open, and most sub-sessions have none.
+    fn is_open(&self, session: &SessionKey) -> bool {
+        let state = self.states.get(session);
+        state.is_some_and(SessionState::is_open)
     }
 
     /// Whether the user wants no record of the session. The decision knows it all the same: a marker that names it must not
@@ -98,6 +113,8 @@ impl Weighed<'_> {
             asked: BTreeMap::new(),
         };
         let mut temporary = Vec::new();
+        // Before the links bring more sessions to capture.
+        let asked = round.asked();
         for case in self.cases {
             let failed = Err(Fault::Git);
             let history = match histories.get(&case.name).unwrap_or(&failed) {
@@ -107,6 +124,10 @@ impl Weighed<'_> {
                     continue;
                 }
             };
+            if let Some(kind) = round.missing(&case, &asked, Some(history.time)) {
+                round.leave_without(&case, kind);
+                continue;
+            }
             let members = round.members(&case.candidates);
             let decided = decide(&case.event, history, &round.worktrees, &members, round.now);
             let Ok(Decided {
@@ -198,8 +219,9 @@ impl Round {
     fn linked_families(&self, candidates: &Candidates, links: &[Link]) -> Vec<SessionKey> {
         let is_linked = |main: &&SessionKey| {
             self.families.get(*main).is_some_and(|family| {
-                let mut members = family.members(main);
-                members.any(|(session, _)| links.iter().any(|link| link.session() == session))
+                let members = family.members(main).map(|(session, _)| session);
+                let mut members = members.chain(family.gone(main).map(|(session, _)| session));
+                members.any(|session| links.iter().any(|link| link.session() == session))
             })
         };
         let candidates = candidates.sessions.iter();
