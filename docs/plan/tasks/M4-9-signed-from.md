@@ -44,3 +44,8 @@ Must not change: `crates/cli/src/sync/**`, `crates/host/src/store_io/sign.rs`, `
 
 ## Out of scope
 An end of the time of signing; more than one such commit for a remote; a date or a list of keys in the place of a commit; a command that sets the key; `check` itself (M5-5).
+
+## After M4-7: a ledger with a joined history (2026-12-28, the architect's decision)
+`--restore` can now join a new start that nobody signed with the signed ledger of before (two parents). `verify` then offers `signedFrom` for the unsigned commit, which would wave through a history that was started anew without a key.
+**Rule.** The command is offered for a remote only when every signed commit of its history follows the commit that the command would name (has it as an ancestor), so that nothing signed stands beside or before what is left out. This is rule 8 made exact for a history that is not a line. Otherwise the text says what it says today when the command is not offered: who published it is the question (word it so that it is true for a commit beside the signed ones too, not only "after").
+Tests first: the joined case with real Git and keys of the test's own directory (the shape that `crates/cli/tests/cli/sync/signing/joined.rs` makes); a property over generated histories with merges in the core, computed another way in the test. Nothing else changes: what `verify` passes and fails is as before, and so is `signedFrom` itself.
