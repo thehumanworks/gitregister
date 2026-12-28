@@ -13,7 +13,7 @@ REQ-STORE-007 (a crash or a second writer never loses what was reported), REQ-IN
 ## Design
 ARCHITECTURE §5.1 "Leftovers", "Packing", "The order of `repair`"; §5.6 for what a purge says. Fixed:
 1. No writer removes `gc.pid`. `repair` runs its `gc` also when a `gc.pid` is all that is there; when Git refuses, `repair` says so with the words it has for a store without locks; nobody removes the file, `repair --nothing-running` neither (D89 point 3; the section "After round 7" below). `gc.pid.lock` goes when older than one hour (with locks), and only with `--nothing-running` without them.
-2. The store's own `config` gets `gc.pruneExpire=never` and `gc.packRefs=false`: when the store is made, and by `init` and `repair` in a store that lacks them. gitregister's own `gc` passes `gc.packRefs=true` and its pruning on the command line: two weeks with locks, none without (but for `--nothing-running`). D27 stays: no command of ours reads these keys.
+2. The store's own `config` gets the six keys of §5.1, "Packing": when the store is made, and by `init` and `repair` in a store that lacks them. gitregister's own `gc` passes `gc.packRefs=true` and its pruning on the command line: two weeks with locks, none without (but for `--nothing-running`). D27 stays: no command of ours reads these keys.
 3. The drain packs nothing while a pack without its index is there, of any age (M7-5 item 63).
 4. `repair`: events back and the drain first; then one hold of the lock for leftovers, completion, packing, the look and the answer.
 5. A purge whose `gc` Git refuses because of a `gc.pid` stays open and names it.
@@ -21,7 +21,7 @@ The implementer's choice: where the keys are written, and how the stand-in for a
 
 ## After round 2 of the model (2026-12-27, DECISIONS D76)
 1. `gc.pid.lock` is left to Git like `gc.pid`: only `repair --nothing-running` removes it; `repair` and `doctor` name it. (Design 1 said one hour.)
-2. A drain that is about to pack first writes the two keys into a store that lacks them and gives a pack without its index its index; nobody packs, `repair` neither, while a pack is there that could get no index. (Design 3 said that the drain packs nothing beside any such pack.)
+2. A drain that is about to pack first writes the six keys into a store that lacks one of them and gives a pack without its index its index; nobody packs, `repair` neither, while a pack is there that could get no index. (Design 3 said that the drain packs nothing beside any such pack.)
 3. The keys are written by reading `config`, changing it and replacing it whole by a rename, not by `git config`; a `config.lock` that stays is named by `doctor` and removed by `repair --nothing-running`.
 4. `doctor` names a remote whose merge was cut short (the store's copy of its ledger has a record that the ledger lacks: a comparison of the two trees, because `repair`'s own drain can have moved the ledger; corrected after round 3 of the model), and `repair` ends that merge from the store alone, through step 4 of §5.5 as if the copy had just been fetched: the file of §5.6 first for a tombstone and for records that come back, then the ledger, then the removal; `trusted` does not move, and the remote stays in the file (changed on 2026-12-27, DECISIONS D78 point 7, which decides M7-5 item 68; the routine is the one that `M4-7` gives `fetch` and `sync`, so this point is built after it or with it). `repair`'s last look is a listing of the leftovers and of such remotes, not a second check of the store.
 5. With `--nothing-running`, `repair`'s drain already removes Git's stale lock files (`*.lock` under `refs/register/`, `packed-refs.lock`, `packed-refs.new`), so that one run is enough without locks. Never `register/lock`: it stays in place (D26), or two programs can each have "the lock" (corrected after round 3 of the model; an earlier wording said "a stale `lock` file").
@@ -47,7 +47,7 @@ Must not change: the plan of refs in `crates/core/src/plan/` (rule 5 of D72 is `
 ## Acceptance
 1. The four traces beside a person's gc as tests that are red before the change, with both Gits where the trace needs the older one.
 2. The test `after_a_killed_gc_the_store_is_packed_again` (`crates/cli/tests/cli/repair.rs`) now expects that Git takes `gc.pid` over or refuses, and that nothing of ours removes it; the `gc.pid.lock` that it plants is left and named by plain `repair`, with locks as well.
-3. A store made before this packet gets the two keys from `init`, from `repair` and from a drain that is about to pack (also when its `gc --auto` then has nothing to do); a test reads them with `git config --file`.
+3. A store made before this packet gets the six keys from `init`, from `repair` and from a drain that is about to pack (also when its `gc --auto` then has nothing to do); a test reads them with `git config --file`.
 4. `repair` after a writer that was killed while `repair` drained names what that writer left, or removes it; it never says "in order" over it.
 5. By hand, in a repository under `mktemp -d`, with both Gits: a real `git gc` in the store beside an `import`, a drain and a `repair`, 40 rounds each; the store verifies after each.
 6. `scripts/gate fast` passes.
@@ -58,8 +58,17 @@ Must not change: the plan of refs in `crates/core/src/plan/` (rule 5 of D72 is `
 3. `a_killed_drain_is_not_in_the_way_when_nothing_is_running`: one run is still enough, and it now takes the 10 seconds of the wait, so the test needs the clock of `drain/announce.rs`.
 4. gitregister's own `gc` has `gc.packRefs=false` for the two that `repair --nothing-running` runs without locks.
 
-## After round 7b of the model `store` (2026-12-28, DECISIONS D96 points 9 and 10)
-Not before round 7c of the model has it as its text: beside the two keys of D72 the store's own `config` gets `repack.packKeptObjects=true` and `gc.bigPackThreshold=0`, written where the other two are written, so that a `git gc` that a person types in the store leaves out nothing by name (trials `pp32.py`, `pp39.py` of the round). What a drain packs with, and the empty files that go before a write, are packet `M3-23`.
+## After round 7c of the model (2026-12-28): six keys (DECISIONS D96 point 10, D102)
+The store's own `config` gets four keys beside the two of D72: `repack.packKeptObjects=true`, `gc.bigPackThreshold=0`, `gc.auto=0` and `maintenance.strategy=gc`. They are written where the two are written, all in one replacement of the file. A store that lacks any of the six gets all of them, from `init`, from `repair` and from a drain that is about to pack. Where none is missing nothing is written. Other lines of the file stay as they are.
+New tests, both Gits, in `crates/cli/tests/cli/repair.rs`:
+
+| Test | What it holds |
+|---|---|
+| `a_persons_git_keeps_the_last_whole_copy` | `WhatIsNeededIsNeverDeleted` beside a damaged copy in a pack and a whole loose one: `git gc`, that beside a `.keep`, that with `gc.bigPackThreshold` in the person's own configuration, `git gc --auto`, `git maintenance run` with and without `--auto`, a typed `git fetch`. Without the key that it is for each case has to fail. |
+| `a_store_that_lacks_one_key_gets_it` | each key taken out in turn; the other lines of the file stay |
+| `a_persons_maintenance_packs_no_refs` | rule 4 of D72 with `git maintenance run` of the newer Git |
+
+`git maintenance register`, typed in the store, leaves our six keys as they are and adds `maintenance.auto=false` (tried with both Gits, second pass), so a machine with scheduled maintenance keeps the whole copy too.
 
 ## Out of scope
 Rule 5 (`M2-10`). `scrub` (its packet gives a pack its index as `purge` does). The documentation of what not to type in the store (M7-3).

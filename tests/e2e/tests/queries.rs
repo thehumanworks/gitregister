@@ -5,6 +5,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use e2e::transport::with_each_git;
 use e2e::{
     Format, Json, Repo, Sandbox, Started, Store, Transcript, fake, link_record, session_id,
     void_record,
@@ -572,6 +573,87 @@ fn queries_of_an_empty_register() {
     }
     let run = repo.register(&["transcript", SESSION]);
     run.refused(2).says(SESSION);
+}
+
+// REQ-QUERY-001, REQ-QUERY-005, REQ-LINK-009, REQ-LINEAGE-002, REQ-INST-005: in a repository that was just made a person would
+// look for a mistake in the name. It says that there is no commit, and only where that is so.
+#[test]
+fn a_name_on_a_branch_without_a_commit() {
+    const NONE_YET: &str = " There is no commit on this branch yet.\n";
+    with_each_git(|git| {
+        let sandbox = Sandbox::plain(git);
+        for format in [Format::Sha1, Format::Sha256] {
+            let repo = sandbox.empty_repo(&format!("{format:?}"), format);
+            repo.register(&["init"]).ok();
+            // Of each command what it refuses there, and with what name it refuses it where there are commits.
+            let commands = |name: &'static str| {
+                [
+                    vec!["show", name],
+                    vec!["show", "--json", name],
+                    vec!["link", name, SESSION],
+                    vec!["unlink", name, SESSION],
+                    vec!["resolve", name],
+                    vec!["resolve", "--write", name],
+                    vec!["sessions", name],
+                    vec!["sessions", name, "--path", "f"],
+                    vec!["blame", name, "f"],
+                ]
+            };
+            let ranges = |name: &'static str| {
+                let export = ["export", "--format", "agent-trace", name];
+                [vec!["stats", name], export.to_vec()]
+            };
+            let refused = |args: &[&str], is_unborn: bool| {
+                let run = repo.register(args);
+                run.status(2);
+                // Every one of them names what was typed, and the reason stands after it.
+                let name = args.iter().find(|arg| arg.starts_with(['H', 'n'])).unwrap();
+                run.says(&format!("'{name}'"));
+                let is_said = match args.contains(&"--json") {
+                    true => run.json().at("error").text().ends_with(NONE_YET.trim_end()),
+                    false => run.err().ends_with(NONE_YET),
+                };
+                assert_eq!(is_said, is_unborn, "{args:?}: {}", run.all());
+                let times = run.err().matches("no commit on this branch").count();
+                assert_eq!(times, usize::from(is_unborn), "{args:?}");
+            };
+            let all_refused = |is_unborn: bool| {
+                for name in ["nope", "HEAD~7", "nope..HEAD", "HEAD~7..HEAD"] {
+                    let takes_range = |args: &Vec<&str>| {
+                        !name.contains("..") || !["link", "unlink", "blame"].contains(&args[0])
+                    };
+                    for args in commands(name).iter().filter(|args| takes_range(args)) {
+                        refused(args, is_unborn);
+                    }
+                    for args in ranges(name) {
+                        refused(&args, is_unborn);
+                    }
+                }
+            };
+            all_refused(true);
+            for args in commands("HEAD") {
+                refused(&args, true);
+            }
+            let records = repo.store().records("links");
+            assert!(records.is_empty(), "{records:?}");
+
+            repo.commit("One");
+            all_refused(false);
+            for args in [["show", "HEAD"], ["sessions", "HEAD"], ["resolve", "HEAD"]] {
+                repo.register(&args).ok().hides("no commit on this branch");
+            }
+
+            // Another branch has commits and this one has none.
+            repo.git(&["checkout", "-q", "--orphan", "new"]);
+            all_refused(true);
+            repo.register(&["show", "main"]).ok();
+
+            // A branch whose ref is damaged has commits that nobody finds.
+            repo.git(&["checkout", "-q", "main"]);
+            std::fs::write(repo.git_dir().join("refs/heads/main"), "").unwrap();
+            refused(&["show", "HEAD"], false);
+        }
+    });
 }
 
 // ------------------------------------------------------------------------------------------------------ transcript

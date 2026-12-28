@@ -4,11 +4,11 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::process::Command;
 
+use register_core::hashed::Hashed;
 use register_core::ids::CommitId;
 use register_core::plan::StorePlan;
 use register_host::Leftover::*;
 use register_host::{Applied, Host, Layout, Limits, Locked, Store, StoreError};
-use register_kernel::redact::Redacted;
 
 use crate::apply::leftovers;
 use crate::make::{adding, entry, link, redacted, session, snapshot, void};
@@ -19,7 +19,7 @@ use crate::{Fixture, host, moves, session_head};
 fn plan<'a>(
     base: Option<CommitId>,
     old: [Option<CommitId>; 3],
-    texts: &'a [Redacted; 2],
+    texts: &'a [Hashed; 2],
 ) -> StorePlan<'a> {
     let [one, two, three] = [1, 2, 3].map(session);
     let new = snapshot(&one, 5, &texts[0]);
@@ -38,11 +38,7 @@ fn plan<'a>(
 }
 
 /// Reads the store and plans, like a command that is started anew.
-fn plan_again<'a>(
-    host: &mut impl Host,
-    layout: &Layout,
-    texts: &'a [Redacted; 2],
-) -> StorePlan<'a> {
+fn plan_again<'a>(host: &mut impl Host, layout: &Layout, texts: &'a [Hashed; 2]) -> StorePlan<'a> {
     let base = Store::new(host, layout, Limits::default())
         .ledger_head()
         .unwrap();
