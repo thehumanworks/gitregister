@@ -69,6 +69,11 @@ impl TempRef {
         Some(TempRef { run, session })
     }
 
+    /// The session whose new commit it holds, or none for the ledger.
+    pub fn session(&self) -> Option<&SessionId> {
+        self.session.as_ref()
+    }
+
     /// The attempt that made it.
     pub fn run(&self) -> Run {
         self.run

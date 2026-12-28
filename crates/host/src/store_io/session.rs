@@ -186,8 +186,17 @@ impl<H: Host> Store<'_, H> {
         let Some(commit) = self.resolve(&name)? else {
             return Ok(None);
         };
-        let (object, top) = self.commit_and_tree(&commit)?;
-        let files = self.files_below(&commit, &top, self.limits.session_files)?;
+        self.read_session_at(session, &commit).map(Some)
+    }
+
+    /// The same for the session in this commit, whatever leads to it. No transcript is read.
+    pub fn read_session_at(
+        &mut self,
+        session: &SessionKey,
+        commit: &CommitId,
+    ) -> Result<SessionManifests, StoreError> {
+        let (object, top) = self.commit_and_tree(commit)?;
+        let files = self.files_below(commit, &top, self.limits.session_files)?;
         let refuse = |error| {
             let commit = commit.clone();
             StoreError::Session { commit, error }
@@ -221,16 +230,7 @@ impl<H: Host> Store<'_, H> {
             .filter_map(|(path, ..)| Some((*path, contents.next()?)))
             .collect();
 
-        build(
-            session,
-            &commit,
-            &top,
-            &files,
-            &contents,
-            text,
-            Sizes::Found,
-        )
-        .map(Some)
+        build(session, commit, &top, &files, &contents, text, Sizes::Found)
     }
 
     /// The transcript of a snapshot, checked against its manifest, or none when the tree does not hold that snapshot. No
@@ -266,12 +266,26 @@ impl<H: Host> Store<'_, H> {
         let Some(manifests) = self.read_session(session)? else {
             return Ok(None);
         };
-        // One that is too large is refused before any is read.
+        self.check_transcript_sizes(&manifests)?;
+        self.read_content(manifests, chosen).map(Some)
+    }
+
+    /// Refuses a session with a transcript that is larger than one may be. None is read.
+    pub fn check_transcript_sizes(&self, manifests: &SessionManifests) -> Result<(), StoreError> {
         let limit = self.limits.transcript_bytes;
         let mut large = manifests.transcripts.iter();
-        if let Some((id, _)) = large.find(|(_, blob)| blob.size > limit) {
-            return Err(manifests.refuse(id, SessionTreeProblem::TooLarge));
+        match large.find(|(_, blob)| blob.size > limit) {
+            Some((id, _)) => Err(manifests.refuse(id, SessionTreeProblem::TooLarge)),
+            None => Ok(()),
         }
+    }
+
+    /// Reads every transcript of a session and compares it with its manifest. That of the snapshot `chosen` is kept.
+    pub fn read_content(
+        &mut self,
+        manifests: SessionManifests,
+        chosen: Option<&SnapshotId>,
+    ) -> Result<SessionContent, StoreError> {
         let mut transcript = None;
         // One at a time, because each can be large.
         for id in manifests.snapshots() {
@@ -280,10 +294,10 @@ impl<H: Host> Store<'_, H> {
                 transcript = content;
             }
         }
-        Ok(Some(SessionContent {
+        Ok(SessionContent {
             manifests,
             transcript,
-        }))
+        })
     }
 }
 

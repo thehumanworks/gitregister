@@ -237,6 +237,7 @@ fn accept(pair: &Pair) -> Received {
         is_dry: false,
         limits: Limits::default(),
         program: "gitregister",
+        before: None,
     };
     let origin = RemoteName::new("origin").unwrap();
     let layout = pair.here.layout();

@@ -3,31 +3,31 @@
 //! It prints a whole transcript or nothing (ARCHITECTURE section 7.5). What the ledger knows of a session without one is
 //! what `show` and `sessions` print.
 
+mod bring;
+mod fetch;
+mod judged;
 mod missing;
+mod page;
 
-use register_adapters::{AdapterError, Links};
 use register_core::ids::{CommitId, SessionKey, SnapshotId};
 use register_core::ledger::Ledger;
-use register_core::query::{
-    Current, Standing, removed_at, session_facts, showing, started_sessions,
-};
-use register_core::record::Manifest;
+use register_core::query::{Current, Standing, removed_at, session_facts, showing};
 use register_core::session_tree::SessionTreeProblem;
 use register_host::{Host, Layout, SessionContent, StoreError};
-use register_render::{Kinds, Session};
+use register_render::Kinds;
 
 use crate::advice;
-use crate::content::{has_records_of_any_session, read};
+use crate::content::{has_records_of_any_session, older_in};
 use crate::machine::Machine;
-use crate::named::{self, short, whole_ledger};
-use crate::output::{Answer, Form, Page};
+use crate::named::{self, whole_ledger};
+use crate::output::{Answer, Form};
 use crate::place::{enter_store, open};
-use crate::view::UNKNOWN_CLASSES;
 use crate::words::repeated;
 
 use missing::{
     Missing, all_scrubbed, damaged, never_captured, newer, not_here, purged, scrubbed_one,
 };
+use page::{State, page};
 
 /// How often the store is read again when somebody wrote meanwhile.
 const MAX_RESTARTS: usize = 3;
@@ -42,6 +42,8 @@ pub struct Asked<'a> {
     pub kinds: Kinds,
     /// A snapshot ID, or the start of one.
     pub snapshot: Option<&'a str>,
+    /// Whether remotes are asked for a transcript that is not here.
+    pub fetch: bool,
 }
 
 /// What the ledger has of a session.
@@ -58,76 +60,185 @@ struct Known {
 /// What there is to show.
 enum Chosen {
     Shown(Current),
+    /// Nothing says that the session was captured.
+    Unknown,
+    /// The ledger says why there is none.
     Nothing(Missing),
+}
+
+/// What this clone has to say, and what it lacks.
+struct Found {
+    answer: Answer,
+    /// None when a remote could add nothing: the transcript is printed, or the ledger says why there is none.
+    lacks: Option<Lacks>,
+}
+
+/// A state of a session that a remote may have.
+struct Lacks {
+    session: SessionKey,
+    /// Whether a record here says that the session was captured.
+    is_captured: bool,
+    /// Whether an older state is here.
+    has_older: bool,
+}
+
+impl Found {
+    /// What needs no remote.
+    fn whole(answer: Answer) -> Found {
+        Found {
+            answer,
+            lacks: None,
+        }
+    }
 }
 
 /// The answer of `gitregister transcript`.
 pub fn run(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Answer {
-    find(machine, asked, program).unwrap_or_else(Answer::failed)
+    whole(machine, asked, program).unwrap_or_else(Answer::failed)
 }
 
-fn find(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Result<Answer, String> {
+/// The same from this clone alone: no remote is asked, and none is named.
+pub fn here(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Answer {
+    let found = enter_store(machine, program)
+        .and_then(|layout| find(machine, &layout, asked, program))
+        .map(|found| found.answer);
+    found.unwrap_or_else(Answer::failed)
+}
+
+fn whole(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Result<Answer, String> {
     let layout = enter_store(machine, program)?;
+    let found = find(machine, &layout, asked, program)?;
+    let Some(lacks) = found.lacks else {
+        return Ok(found.answer);
+    };
+    if asked.fetch {
+        return fetch::fetch(machine, &layout, asked, lacks, program);
+    }
+    if lacks.has_older || !lacks.is_captured {
+        return Ok(found.answer);
+    }
+    // Without the option no command uses the network for a transcript. It says who may have it.
+    let elsewhere = fetch::who_has_it(machine, &layout, &lacks, asked, program)?;
+    Ok(elsewhere.unwrap_or(found.answer))
+}
+
+/// Looks in this clone alone.
+fn find(
+    machine: &mut impl Machine,
+    layout: &Layout,
+    asked: &Asked<'_>,
+    program: &str,
+) -> Result<Found, String> {
     let of_store = |error| advice::of_store(&error, program);
     let name = named::parse(asked.session, program)?;
     let mut restarts = 0;
     loop {
-        let head = open(machine, &layout).ledger_head().map_err(of_store)?;
+        let head = open(machine, layout).ledger_head().map_err(of_store)?;
         let Some(head) = head else {
             let key = name.among(&Ledger::new(), program)?;
-            return Ok(never_captured(&key, program).answer(&key));
+            return Ok(unknown(key, program));
         };
-        let whole = whole_ledger(&mut open(machine, &layout), &head).map_err(of_store)?;
+        let whole = whole_ledger(&mut open(machine, layout), &head).map_err(of_store)?;
         let key = match &whole {
             Some(ledger) => name.among(ledger, program)?,
-            None => name.among_captured(machine, &layout, &head, program)?,
+            None => name.among_captured(machine, layout, &head, program)?,
         };
-        let known = known(machine, &layout, &head, whole, &key).map_err(of_store)?;
+        let known = known(machine, layout, &head, whole, &key).map_err(of_store)?;
         let current = match choose(&known.ledger, &key, asked.snapshot, program)? {
             Chosen::Shown(current) => current,
-            Chosen::Nothing(missing) => return Ok(missing.answer(&key)),
+            Chosen::Unknown => return Ok(unknown(key, program)),
+            Chosen::Nothing(missing) => return Ok(Found::whole(missing.answer(&key))),
         };
-        let content = open(machine, &layout).read_session_content(&key, Some(&current.shown));
+        let content = open(machine, layout).read_shown_content(&key, &current.shown);
         let content = match content {
-            Err(StoreError::Session { error, .. })
-                if error.problem == SessionTreeProblem::Newer =>
-            {
-                return Ok(newer(&key).answer(&key));
-            }
-            Err(
-                error @ (StoreError::Session { .. }
-                | StoreError::SessionCommit { .. }
-                | StoreError::TooLarge { .. }
-                | StoreError::Damaged { .. }),
-            ) => {
-                let why = advice::of_unreadable_store(&error, &layout, program);
-                return Ok(damaged(&key, &why).answer(&key));
+            Err(error) if error.is_about_content() => {
+                let missing = unreadable(&key, &error, layout, program);
+                return Ok(Found::whole(missing.answer(&key)));
             }
             content => content.map_err(of_store)?,
         };
-        let content = content.and_then(|content| {
-            let manifest = content.tree().manifest(&current.shown)?.clone();
-            content.transcript()?;
-            Some((manifest, content))
-        });
         if content.is_none() && restarts < MAX_RESTARTS {
             // A capture that replaced the snapshot meanwhile makes it look as if it had never been here.
-            let now = open(machine, &layout).ledger_head().map_err(of_store)?;
+            let now = open(machine, layout).ledger_head().map_err(of_store)?;
             if now.as_ref() != Some(&head) {
                 restarts += 1;
                 continue;
             }
         }
-        let Some((manifest, content)) = content else {
-            return Ok(not_here(&key, program).answer(&key));
+        let (content, state) = match content {
+            Some(content) => (
+                Some((current.shown.clone(), content)),
+                State::Current(&current),
+            ),
+            // Who names a snapshot gets no other.
+            None if asked.snapshot.is_some() => (None, State::Older),
+            None => {
+                let older = older(machine, layout, &known.ledger, &key).map_err(of_store)?;
+                (older, State::Older)
+            }
         };
-        return Ok(
-            match page(asked, &key, &known, &current, manifest, content, program) {
-                Ok(answer) => answer,
-                Err(missing) => missing.answer(&key),
-            },
-        );
+        let lacks = |has_older| Lacks {
+            session: key.clone(),
+            is_captured: true,
+            has_older,
+        };
+        let content = content.and_then(|(shown, content)| {
+            let manifest = content.tree().manifest(&shown)?.clone();
+            Some((manifest, content))
+        });
+        let Some((manifest, content)) = content else {
+            return Ok(Found {
+                answer: not_here(&key, program).answer(&key),
+                lacks: Some(lacks(false)),
+            });
+        };
+        let page = page(asked, &key, &known, &state, manifest, content, program);
+        return Ok(Found {
+            lacks: matches!(state, State::Older).then(|| lacks(page.is_ok())),
+            answer: page.unwrap_or_else(|missing| missing.answer(&key)),
+        });
     }
+}
+
+/// A session that no record here says was captured. A remote whose ledger was not fetched since can know better.
+fn unknown(session: SessionKey, program: &str) -> Found {
+    Found {
+        answer: never_captured(&session, program).answer(&session),
+        lacks: Some(Lacks {
+            session,
+            is_captured: false,
+            has_older: false,
+        }),
+    }
+}
+
+/// Why a transcript that is here cannot be read.
+fn unreadable(key: &SessionKey, error: &StoreError, layout: &Layout, program: &str) -> Missing {
+    match error {
+        StoreError::Session { error, .. } if error.problem == SessionTreeProblem::Newer => {
+            newer(key)
+        }
+        error => damaged(key, &advice::of_unreadable_store(error, layout, program)),
+    }
+}
+
+/// The older state of a session that this clone captured, when the current one is not here (FORMATS section 3.3).
+fn older(
+    machine: &mut impl Machine,
+    layout: &Layout,
+    ledger: &Ledger,
+    key: &SessionKey,
+) -> Result<Option<(SnapshotId, SessionContent)>, StoreError> {
+    let mut store = open(machine, layout);
+    let Some(held) = store.read_session(key)? else {
+        return Ok(None);
+    };
+    let Some(older) = older_in(ledger, &held) else {
+        return Ok(None);
+    };
+    let id = older.snapshot_id().clone();
+    let content = store.read_content(held, Some(&id))?;
+    Ok(Some((id, content)))
 }
 
 /// What the ledger has of the session. The links of a session are among those of all commits, so they are known only from
@@ -182,7 +293,7 @@ fn choose(
     let (current, scrubbed) = match facts.standing {
         Standing::Purged { at } => return Ok(Chosen::Nothing(purged(key, at, program))),
         Standing::NeverCaptured if facts.newer_format => return Ok(Chosen::Nothing(newer(key))),
-        Standing::NeverCaptured => return Ok(Chosen::Nothing(never_captured(key, program))),
+        Standing::NeverCaptured => return Ok(Chosen::Unknown),
         Standing::NoSnapshot { scrubbed } => (None, scrubbed),
         Standing::Current(current) => {
             let scrubbed = current.scrubbed.clone();
@@ -229,96 +340,4 @@ fn choose(
             key.as_str()
         )),
     }
-}
-
-/// The answer with the whole session, unless what is stored cannot be read.
-fn page(
-    asked: &Asked<'_>,
-    session: &SessionKey,
-    known: &Known,
-    current: &Current,
-    manifest: Manifest,
-    content: SessionContent,
-    program: &str,
-) -> Result<Answer, Missing> {
-    let key = session.as_str();
-    if !current.is_described_by(&manifest) {
-        let why = format!(
-            "The ledger does not describe the manifest that is stored here. Run '{program} doctor' to check the register."
-        );
-        return Err(damaged(session, &why));
-    }
-    // It is read here once, so that nothing is printed of one that cannot be read.
-    match read(&manifest, content.transcript().unwrap_or_default()) {
-        Ok(_) => {}
-        Err(AdapterError::UnsupportedFormat | AdapterError::Newer) => return Err(newer(session)),
-        Err(error) => {
-            let why = format!("{error}. Run '{program} doctor' to check the register.");
-            return Err(damaged(session, &why));
-        }
-    }
-    let mut notes = Vec::new();
-    if current.diverged() {
-        let others = current.others.iter();
-        let others: Vec<String> = others
-            .map(|id| format!("--snapshot {}", short(id.as_str())))
-            .collect();
-        notes.push(format!(
-            "{key} has diverged: this is snapshot {}. Print the others with {}.",
-            short(current.shown.as_str()),
-            others.join(" or ")
-        ));
-    }
-    let links = known.links.clone();
-    let is_part = known.has_newer_links;
-    // Without the links the ledger was not read whole. The JSON form does not say it, and it takes a look at every session.
-    let is_counted = links.is_some() && !matches!(asked.form, Form::Json);
-    let started = is_counted.then(|| {
-        let started = started_sessions(&known.ledger);
-        started.get(session).copied().unwrap_or_default()
-    });
-    // Any session can be one that this one started, so a record of a newer format about any can change the count.
-    if known.may_be_incomplete || (is_counted && known.ledger.unknown_format() > 0) {
-        notes.push(UNKNOWN_CLASSES.to_string());
-    }
-    let page = written(
-        manifest,
-        links,
-        is_part,
-        content,
-        asked.form,
-        asked.kinds,
-        started,
-    );
-    Ok(Answer {
-        page: Some(page),
-        notes,
-        ..Answer::done(Vec::new())
-    })
-}
-
-/// The page. `is_part` says that `links` may not be all, and `started` how many sessions this one started, if that is known.
-fn written(
-    manifest: Manifest,
-    links: Option<Vec<CommitId>>,
-    is_part: bool,
-    content: SessionContent,
-    form: Form,
-    kinds: Kinds,
-    started: Option<u64>,
-) -> Page {
-    Box::new(move |sheet| {
-        let session = Session {
-            manifest: &manifest,
-            links: match &links {
-                Some(links) if is_part => Links::Part(links),
-                Some(links) => Links::Whole(links),
-                None => Links::NotRead,
-            },
-        };
-        // The same bytes were read before, to know that they can be.
-        let entries = read(&manifest, content.transcript().unwrap_or_default());
-        let entries = entries.map_err(|_| std::fmt::Error)?;
-        sheet.session(form, &session, entries, kinds, started)
-    })
 }

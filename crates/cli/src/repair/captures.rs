@@ -77,7 +77,10 @@ pub fn steps(machine: &mut impl Machine, place: &Place<'_>, at: Time) -> (Step, 
         ));
         found.captures.push(Remaining::new(
             format!("{covered} that a tombstone covers still here"),
-            "'purge' and 'scrub', which a later version of gitregister has, remove them",
+            format!(
+                "'{} purge <session>' removes what is left of a purged session; what is left of a scrubbed one waits for 'scrub', which a later version of gitregister has",
+                place.program
+            ),
         ));
     }
     let captures = Step {

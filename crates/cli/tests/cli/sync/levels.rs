@@ -22,7 +22,10 @@ fn without_a_consent_nothing_is_sent() {
         all.out
     );
     let empty = two.run(&two.a, &["sync", "--json"]);
-    assert_eq!(empty.out, "{\"isDryRun\":false,\"remotes\":[]}\n");
+    assert_eq!(
+        empty.out,
+        "{\"isDryRun\":false,\"remotes\":[],\"purgingHere\":0}\n"
+    );
 }
 
 // REQ-SYNC-001: a consent is for the URLs that it was given for.

@@ -298,6 +298,7 @@ pub fn leftovers(
     let crash_reports = of(&[Leftover::CrashReport]);
     let files = of(&[
         Leftover::UnfinishedPack,
+        Leftover::PackWithoutIndex,
         Leftover::UnfinishedObject,
         Leftover::Keep,
     ]);

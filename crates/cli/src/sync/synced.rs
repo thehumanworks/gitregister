@@ -1,6 +1,6 @@
 //! What `sync` came to for a remote, and what a try of it starts from.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use register_core::event::RemoteName;
 use register_core::ids::{CommitId, SessionId};
@@ -10,7 +10,9 @@ use register_core::sync::transport::{Remote, Seen};
 use register_core::sync::{Held, Level, cut_words};
 use register_host::Limits;
 
+use super::cut_short::Before;
 use super::receive::{Outcome, Received};
+use super::removal::Waited;
 use super::sent::Sent;
 use super::stop::Stop;
 
@@ -75,6 +77,8 @@ pub struct Asking<'a> {
     pub limits: Limits,
     /// The name that this program was called by.
     pub program: &'a str,
+    /// What the command read before it went to the first remote.
+    pub before: Option<&'a Before>,
 }
 
 /// What came of it for one remote.
@@ -97,6 +101,18 @@ pub struct Synced {
     pub held: Vec<Held>,
     /// What else a person should know, a sentence each.
     pub notes: Vec<String>,
+    /// What became of the deletions that waited for it.
+    pub waited: Vec<Waited>,
+    /// What the last try stands on in the register, once it has read it.
+    pub(super) stands_on: Option<StandsOn>,
+}
+
+/// What a try needs to be in the register until it ends. It holds no lock while it pushes, so another command can change it.
+pub(super) struct StandsOn {
+    /// The commit of the ledger.
+    pub head: Option<CommitId>,
+    /// The commits that the try made. No ref names them, so a purge takes them away with everything else of that kind.
+    pub made: BTreeSet<CommitId>,
 }
 
 impl Synced {
@@ -122,11 +138,20 @@ impl Synced {
             sent: Sent::default(),
             held: Vec::new(),
             notes: Vec::new(),
+            waited: Vec::new(),
+            stands_on: None,
         }
     }
 
     pub fn is_done(&self) -> bool {
         self.received.is_done()
+    }
+
+    /// Notes commits that the try made.
+    pub(super) fn made<'a>(&mut self, commits: impl IntoIterator<Item = &'a CommitId>) {
+        if let Some(stands_on) = &mut self.stands_on {
+            stands_on.made.extend(commits.into_iter().cloned());
+        }
     }
 
     pub(super) fn stop(&mut self, published: Published, stop: Stop) {

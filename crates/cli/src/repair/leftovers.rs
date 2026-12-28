@@ -7,7 +7,7 @@ use crate::machine::Machine;
 use crate::words::things;
 
 /// The kinds that are counted together, by a name for one of them.
-const KINDS: [(&str, &[Leftover]); 5] = [
+const KINDS: [(&str, &[Leftover]); 6] = [
     ("temporary ref", &[Leftover::TemporaryRef]),
     (
         "lock",
@@ -26,6 +26,7 @@ const KINDS: [(&str, &[Leftover]); 5] = [
             Leftover::Keep,
         ],
     ),
+    ("unindexed pack", &[Leftover::PackWithoutIndex]),
     ("strange ref", &[Leftover::StrangeRef]),
 ];
 
@@ -66,11 +67,26 @@ pub fn step(machine: &mut impl Machine, place: &Place<'_>) -> Step {
         true => "none to remove".to_string(),
         false => format!("removed {}", removed.join(", ")),
     };
+    if tidied.indexed > 0 {
+        let packs = u64::try_from(tidied.indexed).unwrap_or(u64::MAX);
+        let packs = things(packs, "pack");
+        step.done
+            .push_str(&format!("; made the index of {packs} that had none"));
+    }
 
     let alone = format!(
         "when no other gitregister or Git command is at work in this repository, run '{} repair --nothing-running'",
         place.program
     );
+    if !place.is_alone {
+        step.remaining
+            .extend(tidied.without_index.iter().map(|path| {
+                Remaining::new(
+                    format!("{path} has no index, and Git cannot make one, so nobody can read it"),
+                    alone.clone(),
+                )
+            }));
+    }
     let mut problem = tidied.problem.or(cleared.err());
     match left {
         Ok(left) => remaining(&mut step, place, &left, &mut problem, &alone),
@@ -113,8 +129,12 @@ fn remaining(
     problem: &mut Option<StoreError>,
     alone: &str,
 ) {
-    let [own @ .., _] = &KINDS;
-    let own = list(left, own);
+    let [own @ .., unindexed, _] = &KINDS;
+    let mut own = list(left, own);
+    if place.is_alone {
+        // Otherwise it is not removed, and that was said about each.
+        own.extend(list(left, std::slice::from_ref(unindexed)));
+    }
     if !own.is_empty() {
         let what = own.join(", ");
         if left.of(Leftover::RefLock) + left.of(Leftover::PackedRefsLock) > 0 {

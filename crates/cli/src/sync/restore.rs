@@ -14,7 +14,8 @@ use register_core::sync::{
 };
 use register_host::transport::{End, Transport};
 
-use super::gate::{Answer, Basis};
+use super::gate::{Answer, Basis, Rests};
+use super::late::brought;
 use super::publish::TRIES;
 use super::published::{self, Standings};
 use super::pushed::Refused;
@@ -168,6 +169,7 @@ impl Run<'_> {
                 removed_here: 0,
                 kept_older: 0,
                 conflicts: Vec::new(),
+                notes: Vec::new(),
             });
             return Ok(Some(Base {
                 commit: Some(commit),
@@ -181,7 +183,7 @@ impl Run<'_> {
         if back.is_none() {
             let name = RemoteRef::ledger();
             let change = Change::write(name.clone(), commit.clone(), None);
-            let pushed = self.push(machine, &[change], &basis)?;
+            let pushed = self.push(machine, &[change], Rests::Consent(&basis))?;
             match pushed.ends.get(&name) {
                 Some(End::Taken) => {
                     done.sent.add(sent);
@@ -300,17 +302,36 @@ impl Run<'_> {
             .iter()
             .map(|one| Change::write(one.name.clone(), one.commit.clone(), None))
             .collect();
-        let ends = self.push(machine, &changes, basis)?;
+        let known = basis.ledger.as_ref();
+        let ends = match self.push(machine, &changes, Rests::Consent(basis)) {
+            Ok(ends) => ends,
+            Err(not_pushed) => {
+                return Err(self.after_no_end(machine, known, &changes, not_pushed, done));
+            }
+        };
         let mut refused = None;
         let mut is_unclear = false;
+        let mut now = BTreeMap::new();
         for one in lost {
             match ends.ends.get(&one.name) {
-                Some(End::Taken) => done.sent.add(one.sent.clone()),
+                Some(End::Taken) => {
+                    now.insert(one.id.clone(), Some(one.commit.clone()));
+                    done.sent.add(one.sent.clone());
+                }
                 Some(End::Refused) => refused = refused.or(Some(one)),
                 Some(End::NotKnown) | None => is_unclear = true,
                 Some(End::Moved) => {}
             }
         }
+        // A purge can have come between, as with every other push of a transcript.
+        let sent = brought(&changes, |name| ends.can_have(name));
+        let kept = self.keep_sessions(machine, known, &now, &sent);
+        let kept = kept.map_err(Ended::here)?;
+        if !kept.notes.is_empty() {
+            done.notes.extend(kept.notes);
+            return Err(Ended::Moved);
+        }
+        let was_purged = kept.was_purged;
         match refused {
             Some(one) => {
                 let refused = Refused {
@@ -321,6 +342,7 @@ impl Run<'_> {
                 Err(self.refused(refused, ends))
             }
             None if is_unclear => Err(self.no_answer(ends)),
+            None if was_purged => Err(Ended::Moved),
             None => Ok(()),
         }
     }

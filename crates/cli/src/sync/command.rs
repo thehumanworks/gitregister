@@ -1,13 +1,19 @@
 //! `sync`: brings a remote and this clone to the same records (REQ-SYNC-003).
 
+use std::collections::BTreeSet;
+
+use register_core::event::RemoteName;
 use register_core::json::Json;
-use register_host::{HostError, Limits};
+use register_host::{HostError, Layout, Limits};
 use register_render::terminal::Safe;
 
-use super::publish::sync;
+use super::publish::publish;
+use super::purging::{self, Notes};
+use super::removal::{self, Waited};
 use super::report;
 use super::settings::{self, Key, Settings};
 use super::synced::{Asking, Synced, Wish};
+use super::{leaving, left};
 use crate::advice;
 use crate::fetch::{fail, fail_of, known};
 use crate::machine::Machine;
@@ -45,14 +51,36 @@ fn all(
     let settings = Settings::read(machine).map_err(of_host)?;
     let named = asked.remote.map(|remote| known(&settings, remote));
     let named = named.transpose()?;
+    let state = store_state(machine, &layout).map_err(of_host)?;
+    // What a purge has not finished in this clone comes before anything else (ARCHITECTURE section 5.6).
+    let leaving::Again {
+        mut problems,
+        unknown,
+        notes,
+        before,
+    } = match state {
+        StoreState::Present if !asked.is_dry => leaving::again(machine, &layout, program),
+        _ => leaving::Again::default(),
+    };
+    if !problems.is_empty() {
+        // It waited for the lock, and nothing is asked for a register that went meanwhile.
+        still_there(machine, program)?;
+    }
+    // After it, because it can note a deletion that waits at a remote.
+    let waiting = purging::all(machine, &layout).map_err(of_host)?;
     let remotes = match &named {
         Some(remote) => vec![remote.clone()],
-        None => settings.synced(),
+        None => with_waiting(&settings, &waiting),
     };
     if remotes.is_empty() {
-        return Ok(nothing_enabled(asked.is_dry, program));
+        problems.extend(unknown);
+        let mut answer = nothing_enabled(asked.is_dry, program);
+        answer.notes.extend(notes);
+        answer.notes.extend(waiting.unreadable(program));
+        left::tell(machine, &layout, problems, &mut answer, program)?;
+        return Ok(answer);
     }
-    match store_state(machine, &layout).map_err(of_host)? {
+    match state {
         StoreState::Present => {}
         StoreState::Broken => return Err(advice::of_broken_store(&layout, program)),
         StoreState::Absent if asked.had_register => return Err(of_host(HostError::NoStore)),
@@ -66,6 +94,7 @@ fn all(
         is_dry: asked.is_dry,
         limits,
         program,
+        before: Some(&before),
     };
     let mut done: Vec<Synced> = Vec::new();
     for remote in &remotes {
@@ -74,8 +103,12 @@ fn all(
         // `with_register` does not know that it went.
         still_there(machine, program)?;
     }
+    let waiting = purging::all(machine, &layout).map_err(of_host)?;
     let mut answer = report::answer(&done, asked.is_dry, program);
+    answer.notes.extend(notes);
+    answer.notes.extend(waiting.unreadable(program));
     fail_of(&mut answer, done.iter().map(|one| &one.received));
+    left::tell(machine, &layout, problems, &mut answer, program)?;
     // The next run without a name takes it too, as after `fetch`.
     if let (Some(remote), Some(one)) = (&named, done.first())
         && one.received.merge.is_some()
@@ -87,6 +120,64 @@ fn all(
     }
     still_there(machine, program)?;
     Ok(answer)
+}
+
+/// Synchronises with one remote. What a purge has left to do there is done first (ARCHITECTURE section 5.6), whether anything
+/// is shared with the remote or not. Only what the user decides about a lost or replaced history comes before it, because
+/// nothing can be published to such a remote.
+pub fn sync(
+    machine: &mut impl Machine,
+    layout: &Layout,
+    remote: &RemoteName,
+    asking: &Asking<'_>,
+) -> Synced {
+    let is_plain = asking.wish == Wish::Plain;
+    let mut tried = BTreeSet::new();
+    let mut waited = Ok(Vec::new());
+    if is_plain {
+        waited = removal::finish(machine, layout, remote, &mut tried, asking);
+    }
+    let mut done = publish(machine, layout, remote, asking);
+    // It can bring a purge, or cross one of this clone. In a dry run nothing new is noted.
+    let is_after = match is_plain {
+        true => !asking.is_dry,
+        false => done.is_done(),
+    };
+    if is_after && let Ok(before) = &mut waited {
+        match removal::finish(machine, layout, remote, &mut tried, asking) {
+            Ok(more) => before.extend(more),
+            Err(problem) => waited = Err(problem),
+        }
+    }
+    match waited {
+        Ok(waited) => {
+            for one in &waited {
+                if let Waited::Tried(removed) = one {
+                    removed.pass_on(machine, layout, asking, &mut done);
+                }
+                if let Waited::Not(problem) = one {
+                    done.received.problem.get_or_insert(problem.clone());
+                }
+            }
+            done.waited = waited;
+        }
+        Err(problem) => {
+            done.received.problem.get_or_insert(problem);
+        }
+    }
+    done
+}
+
+/// The remotes that a run without a name goes to: those that are enabled, and those where a deletion waits, as long as Git
+/// has a remote of that name.
+fn with_waiting(settings: &Settings, waiting: &Notes) -> Vec<RemoteName> {
+    let mut remotes = settings.synced();
+    let more = waiting.remotes().into_iter().map(|(remote, _)| remote);
+    let more = more.filter(|remote| settings.of(remote).is_remote);
+    let more: Vec<RemoteName> = more.filter(|remote| !remotes.contains(remote)).collect();
+    remotes.extend(more);
+    remotes.sort_by(|one, other| one.as_str().cmp(other.as_str()));
+    remotes
 }
 
 fn wish(asked: &Asked<'_>, program: &str) -> Result<Wish, String> {

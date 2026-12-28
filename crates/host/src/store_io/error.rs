@@ -89,8 +89,24 @@ pub enum StoreError {
     /// A file with which Git locks a ref, or all of them, is in the way. Nothing was moved. A writer without the lock of
     /// the store never removes it, however old it is.
     LockedByGit { path: String },
+    /// A pack has no index and Git did not make one, so the packs were left as they are. The path starts in the store.
+    PackWithoutIndex { path: String },
     /// Somebody else holds the lock of the store.
     Busy,
+}
+
+impl StoreError {
+    /// Whether it says that a session is not what its ref promises. Another place can still have it whole. Every other error is
+    /// about the store or the machine.
+    pub fn is_about_content(&self) -> bool {
+        matches!(
+            self,
+            StoreError::Session { .. }
+                | StoreError::SessionCommit { .. }
+                | StoreError::TooLarge { .. }
+                | StoreError::Damaged { .. }
+        )
+    }
 }
 
 impl From<HostError> for StoreError {
@@ -150,6 +166,11 @@ impl fmt::Display for StoreError {
             StoreError::LockedByGit { path } => write!(
                 f,
                 "A Git lock is in the way of the write: {}. If no other Git or gitregister is running here, a write that was interrupted left it, and `git register repair --nothing-running` removes it.",
+                path.escape_debug()
+            ),
+            StoreError::PackWithoutIndex { path } => write!(
+                f,
+                "A pack in the store has no index and Git cannot make one, so nobody can read it or empty it: {}. If no other Git or gitregister is running here, `git register repair --nothing-running` removes it.",
                 path.escape_debug()
             ),
             StoreError::Busy => write!(

@@ -1,9 +1,13 @@
 //! The receiving half of `fetch` and `sync`, steps 1 to 4 of ARCHITECTURE section 5.5: look at the ledger of a remote,
 //! fetch it into the store, check it against the one that was accepted before, and merge it into the ledger of this clone.
 //!
-//! The lock of the store is held from the fetch to the last change, and not during a look. The refs move in one
-//! transaction, and `trusted` is written after it. So a run that ends between the two leaves the ref of the remote at a
-//! commit that `trusted` does not have yet, and the next one does the rest.
+//! The lock of the store is held from the fetch to the last change, and not during a look. The files of the purges that arrive
+//! come first, then the store's copy of the ledger of the remote moves, then in one transaction the ledger of this clone and
+//! the refs of the sessions, and `trusted` is written last. So a run that ends on the way leaves the copy at a commit that
+//! `trusted` does not have yet, and the next one does the rest. The ledger of this clone never knows more of a remote than the
+//! copy does: a purge takes from the copies where it has to go (DECISIONS D70).
+
+use std::collections::BTreeSet;
 
 use register_core::event::RemoteName;
 use register_core::ids::CommitId;
@@ -14,11 +18,14 @@ use register_core::sync::transport::{Ask, RemoteRef, Seen};
 use register_core::sync::{Trusted, arrived, cut_words, new_conflicts};
 use register_host::transport::{Fetched, Transport, Wanted};
 use register_host::{Applied, Damage, Earlier, HostError, Layout, Locked, Store, StoreError};
+use register_kernel::names::FORMAT_PATH;
 
 use super::letters;
 pub use super::received::{Asked, Merge, Outcome, Received};
 use super::state::{Files, Name};
-use super::stop::{NOT_VALID, Stop, invalid, not_valid};
+pub use super::stop::Stop;
+use super::stop::{NOT_VALID, invalid, not_valid};
+use super::taken::{Arriving, Merging};
 use crate::advice;
 use crate::machine::Machine;
 use crate::place::{open, wait_for_lock_of_store};
@@ -29,6 +36,9 @@ const LOOKS: usize = 5;
 
 /// How often the merge is planned, when other writers without a lock move the ledger meanwhile.
 const TRIES: usize = 3;
+
+/// What stands in a message for a file in the ledger of a remote. Whoever wrote the ledger chose its name (DECISIONS D93).
+const ONE_FILE: &str = "one of its files";
 
 /// What this clone knows of the ledger of a remote.
 #[derive(Clone, PartialEq, Eq)]
@@ -43,6 +53,12 @@ impl Known {
     fn last(&self) -> Last {
         let file = self.file.as_deref().map(Trusted::parse);
         Last::find(file, self.kept.as_ref())
+    }
+
+    /// Whether a run that merged this commit was killed before it noted that.
+    fn is_unfinished(&self, commit: &CommitId) -> bool {
+        let is_noted = self.file.is_some() && self.last().commit() == Some(commit);
+        self.kept.as_ref() == Some(commit) && !is_noted
     }
 }
 
@@ -89,11 +105,68 @@ pub fn receive(
     }
 }
 
+/// Whether a tombstone in the ledger removes a snapshot. One that removes a whole session has a file.
+fn scrubs_any(ledger: &Ledger) -> bool {
+    let mut states = ledger.sessions().into_iter();
+    states.any(|state| !state.scrubbed().is_empty())
+}
+
 /// What came of the receiving half when nothing stopped it.
-struct Done {
+pub struct Done {
     outcome: Outcome,
-    merge: Option<Merge>,
+    pub merge: Option<Merge>,
     is_accepted: bool,
+}
+
+/// The same half for a caller that asks for one ref more in each look, and that has the lock of the store when it takes what the
+/// look saw: `transcript --fetch`, which looks at a remote again in the hold in which it fetched (DECISIONS D93 point 5).
+pub struct Steps<'a>(Run<'a>);
+
+/// What one look saw, and what this clone knew of the remote just before it.
+pub struct Looked {
+    before: Known,
+    pub seen: Seen,
+}
+
+impl<'a> Steps<'a> {
+    /// What comes before the first look. The caller does not have the lock.
+    pub fn begin(
+        machine: &mut impl Machine,
+        layout: &'a Layout,
+        remote: &'a RemoteName,
+        asked: &'a Asked<'a>,
+    ) -> Result<Steps<'a>, Stop> {
+        let files = Files::find(machine, layout, remote);
+        let files = files.map_err(|error| {
+            let problem = advice::of_host(&error, asked.program);
+            Stop::for_now(Outcome::Incomplete, problem)
+        })?;
+        let run = Run {
+            layout,
+            remote,
+            files,
+            asked,
+        };
+        run.begin(machine)?;
+        Ok(Steps(run))
+    }
+
+    /// Step 1, for the ledger and for `also` in one answer.
+    pub fn look(&self, machine: &mut impl Machine, also: &RemoteRef) -> Result<Looked, Stop> {
+        let asks = [Ask::Ref(RemoteRef::ledger()), Ask::Ref(also.clone())];
+        let (before, seen) = self.0.look(machine, &asks)?;
+        Ok(Looked { before, seen })
+    }
+
+    /// Steps 2 to 4 for that look, in a hold of the lock that the caller has. None when the look was too early.
+    pub fn take(
+        &self,
+        machine: &mut impl Machine,
+        looked: &Looked,
+        lock: Locked,
+    ) -> Result<Option<Done>, Stop> {
+        self.0.take(machine, &looked.before, &looked.seen, lock)
+    }
 }
 
 /// One remote in one command.
@@ -105,7 +178,8 @@ pub(super) struct Run<'a> {
 }
 
 impl Run<'_> {
-    fn receive<M: Machine>(&self, machine: &mut M, seen: &mut Seen) -> Result<Done, Stop> {
+    /// What comes before the first look.
+    fn begin(&self, machine: &mut impl Machine) -> Result<(), Stop> {
         if let Some(path) = self.files.of_other() {
             // That another remote has that name is said by the look at the settings.
             let place = Transport::new(machine, self.layout).remote(self.remote);
@@ -118,25 +192,58 @@ impl Run<'_> {
             let problem = advice::of_link(&link);
             return Err(Stop::for_now(Outcome::Incomplete, problem));
         }
-        let mut asks = vec![Ask::Ref(RemoteRef::ledger())];
-        asks.extend(self.asked.with_heads.then_some(Ask::Heads));
-        asks.extend(self.asked.with_sessions.then_some(Ask::Sessions));
         if !self.asked.is_dry {
             self.follow_letters(machine)?;
         }
+        Ok(())
+    }
+
+    /// Step 1. What this clone knows of the remote is read before the look.
+    fn look(&self, machine: &mut impl Machine, asks: &[Ask]) -> Result<(Known, Seen), Stop> {
+        let kept = self
+            .asked
+            .before
+            .and_then(|before| before.kept(self.remote));
+        let before = match kept {
+            Some(kept) => Known {
+                file: self.trusted(machine)?,
+                kept,
+            },
+            None => self.known(machine)?,
+        };
+        let looked = Transport::new(machine, self.layout).look(self.remote, asks);
+        let seen = looked.map_err(|error| self.of_transport(error))?;
+        Ok((before, seen))
+    }
+
+    /// Steps 2 to 4, with the lock, and the note about a remote that is not done.
+    fn take<M: Machine>(
+        &self,
+        machine: &mut M,
+        before: &Known,
+        seen: &Seen,
+        lock: Locked,
+    ) -> Result<Option<Done>, Stop> {
+        let ended = self.locked(machine, before, seen, lock);
+        if let Err(stop) = &ended
+            && !self.asked.is_dry
+        {
+            self.remember(machine, stop);
+        }
+        ended
+    }
+
+    fn receive<M: Machine>(&self, machine: &mut M, seen: &mut Seen) -> Result<Done, Stop> {
+        self.begin(machine)?;
+        let mut asks = vec![Ask::Ref(RemoteRef::ledger())];
+        asks.extend(self.asked.with_heads.then_some(Ask::Heads));
+        asks.extend(self.asked.with_sessions.then_some(Ask::Sessions));
         let path = self.layout.lock();
         for _ in 0..LOOKS {
-            let before = self.known(machine)?;
-            let looked = Transport::new(machine, self.layout).look(self.remote, &asks);
-            *seen = looked.map_err(|error| self.of_transport(error))?;
-            let ledger = seen.at(&RemoteRef::ledger());
+            let (before, now) = self.look(machine, &asks)?;
+            *seen = now;
             let lock = self.lock(machine)?;
-            let ended = self.locked(machine, &before, ledger, lock);
-            if let Err(stop) = &ended
-                && !self.asked.is_dry
-            {
-                self.remember(machine, stop);
-            }
+            let ended = self.take(machine, &before, seen, lock);
             // The system releases it when this program ends, if this fails.
             let _ = machine.unlock(&path);
             if let Some(done) = ended? {
@@ -166,6 +273,7 @@ impl Run<'_> {
         // Not when there is a remote for each of the names: they are of the other one then.
         let place = Transport::new(machine, self.layout).remote(self.remote);
         place.map_err(|error| self.of_transport(error))?;
+        self.forget_kept();
         let lock = self.lock(machine)?;
         let followed = self.follow_locked(machine, lock);
         let _ = machine.unlock(&self.layout.lock());
@@ -187,9 +295,21 @@ impl Run<'_> {
         }
     }
 
-    fn known(&self, machine: &mut impl Machine) -> Result<Known, Stop> {
+    /// What the command read before is old after this.
+    fn forget_kept(&self) {
+        if let Some(before) = self.asked.before {
+            before.forget_kept();
+        }
+    }
+
+    /// The bytes of the state file `trusted`.
+    fn trusted(&self, machine: &mut impl Machine) -> Result<Option<Vec<u8>>, Stop> {
         let file = self.files.read(machine, Name::Trusted);
-        let file = file.map_err(|error| self.of_host(error))?;
+        file.map_err(|error| self.of_host(error))
+    }
+
+    fn known(&self, machine: &mut impl Machine) -> Result<Known, Stop> {
+        let file = self.trusted(machine)?;
         let kept = open(machine, self.layout).remote_ledger(self.remote);
         let mut kept = kept.map_err(|error| self.of_store(error))?;
         if self.asked.is_dry && kept.is_none() && file.is_some() {
@@ -206,7 +326,7 @@ impl Run<'_> {
         &self,
         machine: &mut M,
         before: &Known,
-        seen: Option<&CommitId>,
+        looked: &Seen,
         lock: Locked,
     ) -> Result<Option<Done>, Stop> {
         let known = self.known(machine)?;
@@ -215,7 +335,7 @@ impl Run<'_> {
             return Ok(None);
         }
         let last = known.last();
-        let Some(seen) = seen else {
+        let Some(seen) = looked.at(&RemoteRef::ledger()) else {
             let facts = Facts {
                 last: &last,
                 seen: None,
@@ -239,7 +359,7 @@ impl Run<'_> {
         if !self.fetch(machine, &known, seen, lock)? {
             return Ok(None);
         }
-        let done = self.check_and_merge(machine, &known, &last, seen, lock)?;
+        let done = self.check_and_merge(machine, &known, &last, (seen, looked), lock)?;
         if !self.asked.is_dry {
             self.finish(machine)?;
         }
@@ -285,7 +405,7 @@ impl Run<'_> {
         machine: &mut M,
         known: &Known,
         last: &Last,
-        seen: &CommitId,
+        (seen, looked): (&CommitId, &Seen),
         lock: Locked,
     ) -> Result<Done, Stop> {
         let mut store = Store::new(machine, self.layout, self.asked.limits);
@@ -317,7 +437,9 @@ impl Run<'_> {
             (_, Ok(theirs)) => (true, theirs),
             (_, Err(problem)) => return Err(invalid(problem)),
         };
-        let (merge, has_moved) = self.merge(machine, known, seen, theirs, lock)?;
+        let is_accepted = decide_with(false, true) == Decision::Replaced;
+        let at = (seen, looked, is_accepted);
+        let (merge, has_moved) = self.merge(machine, known, at, theirs, lock)?;
         let is_noted = known.file.is_some() && last.commit() == Some(seen);
         if !is_noted && !self.asked.is_dry {
             self.trust(machine, seen)?;
@@ -329,7 +451,7 @@ impl Run<'_> {
         Ok(Done {
             outcome,
             merge: Some(merge),
-            is_accepted: decide_with(false, true) == Decision::Replaced,
+            is_accepted,
         })
     }
 
@@ -358,7 +480,8 @@ impl Run<'_> {
                 // Another command fetched meanwhile, and what it has contains this.
                 return Ok(());
             }
-            self.merge(machine, &known, commit, ledger, lock)?;
+            let at = (commit, &Seen::default(), false);
+            self.merge(machine, &known, at, ledger, lock)?;
             self.trust(machine, commit)
         };
         let taken = take();
@@ -406,9 +529,8 @@ impl Run<'_> {
         Ok(match history.problems().first().first() {
             None => Ok(ledger),
             Some(problem) => Err(format!(
-                "its ledger does not only grow, and nothing was merged. Commit {}, {}: {}. {NOT_VALID}",
+                "its ledger does not only grow, and nothing was merged. Commit {}, {ONE_FILE}: {}. {NOT_VALID}",
                 problem.commit.as_ref().map_or("", CommitId::as_str),
-                problem.name,
                 problem.fault
             )),
         })
@@ -442,32 +564,60 @@ impl Run<'_> {
             return Err(self.of_store(error));
         }
         let error = match error {
+            // An ID: for a file there is an error of its own.
             StoreError::Damaged { name, .. } => {
                 format!("{} is not what a ledger has there", name.escape_debug())
+            }
+            StoreError::Ledger { commit, mut error } => {
+                if error.path != FORMAT_PATH {
+                    error.path = ONE_FILE.to_string();
+                }
+                format!("{}: {error}", commit.as_str())
             }
             error => error.to_string(),
         };
         Ok(not_valid(&error))
     }
 
-    /// Step 4: the ref for the ledger of the remote, the merge and the local cleanup, in one transaction. Says whether the
-    /// ledger of this clone moved.
+    /// Moves the ref for the ledger of the remote, in a transaction of its own. False when another writer moved a ref meanwhile.
+    fn move_copy<M: Machine>(
+        &self,
+        machine: &mut M,
+        plan: StorePlan<'_>,
+        old: Option<&CommitId>,
+        new: &CommitId,
+        lock: Locked,
+    ) -> Result<bool, Stop> {
+        let mut plan = plan;
+        plan.keep_remote_ledger(self.remote, old.cloned(), Some(new.clone()))
+            .map_err(|error| Stop::for_now(Outcome::Incomplete, error.to_string()))?;
+        let applied = open(machine, self.layout).apply(&plan, lock);
+        Ok(applied.map_err(|error| self.of_store(error))? != Applied::Moved)
+    }
+
+    /// Step 4: the ref for the ledger of the remote, and after it the merge and the local cleanup in one transaction. The flag
+    /// is whether the user accepted this history in the place of another one. Says whether the ledger of this clone moved.
     fn merge<M: Machine>(
         &self,
         machine: &mut M,
         known: &Known,
-        seen: &CommitId,
+        (seen, looked, is_accepted): (&CommitId, &Seen, bool),
         theirs: Ledger,
         lock: Locked,
     ) -> Result<(Merge, bool), Stop> {
         let of_store = |error| self.of_store(error);
         let at = self.now(machine)?;
+        self.forget_kept();
+        let mut kept = known.kept.clone();
+        let mut notes = Vec::new();
         for _ in 0..TRIES {
             let mut store = open(machine, self.layout);
             let head = store.ledger_head().map_err(of_store)?;
-            let before = match &head {
-                Some(head) => store.read_ledger(head).map_err(of_store)?,
-                None => Ledger::new(),
+            let read = head.as_ref().and_then(|head| self.asked.before?.own(head));
+            let before = match (read, &head) {
+                (Some(read), _) => read,
+                (None, Some(head)) => store.read_ledger(head).map_err(of_store)?,
+                (None, None) => Ledger::new(),
             };
             let merged = before.merge(&theirs).map_err(|error| {
                 // Two contents with one hash. One of the two sides is damaged.
@@ -477,11 +627,9 @@ impl Run<'_> {
                 self.check_size(&merged)?;
             }
             let mut plan = StorePlan::merge(head.clone(), at, seen.clone(), &theirs);
-            if known.kept.as_ref() != Some(seen) {
-                plan.keep_remote_ledger(self.remote, known.kept.clone(), Some(seen.clone()))
-                    .map_err(|error| Stop::for_now(Outcome::Incomplete, error.to_string()))?;
-            }
-            let (removed_here, kept_older) = self.clean(&mut store, &mut plan, &before, &merged)?;
+            let mut cleaned = self.clean(&mut store, &mut plan, &before, &merged)?;
+            let is_unfinished = known.is_unfinished(seen);
+            let mut arriving = Arriving::default();
             let applied = match self.asked.is_dry {
                 // What `apply` would say.
                 true => Applied::Done(Moves {
@@ -489,21 +637,58 @@ impl Run<'_> {
                     ..Moves::default()
                 }),
                 false => {
-                    self.clean_remotes(&mut store, &mut plan, &merged)?;
-                    store.apply(&plan, lock).map_err(of_store)?
+                    let dropped = &mut cleaned.dropped;
+                    self.clean_remotes(&mut store, &mut plan, &merged, dropped)?;
+                    arriving = self.arriving(
+                        machine,
+                        &Merging {
+                            before: &before,
+                            theirs: &theirs,
+                            is_new: kept.as_ref() != Some(seen),
+                            is_accepted,
+                            merged: &merged,
+                            seen: looked,
+                            dropped,
+                        },
+                    )?;
+                    notes.append(&mut arriving.notes);
+                    if kept.as_ref() != Some(seen) {
+                        let plan = StorePlan::records(head.clone(), at, Word::Records, []);
+                        if !self.move_copy(machine, plan, kept.as_ref(), seen, lock)? {
+                            continue;
+                        }
+                        kept = Some(seen.clone());
+                    }
+                    let is_all_here = head.is_some() && merged.len() == before.len();
+                    match is_all_here && dropped.is_empty() {
+                        true => Applied::Done(Moves::default()),
+                        false => {
+                            let mut store = open(machine, self.layout);
+                            store.apply(&plan, lock).map_err(of_store)?
+                        }
+                    }
                 }
             };
             match applied {
                 Applied::Done(moves) => {
+                    let mut left = BTreeSet::new();
+                    if !self.asked.is_dry {
+                        // What a tombstone names goes from the store, and not from its refs alone (FORMATS section 3.4). It is
+                        // done before the commit is noted as accepted, so that the next run finds a killed one.
+                        let has_scrubbed = is_unfinished && scrubs_any(&merged);
+                        left =
+                            self.take_away(machine, &mut arriving, has_scrubbed, &cleaned, lock)?;
+                    }
                     let has_moved = moves.ledger.is_some();
                     let merge = Merge {
                         head: moves.ledger.or(head),
                         arrived: arrived(&before, &merged),
                         conflicts: new_conflicts(&before, &merged),
-                        removed_here,
-                        kept_older,
+                        removed_here: cleaned.removed(&merged, &left),
+                        kept_older: cleaned.kept_older,
                         merged,
                         theirs,
+                        notes,
                     };
                     return Ok((merge, has_moved));
                 }

@@ -36,6 +36,6 @@ pub use real::RealHost;
 pub use store::Removal;
 pub use store_io::{
     Applied, Damage, Drafted, Earlier, Heads, HeldSnapshot, InTheWay, LedgerPart, Leftover,
-    Leftovers, Limits, Object, ObjectKind, OfRemote, Packed, ReadSession, SessionContent,
-    SessionManifests, SnapshotFiles, Store, StoreError, Tidied,
+    Leftovers, Limits, MOST_KEEPERS, Object, ObjectKind, OfRemote, Overview, Packed, ReadSession,
+    SessionContent, SessionManifests, SnapshotFiles, Store, StoreError, Tidied, Unreached,
 };

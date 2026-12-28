@@ -5,6 +5,7 @@ mod check;
 mod commands;
 mod crash;
 mod held;
+mod index;
 mod killed;
 mod leftovers;
 mod make;
@@ -20,8 +21,10 @@ mod remote;
 #[path = "../support/running.rs"]
 mod running;
 mod session;
+mod strangers;
 #[path = "../support/mod.rs"]
 mod support;
+mod unreferenced;
 mod untrusted;
 mod watched;
 mod writers;

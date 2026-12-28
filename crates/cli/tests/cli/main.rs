@@ -40,6 +40,7 @@ mod pause;
 mod plant;
 mod private;
 mod processes;
+mod purge;
 #[path = "../../../core/tests/support/mod.rs"]
 mod random;
 mod ranges;

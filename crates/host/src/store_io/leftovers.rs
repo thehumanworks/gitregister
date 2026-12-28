@@ -5,7 +5,7 @@
 //! harm to a reader, and the next call finds it again: each kind is looked for where Git puts it, whatever else is
 //! there.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use register_core::ids::CommitId;
 use register_core::plan::{TempRef, delete_temporary};
@@ -34,13 +34,13 @@ const UNFINISHED_PACKS: [&str; 2] = ["tmp_", ".tmp-"];
 const UNFINISHED_OBJECT: &str = "tmp_obj_";
 
 /// A file with this ending keeps Git from replacing a pack.
-const KEEP: &str = ".keep";
+pub(super) const KEEP: &str = ".keep";
 
 /// What `fast-import` writes into such a file while it works. Anything else is the reason of somebody else.
-const KEPT_BY_IMPORT: &[u8] = b"fast-import";
+pub(super) const KEPT_BY_IMPORT: &[u8] = b"fast-import";
 
 /// How much of such a file is read.
-const KEEP_BYTES: u64 = 64;
+pub(super) const KEEP_BYTES: u64 = 64;
 
 /// How old a thing has to be, in nanoseconds, to count as left behind when other writers cannot be excluded: one hour.
 const OLD: u64 = 3_600_000_000_000;
@@ -58,6 +58,10 @@ pub enum Leftover {
     GcLock,
     /// A pack, or a file that belongs to one, that was not finished.
     UnfinishedPack,
+    /// A pack that has its name and no index. Git reads none like that. No writer removes it, at any age: it can be the one
+    /// that the `git gc` of a person is making (DECISIONS D72). It gets its index, and only when Git cannot make one it goes,
+    /// for the person who says that nothing else is running.
+    PackWithoutIndex,
     /// A single object that was not finished.
     UnfinishedObject,
     /// The file with which `fast-import` kept its pack while it worked. The pack itself is good.
@@ -114,6 +118,10 @@ pub struct Tidied {
     pub removed: Leftovers,
     /// Entries that were not looked at because their names are not UTF-8. No name of Git's or of ours is like that.
     pub not_utf8: usize,
+    /// How many packs without an index have it now.
+    pub indexed: usize,
+    /// The packs without an index that stay, as paths in the store.
+    pub without_index: Vec<String>,
     /// How many there are of [`Leftover::StrangeRef`] that stay.
     pub strange_refs: usize,
     /// The first thing that could not be looked at or removed. The rest was gone through all the same.
@@ -123,8 +131,11 @@ pub struct Tidied {
 /// Whether somebody else can be writing to the store.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Others {
+    /// No other gitregister, and no Git that one started. A Git that a person started can be there.
     Excluded,
     Possible,
+    /// Nobody at all, as a person says.
+    Nobody,
 }
 
 impl Others {
@@ -150,6 +161,8 @@ struct Seen {
     files: Vec<(Leftover, String)>,
     /// The names of the directories for temporary refs, one for each attempt to write.
     runs: Vec<String>,
+    /// The packs without an index. They are not among the files, because no writer takes one away.
+    without_index: Vec<String>,
     not_utf8: usize,
     problem: Option<StoreError>,
 }
@@ -162,19 +175,36 @@ impl Seen {
 
 impl<H: Host> Store<'_, H> {
     /// Removes what killed writers left. `lock` is what [`Host::try_lock`] answered for the lock of the store. Every
-    /// Git that writes has that lock until it ends, so whoever holds it knows that nothing here is in use. On a
-    /// filesystem without locks only what is older than an hour goes, and nothing that has a fixed name.
+    /// Git that we start has that lock until it ends, so whoever holds it knows that nothing here is in use. On a filesystem
+    /// without locks only what is older than an hour goes, and nothing that has a fixed name. A pack without its index gets
+    /// it, with and without locks.
     ///
     /// The error is that the refs of the store cannot be read, or that somebody else holds the lock.
     pub fn tidy(&mut self, lock: Locked) -> Result<Tidied, StoreError> {
         let others = Others::with(lock)?;
-        Ok(self.tidy_and_find(others, &[])?.1)
+        let (_, tidied, _) = self.tidy_and_find(others, &[])?;
+        Ok(self.with_indexes(tidied, others))
+    }
+
+    /// Gives the packs that were found without an index theirs.
+    pub(super) fn with_indexes(&mut self, mut tidied: Tidied, others: Others) -> Tidied {
+        let indexed = self.give_indexes(std::mem::take(&mut tidied.without_index), others);
+        for _ in 0..indexed.removed {
+            tidied.removed.add(Leftover::PackWithoutIndex);
+        }
+        Tidied {
+            indexed: indexed.given,
+            without_index: indexed.without_index,
+            problem: tidied.problem.or(indexed.problem),
+            ..tidied
+        }
     }
 
     /// The same without the lock and at any age, for a person who says that no other gitregister and no Git is at work
     /// in the store. The strange refs go too.
     pub fn tidy_undisturbed(&mut self) -> Result<Tidied, StoreError> {
-        let (found, mut tidied, _) = self.tidy_and_find(Others::Excluded, &[])?;
+        let (found, tidied, _) = self.tidy_and_find(Others::Nobody, &[])?;
+        let mut tidied = self.with_indexes(tidied, Others::Nobody);
         tidied.strange_refs = 0;
         // Each by itself: Git makes a lock file with the name of the ref, and not every filesystem takes every name.
         for (name, id) in &found.strange {
@@ -215,8 +245,9 @@ impl<H: Host> Store<'_, H> {
         Ok(removed)
     }
 
-    /// What killed writers left, as far as that can be known: without locks, only what is older than an hour.
-    /// [`Store::tidy`] removes it, except for the strange refs and, without locks, for the kinds with a fixed name. When
+    /// What killed writers left, as far as that can be known: without locks, only what is older than an hour, but for a pack
+    /// without its index, which counts at any age.
+    /// [`Store::tidy`] removes it, except for such packs, the strange refs and, without locks, the kinds with a fixed name. When
     /// the lock is busy, this is what would be left if whoever holds it were gone. The error is the first thing that
     /// cannot be looked at.
     pub fn leftovers(&mut self, lock: Locked) -> Result<Leftovers, StoreError> {
@@ -225,6 +256,9 @@ impl<H: Host> Store<'_, H> {
         let mut leftovers = Leftovers::default();
         for (kind, _) in self.left_behind(&mut seen, others) {
             leftovers.add(kind);
+        }
+        for _ in &seen.without_index {
+            leftovers.add(Leftover::PackWithoutIndex);
         }
         let found = self.find(&[TEMP_REFS])?;
         for _ in self.left_refs(&found, others) {
@@ -275,7 +309,7 @@ impl<H: Host> Store<'_, H> {
             let name = format!("{TEMP_REFS}/{run}");
             let place = TempRef::parse(&format!("{name}/ledger"));
             let is_old = place.is_some_and(|place| self.is_old(place.run().nanoseconds()));
-            if others == Others::Excluded || is_old {
+            if others != Others::Possible || is_old {
                 // One that is not empty stays, and an empty one is in nobody's way.
                 let _ = self.host.remove_dir(&self.path(&name));
             }
@@ -283,6 +317,8 @@ impl<H: Host> Store<'_, H> {
         let tidied = Tidied {
             removed,
             not_utf8: seen.not_utf8,
+            indexed: 0,
+            without_index: seen.without_index,
             strange_refs: found.strange.len(),
             problem: seen.problem,
         };
@@ -290,12 +326,17 @@ impl<H: Host> Store<'_, H> {
     }
 
     /// Removes the reports of crashes at any age. Nothing ever reads one.
-    pub(super) fn remove_crash_files(&mut self) {
-        for entry in self.entries("", &mut Seen::default()) {
-            if entry.name.starts_with(CRASH_FILE) {
-                let _ = self.host.remove_file(&self.path(&entry.name));
+    pub(super) fn remove_crash_files(&mut self) -> Result<(), StoreError> {
+        let mut seen = Seen::default();
+        for entry in self.entries("", &mut seen) {
+            if entry.name.starts_with(CRASH_FILE)
+                && let Err(error) = self.host.remove_file(&self.path(&entry.name))
+                && !error.is_not_found()
+            {
+                seen.note(error);
             }
         }
+        seen.problem.map_or(Ok(()), Err)
     }
 
     /// Finds every file that is of one of the kinds, however old it is.
@@ -331,9 +372,15 @@ impl<H: Host> Store<'_, H> {
             }
         }
 
-        for name in self.files("objects/pack", &mut seen) {
+        let packs: BTreeSet<String> = self.files("objects/pack", &mut seen).into_iter().collect();
+        for name in &packs {
             let path = format!("objects/pack/{name}");
-            if UNFINISHED_PACKS.iter().any(|start| name.starts_with(start)) {
+            let pack = name.strip_suffix(".pack");
+            let pack = pack.filter(|pack| pack.starts_with("pack-"));
+            let has_no_index = pack.is_some_and(|pack| !packs.contains(&format!("{pack}.idx")));
+            if has_no_index {
+                seen.without_index.push(path);
+            } else if UNFINISHED_PACKS.iter().any(|start| name.starts_with(start)) {
                 seen.files.push((Leftover::UnfinishedPack, path));
             } else if name.ends_with(KEEP) && self.is_kept_by_import(&path, &mut seen) {
                 seen.files.push((Leftover::Keep, path));
@@ -394,7 +441,7 @@ impl<H: Host> Store<'_, H> {
             .iter()
             .filter_map(|(name, id)| Some((TempRef::parse(name)?, id.clone())));
         let is_left =
-            |place: &TempRef| others == Others::Excluded || self.is_old(place.run().nanoseconds());
+            |place: &TempRef| others != Others::Possible || self.is_old(place.run().nanoseconds());
         temporary.filter(|(place, _)| is_left(place)).collect()
     }
 
@@ -403,7 +450,7 @@ impl<H: Host> Store<'_, H> {
         self.host.now().saturating_sub(time) > OLD
     }
 
-    fn path(&self, path: &str) -> String {
+    pub(super) fn path(&self, path: &str) -> String {
         format!("{}/{path}", self.directory)
     }
 

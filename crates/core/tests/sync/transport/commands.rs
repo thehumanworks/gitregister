@@ -34,6 +34,14 @@ fn leases(name: &str, expected: &str) -> String {
     )
 }
 
+/// The fetch of a commit by its ID.
+fn commit_alone(digit: char, is_alone: bool) -> What {
+    What::FetchCommit {
+        commit: commit(digit),
+        is_alone,
+    }
+}
+
 /// Each command with its arguments. None of them has a space inside.
 fn all() -> Vec<(Command, Operation, String)> {
     let one = session('7');
@@ -82,6 +90,18 @@ fn all() -> Vec<(Command, Operation, String)> {
             Operation::Fetch,
             format!(
                 "{COMMON} -c hook.x.enabled=false {fetch} {options} --negotiation-tip={a} -- origin {s}"
+            ),
+        ),
+        (
+            command(&[], commit_alone('a', false)),
+            Operation::Fetch,
+            format!("{COMMON} {fetch} -c fetch.negotiationAlgorithm=noop {options} -- origin {a}"),
+        ),
+        (
+            command(&["x"], commit_alone('b', true)),
+            Operation::FetchAlone,
+            format!(
+                "{COMMON} -c hook.x.enabled=false {fetch} -c fetch.negotiationAlgorithm=noop -c gitregister.alone=true {options} -- origin {b}"
             ),
         ),
         (
@@ -228,6 +248,43 @@ fn forms_that_are_nearly_right_are_no_command() {
         "a.b=c",
     ] {
         assert!(!hook(setting), "{setting}");
+    }
+}
+
+// REQ-SYNC-006, REQ-SYNC-007, DECISIONS D93: a fetch names a ref of the register or a full commit ID and nothing else, and a commit that is
+// here is not told to the remote with an ID.
+#[test]
+fn a_fetch_names_a_ref_or_a_whole_id() {
+    let (a, b, s) = (a(), b(), session('7').as_str().to_string());
+    let settings = "-c fetch.unpackLimit=1 -c fetch.writeCommitGraph=false -c fetch.bundleURI= -c core.alternateRefsCommand=true";
+    let options =
+        "fetch --no-write-fetch-head --no-tags --no-recurse-submodules --refmap= --no-filter";
+    let parsed = |more: &str, source: &str| {
+        let args = format!("{COMMON} {settings} {more}-- origin {source}");
+        Command::parse(&args.split(' ').collect::<Vec<_>>())
+    };
+    let nothing = format!("-c fetch.negotiationAlgorithm=noop {options} ");
+    let tip = format!("{options} --negotiation-tip={b} ");
+    let long = "c".repeat(64);
+    for source in [&a, &long, &s] {
+        assert!(parsed(&nothing, source).is_some(), "{source}");
+    }
+    assert!(parsed(&tip, &s).is_some() && parsed(&tip, &a).is_none());
+    for source in [
+        &a[..39],
+        &a[..12],
+        &long[..63],
+        &"A".repeat(40),
+        &format!("{a}^0"),
+        &format!("+{a}"),
+        &format!("{a}:{s}"),
+        &format!("{a}:refs/heads/main"),
+        &format!("^{a}"),
+        &format!("{s}:{s}"),
+        "HEAD",
+        "main",
+    ] {
+        assert_eq!(parsed(&nothing, source), None, "{source}");
     }
 }
 

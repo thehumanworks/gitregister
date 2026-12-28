@@ -8,6 +8,7 @@ mod apply;
 mod check;
 mod error;
 mod held;
+mod index;
 mod ledger;
 mod leftovers;
 mod objects;
@@ -16,6 +17,10 @@ mod refs;
 mod remotes;
 mod session;
 mod sessions;
+mod shown;
+mod strangers;
+mod unreached;
+mod unreferenced;
 mod walk;
 
 pub use apply::Applied;
@@ -29,6 +34,8 @@ pub use pack::Packed;
 pub use remotes::{Drafted, OfRemote};
 pub use session::{SessionContent, SessionManifests, SnapshotFiles};
 pub use sessions::ReadSession;
+pub use strangers::Overview;
+pub use unreached::{MOST_KEEPERS, Unreached};
 
 use register_core::session_tree::MAX_SNAPSHOTS;
 

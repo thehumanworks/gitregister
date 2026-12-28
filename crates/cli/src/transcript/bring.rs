@@ -1,0 +1,417 @@
+//! One session of one remote: looked for, fetched, looked for again, checked and kept under the name of the remote (ARCHITECTURE
+//! section 5.5, "A transcript that is not here", steps 1 to 4 and 7; DECISIONS D93 point 5). The steps are those of the model
+//! `sharing/OnDemand.tla`, whose names stand in brackets below. The fetch names the commit of the look and not the ref, so Git
+//! brings that commit or fails, and what it prints decides nothing. Whether the commit still counts, a second look says.
+
+use register_core::event::RemoteName;
+use register_core::ids::{CommitId, SessionKey, Time};
+use register_core::ledger::Ledger;
+use register_core::plan::{StorePlan, Word};
+use register_core::sync::demand::{Look, Next, Refused, next};
+use register_core::sync::transport::RemoteRef;
+use register_host::transport::{Fetched, Transport, TransportError};
+use register_host::{Applied, Layout, Limits, Locked, Store};
+
+use super::judged::{Checked, Failure, check, of_stop, of_transport, refusal_of, unfit};
+use crate::advice;
+use crate::machine::Machine;
+use crate::place::{open, take_lock};
+use crate::sync::left::kept_by;
+use crate::sync::receive::{Asked, Looked, Steps};
+
+/// How often one remote is tried, whatever it does. A try has at most two looks and one that asks why a fetch failed.
+const TRIES: usize = 5;
+
+/// What is asked for, and where.
+pub(super) struct Bringing<'a> {
+    pub layout: &'a Layout,
+    pub remote: &'a RemoteName,
+    pub session: &'a SessionKey,
+    /// The most bytes of a transcript that this user takes.
+    pub max_bytes: u64,
+    pub program: &'a str,
+}
+
+/// What came of it. Whether the clone has what it lacks now is another question.
+pub(super) struct Brought {
+    /// What the remote answered, for the case that this is not enough. None of it is what Git or the remote said.
+    pub words: String,
+    /// What Git or the remote said, line by line. It comes from outside: it is for standard error alone.
+    pub git: Vec<String>,
+    /// What a person should know, a sentence each.
+    pub notes: Vec<String>,
+    /// Why something that was fetched and is not kept may still be in the store.
+    pub left: Vec<String>,
+    /// Whether tombstones came with the ledger of the remote.
+    pub has_tombstones: bool,
+    /// Whether the session was not fetched because the file system has no locks.
+    pub is_without_locks: bool,
+}
+
+/// How a try ended.
+enum Held {
+    /// A ref of the remote leads to it now.
+    Kept {
+        /// What it is worth when the clone still lacks something.
+        words: &'static str,
+        /// Whether the ref led to another state before, to which nothing may lead now.
+        has_replaced: bool,
+    },
+    /// The remote has no ref of the session.
+    NoRef,
+    /// The session is purged, and nothing of it is kept.
+    Purged,
+    /// The remote or this clone has moved since the look.
+    Moved,
+    /// The ledger here lacks an entry for it, which may only be on its way: the last look, and the word for it.
+    NotDescribed(Look, Refused),
+    Refused(Refused),
+    Failed(Failure),
+}
+
+/// One remote in one hold of the lock.
+struct Holding<'a> {
+    steps: &'a Steps<'a>,
+    /// The ref of the session on the remote.
+    name: &'a RemoteRef,
+    lock: Locked,
+}
+
+/// What the ledger of this clone has of the session.
+struct Known {
+    head: Option<CommitId>,
+    ledger: Ledger,
+}
+
+const NO_REF: &str = "no such ref.";
+
+impl Brought {
+    /// Passes on what Git said, and gives the words of gitregister.
+    fn failed(&mut self, failure: Failure) -> String {
+        self.git.extend(failure.git);
+        failure.words
+    }
+}
+
+/// Asks one remote for the session. The error is about this clone, and no other remote would change it.
+pub(super) fn bring(machine: &mut impl Machine, asked: &Bringing<'_>) -> Result<Brought, String> {
+    let mut brought = Brought {
+        words: String::new(),
+        git: Vec::new(),
+        notes: Vec::new(),
+        left: Vec::new(),
+        has_tombstones: false,
+        is_without_locks: false,
+    };
+    match asked.bring(machine, &mut brought) {
+        Ok(words) => Ok(Brought { words, ..brought }),
+        // What was left behind is said with it.
+        Err(problem) => {
+            let all: Vec<String> = [problem].into_iter().chain(brought.left).collect();
+            Err(all.join(" "))
+        }
+    }
+}
+
+impl Bringing<'_> {
+    fn bring(&self, machine: &mut impl Machine, brought: &mut Brought) -> Result<String, String> {
+        let asked = Asked {
+            accept: false,
+            with_heads: false,
+            with_sessions: false,
+            is_dry: false,
+            limits: Limits::default(),
+            program: self.program,
+            before: None,
+        };
+        let steps = match Steps::begin(machine, self.layout, self.remote, &asked) {
+            Ok(steps) => steps,
+            Err(stop) => return Ok(brought.failed(of_stop(stop))),
+        };
+        let Some(name) = RemoteRef::session(self.session.id()) else {
+            return Ok(NO_REF.to_string());
+        };
+        let mut undescribed = None;
+        for _ in 0..TRIES {
+            // The look at the ledger and that at the session are one.
+            let first = match steps.look(machine, &name) {
+                Ok(looked) => looked,
+                Err(stop) => return Ok(brought.failed(of_stop(stop))),
+            };
+            let lock = take_lock(machine, self.layout, self.program)?;
+            let holding = Holding {
+                steps: &steps,
+                name: &name,
+                lock,
+            };
+            // Without locks a purge could run whole between the question for it and the fetch (DECISIONS D93).
+            let held = (lock != Locked::Unsupported)
+                .then(|| self.try_once(machine, &holding, &first, undescribed.as_ref(), brought));
+            // The system releases it when this program ends, if this fails.
+            let _ = machine.unlock(&self.layout.lock());
+            let Some(held) = held else {
+                brought.is_without_locks = true;
+                return Ok(String::new());
+            };
+            undescribed = None;
+            match held? {
+                Held::Kept { words, .. } => return Ok(words.to_string()),
+                Held::NoRef => return Ok(NO_REF.to_string()),
+                Held::Purged => return Ok("the session was purged.".to_string()),
+                Held::Moved => {}
+                Held::NotDescribed(look, why) => undescribed = Some((look, why)),
+                Held::Refused(why) => return Ok(refusal(why)),
+                Held::Failed(failure) => return Ok(brought.failed(failure)),
+            }
+        }
+        Ok(format!(
+            "it was changed by others at each of {TRIES} tries. Run the command again."
+        ))
+    }
+
+    /// What follows the first look, in one hold of the lock. The ledger of the look is taken in, and then this clone's ledger is
+    /// asked for the purge, before anything of the session is written: a purge comes before this hold, and then nothing is
+    /// fetched, or after it, and then it finds the ref or what a killed run left (`TakeLedger`, `Hold`).
+    fn try_once(
+        &self,
+        machine: &mut impl Machine,
+        holding: &Holding<'_>,
+        first: &Looked,
+        undescribed: Option<&(Look, Refused)>,
+        brought: &mut Brought,
+    ) -> Result<Held, String> {
+        if let Some(held) = self.take_ledger(machine, holding, first, brought) {
+            // The fetch of its ledger failed, or brought one that is not accepted.
+            brought.left.extend(self.remove(machine, holding.lock));
+            return Ok(held);
+        }
+        let Some(look) = look_of(first, holding.name) else {
+            return Ok(Held::NoRef);
+        };
+        if let Next::Refuse(why) = next(undescribed, &look) {
+            return Ok(Held::Refused(why));
+        }
+        let mut known = self.known(machine)?;
+        if self.is_purged(&known) {
+            return Ok(Held::Purged);
+        }
+        // Asked for before something is written that needs it.
+        let at = Time::new(machine.now() / 1_000_000_000).ok_or_else(|| {
+            "the clock of this machine is wrong, and the time has to be noted. Set it right, then run the command again."
+                .to_string()
+        })?;
+        let held = self.fetch_and_keep(machine, holding, look, (&mut known, at), brought);
+        let is_all_kept = matches!(
+            held,
+            Ok(Held::Kept {
+                has_replaced: false,
+                ..
+            })
+        );
+        let state = known.ledger.session(self.session);
+        let is_scrubbed = state.is_some_and(|state| !state.scrubbed().is_empty());
+        // No redaction of this clone has seen what no ref leads to. For a session with a scrubbed snapshot it is done in any case,
+        // because Git can have brought more than the ref leads to (DECISIONS D77).
+        if !is_all_kept || is_scrubbed {
+            brought.left.extend(self.remove(machine, holding.lock));
+        }
+        held
+    }
+
+    /// Steps 2 to 4 of `fetch` for what a look saw, in this hold. Gives how the try ends when they do not come to their end.
+    fn take_ledger(
+        &self,
+        machine: &mut impl Machine,
+        holding: &Holding<'_>,
+        looked: &Looked,
+        brought: &mut Brought,
+    ) -> Option<Held> {
+        match holding.steps.take(machine, looked, holding.lock) {
+            Ok(Some(done)) => {
+                if let Some(merge) = done.merge {
+                    brought.has_tombstones |= merge.arrived.tombstones > 0;
+                    brought.notes.extend(merge.notes);
+                }
+                None
+            }
+            Ok(None) => Some(Held::Moved),
+            Err(stop) => Some(Held::Failed(of_stop(stop))),
+        }
+    }
+
+    fn known(&self, machine: &mut impl Machine) -> Result<Known, String> {
+        let of_store = |error| advice::of_store(&error, self.program);
+        let mut store = open(machine, self.layout);
+        let head = store.ledger_head().map_err(of_store)?;
+        let ledger = match &head {
+            Some(head) => {
+                let ids = [self.session.id().clone()];
+                let part = store.read_ledger_part(head, &[], &ids);
+                part.map_err(of_store)?.ledger
+            }
+            None => Ledger::new(),
+        };
+        Ok(Known { head, ledger })
+    }
+
+    fn is_purged(&self, known: &Known) -> bool {
+        let state = known.ledger.session(self.session);
+        state.is_some_and(|state| state.purged())
+    }
+
+    /// The rest of a try. What the store has whole by itself is not fetched, and then the first look is enough. `known` is what the
+    /// commit was judged by in the end.
+    fn fetch_and_keep(
+        &self,
+        machine: &mut impl Machine,
+        holding: &Holding<'_>,
+        look: Look,
+        (known, at): (&mut Known, Time),
+        brought: &mut Brought,
+    ) -> Result<Held, String> {
+        let limits = Limits {
+            transcript_bytes: self.max_bytes,
+            ..Limits::default()
+        };
+        let (name, commit) = (holding.name, &look.session);
+        // The last look, and whether it found the ledger where the one before did.
+        let mut last = look.clone();
+        let mut is_same = false;
+        match self.fetch(machine, holding, commit, limits) {
+            Ok(Came::WasHere) => {}
+            Ok(Came::Fetched(unfit)) => {
+                let second = match holding.steps.look(machine, name) {
+                    Ok(second) => second,
+                    Err(stop) => return Ok(Held::Failed(of_stop(stop))),
+                };
+                // Another commit, or none: the fetch does not say that, and a purge deletes the ref.
+                last = match look_of(&second, name) {
+                    Some(last) if last.session == *commit => last,
+                    _ => return Ok(Held::Moved),
+                };
+                is_same = last == look;
+                if !is_same {
+                    if let Some(held) = self.take_ledger(machine, holding, &second, brought) {
+                        return Ok(held);
+                    }
+                    *known = self.known(machine)?;
+                    if self.is_purged(known) {
+                        return Ok(Held::Purged);
+                    }
+                }
+                if let Some(why) = unfit {
+                    return Ok(Held::Refused(why));
+                }
+                if !is_same {
+                    // The removal for the tombstone of another session takes along what no ref leads to yet.
+                    match Transport::new(machine, self.layout).has(name, commit) {
+                        Ok(true) => {}
+                        Ok(false) => return Ok(Held::Moved),
+                        Err(error) => return Ok(self.not_got(error)),
+                    }
+                }
+            }
+            Ok(Came::Not) => return Ok(Held::Moved),
+            Err(error) => return Ok(self.not_got(error)),
+        }
+        let mut store = Store::new(machine, self.layout, limits);
+        let words = match check(&mut store, (self.session, commit), &known.ledger) {
+            Ok(Checked::Whole(words)) => words,
+            Ok(Checked::Purged) => return Ok(Held::Purged),
+            Ok(Checked::Refused(why)) => return Ok(Held::Refused(why)),
+            // The entry comes to a remote after the tree, so one look decides nothing.
+            Ok(Checked::NotDescribed(why)) if is_same => return Ok(Held::Refused(why)),
+            Ok(Checked::NotDescribed(why)) => return Ok(Held::NotDescribed(last, why)),
+            Err(error) => match refusal_of(&error) {
+                Some(why) => return Ok(Held::Refused(why)),
+                None => return Err(advice::of_store(&error, self.program)),
+            },
+        };
+        let of_store = |error| advice::of_store(&error, self.program);
+        let kept = store.remotes().map_err(of_store)?;
+        let kept = kept.get(self.remote.as_str());
+        let old = kept.and_then(|kept| kept.sessions.get(self.session.id()));
+        if old != Some(commit) {
+            let new = Some(commit.clone());
+            let mut plan = StorePlan::records(known.head.clone(), at, Word::Records, []);
+            plan.keep_remote_session(self.remote, self.session.id(), old.cloned(), new)
+                .map_err(|error| error.to_string())?;
+            if store.apply(&plan, holding.lock).map_err(of_store)? == Applied::Moved {
+                return Ok(Held::Moved);
+            }
+        }
+        Ok(Held::Kept {
+            words,
+            has_replaced: old.is_some_and(|old| old != commit),
+        })
+    }
+
+    /// Gets the commit of the look into the store, unless it is there whole (`List`, `Pack`, `Fill`, `LookAtRef`).
+    fn fetch(
+        &self,
+        machine: &mut impl Machine,
+        holding: &Holding<'_>,
+        commit: &CommitId,
+        limits: Limits,
+    ) -> Result<Came, TransportError> {
+        let mut transport = Transport::new(machine, self.layout);
+        if transport.has(holding.name, commit)? {
+            return Ok(Came::WasHere);
+        }
+        let wanted = (holding.name, commit);
+        match transport.fetch_commit(self.remote, wanted, holding.lock, limits) {
+            Ok(Fetched::Whole) => Ok(Came::Fetched(None)),
+            Ok(Fetched::Moved | Fetched::Missing) => Ok(Came::Not),
+            Err(error) => match unfit(&error) {
+                Some(why) => Ok(Came::Fetched(Some(why))),
+                None => Err(error),
+            },
+        }
+    }
+
+    /// Why nothing came of it.
+    fn not_got(&self, error: TransportError) -> Held {
+        match unfit(&error) {
+            Some(why) => Held::Refused(why),
+            None => Held::Failed(of_transport(error, self.remote, self.program)),
+        }
+    }
+
+    /// Takes everything out of the store that no ref leads to, and says why something may still be there. That is the routine
+    /// of a purge, and what it says is passed on.
+    fn remove(&self, machine: &mut impl Machine, lock: Locked) -> Option<String> {
+        let mut store = open(machine, self.layout);
+        let removed = store.remove_unreferenced(lock);
+        let why = match removed.and_then(|()| store.unreached()) {
+            Ok(None) => return None,
+            Ok(Some(unreached)) => kept_by(self.layout, &unreached),
+            Err(error) => advice::of_store(&error, self.program),
+        };
+        Some(format!(
+            "what was fetched from {} and is not kept may still be in the store of this clone: {why}",
+            self.remote.as_str()
+        ))
+    }
+}
+
+/// Where the commit of the look came from.
+enum Came {
+    /// The store had all of it.
+    WasHere,
+    /// From the remote, or from the code repository. With a word when it is nothing that can be kept, whatever the ledger says.
+    Fetched(Option<Refused>),
+    /// The fetch failed, and the ref has another commit or is gone.
+    Not,
+}
+
+/// What a look saw, or none when the remote has no ref of the session.
+fn look_of(looked: &Looked, name: &RemoteRef) -> Option<Look> {
+    Some(Look {
+        ledger: looked.seen.at(&RemoteRef::ledger()).cloned(),
+        session: looked.seen.at(name)?.clone(),
+    })
+}
+
+fn refusal(why: Refused) -> String {
+    format!("refused ({}).", why.as_str())
+}
