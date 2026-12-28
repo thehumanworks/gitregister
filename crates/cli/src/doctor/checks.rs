@@ -4,9 +4,12 @@ use std::fmt::Display;
 
 use register_core::ledger::TreeProblem;
 use register_host::{
-    Damage, GitVersion, HostError, InTheWay, Layout, Leftover, Leftovers, Locked, OLDEST_GIT,
-    ObjectFormat, ObjectKind, StoreError,
+    BadPacks, Damage, GitVersion, Holds, HostError, Layout, Leftover, Leftovers, Locked,
+    OLDEST_GIT, ObjectFormat, ObjectKind, StoreError, Stranger, Unread,
 };
+
+use crate::advice;
+use crate::shell;
 
 /// What a check found out.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,6 +54,9 @@ pub const NAMES: [&str; 14] = [
 
 /// The name of the line that is there only for a person who has that program.
 pub const GROK_BUILD: &str = "grok build";
+
+/// The name of the line that is there only when it cannot be told whether published commits are to be signed.
+pub const SIGNING: &str = "signing";
 
 pub fn ok(found: impl Into<String>) -> Outcome {
     Outcome::Ok(found.into())
@@ -221,14 +227,12 @@ pub fn permissions(fact: &Result<Option<u32>, HostError>, layout: &Layout) -> Ou
                 "others can read or change the register (mode {:04o})",
                 mode & 0o7777
             ),
-            format!("chmod go-rwx {}", quoted(&layout.register())),
+            format!(
+                "chmod go-rwx {}",
+                shell::quoted(layout.register().as_bytes())
+            ),
         ),
     }
-}
-
-/// A path for a shell. In single quotes everything but a single quote stands for itself.
-fn quoted(path: &str) -> String {
-    format!("'{}'", path.replace('\'', "'\\''"))
 }
 
 /// `fact` is none when there is no lock file.
@@ -253,65 +257,71 @@ pub fn lock(fact: &Result<Option<Locked>, HostError>) -> Outcome {
     }
 }
 
+/// What was found in the store that nothing of the register needs.
+pub struct Left {
+    pub leftovers: Leftovers,
+    /// The refs that are not the register's, and the copies of those of remotes.
+    pub strangers: Vec<Stranger>,
+    /// The names of those that lead to something that cannot be read.
+    pub leads_to_lost: Vec<Vec<u8>>,
+}
+
 /// What interrupted writes left in the store. The next write removes it, except for locks of Git on a filesystem
-/// without locks (DECISIONS D35). The names of the fact are those of refs that no write can get past.
+/// without locks (DECISIONS D35). The fact has the refs too that gitregister did not make: of those that are a disorder `repair`
+/// says how they go (DECISIONS D101). Of the others it is said that they do no harm when everything that a ref needs `is_whole`.
 pub fn leftovers(
-    fact: &Result<(Leftovers, InTheWay), StoreError>,
+    fact: &Result<Left, StoreError>,
+    damaged: &Result<Vec<String>, StoreError>,
+    is_whole: bool,
     lock: &Result<Option<Locked>, HostError>,
     layout: &Layout,
     program: &str,
 ) -> Outcome {
-    let (left, in_the_way) = match fact {
+    let fact = match fact {
         Err(error) => return unreadable(error),
         Ok(fact) => fact,
     };
+    let left = &fact.leftovers;
+    if let Some(found) = disorder(fact) {
+        return fail(found, format!("{program} repair"));
+    }
     let alone = format!(
         "when no other gitregister or Git is at work here: {program} repair --nothing-running"
     );
-    let first = in_the_way.refs.first().map(|name| (name, alone.clone()));
-    let first = first.or_else(|| {
-        let name = in_the_way.broken.first()?;
-        let file = format!("{}/{name}", layout.store());
-        let fix =
-            format!("it names no commit, so when no Git is at work here, remove the file {file:?}");
-        Some((name, fix))
-    });
-    if let Some((first, fix)) = first {
-        let others = match in_the_way.refs.len() + in_the_way.broken.len() {
-            1 => String::new(),
-            count => format!(" (and {} more)", count.saturating_sub(1)),
-        };
-        return fail(
-            format!(
-                "the ref {first}{others} is in the way of one of the register, which Git cannot write until it is gone"
-            ),
-            fix,
-        );
-    }
+    let damaged = match damaged {
+        Err(error) => return unreadable(error),
+        Ok(damaged) => damaged,
+    };
     let of = |kinds: &[Leftover]| kinds.iter().map(|kind| left.of(*kind)).sum::<usize>();
     let refs = of(&[Leftover::TemporaryRef]);
     let locks = of(&[
         Leftover::RefLock,
         Leftover::PackedRefsLock,
+        Leftover::GcPid,
         Leftover::GcLock,
     ]);
     let crash_reports = of(&[Leftover::CrashReport]);
     let files = of(&[
         Leftover::UnfinishedPack,
+        Leftover::PackWithoutIndex,
         Leftover::UnfinishedObject,
         Leftover::Keep,
     ]);
+    let signatures = of(&[Leftover::Signature]);
     let strange = match of(&[Leftover::StrangeRef]) {
         0 => String::new(),
         strange => format!(
-            "; {strange} refs under refs/register/tmp/ that this version did not make, which do no harm; when no other gitregister or Git is at work here, {program} repair --nothing-running removes them"
+            "; {strange} refs under refs/register/tmp/ that this version did not make{}",
+            if is_whole { ", which do no harm" } else { "" }
         ),
     };
-    if refs + locks + crash_reports + files == 0 {
+    if refs + locks + crash_reports + files + signatures + damaged.len() == 0 {
         return ok(format!("none{strange}"));
     }
+    let mut named = named(left, layout);
+    named.push_str(&no_objects(damaged, layout));
     let found = format!(
-        "from an interrupted write, or from one that is running: {refs} temporary refs, {locks} locks, {crash_reports} crash reports, {files} unfinished files"
+        "from an interrupted write, or from one that is running: {refs} temporary refs, {locks} locks, {crash_reports} crash reports, {files} unfinished files, {signatures} unfinished signatures{named}"
     );
     if locks > 0 && *lock == Ok(Some(Locked::Unsupported)) {
         warn(
@@ -323,12 +333,123 @@ pub fn leftovers(
     }
 }
 
+/// The first of the refs that Git cannot write one of the register beside, or else of those beside which it cannot pack. `repair`
+/// names every one of them.
+fn disorder(left: &Left) -> Option<String> {
+    let told = |refs: &[&Stranger], what: &str| {
+        let first = refs.first()?;
+        let first = match first.name == b"HEAD" {
+            true => "the HEAD of the store".to_string(),
+            false => format!("the ref {}", shell::shown(&first.name)),
+        };
+        let others = match refs.len() {
+            1 => String::new(),
+            count => format!(" (and {} more)", count.saturating_sub(1)),
+        };
+        Some(format!("{first}{others} {what}"))
+    };
+    let strangers = left.strangers.iter();
+    let (in_the_way, others): (Vec<&Stranger>, Vec<&Stranger>) =
+        strangers.partition(|stranger| stranger.is_in_the_way);
+    let (lost, others): (Vec<&Stranger>, Vec<&Stranger>) = others
+        .into_iter()
+        .partition(|stranger| left.leads_to_lost.contains(&stranger.name));
+    let of = |holds: Holds| {
+        let others = others.iter().copied();
+        let refs = others.filter(move |stranger| stranger.holds == holds);
+        refs.collect::<Vec<&Stranger>>()
+    };
+    let kinds = [
+        (
+            in_the_way,
+            "is in the way of one of the register, which Git cannot write until it is gone",
+        ),
+        (
+            lost,
+            "leads to an object that is missing or damaged, so no `git gc` gets through",
+        ),
+        (
+            of(Holds::Nothing),
+            "holds no object ID, so no `git gc` gets through",
+        ),
+        (
+            of(Holds::BadName),
+            "has a name that Git does not take for one, so no `git gc` gets through",
+        ),
+    ];
+    let mut kinds = kinds.iter().filter(|(refs, _)| !refs.is_empty());
+    let (refs, what) = kinds.next()?;
+    let found = told(refs, what)?;
+    Some(match kinds.map(|(refs, _)| refs.len()).sum::<usize>() {
+        0 => found,
+        1 => format!("{found}; 1 more ref is not in order"),
+        others => format!("{found}; {others} more refs are not in order"),
+    })
+}
+
+/// What no write removes and a person has to know of (DECISIONS D76, D80): a pack without its index, and the file that it waits
+/// for.
+fn named(left: &Leftovers, layout: &Layout) -> String {
+    let path = |kind| {
+        let path = left.first(kind)?;
+        Some(format!("{:?}", format!("{}/{path}", layout.store())))
+    };
+    let mut named = String::new();
+    if let Some(pack) = path(Leftover::PackWithoutIndex) {
+        let others = match left.of(Leftover::PackWithoutIndex) {
+            0 | 1 => String::new(),
+            count => format!(" (and {} more)", count.saturating_sub(1)),
+        };
+        named.push_str(&format!(
+            "; the pack {pack}{others} has no index, so nobody can read it"
+        ));
+    }
+    // Git makes the one from the other.
+    if let Some(file) = path(Leftover::GcLock).or_else(|| path(Leftover::GcPid)) {
+        named.push_str(&format!(
+            "; the file {file} is of a `git gc` that is at work or was interrupted"
+        ));
+    }
+    named
+}
+
+/// The first file of a single object in which Git finds none, beside which Git may not pack the store (DECISIONS D96, point 7).
+fn no_objects(damaged: &[String], layout: &Layout) -> String {
+    let Some(first) = damaged.first() else {
+        return String::new();
+    };
+    let first = format!("{}/{first}", layout.store());
+    let others = match damaged.len() {
+        1 => String::new(),
+        count => format!(" (and {} more)", count.saturating_sub(1)),
+    };
+    format!("; the file {first:?}{others} is damaged: Git finds no object in it")
+}
+
 /// How many loose objects Git's own `gc --auto` leaves alone, as files in one of the 256 directories: it divides its
 /// limit of 6,700 by 256 and rounds up.
 const LOOSE_IN_ONE: usize = 27;
 
-/// `in_one` is the number of loose objects in the directory `17`.
-pub fn objects(in_one: &Result<usize, HostError>, program: &str) -> Outcome {
+/// `in_one` is the number of loose objects in the directory `17`. A pack that is damaged, or its index, is said in the words of
+/// `repair`. Why anything else cannot be read `verify` and `repair` say.
+pub fn objects(
+    in_one: &Result<usize, HostError>,
+    unread: Option<&Unread>,
+    packs: &BadPacks,
+    layout: &Layout,
+    program: &str,
+) -> Outcome {
+    let objects = unread.into_iter().flat_map(|unread| &unread.objects);
+    let with_file = objects.filter(|object| object.file.is_some());
+    let with_file = with_file.map(|object| object.id.clone()).collect();
+    let packs = advice::of_bad_packs(packs, &with_file, layout, program);
+    if let Some((found, fix)) = packs.first() {
+        let others = match packs.len() {
+            1 => String::new(),
+            count => format!(" (and {} more like it)", count.saturating_sub(1)),
+        };
+        return warn(format!("{found}{others}"), fix);
+    }
     match in_one {
         Err(error) => unreadable(error),
         Ok(in_one) if *in_one <= LOOSE_IN_ONE => ok("packed well enough"),
@@ -385,6 +506,19 @@ pub fn ledger(fact: &Result<bool, StoreError>, program: &str) -> Outcome {
         Err(error) => error.to_string(),
     };
     fail(found, format!("{program} verify"))
+}
+
+/// A setting that is no boolean, and the file that has it. The value is not repeated.
+pub fn signing(key: &str, file: Option<&str>) -> Outcome {
+    let place = file.map_or(String::new(), |file| format!(" in {file}"));
+    fail(
+        format!(
+            "{key}{place} is neither true nor false, so it cannot be told whether to sign, and sync sends nothing"
+        ),
+        format!(
+            "correct or remove it there; git config --show-origin --get-all {key} shows each place that has it"
+        ),
+    )
 }
 
 /// What answers to the name `git-register`.

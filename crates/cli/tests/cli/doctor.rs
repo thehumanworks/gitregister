@@ -13,6 +13,7 @@ use register_kernel::names::LEDGER_REF;
 use crate::machines::{fake, layout, printed, watched};
 use crate::make::{link, session};
 use crate::plant::{self, file, ledger_format};
+use crate::processes::{Counted, gits};
 use crate::support::put_program;
 use crate::{Fixture, Ran, TempDir, git, make_repository, plain_env, real, run_on, take, write};
 
@@ -94,6 +95,55 @@ fn a_healthy_register_has_a_line_for_each_check() {
             expect(&ran, name, "ok", found, None);
         }
         assert_eq!(fixture.everything(), before, "doctor changes nothing");
+    }
+}
+
+// REQ-INST-003, REQ-LEDGER-004: a setting about signing that is no boolean has a line, which names it and the file that has it, and no
+// value. It is there for nothing else: not for a good value, and not for one that a better one hides.
+#[test]
+fn a_setting_about_signing_that_is_no_boolean_is_named() {
+    for git_program in gits() {
+        let fixture = Fixture::with_store("sha1");
+        let mut counted = Counted::new(&fixture, &git_program);
+        let of_user = fixture.dir.at("home/.gitconfig");
+        std::fs::create_dir_all(fixture.dir.at("home")).unwrap();
+        let set = |name: &str, value: &str| {
+            git("/", &["config", "--file", &of_user, name, value]);
+        };
+        let line = |counted: &Counted| {
+            let ran = run_on(&["doctor", "--json"], counted.host());
+            let is_there = ran.out.contains("signing");
+            assert!(!ran.out.contains("perhaps") && !ran.out.contains("a-secret-key"));
+            is_there.then(|| check(&run_on(&["doctor"], counted.host()), "signing"))
+        };
+        let said = |key: &str, file: &str| {
+            let found = format!(
+                "{key} in {file} is neither true nor false, so it cannot be told whether to sign, and sync sends nothing"
+            );
+            let fix = format!(
+                "correct or remove it there; git config --show-origin --get-all {key} shows each place that has it"
+            );
+            Some(("fail".to_string(), found, Some(fix)))
+        };
+        set("user.signingkey", "a-secret-key");
+        assert_eq!(line(&counted), None);
+        set("commit.gpgsign", "true");
+        assert_eq!(line(&counted), None);
+        set("commit.gpgsign", "perhaps");
+        assert_eq!(line(&counted), said("commit.gpgSign", &of_user));
+        // The one of the register counts before it, and the last file of several.
+        git(&fixture.code, &["config", "register.sign", "false"]);
+        assert_eq!(line(&counted), None);
+        set("register.sign", "true");
+        git(&fixture.code, &["config", "register.sign", "perhaps"]);
+        let of_repository = format!("{}/.git/config", fixture.code);
+        assert_eq!(line(&counted), said("register.sign", &of_repository));
+        // Without a register and with a store that is no directory it is the same.
+        std::fs::remove_dir_all(fixture.register()).unwrap();
+        assert_eq!(line(&counted), said("register.sign", &of_repository));
+        // Outside of a repository nothing is sent.
+        counted.code = fixture.dir.path().display().to_string();
+        assert_eq!(line(&counted), None);
     }
 }
 
@@ -461,25 +511,27 @@ fn the_lock_is_free_or_held_or_not_supported() {
     assert_eq!(ran.status, 0);
 }
 
-/// What is found in the store when there is only this, and its count: temporary refs, locks, crash reports, files.
-pub const LEFTOVERS: [(&str, [usize; 4]); 12] = [
-    ("refs/register/ledger.lock", [0, 1, 0, 0]),
-    ("refs/register/sessions/ab/codex_1.lock", [0, 1, 0, 0]),
-    ("packed-refs.lock", [0, 1, 0, 0]),
-    ("packed-refs.new", [0, 1, 0, 0]),
-    ("gc.pid", [0, 1, 0, 0]),
-    ("gc.pid.lock", [0, 1, 0, 0]),
-    ("fast_import_crash_12", [0, 0, 1, 0]),
-    ("objects/pack/tmp_pack_x", [0, 0, 0, 1]),
-    ("objects/pack/.tmp-7-pack-1.pack", [0, 0, 0, 1]),
-    ("objects/pack/pack-1.keep", [0, 0, 0, 1]),
-    ("objects/ab/tmp_obj_x", [0, 0, 0, 1]),
-    ("refs/register/tmp/1-2-3/ledger", [1, 0, 0, 0]),
+/// What is found in the store when there is only this, and its count: temporary refs, locks, crash reports, files, and
+/// signatures, which are beside it.
+pub const LEFTOVERS: [(&str, [usize; 5]); 13] = [
+    ("refs/register/ledger.lock", [0, 1, 0, 0, 0]),
+    ("refs/register/sessions/ab/codex_1.lock", [0, 1, 0, 0, 0]),
+    ("packed-refs.lock", [0, 1, 0, 0, 0]),
+    ("packed-refs.new", [0, 1, 0, 0, 0]),
+    ("gc.pid", [0, 1, 0, 0, 0]),
+    ("gc.pid.lock", [0, 1, 0, 0, 0]),
+    ("fast_import_crash_12", [0, 0, 1, 0, 0]),
+    ("objects/pack/tmp_pack_x", [0, 0, 0, 1, 0]),
+    ("objects/pack/.tmp-7-pack-1.pack", [0, 0, 0, 1, 0]),
+    ("objects/pack/pack-1.keep", [0, 0, 0, 1, 0]),
+    ("objects/ab/tmp_obj_x", [0, 0, 0, 1, 0]),
+    ("refs/register/tmp/1-2-3/ledger", [1, 0, 0, 0, 0]),
+    ("../signing/1-2-3/lock", [0, 0, 0, 0, 1]),
 ];
 
-fn leftovers_say([refs, locks, reports, files]: [usize; 4]) -> String {
+fn leftovers_say([refs, locks, reports, files, signatures]: [usize; 5]) -> String {
     format!(
-        "{refs} temporary refs, {locks} locks, {reports} crash reports, {files} unfinished files"
+        "{refs} temporary refs, {locks} locks, {reports} crash reports, {files} unfinished files, {signatures} unfinished signatures"
     )
 }
 
@@ -503,9 +555,18 @@ fn leftovers_are_counted_by_kind() {
     };
     for (path, count) in LEFTOVERS {
         leave(&store, path);
-        warns(&leftovers_say(count));
+        let file = match path.starts_with("gc.pid") {
+            true => format!(
+                "; the file {:?} is of a `git gc` that is at work or was interrupted",
+                format!("{store}/{path}")
+            ),
+            false => String::new(),
+        };
+        warns(&(leftovers_say(count) + &file));
         if path.contains("/tmp/") {
             git(&store, &["update-ref", "-d", path]);
+        } else if path.contains("/signing/") {
+            fs::remove_dir_all(format!("{}/signing", fixture.register())).unwrap();
         } else {
             fs::remove_file(format!("{store}/{path}")).unwrap();
         }
@@ -514,7 +575,75 @@ fn leftovers_are_counted_by_kind() {
     for (path, _) in LEFTOVERS {
         leave(&store, path);
     }
-    warns(&leftovers_say([1, 6, 1, 4]));
+    let files = format!(
+        "; the file {:?} is of a `git gc` that is at work or was interrupted",
+        format!("{store}/gc.pid.lock")
+    );
+    warns(&(leftovers_say([1, 6, 1, 4, 1]) + &files));
+}
+
+// REQ-INST-003, DECISIONS D80: a pack without its index is named, and so is the file of the `git gc` that it waits for.
+#[test]
+fn a_pack_without_its_index_is_named() {
+    let fixture = Fixture::with_store("sha1");
+    let store = fixture.store();
+    let packs = ["pack-1.pack", "pack-2.pack"].map(|name| format!("{store}/objects/pack/{name}"));
+    let says = |count: [usize; 5], rest: &str| {
+        let ran = fixture.run(&["doctor"]);
+        let found = leftovers_say(count) + rest;
+        expect(
+            &ran,
+            "leftovers",
+            "warn",
+            &found,
+            Some("gitregister repair"),
+        );
+    };
+    write(&packs[0], b"PACK");
+    let pack = format!(
+        "; the pack {:?} has no index, so nobody can read it",
+        packs[0]
+    );
+    says([0, 0, 0, 1, 0], &pack);
+    write(&packs[1], b"PACK");
+    let pack = format!(
+        "; the pack {:?} (and 1 more) has no index, so nobody can read it",
+        packs[0]
+    );
+    says([0, 0, 0, 2, 0], &pack);
+    let file = format!("{store}/gc.pid");
+    write(&file, b"1 another-machine");
+    says(
+        [0, 1, 0, 2, 0],
+        &format!("{pack}; the file {file:?} is of a `git gc` that is at work or was interrupted"),
+    );
+}
+
+// REQ-INST-003, DECISIONS D96 point 7: a single file in which Git finds no object is named, however it is damaged. One that Git
+// takes for an object is not looked into. Nothing is written for the question.
+#[test]
+fn a_file_that_is_no_object_is_named() {
+    let fixture = Fixture::with_store("sha1");
+    let store = fixture.store();
+    plant::object(&store, "blob", b"whole");
+    expect(&fixture.run(&["doctor"]), "leftovers", "ok", "none", None);
+    let single = |two: &str| format!("{store}/objects/{two}/{}", two.repeat(19));
+    write(&single("12"), b"");
+    let before = fixture.everything();
+    let says = |rest: &str| {
+        let first = format!("; the file {:?}{rest}", single("12"));
+        let found = leftovers_say([0; 5]) + &first;
+        let fix = Some("gitregister repair");
+        expect(&fixture.run(&["doctor"]), "leftovers", "warn", &found, fix);
+    };
+    says(" is damaged: Git finds no object in it");
+    let left = crate::differences(&before, &fixture.everything());
+    assert!(left.is_empty(), "{left}");
+    write(&single("ab"), b"garbage");
+    says(" (and 1 more) is damaged: Git finds no object in it");
+    // What is in a directory of another name is no object of anybody.
+    write(&format!("{store}/objects/xy/{}", "1".repeat(38)), b"");
+    says(" (and 1 more) is damaged: Git finds no object in it");
 }
 
 // REQ-INST-003, DECISIONS D31: what the next write would leave alone gives no warning.
@@ -543,9 +672,9 @@ fn things_of_others_are_no_leftovers() {
     machine.without_locks = true;
     let ran = run_on(&["doctor"], &mut machine);
     let fix = Some("gitregister repair");
-    let found = leftovers_say([0, 0, 0, 1]);
+    let found = leftovers_say([0, 0, 0, 1, 0]);
     expect(&ran, "leftovers", "warn", &found, fix);
-    let found = leftovers_say([0, 1, 0, 1]);
+    let found = leftovers_say([0, 1, 0, 1, 0]);
     expect(&fixture.run(&["doctor"]), "leftovers", "warn", &found, fix);
 }
 
@@ -565,12 +694,12 @@ fn without_locks_only_the_word_of_a_person_removes_a_lock_of_git() {
         let mut machine = watched(real(&fixture.code));
         machine.without_locks = true;
         let ran = run_on(&["doctor"], &mut machine);
-        let found = leftovers_say([0, 1, 0, 0]) + "; without locks no write removes the locks";
+        let found = leftovers_say([0, 1, 0, 0, 0]) + "; without locks no write removes the locks";
         let fix = "when no other gitregister or Git is at work here: gitregister repair --nothing-running";
         expect(&ran, "leftovers", "warn", &found, Some(fix));
         // Where there are locks, the next write removes it.
         let ran = fixture.run(&["doctor"]);
-        let found = leftovers_say([0, 1, 0, 0]);
+        let found = leftovers_say([0, 1, 0, 0, 0]);
         expect(
             &ran,
             "leftovers",
@@ -584,7 +713,7 @@ fn without_locks_only_the_word_of_a_person_removes_a_lock_of_git() {
 }
 
 // REQ-INST-003, REQ-NFR-008: a ref among the temporary ones that this version did not make, whether its name is text or
-// not, stays until a person says otherwise. That is said, and asks for nothing.
+// not, stays (DECISIONS D101). That is said, and asks for nothing.
 #[test]
 fn a_ref_with_a_strange_name_is_mentioned() {
     let fixture = Fixture::with_store("sha1");
@@ -594,7 +723,7 @@ fn a_ref_with_a_strange_name_is_mentioned() {
     let text = format!("{blob} refs/register/tmp/a/b\n").into_bytes();
     let says = |count: usize| {
         format!(
-            "{count} refs under refs/register/tmp/ that this version did not make, which do no harm; when no other gitregister or Git is at work here, gitregister repair --nothing-running removes them"
+            "{count} refs under refs/register/tmp/ that this version did not make, which do no harm"
         )
     };
     for (lines, count) in [
@@ -612,8 +741,25 @@ fn a_ref_with_a_strange_name_is_mentioned() {
             None,
         );
     }
+    // Beside one that leads to what is not there Git packs nothing, so `repair` names it. So does this, and counts the others.
+    let lost = format!("{} refs/register/tmp/a/b\n", "12".repeat(20));
+    fs::write(format!("{store}/packed-refs"), &lost).unwrap();
+    let fix = Some("gitregister repair");
+    let ran = fixture.run(&["doctor"]);
+    let found = "the ref refs/register/tmp/a/b leads to an object that is missing or damaged, so no `git gc` gets through";
+    expect(&ran, "leftovers", "fail", found, fix);
+    let twice = lost.clone() + &lost.replace("tmp/a/b", "tmp/a/c");
+    fs::write(format!("{store}/packed-refs"), twice).unwrap();
+    write(&format!("{store}/refs/heads/mine"), b"garbage\n");
+    let ran = fixture.run(&["doctor"]);
+    let found = "the ref refs/register/tmp/a/b (and 1 more) leads to an object that is missing or damaged, so no `git gc` gets through; 1 more ref is not in order";
+    expect(&ran, "leftovers", "fail", found, fix);
+    fs::remove_file(format!("{store}/refs/heads/mine")).unwrap();
+
+    let both = [&*text, &not_text].concat();
+    fs::write(format!("{store}/packed-refs"), both).unwrap();
     leave(&store, "refs/register/ledger.lock");
-    let found = format!("{}; {}", leftovers_say([0, 1, 0, 0]), says(2));
+    let found = format!("{}; {}", leftovers_say([0, 1, 0, 0, 0]), says(2));
     let ran = fixture.run(&["doctor"]);
     expect(
         &ran,
@@ -625,9 +771,10 @@ fn a_ref_with_a_strange_name_is_mentioned() {
 }
 
 // REQ-INST-003, REQ-INST-006: a ref below the name of the ledger or of a session, or one with the name of a directory of
-// them, stops every write of that ref. It is a failure with its name, and its fix works.
+// them, stops every write of that ref. It is a failure with its name. Its fix gives a command for each, which works as it is printed
+// (DECISIONS D101).
 #[test]
-fn a_ref_in_the_way_of_the_register_is_named_and_the_fix_removes_it() {
+fn a_ref_in_the_way_of_the_register_is_named_and_the_fix_says_how_it_goes() {
     let own = register_kernel::names::session_ref(session(1).id().as_str()).unwrap();
     let below = format!("{own}/x");
     let directory = own.rsplit_once('/').unwrap().0;
@@ -651,25 +798,35 @@ fn a_ref_in_the_way_of_the_register_is_named_and_the_fix_removes_it() {
             plant::point(&store, name, &plant::object(&store, "blob", b"x"));
         }
         let ran = fixture.run(&["doctor"]);
-        let fix = "when no other gitregister or Git is at work here: gitregister repair --nothing-running";
         let found = format!("{says} in the way of one of the register");
-        expect(&ran, "leftovers", "fail", &found, Some(fix));
+        expect(
+            &ran,
+            "leftovers",
+            "fail",
+            &found,
+            Some("gitregister repair"),
+        );
         assert_eq!(ran.status, 1);
-        // Without the word of the person it stays, and `repair` names the same way out.
         let ran = fixture.run(&["repair"]);
         assert_eq!(ran.status, 2, "{}", ran.out);
-        assert_eq!(
-            ran.out.matches("repair --nothing-running").count(),
-            names.len()
-        );
-        let ran = fixture.run(&["repair", "--nothing-running"]);
-        assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{}", ran.out);
+        let commands = ran.out.split("delete it with: ").skip(1);
+        let commands: Vec<&str> = commands
+            .map(|rest| rest.split("; what ").next().unwrap())
+            .collect();
+        assert_eq!(commands.len(), names.len());
+        for command in commands {
+            let shell = std::process::Command::new("/bin/sh")
+                .envs([crate::support::ceiling()])
+                .args(["-c", command])
+                .status();
+            assert!(shell.unwrap().success(), "{command}");
+        }
         expect(&fixture.run(&["doctor"]), "leftovers", "ok", "none", None);
     }
 }
 
-// REQ-INST-003, REQ-INST-006: a file in the place of such a directory that holds no object ID. Git does not read it and does
-// not remove it, so both commands say which file it is.
+// REQ-INST-003, REQ-INST-006, DECISIONS D101: a file in the place of such a directory that holds no object ID, or in the place of any
+// ref. Git does not read it and does not remove it, so `repair` says which file it is.
 #[test]
 fn a_file_without_an_object_id_in_the_way_is_named() {
     let fixture = Fixture::with_store("sha1");
@@ -679,28 +836,32 @@ fn a_file_without_an_object_id_in_the_way_is_named() {
     write(&file, b"garbage\n");
     let ran = fixture.run(&["doctor"]);
     let found = format!("the ref {name} is in the way of one of the register");
-    let fix =
-        format!("it names no commit, so when no Git is at work here, remove the file {file:?}");
-    expect(&ran, "leftovers", "fail", &found, Some(&fix));
+    let fix = Some("gitregister repair");
+    expect(&ran, "leftovers", "fail", &found, fix);
     for arguments in [&["repair"][..], &["repair", "--nothing-running"]] {
         let ran = fixture.run(arguments);
         let line = format!(
-            "  remains: {name} is in the way of a ref of the register, which Git cannot write, and holds no object ID; when no Git is at work in the store, remove the file {file:?}; it names no commit, so nothing is lost with it\n"
+            "  remains: {name} is in the way of a ref of the register, which Git cannot write, and it holds no object ID, so nobody can say what it led to, and no `git gc` gets through; gitregister does not remove it; when no Git is at work in the store, move the file '{file}' out of it and keep it; what no other ref leads to can then go with a later packing\n"
         );
         assert!(ran.out.contains(&line), "{}", ran.out);
         assert_eq!(ran.status, 2);
+        assert!(!ran.out.contains("nothing is lost"), "{}", ran.out);
     }
-    // One that Git can read comes first, and both are counted.
     let other = "refs/register/ledger/x";
-    plant::point(&store, other, &plant::object(&store, "blob", b"x"));
+    let blob = plant::object(&store, "blob", b"x");
+    plant::point(&store, other, &blob);
     let found = format!("the ref {other} (and 1 more) is in the way");
-    let fix =
-        "when no other gitregister or Git is at work here: gitregister repair --nothing-running";
     let ran = fixture.run(&["doctor"]);
-    expect(&ran, "leftovers", "fail", &found, Some(fix));
+    expect(&ran, "leftovers", "fail", &found, fix);
     fs::remove_file(&file).unwrap();
-    fixture.run(&["repair", "--nothing-running"]);
+    git(&store, &["update-ref", "-d", other]);
     expect(&fixture.run(&["doctor"]), "leftovers", "ok", "none", None);
+
+    let file = format!("{store}/refs/heads/mine");
+    write(&file, b"garbage\n");
+    let ran = fixture.run(&["doctor"]);
+    let found = "the ref refs/heads/mine holds no object ID, so no `git gc` gets through";
+    expect(&ran, "leftovers", "fail", found, fix);
 }
 
 // REQ-INST-003, DECISIONS D35: a lock that cannot be taken is neither free nor taken nor missing. Nothing is written

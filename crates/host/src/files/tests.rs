@@ -88,7 +88,8 @@ fn requests(
     answers: &[fn() -> Result<(), TryLockError>],
 ) -> (io::Result<Locked>, usize) {
     let mut made = 0;
-    let locked = request(patience, waits, || {
+    let waited: &mut dyn FnMut(Duration) = &mut |_| {};
+    let locked = request(patience, waits.then_some(waited), || {
         made += 1;
         answers[(made - 1).min(answers.len() - 1)]()
     });
@@ -129,6 +130,29 @@ fn an_interrupted_request_for_a_lock_is_made_again_and_no_other_failure_is() {
     assert_eq!((locked.unwrap(), made), (Locked::Held, 3));
 }
 
+// REQ-INST-005: whoever waits for a lock is told how long, bit by bit: after each request that found it busy and that another
+// one follows. A command says from this that it waits (ARCHITECTURE section 7.5).
+#[test]
+fn the_time_of_a_wait_is_counted() {
+    let mut bits: Vec<Duration> = Vec::new();
+    let mut count = |time| bits.push(time);
+    let mut made = 0;
+    let start = Instant::now();
+    let locked = request(Duration::MAX, Some(&mut count), || {
+        made += 1;
+        match made {
+            4 => Ok(()),
+            _ => Err(TryLockError::WouldBlock),
+        }
+    });
+    let all = start.elapsed();
+    assert_eq!((locked.unwrap(), bits.len()), (Locked::Held, 3));
+    // The first request waited for nobody. Before each other one there was a pause, and the last one was not found busy.
+    let sum: Duration = bits.iter().sum();
+    assert!(bits[1] >= PAUSE && bits[2] >= PAUSE, "{bits:?}");
+    assert!(sum >= PAUSE * 2 && sum + PAUSE <= all, "{sum:?} of {all:?}");
+}
+
 // REQ-STORE-007, DECISIONS D35: an event is written also when nothing can be locked. The file that another writer may
 // have the lock on stays, and the next writer takes it over.
 #[test]
@@ -159,6 +183,24 @@ fn without_locks_every_writer_has_its_own_temporary_file() {
         assert!(name.as_bytes().starts_with(TEMPORARY.as_bytes()));
         temporary.remove();
     }
+    assert_eq!(dir.names(), [""; 0]);
+}
+
+// REQ-STORE-007: what no listing shows does not keep a directory there, and nothing else goes with it.
+#[test]
+fn a_directory_goes_with_the_temporary_files_in_it_and_with_nothing_else() {
+    let dir = Dir::new();
+    let own = dir.0.join("own");
+    let temporary = own.join(unique_name(TEMPORARY));
+    fs::create_dir(&own).unwrap();
+    fs::write(&temporary, "").unwrap();
+    fs::write(own.join("other"), "").unwrap();
+    let failed = remove_dir(&own).unwrap_err();
+    assert_eq!(failed.kind(), ErrorKind::DirectoryNotEmpty);
+    assert!(fs::exists(own.join("other")).unwrap() && fs::exists(&temporary).unwrap());
+    fs::remove_file(own.join("other")).unwrap();
+    remove_dir(&own).unwrap();
+    remove_dir(&own).unwrap();
     assert_eq!(dir.names(), [""; 0]);
 }
 

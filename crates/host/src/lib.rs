@@ -28,14 +28,18 @@ pub use code_commands::{CODE_COMMANDS, CONFIG_READS, HOOK_PROBE, STORE_WRITERS};
 pub use discover::{GitVersion, HookPlace, Layout, OLDEST_GIT, ObjectFormat};
 pub use environment::{LOCAL_ENV_VARS, Mode, OWN_GIT};
 pub use error::HostError;
-pub use files::MAX_DIR_ENTRIES;
-pub use host::{DirEntry, EntryKind, Host, Listing, Locked, Metadata, Output, Repo};
+pub use files::{MAX_DIR_ENTRIES, TEMPORARY};
+pub use host::{
+    DirEntry, EntryKind, Host, Listing, Locked, Metadata, Output, PATIENCE, Repo, Waits,
+};
 pub use process::MAX_OUTPUT_BYTES;
 pub use random::random_bytes;
 pub use real::RealHost;
 pub use store::Removal;
 pub use store_io::{
-    Applied, Damage, Drafted, Earlier, Heads, HeldSnapshot, InTheWay, LedgerPart, Leftover,
-    Leftovers, Limits, Object, ObjectKind, OfRemote, Packed, ReadSession, SessionContent,
-    SessionManifests, SnapshotFiles, Store, StoreError, Tidied,
+    Applied, BadPacks, Damage, Damaged, Drafted, Earlier, Heads, HeldSnapshot, Holds, LedgerPart,
+    Leftover, Leftovers, Limits, MOST_KEEPERS, Needed, NoObjects, NotSigned, Object, ObjectKind,
+    OfRemote, Overview, Packed, Published, ReadSession, SessionContent, SessionManifests, Signed,
+    SnapshotFiles, Store, StoreError, Stranger, Tidied, Unindexed, Unreached, Unread, Unreadable,
+    Why, WhyNot,
 };

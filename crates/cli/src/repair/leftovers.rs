@@ -1,13 +1,16 @@
-//! What killed writers left, and refs that keep Git from writing (ARCHITECTURE section 5.1, DECISIONS D35).
+//! What killed writers left (ARCHITECTURE section 5.1, DECISIONS D35).
 
-use register_host::{InTheWay, Leftover, Leftovers, Locked, StoreError, Tidied};
+use register_host::{Leftover, Leftovers, Locked, Needed, StoreError, Tidied, Unindexed, WhyNot};
 
-use super::{Place, Remaining, Step, drains};
+use register_core::sync::cut_words;
+
+use super::{GC_LOCK, Place, Remaining, Step, drains};
 use crate::machine::Machine;
 use crate::words::things;
 
-/// The kinds that are counted together, by a name for one of them.
-const KINDS: [(&str, &[Leftover]); 5] = [
+/// The kinds that are counted together, by a name for one of them. `gc.pid` is in none: nobody removes it, and the packing says
+/// what it is in the way of. The last one is told apart from the others: something is said about each such pack.
+const KINDS: [(&str, &[Leftover]); 6] = [
     ("temporary ref", &[Leftover::TemporaryRef]),
     (
         "lock",
@@ -26,10 +29,12 @@ const KINDS: [(&str, &[Leftover]); 5] = [
             Leftover::Keep,
         ],
     ),
-    ("strange ref", &[Leftover::StrangeRef]),
+    ("unfinished signature", &[Leftover::Signature]),
+    ("unindexed pack", &[Leftover::PackWithoutIndex]),
 ];
 
-pub fn step(machine: &mut impl Machine, place: &Place<'_>) -> Step {
+/// The step. The place knows then whether there is a pack without its index.
+pub fn step(machine: &mut impl Machine, place: &mut Place<'_>) -> Step {
     let mut step = Step {
         name: "leftovers",
         done: String::new(),
@@ -41,59 +46,44 @@ pub fn step(machine: &mut impl Machine, place: &Place<'_>) -> Step {
         true => store.tidy_undisturbed(),
         false => store.tidy(place.lock),
     };
+    let has_begun = tidied.is_ok();
     let tidied = tidied.unwrap_or_else(|error| Tidied {
         problem: Some(error),
         ..Tidied::default()
     });
-    let cleared = if place.is_alone {
-        store.clear_the_way()
-    } else {
-        Ok(0)
-    };
     // As if nobody else were at work: what is too young to be removed without locks is named too.
     let left = store.leftovers(Locked::Held);
-    let in_the_way = store.in_the_way();
 
     let mut removed = list(&tidied.removed, &KINDS);
-    if let Ok(cleared) = cleared
-        && cleared > 0
-    {
-        let cleared = u64::try_from(cleared).unwrap_or(u64::MAX);
-        removed.push(format!("{} in the way", things(cleared, "ref")));
-    }
     removed.extend(drains.removed());
     step.done = match removed.is_empty() {
         true => "none to remove".to_string(),
         false => format!("removed {}", removed.join(", ")),
     };
+    if tidied.indexed > 0 {
+        let packs = u64::try_from(tidied.indexed).unwrap_or(u64::MAX);
+        let packs = things(packs, "pack");
+        step.done
+            .push_str(&format!("; made the index of {packs} that had none"));
+    }
 
     let alone = format!(
         "when no other gitregister or Git command is at work in this repository, run '{} repair --nothing-running'",
         place.program
     );
-    let mut problem = tidied.problem.or(cleared.err());
+    place.has_unindexed = !tidied.without_index.is_empty();
+    // Something else can have gone wrong. Then the second look says whether the first one saw every pack.
+    place.has_looked = has_begun
+        && (tidied.problem.is_none()
+            || left.as_ref().is_ok_and(|left| {
+                left.of(Leftover::PackWithoutIndex) == tidied.without_index.len()
+            }));
+    let packs = tidied.without_index.iter();
+    step.remaining
+        .extend(packs.map(|pack| unindexed(place, pack, tidied.needed, &alone)));
+    let mut problem = tidied.problem;
     match left {
         Ok(left) => remaining(&mut step, place, &left, &mut problem, &alone),
-        Err(error) => drop(problem.get_or_insert(error)),
-    }
-    match in_the_way {
-        Ok(InTheWay { refs, broken }) => {
-            let what = "in the way of a ref of the register, which Git cannot write";
-            step.remaining.extend(refs.iter().map(|name| {
-                let advice = match place.is_alone {
-                    false => alone.clone(),
-                    true => format!("run '{} update-ref --no-deref -d {name}'", place.git()),
-                };
-                Remaining::new(format!("{name} is {what}"), advice)
-            }));
-            step.remaining.extend(broken.iter().map(|name| {
-                let file = format!("{}/{name}", place.layout.store());
-                Remaining::new(
-                    format!("{name} is {what}, and holds no object ID"),
-                    format!("when no Git is at work in the store, remove the file {file:?}; it names no commit, so nothing is lost with it"),
-                )
-            }));
-        }
         Err(error) => drop(problem.get_or_insert(error)),
     }
     step.remaining.extend(drains.remaining(&alone));
@@ -105,6 +95,80 @@ pub fn step(machine: &mut impl Machine, place: &Place<'_>) -> Step {
     step
 }
 
+/// Says why a pack still has no index, and what to do.
+fn unindexed(
+    place: &Place<'_>,
+    pack: &Unindexed,
+    needed: Option<Needed>,
+    alone: &str,
+) -> Remaining {
+    let what = format!("{} has no index", pack.path);
+    let refused = |said: &Option<String>| match said {
+        Some(said) => format!(
+            "{what}, and Git cannot make one, because of: {}",
+            cut_words(said)
+        ),
+        None => format!("{what}, and Git cannot make one (what it said is not known)"),
+    };
+    match &pack.why {
+        WhyNot::GcAtWork(file) => {
+            let until = match file == GC_LOCK {
+                // Git respects it at any age.
+                true => "until that file is gone",
+                false => {
+                    "until that `git gc` has ended, and at most until the file is 12 hours old"
+                }
+            };
+            let path = format!("{}/{file}", place.layout.store());
+            let again = match file == GC_LOCK {
+                true => String::new(),
+                false => format!("run '{} repair' again then, or, ", place.program),
+            };
+            Remaining::new(
+                format!(
+                    "{what}, and waits for one while the file {path:?} is there, because a `git gc` at work may be deleting the pack: {until}; what only that pack has cannot be read before"
+                ),
+                format!("{again}{alone}"),
+            )
+        }
+        // It is no proof that the pack is bad: memory can have been short. So nobody is told to give up what may be in it.
+        WhyNot::Refused(said) => {
+            let stays = match needed {
+                Some(Needed::ByRegister) => {
+                    "; the pack stays, because the register cannot be read whole without it"
+                }
+                // Not which one: the names of what came from a remote are not ours.
+                Some(Needed::ByOthers) => {
+                    "; the pack stays, because a ref of the store that is neither the ledger nor a session of the register, or its `HEAD`, cannot be read whole without it"
+                }
+                None if place.is_alone => "; the pack stays",
+                None => "",
+            };
+            let or_alone = match place.is_alone {
+                true => String::new(),
+                false => format!(
+                    "; {alone}, which removes the pack if the store can be read whole without it"
+                ),
+            };
+            let path = format!("{}/{}", place.layout.store(), pack.path);
+            Remaining::new(
+                format!(
+                    "{}{stays}; nobody can read it, and what is not found can be in that pack",
+                    refused(said)
+                ),
+                format!(
+                    "see that there is room in memory and on the disk, then run this again{or_alone}; if you know that the pack is bad, move {path:?} out of the store before anything else runs in it, keep it, and run '{} repair' again, which then says what is lost, if anything is; no purge reaches it there: if you put it back after one, run that purge again",
+                    place.program
+                ),
+            )
+        }
+        WhyNot::Failed => Remaining::new(
+            format!("{what}, and it was not found out whether Git can make one"),
+            "run this again",
+        ),
+    }
+}
+
 /// Notes what is still there after the removal.
 fn remaining(
     step: &mut Step,
@@ -113,8 +177,14 @@ fn remaining(
     problem: &mut Option<StoreError>,
     alone: &str,
 ) {
+    // Something was said about each pack without an index.
     let [own @ .., _] = &KINDS;
-    let own = list(left, own);
+    let left = match place.is_alone {
+        true => left.clone(),
+        // Only that one is asked to be removed, and the packing says that it is there.
+        false => left.clone().without(Leftover::GcLock),
+    };
+    let own = list(&left, own);
     if !own.is_empty() {
         let what = own.join(", ");
         if left.of(Leftover::RefLock) + left.of(Leftover::PackedRefsLock) > 0 {
@@ -131,29 +201,6 @@ fn remaining(
                 "check the permissions of the store and the disk, then run this again",
             ),
         });
-    }
-    let strange = left.of(Leftover::StrangeRef);
-    if strange == 0 {
-        return;
-    }
-    let strange = things(u64::try_from(strange).unwrap_or(u64::MAX), "ref");
-    let refs = format!("{strange} under refs/register/tmp/");
-    if place.is_alone {
-        if own.is_empty() {
-            // That Git could not delete them is what the problem is.
-            *problem = None;
-        }
-        step.remaining.push(Remaining::new(
-            format!("{refs} could not be removed; a file system can refuse such a name"),
-            format!(
-                "when no Git is at work, take the lines with refs/register/tmp/ out of the file {:?}",
-                format!("{}/packed-refs", place.layout.store())
-            ),
-        ));
-    } else {
-        step.done.push_str(&format!(
-            "; {refs} not made by this version left, which do no harm; to remove them: {alone}"
-        ));
     }
 }
 

@@ -188,10 +188,22 @@ impl<H: Host> Store<'_, H> {
     pub(super) fn fast_import(&mut self, stream: &[u8]) -> Result<Vec<u8>, StoreError> {
         // Git by default does not wait until single objects are on the disk, but does so for refs. After a power cut a
         // ref could then name an object that is not there.
-        let args = ["-c", "core.fsync=loose-object", FAST_IMPORT, "--quiet"];
+        // It first writes a pack, and when that has few objects Git unpacks it and compresses each of them again, at level
+        // 1. So a better compression of the pack is time lost, and so are deltas: Git tries one between every two files that
+        // follow each other, for a transcript against its manifest, which takes as long as all the rest.
+        let args = [
+            "-c",
+            "core.fsync=loose-object",
+            "-c",
+            "pack.compression=1",
+            FAST_IMPORT,
+            "--depth=0",
+            "--quiet",
+        ];
         let output = self.git(&args, stream)?;
         if output.status != 0 {
-            self.remove_crash_files();
+            // What failed is told. The next write finds a file that stays.
+            let _ = self.remove_crash_files();
             return Err(failed(FAST_IMPORT, output.status));
         }
         Ok(output.stdout)

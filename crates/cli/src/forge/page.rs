@@ -5,15 +5,15 @@ use std::collections::BTreeSet;
 use register_core::forge::name;
 use register_core::ids::{CommitId, SessionKey};
 use register_core::json::Json;
-use register_core::record::{Evidence, Forge};
-use register_core::resolve::{LeftOut, Written};
+use register_core::record::Forge;
 use register_render::terminal::Safe;
 
 use super::Asked;
 use super::ask::{Merged, Said};
 use super::sync::{Found, One};
 use crate::named::short;
-use crate::output::{integer, object};
+use crate::output::integer;
+use crate::resolve::{left_out, list, written};
 use crate::view::{NEWER_RECORDS, UNKNOWN_CLASSES, commit_line, present, text};
 use crate::words::{digits, things};
 
@@ -213,18 +213,8 @@ fn commit(one: &One, found: &Found) -> Json {
     Json::Object(present([
         ("id", Some(text(one.commit.id.as_str()))),
         ("request", request),
-        (
-            "written",
-            Some(Json::Array(
-                resolution.written.iter().map(written).collect(),
-            )),
-        ),
-        (
-            "leftOut",
-            Some(Json::Array(
-                resolution.left_out.iter().map(left_out).collect(),
-            )),
-        ),
+        ("written", Some(list(&resolution.written, written))),
+        ("leftOut", Some(list(&resolution.left_out, left_out))),
         ("notes", Some(Json::Array(notes))),
         (
             "mayBeIncomplete",
@@ -233,34 +223,4 @@ fn commit(one: &One, found: &Found) -> Json {
             )),
         ),
     ]))
-}
-
-fn written(one: &Written) -> Json {
-    Json::Object(present(link(
-        Some(&one.session),
-        &one.evidence,
-        one.origin.as_ref(),
-    )))
-}
-
-fn left_out(one: &LeftOut) -> Json {
-    let link = link(one.session.as_ref(), &one.evidence, one.origin.as_ref());
-    let reason = ("reason", Some(text(one.reason.as_str())));
-    let [session, evidence, origin] = link;
-    Json::Object(present([session, evidence, origin, reason]))
-}
-
-/// The members that `resolve` has for a link too.
-fn link(
-    session: Option<&SessionKey>,
-    evidence: &Evidence,
-    origin: Option<&CommitId>,
-) -> [(&'static str, Option<Json>); 3] {
-    let session =
-        session.map(|key| object([("key", text(key.as_str())), ("id", text(key.id().as_str()))]));
-    [
-        ("session", session),
-        ("evidence", Some(text(&evidence.tag()))),
-        ("origin", origin.map(|id| text(id.as_str()))),
-    ]
 }

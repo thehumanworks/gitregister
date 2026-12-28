@@ -7,7 +7,7 @@ mod path;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-pub use git::ends_at;
+pub use git::{ends_at, head};
 use register_core::blame::{Blame, parse};
 use register_core::ids::CommitId;
 use register_core::json::Json;
@@ -15,12 +15,12 @@ use register_host::{Host, Layout};
 
 use crate::advice;
 use crate::code::{Code, Known};
+use crate::log::column::Column;
 use crate::machine::Machine;
 use crate::output::Answer;
 use crate::place::enter_store;
 use crate::show::{Depth, Entries, commit_document, read};
 use crate::words::repeated;
-use page::{Column, column};
 
 /// How many commits are described and looked up at once.
 const AT_ONCE: usize = 1_000;
@@ -169,7 +169,7 @@ fn find(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Result<
                 found.documents.push(document);
             } else {
                 let id = told.commit.id.clone();
-                found.columns.insert(id, column(sessions));
+                found.columns.insert(id, Column::of(sessions));
             }
         }
     }

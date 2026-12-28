@@ -76,6 +76,21 @@ fn lines(facts: &Facts, program: &str) -> Vec<Safe> {
     if facts.waiting.others.number > 0 {
         rows.push(("", others(facts.waiting.others)));
     }
+    let mut deletions = Vec::new();
+    if facts.purging.elsewhere() > 0 {
+        let sessions = some(exact(facts.purging.elsewhere()), "session");
+        deletions.push(format!(
+            "{sessions} not deleted on every remote yet: '{program} sync' tries again"
+        ));
+    }
+    if facts.purging.here() > 0 {
+        let sessions = some(exact(facts.purging.here()), "purged session");
+        deletions.push(format!(
+            "{sessions} not known to be gone from this clone: '{program} sync' tries again, '{program} purge <session>' says why"
+        ));
+    }
+    let names = ["deletions", ""].into_iter();
+    rows.extend(names.zip(deletions));
     rows.push((
         "last failure",
         match &facts.last_failure {
@@ -284,6 +299,14 @@ fn json(facts: &Facts) -> Vec<(String, Json)> {
             lower_bounds([("bytes", !facts.disk.is_exact)]),
         ),
     ]);
+    let remotes = facts.purging.remotes().into_iter();
+    // Only the remotes where a deletion waits, and only that. The rest is not told by this version.
+    let remotes = remotes.map(|(remote, purging)| {
+        object([
+            ("remote", Json::String(remote.as_str().to_string())),
+            ("purging", integer(purging as u64)),
+        ])
+    });
     let members = [
         ("store", store),
         ("isStoreDamaged", Json::Bool(is_damaged)),
@@ -293,6 +316,8 @@ fn json(facts: &Facts) -> Vec<(String, Json)> {
         ("drain", drain),
         ("lastFailure", last_failure),
         ("disk", disk),
+        ("purgingHere", integer(facts.purging.here() as u64)),
+        ("remotes", Json::Array(remotes.collect())),
     ];
     members
         .map(|(name, value)| (name.to_string(), value))

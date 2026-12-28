@@ -42,6 +42,8 @@ pub struct With<H> {
     /// A command of Git, by what stands in it, and the lines of its input that make it fail. As `diff-tree` it has answered
     /// for the lines before the first of them then, and has printed the ID of that one if it makes patches.
     pub broken: Option<(&'static str, BTreeSet<String>)>,
+    /// A command of Git, by what stands in it, and the line of its input for which its answer is none that can be read.
+    pub garbled: Option<(&'static str, String)>,
     /// What becomes of what a hook writes.
     pub writes: Writes,
     /// The standard input.
@@ -95,6 +97,7 @@ pub fn fake(host: FakeHost, layout: Result<Layout, HostError>) -> With<FakeHost>
         most_messages: usize::MAX,
         too_large: None,
         broken: None,
+        garbled: None,
         writes: Writes::Never,
         input: Box::new(empty()),
         ticks: (0, Cell::new(0)),
@@ -118,6 +121,7 @@ pub fn watched(mut host: RealHost) -> With<RealHost> {
         most_messages: usize::MAX,
         too_large: None,
         broken: None,
+        garbled: None,
         writes: Writes::Never,
         input: Box::new(empty()),
         ticks: (0, Cell::new(0)),
@@ -204,6 +208,16 @@ impl<H: Host> Machine for &mut With<H> {
         })
     }
 
+    fn discover_each_for_hook(
+        &mut self,
+        directories: &[&str],
+    ) -> Vec<Result<HookPlace, HostError>> {
+        let directories = directories.iter();
+        directories
+            .map(|directory| self.discover_for_hook(Some(directory), false))
+            .collect()
+    }
+
     fn return_to(&mut self, _: &str) -> bool {
         // Every directory is in the one repository that there is.
         self.layout.is_ok()
@@ -250,6 +264,17 @@ impl<H: Host> Host for &mut With<H> {
             return Err(HostError::OutputTooLarge {
                 program: "git".to_string(),
                 limit: 1,
+            });
+        }
+        let garbled = self.garbled.as_ref();
+        if garbled
+            .is_some_and(|(part, on)| command.contains(part) && input.lines().any(|it| it == on))
+        {
+            self.calls.push(command);
+            return Ok(Output {
+                status: 0,
+                stdout: b"nonsense\n".to_vec(),
+                stderr: Vec::new(),
             });
         }
         let broken = self

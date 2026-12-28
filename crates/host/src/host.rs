@@ -1,11 +1,42 @@
 //! What the rest of the program may ask of the machine.
 
 use std::io::ErrorKind;
+use std::time::Duration;
 
 use crate::forge::Bounds;
 use crate::{HostError, Layout};
 
-/// The repository that a Git command works on.
+/// How long a Git that waits for a person may take before the person is told what it waits for (ARCHITECTURE section 5.5,
+/// "Signing").
+pub const PATIENCE: Duration = Duration::from_secs(2);
+
+/// How long a command waits for others before the person who typed it is told (ARCHITECTURE section 7.5).
+const UNTIL_TOLD: Duration = Duration::from_secs(1);
+
+/// How long one command has waited for other commands of gitregister so far, however often, and whether the person who typed
+/// it was told.
+#[derive(Debug, Default)]
+pub struct Waits {
+    time: Duration,
+    is_told: bool,
+}
+
+impl Waits {
+    /// Counts some more time of waiting.
+    pub fn add(&mut self, time: Duration) {
+        self.time = self.time.saturating_add(time);
+    }
+
+    /// Whether the person has to be told now, asked while the command still waits. It is so once.
+    pub fn is_due(&mut self) -> bool {
+        let is_due = !self.is_told && self.time >= UNTIL_TOLD;
+        self.is_told |= is_due;
+        is_due
+    }
+}
+
+/// The repository that a Git command works on. For the last two a host makes a small repository with links to that part of
+/// the store for each command, and removes it. A machine without such links gives an error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Repo {
     /// The user's repository. Only the commands of [`crate::CODE_COMMANDS`] run on it, which write nothing, and those that
@@ -13,6 +44,10 @@ pub enum Repo {
     Code,
     /// The private repository `register/store.git` inside it.
     Store,
+    /// The single objects of the store and nothing else: no pack and no other repository. Only `cat-file` runs on it.
+    Loose,
+    /// The packs of the store and nothing else, in the same way.
+    Packs,
 }
 
 /// What a program that ended by itself gave.
@@ -89,9 +124,9 @@ pub struct Metadata {
 /// never the register itself. When somebody has deleted that, or is deleting it, a write that fails says
 /// [`HostError::NoStore`]. The machine in memory finds no repository, so it creates every directory.
 pub trait Host {
-    /// Runs `git` on one of the two repositories, with the rules of ARCHITECTURE section 7.1. While this host holds the
-    /// lock of the store, a command of [`crate::STORE_WRITERS`] on the store keeps that lock until it has ended, and
-    /// what it prints as errors is lost. A `fetch` and a `push` of [`crate::transport`] keep the lock too.
+    /// Runs `git` on one of the two repositories, with the rules of ARCHITECTURE section 7.1. While this host holds the lock of
+    /// the store, a command of [`crate::STORE_WRITERS`] on the store keeps that lock until it has ended, and what it prints as
+    /// errors is lost, but for `index-pack` without an input. A `fetch` and a `push` of [`crate::transport`] keep the lock too.
     ///
     /// Two commands on the store only look at objects: `cat-file --batch-check --buffer` and `cat-file --batch --buffer`. A
     /// host may let one process answer all of them until it starts a program that can change the store, or ends. What that
@@ -99,6 +134,17 @@ pub trait Host {
     /// a caller that wrote, or that waited for somebody else who did, asks again and has nothing else to do: a new object is
     /// found, also when an earlier answer said that it is missing, and a name that begins with a ref is looked up again.
     fn git(&mut self, repo: Repo, args: &[&str], stdin: &[u8]) -> Result<Output, HostError>;
+    /// The same for the one command that can wait for a person. `waits` is called once when Git is still at work after
+    /// [`crate::PATIENCE`], and while it is. A host without a clock of its own never calls it.
+    fn git_with_a_person(
+        &mut self,
+        repo: Repo,
+        args: &[&str],
+        stdin: &[u8],
+        _waits: &mut dyn FnMut(),
+    ) -> Result<Output, HostError> {
+        self.git(repo, args, stdin)
+    }
     /// The same, and what Git prints takes the place of what is in `printed`, whose memory is used again: whoever asks for
     /// one large answer after the other and makes room for the largest first holds no more than that. Only the process that
     /// answers questions about the objects of the store brings memory of its own. It gives the exit status, and what Git
@@ -173,7 +219,8 @@ pub trait Host {
     fn rename(&mut self, from: &str, to: &str) -> Result<(), HostError>;
     /// Removes a file. One that is not there counts as removed.
     fn remove_file(&mut self, path: &str) -> Result<(), HostError>;
-    /// Removes a directory that is empty. One that is not there counts as removed.
+    /// Removes a directory that is empty, but for temporary files of this program, which no listing shows and which go with it. So
+    /// it is for a directory that nobody writes to any more. One that is not there counts as removed.
     fn remove_dir(&mut self, path: &str) -> Result<(), HostError>;
     /// What a directory holds, unless it has more than [`crate::MAX_DIR_ENTRIES`] entries.
     fn list_dir(&mut self, path: &str) -> Result<Listing, HostError>;
@@ -267,7 +314,7 @@ pub trait Host {
 }
 
 /// What the register has, beside the directories in `state`.
-const OWN_NAMES: [&str; 7] = [
+const OWN_NAMES: [&str; 8] = [
     "store.git",
     "state",
     "events",
@@ -275,6 +322,7 @@ const OWN_NAMES: [&str; 7] = [
     "lock",
     "log",
     "log.1",
+    "signing",
 ];
 
 /// None for what is not there, also because what should be a directory above it is none.

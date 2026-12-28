@@ -17,6 +17,8 @@ pub enum Action {
     Log,
     Blame,
     Why,
+    Stats,
+    Export,
     Resolve,
     Sessions,
     Transcript,
@@ -30,6 +32,7 @@ pub enum Action {
     Fetch,
     Sync,
     Forge,
+    Purge,
     Uninstall,
     Hook,
     Drain,
@@ -226,7 +229,7 @@ pub const ALL: Opt = Opt {
     name: "--all",
     value: None,
     repeats: false,
-    summary: "Show withdrawn links too",
+    summary: "Show every link, withdrawn ones too",
 };
 
 /// Whether `help` lists every command.
@@ -326,6 +329,17 @@ pub const FORM: Opt = Opt {
     summary: "text (the default), markdown, json or html",
 };
 
+/// What `export` writes. It is always needed, so that another format can come without a change of this one.
+pub const EXPORTED: Opt = Opt {
+    name: "--format",
+    value: Some(Place {
+        name: "format",
+        kind: Kind::Text,
+    }),
+    repeats: false,
+    summary: "The format of the records: agent-trace; always needed",
+};
+
 /// The entries of a transcript that are printed.
 pub const KIND: Opt = Opt {
     name: "--kind",
@@ -422,6 +436,17 @@ pub const DRY_FORGE: Opt = Opt {
     summary: "Say what would be recorded or sent, and do neither",
 };
 
+/// A remote where a deletion waits and that is not tried any more.
+pub const GIVE_UP: Opt = Opt {
+    name: "--give-up",
+    value: Some(Place {
+        name: "remote",
+        kind: Kind::Text,
+    }),
+    repeats: false,
+    summary: "Stop trying at <remote>; what it holds stays there",
+};
+
 /// Whether `sync` takes a replaced or missing history as the new start.
 pub const ACCEPT: Opt = Opt {
     name: "--accept",
@@ -459,6 +484,14 @@ pub const FULL: Opt = Opt {
     value: None,
     repeats: false,
     summary: "Check everything, not only what is new",
+};
+
+/// Whether `verify` checks signatures though the configuration does not ask for them.
+pub const REQUIRE_SIGNED: Opt = Opt {
+    name: "--require-signed",
+    value: None,
+    repeats: false,
+    summary: "Check the signatures of what was published",
 };
 
 /// What the person says before `repair` removes what a running program could still need.
@@ -503,6 +536,16 @@ const COMMIT: Positional = Positional {
 const COMMITS_OR_RANGES: Positional = Positional {
     repeats: true,
     ..COMMIT
+};
+
+/// The commits that are looked at, all of `HEAD` when it is left out.
+const RANGE: Positional = Positional {
+    place: Place {
+        name: "range",
+        kind: Kind::Text,
+    },
+    required: false,
+    repeats: false,
 };
 
 const SESSION: Positional = Positional {
@@ -570,7 +613,7 @@ pub const COMMANDS: &[Command] = &[
         json: true,
         help: &[
             "Records by hand that the session worked on the commit. A commit can have many sessions, and a session many commits. The commit is any name that Git knows one by, such as HEAD~1.",
-            "A session is named by its key, which is the agent, a colon and the agent's own ID (my-agent:run_42), or by at least 8 digits of its session ID. With its key a session can be linked before it is imported.",
+            "A session is named by its key, which is the agent, a colon and the agent's own ID (my-agent:run_42), or by at least 8 digits of its session ID or 8 characters of the agent's own ID. With its key a session can be linked before it is imported.",
             "A link that is there already is not written again. A link after 'unlink' counts again.",
         ],
     },
@@ -676,6 +719,38 @@ pub const COMMANDS: &[Command] = &[
         ],
     },
     Command {
+        name: "stats",
+        action: Action::Stats,
+        purpose: Purpose::Reading,
+        is_daily: false,
+        summary: "Count the linked commits by agent, author and path",
+        positionals: &[RANGE],
+        options: &[],
+        json: true,
+        help: &[
+            "Counts the commits of a range, those that are linked to a session, and those whose message only names one. A range is what 'git log' takes, such as main..HEAD; without one it is HEAD.",
+            "Then it counts them for each agent, with the number of its sessions; for the address of each author, as the commits have it, without a mailmap; and for each file or directory at the top of the repository that they change: the twenty with the most linked commits, and the others together. A merge is counted as a commit, and changes no path.",
+            "A link says that a session was recorded with a commit, not who wrote its changes.",
+            "It first records what the hooks have queued, for which it waits a moment when another gitregister command is at work. Beside that it only reads.",
+        ],
+    },
+    Command {
+        name: "export",
+        action: Action::Export,
+        purpose: Purpose::Reading,
+        is_daily: false,
+        summary: "Say who wrote the lines of commits, as Agent Trace",
+        positionals: &[RANGE],
+        options: &[EXPORTED],
+        json: false,
+        help: &[
+            "Writes one record for each commit of a range that is linked to a session, as one line of JSON in the format Agent Trace 0.1.0 (agent-trace.dev). A range is what 'git log' takes, such as main..HEAD; without one it is HEAD.",
+            "A record has the lines that the commit adds to each file, compared with its first parent, and says who wrote them: 'ai' for lines that a tool call of a linked session, or of one that it started, has all in a row, by the rules of '{program} why', and 'unknown' for all others. No line is ever said to be of a person.",
+            "Only transcripts that are here are read. No text of one is in a record: sessions are named by their IDs, and lines by their numbers and a hash. What 'private' marked is left out, with what it started.",
+            "What a reader should know beside the records is on standard error. It first records what the hooks have queued, for which it waits a moment when another gitregister command is at work. Beside that it only reads.",
+        ],
+    },
+    Command {
         name: "resolve",
         action: Action::Resolve,
         purpose: Purpose::Recording,
@@ -725,7 +800,7 @@ pub const COMMANDS: &[Command] = &[
         json: true,
         help: &[
             "Prints the whole session: its facts, then every prompt, tool call and response. Secrets were replaced when it was recorded. --json is the same as --format json.",
-            "A session is named by its key, which is the agent, a colon and the agent's own ID (my-agent:run_42), or by at least 8 digits of its session ID.",
+            "A session is named by its key, which is the agent, a colon and the agent's own ID (my-agent:run_42), or by at least 8 digits of its session ID or 8 characters of the agent's own ID.",
             "It prints a whole session or nothing. When there is no transcript to print, because it is not in this clone, was never captured or was purged, the message says which and what to do, and the exit status is 2. '{program} show' and '{program} sessions' print what is known of such a session.",
             "It first records what the hooks have queued, for which it waits a moment when another gitregister command is at work. Beside that it only reads.",
         ],
@@ -759,7 +834,7 @@ pub const COMMANDS: &[Command] = &[
         help: &[
             "Withdraws every link between the session and the commit, whoever made it. Nothing is deleted: '{program} show --all' still shows the withdrawn link, and '{program} link' makes it count again.",
             "What is observed later does not bring the link back, and neither does a link that others recorded before.",
-            "A session is named by its key, which is the agent, a colon and the agent's own ID (my-agent:run_42), or by at least 8 digits of its session ID.",
+            "A session is named by its key, which is the agent, a colon and the agent's own ID (my-agent:run_42), or by at least 8 digits of its session ID or 8 characters of the agent's own ID.",
         ],
     },
     Command {
@@ -799,11 +874,13 @@ pub const COMMANDS: &[Command] = &[
         is_daily: false,
         summary: "Check that what is recorded can be believed",
         positionals: &[],
-        options: &[FULL],
+        options: &[FULL, REQUIRE_SIGNED],
         json: true,
         help: &[
-            "Prints four results, each pass, fail or not checked. Structure: every record is valid and at its place. History: no commit of the ledger removed or changed a record. Signatures: not checked, because nothing asks for them. Content: every transcript here is the one that was recorded.",
-            "Below them stands a line for each problem, at most 50 for a result; --json has up to 10,000. A session whose transcript is not here is counted and not checked.",
+            "Prints four results, each pass, fail or not checked. Structure: every record is valid and at its place. History: no commit of the ledger removed or changed a record. Signatures: Git accepts the signature of every commit in the ledgers of the remotes, as last seen here. Content: every transcript here is the one that was recorded.",
+            "Below them stands a line for each problem, at most 50 for a result and 10 for signatures; --json has up to 10,000. A session whose transcript is not here is counted and not checked.",
+            "Signatures are checked when signing is required: register.sign is true, or it is not set and commit.gpgSign is true. --require-signed asks for it once. Git decides with your keys and your trust. After a change of these --full asks again about commits that an earlier check accepted.",
+            "A commit that was published cannot be signed afterwards. When your team began to sign later, name the last commit from before that in register.<remote>.signedFrom, with 'git config --local': no signature is asked for on it and on those before it, and the line says how many these are.",
             "The exit status is 0 when nothing failed, 1 when something did, and 2 when the check could not be made.",
             "It looks at what came since the last check that found nothing wrong, and each line says so. The first check and --full look at everything, so --full also finds damage to what is older. Nothing changes but the note about the last good check.",
         ],
@@ -819,7 +896,7 @@ pub const COMMANDS: &[Command] = &[
         json: true,
         help: &[
             "Removes what interrupted writes left, records captures of which only the transcript arrived, removes files of local state that cannot be used, names sessions that are damaged, tries again the events that failed, and packs the store. It never deletes a record or a transcript.",
-            "With --nothing-running you say that no other gitregister or Git command is at work in this repository. It then also removes what only a person can tell from the work of a running program: on a file system without locks the locks of Git and young leftovers, and anywhere refs that this version did not make and that lie among its temporary ones or in the way of its own.",
+            "With --nothing-running you say that no other gitregister or Git command is at work in this repository. It then also removes what only a person can tell from the work of a running program: on a file system without locks the locks of Git and young leftovers, and anywhere the lock of an interrupted 'git gc' and a pack that Git cannot use and nothing needs. It never deletes a ref that it did not make: it names one that is in the way, and the command for it.",
             "The exit status is 2 when something remains that it cannot put right. Each such thing has a line that says what to do.",
         ],
     },
@@ -873,7 +950,7 @@ pub const COMMANDS: &[Command] = &[
         json: false,
         help: &[
             "Keeps everything about the session, its transcript and its links, out of what is shared from this clone. Nothing that is recorded changes, and what was shared before is not taken back.",
-            "A session is named by its key, which is the agent, a colon and the agent's own ID (my-agent:run_42), or by at least 8 digits of its session ID.",
+            "A session is named by its key, which is the agent, a colon and the agent's own ID (my-agent:run_42), or by at least 8 digits of its session ID or 8 characters of the agent's own ID.",
             "'{program} allow' takes it back.",
         ],
     },
@@ -888,7 +965,7 @@ pub const COMMANDS: &[Command] = &[
         json: false,
         help: &[
             "Lets the session be shared when sharing is on, although it was made private or is held back by itself, because it also worked outside this repository. Nothing is sent by this command.",
-            "A session is named by its key, which is the agent, a colon and the agent's own ID (my-agent:run_42), or by at least 8 digits of its session ID.",
+            "A session is named by its key, which is the agent, a colon and the agent's own ID (my-agent:run_42), or by at least 8 digits of its session ID or 8 characters of the agent's own ID.",
         ],
     },
     Command {
@@ -979,7 +1056,23 @@ pub const COMMANDS: &[Command] = &[
             "The request's commits need not be in this clone, but their links have to be: 'fetch' gets those that others shared. What is left out is named. Of a request that was merged by rebase only the last commit is linked; 'resolve' looks for the others.",
             "'{program} forge comment [<number>]' keeps one comment on a pull or merge request: for each commit the sessions that are linked here and the commands that open them, and no title, prompt or other text of a session. The next run replaces it, unless it was made from as many records as are here, or more. In a pipeline of its own project the number is known.",
             "Both ask with 'gh' or 'glab', which have your login, or else with 'curl' and the token in GH_TOKEN or GITHUB_TOKEN (GH_ENTERPRISE_TOKEN for a GitHub of your own) or in GITLAB_TOKEN. 'sync' sends the project, commit IDs and numbers of requests, and nothing else. 'comment' also sends its text: provider, model and digits of each session and of its capture, kind and time of each link, and two hidden lines with digests of the commits and of the text and the number of records.",
-            "The remote is the only one, or 'origin'; --remote names another. For a host other than github.com, gitlab.com and the server of a pipeline set register.forge to github or gitlab in this repository; your own configuration does not count for that. The value 'none' switches the forge commands off, also from your own configuration.",
+            "The remote is the only one, or 'origin'; --remote names another. For a host other than github.com, gitlab.com and the server of a pipeline set register.<remote>.forge to github or gitlab in this repository, or register.forge when it is the only such host. Your own configuration counts only for 'none', which switches the forge commands off.",
+        ],
+    },
+    Command {
+        name: "purge",
+        action: Action::Purge,
+        purpose: Purpose::Sharing,
+        is_daily: false,
+        summary: "Delete a session here and on remotes",
+        positionals: &[SESSION],
+        options: &[DRY_RUN, GIVE_UP],
+        json: true,
+        help: &[
+            "Deletes the transcript from this clone and from every remote that may have it, at once and for good. That the session was purged stays recorded: it is never captured, shown or shared again, also in the clones of others from their next 'fetch' or 'sync' on.",
+            "A session is named by its key, which is the agent, a colon and the agent's own ID (my-agent:run_42), or by at least 8 digits of its session ID. A key that is not recorded here is purged too, and then never recorded.",
+            "It needs no 'share', and sends the session's ID and the time. When a remote was not done the exit status is 2: run it again, or 'sync', to finish. --dry-run says what would be deleted and asks no remote. For a remote that will never answer again there is --give-up: nothing is deleted there.",
+            "The agent's own file of the session is not touched, nor what a server keeps of deleted data or in backups.",
         ],
     },
     Command {

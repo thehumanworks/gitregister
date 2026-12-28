@@ -1,13 +1,17 @@
 //! Two programs that change the hooks at the same time (DECISIONS D44).
 
-use std::fs;
-use std::process::Child;
+use std::fs::{self, File};
+use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
+use super::drained::wait_until;
 use super::machine::hold_git;
+use super::passed_by::machine;
 use super::{HOOKS, World};
 use crate::disturbed::Disturbed;
-use crate::{Fixture, Ran, TEN_SECONDS, git, in_the_end, run_on};
+use crate::import::EXAMPLE;
+use crate::running::Running;
+use crate::{Fixture, Ran, TEN_SECONDS, WAITS, git, in_the_end, real, run_on};
 
 /// Whether a program ends within a while in which it does when nothing holds it up.
 fn ends(child: &mut Child) -> bool {
@@ -19,10 +23,11 @@ fn ends(child: &mut Child) -> bool {
 
 /// For each hook, whether the configuration has its command and its event.
 fn keys(world: &World) -> [[bool; 2]; 4] {
-    let settings = git(
-        world.code(),
-        &["config", "--local", "--list", "--name-only"],
-    );
+    keys_of(&world.code())
+}
+
+fn keys_of(code: &str) -> [[bool; 2]; 4] {
+    let settings = git(code, &["config", "--local", "--list", "--name-only"]);
     HOOKS.map(|name| {
         ["command", "event"].map(|key| {
             let key = format!("hook.gitregister-{name}.{key}");
@@ -196,5 +201,146 @@ fn a_register_that_is_deleted_meanwhile_stays_away() {
         assert!(!fs::exists(world.register()).unwrap());
         assert_eq!(keys(&world), [[status != 0; 2]; 4]);
         assert_eq!(ran.err.contains("deleted the register"), status != 0);
+    }
+}
+
+// REQ-INST-001, REQ-CAPTURE-008: where no lock keeps an `uninstall` away, it can come between any two steps of `init`, and
+// `init` reads the section of a hook back after it has set it. No event is left without its command, at which Git would
+// refuse every commit. Whoever knows of no lock can come where there are some.
+// model: Store.AnEventKeyIsNotLeftAlone
+#[test]
+fn no_step_of_init_leaves_an_event_alone_beside_an_uninstall() {
+    for without_locks in [true, false] {
+        // What `init` does when nobody comes, and one more.
+        let (mut at, mut last, mut set_again) = (1, 1, 0);
+        while at <= last {
+            let fixture = Fixture::new("sha1");
+            git(&fixture.code, &["config", "core.hooksPath", "/nowhere"]);
+            let mut machine = machine(&fixture);
+            machine.without_locks = without_locks;
+            let code = fixture.code.clone();
+            machine.before_call = Some((
+                at,
+                Box::new(move || {
+                    if without_locks {
+                        assert_eq!(run_on(&["uninstall"], real(&code)).status, 0);
+                        return;
+                    }
+                    for (name, [command, event]) in HOOKS.iter().zip(keys_of(&code)) {
+                        let section = format!("hook.gitregister-{name}");
+                        if command || event {
+                            git(&code, &["config", "--remove-section", &section]);
+                        }
+                    }
+                }),
+            ));
+            let ran = run_on(&["init", "--hooks", "config", "--no-agents"], &mut machine);
+            assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{at}: {ran:?}");
+            last = last.max(machine.calls);
+            let is_command =
+                |call: &&String| call.contains("--local hook.") && call.contains(".command ");
+            let commands = machine.git.iter().filter(is_command).count();
+            set_again += commands - HOOKS.len();
+            for [command, event] in keys_of(&fixture.code) {
+                assert!(command || !event, "{at} of {last}: an event is alone");
+            }
+            git(&fixture.code, &["commit", "-q", "--allow-empty", "-m", "x"]);
+            at += 1;
+        }
+        // Once for each hook, when somebody came between its two keys.
+        assert_eq!(set_again, HOOKS.len());
+    }
+}
+
+// REQ-INST-005, REQ-NFR-004, ARCHITECTURE section 7.5: whoever typed a command reads after a second why it does not answer,
+// once and on standard error alone. `show` waits for its drain, `import` and `link` for their own turn. A drain says
+// nothing: a hook started it.
+#[test]
+fn a_command_says_once_that_it_waits() {
+    let world = World::new();
+    world.ok(&["init", "--no-agents"]);
+    world.put(&world.dir.at("run.jsonl"), EXAMPLE.as_bytes(), 0o600);
+    let queue = world.hold_queue();
+    // Its hook queues an event, so that a drain has something to wait for.
+    world.git(&["commit", "-q", "--allow-empty", "-m", "x"]);
+    let said_by = |name: &str| fs::read_to_string(world.dir.at(name)).unwrap();
+    let start = |name: &str, args: &[&str]| {
+        let mut command = world.command(&world.program(), args);
+        let said = File::create(world.dir.at(name)).unwrap();
+        command.stdout(Stdio::piped()).stderr(said);
+        Running::start(&mut command)
+    };
+    let since = Instant::now();
+    let drain = start("drain", &["drain"]);
+    let commands = [
+        ("show", &["show", "HEAD", "--json"][..]),
+        ("import", &["import", "../run.jsonl", "--json"]),
+        ("link", &["link", "HEAD~1", "codex:other", "--json"]),
+        ("uninstall", &["uninstall"]),
+    ];
+    let commands = commands.map(|(name, args)| (name, start(name, args)));
+    for (name, _) in &commands {
+        wait_until("the command says it", || !said_by(name).is_empty());
+    }
+    assert!(since.elapsed() >= Duration::from_secs(1));
+    drop(queue);
+    for (name, running) in commands {
+        let output = Child::from(running).wait_with_output().unwrap();
+        assert!(output.status.success(), "{name}: {}", said_by(name));
+        assert_eq!(said_by(name), WAITS, "{name}");
+        let out = String::from_utf8(output.stdout).unwrap();
+        assert!(!out.contains("waiting for"), "{name}: {out}");
+        let (status, err) = (0, String::new());
+        let ran = Ran { status, out, err };
+        match name {
+            "uninstall" => assert!(!ran.out.is_empty()),
+            _ => assert!(ran.json().as_object().is_some()),
+        }
+    }
+    assert!(Child::from(drain).wait().unwrap().success());
+    assert_eq!(said_by("drain"), "");
+}
+
+// REQ-INST-005, ARCHITECTURE section 7.5: whoever makes the store or deletes it waits for a lock on its directory, and says
+// that too. Standard error that takes nothing stops no command.
+#[test]
+fn a_command_that_makes_or_deletes_the_store_says_that_it_waits() {
+    let init = &["init", "--no-agents"][..];
+    for (args, has_store, takes) in [
+        (init, false, true),
+        (&["uninstall", "--delete-data"], true, true),
+        (init, false, false),
+    ] {
+        let world = World::new();
+        if has_store {
+            world.ok(init);
+        }
+        fs::create_dir_all(world.register()).unwrap();
+        let directory = File::open(world.register()).unwrap();
+        directory.lock().unwrap();
+        let name = world.dir.at("said");
+        let said = match takes {
+            true => File::create(&name).unwrap(),
+            false => File::options().write(true).open("/dev/full").unwrap(),
+        };
+        let mut command = world.command(&world.program(), args);
+        let since = Instant::now();
+        let running = Running::start(command.stdout(Stdio::piped()).stderr(said));
+        match takes {
+            true => wait_until("the command says it", || {
+                !fs::read_to_string(&name).unwrap().is_empty()
+            }),
+            false => std::thread::sleep(Duration::from_millis(1_500)),
+        }
+        assert!(since.elapsed() >= Duration::from_secs(1));
+        drop(directory);
+        let output = Child::from(running).wait_with_output().unwrap();
+        assert!(output.status.success(), "{args:?}");
+        let out = String::from_utf8(output.stdout).unwrap();
+        assert!(!out.is_empty() && !out.contains("waiting for"), "{out}");
+        if takes {
+            assert_eq!(fs::read_to_string(&name).unwrap(), WAITS, "{args:?}");
+        }
+        assert_eq!(fs::exists(world.register()).unwrap(), !has_store);
     }
 }

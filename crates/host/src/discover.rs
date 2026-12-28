@@ -1,13 +1,15 @@
 //! Which repository a command was started in, and which Git there is.
 
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use register_core::ids::CommitId;
+use register_core::plan::Run;
 
 use crate::environment::Environment;
-use crate::process::capture;
+use crate::process::{capture, capture_each};
 use crate::{HostError, Output};
 
 /// The oldest Git that has everything the program needs (DECISIONS D27).
@@ -15,6 +17,10 @@ pub const OLDEST_GIT: GitVersion = GitVersion {
     major: 2,
     minor: 34,
 };
+
+/// How long Git may take to find the repositories of one hook, all of them together. An agent gives the whole hook the 5
+/// seconds that `init` writes into its settings.
+pub(crate) const TIME_TO_LOOK: Duration = Duration::from_secs(2);
 
 /// The version of Git, as far as it decides what Git can do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -121,6 +127,16 @@ impl Layout {
     pub fn lock(&self) -> String {
         format!("{}/register/lock", self.common_dir)
     }
+
+    /// Where the runs that wait for a signature have their directories.
+    pub fn signing(&self) -> String {
+        format!("{}/register/signing", self.common_dir)
+    }
+
+    /// The directory of such a run. It is made as an object directory of Git.
+    pub(crate) fn signing_of(&self, run: Run) -> String {
+        format!("{}/{}", self.signing(), run.name())
+    }
 }
 
 /// Finds the repository of `cwd`, with two runs of the program `git`.
@@ -152,26 +168,39 @@ pub(crate) enum Asked {
     OfDirectory,
 }
 
-/// Finds the repository of `cwd` for a hook, with one run of `git`. The version of Git is not looked at: a hook says
-/// nothing about it, and with a Git that does not know the questions there is no answer. The layout has the oldest
-/// supported version, which is a floor and not a fact.
+/// Finds the repository of each of these absolute directories for a hook, with one run of `git` for each, beside each other.
+/// One for which there is no answer within `time` has failed, and costs the others nothing.
+///
+/// The version of Git is not looked at: a hook says nothing about it, and with a Git that does not know the questions there
+/// is no answer. The layout has the oldest supported version, which is a floor and not a fact.
 pub(crate) fn discover_for_hook(
     git: &Path,
-    cwd: &Path,
+    directories: &[PathBuf],
     environment: &Environment,
     asked: Asked,
     with_head: bool,
-) -> Result<HookPlace, HostError> {
+    time: Duration,
+) -> Vec<Result<HookPlace, HostError>> {
     let head: &[&str] = if with_head { &["HEAD"] } else { &[] };
     let questions = [&QUESTIONS[..], head, &[TOP_LEVEL]].concat();
-    let mut command = Command::new(git);
-    match asked {
-        Asked::OfGit => environment.as_given(&mut command),
-        Asked::OfDirectory => environment.for_named_directory(&mut command),
-    }
-    command.args(questions).current_dir(cwd);
-    let answer = capture(command, "git", b"")?;
-    read_answer_for_hook(&answer, with_head, &cwd.display().to_string())
+    let ask = |directory: &PathBuf| {
+        let mut command = Command::new(git);
+        match asked {
+            Asked::OfGit => environment.as_given(&mut command),
+            Asked::OfDirectory => environment.for_named_directory(&mut command),
+        }
+        // Git goes there itself. On a network that is gone this never ends, and whoever starts a program in a directory
+        // waits until it is there.
+        command.current_dir("/").arg("-C").arg(directory);
+        command.args(&questions);
+        command
+    };
+    let answers = capture_each(directories.iter().map(ask).collect(), "git", time);
+    let answers = answers.into_iter().zip(directories);
+    let read = |(answer, directory): (Result<Output, HostError>, &PathBuf)| {
+        read_answer_for_hook(&answer?, with_head, &directory.display().to_string())
+    };
+    answers.map(read).collect()
 }
 
 /// What is asked about a repository. Each question has one line as its answer.

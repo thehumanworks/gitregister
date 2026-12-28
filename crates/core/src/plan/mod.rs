@@ -3,23 +3,25 @@
 //! transaction for `git update-ref --stdin`, and both texts are made here.
 //!
 //! A plan cannot say that something in the ledger goes away or changes, and new transcript bytes get into one
-//! only as `&Redacted`.
+//! only in a `Hashed`, which is made from a `Redacted`.
 
 mod draft;
 mod refs;
 mod stream;
 
 pub use draft::Draft;
+pub(crate) use draft::PUBLISH;
 pub use refs::{Decision, Moves, Refs, Run, TempRef, delete_temporary};
+pub(crate) use stream::WRITER;
 pub use stream::{Import, Written};
 
 use std::collections::BTreeMap;
 use std::fmt;
 
 use register_kernel::names::{self, FORMAT_PATH, SESSION_FORMAT, SessionPath};
-use register_kernel::redact::Redacted;
 
 use crate::event::RemoteName;
+use crate::hashed::Hashed;
 use crate::ids::{CommitId, SessionId, SessionKey, Time};
 use crate::ledger::{Content, Leaf, Ledger, MODE_FILE};
 use crate::record::{Manifest, Record};
@@ -70,8 +72,8 @@ impl BlobId {
 /// Where the transcript of a snapshot comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Transcript<'a> {
-    /// New content.
-    New(&'a Redacted),
+    /// New content, which was hashed when it was prepared and is not hashed again.
+    Hashed(&'a Hashed),
     /// The blob that the session's tree in the store has for this snapshot. It is not read or written again.
     Kept(BlobId),
 }
@@ -340,7 +342,10 @@ fn session_commit<'a>(
         let path = |path| names::session_path(path).ok_or(PlanError::NoName);
         let stated = one.manifest.body().transcript();
         let content = match &one.transcript {
-            Transcript::New(redacted) => Content::Bytes(redacted.as_bytes()),
+            Transcript::Hashed(hashed) => Content::Measured {
+                bytes: u64::try_from(hashed.as_bytes().len()).unwrap_or(u64::MAX),
+                sha256: hashed.sha256(),
+            },
             Transcript::Kept(_) => Content::Measured {
                 bytes: stated.bytes(),
                 sha256: stated.sha256(),

@@ -20,7 +20,7 @@ B = {
  "own-too-large-advice": (CP, "        Fault::Lost(_) if place.has_unindexed => {\n            found.is_broken = true;\n            PACK_FIRST.to_string()\n        }\n", ""),
  "gc-lock-again": (RP, "if !place.has_unindexed && machine.metadata(&path).is_ok()", "if machine.metadata(&path).is_ok()"),
  "ledger-missing": (CP, "if place.has_unindexed && heads.ledger == Err(Lost::Missing)", "if false && heads.ledger == Err(Lost::Missing)"),
- "says-verify": (RL, "Some(Needed::ByOthers) => \"\",", "Some(Needed::ByOthers) => \", which then says what is lost, if anything is\","),
+ "says-verify": (RL, "repair' again, which then says what is lost, if anything is", "repair' again"),
 }
 HO="cargo test -p register-host --test store -- index leftovers unreferenced commands"
 LK="cargo test -p register-host --test host -- lock"

@@ -34,7 +34,7 @@ pub fn find(
     program: &str,
 ) -> Result<(CommitId, SessionKey), Problem> {
     let name = match name {
-        SessionName::Id(id) => Name::Digits(id.as_str().to_string()),
+        SessionName::Id(id) => Name::Id(id.clone()),
         SessionName::Key(key) => Name::Key(key.clone()),
     };
     let head = open(machine, layout).ledger_head();

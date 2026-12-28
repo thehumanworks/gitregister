@@ -310,7 +310,7 @@ fn without_a_transcript_nothing_is_printed() {
 }
 
 /// Stores bytes under a sound manifest that gives them this format.
-fn stored_as(format: &str, content: &str) -> Fixture {
+pub fn stored_as(format: &str, content: &str) -> Fixture {
     let fixture = Fixture::with_store("sha1");
     let content = make::redacted(content);
     let as_x = make::manifest(&key(), 0, content.as_bytes());
@@ -331,7 +331,7 @@ fn stored_as(format: &str, content: &str) -> Fixture {
     let mut plan = make::adding(None, vec![make::entry(&manifest)]);
     let snapshot = Snapshot {
         manifest,
-        transcript: Transcript::New(&content),
+        transcript: Transcript::Hashed(&content),
     };
     plan.replace_session(&key(), None, vec![snapshot]).unwrap();
     let (mut host, layout) = (real(&fixture.code), fixture.layout());

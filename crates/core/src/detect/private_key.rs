@@ -3,18 +3,25 @@
 use super::unit::{Memo, Unit};
 use super::{Finding, PRIVATE_KEY};
 
+const BEGIN: &str = "-----BEGIN ";
+const END: &str = "-----END ";
 const MAX_BLOCK: usize = 16_384;
 const MIN_LABEL: usize = 11;
 const MAX_LABEL: usize = 57;
 
 pub(super) fn find(unit: &Unit) -> Vec<Finding> {
     let mut found = Vec::new();
+    if unit.gaps().all(|gap| gap.places.begins.is_empty()) {
+        return found;
+    }
     // Where the end lines of the whole unit stand: one behind a marker still says that this is a block. The begin
     // lines come in the order of the text too, so an end line that one of them has passed is of no use to the next.
-    let mut ends = key_lines(unit.text, "-----END ").peekable();
-    for gap in &unit.gaps {
+    let ends = unit.text.match_indices(END).map(|(start, _)| start);
+    let mut ends = key_lines(unit.text, END, ends).peekable();
+    for gap in unit.gaps() {
         let mut body = Memo::new();
-        for (start, after) in key_lines(gap.text, "-----BEGIN ") {
+        let begins = gap.places.begins.iter().copied();
+        for (start, after) in key_lines(gap.text, BEGIN, begins) {
             let after_in_unit = gap.offset.saturating_add(after);
             while ends.next_if(|line| line.0 < after_in_unit).is_some() {}
             let end = match ends.peek() {
@@ -35,9 +42,13 @@ pub(super) fn find(unit: &Unit) -> Vec<Finding> {
     found
 }
 
-/// Start and end of every line that begins with `prefix` and names a private key, in the order of the text.
-fn key_lines(text: &str, prefix: &'static str) -> impl Iterator<Item = (usize, usize)> {
-    text.match_indices(prefix).filter_map(move |(start, _)| {
+/// Start and end of those lines that name a private key. Each starts with `prefix`, at one of `starts`.
+fn key_lines(
+    text: &str,
+    prefix: &'static str,
+    starts: impl Iterator<Item = usize>,
+) -> impl Iterator<Item = (usize, usize)> {
+    starts.filter_map(move |start| {
         let after = text.get(start.saturating_add(prefix.len())..)?;
         let label_len = after
             .bytes()

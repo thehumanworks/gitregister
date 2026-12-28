@@ -107,7 +107,7 @@ impl Custom {
     pub(super) fn find(&self, unit: &Unit) -> Vec<Finding> {
         let mut found = Vec::new();
         // An occurrence that shares no byte with a marker lies between two of them.
-        for gap in &unit.gaps {
+        for gap in unit.gaps() {
             self.matcher.find(gap.offset, gap.bytes(), &mut found);
         }
         found
@@ -137,6 +137,8 @@ fn check(secret: &str, index: usize) -> Result<(), CustomError> {
 struct Matcher {
     /// The first node stands for the empty text.
     nodes: Vec<Node>,
+    /// For each byte whether a searched text starts with it. At most places of a text none does.
+    starts: [bool; 256],
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -153,6 +155,7 @@ impl Matcher {
     fn new() -> Self {
         Matcher {
             nodes: vec![Node::default()],
+            starts: [false; 256],
         }
     }
 
@@ -165,6 +168,10 @@ impl Matcher {
 
     /// Adds a text to search for. The kind of the first of two equal texts counts.
     fn add(&mut self, text: &str, kind: &'static str) {
+        let start = text.bytes().next().map(usize::from);
+        if let Some(is_start) = start.and_then(|byte| self.starts.get_mut(byte)) {
+            *is_start = true;
+        }
         let mut at = 0;
         for byte in text.bytes() {
             at = self.child(at, byte).unwrap_or_else(|| {
@@ -223,8 +230,14 @@ impl Matcher {
     /// be told as a part of the finding before it, when it overlaps or touches that one. Such a finding stands for
     /// several occurrences and keeps the kind of the first of them.
     fn find(&self, offset: usize, text: &[u8], found: &mut Vec<Finding>) {
+        if self.nodes.len() < 2 {
+            return;
+        }
         let mut node = 0;
         for (at, byte) in text.iter().enumerate() {
+            if node == 0 && self.starts.get(usize::from(*byte)) != Some(&true) {
+                continue;
+            }
             node = self.step(node, *byte);
             let Some((len, kind)) = self.nodes.get(node).and_then(|node| node.longest) else {
                 continue;

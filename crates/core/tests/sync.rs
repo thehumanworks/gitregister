@@ -14,6 +14,8 @@ mod lineage;
 mod places;
 #[path = "sync/properties.rs"]
 mod properties;
+#[path = "sync/purge.rs"]
+mod purge;
 #[path = "sync/push.rs"]
 mod push;
 #[path = "sync/receive.rs"]
@@ -26,6 +28,8 @@ mod review;
 mod scenarios;
 #[path = "sync/sharing.rs"]
 mod sharing;
+#[path = "sync/sign.rs"]
+mod sign;
 mod support;
 #[path = "sync/transport/mod.rs"]
 mod transport;

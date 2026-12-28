@@ -294,7 +294,7 @@ impl<'a, M: Machine> Questions<'a, M> {
     /// The words for an answer that is not what the question asks for.
     pub(super) fn odd(&self) -> String {
         format!(
-            "{} gave an answer that gitregister does not understand. Check that it is a {}; 'register.forge' says otherwise.",
+            "{} gave an answer that gitregister does not understand. Check that it is a {}; 'register.<remote>.forge' says otherwise.",
             self.project.host(),
             name(self.project.forge())
         )

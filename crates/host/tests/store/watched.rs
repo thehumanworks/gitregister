@@ -30,6 +30,11 @@ pub fn denied(path: &str) -> HostError {
     }
 }
 
+/// Whether this is in the directory of a run that signs. All else that the store writes it writes with Git.
+fn is_of_signing(path: &str) -> bool {
+    path.contains("/register/signing/")
+}
+
 /// What another process does.
 type Happens = Box<dyn FnOnce()>;
 
@@ -45,8 +50,12 @@ pub struct Watched {
     pub log: Vec<String>,
     /// An answer that is given for a Git command with this word, once, without running it.
     pub answer: Option<(&'static str, Output)>,
+    /// The same, and it is given each time.
+    pub refusal: Option<(&'static str, Output)>,
     /// What happens in another process just before a Git command with this word, once.
     pub before: Option<(&'static str, Happens)>,
+    /// The same just before this call, from 1 on.
+    pub before_call: Option<(usize, Happens)>,
     /// The time, if it is not that of the clock.
     pub time: Option<u64>,
     /// A directory that has one more entry, with a name that is not UTF-8. Some filesystems do not take such a name.
@@ -71,7 +80,9 @@ impl Watched {
             calls: 0,
             log: Vec::new(),
             answer: None,
+            refusal: None,
             before: None,
+            before_call: None,
             time: None,
             not_utf8: None,
             vanishes: None,
@@ -124,6 +135,9 @@ impl Watched {
     ) -> Result<T, HostError> {
         self.calls += 1;
         self.log.push(what);
+        if let Some((_, happens)) = self.before_call.take_if(|(at, _)| *at == self.calls) {
+            happens();
+        }
         let gone = Err(HostError::Killed {
             program: "test".to_string(),
             signal: 9,
@@ -150,15 +164,24 @@ impl Watched {
 
 impl Host for Watched {
     fn git(&mut self, repo: Repo, args: &[&str], stdin: &[u8]) -> Result<Output, HostError> {
-        assert_eq!(
+        assert_ne!(
             repo,
-            Repo::Store,
+            Repo::Code,
             "the store has nothing to ask the code repository"
         );
-        let words = args.iter().map(|arg| arg.to_string()).collect();
+        let part = (repo != Repo::Store).then(|| format!("{repo:?}:"));
+        let words = args.iter().map(|arg| arg.to_string());
+        let words = part.into_iter().chain(words).collect();
         self.git.push((words, stdin.to_vec()));
         if let Some((_, output)) = self.answer.take_if(|(word, _)| args.contains(word)) {
             return Ok(output);
+        }
+        if let Some((_, output)) = self
+            .refusal
+            .as_ref()
+            .filter(|(word, _)| args.contains(word))
+        {
+            return Ok(output.clone());
         }
         if let Some((word, is_large)) = self.too_large
             && args.contains(&word)
@@ -218,8 +241,12 @@ impl Host for Watched {
 
     fn read_file(&mut self, path: &str, limit: u64) -> Result<Vec<u8>, HostError> {
         let is_keep = path.contains("/objects/pack/") && path.ends_with(".keep") && limit <= 64;
+        // What can name a commit and is no ref.
+        let names = path.ends_with("/store.git/HEAD") || path.contains("/store.git/logs/");
+        // The IDs of what is in a pack, and none of its content.
+        let is_index = path.contains("/store.git/objects/pack/") && path.ends_with(".idx");
         assert!(
-            is_keep,
+            is_keep || names || is_index,
             "the store reads {path}, and a report of a crash least of all"
         );
         self.meets(path)?;
@@ -228,11 +255,20 @@ impl Host for Watched {
         })
     }
 
-    fn read_start(&mut self, _: &str, _: u64) -> Result<Vec<u8>, HostError> {
-        panic!("the store reads files whole")
+    fn read_start(&mut self, path: &str, limit: u64) -> Result<Vec<u8>, HostError> {
+        // Whether there is anything in the file of a single object, and whether it can be read.
+        let is_single = path.contains("/store.git/objects/") && !path.contains("/pack/");
+        assert!(is_single && limit == 1, "the store reads files whole");
+        self.meets(path)?;
+        self.pass(format!("read {path}"), |host, _| {
+            host.read_start(path, limit)
+        })
     }
 
-    fn write_file_atomic(&mut self, _: &str, _: &[u8]) -> Result<(), HostError> {
+    fn write_file_atomic(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {
+        if is_of_signing(path) {
+            return self.inner.write_file_atomic(path, bytes);
+        }
         panic!("the store writes no file itself")
     }
 
@@ -264,8 +300,13 @@ impl Host for Watched {
         panic!("the store writes no log")
     }
 
-    fn rename(&mut self, _: &str, _: &str) -> Result<(), HostError> {
-        panic!("the store renames no file")
+    fn rename(&mut self, from: &str, to: &str) -> Result<(), HostError> {
+        // The only one is that of an index that Git has made.
+        assert!(from.contains("/objects/pack/tmp_idx_") && to.ends_with(".idx"));
+        self.pass(format!("rename {from}"), |host, whole| match whole {
+            true => host.rename(from, to),
+            false => Ok(()),
+        })
     }
 
     fn remove_file(&mut self, path: &str) -> Result<(), HostError> {
@@ -324,16 +365,19 @@ impl Host for Watched {
         panic!("the store follows no link")
     }
 
-    fn probe_lock(&mut self, _: &str) -> Result<Option<Locked>, HostError> {
-        panic!("the lock is the caller's")
+    fn probe_lock(&mut self, path: &str) -> Result<Option<Locked>, HostError> {
+        assert!(is_of_signing(path), "the lock is the caller's");
+        self.inner.probe_lock(path)
     }
 
-    fn try_lock(&mut self, _: &str) -> Result<Locked, HostError> {
-        panic!("the lock is the caller's")
+    fn try_lock(&mut self, path: &str) -> Result<Locked, HostError> {
+        assert!(is_of_signing(path), "the lock is the caller's");
+        self.inner.try_lock(path)
     }
 
-    fn unlock(&mut self, _: &str) -> Result<(), HostError> {
-        panic!("the lock is the caller's")
+    fn unlock(&mut self, path: &str) -> Result<(), HostError> {
+        assert!(is_of_signing(path), "the lock is the caller's");
+        self.inner.unlock(path)
     }
 
     fn env(&self, name: &str) -> Option<String> {

@@ -42,6 +42,8 @@ In round 4, on top of what it has:
 5. The hour for a pack without its index is gone (D72 rule 1; said by message on 2026-12-26). The file is in FORMATS §6, not §7.
 6. One more promise for the property tests: `Purge.NothingUnasked`.
 
+**When it is joined with signing** (report of `M4-3`). Its `publish_ledger` can call `make_ledger` with the draft of a visit; the line of a waiting key comes then too, as decided. Its last look compares only the place for a removal. It needs the question whether commits are to be signed as well (rule 8 of D99), or an unsigned commit can land when that was switched on meanwhile. `a_purge_finishes_while_a_key_waits` gets a real purge.
+
 ## Files
 
 May create or change: `crates/core/src/sync/purge.rs` and tests, `crates/cli/src/purge.rs`, `purge/**` (new), `crates/cli/src/sync/**` (the selection as a parameter; the `purging/` part of `sync`), `crates/cli/src/{lib,parse,help}.rs`, `crates/cli/src/status*` (the count of `purging/` files, one line), `crates/host/src/store_io/**` (removing unreferenced objects now), `crates/core/src/plan/**` only if a plan step is missing (say which), `crates/cli/tests/cli/purge/**`, `crates/host/tests/**`, `crates/host/src/fake.rs`.
@@ -117,6 +119,8 @@ Files, beyond the lists above: `crates/cli/src/repair.rs`, `crates/cli/src/repai
 a. *Finding 1*: the advice for a pack that only others need (`crates/cli/src/repair/leftovers.rs`) names `git --git-dir=<store> for-each-ref --format='%(refname)'`: Git's default format asks for each object's type and ends with 128 at the first ref whose own commit is only in the refused pack. `HEAD` is in no such list and gets a word of its own. Where the advice says to move a pack out of the store it says to keep it. A test runs the advised command, with both Gits, in a store whose ref's own commit is only in the refused pack, and compares what it prints with the refs that are there; text and `--json`.
 b. *Finding 3*: a test for the sentence that is left out when only others need the pack ("which then says what is lost, if anything is"): the auditor's break `says-verify` must die.
 c. *Finding 2* (**held open, build nothing yet**): two runs of `repair --nothing-running` delete a commit that a ref in the way (D35) or a strange ref under `refs/register/tmp/` named, when the pack that holds it was refused. The rule comes from round 7c of the model `store` and is sent as a follow-up. The auditor's reproduction is `.work/_scratch/audit-m44a-r6/d35.sh` (read it, do not change it).
+
+Point 14b is taken back by DECISIONS D101.
 
 ## Out of scope
 

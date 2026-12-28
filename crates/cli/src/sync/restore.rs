@@ -14,7 +14,8 @@ use register_core::sync::{
 };
 use register_host::transport::{End, Transport};
 
-use super::gate::{Answer, Basis};
+use super::gate::{Answer, Basis, Rests};
+use super::late::brought;
 use super::publish::TRIES;
 use super::published::{self, Standings};
 use super::pushed::Refused;
@@ -90,7 +91,7 @@ impl Run<'_> {
         };
         let (program, remote) = (self.asked.program, self.remote.as_str());
         let mut basis = match gate.answer {
-            Answer::Open(basis) => basis,
+            Answer::Open(basis) => *basis,
             // The plain run says why nothing more goes.
             _ if back.is_some() => return Ok(None),
             Answer::Closed(published, problem) => {
@@ -151,8 +152,14 @@ impl Run<'_> {
             ledger.records_under("").map(|(path, _)| path.to_string()),
             arrived(&Ledger::new(), &ledger),
         );
+        let is_unsigned = matches!(basis.key, Ok(Some(_))) && {
+            let mut store = open(machine, self.layout);
+            let is_signed = store.is_signed(&commit);
+            !is_signed.map_err(|error| here(self.of_store(error)))?
+        };
         if self.asked.is_dry {
             done.sent.add(sent);
+            self.say_unsigned(is_unsigned, done);
             let mut sessions = sessions_of(&seen);
             for one in lost {
                 sessions.insert(one.id, one.commit);
@@ -168,6 +175,7 @@ impl Run<'_> {
                 removed_here: 0,
                 kept_older: 0,
                 conflicts: Vec::new(),
+                notes: Vec::new(),
             });
             return Ok(Some(Base {
                 commit: Some(commit),
@@ -181,10 +189,11 @@ impl Run<'_> {
         if back.is_none() {
             let name = RemoteRef::ledger();
             let change = Change::write(name.clone(), commit.clone(), None);
-            let pushed = self.push(machine, &[change], &basis)?;
+            let pushed = self.push(machine, &[change], Rests::Consent(&basis))?;
             match pushed.ends.get(&name) {
                 Some(End::Taken) => {
                     done.sent.add(sent);
+                    self.say_unsigned(is_unsigned, done);
                     done.received.pushed = Some(commit.clone());
                     *back = Some(commit);
                 }
@@ -205,6 +214,17 @@ impl Run<'_> {
             self.put_back(machine, &basis, some, done)?;
         }
         Ok(None)
+    }
+
+    /// Says that the ledger goes back as it was, when its commit has no signature and commits are to be signed.
+    fn say_unsigned(&self, is_unsigned: bool, done: &mut Synced) {
+        if is_unsigned {
+            done.is_restored_unsigned = true;
+            done.notes.push(format!(
+                "the ledger goes back as it was accepted last, and that commit has no signature, though commits are to be signed. '{} sync' signs what it publishes after it.",
+                self.asked.program
+            ));
+        }
     }
 
     /// Why the ledger stays here, and what the user can do.
@@ -300,17 +320,36 @@ impl Run<'_> {
             .iter()
             .map(|one| Change::write(one.name.clone(), one.commit.clone(), None))
             .collect();
-        let ends = self.push(machine, &changes, basis)?;
+        let known = basis.ledger.as_ref();
+        let ends = match self.push(machine, &changes, Rests::Consent(basis)) {
+            Ok(ends) => ends,
+            Err(not_pushed) => {
+                return Err(self.after_no_end(machine, known, &changes, not_pushed, done));
+            }
+        };
         let mut refused = None;
         let mut is_unclear = false;
+        let mut now = BTreeMap::new();
         for one in lost {
             match ends.ends.get(&one.name) {
-                Some(End::Taken) => done.sent.add(one.sent.clone()),
+                Some(End::Taken) => {
+                    now.insert(one.id.clone(), Some(one.commit.clone()));
+                    done.sent.add(one.sent.clone());
+                }
                 Some(End::Refused) => refused = refused.or(Some(one)),
                 Some(End::NotKnown) | None => is_unclear = true,
                 Some(End::Moved) => {}
             }
         }
+        // A purge can have come between, as with every other push of a transcript.
+        let sent = brought(&changes, |name| ends.can_have(name));
+        let kept = self.keep_sessions(machine, known, &now, &sent);
+        let kept = kept.map_err(Ended::here)?;
+        if !kept.notes.is_empty() {
+            done.notes.extend(kept.notes);
+            return Err(Ended::Moved);
+        }
+        let was_purged = kept.was_purged;
         match refused {
             Some(one) => {
                 let refused = Refused {
@@ -321,6 +360,7 @@ impl Run<'_> {
                 Err(self.refused(refused, ends))
             }
             None if is_unclear => Err(self.no_answer(ends)),
+            None if was_purged => Err(Ended::Moved),
             None => Ok(()),
         }
     }

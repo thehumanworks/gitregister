@@ -10,7 +10,6 @@ use super::*;
 use crate::copy;
 use crate::drain::{CLAUDE, CLAUDE_ID, claude};
 use crate::make::link;
-use crate::recorded::tombstone;
 use crate::went::{NONE, none_is_there};
 
 const FETCH: &str = "register.origin.fetch";
@@ -110,7 +109,7 @@ fn both_moved(git_program: PathBuf) -> Two {
     let two = in_step(git_program);
     two.b.did("codex:2", "two", 1, "HEAD");
     two.sync(&two.b, &[], 0);
-    two.a.add(vec![tombstone("codex:1", None)]);
+    two.a.learns_of_purge("codex:1");
     two.a.did("codex:3", "three", 1, "HEAD");
     two
 }

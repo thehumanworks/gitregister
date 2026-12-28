@@ -1,13 +1,12 @@
 //! Reading a ledger tree, which may come from a remote and is not trusted.
 
-use std::collections::BTreeMap;
 use std::fmt;
 
 use register_kernel::limits::MAX_CANONICAL_BYTES;
 use register_kernel::names::{self, FORMAT_PATH, LEDGER_FORMAT, LedgerPath, RecordPath};
 use register_kernel::sha256::hex_digest;
 
-use super::Stored;
+use super::{Ledger, Stored};
 use crate::record::{self, EnvelopeKey, Parsed, RecordError};
 
 /// The mode of a regular file, the only one that a ledger tree has.
@@ -95,42 +94,57 @@ impl fmt::Display for TreeError {
 
 impl std::error::Error for TreeError {}
 
-/// The records of a tree by path, or the first problem in path order.
-pub(super) fn read<'a>(
-    leaves: impl IntoIterator<Item = Leaf<'a>>,
-) -> Result<BTreeMap<String, Stored>, TreeError> {
-    let mut leaves: Vec<Leaf<'a>> = leaves.into_iter().collect();
-    leaves.sort_by_key(|leaf| leaf.path);
-    let mut records = Vec::with_capacity(leaves.len());
-    let mut has_format = false;
-    let mut rest = leaves.as_slice();
-    while let [leaf, tail @ ..] = rest {
-        if !has_format && leaf.path > FORMAT_PATH {
-            break;
+/// The files of a tree, which can come in any order and a few at a time.
+#[derive(Debug)]
+pub struct Files {
+    /// Each with what `check` says of it.
+    files: Vec<(String, Result<Option<Stored>, TreeProblem>)>,
+}
+
+impl Files {
+    /// No file yet, and room for `count` of them.
+    pub fn with_capacity(count: usize) -> Files {
+        Files {
+            files: Vec::with_capacity(count),
         }
-        let is_repeated = tail.first().is_some_and(|next| next.path == leaf.path);
-        let checked = if is_repeated {
-            Err(TreeProblem::Repeated)
-        } else {
-            check(leaf)
-        };
-        match checked {
-            Ok(Some(stored)) => records.push((leaf.path.to_string(), stored)),
-            Ok(None) => has_format = true,
-            Err(problem) => {
-                let path = leaf.path.to_string();
-                return Err(TreeError { path, problem });
+    }
+
+    /// Adds a file. What is wrong with it is told in the end.
+    pub fn add(&mut self, leaf: &Leaf<'_>) {
+        self.files.push((leaf.path.to_string(), check(leaf)));
+    }
+
+    /// The ledger that the files are, or the first problem in path order.
+    pub fn ledger(self) -> Result<Ledger, TreeError> {
+        let mut files = self.files;
+        files.sort_by(|(one, _), (other, _)| one.cmp(other));
+        let mut records = Vec::with_capacity(files.len());
+        let mut has_format = false;
+        let mut files = files.into_iter().peekable();
+        while let Some((path, checked)) = files.next() {
+            if !has_format && path.as_str() > FORMAT_PATH {
+                break;
+            }
+            let is_repeated = files.peek().is_some_and(|(next, _)| *next == path);
+            let checked = if is_repeated {
+                Err(TreeProblem::Repeated)
+            } else {
+                checked
+            };
+            match checked {
+                Ok(Some(stored)) => records.push((path, stored)),
+                Ok(None) => has_format = true,
+                Err(problem) => return Err(TreeError { path, problem }),
             }
         }
-        rest = tail;
+        if !has_format {
+            return Err(TreeError {
+                path: FORMAT_PATH.to_string(),
+                problem: TreeProblem::NoFormat,
+            });
+        }
+        Ok(Ledger::of(records.into_iter().collect()))
     }
-    if !has_format {
-        return Err(TreeError {
-            path: FORMAT_PATH.to_string(),
-            problem: TreeProblem::NoFormat,
-        });
-    }
-    Ok(records.into_iter().collect())
 }
 
 /// The record in a file, or `None` for the file `format`.

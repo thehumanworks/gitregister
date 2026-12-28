@@ -1,6 +1,7 @@
 //! `log`: the commits of a range, each with its sessions (REQ-QUERY-002). It writes while it reads, so the first lines of a
 //! long history do not wait for the last, and a reader that has seen enough ends it.
 
+pub mod column;
 mod page;
 
 use std::io::{self, ErrorKind, Write};
@@ -17,6 +18,9 @@ use page::Page;
 
 /// How many commits are read before what is known of them is written.
 const AT_ONCE: usize = 1_000;
+
+/// The range when none is given.
+pub const DEFAULT: &str = "HEAD";
 
 /// The arguments.
 pub struct Asked<'a> {
@@ -91,6 +95,8 @@ struct End {
     is_unsure: bool,
     /// The commits that it left out though their messages could not be read, and so may name a session.
     unread: Vec<CommitId>,
+    /// Whether the branch has no commit yet, so that the default range has none.
+    has_no_commit: bool,
 }
 
 /// Writes the log, and gives the answer that is left to print: what was not possible, and the exit status.
@@ -143,7 +149,12 @@ fn list(
 ) -> Result<End, Stop> {
     let layout = enter_store(machine, program)?;
     let mut code = Code::new(machine, &layout, program)?;
-    let mut walk = code.walk(asked.range)?;
+    let Some(mut walk) = code.walk_unless_unborn(asked.range)? else {
+        return Ok(End {
+            has_no_commit: true,
+            ..End::default()
+        });
+    };
     let is_shallow = code.is_shallow()?;
     let mut end = End::default();
     let mut left = asked.most.unwrap_or(usize::MAX);

@@ -8,12 +8,14 @@
 
 mod content;
 mod history;
+mod signatures;
 mod state;
 mod structure;
 mod words;
 
 pub use content::{Contents, Transcript};
 pub use history::{Change, History};
+pub use signatures::{Failing, Listed, NotInLedger, Published, Signatures, Unproven, Unsigned};
 pub use state::{StateFile, Verified, captured};
 pub use structure::{Known, Structure};
 
@@ -141,6 +143,18 @@ pub enum Reason {
     Newer,
     /// The ledger names no session that it did not name at the last check.
     NothingNew,
+    /// The store has no copy of a remote's ledger.
+    NothingPublished,
+    /// Git could not run the program that checks a signature.
+    NoSignatureProgram,
+    /// The value of this key is no boolean, so it cannot be told whether signing is required.
+    NoBoolean(&'static str),
+    /// Git did not give the configuration, so it cannot be told whether signing is required.
+    NoConfiguration,
+    /// `signedFrom` of a remote names no commit of its ledger, so it cannot be told which commits need a signature.
+    NotInLedger,
+    /// Git did not give the configuration, so it cannot be told which commits need a signature.
+    NoSignedFrom,
 }
 
 /// The one rule for the word of a result: a problem is a failure, whatever else was not checked, and a result without a

@@ -4,9 +4,9 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use register_kernel::redact::Redacted;
-use register_kernel::sha256::hex_digest;
 
 use super::{Neutral, Part, Rules, scope};
+use crate::hashed::Hashed;
 use crate::ids::{SessionKey, Time};
 use crate::json::{self, Json};
 use crate::record::{
@@ -162,7 +162,7 @@ impl std::error::Error for Refusal {}
 pub struct Prepared<'a> {
     pub(super) source: Source<'a>,
     pub(super) rules: Option<String>,
-    pub(super) transcript: Redacted,
+    pub(super) transcript: Hashed,
     pub(super) parts: SessionParts,
     pub(super) title: Option<String>,
     pub(super) prompt: Option<Prompt>,
@@ -179,7 +179,7 @@ impl fmt::Debug for Prepared<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Prepared")
             .field("source", &self.source.bytes.len())
-            .field("transcript", &self.transcript)
+            .field("transcript", self.transcript())
             .field("found", &self.found.len())
             .finish_non_exhaustive()
     }
@@ -193,6 +193,11 @@ impl Prepared<'_> {
 
     /// The transcript as it is stored.
     pub fn transcript(&self) -> &Redacted {
+        self.transcript.text()
+    }
+
+    /// The same with its digest.
+    pub fn hashed(&self) -> &Hashed {
         &self.transcript
     }
 
@@ -283,9 +288,10 @@ pub fn prepare<'a>(
         tokens: facts.tokens,
     })
     .map_err(Refusal::Record)?;
-    let stored = transcript.as_bytes();
-    let info = TranscriptInfo::new(count(stored.len()), source.format, &hex_digest(stored))
-        .map_err(Refusal::Record)?;
+    let transcript = Hashed::new(transcript);
+    let bytes = count(transcript.as_bytes().len());
+    let info =
+        TranscriptInfo::new(bytes, source.format, transcript.sha256()).map_err(Refusal::Record)?;
     let places = places(&facts.files, &facts.directories);
     let has_more =
         source.is_outside || facts.has_more_directories || facts.has_more_files || places.is_none();

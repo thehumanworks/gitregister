@@ -9,7 +9,7 @@ use super::Question;
 use crate::advice;
 use crate::code::{Code, not_understood};
 use crate::named::short;
-use crate::words::{digits, repeated, things};
+use crate::words::{digits, repeated, things, without_login};
 
 /// How a blame starts. Without the settings Git could start its file-system daemon or a program, or wait for a pipe, and
 /// without the last option it could write (ARCHITECTURE section 5.7).
@@ -46,7 +46,10 @@ pub fn blame(
         Ok(output) if output.status == 0 => Ok(output.stdout),
         Ok(output) => {
             let ours = why_not(code, asked, rev, path)?;
-            Err(match cause(&output.stderr) {
+            // Git names the file as it stands in the tree, with one `/` less, and no login can be told from a name there.
+            let has_login = without_login(asked.file) != asked.file;
+            let cause = cause(&output.stderr).filter(|_| !has_login);
+            Err(match cause {
                 Some(line) => format!("{ours} Git says: {line}"),
                 None => format!("{ours} Run {} to see why.", asked.words.by_hand),
             })
@@ -129,7 +132,7 @@ fn why_not(
 }
 
 /// The commit of `HEAD`, or none on a branch without a commit.
-fn head(code: &mut Code<'_, impl Host>) -> Result<Option<CommitId>, String> {
+pub fn head(code: &mut Code<'_, impl Host>) -> Result<Option<CommitId>, String> {
     let args = ["rev-parse", "--verify", "--quiet", "HEAD"];
     let (status, printed) = code.ask(&args, b"")?;
     if status != 0 {

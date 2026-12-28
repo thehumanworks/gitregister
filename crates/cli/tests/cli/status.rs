@@ -54,7 +54,7 @@ fn without_a_register_every_row_is_there() {
         ran.out,
         "{\"store\":null,\"isStoreDamaged\":false,\"capture\":{\"isPaused\":false,\"hasAgentHooks\":false},\
          \"recorded\":{\"sessions\":0,\"sessionsWithoutTranscript\":0,\"links\":0,\"withdrawn\":0,\"newerFormat\":0,\"recordsNotOpened\":0,\"lowerBounds\":[]},\
-         \"waiting\":{\"events\":0,\"failed\":0,\"otherEntries\":0,\"sessionEvents\":0,\"commitEvents\":0,\"rewriteEvents\":0,\"triedAgain\":0,\"waitingForStateFile\":0,\"waitingForTranscript\":0,\"lowerBounds\":[]},\"drain\":null,\"lastFailure\":null,\"disk\":{\"bytes\":0,\"lowerBounds\":[]}}\n"
+         \"waiting\":{\"events\":0,\"failed\":0,\"otherEntries\":0,\"sessionEvents\":0,\"commitEvents\":0,\"rewriteEvents\":0,\"triedAgain\":0,\"waitingForStateFile\":0,\"waitingForTranscript\":0,\"lowerBounds\":[]},\"drain\":null,\"lastFailure\":null,\"disk\":{\"bytes\":0,\"lowerBounds\":[]},\"purgingHere\":0,\"remotes\":[]}\n"
     );
     assert_eq!(fixture.everything(), before);
 }

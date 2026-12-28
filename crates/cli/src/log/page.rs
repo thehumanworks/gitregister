@@ -1,13 +1,13 @@
 //! What `log` writes, piece by piece.
 
-use std::collections::BTreeSet;
 use std::io::{self, Write};
 
 use register_core::json::Json;
-use register_render::terminal::{Colour, Safe, Sessions as Column, sessions_column};
+use register_render::terminal::{Colour, Safe};
 
+use super::column::{Column, Signs};
 use super::{Asked, End, Out};
-use crate::code::Commit;
+use crate::code::{Commit, NO_COMMIT};
 use crate::named::short;
 use crate::show::{Answers, Sessions, commit_document};
 use crate::view::{UNKNOWN_CLASSES, commit_line, present, text};
@@ -19,9 +19,8 @@ pub struct Page<'p, 'o> {
     /// What was added and not written yet.
     waiting: String,
     has_begun: bool,
-    /// Whether a line has the mark for sessions that are only named, and the one for a commit that may have more.
-    has_named: bool,
-    has_unsure: bool,
+    /// Those of all its lines.
+    signs: Signs,
 }
 
 impl<'p, 'o> Page<'p, 'o> {
@@ -32,8 +31,7 @@ impl<'p, 'o> Page<'p, 'o> {
             program,
             waiting: String::new(),
             has_begun: false,
-            has_named: false,
-            has_unsure: false,
+            signs: Signs::default(),
         }
     }
 
@@ -86,18 +84,9 @@ impl<'p, 'o> Page<'p, 'o> {
             ]));
             return self.write();
         }
-        let mut last = Vec::new();
-        if self.has_named {
-            last.push(format!(
-                "~ and a number: so many sessions are named in the message, not recorded. '{} show <commit>' lists them.",
-                self.program
-            ));
-        }
-        if self.has_unsure {
-            last.push(format!(
-                "?: the commit may have more sessions. '{} show <commit>' says why.",
-                self.program
-            ));
+        let mut last = self.signs.explained(self.program);
+        if end.has_no_commit {
+            last.push(format!("{NO_COMMIT}, so there is nothing to list."));
         }
         last.extend(end.cut.map(str::to_string));
         if end.is_unsure {
@@ -152,17 +141,8 @@ impl<'p, 'o> Page<'p, 'o> {
 
     /// The commit's digits, the column of its sessions, and its subject.
     fn line(&mut self, commit: &Commit, sessions: &Sessions) -> Safe {
-        let linked = sessions.answer.sessions.iter();
-        let kinds: BTreeSet<&str> = linked.map(|one| one.facts.key.provider()).collect();
-        let may_be_incomplete = sessions.may_be_incomplete();
-        let column = sessions_column(&Column {
-            linked: sessions.answer.sessions.len(),
-            kinds: &Vec::from_iter(kinds),
-            named: sessions.named.len(),
-            may_be_incomplete,
-        });
-        self.has_named |= !sessions.named.is_empty();
-        self.has_unsure |= may_be_incomplete;
+        let column = Column::of(sessions);
+        self.signs.add(column.signs);
         let words = commit_line(commit);
         let (id, subject) = words.split_once("  ").unwrap_or((&words, ""));
         let mut line = Safe::escape(id);
@@ -170,7 +150,7 @@ impl<'p, 'o> Page<'p, 'o> {
             line = line.painted(Colour::Yellow);
         }
         let space = Safe::escape("  ");
-        for part in [&space, &column, &space, &Safe::escape(subject)] {
+        for part in [&space, &column.shown, &space, &Safe::escape(subject)] {
             line.push(part);
         }
         line

@@ -120,11 +120,11 @@ fn started_by(session: &SessionKey, parent: &SessionKey) -> Record {
     Record::new(Body::Session(entry)).unwrap()
 }
 
-// REQ-CAPTURE-010, REQ-NFR-005: how many sessions each of 2,000 started, every one by the one before it, is counted once for the
-// list, and not once for each row. How often the list looks at a session cannot be counted from outside, so the time guards it.
+// REQ-CAPTURE-010, REQ-NFR-005: how many sessions each of 12,000 started, every one by the one before it, is counted once for the
+// list, and not once for each row. How often the list looks at a session cannot be counted from outside, so a ratio guards it.
 #[test]
 fn those_that_a_session_started_are_counted_in_one_pass() {
-    const SESSIONS: u64 = 2_000;
+    const SESSIONS: u32 = 12_000;
     let mut ledger = Ledger::new();
     let keys = (0..=SESSIONS).map(|number| SessionKey::new(&format!("codex:{number}")).unwrap());
     let keys: Vec<SessionKey> = keys.collect();
@@ -132,19 +132,15 @@ fn those_that_a_session_started_are_counted_in_one_pass() {
         ledger.insert(started_by(&pair[1], &pair[0]));
     }
     let started = started_sessions(&ledger);
-    assert_eq!(started.len() as u64, SESSIONS);
+    assert_eq!(started.len(), SESSIONS as usize);
     assert!(started.values().all(|count| *count == 1));
     assert!(!started.contains_key(&keys[keys.len() - 1]));
     // This guards against work for each row that goes through all sessions. The list is held against one bare scan for each
-    // session. Right code took 0.2 to 0.35 of the scans, also under load. A list that does such a scan for each row does all
-    // that work and its own: 1.3 times the scans when it only scans, 2.6 when it compares the parents, and 50 and more when it
-    // counts anew. So the limit is the scans themselves, and a larger factor would let the first two through.
-    let scans = quickest(|| {
-        let looks = keys
-            .iter()
-            .map(|_| ledger.records_under("sessions/").count());
-        assert_eq!(looks.sum::<usize>(), (keys.len() - 1) * keys.len());
-    });
+    // row, which is the least that such work costs. The scans grow with the square of the sessions and the list does not: with
+    // so many, it takes less than a tenth of them. A list that does such scans takes about as long as they do, sometimes a
+    // little less, so the limit is a quarter.
+    let scan = quickest(|| assert_eq!(ledger.records_under("sessions/").count(), keys.len() - 1));
     let whole = quickest(|| drop(session_list(&ledger, &Filter::default())));
-    assert!(whole < scans, "{whole:?}, and the scans {scans:?}");
+    let scans = scan * SESSIONS;
+    assert!(whole < scans / 4, "{whole:?}, and the scans {scans:?}");
 }

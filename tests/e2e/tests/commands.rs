@@ -164,7 +164,7 @@ fn an_unknown_command_or_option_is_refused_with_the_nearest_name() {
     let sandbox = Sandbox::new();
     let repo = sandbox.registered("code");
     let cases: [(&[&str], &str); 7] = [
-        (&["statsu"], "status"),
+        (&["statsu"], "stats"),
         (&["docter"], "doctor"),
         (&["imprt", "x"], "import"),
         (&["status", "--jsno"], "--json"),
@@ -817,6 +817,11 @@ fn a_directory_can_be_given() {
     run(&["-C", text(&repo.dir), "import", "t.jsonl"]).ok();
     assert_eq!(repo.recorded_sessions(), 1);
     run(&["-C", "missing", "status"]).refused(2);
+    // REQ-NFR-006: a person can have typed any argument there, also a URL with a login.
+    let url = "https://ada:hunter2pw@host.test/x";
+    let refused = run(&["-C", url, "status"]);
+    refused.refused(2).says("\"https://host.test/x\"");
+    refused.hides("ada").hides("hunter2pw");
     // Git's own option in front of the second name.
     let mut command = sandbox.env.command("git", &home);
     command.args(["-C", text(&repo.dir), "register", "status"]);

@@ -2,21 +2,30 @@
 //! a remote, and the two halves of a synchronisation.
 
 pub mod command;
+pub mod copies;
+pub mod cut_short;
 pub mod gate;
+mod late;
+pub mod leaving;
+pub mod left;
 mod letters;
 mod publish;
 pub mod published;
+pub mod purging;
 mod pushed;
 pub mod receive;
 pub mod received;
+pub mod removal;
 mod report;
 mod restore;
 mod sent;
 mod sessions;
 pub mod settings;
+mod signed;
 pub mod state;
 mod stop;
-mod synced;
+pub mod synced;
+mod taken;
 mod there;
 mod trees;
 pub mod view;

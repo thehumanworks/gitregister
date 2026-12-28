@@ -1,6 +1,8 @@
 //! The real machine with a clock that a test sets, and with one disturbance if it asks for it.
 
+use std::io::Write;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use register_cli::Machine;
@@ -8,7 +10,7 @@ use register_host::fake::FakeHost;
 use register_host::forge::Bounds;
 use register_host::{
     EntryKind, HookPlace, Host, HostError, Layout, Listing, Locked, Metadata, Output, RealHost,
-    Removal, Repo,
+    Removal, Repo, Waits,
 };
 
 use crate::machines::{Writes, busy, fake, layout, unsupported, watched};
@@ -31,6 +33,19 @@ type OnQuestion = Box<dyn FnMut(&str) -> Output>;
 /// What another program does at a call about a file, given its path.
 type OnPath = Box<dyn FnMut(&str)>;
 
+/// How the answer of a command of Git is lost.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Lost {
+    /// Git is killed after its work.
+    Killed,
+    /// It ends without a word.
+    Silent,
+    /// The same, and nothing is heard from a remote after it either.
+    Away,
+    /// The same, but the remote answers from the second time on that it is asked.
+    Briefly,
+}
+
 pub struct Disturbed {
     host: RealHost,
     /// Nanoseconds since 1970.
@@ -38,6 +53,10 @@ pub struct Disturbed {
     /// The fault, and at which call from 1 on.
     pub fault: Option<(usize, Fault)>,
     pub calls: usize,
+    /// The fault at a write instead, from 1 on: a command of Git that writes here or on a remote, or a file.
+    pub at_write: Option<(usize, Fault)>,
+    /// How many of these there were.
+    pub writes: usize,
     /// What another program does just before this call, from 1 on.
     pub before_call: Option<(usize, Box<dyn FnMut()>)>,
     /// What looks on before each call.
@@ -54,6 +73,8 @@ pub struct Disturbed {
     pub with_input: Vec<usize>,
     /// Each command of Git.
     pub git: Vec<String>,
+    /// The names of the objects whose content Git was asked for each time, and how often a lock was asked for before.
+    pub contents: Vec<(usize, String)>,
     /// How long each of them took.
     pub took: Vec<Duration>,
     /// How long the commands of Git took together.
@@ -104,8 +125,23 @@ pub struct Disturbed {
     pub refuses: Option<&'static str>,
     /// What another program does before the first of them.
     pub before_refusal: Option<Box<dyn FnOnce()>>,
+    /// A word of a command of Git that is not run, and what it answers.
+    pub answers: Option<(&'static str, Output)>,
     /// A program that a command may ask for and that is not there.
     pub lacks: Option<&'static str>,
+    /// Whether a command may run programs, as `doctor` does to ask for their versions.
+    pub runs: bool,
+    /// A word of a command of Git that does its work and whose answer is lost, how many of them are answered before, and how it
+    /// is lost.
+    pub loses: Option<(&'static str, usize, Lost)>,
+    /// What happens after each answer of a remote to the question which refs it has.
+    pub after_look: Option<Box<dyn FnMut()>>,
+    /// What happens before each push.
+    pub before_push: Option<Box<dyn FnMut()>>,
+    /// How the connection to every remote is lost since then: a look ends without a word.
+    is_cut: Option<Lost>,
+    /// A part of the path of a file that is the last thing which is written: the process ends then.
+    pub ends_after_writing: Option<&'static str>,
     /// A part of the path of files that cannot be removed or renamed.
     pub keeps: Option<&'static str>,
     /// The end of the path of a directory that cannot be listed: for a failure, or because it has too many entries.
@@ -120,6 +156,30 @@ pub struct Disturbed {
     pub opened: Vec<String>,
     /// Each directory that was listed.
     pub listed: Vec<String>,
+    /// What was said on standard error before the end of the command.
+    pub said: Said,
+    /// How long the command has waited for others, or none when no person typed it.
+    pub waits: Option<Waits>,
+}
+
+/// Standard error of a machine, which another thread can read while the command runs.
+#[derive(Debug, Clone, Default)]
+pub struct Said(Arc<Mutex<Vec<u8>>>);
+
+impl Said {
+    pub fn text(&self) -> String {
+        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+    }
+}
+
+impl Write for Said {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 impl Disturbed {
@@ -134,6 +194,8 @@ impl Disturbed {
             now: 1_800_000_000_000_000_000,
             fault: None,
             calls: 0,
+            at_write: None,
+            writes: 0,
             before_call: None,
             before_each: None,
             starts: false,
@@ -142,6 +204,7 @@ impl Disturbed {
             of_git: Vec::new(),
             with_input: Vec::new(),
             git: Vec::new(),
+            contents: Vec::new(),
             took: Vec::new(),
             in_git: Duration::ZERO,
             in_writes: Duration::ZERO,
@@ -167,7 +230,14 @@ impl Disturbed {
             drains: false,
             refuses: None,
             before_refusal: None,
+            answers: None,
             lacks: None,
+            runs: false,
+            loses: None,
+            after_look: None,
+            before_push: None,
+            is_cut: None,
+            ends_after_writing: None,
             keeps: None,
             unlisted: None,
             unwritten: None,
@@ -175,6 +245,8 @@ impl Disturbed {
             read: Vec::new(),
             opened: Vec::new(),
             listed: Vec::new(),
+            said: Said::default(),
+            waits: Some(Waits::default()),
         }
     }
 
@@ -220,6 +292,16 @@ impl Disturbed {
         }
     }
 
+    /// Counts the next call as a write, and disturbs it when it is the one.
+    fn counts_write(&mut self) {
+        self.writes += 1;
+        if let Some((at, fault)) = self.at_write
+            && at == self.writes
+        {
+            self.fault = Some((self.calls + 1, fault));
+        }
+    }
+
     /// Lets another program act before a file is written.
     fn begin_write(&mut self, path: &str) {
         if let Some(before_write) = &mut self.before_write {
@@ -227,9 +309,10 @@ impl Disturbed {
         }
     }
 
-    /// The failure of a call that this machine never makes.
+    /// The failure of a call that this machine never makes. What is not there is not there on this machine either.
     fn refusal<T>(&self, path: &str) -> Option<Result<T, HostError>> {
-        let is_kept = self.keeps.is_some_and(|part| path.contains(part));
+        let is_there = std::fs::symlink_metadata(path).is_ok();
+        let is_kept = is_there && self.keeps.is_some_and(|part| path.contains(part));
         is_kept.then(|| failed("remove", path))
     }
 
@@ -290,6 +373,10 @@ impl Machine for &mut Disturbed {
         panic!("this command is no hook")
     }
 
+    fn discover_each_for_hook(&mut self, _: &[&str]) -> Vec<Result<HookPlace, HostError>> {
+        panic!("this command is no hook")
+    }
+
     fn return_to(&mut self, _: &str) -> bool {
         panic!("this command is no hook")
     }
@@ -335,13 +422,66 @@ impl Machine for &mut Disturbed {
             meanwhile();
         }
     }
+
+    fn messages(&mut self) -> Box<dyn Write> {
+        Box::new(self.said.clone())
+    }
+
+    fn waits(&mut self) -> Option<&mut Waits> {
+        self.waits.as_mut()
+    }
+}
+
+fn without_a_word() -> Output {
+    Output {
+        status: 128,
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+    }
 }
 
 impl Host for &mut Disturbed {
     fn git(&mut self, repo: Repo, args: &[&str], stdin: &[u8]) -> Result<Output, HostError> {
+        self.git_with_a_person(repo, args, stdin, &mut || panic!("this Git asks nobody"))
+    }
+
+    fn git_with_a_person(
+        &mut self,
+        repo: Repo,
+        args: &[&str],
+        stdin: &[u8],
+        waits: &mut dyn FnMut(),
+    ) -> Result<Output, HostError> {
+        let asks = args.contains(&"commit-tree");
         let command = format!("{repo:?}: git {}", args.join(" "));
         let is_refused = self.refuses.is_some_and(|word| command.contains(word));
+        let is_lost = |(word, answered, _): &mut (&str, usize, Lost)| {
+            let is_it = command.contains(*word);
+            let is_last = is_it && *answered == 0;
+            *answered = answered.saturating_sub(usize::from(is_it));
+            is_last
+        };
+        let lost = self.loses.take_if(is_lost);
+        if args.contains(&"push")
+            && let Some(before) = &mut self.before_push
+        {
+            before();
+        }
+        let is_look = args.contains(&"ls-remote");
         self.git.push(command);
+        if args.contains(&"--batch") {
+            let names = String::from_utf8_lossy(stdin).into_owned();
+            self.contents.push((self.locked, names));
+        }
+        if is_look && let Some(lost) = self.is_cut {
+            self.is_cut = self.is_cut.filter(|_| lost == Lost::Away);
+            return Ok(without_a_word());
+        }
+        if let Some((word, answer)) = &self.answers
+            && args.contains(word)
+        {
+            return Ok(answer.clone());
+        }
         if is_refused {
             if let Some(before) = self.before_refusal.take() {
                 before();
@@ -362,6 +502,12 @@ impl Host for &mut Disturbed {
         {
             self.changes.push(self.calls + 1);
         }
+        if ["fast-import", "update-ref", "gc", "push", "fetch"]
+            .iter()
+            .any(|word| args.contains(word))
+        {
+            self.counts_write();
+        }
         if !stdin.is_empty() {
             self.with_input.push(self.calls + 1);
         }
@@ -379,14 +525,33 @@ impl Host for &mut Disturbed {
             if !is_whole && stdin.is_empty() {
                 return Err(HostError::NoStore);
             }
-            host.git(repo, args, &stdin[..end])
+            match asks {
+                true => host.git_with_a_person(repo, args, &stdin[..end], waits),
+                false => host.git(repo, args, &stdin[..end]),
+            }
         });
         self.took.push(start.elapsed());
         self.in_git += start.elapsed();
-        output
+        if is_look && let Some(after) = &mut self.after_look {
+            after();
+        }
+        let Some((_, _, lost)) = lost else {
+            return output;
+        };
+        if lost == Lost::Killed {
+            return Err(HostError::Killed {
+                program: "git".to_string(),
+                signal: 9,
+            });
+        }
+        self.is_cut = matches!(lost, Lost::Away | Lost::Briefly).then_some(lost);
+        Ok(without_a_word())
     }
 
-    fn run(&mut self, program: &str, _: &[&str], _: &[u8]) -> Result<Output, HostError> {
+    fn run(&mut self, program: &str, args: &[&str], stdin: &[u8]) -> Result<Output, HostError> {
+        if self.runs {
+            return self.host.run(program, args, stdin);
+        }
         assert_eq!(self.lacks, Some(program), "ran {program}");
         failed("run", program)
     }
@@ -426,7 +591,17 @@ impl Host for &mut Disturbed {
 
     fn write_file_atomic(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {
         assert!(!self.drains, "waited for the disk with {path}");
+        if self.unwritten.is_some_and(|part| path.contains(part)) {
+            return failed("write", path);
+        }
         self.begin_write(path);
+        self.counts_write();
+        if self
+            .ends_after_writing
+            .is_some_and(|part| path.contains(part))
+        {
+            self.fault = Some((self.calls + 1, Fault::EndsAfter));
+        }
         self.whole(|host| host.write_file_atomic(path, bytes))
     }
 
@@ -493,15 +668,18 @@ impl Host for &mut Disturbed {
     }
 
     fn append(&mut self, path: &str, line: &[u8]) -> Result<(), HostError> {
-        // An empty file that is made to see whether the store can be written, and removed at once, needs no sync.
-        let is_probe = path.ends_with("/tmp_gitregister") && line.is_empty();
+        // A file that is made to see whether a directory takes one, and removed at once, needs no sync. In the store it is empty.
+        let is_empty = line.is_empty() || path.contains("/register/signing/");
+        let is_probe = path.ends_with("/tmp_gitregister") && is_empty;
         assert!(self.drains || is_probe, "wrote to {path}");
         self.changes.push(self.calls + 1);
         self.whole(|host| host.append(path, line))
     }
 
     fn rename(&mut self, from: &str, to: &str) -> Result<(), HostError> {
-        assert!(self.drains, "renamed {from}");
+        // An index that Git has made gets its name like that, too.
+        let is_index = from.contains("/objects/pack/tmp_idx_") && to.ends_with(".idx");
+        assert!(self.drains || is_index, "renamed {from}");
         if let Some(refusal) = self.refusal(from) {
             return refusal;
         }
@@ -514,6 +692,7 @@ impl Host for &mut Disturbed {
             return refusal;
         }
         self.changes.push(self.calls + 1);
+        self.counts_write();
         self.whole(|host| host.remove_file(path))
     }
 
@@ -598,7 +777,12 @@ impl Host for &mut Disturbed {
     }
 
     fn unlock(&mut self, path: &str) -> Result<(), HostError> {
-        self.whole(|host| host.unlock(path))
+        let unlocked = self.whole(|host| host.unlock(path));
+        if matches!(self.fault, Some((at, Fault::Fails)) if at == self.calls) {
+            // The real one gives the lock back whatever happens: it closes a file. So a command that asks again gets it.
+            let _ = self.host.unlock(path);
+        }
+        unlocked
     }
 
     fn env(&self, name: &str) -> Option<String> {

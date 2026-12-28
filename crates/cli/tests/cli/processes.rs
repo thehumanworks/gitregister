@@ -8,11 +8,11 @@ use std::process::{Child, Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use register_core::hashed::Hashed;
 use register_core::ids::SessionKey;
 use register_core::plan::{Snapshot, Transcript};
 use register_core::record::{Manifest, Record, SessionBody, SessionParts, TranscriptInfo};
 use register_host::{Applied, Layout, Limits, Locked, Mode, RealHost, Store};
-use register_kernel::redact::Redacted;
 use register_kernel::sha256::hex_digest;
 
 use crate::binary::PROGRAM;
@@ -42,7 +42,7 @@ pub fn gits() -> Vec<PathBuf> {
 pub struct Counted {
     path: String,
     log: String,
-    code: String,
+    pub code: String,
     home: String,
 }
 
@@ -116,7 +116,7 @@ fn names(commands: &[String]) -> Vec<&str> {
 /// A register with this many sessions, whose transcripts are here, and what else a test adds.
 fn stored(sessions: u64, more: Vec<Record>) -> (Fixture, Layout) {
     let fixture = Fixture::with_store("sha1");
-    let texts: Vec<Redacted> = (0..sessions)
+    let texts: Vec<Hashed> = (0..sessions)
         .map(|number| redacted(&transcript_of(number)))
         .collect();
     let manifests: Vec<_> = (0..sessions)
@@ -127,7 +127,7 @@ fn stored(sessions: u64, more: Vec<Record>) -> (Fixture, Layout) {
     records.extend(more);
     let mut plan = adding(None, records);
     for ((number, text), manifest) in (0..).zip(&texts).zip(manifests) {
-        let transcript = Transcript::New(text);
+        let transcript = Transcript::Hashed(text);
         let snapshot = Snapshot {
             manifest,
             transcript,
@@ -338,7 +338,7 @@ fn a_transcript_starts_the_same_for_any_register() {
         let mut store = Store::new(&mut host, &layout, Limits::default());
         let manifests = store.read_session(&session(0)).unwrap().unwrap();
         let first = manifests.snapshots()[0].clone();
-        let texts: Vec<Redacted> = (1..count.min(20))
+        let texts: Vec<Hashed> = (1..count.min(20))
             .map(|number| redacted(&(transcript_of(0) + &"\n".repeat(number as usize))))
             .collect();
         let new: Vec<Snapshot<'_>> = texts
@@ -346,7 +346,7 @@ fn a_transcript_starts_the_same_for_any_register() {
             .zip(1000..)
             .map(|(text, seconds)| Snapshot {
                 manifest: manifest(&session(0), seconds, text.as_bytes()),
-                transcript: Transcript::New(text),
+                transcript: Transcript::Hashed(text),
             })
             .collect();
         if !new.is_empty() {
@@ -432,7 +432,8 @@ fn a_check_starts_the_same_for_any_number_of_commits() {
         .map(|one| format!("{}/state/verified", one.register()))
         .collect();
     let noted: Vec<Vec<u8>> = states.iter().map(|path| fs::read(path).unwrap()).collect();
-    let refs = ["for-each-ref"; 3];
+    // Whether signatures are asked for is one question, and nobody asks for them here.
+    let refs = ["config", "for-each-ref", "for-each-ref", "for-each-ref"];
     let plain = after_found(
         &[
             &refs[..],
@@ -523,7 +524,7 @@ fn a_killed_program_leaves_no_git() {
     let mut store = Store::new(&mut host, &layout, Limits::default());
     let new = manifest(&session(1), 1, text.as_bytes());
     let mut plan = adding(store.ledger_head().unwrap(), vec![entry(&new)]);
-    let transcript = Transcript::New(&text);
+    let transcript = Transcript::Hashed(&text);
     let snapshot = Snapshot {
         manifest: new,
         transcript,

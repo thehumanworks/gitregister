@@ -50,9 +50,9 @@ pub fn commit(world: &World, file: &str, text: &str) -> String {
     world.id("HEAD")
 }
 
-/// What `show` says of the links of a commit: the kind, and the reason.
+/// What `show` says of every link of a commit: the kind, and the reason. Without `--all` it has one for a session.
 pub fn shown(world: &World, commit: &str) -> Vec<String> {
-    let out = world.ok(&["show", commit]);
+    let out = world.ok(&["show", "--all", commit]);
     assert!(out.contains(CLAUDE_ID), "{out}");
     let words = out.lines().map(|line| line.split_whitespace().collect());
     words
@@ -85,11 +85,13 @@ fn an_amended_commit_has_the_session_of_the_old_one() {
         let (world, made) = with_commits(format, 1);
         world.git(&["commit", "-q", "--amend", "-m", "again"]);
         let first = world.id("HEAD");
+        world.drains();
         assert_eq!(shown(&world, "HEAD"), [amended(&made[0])], "{format}");
         world.git(&["commit", "-q", "--amend", "-m", "and again"]);
         let second = world.id("HEAD");
         world.git(&["commit", "-q", "--amend", "-m", "and once more"]);
         assert_ne!(first, second);
+        world.drains();
         assert_eq!(shown(&world, "HEAD"), [amended(&second)], "{format}");
         assert_eq!(world.waiting(), 0);
     }
@@ -113,15 +115,15 @@ fn commits_that_wait_for_a_transcript_pass_the_session_on() {
             .collect();
         world.is_taken_over();
         // Whoever is at work on the queue has ended when this returns, and those who come later find nothing to do.
-        world.ok(&["drain"]);
+        world.drains();
         assert_eq!(world.waiting(), count);
         world.git(command);
-        world.ok(&["drain"]);
+        world.drains();
         let out = world.ok(&["show", "HEAD"]);
         assert!(!out.contains(CLAUDE_ID), "{out}");
 
         world.says("Stop");
-        world.ok(&["drain"]);
+        world.drains();
         assert_eq!(world.waiting(), 0, "{command:?}");
         for (n, old) in made.iter().enumerate() {
             let new = format!("HEAD~{}", count - 1 - n);

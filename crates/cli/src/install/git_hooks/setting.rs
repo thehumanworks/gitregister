@@ -1,7 +1,8 @@
 //! The section that the configuration of the repository has for one hook: whose it is, and the changes of it.
 //!
 //! An event without a command stops every commit. So in every order of steps here the command is there before the event
-//! and goes after it, and nobody else changes the hooks meanwhile (ARCHITECTURE section 5.9).
+//! and goes after it, and nobody else changes the hooks meanwhile (ARCHITECTURE section 5.9). Where the file system has no
+//! locks somebody else can, so what was set is looked at once more.
 
 use register_core::install::Program;
 use register_core::install::git::Hook;
@@ -50,7 +51,7 @@ impl Setting {
 
     /// Whether there is an event without its command, at which Git gives up.
     pub fn is_event_alone(&self) -> bool {
-        self.commands.is_empty() && !self.events.is_empty() && !self.is_disabled()
+        self.has_no_command() && !self.is_disabled()
     }
 
     /// Whether there is one command, and Git runs it for the hook.
@@ -77,11 +78,23 @@ impl Setting {
             }
         }
         let [command, event] = hook.configuration(program);
-        change(host, &["config", "--local", &command.0, &command.1])?;
-        match is_whole {
-            true => Ok(()),
-            false => change(host, &["config", "--local", &event.0, &event.1]),
+        let command = ["config", "--local", &command.0, &command.1];
+        change(host, &command)?;
+        if !is_whole {
+            change(host, &["config", "--local", &event.0, &event.1])?;
         }
+        // An `uninstall` between the two takes the command with the section.
+        let found = look(host).map_err(|error| error.to_string())?;
+        let mut found = Hook::ALL.into_iter().zip(found);
+        match found.any(|(of, found)| of == hook && found.has_no_command()) {
+            true => change(host, &command),
+            false => Ok(()),
+        }
+    }
+
+    /// Whether there is an event without its command, also one that is switched off.
+    fn has_no_command(&self) -> bool {
+        self.commands.is_empty() && !self.events.is_empty()
     }
 
     /// Removes the two keys, and in one step the whole section when it has nothing else.

@@ -192,7 +192,7 @@ fn named(
     name: &Name,
     program: &str,
 ) -> Result<SessionKey, String> {
-    let (Name::Digits(_), Some(head)) = (name, head) else {
+    let (Name::Start(_), Some(head)) = (name, head) else {
         return name.among(&Ledger::new(), program);
     };
     let ledger = named::whole_ledger(&mut open(machine, layout), head);

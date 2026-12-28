@@ -459,6 +459,66 @@ fn a_sub_session_that_can_be_read_is_not_missing_when_its_parent_is_gone() {
     assert!(world.queue.is_empty(), "{:?}", kinds(&world));
 }
 
+// REQ-PRIV-002, REQ-CAPTURE-008: the event of a purged session is over, also when its file cannot be read. It is not counted and
+// never set aside.
+#[test]
+fn the_event_of_a_purged_session_is_dropped_whatever_is_wrong() {
+    let plants: [fn(&mut World); 3] = [
+        |_| {},
+        |world| {
+            world.unreadable.insert(transcript_of(ONE));
+        },
+        |world| {
+            world.missing.insert(transcript_of(ONE));
+        },
+    ];
+    for plant in plants {
+        let mut world = a_session();
+        plant(&mut world);
+        world.purge(&key(ONE));
+        world.drain();
+        assert!(!world.has_event(1) && world.set_aside.is_empty());
+        assert!(world.tried.is_empty());
+        assert!(!world.trees.contains_key(&key(ONE)));
+    }
+}
+
+// REQ-CAPTURE-008, REQ-PRIV-002: a session that is not purged was started by one that is. The event of the purged one is all
+// that brings its capture, so it waits when that fails once, and the failure is said. Of the purged one nothing is stored.
+#[test]
+fn a_session_that_a_purged_one_started_is_not_lost() {
+    let plants: [fn(&mut World, bool); 4] = [
+        |_, _| {},
+        |world, fails| {
+            if fails {
+                world.unreadable.insert(transcript_of(TWO));
+            } else {
+                world.unreadable.clear();
+            }
+        },
+        |world, fails| world.store_fails = fails,
+        |world, fails| world.fail_states(&[ONE, TWO], fails),
+    ];
+    for (number, plant) in plants.into_iter().enumerate() {
+        let mut world = a_session();
+        let text = header(TWO, Some(ONE)) + &edit(90, "src/a.rs") + &moment(150);
+        world.write(TWO, &text);
+        world.purge(&key(ONE));
+        plant(&mut world, true);
+        world.drain();
+        assert_eq!(world.has_event(1), number > 0, "{number}");
+        assert_eq!(world.log.is_empty(), number == 0, "{number}");
+        plant(&mut world, false);
+        world.drain();
+        assert!(
+            !world.has_event(1) && world.set_aside.is_empty(),
+            "{number}"
+        );
+        assert_eq!(world.trees[&key(TWO)].len(), 1, "{number}");
+        assert!(!world.trees.contains_key(&key(ONE)), "{number}");
+    }
+}
+
 // REQ-CAPTURE-008: nothing is lost by a failure that ends, also for a commit.
 #[test]
 fn what_failed_is_done_by_the_next_drain() {

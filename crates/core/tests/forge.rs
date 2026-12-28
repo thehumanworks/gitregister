@@ -6,7 +6,7 @@ use register_core::forge::question::{
     self, NotUnderstood, Part, Request, part, read_commits, read_numbers, read_project,
     read_request, read_requests,
 };
-use register_core::forge::{NoProject, Project, Servers, Setting};
+use register_core::forge::{NoProject, Project, Said, Servers, Setting};
 use register_core::ids::CommitId;
 use register_core::record::Forge;
 use support::{Rng, check};
@@ -25,7 +25,11 @@ fn found(url: &str, setting: Option<Setting>) -> String {
 
 /// The same in the pipeline of one of these servers.
 fn found_in(url: &str, setting: Option<Setting>, servers: &Servers) -> String {
-    match Project::find(url, setting, servers) {
+    text_of(Project::find(url, setting, servers))
+}
+
+fn text_of(found: Result<Project, NoProject>) -> String {
+    match found {
         Ok(project) => {
             let forge = match project.forge() {
                 Forge::GitHub => "github",
@@ -37,6 +41,9 @@ fn found_in(url: &str, setting: Option<Setting>, servers: &Servers) -> String {
         Err(NoProject::SwitchedOff) => "off".to_string(),
         Err(NoProject::NoHost) => "no host".to_string(),
         Err(NoProject::UnknownHost(host)) => format!("unknown {host}"),
+        Err(NoProject::SeveralHosts(hosts)) => {
+            format!("several {}", Vec::from_iter(hosts).join(" "))
+        }
         Err(NoProject::NoPath { host, .. }) => format!("no path {host}"),
     }
 }
@@ -56,6 +63,14 @@ fn the_url_of_the_remote_says_which_forge_it_is() {
         ("https://github.com./o/r.git", hub),
         ("https://github.com:443/o/r.git", hub),
         ("https://someone:hunter2@github.com/o/r.git", hub),
+        // `curl` passes over one slash too many, so Git reaches this host.
+        ("https:///github.com/o/r.git", hub),
+        ("http:///github.com:80/o/r.git", hub),
+        ("https:///oauth2:hunter2@gitlab.com/g/p.git", lab),
+        (
+            "https:///gitlab.example.com:8443/a/b",
+            "gitlab gitlab.example.com:8443 a/b https://gitlab.example.com:8443/api/v4",
+        ),
         ("git://github.com/o/r.git", hub),
         ("ssh://git@github.com/o/r.git", hub),
         ("ssh://git@github.com:22/o/r.git", hub),
@@ -141,6 +156,7 @@ fn the_server_of_a_pipeline_is_known() {
         (Some("ssh://git.example.com"), None, unknown),
         (Some("git://git.example.com/x"), None, unknown),
         (Some("https://git.example.com:8443"), None, unknown),
+        (Some("https:///git.example.com"), None, unknown),
         (Some(""), Some(""), unknown),
         (Some("https://"), Some("git.example.com/x"), unknown),
     ] {
@@ -152,9 +168,14 @@ fn the_server_of_a_pipeline_is_known() {
                 "{github:?} {gitlab:?}"
             );
         }
-        // The setting comes first, and the public hosts are what they are.
+        // No setting changes the server of a pipeline (DECISIONS D100 point 4). It says what else is not known.
         let set = found_in("git@git.example.com:o/r", GITLAB, &servers);
-        assert_eq!(set, of_lab);
+        let expected = if expected == unknown {
+            of_lab
+        } else {
+            expected
+        };
+        assert_eq!(set, expected);
     }
     let servers = Servers::new(Some("https://gitlab.com"), Some("github.com"));
     let public = found_in("https://github.com/o/r", None, &servers);
@@ -179,6 +200,93 @@ fn the_server_of_a_pipeline_is_known() {
         at("https://git.example.com:444/o/r"),
         "unknown git.example.com:444"
     );
+}
+
+// REQ-FORGE-005, REQ-NFR-006, DECISIONS D67, D100 point 4: an address of ssh has no port of the web. Where the pipeline names
+// one for this server, the API is there. A public host has none, whatever the environment says.
+#[test]
+fn a_remote_with_ssh_is_asked_at_the_port_of_the_pipeline() {
+    let usual = "gitlab git.example.com o/r https://git.example.com/api/v4";
+    let other = "gitlab git.example.com:8443 o/r https://git.example.com:8443/api/v4";
+    let public = "gitlab gitlab.com o/r https://gitlab.com/api/v4";
+    let hub = "github github.com o/r https://api.github.com";
+    let lab = Some("git.example.com:8443");
+    for (url, github, gitlab, expected) in [
+        ("ssh://git@git.example.com:2222/o/r", None, lab, other),
+        ("git@GIT.example.com.:o/r.git", None, lab, other),
+        ("git://git.example.com/o/r", None, lab, other),
+        (
+            "git@git.example.com:o/r",
+            None,
+            Some("git.example.com"),
+            usual,
+        ),
+        // An address of the web says its own port, and only the server of the pipeline is known without a setting.
+        ("https://git.example.com:8443/o/r", None, lab, other),
+        (
+            "https://git.example.com/o/r",
+            None,
+            lab,
+            "unknown git.example.com",
+        ),
+        (
+            "git@other.example.com:o/r",
+            None,
+            lab,
+            "unknown other.example.com",
+        ),
+        (
+            "git@[2001:db8::1]:o/r",
+            None,
+            Some("[2001:db8::1]:8443"),
+            "gitlab [2001:db8::1]:8443 o/r https://[2001:db8::1]:8443/api/v4",
+        ),
+        ("git@gitlab.com:o/r", None, Some("gitlab.com:8443"), public),
+        (
+            "ssh://git@gitlab.com:22/o/r",
+            None,
+            Some("gitlab.com:8443"),
+            public,
+        ),
+        ("git@github.com:o/r", None, Some("github.com:8443"), hub),
+        // Both name the host, or the host with this port, and nothing says which it is.
+        (
+            "git@git.example.com:o/r",
+            Some("https://git.example.com"),
+            lab,
+            "unknown git.example.com",
+        ),
+        (
+            "git@git.example.com:o/r",
+            Some("https://git.example.com:8443"),
+            lab,
+            "unknown git.example.com:8443",
+        ),
+    ] {
+        let servers = Servers::new(github, gitlab);
+        let found = found_in(url, None, &servers);
+        assert_eq!(found, expected, "{url} {github:?} {gitlab:?}");
+    }
+    // No setting changes it, and without the pipeline nobody knows of the port.
+    let (url, servers) = ("git@git.example.com:o/r", Servers::new(None, lab));
+    for setting in [None, GITHUB, GITLAB] {
+        assert_eq!(found_in(url, setting, &servers), other);
+    }
+    assert_eq!(found(url, GITLAB), usual);
+    // The remote with ssh stands for the server of the pipeline, so `register.forge` would hold for two of them.
+    let (own, said) = (
+        "https://git.example.com/o/r",
+        Said::OfAll(Setting::Forge(Forge::GitLab)),
+    );
+    let all = |servers: &Servers| {
+        let urls = || Ok::<_, ()>(vec![own.to_string(), url.to_string()]);
+        text_of(Project::of_remote(own, said, servers, urls).unwrap())
+    };
+    assert_eq!(
+        all(&servers),
+        "several git.example.com git.example.com:8443"
+    );
+    assert_eq!(all(&Servers::default()), usual);
 }
 
 // REQ-FORGE-005, REQ-NFR-006, DECISIONS D67: a public host is what it is, so the token of one forge never goes to the other.
@@ -276,7 +384,15 @@ fn an_address_without_a_host_or_a_project_is_refused() {
         "ext::ssh github.com o/r",
         "helper::https://github.com/o/r",
         "https://",
-        "https:///o/r",
+        // Git refuses these: `curl` does not take two slashes too many, and ssh and Git's own protocol have an empty host
+        // where one is.
+        "https:///",
+        "https:////github.com/o/r",
+        "http:////github.com/o/r",
+        "https://///github.com/o/r",
+        "ssh:///github.com/o/r",
+        "git+ssh:///git@github.com/o/r",
+        "git:///github.com/o/r",
         "https://github..com/o/r",
         "https://github.com:port/o/r",
         "https://github.com:0/o/r",
@@ -315,6 +431,7 @@ fn an_address_without_a_host_or_a_project_is_refused() {
         assert_eq!(found(url, None), "no path github.com", "{url}");
     }
     assert_eq!(found("https://gitlab.com/p", None), "no path gitlab.com");
+    assert_eq!(found("https:///o/r", GITHUB), "no path o");
 }
 
 // REQ-FORGE-005, REQ-NFR-006: whatever a URL is, what is made of it is an address on one host and holds no user of it.
@@ -362,6 +479,192 @@ fn any_url_gives_a_plain_address_or_none() {
                 && address.bytes().all(is_plain)
                 && !project.host().contains("pw")
                 && is_whole.is_some_and(|rest| rest.starts_with('/'))
+        })
+    });
+}
+
+// REQ-FORGE-005, REQ-NFR-006, DECISIONS D100 point 4: `register.forge` says it for one host alone. The setting of the remote says
+// it whatever else there is, and neither changes what is known.
+#[test]
+fn a_setting_without_a_host_holds_for_one_host() {
+    let own = "https://git.example.com/o/r";
+    let on_own = "gitlab git.example.com o/r https://git.example.com/api/v4";
+    let several = "several git.example.com other.example.com";
+    let of_all = Said::OfAll(Setting::Forge(Forge::GitLab));
+    let of_remote = Said::OfRemote(Setting::Forge(Forge::GitLab));
+    let hub = "github github.com o/r https://api.github.com";
+    for (url, said, urls, expected) in [
+        (own, of_all, &[own][..], on_own),
+        // The remote itself counts, also when it is not among them.
+        (own, of_all, &[], on_own),
+        (own, of_all, &["git@other.example.com:o/r"], several),
+        (own, of_all, &[own, "ssh://other.example.com/o/r"], several),
+        // Where no project is, is a host all the same.
+        (own, of_all, &[own, "https://other.example.com"], several),
+        (
+            own,
+            of_all,
+            &[own, "https://git.example.com:8443/o/r"],
+            "several git.example.com git.example.com:8443",
+        ),
+        (
+            own,
+            of_all,
+            &[own, "https://github.com:8443/o/r"],
+            "several git.example.com github.com:8443",
+        ),
+        // The same host in other words, the public ones, and what has none.
+        (
+            own,
+            of_all,
+            &[
+                "git@GIT.example.com.:x",
+                "http://git.example.com:80/x",
+                "ssh://git@git.example.com:2222/x",
+                "https://github.com/o/r",
+                "git@gitlab.com:o/r",
+                "/srv/git/r.git",
+                "../other.example.com:x",
+                "file://other.example.com/r",
+                "",
+            ],
+            on_own,
+        ),
+        (own, of_remote, &["git@other.example.com:o/r"], on_own),
+        (own, Said::Nothing, &[own], "unknown git.example.com"),
+        (own, Said::OfAll(Setting::None), &[own], "off"),
+        (own, Said::OfRemote(Setting::None), &[own], "off"),
+        (
+            "https://github.com/o/r",
+            of_all,
+            &[own, "git@other.example.com:x"],
+            hub,
+        ),
+        ("https://github.com/o/r", of_remote, &[own], hub),
+        ("/srv/git/r.git", of_all, &[own], "no host"),
+    ] {
+        let servers = Servers::default();
+        let urls = Vec::from_iter(urls.iter().map(|url| url.to_string()));
+        let found = Project::of_remote(url, said, &servers, || Ok::<_, ()>(urls.clone()));
+        assert_eq!(text_of(found.unwrap()), expected, "{url} {said:?} {urls:?}");
+    }
+    // When they cannot be read, nobody is asked. Where it does not matter they are not read.
+    let unread = |url, said, servers: &Servers| {
+        let found = Project::of_remote(url, said, servers, || Err("unread"));
+        found.map(text_of)
+    };
+    let nowhere = Servers::default();
+    assert_eq!(unread(own, of_all, &nowhere), Err("unread"));
+    assert_eq!(unread(own, of_remote, &nowhere), Ok(on_own.to_string()));
+    let public = unread("https://github.com/o/r", of_all, &nowhere);
+    assert_eq!(public, Ok(hub.to_string()));
+    let pipeline = Servers::new(Some("https://git.example.com"), None);
+    let on_pipeline = "github git.example.com o/r https://git.example.com/api/v3";
+    for said in [of_all, of_remote] {
+        let found = unread(own, said, &pipeline);
+        assert_eq!(found, Ok(on_pipeline.to_string()));
+    }
+}
+
+// REQ-FORGE-005, REQ-NFR-006, DECISIONS D100 point 4: a token goes to a host only if that host is public, is the pipeline's, or
+// a setting that holds names it.
+#[test]
+fn a_token_goes_only_to_a_host_that_somebody_named() {
+    // Each address with its host, as a request names it. The port of an address of ssh is only known from a pipeline.
+    const URLS: [(&str, &str); 15] = [
+        ("https://github.com/o/r", "github.com"),
+        ("git@gitlab.com:o/r", "gitlab.com"),
+        ("https://a.example.com/o/r", "a.example.com"),
+        ("ssh://git@A.example.com:22/o/r", "a.example.com"),
+        ("https://a.example.com:8443/o/r", "a.example.com:8443"),
+        ("git@b.example.com:o/r.git", "b.example.com"),
+        ("http://b.example.com:80/o/r", "b.example.com"),
+        ("https://github.com:8443/o/r", "github.com:8443"),
+        ("https:///a.example.com/o/r", "a.example.com"),
+        ("https:///github.com/o/r", "github.com"),
+        ("https:////a.example.com/o/r", ""),
+        ("git@github.com-work:o/r", "github.com-work"),
+        ("https://[2001:DB8::1]/o/r", "[2001:db8::1]"),
+        ("/srv/git/r.git", ""),
+        ("file://c.example.com/o/r", ""),
+    ];
+    let setting = |rng: &mut Rng| {
+        *rng.pick(&[
+            Setting::None,
+            Setting::Forge(Forge::GitHub),
+            Setting::Forge(Forge::GitLab),
+        ])
+    };
+    let make = |rng: &mut Rng, size: usize| {
+        let remotes = Vec::from_iter((0..size).map(|_| *rng.pick(&URLS)));
+        let said = match rng.below(4) {
+            0 => Said::Nothing,
+            1 => Said::OfRemote(setting(rng)),
+            _ => Said::OfAll(setting(rng)),
+        };
+        const SERVERS: [&str; 6] = [
+            "a.example.com",
+            "a.example.com:8443",
+            "b.example.com",
+            "b.example.com:8443",
+            "github.com:8443",
+            "gitlab.com:8443",
+        ];
+        let mut server = || (rng.below(2) == 0).then(|| *rng.pick(&SERVERS));
+        (remotes, said, server(), server())
+    };
+    let is_public = |host: &str| ["github.com", "gitlab.com"].contains(&host);
+    check(20_000, 5, make, |(remotes, said, hub, lab)| {
+        let hub_url = hub.map(|host| format!("https://{host}"));
+        let servers = Servers::new(hub_url.as_deref(), *lab);
+        // An address of ssh has no port of the web, so the host alone says which server of GitLab it is.
+        let bare = |lab: &'static str| lab.strip_suffix(":8443").unwrap_or(lab);
+        let is_lab = |url: &str, host: &str| {
+            *lab == Some(host) || (!url.starts_with("http") && lab.map(bare) == Some(host))
+        };
+        let of_pipeline = |url, host| match (*hub == Some(host), is_lab(url, host)) {
+            (true, false) => Some(Forge::GitHub),
+            (false, true) => Some(Forge::GitLab),
+            _ => None,
+        };
+        // It is asked at the port of that server, but for a public host.
+        let at = |url, host| match *lab {
+            Some(lab) if !is_public(host) && of_pipeline(url, host) == Some(Forge::GitLab) => lab,
+            _ => host,
+        };
+        let urls = Vec::from_iter(remotes.iter().map(|(url, _)| url.to_string()));
+        let remotes = Vec::from_iter(remotes.iter().map(|(url, host)| (*url, at(url, host))));
+        let own = remotes.iter().map(|(_, host)| *host);
+        let mut own = Vec::from_iter(own.filter(|host| !host.is_empty() && !is_public(host)));
+        own.sort_unstable();
+        own.dedup();
+        remotes.iter().all(|(url, host)| {
+            let found = Project::of_remote(url, *said, &servers, || Ok::<_, ()>(urls.clone()));
+            let named = match said {
+                Said::OfRemote(Setting::Forge(forge)) => Some(*forge),
+                Said::OfAll(Setting::Forge(forge)) if own == [*host] => Some(*forge),
+                _ => None,
+            };
+            let is_off = matches!(
+                said,
+                Said::OfAll(Setting::None) | Said::OfRemote(Setting::None)
+            );
+            let expected = match *host {
+                _ if is_off => None,
+                "" => None,
+                "github.com" => Some(Forge::GitHub),
+                "gitlab.com" => Some(Forge::GitLab),
+                host => of_pipeline(url, host).or(named),
+            };
+            let found = found.unwrap().ok();
+            // The invariant itself, whatever the rest of this test takes for right.
+            if let Some(project) = &found {
+                let host = project.host();
+                let is_named = is_public(host) || [*hub, *lab].contains(&Some(host));
+                assert!(is_named || named.is_some(), "{url} {host}");
+            }
+            let found = found.map(|project| (project.host().to_string(), project.forge()));
+            found == expected.map(|forge| (host.to_string(), forge))
         })
     });
 }

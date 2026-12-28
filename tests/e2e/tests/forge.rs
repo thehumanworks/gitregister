@@ -512,6 +512,29 @@ impl Squashed {
         }
     }
 
+    /// Checks that every question went to this host, and that there was one.
+    #[track_caller]
+    fn is_asked_at(&self, host: &str) {
+        let (asked, start) = match self.asking.variable {
+            Some(_) => {
+                let inputs = self.asking.forge.inputs().concat();
+                let urls = inputs.lines().filter(|line| line.starts_with("url = "));
+                let urls = urls.map(str::to_string).collect::<Vec<_>>();
+                (urls, format!("url = \"https://{host}/"))
+            }
+            None => {
+                let calls = self.asking.forge.calls();
+                let hosts = calls
+                    .lines()
+                    .filter_map(|call| call.split_once("--hostname"));
+                let hosts = hosts.map(|(_, host)| host.to_string()).collect();
+                (hosts, format!("\t{host}\t"))
+            }
+        };
+        assert!(!asked.is_empty());
+        assert!(asked.iter().all(|one| one.starts_with(&start)), "{asked:?}");
+    }
+
     /// Runs `forge sync` with more arguments, which has to stop with status 2 and leave the store as it is.
     #[track_caller]
     fn refused(&self, args: &[&str], says: &[&str]) -> Run {
@@ -755,6 +778,220 @@ fn the_setting_counts_only_where_it_sends_no_token_astray() {
     }
 }
 
+/// The ways to ask a forge of one's own, with the word of the settings for it.
+const OWN_WAYS: [(Way, &str); 4] = [
+    ((Product::GitHub, None), "github"),
+    ((Product::GitHub, Some("GH_ENTERPRISE_TOKEN")), "github"),
+    ((Product::GitLab, None), "gitlab"),
+    ((Product::GitLab, Some("GITLAB_TOKEN")), "gitlab"),
+];
+
+impl Squashed {
+    fn config(&self, args: &[&str]) {
+        self.repo.git(&[&["config"], args].concat());
+    }
+
+    /// Runs `forge sync` for a remote. It has to work, and every question has to go to this host.
+    #[track_caller]
+    fn asks_only(&self, remote: &str, host: &str) {
+        let args = ["forge", "sync", "--dry-run", "--remote", remote, "HEAD"];
+        self.asking.run(&self.repo, &args).ok();
+        let (calls, inputs) = (self.asking.forge.calls(), self.asking.forge.inputs());
+        assert!(!calls.is_empty(), "nobody was asked");
+        if self.asking.variable.is_some() {
+            let start = format!("url = \"https://{host}/api/");
+            assert!(inputs.iter().all(|input| input.contains(&start)));
+        } else {
+            let words = format!("\t--hostname\t{host}\t");
+            assert!(calls.lines().all(|call| call.contains(&words)), "{calls}");
+        }
+        self.asking.forge.forget();
+    }
+
+    /// Runs both commands for a remote. Each has to stop with status 2 before anybody is asked, and to say these words.
+    #[track_caller]
+    fn asks_nobody(&self, remote: &str, says: &[&str]) {
+        self.refused(&["--remote", remote, "HEAD"], says);
+        let args = ["forge", "comment", "--remote", remote, "7"];
+        let run = self.asking.run(&self.repo, &args);
+        run.refused(2);
+        for words in says {
+            run.says(words);
+        }
+        assert_eq!(self.asking.forge.calls(), "", "somebody was asked");
+    }
+}
+
+// REQ-FORGE-005, REQ-NFR-006, DECISIONS D100 point 4: `register.forge` names no host. So it holds only while the remotes, as Git
+// resolves them, name one that is not public, and else nobody is given a token before the setting of the remote says it.
+#[test]
+fn one_setting_does_not_hold_for_two_hosts() {
+    let code = "https://code.example.com/group/project.git";
+    let other = "https://else.example.com/group/project.git";
+    // What makes a second host: keys and values that are added.
+    let seconds: [(&str, &[(&str, &str)]); 7] = [
+        ("else.example.com", &[("remote.other.url", other)]),
+        (
+            "else.example.com",
+            &[("remote.other.url", "git@else.example.com:group/project")],
+        ),
+        // The address of the user, after the setting was made.
+        (
+            "else.example.com",
+            &[
+                (
+                    "remote.other.url",
+                    "https://code.example.com/mirror/project",
+                ),
+                (
+                    "url.https://else.example.com/group/.insteadOf",
+                    "https://code.example.com/mirror/",
+                ),
+            ],
+        ),
+        // Another port is another server.
+        (
+            "code.example.com:8443",
+            &[(
+                "remote.other.url",
+                "https://code.example.com:8443/group/project",
+            )],
+        ),
+        // A name that gitregister does not take for a remote, and a second address.
+        ("else.example.com", &[("remote.a/b.url", other)]),
+        ("else.example.com", &[("remote.origin.url", other)]),
+        (
+            "github.com-work",
+            &[("remote.other.url", "git@github.com-work:group/project")],
+        ),
+    ];
+    for (way, word) in OWN_WAYS {
+        for (host, entries) in seconds {
+            let one = Squashed::new(way);
+            one.config(&["remote.origin.url", code]);
+            one.config(&["register.forge", word]);
+            one.asks_only("origin", "code.example.com");
+            for (key, value) in entries {
+                one.config(&["--add", key, value]);
+            }
+            let command =
+                |remote: &str| format!("git config --local register.{remote}.forge {word}");
+            let says = |remote| [host.to_string(), "code.example.com".into(), command(remote)];
+            for remote in ["origin", "other"] {
+                if remote == "other" && !entries[0].0.starts_with("remote.other.") {
+                    continue;
+                }
+                one.asks_nobody(remote, &says(remote).each_ref().map(String::as_str));
+            }
+            // What it says to do is enough for this remote, and says nothing of the other.
+            one.config(&["register.origin.forge", word]);
+            one.asks_only("origin", "code.example.com");
+            if entries[0].0.starts_with("remote.other.") {
+                one.asks_nobody("other", &[host, &command("other")]);
+                one.config(&["register.other.forge", word]);
+                one.asks_only("other", host);
+            }
+        }
+    }
+}
+
+// REQ-FORGE-005, DECISIONS D100 point 4: a path, a public host and the same host once more are no second host.
+#[test]
+fn one_setting_holds_while_there_is_one_host_of_ones_own() {
+    for (way, word) in OWN_WAYS {
+        let one = Squashed::new(way);
+        one.config(&["remote.origin.url", "git@code.example.com:group/project"]);
+        one.config(&["register.forge", word]);
+        for (name, url) in [
+            ("path", "/srv/git/project.git"),
+            ("file", "file://else.example.com/srv/git/project.git"),
+            ("hub", "https://github.com/group/project"),
+            ("lab", "git@gitlab.com:group/project"),
+            ("same", "https://Code.Example.com:443/fork/project"),
+            ("helper", "ext::ssh else.example.com group/project"),
+        ] {
+            one.config(&[&format!("remote.{name}.url"), url]);
+        }
+        one.asks_only("origin", "code.example.com");
+    }
+}
+
+// REQ-FORGE-005, REQ-NFR-006, DECISIONS D67, D100 point 4: the setting of a remote counts from where the other one does, and
+// comes before it.
+#[test]
+fn the_setting_of_a_remote_comes_first() {
+    for (way, word) in OWN_WAYS {
+        let mut one = Squashed::new(way);
+        let code = "https://code.example.com/group/project.git";
+        one.config(&["remote.origin.url", code]);
+        let of_user = |value: &str| {
+            let text = format!("[register \"origin\"]\n\tforge = {value}\n");
+            one.sandbox.file("global", &text)
+        };
+        one.asking.more = vec![("GIT_CONFIG_GLOBAL", of_user(word))];
+        one.asks_nobody("origin", &["which forge code.example.com is"]);
+        // It takes nothing away either.
+        one.config(&["register.forge", word]);
+        one.asks_only("origin", "code.example.com");
+        let _ = of_user("none");
+        let off = "register.origin.forge is 'none', so no forge is asked";
+        one.asks_nobody("origin", &[off, "--get-all register.origin.forge"]);
+        one.config(&["register.origin.forge", word]);
+        one.asks_only("origin", "code.example.com");
+        one.config(&["register.forge", "none"]);
+        one.asks_only("origin", "code.example.com");
+        // What is wrong with the other does not matter then, and that of another remote never does.
+        one.config(&["register.forge", "forgejo"]);
+        one.config(&["register.other.forge", "forgejo"]);
+        one.asks_only("origin", "code.example.com");
+        one.config(&["register.origin.forge", "forgejo"]);
+        let says = "register.origin.forge is none of github, gitlab and none";
+        let look = "git config --show-origin --get-all register.origin.forge";
+        one.asks_nobody("origin", &[says, look]);
+    }
+}
+
+// REQ-FORGE-005, REQ-NFR-006, DECISIONS D100 point 4: a public host and the server of the pipeline are what they are, whatever
+// the settings say, and also where `register.forge` would be refused.
+#[test]
+fn no_setting_changes_a_host_that_is_known() {
+    for ((way, _), wrong, server) in [
+        (
+            OWN_WAYS[1],
+            "gitlab",
+            ("GITHUB_SERVER_URL", "https://code.example.com"),
+        ),
+        (
+            OWN_WAYS[3],
+            "github",
+            ("CI_SERVER_HOST", "code.example.com"),
+        ),
+    ] {
+        let code = "https://code.example.com/group/project.git";
+        for key in ["register.forge", "register.origin.forge"] {
+            let mut one = Squashed::new(way);
+            one.config(&["remote.origin.url", code]);
+            one.config(&["remote.other.url", "https://else.example.com/g/p"]);
+            one.asking.more = vec![(server.0, server.1.into())];
+            one.config(&[key, wrong]);
+            one.asks_only("origin", "code.example.com");
+        }
+    }
+    for (way, wrong) in [(WAYS[2], "gitlab"), (WAYS[4], "github")] {
+        let one = Squashed::new(way);
+        one.config(&["remote.a.url", "https://code.example.com/g/p"]);
+        one.config(&["remote.b.url", "https://else.example.com/g/p"]);
+        for key in ["register.forge", "register.origin.forge"] {
+            one.config(&[key, wrong]);
+            let args = ["forge", "sync", "--dry-run", "HEAD"];
+            one.asking.run(&one.repo, &args).ok();
+            let inputs = one.asking.forge.inputs();
+            let start = format!("url = \"{}/", way.0.api());
+            assert!(inputs.iter().all(|input| input.contains(&start)));
+        }
+    }
+}
+
 // REQ-FORGE-005, REQ-NFR-006, DECISIONS D67: in a pipeline `GITHUB_TOKEN` is the token of its server, so in that of another
 // server it does not go to github.com. `GH_TOKEN` is for github.com everywhere.
 #[test]
@@ -884,6 +1121,67 @@ fn the_server_of_the_pipeline_is_asked_without_a_setting() {
     one.asking.variable = Some("GH_ENTERPRISE_TOKEN");
     let run = one.asking.run(&one.repo, &["forge", "sync", "HEAD"]);
     run.ok().says(": recorded\n");
+}
+
+// REQ-FORGE-005, REQ-NFR-006, DECISIONS D67, D100 point 4: an address of ssh has no port of the web, so the forge is asked at
+// that of the pipeline whose server it is. A public host is asked where it always is.
+#[test]
+fn a_remote_with_ssh_is_asked_at_the_port_of_the_pipeline() {
+    for way in [WAYS[3], WAYS[4]] {
+        for (url, server, port, host) in [
+            (
+                "ssh://git@code.example.com:2222/group/project.git",
+                "code.example.com",
+                "8443",
+                "code.example.com:8443",
+            ),
+            (
+                "git@code.example.com:group/project.git",
+                "code.example.com",
+                "443",
+                "code.example.com",
+            ),
+            (
+                "git@gitlab.com:group/project.git",
+                "gitlab.com",
+                "8443",
+                "gitlab.com",
+            ),
+        ] {
+            let mut one = Squashed::new(way);
+            one.repo.git(&["remote", "set-url", "origin", url]);
+            one.asking.more = vec![
+                ("CI_SERVER_HOST", server.into()),
+                ("CI_SERVER_PORT", port.into()),
+            ];
+            let run = one.asking.run(&one.repo, &["forge", "sync", "HEAD"]);
+            run.ok()
+                .says(&format!("merge request 7 of GitLab {host}/group/project"));
+            one.is_asked_at(host);
+        }
+    }
+}
+
+// REQ-FORGE-005: `curl`, and so Git, takes an address of the web with one slash too many for the one without it, and refuses one
+// with two too many.
+#[test]
+fn an_address_with_a_slash_too_many_is_read_as_git_reads_it() {
+    for way in [WAYS[0], WAYS[1], WAYS[3], WAYS[4]] {
+        let one = Squashed::new(way);
+        let host = way.0.host();
+        let url = format!("https:////{host}/group/project.git");
+        one.repo.git(&["remote", "set-url", "origin", &url]);
+        one.refused(&["HEAD"], &["has no host"]);
+        assert_eq!(one.asking.forge.calls(), "");
+        let url = format!("https:///{host}/group/project.git");
+        one.repo.git(&["remote", "set-url", "origin", &url]);
+        let run = one.asking.run(&one.repo, &["forge", "sync", "HEAD"]);
+        run.ok().says(&format!(" {host}/group/project"));
+        one.is_asked_at(match way.1 {
+            Some(_) if way.0 == Product::GitHub => "api.github.com",
+            _ => host,
+        });
+    }
 }
 
 // REQ-FORGE-005, DECISIONS D68: a job token cannot read what is needed, so it is not sent, and what to set is said.

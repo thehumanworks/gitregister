@@ -1,15 +1,23 @@
-//! Finding out the facts for the checks. Nothing is created or written.
+//! Finding out the facts for the checks. Nothing is written to the store. For one question to Git there is a directory with links
+//! beside it for a moment.
 
+use std::collections::BTreeSet;
+
+use register_core::sync::sign::{Required, SETTINGS, Settings};
 use register_host::{
-    EntryKind, GitVersion, Host, HostError, InTheWay, Layout, Leftovers, Limits, Locked,
-    ObjectFormat, Repo, Store, StoreError,
+    BadPacks, EntryKind, GitVersion, Holds, Host, HostError, Layout, Limits, Locked, ObjectFormat,
+    Repo, Store, StoreError, Unread,
 };
 
-use super::checks::{self, BinaryFact, Check, GROK_BUILD, NAMES, Outcome, StoreFact};
+use super::checks::{
+    self, BinaryFact, Check, GROK_BUILD, Left, NAMES, Outcome, SIGNING, StoreFact,
+};
 use super::hooks::Hooks;
 use crate::VERSION;
+use crate::config::entries;
 use crate::machine::Machine;
 use crate::place::{StoreState, list, store_state, there};
+use crate::sync::settings::last_with_place;
 
 /// Everything that is looked at.
 pub struct Facts {
@@ -28,15 +36,23 @@ struct Inside {
     lock: Result<Option<Locked>, HostError>,
     binary: BinaryFact,
     hooks: Hooks,
+    /// A setting about signing that is no boolean, if there is one, and the file that has it, if Git names one.
+    signing: Option<(&'static str, Option<String>)>,
     /// None without a store that can be read.
     content: Option<Content>,
 }
 
 /// What is looked at in a store.
 struct Content {
-    /// Also the names of refs that keep Git from writing one of the register.
-    leftovers: Result<(Leftovers, InTheWay), StoreError>,
+    leftovers: Result<Left, StoreError>,
+    /// The paths in the store of the files of single objects in which Git finds no object.
+    damaged: Result<Vec<String>, StoreError>,
     loose: Result<usize, HostError>,
+    /// What cannot be read of all that the refs need, which is asked by reading all of it. None when that cannot be told, and then
+    /// other checks say why.
+    unread: Option<Unread>,
+    /// What is damaged of the packs, which is asked only then.
+    packs: BadPacks,
     ledger: Result<bool, StoreError>,
 }
 
@@ -75,8 +91,21 @@ impl Facts {
                 outcomes.push(checks::lock(&inside.lock));
                 match &inside.content {
                     Some(content) => outcomes.extend([
-                        checks::leftovers(&content.leftovers, &inside.lock, layout, program),
-                        checks::objects(&content.loose, program),
+                        checks::leftovers(
+                            &content.leftovers,
+                            &content.damaged,
+                            content.unread.as_ref().is_some_and(is_whole),
+                            &inside.lock,
+                            layout,
+                            program,
+                        ),
+                        checks::objects(
+                            &content.loose,
+                            content.unread.as_ref(),
+                            &content.packs,
+                            layout,
+                            program,
+                        ),
                         checks::ledger(&content.ledger, program),
                     ]),
                     None => outcomes.extend([(); 3].map(|()| skip("needs a register"))),
@@ -91,8 +120,18 @@ impl Facts {
         let grok_build = self.inside.as_ref().map(|inside| &inside.hooks);
         let grok_build = grok_build.and_then(Hooks::grok_build);
         checks.extend(grok_build.map(|outcome| check((GROK_BUILD, outcome))));
+        let signing = self
+            .inside
+            .as_ref()
+            .and_then(|inside| inside.signing.as_ref());
+        let signing = signing.map(|(key, file)| checks::signing(key, file.as_deref()));
+        checks.extend(signing.map(|outcome| check((SIGNING, outcome))));
         checks
     }
+}
+
+fn is_whole(unread: &Unread) -> bool {
+    unread.objects.is_empty() && !unread.has_broken_ref
 }
 
 fn git_version(host: &mut impl Host) -> Result<GitVersion, HostError> {
@@ -110,6 +149,7 @@ fn inside(host: &mut impl Host, layout: &Layout) -> Inside {
             lock: Ok(None),
             binary: binary(host),
             hooks: Hooks::look(host, layout),
+            signing: signing(host),
             content: None,
         };
     }
@@ -118,10 +158,19 @@ fn inside(host: &mut impl Host, layout: &Layout) -> Inside {
     let lock = host.probe_lock(&layout.lock());
     let mut store = store(host, layout);
     let is_readable = matches!(store, Ok(StoreFact::Repository { .. }));
-    let content = is_readable.then(|| Content {
-        leftovers: leftovers(host, layout, &lock),
-        loose: loose(host, layout),
-        ledger: ledger(host, layout),
+    let content = is_readable.then(|| {
+        let unread = unread(host, layout).ok();
+        let lost = unread.as_ref().map(|unread| lost(host, layout, unread));
+        // Without an answer nothing is said of a loss.
+        let (lost, packs) = lost.and_then(Result::ok).unwrap_or_default();
+        Content {
+            leftovers: leftovers(host, layout, &lock, &lost),
+            damaged: damaged(host, layout, &lock),
+            loose: loose(host, layout),
+            unread,
+            packs,
+            ledger: ledger(host, layout),
+        }
     });
     if let (
         Ok(StoreFact::Repository {
@@ -139,8 +188,24 @@ fn inside(host: &mut impl Host, layout: &Layout) -> Inside {
         lock,
         binary: binary(host),
         hooks: Hooks::look(host, layout),
+        signing: signing(host),
         content,
     }
+}
+
+/// The setting that keeps a `sync` from knowing whether to sign. A configuration that Git does not give is no news of this
+/// line.
+fn signing(host: &mut impl Host) -> Option<(&'static str, Option<String>)> {
+    let printed = entries(host, SETTINGS).ok()?;
+    let Required::Unknown(key) = Settings::read(&printed).required() else {
+        return None;
+    };
+    let last = last_with_place(host, &["--show-origin", "-z", key]).ok();
+    let file = last.flatten().and_then(|(_, place)| {
+        let file = place.strip_prefix("file:")?;
+        Some(file.to_string())
+    });
+    Some((key, file))
 }
 
 fn store(host: &mut impl Host, layout: &Layout) -> Result<StoreFact, HostError> {
@@ -163,17 +228,80 @@ fn store(host: &mut impl Host, layout: &Layout) -> Result<StoreFact, HostError> 
     })
 }
 
-/// What interrupted writes left, and which refs are in the way. Without an answer about the lock it is taken for one that
-/// can be had.
+/// What interrupted writes left, and the refs that are not the register's, with those that lead to one of the `lost` objects. Without
+/// an answer about the lock it is taken for one that can be had.
 fn leftovers<H: Host>(
     host: &mut H,
     layout: &Layout,
     lock: &Result<Option<Locked>, HostError>,
-) -> Result<(Leftovers, InTheWay), StoreError> {
+    lost: &BTreeSet<String>,
+) -> Result<Left, StoreError> {
     let lock = lock.as_ref().ok().copied().flatten();
     let mut store = Store::new(host, layout, Limits::default());
     let leftovers = store.leftovers(lock.unwrap_or(Locked::Held))?;
-    Ok((leftovers, store.in_the_way()?))
+    let strangers = store.strangers()?;
+    let mut leads_to_lost = Vec::new();
+    for stranger in &strangers {
+        if let (Holds::Object(id), false) = (&stranger.holds, lost.is_empty())
+            && !store.lost_below(id, lost)?.is_empty()
+        {
+            leads_to_lost.push(stranger.name.clone());
+        }
+    }
+    Ok(Left {
+        leftovers,
+        strangers,
+        leads_to_lost,
+    })
+}
+
+/// The IDs of what is lost, and what is damaged of the packs. A damaged file is no loss while a pack has the object whole: `git gc`
+/// takes that one.
+fn lost<H: Host>(
+    host: &mut H,
+    layout: &Layout,
+    unread: &Unread,
+) -> Result<(BTreeSet<String>, BadPacks), StoreError> {
+    let of = |has_file: bool| {
+        let objects = unread.objects.iter();
+        let objects = objects.filter(move |object| object.is_taken == has_file);
+        objects.map(|object| object.id.clone())
+    };
+    let mut lost: BTreeSet<String> = of(false).collect();
+    let mut store = Store::new(host, layout, Limits::default());
+    let single: Vec<String> = of(true).collect();
+    let whole = store.whole_in_packs(&single)?;
+    lost.extend(single.into_iter().filter(|id| !whole.contains(id)));
+    // Every pack is read for that, so a store that is whole is not asked.
+    let packs = match is_whole(unread) {
+        true => BadPacks::default(),
+        false => store.bad_packs(&lost)?,
+    };
+    Ok((lost, packs))
+}
+
+/// Without locks no repair of today takes such a file away (DECISIONS D96, point 7), so nobody is sent to one.
+fn damaged<H: Host>(
+    host: &mut H,
+    layout: &Layout,
+    lock: &Result<Option<Locked>, HostError>,
+) -> Result<Vec<String>, StoreError> {
+    if *lock == Ok(Some(Locked::Unsupported)) {
+        return Ok(Vec::new());
+    }
+    Store::new(host, layout, Limits::default()).no_objects()
+}
+
+/// Reads all of the store, without its lock. A purge can take away meanwhile what a ref led to when this began, so what seems to be
+/// lost is looked at once more, from the refs that are there then. That is quick, because no transcript is read twice.
+fn unread<H: Host>(host: &mut H, layout: &Layout) -> Result<Unread, StoreError> {
+    let mut whole = BTreeSet::new();
+    let mut store = Store::new(host, layout, Limits::default());
+    let unread = store.unreadable(&mut whole)?;
+    match unread.objects.is_empty() {
+        true => Ok(unread),
+        false => store.unreadable(&mut whole),
+    }
 }
 
 fn loose(host: &mut impl Host, layout: &Layout) -> Result<usize, HostError> {

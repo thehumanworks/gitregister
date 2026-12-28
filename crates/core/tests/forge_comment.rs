@@ -14,7 +14,7 @@ use register_core::forge::keeping::{
 use register_core::forge::mark::{FIRST_LINE, FORMAT, Mark, Stamp, is_equal, is_marked};
 use register_core::forge::shown::{Named, Shown, ShownCapture, ShownLink, shown_in};
 use register_core::forge::way::{InAll, Way};
-use register_core::forge::{Project, Servers, Setting};
+use register_core::forge::{Project, Servers, Setting, server_of_gitlab};
 use register_core::ids::{CommitId, SessionKey, SnapshotId, Time};
 use register_core::json::{Json, Limits, parse};
 use register_core::ledger::{Content, Leaf, Ledger};
@@ -294,6 +294,51 @@ fn the_number_of_a_pipeline_of_gitlab() {
     let other = project("https://gitlab.example.com:8443/g/p", Forge::GitLab);
     let number = other.number_in(&pipeline("gitlab.example.com", "g/p", "12"));
     assert_eq!(number, Err(NoNumber::OfAnotherProject));
+}
+
+// REQ-FORGE-002, DECISIONS D81 point 3: two servers on one host. An address of ssh has no port of the web, so there the host says
+// which it is.
+#[test]
+fn the_port_of_a_pipeline_of_gitlab_counts() {
+    let host = "gitlab.example.com";
+    let usual = "https://gitlab.example.com/g/p";
+    let other = "https://gitlab.example.com:8443/g/p";
+    let (ssh, scp) = (
+        "ssh://git@gitlab.example.com:2222/g/p",
+        "git@gitlab.example.com:g/p",
+    );
+    for (port, here, elsewhere) in [
+        (Some("443"), &[usual, ssh, scp][..], &[other][..]),
+        (Some("80"), &[usual, ssh, scp], &[other]),
+        (Some("8443"), &[other, ssh, scp], &[usual]),
+        (Some("8080"), &[ssh, scp], &[usual, other]),
+        // None is given, so the host alone says it, and that is the one with the usual port.
+        (None, &[usual, ssh, scp], &[other]),
+        (Some(""), &[usual, ssh, scp], &[other]),
+        (Some("x"), &[usual, ssh, scp], &[other]),
+        (Some("0"), &[usual, ssh, scp], &[other]),
+    ] {
+        let server = server_of_gitlab(Some(host), port).unwrap();
+        for (urls, expected) in [(here, Ok(12)), (elsewhere, Err(NoNumber::OfAnotherProject))] {
+            for url in urls {
+                let project = project(url, Forge::GitLab);
+                let number = project.number_in(&pipeline(&server, "g/p", "12"));
+                assert_eq!(number, expected, "{port:?} {url}");
+                // The same server is known without a setting, and the other is not.
+                let servers = Servers::new(None, Some(&server));
+                let known = Project::find(url, None, &servers);
+                assert_eq!(known.is_ok(), expected.is_ok(), "{port:?} {url}");
+                // It is asked at the port of the pipeline, whose number is that of its request.
+                if let Ok(known) = known {
+                    assert_eq!(known.host(), server, "{port:?} {url}");
+                    let number = known.number_in(&pipeline(&server, "g/p", "12"));
+                    assert_eq!(number, Ok(12), "{port:?} {url}");
+                }
+            }
+        }
+    }
+    assert_eq!(server_of_gitlab(None, Some("8443")), None);
+    assert_eq!(server_of_gitlab(Some("a/b"), Some("8443")), None);
 }
 
 // REQ-FORGE-001, REQ-FORGE-002

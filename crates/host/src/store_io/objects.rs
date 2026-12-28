@@ -4,8 +4,8 @@ use register_core::ids::CommitId;
 
 use super::refs::damaged;
 use super::{Damage, ObjectKind, Store, StoreError};
-use crate::Host;
 use crate::reader::{CONTENT, FACTS};
+use crate::{Host, MAX_OUTPUT_BYTES, Repo};
 
 pub(super) const CAT_FILE: &str = "cat-file";
 pub(super) const LS_TREE: &str = "ls-tree";
@@ -16,6 +16,9 @@ pub(super) const MODE_TREE: u32 = 0o040000;
 /// How many bytes of content one command is asked for, unless one object alone is larger. It is well below what the
 /// host takes from a program.
 const BYTES_AT_ONCE: u64 = 64 * 1024 * 1024;
+
+/// The most bytes of an object that can be read: an answer of Git, without the line before the content.
+pub(super) const MAX_CONTENT: u64 = MAX_OUTPUT_BYTES - 1024;
 
 /// An object that is in the store, before its content is read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,15 +80,19 @@ impl<H: Host> Store<'_, H> {
         let mut rest = objects;
         while !rest.is_empty() {
             let (now, later) = rest.split_at(how_many(rest));
-            let ids: Vec<&str> = now.iter().map(|object| object.id.as_str()).collect();
-            let printed = self.ask(CAT_FILE, &CONTENT, &lines(&ids))?;
-            let mut printed = printed.as_slice();
-            for object in now {
-                contents.push(read_content(&mut printed, object)?.to_vec());
+            let printed = self.print(now)?;
+            for content in contents_in(&printed, now) {
+                contents.push(content?.to_vec());
             }
             rest = later;
         }
         Ok(contents)
+    }
+
+    /// What Git prints for the content of these objects, all of it at once.
+    pub(super) fn print(&mut self, objects: &[Object]) -> Result<Vec<u8>, StoreError> {
+        let ids: Vec<&str> = objects.iter().map(|object| object.id.as_str()).collect();
+        self.ask(CAT_FILE, &CONTENT, &lines(&ids))
     }
 
     /// Shows `see` the content of each of the objects, by its number among them, or none for one that Git cannot read. The
@@ -95,11 +102,21 @@ impl<H: Host> Store<'_, H> {
         objects: &[Object],
         see: &mut dyn FnMut(usize, Option<&[u8]>),
     ) -> Result<(), StoreError> {
+        self.each_of(Repo::Store, objects, see)
+    }
+
+    /// The same for a part of the store alone.
+    pub(super) fn each_of(
+        &mut self,
+        repo: Repo,
+        objects: &[Object],
+        see: &mut dyn FnMut(usize, Option<&[u8]>),
+    ) -> Result<(), StoreError> {
         let mut done = 0;
         while let Some(rest) = objects.get(done..).filter(|rest| !rest.is_empty()) {
             let now = rest.get(..how_many(rest)).unwrap_or(rest);
             let ids: Vec<&str> = now.iter().map(|object| object.id.as_str()).collect();
-            let output = self.git(&CONTENT, &lines(&ids))?;
+            let output = self.host.git(repo, &CONTENT, &lines(&ids))?;
             let has_ended_early = output.status != 0;
             let mut printed = output.stdout.as_slice();
             for object in now {
@@ -191,7 +208,7 @@ pub(super) fn check_commit(
     }
 }
 
-fn lines(names: &[impl AsRef<str>]) -> Vec<u8> {
+pub(super) fn lines(names: &[impl AsRef<str>]) -> Vec<u8> {
     let mut lines = String::new();
     for name in names {
         lines.push_str(name.as_ref());
@@ -211,12 +228,21 @@ fn how_many(objects: &[Object]) -> usize {
 }
 
 /// `<id> <kind> <size>`, or none for a line that says that there is no such object.
-fn read_object(line: &str) -> Option<Object> {
+pub(super) fn read_object(line: &str) -> Option<Object> {
     let mut parts = line.split(' ');
     let id = parts.next()?.to_string();
     let kind = ObjectKind::parse(parts.next()?)?;
     let size = parts.next()?.parse().ok()?;
     Some(Object { id, kind, size })
+}
+
+/// The content of each of `objects` in what `print` gave for them.
+pub(super) fn contents_in<'p>(
+    mut printed: &'p [u8],
+    objects: &[Object],
+) -> impl Iterator<Item = Result<&'p [u8], StoreError>> {
+    let objects = objects.iter();
+    objects.map(move |object| read_content(&mut printed, object))
 }
 
 /// The content of `object` at the start of what `cat-file --batch` printed.

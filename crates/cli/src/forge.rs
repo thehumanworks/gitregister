@@ -6,14 +6,14 @@ mod page;
 mod sync;
 
 use register_core::event::RemoteName;
-use register_core::forge::{NoProject, Project, Servers, Setting, name};
+use register_core::forge::{NoProject, Project, Said, Servers, Setting, name, server_of_gitlab};
 use register_core::record::Forge;
-use register_core::sync::transport::shown_url;
+use register_core::sync::transport::{READ_SETTINGS, Settings, shown_url};
 use register_host::transport::{Transport, TransportError};
 use register_host::{HostError, Layout, Repo};
 
 use crate::advice;
-use crate::config;
+use crate::config::{self, FORGE};
 use crate::machine::Machine;
 use crate::output::Answer;
 use crate::place::enter_store;
@@ -70,13 +70,17 @@ fn project(
     named: Option<&str>,
     program: &str,
 ) -> Result<Project, String> {
-    let setting = config::forge(machine).map_err(|error| advice::of_config(&error, program))?;
-    if setting == Some(Setting::None) {
-        // Whatever the remotes are.
-        return Err(refused(&NoProject::SwitchedOff, ""));
-    }
     let remotes = remotes(machine).map_err(|error| advice::of_host(&error, program))?;
-    let remote = remote(&remotes, named)?;
+    let remote = remote(&remotes, named);
+    let said = config::forge(machine, remote.as_ref().ok());
+    let said = said.map_err(|error| advice::of_config(&error, program))?;
+    let remote = match remote {
+        // Whatever the remotes are.
+        Err(_) if said == Said::OfAll(Setting::None) => {
+            return Err(refused(&NoProject::SwitchedOff, "", FORGE, FORGE));
+        }
+        remote => remote?,
+    };
     let place = Transport::new(machine, layout).remote(&remote);
     let place = place.map_err(|error| match error {
         TransportError::Host(error) => advice::of_host(&error, program),
@@ -87,10 +91,58 @@ fn project(
     let url = place.fetch_urls().first().map_or("", String::as_str);
     let (github, gitlab) = (
         machine.env("GITHUB_SERVER_URL"),
-        machine.env("CI_SERVER_HOST"),
+        gitlab_of_pipeline(machine),
     );
     let servers = Servers::new(github.as_deref(), gitlab.as_deref());
-    Project::find(url, setting, &servers).map_err(|why| refused(&why, remote.as_str()))
+    let urls = || fetch_urls(machine, &remote);
+    let found = Project::of_remote(url, said, &servers, urls);
+    let found = found.map_err(|error| advice::of_host(&error, program))?;
+    found.map_err(|why| {
+        let own = config::forge_of(&remote);
+        // With one remote there is mostly one host, and the shorter key does.
+        let shorter = if remotes.len() == 1 { FORGE } else { &own };
+        let (set, to_set) = match (&why, said) {
+            (NoProject::SeveralHosts(_), _) => (FORGE, own.as_str()),
+            (_, Said::OfRemote(_)) => (own.as_str(), own.as_str()),
+            _ => (FORGE, shorter),
+        };
+        refused(&why, remote.as_str(), set, to_set)
+    })
+}
+
+/// The server that the environment of a pipeline of GitLab names, with its port when that is not the usual one.
+fn gitlab_of_pipeline(machine: &impl Machine) -> Option<String> {
+    let [host, port] = ["CI_SERVER_HOST", "CI_SERVER_PORT"].map(|name| machine.env(name));
+    server_of_gitlab(host.as_deref(), port.as_deref())
+}
+
+/// The fetch URLs of all remotes after every rewrite, but for those of a program and those that are no address. A remote can
+/// have a name that gitregister does not take, and leads to its host all the same: so each URL is read as one of `remote`.
+fn fetch_urls(machine: &mut impl Machine, remote: &RemoteName) -> Result<Vec<String>, HostError> {
+    let output = machine.git(Repo::Code, &READ_SETTINGS, b"")?;
+    if output.status != 0 {
+        return Err(HostError::GitFailed {
+            operation: "config",
+            status: output.status,
+        });
+    }
+    let printed = String::from_utf8_lossy(&output.stdout);
+    let entries = printed.split_inclusive('\0');
+    let rewrites: String = entries
+        .clone()
+        .filter(|entry| entry.starts_with("url."))
+        .collect();
+    let urls = entries.filter_map(|entry| {
+        let (key, url) = entry.split_once('\n')?;
+        let name = key.strip_prefix("remote.")?;
+        name.strip_suffix(".url").map(|_| url)
+    });
+    let found = urls.flat_map(|url| {
+        let one = format!("{rewrites}remote.{}.url\n{url}", remote.as_str());
+        let read = Settings::read(one.as_bytes()).remote(remote);
+        read.map_or(Vec::new(), |place| place.fetch_urls().to_vec())
+    });
+    Ok(found.collect())
 }
 
 /// The names of the remotes that have a URL, as the configuration has them.
@@ -157,20 +209,24 @@ fn remote(remotes: &[String], named: Option<&str>) -> Result<RemoteName, String>
     })
 }
 
-/// Why the remote leads to no project, and what to do. No part of its URL but the host is shown.
-fn refused(why: &NoProject, remote: &str) -> String {
+/// Why the remote leads to no project, and what to do, with the key that is set and the one to set. No part of its URL but the
+/// host is shown.
+fn refused(why: &NoProject, remote: &str, set: &str, to_set: &str) -> String {
     match why {
         NoProject::SwitchedOff => format!(
-            "{key} is 'none', so no forge is asked. 'git config --show-origin --get-all {key}' shows where it is set. Remove it there, or let this repository ask with 'git config --local {key} github', or gitlab.",
-            key = config::FORGE
+            "{set} is 'none', so no forge is asked. 'git config --show-origin --get-all {set}' shows where it is set. Remove it there, or let this repository ask with 'git config --local {to_set} github', or gitlab."
         ),
         NoProject::NoHost => format!(
             "the remote '{}' is on no forge: its URL is a path on this machine, or has no host that can be asked. Name another remote with --remote <name>.",
             repeated(remote)
         ),
         NoProject::UnknownHost(host) => format!(
-            "nothing says which forge {host} is, and it is not guessed. Run 'git config --local {key} gitlab' if it is a GitLab, or 'git config --local {key} github' if it is a GitHub Enterprise. It has to be set in the repository itself: a value in the configuration of the user or the system does not count for this.",
-            key = config::FORGE
+            "nothing says which forge {host} is, and it is not guessed. Run 'git config --local {to_set} gitlab' if it is a GitLab, or 'git config --local {to_set} github' if it is a GitHub Enterprise. It has to be set in the repository itself: a value in the configuration of the user or the system does not count for this."
+        ),
+        NoProject::SeveralHosts(hosts) => format!(
+            "{set} names no host, and the remotes here are on more than one that is not public: {}. Whoever is asked is given a token, so nobody was asked. Say it for this remote: run 'git config --local {to_set} gitlab' if '{}' is on a GitLab, or 'git config --local {to_set} github' if it is on a GitHub Enterprise.",
+            Vec::from_iter(hosts.iter().map(String::as_str)).join(", "),
+            repeated(remote)
         ),
         NoProject::NoPath { forge, host } => {
             let form = match forge {

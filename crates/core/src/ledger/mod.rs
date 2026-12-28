@@ -13,7 +13,7 @@ mod tree;
 
 pub use pair::{LogicalLink, Pair};
 pub use session::SessionState;
-pub use tree::{Content, Leaf, MODE_FILE, TreeError, TreeProblem};
+pub use tree::{Content, Files, Leaf, MODE_FILE, TreeError, TreeProblem};
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
@@ -95,7 +95,12 @@ impl Ledger {
 
     /// The ledger that a Git tree holds, or the first problem in path order.
     pub fn read<'a>(leaves: impl IntoIterator<Item = Leaf<'a>>) -> Result<Ledger, TreeError> {
-        Ok(Ledger::of(tree::read(leaves)?))
+        let leaves = leaves.into_iter();
+        let mut files = Files::with_capacity(leaves.size_hint().0);
+        for leaf in leaves {
+            files.add(&leaf);
+        }
+        files.ledger()
     }
 
     /// The files of the tree to write, sorted by path, the file `format` among them.
