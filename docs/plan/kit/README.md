@@ -6,7 +6,7 @@ What an agent needs to go on with the open work and that used to exist only in t
 |---|---|---|
 | `demo/` | `.work/_architect/demo/` | The walk-through (`DEMO.md`) and the scripts that build its invented world. The token in `setup_demo.py` is made up |
 | `forge-trial/` | `.work/_architect/forge-trial/` | The scripts of the trial on the private scratch project, and the `glab` wrapper (its paths are the Mac's) |
-| `trials/` | `.work/_architect/trials/`, `trial-m37a.sh` | Hand trials of accepted packets |
+| `trials/sign.sh` | `.work/_architect/trials/` | The trial of signed commits that packet M4-3 names |
 | `patches/m46b-r4.patch` | `.work/_architect/` | The end-to-end tests of M4-6b, written ahead; lands after `purge` |
 | `patches/m56-r2-check.patch` | `.work/_architect/` | The tests of `check`; lands with M5-5 |
 | `m45a/mutate.py` | `.work/_scratch/m45a/r4/` | The breaks by hand of `transcript --fetch`; 4 to 17 are still to run |

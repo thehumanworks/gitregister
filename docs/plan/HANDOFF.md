@@ -31,7 +31,7 @@ What follows from them:
 | Approved by the owner | Limit |
 |---|---|
 | Pushing `dev` and `main` to `origin` | Standing |
-| Pushing the commit of GitLab `dev` to `main` on `gh` (`https://github.com/thehumanworks/gitregister`, private), with every push to `origin` | Standing since 2026-12-28. With it go the `wip/` branches and the tags that GitLab has (the owner, the same day: "push everything"); GitLab's `dev` is GitHub's `main`, there is no `dev` there. Never forced: if it is refused, tell the owner |
+| Pushing the commit of GitLab `dev` to `main` on `gh` (`https://github.com/thehumanworks/gitregister`, private), with every push to `origin` | Standing since 2026-12-28. With it go the tags and the `wip/` branches of work that is still open, today `wip/pause-1228-*`; nothing that the open work does not need (the owner, the same day: "i only want whats needed to continue the work"). Never forced: if it is refused, tell the owner |
 | Runs on the NixOS Beelink through `scripts/remote` | One command at a time (the script enforces it) |
 | One real Claude Code and one real Codex session in a scratch repository (done 2026-12-24) | A repeat after a fix is covered; nothing else |
 | A private GitLab scratch project for `forge sync` and `forge comment` | Exactly `nothumanlab/gitregister-forge-trial` (id 90775987). `forge sync` part done. **Still owed: the `forge comment` hand trial there, then deleting the project and telling the owner** |
