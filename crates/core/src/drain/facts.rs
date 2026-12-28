@@ -209,6 +209,11 @@ impl SessionFacts {
         }
     }
 
+    /// The session that started it, if its transcript names one.
+    pub fn parent(&self) -> Option<&SessionKey> {
+        self.parent.as_ref()
+    }
+
     /// The bytes of the file, or none when the facts are too large to keep. Then the transcript is read again when they
     /// are needed.
     pub fn encode(&self) -> Option<Vec<u8>> {

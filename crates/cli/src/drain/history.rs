@@ -259,6 +259,9 @@ fn ask(host: &mut impl Host, args: &[&str], stdin: &[u8]) -> Option<Vec<u8>> {
 }
 
 #[cfg(test)]
+mod oracle;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -2,6 +2,7 @@
 
 mod begun;
 mod facts;
+mod withheld;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -74,6 +75,8 @@ pub struct Looker<'l, 'r, 'p, 's: 'p, M> {
     pub read: BTreeMap<SessionKey, (BTreeSet<Seen>, bool)>,
     /// How many bytes it holds.
     pub held: usize,
+    /// Whether `register.exclude` covers what the store has of a session, as far as it was asked for.
+    withheld: BTreeMap<SessionKey, bool>,
 }
 
 /// What an earlier round of the drain found out about a session from these files.
@@ -107,6 +110,7 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
             newer: BTreeSet::new(),
             read: BTreeMap::new(),
             held: 0,
+            withheld: BTreeMap::new(),
         }
     }
 

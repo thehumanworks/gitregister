@@ -24,16 +24,16 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
     }
 
     /// The facts of a current snapshot of a session whose file cannot be used. The link decision is made from what is stored
-    /// (ARCHITECTURE section 5.2), so it does not need the file.
+    /// (ARCHITECTURE section 5.2), so it does not need the file. There are none of a session that `register.exclude` covers by now.
     pub fn stored_facts(
         &mut self,
         session: &SessionKey,
         directory: Option<&AbsolutePath>,
     ) -> Option<SessionFacts> {
-        let captured = self.captured.get(session).map(|one| one.snapshot.clone());
-        let current = self.view()?.state(session)?.current();
-        let captured = captured.filter(|snapshot| current.contains(snapshot));
-        let snapshot = captured.or_else(|| current.first().cloned())?;
+        if self.is_withheld(session, directory.as_slice()).ok()? {
+            return None;
+        }
+        let snapshot = self.stored_snapshot(session)?;
         if let Some(facts) = self.facts(session)
             && *facts.snapshot() == snapshot
         {
@@ -49,6 +49,14 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
             directory: directory.map(AbsolutePath::as_str),
         };
         self.facts_of(given, snapshot, content.transcript()?)
+    }
+
+    /// The current snapshot that counts of a session: that of the last capture of this clone, or else the first.
+    pub(super) fn stored_snapshot(&mut self, session: &SessionKey) -> Option<SnapshotId> {
+        let captured = self.captured.get(session).map(|one| one.snapshot.clone());
+        let current = self.view()?.state(session)?.current();
+        let captured = captured.filter(|snapshot| current.contains(snapshot));
+        captured.or_else(|| current.first().cloned())
     }
 
     /// The facts of a transcript that the store has. It is redacted, and only what the kernel redacted is read for facts,

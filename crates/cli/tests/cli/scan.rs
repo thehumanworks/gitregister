@@ -2,6 +2,7 @@
 
 mod captured;
 mod decided;
+mod excluded;
 mod files;
 mod measure;
 mod output;

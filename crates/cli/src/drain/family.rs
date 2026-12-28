@@ -109,10 +109,14 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
         let mut families = self.families_and(&all, &absent);
         for session in absent {
             // Somebody imported it, or another file of it was captured, and the store says enough.
-            let stored = match self.stored_facts(session, None) {
-                Some(facts) => Searched::Stored {
+            let stored = match self.is_withheld(session, &[]) {
+                Ok(true) => Some(Looked::Excluded),
+                _ => self.stored_facts(session, None).map(Looked::AsCaptured),
+            };
+            let stored = match stored {
+                Some(looked) => Searched::Stored {
                     transcript: self.captured_from(session),
-                    family: Box::new(Family::alone(Looked::AsCaptured(facts))),
+                    family: Box::new(Family::alone(looked)),
                 },
                 None => Searched::NotFound,
             };
@@ -259,7 +263,7 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
 
     fn member(&mut self, ask: &LookAt<'_>, relative: &Relative) -> Looked {
         if let Some(known) = &relative.known {
-            return known.clone();
+            return self.unless_withheld(ask, &relative.session, known.clone());
         }
         let seen = self.seen.get(&relative.session);
         let had_no_room =
@@ -268,6 +272,7 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
             return looked.clone();
         }
         let looked = self.look(ask, &relative.session, &relative.files);
+        let looked = self.unless_withheld(ask, &relative.session, looked);
         self.seen.insert(relative.session.clone(), looked.clone());
         looked
     }

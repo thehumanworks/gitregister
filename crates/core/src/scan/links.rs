@@ -57,7 +57,8 @@ pub fn at_work<'f>(
 ///
 /// `open` are those of which more can come, whether something is stored of them or not: until their transcripts reach past the commit,
 /// the words of a command prove nothing. `named` are those that the markers of the commit name. They are there also when nothing is
-/// known of them, because a marker that names a session must not count for another one.
+/// known of them, because a marker that names a session must not count for another one. So are those that started one of these,
+/// because a marker without a name goes to the root of a family.
 pub fn members<'f>(
     at: Time,
     at_work: &[(&'f SessionKey, &'f SessionFacts)],
@@ -77,7 +78,17 @@ pub fn members<'f>(
         };
         (session.clone(), Member { facts, presence })
     };
-    chosen.chain(named).chain(open).map(member).collect()
+    let mut members = BTreeMap::new();
+    let mut left: Vec<&SessionKey> = chosen.chain(named).chain(open).collect();
+    // A session is asked for its parent once, so a circle ends too.
+    while let Some(session) = left.pop() {
+        if !members.contains_key(session) {
+            let (session, member) = member(session);
+            left.extend(member.facts.and_then(SessionFacts::parent));
+            members.insert(session, member);
+        }
+    }
+    members
 }
 
 /// Decides a commit as a scan sees it. `is_queued` is whether `commit` is the event of a hook that still waits: then the markers count

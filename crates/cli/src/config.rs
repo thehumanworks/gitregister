@@ -127,7 +127,6 @@ pub fn strict(host: &mut impl Host) -> Result<bool, ConfigError> {
     }
 }
 
-
 /// The values of a key in what Git prints with `--show-scope`, and whether each is of the repository's own configuration. One
 /// that is not there, or is no UTF-8, is none. Git has the later ones count: the system, the user, the repository, its worktree,
 /// the command line.

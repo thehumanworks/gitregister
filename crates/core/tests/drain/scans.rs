@@ -16,7 +16,7 @@ use register_core::scan::{
     Notes, at_work, can_be_of, decide_as_scan, is_inside, members, news, plan_captures,
 };
 
-use crate::commits::{facts, shown};
+use crate::commits::{facts, facts_under, shown};
 use crate::events::{DAY, HERE, ONE, TWO, commit, commit_id, key, name, path, time};
 use crate::format::{FORMAT, call, edit, edit_at, header, moment, read_for_capture};
 use crate::world::say;
@@ -115,6 +115,47 @@ fn the_sessions_of_a_commit_are_those_that_were_at_work_there() {
     assert_eq!(chosen(&one(&wrote), &[], &[TWO]), both);
     // It began after the commit.
     assert_eq!(chosen(&one(&[edit(101, "src/a.rs")]), &[], &[]), none);
+}
+
+// REQ-LINK-008, REQ-CAPTURE-010 (ARCHITECTURE section 5.2): a marker without a name goes to the root of the family that was at work,
+// also when only those that it started did anything in the worktree, whether the store has it or not.
+#[test]
+fn a_marker_without_a_name_goes_to_the_root_of_the_family() {
+    let [top, middle, low, other] =
+        ["top", "middle", "low", "other"].map(|name| format!("claude-code:{name}"));
+    // The second edit shows that it still worked here when the commit was made.
+    let wrote = [edit(90, "src/a.rs"), edit(101, "src/b.rs")];
+    let idle = [moment(80), moment(101)];
+    let of = |parent: Option<&str>, lines: &[String]| facts_under(parent, lines);
+    let family = |has_top: bool| {
+        let mut all = BTreeMap::from([
+            (key(&middle), of(Some(&top), &idle)),
+            (key(&low), of(Some(&middle), &wrote)),
+            (key(&other), of(Some(&middle), &wrote)),
+        ]);
+        if has_top {
+            all.insert(key(&top), of(None, &idle));
+        }
+        all
+    };
+    let expected = vec![
+        format!("{low} assisted files:1 scan"),
+        format!("{other} assisted files:1 scan"),
+        format!("{top} agent env:claude-code"),
+    ];
+    for has_top in [true, false] {
+        let found = decided(true, &["claude-code"], &family(has_top), &[]);
+        assert_eq!(found, (expected.clone(), false), "{has_top}");
+    }
+    // One of another program is not above it, and a circle has no top.
+    let codex = of(Some("codex:x"), &wrote);
+    let (links, _) = decided(true, &["claude-code"], &[(key(&low), codex)].into(), &[]);
+    assert_eq!(links, [format!("{low} agent env:claude-code files:1")]);
+    let circle = [
+        (key(&low), of(Some(&middle), &wrote)),
+        (key(&middle), of(Some(&low), &idle)),
+    ];
+    decided(true, &["claude-code"], &circle.into(), &[]);
 }
 
 // REQ-NFR-004: of those that were at work the 64 whose last entry is the latest, and the others all the same.

@@ -171,8 +171,9 @@ impl Round<'_> {
             cases.iter().map(|case| open_at(&case.commit)).collect();
         let named = cases.iter().map(|case| case.commit.markers.sessions());
         let named: Vec<Vec<SessionKey>> = named.collect();
-        let is_excluded =
-            |session: &SessionKey| self.captures.sessions.get(session) == Some(&What::Excluded);
+        let captured = self.captures.sessions.iter();
+        let excluded = captured.filter(|(_, what)| **what == What::Excluded);
+        let mut excluded: BTreeSet<SessionKey> = excluded.map(|(one, _)| one.clone()).collect();
 
         let mut store = open(machine, layout);
         let refs = store.session_refs().map_err(of_store)?;
@@ -189,7 +190,7 @@ impl Round<'_> {
         };
         let (purged, mut recorded): (Vec<_>, Vec<_>) =
             known.iter().partition(|state| state.purged());
-        recorded.retain(|state| !is_excluded(state.session()));
+        recorded.retain(|state| !excluded.contains(state.session()));
         let purged: BTreeSet<&SessionKey> = purged.into_iter().map(|one| one.session()).collect();
         let is_named: BTreeSet<&SessionKey> = open_at.iter().chain(&named).flatten().collect();
         let is_asked = |state: &&&ledger::SessionState| {
@@ -208,14 +209,22 @@ impl Round<'_> {
         let mut looker = Looker::new(machine, around, head, &taken, &prepared);
         looker.prepare(&wanted);
         let mut facts: BTreeMap<SessionKey, SessionFacts> = BTreeMap::new();
-        for session in wanted {
-            if let Some(found) = looker.stored_facts(&session, None) {
-                facts.insert(session, found);
-            }
-        }
         if lock.is_none() {
             facts.extend(self.captures.planned.facts.clone());
         }
+        for session in wanted {
+            if facts.contains_key(&session) {
+                continue;
+            }
+            // Its file was not looked at, or somebody excluded one of its files since it was captured. What cannot be told is no
+            // reason to link it: another scan can do that.
+            if looker.is_withheld(&session, &[]) != Ok(false) {
+                excluded.insert(session);
+            } else if let Some(found) = looker.stored_facts(&session, None) {
+                facts.insert(session, found);
+            }
+        }
+        recorded.retain(|state| !excluded.contains(state.session()));
         let replaced = self.pairs.iter().flat_map(|(old, new, _)| [old, new]);
         let ids = cases.iter().map(|case| &case.commit.commit).chain(replaced);
         let ids: BTreeSet<CommitId> = ids.cloned().collect();
@@ -237,8 +246,9 @@ impl Round<'_> {
                         .map_or(&[][..], Vec::as_slice);
                     // The register can still come to know one that a marker names, and then it is that one's commit.
                     let unknown = named.iter().filter(|session| !recorded.contains(*session));
-                    let is_awaited =
-                        |session: &&SessionKey| !purged.contains(*session) && !is_excluded(session);
+                    let is_awaited = |session: &&SessionKey| {
+                        !purged.contains(*session) && !excluded.contains(*session)
+                    };
                     let open = open.iter().chain(unknown).filter(is_awaited);
                     let open: Vec<SessionKey> = open.cloned().collect();
                     members(commit.at, at_work, &facts, &open, named)

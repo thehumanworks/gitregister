@@ -17,7 +17,9 @@ pub fn stated(format: &str, given: Given<'_>, transcript: &Redacted) -> Option<S
         known(given),
     )
     .ok()?;
-    let is_partial = facts.is_partial();
+    // The facts have no place for a name that is not absolute, and `register.exclude` looks at it too.
+    let is_absolute = |edit: &Edit| edit.path.starts_with('/');
+    let is_partial = facts.is_partial() || !facts.edits.items.iter().all(is_absolute);
     let edit = |Edit { at, path }| StatedEdit { at, path };
     let call = |call: Call| StatedCall {
         start: call.start,

@@ -329,7 +329,7 @@ fn lines(found: &Found, asked: &Asked<'_>, program: &str) -> Vec<Safe> {
             }
             true => "No session is recorded that fits.".to_string(),
             false => format!(
-                "No session is recorded yet. '{program} import <file>' records one from its transcript."
+                "No session is recorded yet. '{program} scan --since <day>' records those that ran here since that day, and '{program} import <file>' records one from its transcript."
             ),
         });
     }

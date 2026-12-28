@@ -187,7 +187,12 @@ fn a_commit_is_decided_once_and_again_when_there_is_news() {
 }
 
 pub fn facts(lines: &[String]) -> SessionFacts {
-    let text = header(ONE, None) + &lines.concat();
+    facts_under(None, lines)
+}
+
+/// The same for a session that another one started.
+pub fn facts_under(parent: Option<&str>, lines: &[String]) -> SessionFacts {
+    let text = header(ONE, parent) + &lines.concat();
     let custom = Custom::new(&[], &[]).unwrap();
     let options = Options {
         custom: &custom,

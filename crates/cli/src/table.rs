@@ -963,7 +963,9 @@ pub const COMMANDS: &[Command] = &[
         positionals: &[],
         options: &[],
         json: false,
-        help: &["The hooks record again from now on. What happened meanwhile was not noted."],
+        help: &[
+            "The hooks record again from now on. What happened meanwhile was not noted; '{program} scan' finds the sessions and commits of that time.",
+        ],
     },
     Command {
         name: "private",

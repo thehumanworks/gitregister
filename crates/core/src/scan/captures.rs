@@ -41,7 +41,7 @@ fn try_plan<'w, 'p>(
         let mut snapshots = stock.kept.clone();
         snapshots.push(Snapshot {
             manifest: writing.manifest.clone(),
-            transcript: Transcript::New(stock.prepared.transcript()),
+            transcript: Transcript::Hashed(stock.prepared.hashed()),
         });
         let replaced = plan.replace_session(session, stock.old.clone(), snapshots);
         replaced.map_err(|_| *session)?;
