@@ -22,7 +22,7 @@ May create or change: `crates/cli/tests/**`, `tests/e2e/**` if the end-to-end te
 Must not change: `crates/*/src/**`, `flake.nix`.
 
 ## Acceptance
-1. `nix build` passes with the sandbox on (`--option sandbox true`, under the `setpriv` prefix of `docs/plan/CLOUD.md`), and so does `nix flake check`.
+1. `nix build` passes with the sandbox on (`--option sandbox true`), and so does `nix flake check`.
 2. The three tests pass in the dev shell too and still run their whole length there.
 
 ## Out of scope
