@@ -2,9 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use register_core::drain::round::{Directory, Found, Opening, Unlisted, Written, begin};
+use register_core::drain::round::{Directory, Found, LookedAt, Opening, Unlisted, Written, begin};
 use register_core::drain::{
-    About, Carried, Fault, Kind, LogLine, Looked, Operation, Parsed, Refused, Replacements,
+    About, Carried, Family, Fault, Kind, LogLine, Looked, Operation, Parsed, Refused, Replacements,
     SessionState, Standing, StateError, Tried,
 };
 use register_core::event::{self, Body, Phase};
@@ -283,22 +283,144 @@ fn a_commit_that_waits_for_a_sub_session_costs_nothing() {
     }
 }
 
-// REQ-NFR-004: what the store has of a session is asked only while commits are in the queue. Who started a session is asked only when a
-// commit would be decided again without it, and not for a commit that is new or that waits for a session of its own.
+// REQ-NFR-004 (ARCHITECTURE section 5.2, "Decided again"): what the store has of a session is asked only when a commit is to be decided
+// that a session can have made, and not because one waits. Who started a session is asked only when a commit would be decided again
+// without it, and not for a commit that is new or that waits for a session of its own.
 #[test]
 fn nothing_is_asked_of_the_store_without_need() {
     let mut world = World::new(200);
     world.write(ONE, &(header(ONE, None) + &moment(90)));
     world.add(1, Body::Session(session(80, ONE, Phase::Start)));
     world.drain();
-    assert!(!world.has_event(1) && !world.asked_stored);
+    assert!(!world.has_event(1) && world.asked_stored == 0);
+    // Nobody works in this worktree.
+    world.worktrees.push("/work/other".to_string());
     world.made(&id(), 100, &[]);
+    let alone = event::Commit {
+        worktree: path("/work/other"),
+        ..commit(100, &id(), &[])
+    };
+    world.add(4, Body::Commit(alone));
+    world.drain();
+    assert!(!world.has_event(4) && world.asked_stored == 0);
     world.add(5, Body::Commit(commit(100, &id(), &[])));
-    for _ in 0..3 {
+    // Turns end while the commit waits, and none of them says more of its session.
+    for n in 6..9 {
+        world.write(TWO, &(header(TWO, None) + &moment(90 + n)));
+        world.add(n, elsewhere(95, TWO));
+        world.add(10 + n, stopped(80, ONE));
         world.drain();
-        assert!(world.has_event(5) && world.asked_stored);
-        assert_eq!(world.asked_above, []);
+        assert!(world.has_event(5) && !world.has_event(n) && !world.has_event(10 + n));
+        assert_eq!((world.asked_stored, world.asked_above.len()), (1, 0), "{n}");
     }
+}
+
+/// The end of a turn of a session that works in another worktree.
+fn elsewhere(at: u64, session: &str) -> Body {
+    let Body::Session(stop) = stopped(at, session) else {
+        unreachable!()
+    };
+    Body::Session(event::Session {
+        cwd: path("/work/other"),
+        ..stop
+    })
+}
+
+// REQ-LINK-008 (ARCHITECTURE section 5.2, "Not without its session"): the turn of a session ends and a commit comes, both in one round. The
+// file of a sub-session is gone, or cannot be read. The round has looked at the family for the turn, and what the store has of it
+// counts for the commit all the same.
+#[test]
+fn the_store_is_asked_about_a_family_that_was_captured_in_the_same_round() {
+    let sub = "claude-code:one.sub";
+    for is_gone in [true, false] {
+        let mut world = a_session();
+        world.write(ONE, &(header(ONE, None) + &moment(155)));
+        let wrote = edit(95, "src/a.rs") + &moment(155);
+        world.write(sub, &(header(sub, Some(ONE)) + &wrote));
+        world.drain();
+        assert_eq!(world.trees.len(), 2);
+
+        match is_gone {
+            true => drop(world.transcripts.remove(&transcript_of(sub))),
+            false => drop(world.unreadable.insert(transcript_of(sub))),
+        }
+        world.add(4, stopped(156, ONE));
+        world.made(&id(), 101, &["src/a.rs"]);
+        world.add(5, Body::Commit(commit(101, &id(), &[])));
+        world.drain();
+        assert!(!world.has_event(5) && world.has_event(4) != is_gone);
+        let expected = "claude-code:one.sub assisted files:1";
+        assert_eq!(world.links(), [expected], "{is_gone}");
+    }
+}
+
+// REQ-CAPTURE-009, REQ-LINK-008 (ARCHITECTURE section 5.2, "Not without its session"): the store cannot be asked which sessions it has, so
+// nobody knows what a decision would lack. The commit fails and is counted, and gets its link when the store answers. One that no
+// session can have made needs no answer.
+#[test]
+fn a_commit_fails_when_the_store_cannot_be_asked() {
+    for by_turn in [false, true] {
+        let mut world = a_session();
+        if !by_turn {
+            world.drain();
+        }
+        world.worktrees.push("/work/other".to_string());
+        world.made(&id(), 101, &["src/a.rs"]);
+        world.add(5, Body::Commit(commit(101, &id(), &[])));
+        let alone = event::Commit {
+            worktree: path("/work/other"),
+            ..commit(101, &id(), &[])
+        };
+        world.add(6, Body::Commit(alone));
+        world.is_store_silent = true;
+        for tries in 1..3 {
+            world.drain();
+            assert!(world.has_event(5) && !world.has_event(6) && !world.has_event(1));
+            assert_eq!((world.tries(&name(5)), world.links().len()), (tries, 0));
+        }
+        let of_link = |line: &&LogLine| line.operation == Operation::Link;
+        let last = world.log.iter().rfind(of_link).unwrap();
+        assert_eq!(last.kind, Kind::Git);
+        world.is_store_silent = false;
+        world.drain();
+        assert!(world.queue.is_empty());
+        assert_eq!(world.links(), ["claude-code:one assisted files:1"]);
+    }
+}
+
+// REQ-LINK-008, REQ-CAPTURE-009 (ARCHITECTURE section 5.2, "Decided again"): a commit waits for the second session of a line of four. The
+// turn of the first one ends, and the last one is new. The transcript of the third cannot be used, so only the ledger says who
+// started it. What is new is news for the commit all the same.
+#[test]
+fn news_goes_up_past_a_session_whose_file_cannot_be_read() {
+    let line = [
+        ONE,
+        "claude-code:one.a",
+        "claude-code:one.a.b",
+        "claude-code:one.a.b.c",
+    ];
+    let mut world = World::new(200);
+    world.worktrees.push("/work/other".to_string());
+    for (n, one) in line.iter().enumerate() {
+        let parent = n.checked_sub(1).map(|n| line[n]);
+        let last = if n == 3 { 90 } else { 185 };
+        world.write(one, &(header(one, parent) + &moment(last)));
+    }
+    world.add(1, elsewhere(185, ONE));
+    // It has ended, so nothing but the last one is waited for.
+    world.add(2, elsewhere(90, line[3]));
+    world.made(&id(), 120, &[]);
+    world.add(3, Body::Commit(commit(120, &id(), &[line[1]])));
+    world.drain();
+    assert!(world.has_event(3) && world.trees.len() == 4);
+
+    world.unreadable.insert(transcript_of(line[2]));
+    let text = world.transcripts[&transcript_of(line[3])].clone();
+    world.write(line[3], &(text + &moment(155)));
+    world.add(4, elsewhere(186, ONE));
+    world.drain();
+    // The turn waits for the file, and the commit has what it waited for.
+    assert!(world.has_event(4) && !world.has_event(3));
 }
 
 // REQ-LINK-008 (ARCHITECTURE section 5.2, DECISIONS D82): the file of a sub-session is gone, and so is the one of the sub-session
@@ -810,7 +932,7 @@ fn a_missing_answer_is_a_failure() {
         .answer(&ledger);
     let weighed = sorted
         .answer(&BTreeMap::new(), BTreeSet::new(), &BTreeMap::new())
-        .answer(BTreeMap::new(), BTreeMap::new());
+        .answer(Ok(LookedAt::default()));
     let (planned, plan) = weighed
         .answer(&BTreeMap::new())
         .plan(None, &BTreeMap::new());
@@ -830,6 +952,68 @@ fn a_missing_answer_is_a_failure() {
     assert_eq!(kinds, expected);
     let tried = ended.tried.unwrap();
     assert_eq!((tried.count(&name(1)), tried.count(&name(2))), (1, 1));
+}
+
+// REQ-CAPTURE-009, REQ-LINK-008 (ARCHITECTURE section 5.2, "Not without its session"): the round has looked at the session for its
+// end, and the shell does not say what the store has of it. That is a failure of the question, and not a store without the session.
+#[test]
+fn a_family_without_its_answer_about_the_store_is_a_failure() {
+    for is_answered in [true, false] {
+        let begun = begin(Opening {
+            files: vec![
+                file(name(1), bytes(Body::Session(session(100, ONE, Phase::End)))),
+                file(name(2), bytes(Body::Commit(commit(100, &id(), &[])))),
+            ],
+            carried: Carried::default(),
+            others: BTreeSet::new(),
+            replaced: Replacements::default(),
+            news: BTreeSet::new(),
+            tried: Ok(Parsed::Known(Tried::new())),
+            now: time(101),
+            is_paused: false,
+            worktrees: vec![path(HERE)],
+        });
+        let family = Family::alone(Looked::Failed(Fault::Unreadable));
+        let ledger = Ledger::new();
+        let captured = begun
+            .answer(BTreeMap::new())
+            .answer([(key(ONE), family)].into());
+        let matched = captured.answer(&ledger).answer(
+            &[(name(2), Standing::Here)].into(),
+            BTreeSet::new(),
+            &BTreeMap::new(),
+        );
+        assert!(matched.asks_store() && matched.sessions().is_empty());
+        let known: Vec<_> = matched
+            .known()
+            .iter()
+            .map(|(ask, _)| ask.session.clone())
+            .collect();
+        assert_eq!(known, [key(ONE)]);
+        let mut looked = LookedAt::default();
+        if is_answered {
+            looked.stored.insert(key(ONE), BTreeMap::new());
+        }
+        let (planned, _) = matched
+            .answer(Ok(looked))
+            .answer(&BTreeMap::new())
+            .plan(None, &BTreeMap::new());
+        let ended = planned.answer(Written::Whole).answer(&BTreeSet::new());
+        assert_eq!(ended.kept, [name(1), name(2)]);
+        let of_link = |line: &&LogLine| line.operation == Operation::Link;
+        let kinds: Vec<_> = ended
+            .log
+            .iter()
+            .filter(of_link)
+            .map(|line| line.kind)
+            .collect();
+        let expected = if is_answered {
+            Kind::Unreadable
+        } else {
+            Kind::Git
+        };
+        assert_eq!(kinds, [expected]);
+    }
 }
 
 // REQ-NFR-006 (ARCHITECTURE section 4.5): every word of a line is written in the source code.

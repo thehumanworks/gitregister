@@ -51,6 +51,17 @@ pub enum Searched {
     Failed(Fault),
 }
 
+/// What the shell found out about the candidates, by session.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LookedAt {
+    /// Those of [`Matched::sessions`].
+    pub families: BTreeMap<SessionKey, Family>,
+    /// What came of [`Matched::searches`].
+    pub searched: BTreeMap<SessionKey, Searched>,
+    /// What the store has of each family of [`Matched::known`], as in [`Family::stored`].
+    pub stored: BTreeMap<SessionKey, BTreeMap<SessionKey, SessionFacts>>,
+}
+
 impl<'l> Matched<'l> {
     /// The commit whose transcripts are required, however large they are: the first that no round of this drain has judged. So
     /// every round judges one more, and none that is judged again and again takes the room of those after it.
@@ -92,6 +103,28 @@ impl<'l> Matched<'l> {
         unknown.chain(first.filter(has_no_room)).collect()
     }
 
+    /// Whether the shell says what the store has of the sessions whose files cannot be used ([`Family::stored`]). To find those
+    /// whose files are gone it asks about every session of the store, so it is asked only here: when a commit is to be decided, and
+    /// there is a session that can have made it.
+    pub fn asks_store(&self) -> bool {
+        self.cases.iter().any(Case::has_candidates)
+    }
+
+    /// The families of these commits that the round has looked at for a capture and does not look at again. The shell says what the
+    /// store has of each.
+    pub fn known(&self) -> Vec<(LookAt<'_>, &Family)> {
+        let again = self.to_look_at();
+        let candidates = self.cases.iter().flat_map(|case| &case.candidates.sessions);
+        let known: BTreeSet<&SessionKey> = candidates.filter(|one| !again.contains(one)).collect();
+        let known = known.into_iter();
+        known
+            .filter_map(|session| {
+                let ask = self.round.look_at(session, false)?;
+                Some((ask, self.round.families.get(session)?))
+            })
+            .collect()
+    }
+
     /// The sessions to look for, each once: for the first commit whose marker names it.
     pub fn searches(&self) -> Vec<SearchFor<'_>> {
         let mut searches: BTreeMap<&SessionKey, SearchFor<'_>> = BTreeMap::new();
@@ -112,12 +145,43 @@ impl<'l> Matched<'l> {
         searches
     }
 
-    /// Takes what the shell found, by session.
-    pub fn answer(
-        mut self,
-        mut families: BTreeMap<SessionKey, Family>,
-        mut searched: BTreeMap<SessionKey, Searched>,
-    ) -> Weighed<'l> {
+    /// Takes what the shell found. When the store could not be asked, nobody knows which sessions the answers lack. Then each commit
+    /// that a session can have made fails, and is not decided without one.
+    pub fn answer(self, looked: Result<LookedAt, Fault>) -> Weighed<'l> {
+        let is_whole = looked.as_ref().is_ok_and(|looked| {
+            let mut known = self.known().into_iter();
+            known.all(|(ask, _)| looked.stored.contains_key(ask.session))
+        });
+        match looked {
+            Ok(looked) if is_whole => self.weigh(looked),
+            // A question without an answer.
+            looked => self.fail(looked.err().unwrap_or(Fault::Git)),
+        }
+    }
+
+    /// Fails the commits that a session can have made.
+    fn fail(self, fault: Fault) -> Weighed<'l> {
+        let mut round = self.round;
+        let mut cases = self.cases;
+        cases.retain(|case| {
+            if case.has_candidates() {
+                round.fail(case.name, case.failure(Kind::from(fault)));
+            }
+            !case.has_candidates()
+        });
+        Weighed {
+            round,
+            ledger: self.ledger,
+            cases,
+        }
+    }
+
+    fn weigh(mut self, looked: LookedAt) -> Weighed<'l> {
+        let LookedAt {
+            mut families,
+            mut searched,
+            stored,
+        } = looked;
         let sessions: Vec<SessionKey> = self.to_look_at().into_iter().cloned().collect();
         let wanted = self.searches().into_iter();
         let wanted: Vec<SessionKey> = wanted.map(|search| search.session.clone()).collect();
@@ -125,6 +189,11 @@ impl<'l> Matched<'l> {
         for session in sessions {
             let family = families.remove(&session);
             round.admit(&session, family);
+        }
+        for (session, stored) in stored {
+            if let Some(family) = round.families.get_mut(&session) {
+                family.stored = stored;
+            }
         }
         let mut found = BTreeMap::new();
         let mut absent = BTreeSet::new();

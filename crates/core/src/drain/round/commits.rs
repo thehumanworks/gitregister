@@ -26,6 +26,11 @@ impl Case {
         let about = About::Commit(self.event.commit.clone());
         (Operation::Link, kind, Some(about))
     }
+
+    /// Whether there is a session that can have made the commit, as far as anybody knows.
+    pub fn has_candidates(&self) -> bool {
+        !self.candidates.sessions.is_empty() || !self.candidates.search.is_empty()
+    }
 }
 
 /// A round that has looked at the sessions to capture.

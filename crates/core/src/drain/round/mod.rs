@@ -10,7 +10,7 @@
 //! | [`Folded`] | looks at the transcripts of the sessions to capture |
 //! | [`Captured`] | reads what the ledger has of the commits, and of those that Git replaced and put in their place, and says who started a session that a marker named |
 //! | [`Sorted`] | asks Git how the commits stand |
-//! | [`Matched`] | looks at the transcripts of the other candidates, and for the files of sessions that a marker names |
+//! | [`Matched`] | looks at the transcripts of the other candidates, and for the files of sessions that a marker names, and says what the store has of those whose files cannot be used |
 //! | [`Weighed`] | asks Git which of the edited paths the commits changed |
 //! | [`Drafted`] | gives what the store plan needs: the redacted transcripts, and the refs as they are |
 //! | [`Planned`] | applies the store plan |
@@ -40,7 +40,7 @@ use crate::drain::sessions::can_be_outside;
 use crate::event::{self, AbsolutePath, EventName};
 use crate::ids::{CommitId, SessionId, SessionKey, Time};
 
-pub use candidates::{Matched, SearchFor, Searched};
+pub use candidates::{LookedAt, Matched, SearchFor, Searched};
 pub use commits::{Captured, Sorted};
 pub use decision::{Ask, Drafted, Weighed};
 pub use finish::{Applied, Directory, Ended, Planned, StateFile, Stock, Written};

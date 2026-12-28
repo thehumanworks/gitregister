@@ -9,6 +9,7 @@ use register_core::ledger::{Ledger, SessionState};
 use register_core::session_tree::SessionTreeProblem;
 use register_host::{Host, Layout, SnapshotFiles, StoreError};
 
+use super::pieces::in_pieces;
 use crate::import::tree::Tree;
 use crate::place::open;
 
@@ -62,22 +63,19 @@ impl View {
         self.learn_ids(host, layout, ids)
     }
 
-    /// The same, and in the same question about every session that the store has, if they are not more than one question takes. An
-    /// entry of a session says who started it, and nothing says whom it started.
+    /// The same, and about every session that the store has: an entry of a session says who started it, and nothing says whom it
+    /// started. Gives those whose entries could not be read. All the others are known then, however many there are. It fails when the
+    /// ledger itself does not answer.
     pub fn learn_all<'s>(
         &mut self,
         host: &mut impl Host,
         layout: &Layout,
         sessions: impl IntoIterator<Item = &'s SessionKey>,
-    ) -> Result<(), Fault> {
+    ) -> Result<BTreeSet<SessionId>, Fault> {
         let ids = sessions.into_iter().map(|session| session.id().clone());
-        let ids: BTreeSet<SessionId> = ids.collect();
-        let all: BTreeSet<SessionId> = self.refs.keys().cloned().chain(ids.clone()).collect();
-        if all.len() <= AT_ONCE && self.learn_ids(host, layout, all).is_ok() {
-            return Ok(());
-        }
-        // An entry of another session can be damaged, or all of them can be too much.
-        self.learn_ids(host, layout, ids)
+        let ids = self.unknown(self.refs.keys().cloned().chain(ids));
+        let damaged = in_pieces(&ids, AT_ONCE, |ids| self.ask(host, layout, ids).is_ok())?;
+        Ok(damaged.into_iter().cloned().collect())
     }
 
     fn learn_ids(
@@ -86,36 +84,48 @@ impl View {
         layout: &Layout,
         ids: impl IntoIterator<Item = SessionId>,
     ) -> Result<(), Fault> {
-        let ids: BTreeSet<SessionId> = ids
-            .into_iter()
-            .filter(|id| !self.known.contains_key(id))
-            .collect();
-        let ids: Vec<SessionId> = ids.into_iter().collect();
-        for ids in ids.chunks(AT_ONCE) {
-            let part = match &self.head {
-                Some(head) => {
-                    let part = open(host, layout).read_ledger_part(head, &[], ids);
-                    part.map_err(|_| Fault::Git)?.ledger
-                }
-                None => Ledger::new(),
-            };
-            let states = part.sessions().into_iter();
-            let mut states: BTreeMap<SessionId, SessionState> = states
-                .map(|state| (state.session().id().clone(), state))
-                .collect();
-            let number = self.parts.len();
-            for id in ids {
-                let state = states.remove(id);
-                if let Some(state) = &state
-                    && let Some(parent) = state.parent()
-                {
-                    let started = self.started.entry(parent.clone()).or_default();
-                    started.insert(state.session().clone());
-                }
-                self.known.insert(id.clone(), (number, state));
+        let ids = self.unknown(ids);
+        ids.chunks(AT_ONCE)
+            .try_for_each(|ids| self.ask(host, layout, ids))
+    }
+
+    /// Those that the ledger was not asked about, each once and sorted.
+    fn unknown(&self, ids: impl IntoIterator<Item = SessionId>) -> Vec<SessionId> {
+        let ids = ids.into_iter();
+        let ids: BTreeSet<SessionId> = ids.filter(|id| !self.known.contains_key(id)).collect();
+        ids.into_iter().collect()
+    }
+
+    /// Asks one question.
+    fn ask(
+        &mut self,
+        host: &mut impl Host,
+        layout: &Layout,
+        ids: &[SessionId],
+    ) -> Result<(), Fault> {
+        let part = match &self.head {
+            Some(head) => {
+                let part = open(host, layout).read_ledger_part(head, &[], ids);
+                part.map_err(|_| Fault::Git)?.ledger
             }
-            self.parts.push(part);
+            None => Ledger::new(),
+        };
+        let states = part.sessions().into_iter();
+        let mut states: BTreeMap<SessionId, SessionState> = states
+            .map(|state| (state.session().id().clone(), state))
+            .collect();
+        let number = self.parts.len();
+        for id in ids {
+            let state = states.remove(id);
+            if let Some(state) = &state
+                && let Some(parent) = state.parent()
+            {
+                let started = self.started.entry(parent.clone()).or_default();
+                started.insert(state.session().clone());
+            }
+            self.known.insert(id.clone(), (number, state));
         }
+        self.parts.push(part);
         Ok(())
     }
 

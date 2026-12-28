@@ -9,8 +9,8 @@ use register_core::capture::{
     Stored, is_to_be_mixed, prepare, to_compare,
 };
 use register_core::drain::round::{
-    Directory, Ended, Found, LookAt, Opening, Searched, StateFile, States, Stock, Unlisted,
-    Written, begin,
+    Directory, Ended, Found, LookAt, LookedAt, Opening, Searched, StateFile, States, Stock,
+    Unlisted, Written, begin,
 };
 use register_core::drain::{
     Carried, Content, Family, Fault, File, History, LogLine, Looked, Parsed, Reflog, Refused,
@@ -99,8 +99,10 @@ pub struct World {
     pub reads: Vec<SessionKey>,
     /// The sessions of which it was asked who started them.
     pub asked_above: Vec<SessionKey>,
-    /// Whether a round asked what the store has of the sessions whose files cannot be used.
-    pub asked_stored: bool,
+    /// How many rounds asked what the store has of the sessions whose files cannot be used.
+    pub asked_stored: usize,
+    /// Whether that question gets no answer.
+    pub is_store_silent: bool,
     /// The directories that came with each question about a session.
     pub directories: Vec<Vec<AbsolutePath>>,
     /// What each question said of a place outside.
@@ -332,10 +334,8 @@ impl World {
 
         let mut held = Held {
             had_room: folded.had_room().clone(),
-            says_what_is_stored: folded.has_commits(),
             ..Held::default()
         };
-        self.asked_stored |= held.says_what_is_stored;
         let families = self.look_at_all(folded.sessions(), &mut held);
         let captured = folded.answer(families);
         let above = captured.silent().into_iter();
@@ -417,12 +417,27 @@ impl World {
                 });
             }
         }
+        self.asked_stored += usize::from(matched.asks_store());
         let mut families = self.look_at_all(asks, &mut held);
+        for (session, family) in &mut families {
+            family.stored = self.stored(session, family);
+        }
         for (session, transcript) in places.clone() {
             let family = Box::new(families.remove(&session).unwrap());
             searched.insert(session, Searched::Found { transcript, family });
         }
-        let weighed = matched.answer(families, searched);
+        let known = matched.known().into_iter();
+        let known =
+            known.map(|(ask, family)| (ask.session.clone(), self.stored(ask.session, family)));
+        let stored = known.collect();
+        let weighed = matched.answer(match self.is_store_silent {
+            true => Err(Fault::Git),
+            false => Ok(LookedAt {
+                families,
+                searched,
+                stored,
+            }),
+        });
 
         let mut histories = BTreeMap::new();
         for ask in weighed.commits() {
@@ -722,28 +737,31 @@ impl World {
             }
             (0..relatives.left_out).for_each(|_| family.subs.leave_out());
             family.above = self.above(ask.session);
-            if held.says_what_is_stored {
-                let members = [(ask.session, &family.main)].into_iter();
-                let members = members.chain(family.subs.iter());
-                let of_no_use = members
-                    .filter(|(_, one)| matches!(one, Looked::Failed(_) | Looked::Refused(_)));
-                let mut wanted: BTreeSet<SessionKey> =
-                    of_no_use.map(|(session, _)| session.clone()).collect();
-                wanted.extend(self.below(ask.session));
-                for (session, looked) in family.subs.iter() {
-                    if !matches!(looked, Looked::Failed(_) | Looked::Refused(_)) {
-                        wanted.remove(session);
-                    }
-                }
-                for session in wanted {
-                    if let Some(facts) = self.facts_in_store(&session) {
-                        family.stored.insert(session, facts);
-                    }
-                }
-            }
+            let subs = family.subs.iter().map(|(session, _)| session);
+            let parents = subs.filter_map(|session| {
+                let state = self.ledger.session(session)?;
+                Some((session.clone(), state.parent()?.clone()))
+            });
+            family.parents = parents.collect();
             assert!(families.insert(ask.session.clone(), family).is_none());
         }
         families
+    }
+
+    /// What the store has of those of a family whose files cannot be used, or are gone.
+    fn stored(&self, main: &SessionKey, family: &Family) -> BTreeMap<SessionKey, SessionFacts> {
+        let members = [(main, &family.main)].into_iter();
+        let members: Vec<_> = members.chain(family.subs.iter()).collect();
+        let below = members.iter().flat_map(|(session, _)| self.below(session));
+        let mut wanted: BTreeSet<SessionKey> = below.collect();
+        for (session, looked) in members {
+            match matches!(looked, Looked::Failed(_) | Looked::Refused(_)) {
+                true => wanted.insert(session.clone()),
+                false => wanted.remove(session),
+            };
+        }
+        let facts = |session: SessionKey| Some((session.clone(), self.facts_in_store(&session)?));
+        wanted.into_iter().filter_map(facts).collect()
     }
 
     fn look_for(
@@ -1012,8 +1030,6 @@ fn says(text: &str, key: &str) -> Option<String> {
 struct Held {
     /// The sessions that an earlier round of the drain had room for.
     had_room: BTreeSet<SessionKey>,
-    /// Whether the round has commits, so that what the store has is asked for.
-    says_what_is_stored: bool,
     prepared: BTreeMap<SessionKey, &'static Prepared<'static>>,
     /// The answers so far.
     seen: BTreeMap<SessionKey, Looked>,

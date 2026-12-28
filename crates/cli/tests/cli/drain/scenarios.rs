@@ -250,7 +250,7 @@ fn recreated() {
 }
 
 /// Whether the ledger links the commit to the session. It asks no command, because that drains.
-fn is_linked(fixture: &Fixture, commit: &CommitId, session: &SessionKey) -> bool {
+pub fn is_linked(fixture: &Fixture, commit: &CommitId, session: &SessionKey) -> bool {
     !fixture.ledger().pair(commit, session).links().is_empty()
 }
 
@@ -530,12 +530,12 @@ impl Now {
 
 /// A session, or one with a sub-session, that has made a commit. The files are in the order of the levels, and the last one is that
 /// of the maker.
-struct Told {
-    fixture: Fixture,
-    commit: CommitId,
-    seconds: u64,
-    maker: SessionKey,
-    files: Vec<(String, String)>,
+pub struct Told {
+    pub fixture: Fixture,
+    pub commit: CommitId,
+    pub seconds: u64,
+    pub maker: SessionKey,
+    pub files: Vec<(String, String)>,
 }
 
 /// The transcript of a session says that it made a commit, and its turn has ended.
@@ -566,7 +566,7 @@ fn told_by_itself() -> Told {
 }
 
 /// The transcript of its sub-session says so, for which no event comes.
-fn told_by_a_sub_session() -> Told {
+pub fn told_by_a_sub_session() -> Told {
     let fixture = Fixture::with_store("sha1");
     let commit = fixture.commit(602, &["beds/north.txt"]);
     let first = CLAUDE_ID.chars().next().unwrap();

@@ -10,6 +10,7 @@ use register_kernel::names::LEDGER_REF;
 use super::commits::{BEGIN, commit_in, made};
 use super::rewrites::{linked, replaced};
 use super::waiting::at;
+use super::whole::{Damage, damage};
 use super::{
     CLAUDE, CLAUDE_ID, CLAUDE_SUB, CODEX, CODEX_ID, before_the_calls, claude, codex, spoke,
 };
@@ -107,6 +108,40 @@ fn while_waiting(commits: usize) -> [(usize, usize); 2] {
     let stop = spoke("/", BEGIN + 650, Phase::Stop, &codex(CODEX_ID), &elsewhere);
     fixture.queue(5000, stop);
     [idle, asked()]
+}
+
+// REQ-NFR-004, REQ-LINK-008 (ARCHITECTURE section 5.2, "Decided again"): while a commit waits, a turn that ends asks for what it asks
+// without the commit. These are the numbers of the program before it knew which sessions have no file any more. The entry of
+// another session is damaged, and the log says nothing of it: nobody asked about every session.
+#[test]
+fn a_turn_that_ends_while_a_commit_waits_asks_nothing_of_the_whole_store() {
+    let (fixture, transcript) = with_waiting(1);
+    let elsewhere = fixture.place("c/s.jsonl", CODEX);
+    let (here, codex) = (&fixture.code, codex(CODEX_ID));
+    let stop = |number, cwd: &str, session: &SessionKey, transcript: &str| {
+        let event = spoke(cwd, BEGIN + 650, Phase::Stop, session, transcript);
+        fixture.queue(number, event);
+    };
+    stop(5000, "/", &codex, &elsewhere);
+    stop(5001, here, &claude(CLAUDE_ID), &transcript);
+    fixture.drain_with(&mut at(&fixture, 700));
+    assert_eq!(fixture.ledger().sessions().len(), 2);
+    let mut found = Vec::new();
+    for (session, cwd, transcript, other) in [
+        (&codex, "/", &elsewhere, &claude(CLAUDE_ID)),
+        (&claude(CLAUDE_ID), &here[..], &transcript, &codex),
+    ] {
+        let (register, whole) = (fixture.register(), fixture.dir.at("whole"));
+        crate::copy(&register, &whole);
+        damage(&fixture, other, Damage::Words);
+        stop(5002, cwd, session, transcript);
+        let mut machine = at(&fixture, 710);
+        fixture.drain_with(&mut machine);
+        assert_eq!((fixture.queued().len(), fixture.log().as_str()), (1, ""));
+        found.push((machine.git.len(), machine.read.len(), machine.opened.len()));
+        crate::copy(&whole, &register);
+    }
+    assert_eq!(found, [(12, 8, 8), (12, 8, 8)]);
 }
 
 // REQ-NFR-004, REQ-LINK-008: between two decisions the number of the commits that wait does not matter.

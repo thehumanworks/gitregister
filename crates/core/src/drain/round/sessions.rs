@@ -110,8 +110,8 @@ impl Folded {
         self.round.carried.settled.looked()
     }
 
-    /// Whether commits are in the queue, so that the shell says what the store has of the sessions whose files cannot be used
-    /// ([`Family::stored`]).
+    /// Whether commits are in the queue, so that the shell says which sessions are above the main ones ([`Family::above`]). What the
+    /// store has of them is not asked here: while the commits only wait, nobody needs it ([`Matched::asks_store`](super::Matched::asks_store)).
     pub fn has_commits(&self) -> bool {
         !self.round.batch.commits.is_empty()
     }

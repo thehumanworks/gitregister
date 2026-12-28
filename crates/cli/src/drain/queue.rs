@@ -480,7 +480,7 @@ mod tests {
     use std::cell::RefCell;
 
     use register_core::drain::Standing;
-    use register_core::drain::round::{Opening, Searched, Written, begin};
+    use register_core::drain::round::{LookedAt, Opening, Searched, Written, begin};
     use register_core::event::{Event, Pairs, Phase, Pushed, RemoteName, Session};
     use register_core::ids::CommitId;
     use register_core::marker::Markers;
@@ -865,7 +865,10 @@ mod tests {
         let matched = matched.answer(&standing, BTreeSet::new(), &BTreeMap::new());
         let session = SessionKey::new("codex:t").unwrap();
         let searched = BTreeMap::from([(session, Searched::NotFound)]);
-        let weighed = matched.answer(BTreeMap::new(), searched);
+        let weighed = matched.answer(Ok(LookedAt {
+            searched,
+            ..LookedAt::default()
+        }));
         let (planned, _) = weighed
             .answer(&BTreeMap::new())
             .plan(None, &BTreeMap::new());

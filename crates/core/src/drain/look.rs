@@ -317,8 +317,11 @@ pub struct Family {
     /// The facts of the last capture, by session, of those whose files cannot be used, when the store has that capture as a current
     /// one: of the members that failed or were refused, and of the sessions below the main one that are not among the members, because
     /// their files are gone. A commit is judged by them (ARCHITECTURE section 5.2). They store nothing, and the event of the session
-    /// is tried again all the same. A shell needs to give them only while commits are in the queue.
+    /// is tried again all the same. A shell gives them only of the families of commits that are to be decided
+    /// ([`Matched::asks_store`](super::round::Matched::asks_store)).
     pub stored: BTreeMap<SessionKey, SessionFacts>,
+    /// Who started each of the sub-sessions, as far as the ledger says. It is for those whose transcripts say nothing.
+    pub parents: BTreeMap<SessionKey, SessionKey>,
     /// The sessions that started the main one: its parent, the parent of that one, and so on, as far as somebody knows. What is
     /// news of a session is news for the commits that these can have made as well.
     pub above: Vec<SessionKey>,
@@ -331,6 +334,7 @@ impl Family {
             main,
             subs: SubSessions::new(),
             stored: BTreeMap::new(),
+            parents: BTreeMap::new(),
             above: Vec::new(),
         }
     }
@@ -392,8 +396,10 @@ impl Family {
         line.extend(&self.above);
         let mut below = member;
         while let Some(looked) = self.subs.looked.get(below)
-            && let Some(parent) = self.facts_of(below, looked)
-            && let Some(parent) = parent.parent()
+            && let Some(parent) = match looked.facts() {
+                Some(facts) => facts.parent(),
+                None => self.parents.get(below),
+            }
             && line.insert(parent)
         {
             below = parent;

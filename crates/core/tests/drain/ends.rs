@@ -354,3 +354,27 @@ fn what_was_read_before_is_not_enough_for_a_capture() {
     let mut stored = world.trees[&key(ONE)].values();
     assert!(stored.any(|(_, transcript)| transcript == text.as_bytes()));
 }
+
+// REQ-CAPTURE-009 (ARCHITECTURE section 5.1, "A drain ends", DECISIONS D92): a transcript that could not be read had no room in that
+// round, because nobody has seen what it says. When it can be read in the next one it comes before that of an agent that writes on.
+#[test]
+fn a_transcript_that_failed_comes_before_one_that_was_read() {
+    let mut world = World::new(200);
+    world.room = Some(1);
+    for (n, one) in [(1, ONE), (2, TWO)] {
+        world.write(one, &(header(one, None) + &moment(90)));
+        world.add(n, stopped(100, one));
+    }
+    world.unreadable.insert(transcript_of(TWO));
+    let ended = world.round(Carried::default());
+    assert_eq!((left(&world), &world.reads[..]), (vec![2], &[key(ONE)][..]));
+
+    world.unreadable.clear();
+    for (n, one) in [(3, ONE), (4, TWO)] {
+        grow(&mut world, one, &moment(110));
+        world.add(n, stopped(110, one));
+    }
+    world.round(ended.carried);
+    assert_eq!(world.reads, [key(ONE), key(TWO)]);
+    assert_eq!(left(&world), [2, 3]);
+}

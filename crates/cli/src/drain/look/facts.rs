@@ -20,7 +20,7 @@ pub const MAX_FACTS: u64 = 32 * 1024 * 1024;
 impl<M: Machine> Looker<'_, '_, '_, '_, M> {
     /// The file that this clone captured the session from.
     pub fn captured_from(&self, session: &SessionKey) -> Option<AbsolutePath> {
-        AbsolutePath::new(&self.captured.get(session)?.path)
+        AbsolutePath::new(&self.captured.get(session)?.as_ref()?.path)
     }
 
     /// The facts of a current snapshot of a session whose file cannot be used. The link decision is made from what is stored
@@ -30,7 +30,9 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
         session: &SessionKey,
         directory: Option<&AbsolutePath>,
     ) -> Option<SessionFacts> {
-        let captured = self.captured.get(session).map(|one| one.snapshot.clone());
+        self.learn_captured(session);
+        let captured = self.captured.get(session).and_then(Option::as_ref);
+        let captured = captured.map(|one| one.snapshot.clone());
         let current = self.view()?.state(session)?.current();
         let captured = captured.filter(|snapshot| current.contains(snapshot));
         let snapshot = captured.or_else(|| current.first().cloned())?;

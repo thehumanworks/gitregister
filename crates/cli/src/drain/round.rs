@@ -37,6 +37,8 @@ pub struct Around<'l> {
     pub paths: RealPaths,
     /// What the rounds found out about transcripts.
     pub known: BTreeMap<SessionKey, Known>,
+    /// The sessions whose entries in the ledger could not be read, as far as this drain has told the log of them.
+    pub damaged: BTreeSet<SessionId>,
     /// When the store was made, as far as the filesystem says. Nobody writes that file again.
     pub made: Option<u64>,
 }
@@ -46,6 +48,7 @@ impl Around<'_> {
     /// are the same. The secrets of the user are compared too: both turns have them in memory. What it says of the store is
     /// asked again.
     pub fn go_on_from(&mut self, before: Around<'_>) {
+        self.damaged = before.damaged;
         let (config, earlier) = (&self.config, &before.config);
         if config.rules == earlier.rules
             && config.max_bytes == earlier.max_bytes
@@ -77,6 +80,8 @@ pub struct Did {
     /// The most bytes of transcripts that it held.
     pub held: usize,
     pub has_written: bool,
+    /// How many entries of sessions could not be read in the ledger, beside those of earlier rounds.
+    pub damaged: usize,
     /// The files of `captured/` and `facts/` that are still to be written, by their paths. With them the next drain takes a
     /// transcript for known, and nothing it says is news for a commit any more. So `tried` is written first.
     pub cache: Vec<(String, Vec<u8>)>,
@@ -174,8 +179,8 @@ pub fn run(
     let worktrees = sorted.worktrees(&standings, &here);
     let reflogs = reflogs(looker.machine, layout, worktrees);
     let matched = sorted.answer(&standings, here, &reflogs);
-    let (families, searched) = looker.candidates(&matched.sessions(), &matched.searches());
-    let weighed = matched.answer(families, searched);
+    let looked = looker.candidates(&matched);
+    let weighed = matched.answer(looked);
     let histories = histories(looker.machine, &weighed.commits());
     let drafted = weighed.answer(&histories);
 
@@ -187,6 +192,7 @@ pub fn run(
         held,
         read,
         mut seen,
+        damaged,
         ..
     } = looker;
     let (planned, plan) = drafted.plan(base, &stock);
@@ -230,9 +236,12 @@ pub fn run(
         }
     }
     let ended = applied.answer(&unwritten);
+    let told = around.damaged.len();
+    around.damaged.extend(damaged);
     let did = Did {
         held,
         has_written,
+        damaged: around.damaged.len().saturating_sub(told),
         cache,
     };
     Ok((ended, did))

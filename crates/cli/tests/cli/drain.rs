@@ -22,6 +22,7 @@ mod together;
 mod turns;
 mod unlocked;
 mod waiting;
+mod whole;
 mod withheld;
 
 use std::collections::BTreeMap;

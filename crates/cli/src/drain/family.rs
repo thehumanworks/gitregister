@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use register_core::drain::round::{LookAt, SearchFor, Searched};
+use register_core::drain::round::{LookAt, LookedAt, Matched, Searched};
 use register_core::drain::{Family, Fault, Looked, Refused, SessionFacts, SubSessions};
 use register_core::event::AbsolutePath;
 use register_core::ids::SessionKey;
@@ -59,25 +59,24 @@ impl Relatives {
 impl<M: Machine> Looker<'_, '_, '_, '_, M> {
     /// Looks at sessions, each with those that it started.
     pub fn families(&mut self, asks: &[LookAt<'_>]) -> BTreeMap<SessionKey, Family> {
-        self.families_and(asks, &[])
-    }
-
-    /// The same, and asks what the store has of `others`.
-    fn families_and(
-        &mut self,
-        asks: &[LookAt<'_>],
-        others: &[&SessionKey],
-    ) -> BTreeMap<SessionKey, Family> {
-        if asks.is_empty() && others.is_empty() {
+        if asks.is_empty() {
             return BTreeMap::new();
         }
         let relatives: Vec<Relatives> = asks.iter().map(|ask| self.relatives(ask)).collect();
-        let sessions = relatives.iter().flat_map(Relatives::sessions);
-        self.prepare(sessions.chain(others.iter().copied()));
+        self.prepare(relatives.iter().flat_map(Relatives::sessions));
+        self.look_at_all(asks, &relatives)
+    }
+
+    /// Looks at the transcripts of these families.
+    fn look_at_all(
+        &mut self,
+        asks: &[LookAt<'_>],
+        relatives: &[Relatives],
+    ) -> BTreeMap<SessionKey, Family> {
         // What is required comes first. Then the transcripts for which no round of this drain had room, of whichever family they are:
         // an agent that writes on would have the room again and again.
         let had_room = std::mem::take(&mut self.had_room);
-        let all = asks.iter().zip(&relatives);
+        let all = asks.iter().zip(relatives);
         for (ask, relatives) in all.clone().filter(|(ask, _)| ask.is_required) {
             relatives.all().for_each(|one| drop(self.member(ask, one)));
         }
@@ -92,16 +91,17 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
             .collect()
     }
 
-    /// Looks at the candidates of the commits, and for the sessions that only a marker names.
-    pub fn candidates(
-        &mut self,
-        asks: &[LookAt<'_>],
-        searches: &[SearchFor<'_>],
-    ) -> (BTreeMap<SessionKey, Family>, BTreeMap<SessionKey, Searched>) {
+    /// Looks at the candidates of the commits, and for the sessions that only a marker names, and says what the store has of those
+    /// whose files cannot be used. It fails when nobody can tell which sessions the store has.
+    pub fn candidates(&mut self, matched: &Matched<'_>) -> Result<LookedAt, Fault> {
+        if !matched.asks_store() {
+            return Ok(LookedAt::default());
+        }
+        let searches = matched.searches();
         let mut searched = BTreeMap::new();
         let mut found = Vec::new();
         let mut absent = Vec::new();
-        for search in searches {
+        for search in &searches {
             let session = search.session;
             let places = &mut self.places;
             let worktree = search.worktree.as_str();
@@ -124,8 +124,22 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
             last: search.at,
             is_required: search.is_required,
         });
-        let all: Vec<LookAt<'_>> = asks.iter().cloned().chain(of_found).collect();
-        let mut families = self.families_and(&all, &absent);
+        let all: Vec<LookAt<'_>> = matched.sessions().into_iter().chain(of_found).collect();
+        let relatives: Vec<Relatives> = all.iter().map(|ask| self.relatives(ask)).collect();
+        let sessions = relatives.iter().flat_map(Relatives::sessions);
+        let sessions = sessions.chain(absent.iter().copied());
+        let sessions: BTreeSet<&SessionKey> = sessions.collect();
+        self.learn_store(sessions.iter().copied())?;
+        self.prepare(sessions);
+        let mut families = self.look_at_all(&all, &relatives);
+        for ask in &all {
+            if let Some(family) = families.get_mut(ask.session) {
+                family.stored = self.stored(ask, family);
+            }
+        }
+        let known = matched.known().into_iter();
+        let stored = known.map(|(ask, family)| (ask.session.clone(), self.stored(&ask, family)));
+        let stored = stored.collect();
         for session in absent {
             // Somebody imported it, or another file of it was captured, and the store says enough.
             let stored = match self.stored_facts(session, None) {
@@ -146,7 +160,11 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
                 searched.insert(search.session.clone(), found);
             }
         }
-        (families, searched)
+        Ok(LookedAt {
+            families,
+            searched,
+            stored,
+        })
     }
 
     /// Finds the sessions that the one that `ask` is about started, by the places and the starts of their files.
@@ -257,7 +275,7 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
         }
         (0..relatives.left_out).for_each(|_| family.subs.leave_out());
         if self.has_commits {
-            family.stored = self.stored(ask, &family);
+            family.parents = self.parents(&family);
             family.above = self.above_main(ask, &family.main);
         }
         family
@@ -267,25 +285,30 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
     fn stored(&mut self, ask: &LookAt<'_>, family: &Family) -> BTreeMap<SessionKey, SessionFacts> {
         let is_of_no_use =
             |looked: &Looked| matches!(looked, Looked::Failed(_) | Looked::Refused(_));
+        let members = [(ask.session, &family.main)].into_iter();
+        let members: BTreeMap<&SessionKey, &Looked> = members.chain(family.subs.iter()).collect();
         let mut wanted = BTreeSet::new();
         if let Some(view) = &self.view {
-            wanted = view.below(&BTreeSet::from([ask.session]));
+            wanted = view.below(&members.keys().copied().collect());
         }
-        for (session, looked) in family.subs.iter() {
-            match is_of_no_use(looked) {
-                true => wanted.insert(session.clone()),
-                false => wanted.remove(session),
-            };
-        }
-        if is_of_no_use(&family.main) {
-            wanted.insert(ask.session.clone());
-        }
+        let of_no_use = members.iter().filter(|(_, looked)| is_of_no_use(looked));
+        wanted.extend(of_no_use.map(|(session, _)| SessionKey::clone(session)));
         let wanted = wanted.into_iter();
         let stored = wanted.filter_map(|session| {
             let facts = self.stored_facts(&session, ask.directory())?;
             Some((session, facts))
         });
         stored.collect()
+    }
+
+    /// Who started each of the sub-sessions of a family, by the ledger, which was asked about them before they were looked at.
+    fn parents(&self, family: &Family) -> BTreeMap<SessionKey, SessionKey> {
+        let subs = family.subs.iter();
+        let parents = subs.filter_map(|(session, _)| {
+            let state = self.view.as_ref()?.state(session)?;
+            Some((session.clone(), state.parent()?.clone()))
+        });
+        parents.collect()
     }
 
     /// The sessions above the main one of a family. Nearly always its transcript says that there is none.

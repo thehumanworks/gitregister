@@ -109,6 +109,11 @@ fn no_event_is_held_up() {
         world.room = Some(1 + rng.below(2));
         let mut busy: BTreeSet<String> = family.map(transcript_of).into();
         busy.retain(|place| world.transcripts.contains_key(place) && rng.below(4) > 0);
+        let write_on = |world: &mut World, at: u64| {
+            for place in &busy {
+                *world.transcripts.get_mut(place).unwrap() += &moment(at);
+            }
+        };
         let queue = world.queue.clone();
         let gives_way = rng.below(2) == 0;
         let mut to_come = rng.below(4) as u64;
@@ -124,9 +129,7 @@ fn no_event_is_held_up() {
                 let queue = &world.queue;
                 carried = carried.for_next_turn(|event| queue.contains_key(&event.to_string()));
             }
-            for place in &busy {
-                *world.transcripts.get_mut(place).unwrap() += &moment(200 + round);
-            }
+            write_on(&mut world, 200 + round);
             if to_come > 0 {
                 to_come -= 1;
                 queue_one(&mut rng, &mut world, &mut told, 100 + round, true);
@@ -155,7 +158,17 @@ fn no_event_is_held_up() {
             matches!(event, Ok(event::Parsed::Known(event)) if matches!(event.body(), Body::Commit(_)))
         };
         if !late.is_empty() && late.iter().all(is_commit) && named.any(|one| began(&one)) {
-            world.drain();
+            // The agent writes on in this one as well.
+            let mut carried = Carried::default();
+            for round in 1.. {
+                assert!(round < 100, "the drain does not end");
+                let ended = world.round(carried);
+                if !ended.more {
+                    break;
+                }
+                carried = ended.carried;
+                write_on(&mut world, 400 + round);
+            }
             return held(&world, &told).is_empty();
         }
         late.is_empty()

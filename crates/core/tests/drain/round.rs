@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use register_core::drain::round::{
-    Directory, Found, LookAt, Opening, Searched, States, Written, begin,
+    Directory, Found, LookAt, LookedAt, Opening, Searched, States, Written, begin,
 };
 use register_core::drain::{
     About, Carried, Fault, History, Kind, MAX_EVENTS, Operation, Parsed, Replacements,
@@ -98,7 +98,11 @@ fn a_round_goes_from_question_to_answer() {
     assert_eq!(searches[0].worktree, &path(HERE));
 
     let searched = [(key(ONE), Searched::NotFound)].into();
-    let weighed = matched.answer(BTreeMap::new(), searched);
+    let looked = LookedAt {
+        searched,
+        ..LookedAt::default()
+    };
+    let weighed = matched.answer(Ok(looked));
     let asks = weighed.commits();
     assert_eq!((asks.len(), asks[0].commit), (1, &id()));
     assert!(asks[0].paths.is_empty());
