@@ -1,6 +1,7 @@
 //! What is copied from the code repository is within the limits of a reader, each kind of file within its own
 //! (ARCHITECTURE section 7.2, DECISIONS D51).
 
+use register_core::hashed::Hashed;
 use register_core::ids::{CommitId, SessionKey, SnapshotId, Time};
 use register_core::plan::{Snapshot, StorePlan, Transcript, Word};
 use register_core::record::{
@@ -42,7 +43,7 @@ fn manifest(of: &SessionKey, transcript: &str) -> Manifest {
 
 /// Writes a session with one snapshot to the store, as a drain does. Gives its ref, its commit and the snapshot.
 fn capture(a: &mut Clone, of: &SessionKey, text: &str) -> (RemoteRef, CommitId, SnapshotId) {
-    let transcript = redact::replace(text, &[]).unwrap();
+    let transcript = Hashed::new(redact::replace(text, &[]).unwrap());
     let manifest = manifest(of, text);
     let snapshot = manifest.snapshot_id().clone();
     let entry = Record::new(Body::Session(manifest.entry().clone())).unwrap();
@@ -50,7 +51,7 @@ fn capture(a: &mut Clone, of: &SessionKey, text: &str) -> (RemoteRef, CommitId, 
     let mut plan = StorePlan::records(None, at, Word::Records, vec![entry]);
     let new = Snapshot {
         manifest,
-        transcript: Transcript::New(&transcript),
+        transcript: Transcript::Hashed(&transcript),
     };
     plan.replace_session(of, None, vec![new]).unwrap();
     let mut store = Store::new(&mut a.host, &a.layout, Limits::default());

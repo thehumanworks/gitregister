@@ -4,6 +4,7 @@
 mod changes;
 mod message;
 mod told;
+mod unborn;
 mod walk;
 
 use std::collections::BTreeSet;
@@ -20,6 +21,7 @@ use crate::advice;
 use crate::words::{digits, repeated};
 pub use changes::{Facts, Given, MOST_FAILURES, Question, top_paths};
 pub use message::Subject;
+pub use unborn::NO_COMMIT;
 pub use walk::Walk;
 
 /// The oldest Git that knows `GIT_NO_LAZY_FETCH`, which the host sets.
@@ -115,7 +117,8 @@ impl<'m, H: Host> Code<'m, H> {
 
     /// The one commit that `name` names.
     pub fn one(&mut self, name: &str) -> Result<Commit, String> {
-        let found = self.find(name)?.ok_or_else(|| no_commit(name))?;
+        let found = self.find(name)?;
+        let found = found.ok_or_else(|| self.refused(no_commit(name)))?;
         Ok(found.commit)
     }
 
@@ -146,7 +149,7 @@ impl<'m, H: Host> Code<'m, H> {
                     commits.extend(found);
                     is_cut |= walk.is_cut;
                 }
-                None => return Err(no_commit(name)),
+                None => return Err(self.refused(no_commit(name))),
             }
         }
         let mut seen = BTreeSet::new();
@@ -174,27 +177,27 @@ impl<'m, H: Host> Code<'m, H> {
             names.push(self.pathspec(path)?);
         }
         if is_never_asked(range) {
-            return Err(no_commit(range));
+            return Err(self.refused(no_commit(range)));
         }
-        let refused = || cannot_list(range, !names.is_empty());
+        let has_paths = !names.is_empty();
         let most = format!("--max-count={}", limit.saturating_add(1));
         let options = [&most, "--no-commit-header", ONLY_ID];
         let listed = self.rev_list(&options, range, &names)?;
-        let commits = ids(&listed.ok_or_else(refused)?)?;
+        let listed = listed.ok_or_else(|| self.refused(cannot_list(range, has_paths)))?;
+        let commits = ids(&listed)?;
         let ends = self.ends(range)?;
         // Nothing is listed for a range without a name, such as the parents of the first commit.
         if ends.is_empty() && !commits.is_empty() {
             return Err(not_understood("rev-parse"));
         }
         if self.commits_of(&ends)?.is_none() {
-            return Err(no_commit(range));
+            return Err(self.refused(no_commit(range)));
         }
         if commits.len() <= limit {
             return Ok(Ok(commits));
         }
-        let count = self
-            .rev_list(&["--count"], range, &names)?
-            .ok_or_else(refused)?;
+        let count = self.rev_list(&["--count"], range, &names)?;
+        let count = count.ok_or_else(|| self.refused(cannot_list(range, has_paths)))?;
         let count = String::from_utf8_lossy(&count).trim_end().parse();
         let count = count.map_err(|_| not_understood("rev-list"))?;
         Ok(Err(count))

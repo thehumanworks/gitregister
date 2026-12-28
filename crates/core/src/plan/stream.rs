@@ -89,7 +89,6 @@ fn write_session(stream: &mut Stream, commit: &SessionCommit<'_>) {
     for (path, file) in &commit.files {
         match file {
             File::Own(bytes) => stream.file(path, bytes),
-            File::Transcript(Transcript::New(redacted)) => stream.file(path, redacted.as_bytes()),
             File::Transcript(Transcript::Hashed(hashed)) => stream.file(path, hashed.as_bytes()),
             File::Transcript(Transcript::Kept(blob)) => {
                 stream.line(&format!("M 100644 {} {path}", blob.as_str()));

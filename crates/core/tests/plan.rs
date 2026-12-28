@@ -6,6 +6,7 @@ mod support;
 use std::collections::{BTreeMap, BTreeSet};
 
 use register_core::event::RemoteName;
+use register_core::hashed::Hashed;
 use register_core::ids::{CommitId, SessionId, SessionKey, Time};
 use register_core::json::{self, Json, Limits};
 use register_core::ledger::{Content, Leaf, Ledger, MODE_FILE};
@@ -19,7 +20,7 @@ use register_core::record::{
 };
 use register_core::session_tree::{MAX_SNAPSHOTS, SessionTree, SessionTreeProblem};
 use register_kernel::names::{LEDGER_FORMAT, SESSION_FORMAT};
-use register_kernel::redact::{self, Redacted};
+use register_kernel::redact;
 use register_kernel::sha256::hex_digest;
 use support::{Rng, check};
 
@@ -41,8 +42,8 @@ fn run() -> Run {
     Run::new(12, 34, 5)
 }
 
-fn redacted(text: &str) -> Redacted {
-    redact::replace(text, &[]).unwrap()
+fn redacted(text: &str) -> Hashed {
+    Hashed::new(redact::replace(text, &[]).unwrap())
 }
 
 fn link(commit: char, seconds: u64) -> Record {
@@ -88,10 +89,10 @@ fn manifest(session: &str, ended: u64, transcript: &str) -> Manifest {
     Manifest::new(body.unwrap(), None).unwrap()
 }
 
-fn new_snapshot<'a>(session: &str, ended: u64, transcript: &'a Redacted) -> Snapshot<'a> {
+fn new_snapshot<'a>(session: &str, ended: u64, transcript: &'a Hashed) -> Snapshot<'a> {
     Snapshot {
-        manifest: manifest(session, ended, transcript.as_str()),
-        transcript: Transcript::New(transcript),
+        manifest: manifest(session, ended, transcript.text().as_str()),
+        transcript: Transcript::Hashed(transcript),
     }
 }
 
@@ -308,7 +309,7 @@ fn a_session_is_one_commit_without_a_parent() {
         },
         new_snapshot("codex:a", AT, &new),
     ];
-    let new_manifest = manifest("codex:a", AT, new.as_str());
+    let new_manifest = manifest("codex:a", AT, new.text().as_str());
     let mut plan = StorePlan::records(Some(id('1')), at(AT), Word::Records, []);
     assert!(plan.is_empty());
     plan.replace_session(&key("codex:a"), Some(id('3')), snapshots)
@@ -379,7 +380,7 @@ fn a_session_commit_says_what_the_vectors_say() {
                 .filter(|one| text(one, "path").ends_with(end));
             of_kind.map(|one| text(one, "text")).collect()
         };
-        let transcripts: Vec<Redacted> = content("/transcript")
+        let transcripts: Vec<Hashed> = content("/transcript")
             .iter()
             .map(|text| redacted(text))
             .collect();
@@ -388,7 +389,7 @@ fn a_session_commit_says_what_the_vectors_say() {
             .zip(&transcripts)
             .map(|(manifest, transcript)| Snapshot {
                 manifest: Manifest::parse(manifest.as_bytes()).unwrap(),
-                transcript: Transcript::New(transcript),
+                transcript: Transcript::Hashed(transcript),
             });
         let mut plan = StorePlan::records(None, at(AT), Word::Records, []);
         plan.replace_session(&key(&text(case, "session")), None, snapshots.collect())
@@ -415,7 +416,7 @@ fn a_session_that_is_not_valid_is_not_planned() {
     };
     let good = new_snapshot("codex:a", AT, &one);
     let wrong = Snapshot {
-        transcript: Transcript::New(&other),
+        transcript: Transcript::Hashed(&other),
         ..good.clone()
     };
     assert_eq!(problem("codex:a", vec![wrong]), SessionTreeProblem::Hash);
@@ -660,7 +661,7 @@ fn a_session_that_is_done_already_is_checked_by_the_transaction() {
 // REQ-CAPTURE-005: FORMATS section 4. What is written can be read.
 #[test]
 fn a_session_with_more_snapshots_than_a_reader_takes_is_not_planned() {
-    let texts: Vec<Redacted> = (0..=MAX_SNAPSHOTS)
+    let texts: Vec<Hashed> = (0..=MAX_SNAPSHOTS)
         .map(|number| redacted(&number.to_string()))
         .collect();
     let snapshots: Vec<Snapshot<'_>> = texts
@@ -862,7 +863,7 @@ fn no_content_can_change_what_a_stream_means() {
             .collect(),
     };
     check(3000, 12, generate, |input| {
-        let texts: Vec<Vec<Redacted>> = input
+        let texts: Vec<Vec<Hashed>> = input
             .transcripts
             .iter()
             .map(|texts| texts.iter().map(|text| redacted(text)).collect())

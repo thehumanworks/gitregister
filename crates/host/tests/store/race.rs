@@ -184,7 +184,7 @@ fn a_session_that_moves_during_the_write_stops_the_ledger() {
             let second = move || {
                 let mut host = host(&code);
                 let mut plan = adding(base, vec![]);
-                let transcript = Transcript::New(&text);
+                let transcript = Transcript::Hashed(&text);
                 let one = Snapshot {
                     manifest,
                     transcript,

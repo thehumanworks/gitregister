@@ -331,7 +331,7 @@ pub fn stored_as(format: &str, content: &str) -> Fixture {
     let mut plan = make::adding(None, vec![make::entry(&manifest)]);
     let snapshot = Snapshot {
         manifest,
-        transcript: Transcript::New(&content),
+        transcript: Transcript::Hashed(&content),
     };
     plan.replace_session(&key(), None, vec![snapshot]).unwrap();
     let (mut host, layout) = (real(&fixture.code), fixture.layout());
