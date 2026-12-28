@@ -11,8 +11,11 @@ use register_core::written::{Block, Call, Wanted};
 use register_host::Output;
 
 use crate::machines::watched;
+use crate::plant::{point, session_commit};
 use crate::random::{Rng, check};
 use crate::recorded::key;
+use crate::sync::session_name;
+use crate::transcript::world::{captured, kept_as};
 use crate::{Fixture, copy, git, real, run_on, write};
 
 const KEY: &str = "my-agent:run_42";
@@ -91,6 +94,42 @@ fn git_blames_once() {
         assert_eq!(blames.len(), 1);
         assert!(blames[0].contains(range), "{}", blames[0]);
     }
+}
+
+// REQ-QUERY-004, REQ-SYNC-007, ARCHITECTURE section 5.5: a transcript that came from a remote is read like one that was captured here,
+// also beside a damaged one of this clone. What is said without a whole one stays what it is.
+#[test]
+fn a_transcript_that_came_from_a_remote_is_read() {
+    let (fixture, _) = fixture();
+    fixture.imported(&wrote(KEY, "", ""));
+    fixture.ok(&["link", "HEAD", KEY]);
+    let exact = ask(&fixture);
+    assert_eq!(exact.1, format!("exact {KEY}"));
+
+    let (store, own, theirs) = (fixture.store(), session_name(KEY), kept_as("origin", KEY));
+    let remove = |name: &str| git(&store, &["update-ref", "-d", name]);
+    let whole = git(&store, &["rev-parse", &own]);
+    let (manifest, bytes) = captured(&fixture, KEY);
+    point(&store, &theirs, whole.trim());
+    remove(&own);
+    assert_eq!(ask(&fixture), exact);
+
+    // Of the same size, so that only who reads it sees that it is another one.
+    let other = String::from_utf8(bytes)
+        .unwrap()
+        .replacen(LINE, &LINE.to_uppercase(), 1);
+    let damaged = session_commit(&store, &manifest, other.as_bytes());
+    assert_eq!(ask(&fixture), exact);
+
+    remove(&theirs);
+    let of_own = ask(&fixture);
+    assert_eq!(of_own.1, "unavailable damaged");
+    point(&store, &theirs, damaged.as_str());
+    remove(&own);
+    assert_eq!(ask(&fixture), of_own);
+
+    remove(&theirs);
+    assert_eq!(ask(&fixture).1, "unavailable transcript not here");
 }
 
 // REQ-QUERY-004, DECISIONS D79, ARCHITECTURE sections 5.7 and 7.1: Git is asked once which files the commit has, for the paths

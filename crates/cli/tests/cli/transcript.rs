@@ -9,7 +9,8 @@ mod said;
 mod schedules;
 mod served;
 mod steps;
-mod world;
+mod undone;
+pub mod world;
 
 use std::cell::Cell;
 use std::ffi::OsString;

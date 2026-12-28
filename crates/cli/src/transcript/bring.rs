@@ -32,20 +32,20 @@ pub(super) struct Bringing<'a> {
     pub program: &'a str,
 }
 
-/// What came of it. Whether the clone has what it lacks now is another question.
-pub(super) struct Brought {
-    /// What the remote answered, for the case that this is not enough. None of it is what Git or the remote said.
-    pub words: String,
-    /// What Git or the remote said, line by line. It comes from outside: it is for standard error alone.
+/// What is to be said beside the answer, whatever comes of the transcript, from all remotes that were asked.
+#[derive(Default)]
+pub(super) struct Told {
+    /// What the remotes answered from which it did not come, a sentence each.
+    pub said: Vec<String>,
+    /// What Git or a remote said, line by line. It comes from outside: it is for standard error alone.
     pub git: Vec<String>,
     /// What a person should know, a sentence each.
     pub notes: Vec<String>,
-    /// Why something that was fetched and is not kept may still be in the store.
-    pub left: Vec<String>,
-    /// Whether tombstones came with the ledger of the remote.
+    /// Why something that was fetched and is not kept may still be in the store. A removal is of the whole store, so the last one
+    /// decides.
+    pub left: Option<String>,
+    /// Whether tombstones came with the ledger of a remote.
     pub has_tombstones: bool,
-    /// Whether the session was not fetched because the file system has no locks.
-    pub is_without_locks: bool,
 }
 
 /// How a try ended.
@@ -85,7 +85,7 @@ struct Known {
 
 const NO_REF: &str = "no such ref.";
 
-impl Brought {
+impl Told {
     /// Passes on what Git said, and gives the words of gitregister.
     fn failed(&mut self, failure: Failure) -> String {
         self.git.extend(failure.git);
@@ -93,28 +93,15 @@ impl Brought {
     }
 }
 
-/// Asks one remote for the session. The error is about this clone, and no other remote would change it.
-pub(super) fn bring(machine: &mut impl Machine, asked: &Bringing<'_>) -> Result<Brought, String> {
-    let mut brought = Brought {
-        words: String::new(),
-        git: Vec::new(),
-        notes: Vec::new(),
-        left: Vec::new(),
-        has_tombstones: false,
-        is_without_locks: false,
-    };
-    match asked.bring(machine, &mut brought) {
-        Ok(words) => Ok(Brought { words, ..brought }),
-        // What was left behind is said with it.
-        Err(problem) => {
-            let all: Vec<String> = [problem].into_iter().chain(brought.left).collect();
-            Err(all.join(" "))
-        }
-    }
-}
-
 impl Bringing<'_> {
-    fn bring(&self, machine: &mut impl Machine, brought: &mut Brought) -> Result<String, String> {
+    /// Asks one remote for the session. Gives what the remote answered, for the case that the clone still lacks something, in words
+    /// of gitregister alone, or none when nothing was fetched because the file system has no locks. The error is about this
+    /// clone, and no other remote would change it.
+    pub(super) fn bring(
+        &self,
+        machine: &mut impl Machine,
+        told: &mut Told,
+    ) -> Result<Option<String>, String> {
         let asked = Asked {
             accept: false,
             with_heads: false,
@@ -126,17 +113,17 @@ impl Bringing<'_> {
         };
         let steps = match Steps::begin(machine, self.layout, self.remote, &asked) {
             Ok(steps) => steps,
-            Err(stop) => return Ok(brought.failed(of_stop(stop))),
+            Err(stop) => return Ok(Some(told.failed(of_stop(stop)))),
         };
         let Some(name) = RemoteRef::session(self.session.id()) else {
-            return Ok(NO_REF.to_string());
+            return Ok(Some(NO_REF.to_string()));
         };
         let mut undescribed = None;
         for _ in 0..TRIES {
             // The look at the ledger and that at the session are one.
             let first = match steps.look(machine, &name) {
                 Ok(looked) => looked,
-                Err(stop) => return Ok(brought.failed(of_stop(stop))),
+                Err(stop) => return Ok(Some(told.failed(of_stop(stop)))),
             };
             let lock = take_lock(machine, self.layout, self.program)?;
             let holding = Holding {
@@ -146,27 +133,26 @@ impl Bringing<'_> {
             };
             // Without locks a purge could run whole between the question for it and the fetch (DECISIONS D93).
             let held = (lock != Locked::Unsupported)
-                .then(|| self.try_once(machine, &holding, &first, undescribed.as_ref(), brought));
+                .then(|| self.try_once(machine, &holding, &first, undescribed.as_ref(), told));
             // The system releases it when this program ends, if this fails.
             let _ = machine.unlock(&self.layout.lock());
             let Some(held) = held else {
-                brought.is_without_locks = true;
-                return Ok(String::new());
+                return Ok(None);
             };
             undescribed = None;
             match held? {
-                Held::Kept { words, .. } => return Ok(words.to_string()),
-                Held::NoRef => return Ok(NO_REF.to_string()),
-                Held::Purged => return Ok("the session was purged.".to_string()),
+                Held::Kept { words, .. } => return Ok(Some(words.to_string())),
+                Held::NoRef => return Ok(Some(NO_REF.to_string())),
+                Held::Purged => return Ok(Some("the session was purged.".to_string())),
                 Held::Moved => {}
                 Held::NotDescribed(look, why) => undescribed = Some((look, why)),
-                Held::Refused(why) => return Ok(refusal(why)),
-                Held::Failed(failure) => return Ok(brought.failed(failure)),
+                Held::Refused(why) => return Ok(Some(refusal(why))),
+                Held::Failed(failure) => return Ok(Some(told.failed(failure))),
             }
         }
-        Ok(format!(
+        Ok(Some(format!(
             "it was changed by others at each of {TRIES} tries. Run the command again."
-        ))
+        )))
     }
 
     /// What follows the first look, in one hold of the lock. The ledger of the look is taken in, and then this clone's ledger is
@@ -178,11 +164,11 @@ impl Bringing<'_> {
         holding: &Holding<'_>,
         first: &Looked,
         undescribed: Option<&(Look, Refused)>,
-        brought: &mut Brought,
+        told: &mut Told,
     ) -> Result<Held, String> {
-        if let Some(held) = self.take_ledger(machine, holding, first, brought) {
+        if let Some(held) = self.take_ledger(machine, holding, first, told) {
             // The fetch of its ledger failed, or brought one that is not accepted.
-            brought.left.extend(self.remove(machine, holding.lock));
+            told.left = self.remove(machine, holding.lock);
             return Ok(held);
         }
         let Some(look) = look_of(first, holding.name) else {
@@ -200,7 +186,7 @@ impl Bringing<'_> {
             "the clock of this machine is wrong, and the time has to be noted. Set it right, then run the command again."
                 .to_string()
         })?;
-        let held = self.fetch_and_keep(machine, holding, look, (&mut known, at), brought);
+        let held = self.fetch_and_keep(machine, holding, look, (&mut known, at), told);
         let is_all_kept = matches!(
             held,
             Ok(Held::Kept {
@@ -211,9 +197,9 @@ impl Bringing<'_> {
         let state = known.ledger.session(self.session);
         let is_scrubbed = state.is_some_and(|state| !state.scrubbed().is_empty());
         // No redaction of this clone has seen what no ref leads to. For a session with a scrubbed snapshot it is done in any case,
-        // because Git can have brought more than the ref leads to (DECISIONS D77).
-        if !is_all_kept || is_scrubbed {
-            brought.left.extend(self.remove(machine, holding.lock));
+        // because Git can have brought more than the ref leads to (DECISIONS D77). What an earlier removal left is tried again.
+        if !is_all_kept || is_scrubbed || told.left.is_some() {
+            told.left = self.remove(machine, holding.lock);
         }
         held
     }
@@ -224,13 +210,13 @@ impl Bringing<'_> {
         machine: &mut impl Machine,
         holding: &Holding<'_>,
         looked: &Looked,
-        brought: &mut Brought,
+        told: &mut Told,
     ) -> Option<Held> {
         match holding.steps.take(machine, looked, holding.lock) {
             Ok(Some(done)) => {
                 if let Some(merge) = done.merge {
-                    brought.has_tombstones |= merge.arrived.tombstones > 0;
-                    brought.notes.extend(merge.notes);
+                    told.has_tombstones |= merge.arrived.tombstones > 0;
+                    told.notes.extend(merge.notes);
                 }
                 None
             }
@@ -267,7 +253,7 @@ impl Bringing<'_> {
         holding: &Holding<'_>,
         look: Look,
         (known, at): (&mut Known, Time),
-        brought: &mut Brought,
+        told: &mut Told,
     ) -> Result<Held, String> {
         let limits = Limits {
             transcript_bytes: self.max_bytes,
@@ -291,7 +277,7 @@ impl Bringing<'_> {
                 };
                 is_same = last == look;
                 if !is_same {
-                    if let Some(held) = self.take_ledger(machine, holding, &second, brought) {
+                    if let Some(held) = self.take_ledger(machine, holding, &second, told) {
                         return Ok(held);
                     }
                     *known = self.known(machine)?;
@@ -388,8 +374,7 @@ impl Bringing<'_> {
             Err(error) => advice::of_store(&error, self.program),
         };
         Some(format!(
-            "what was fetched from {} and is not kept may still be in the store of this clone: {why}",
-            self.remote.as_str()
+            "This clone's store could not be cleaned, so what was fetched and is not kept may still be in the store: {why}"
         ))
     }
 }

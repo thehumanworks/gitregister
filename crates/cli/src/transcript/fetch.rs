@@ -6,7 +6,7 @@ use register_core::ids::SessionKey;
 use register_core::sync::demand::order;
 use register_host::{Layout, LedgerPart, Locked};
 
-use super::bring::{Bringing, bring};
+use super::bring::{Bringing, Told};
 use super::missing::{elsewhere, nobody_asked, not_got, without_locks};
 use super::{Asked, Lacks, find};
 use crate::machine::Machine;
@@ -69,79 +69,79 @@ pub(super) fn fetch(
     machine: &mut impl Machine,
     layout: &Layout,
     asked: &Asked<'_>,
-    mut lacks: Lacks,
+    lacks: Lacks,
     program: &str,
 ) -> Result<Answer, String> {
-    let remotes = order(remotes(machine, layout, &lacks.session, program)?);
+    let mut told = Told::default();
+    let answer = ask(machine, layout, asked, lacks, &mut told, program);
+    // Nothing more is said of a register that went meanwhile.
+    still_there(machine, program)?;
+    let mut answer = answer.unwrap_or_else(Answer::failed);
+    // What the command could not do beside that. It is said whatever came of the transcript, and the command did not end well.
+    let mut undone: Vec<String> = answer.problem.take().into_iter().chain(told.left).collect();
+    if told.has_tombstones {
+        // A purge that came with the ledger of a remote is this clone's to finish too.
+        let mut of_purges = Answer::done(Vec::new());
+        let looked = left::tell(machine, layout, Vec::new(), &mut of_purges, program);
+        undone.extend(of_purges.notes);
+        undone.extend(looked.err());
+    }
+    if !undone.is_empty() {
+        answer.status = Status::Failed;
+        answer.problem = Some(undone.join(" "));
+    }
+    answer.notes = [told.said, told.notes, answer.notes].concat();
+    answer.git = told.git;
+    Ok(answer)
+}
+
+fn ask(
+    machine: &mut impl Machine,
+    layout: &Layout,
+    asked: &Asked<'_>,
+    mut lacks: Lacks,
+    told: &mut Told,
+    program: &str,
+) -> Result<Answer, String> {
+    let session = lacks.session.clone();
+    let remotes = order(remotes(machine, layout, &session, program)?);
     if remotes.is_empty() {
-        let missing = nobody_asked(&lacks, program);
-        return Ok(missing.answer(&lacks.session));
+        return Ok(nobody_asked(&lacks, program).answer(&session));
     }
     let lock = take_lock(machine, layout, program)?;
     // The system releases it when this program ends, if this fails.
     let _ = machine.unlock(&layout.lock());
     if lock == Locked::Unsupported {
-        return Ok(without_locks(&lacks, program).answer(&lacks.session));
+        return Ok(without_locks(&lacks, program).answer(&session));
     }
     let config = config::read(machine).map_err(|error| advice::of_config(&error, program))?;
-    let mut said = Vec::new();
-    // What the command could not do beside that. It is said whatever comes of the transcript, and the command did not end well.
-    let mut undone = Vec::new();
-    let mut notes = Vec::new();
-    let mut git = Vec::new();
-    let mut is_without_locks = false;
-    let mut answer = None;
+    // A ledger that comes can have another session with the digits that were given.
+    let asked = Asked {
+        session: session.as_str(),
+        ..*asked
+    };
     for remote in &remotes {
         let bringing = Bringing {
             layout,
             remote,
-            session: &lacks.session,
+            session: &session,
             max_bytes: config.max_bytes as u64,
             program,
         };
-        let brought = bring(machine, &bringing);
+        let brought = bringing.bring(machine, told);
         // Nothing more is asked for a register that went meanwhile.
         still_there(machine, program)?;
-        let brought = brought?;
-        notes.extend(brought.notes);
-        undone.extend(brought.left);
-        git.extend(brought.git);
-        if brought.has_tombstones {
-            // A purge that came with the ledger of the remote is this clone's to finish too.
-            let mut told = Answer::done(Vec::new());
-            left::tell(machine, layout, Vec::new(), &mut told, program)?;
-            undone.extend(told.notes);
-        }
-        is_without_locks = brought.is_without_locks;
-        if is_without_locks {
-            break;
-        }
-        let found = find(machine, layout, asked, program)?;
+        let Some(words) = brought? else {
+            return Ok(without_locks(&lacks, program).answer(&session));
+        };
+        let found = find(machine, layout, &asked, program)?;
         match found.lacks {
             Some(still) => lacks = still,
-            None => {
-                answer = Some(found.answer);
-                break;
-            }
+            None => return Ok(found.answer),
         }
-        said.push(format!("{}: {}", remote.as_str(), brought.words));
+        told.said.push(format!("{}: {words}", remote.as_str()));
     }
-    let mut answer = match answer {
-        Some(answer) => {
-            // Who served it is not all there is to say.
-            notes.splice(0..0, said);
-            answer
-        }
-        None if is_without_locks => without_locks(&lacks, program).answer(&lacks.session),
-        None => not_got(&lacks, &said, program).answer(&lacks.session),
-    };
-    if !undone.is_empty() {
-        answer.status = Status::Failed;
-    }
-    undone.dedup();
-    notes.extend(undone);
-    notes.append(&mut answer.notes);
-    answer.notes = notes;
-    answer.git = git;
-    Ok(answer)
+    // They are a part of the answer then.
+    let said = std::mem::take(&mut told.said);
+    Ok(not_got(&lacks, &said, program).answer(&session))
 }
