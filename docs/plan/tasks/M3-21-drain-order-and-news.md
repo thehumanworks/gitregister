@@ -24,7 +24,7 @@ Your choice: names, where the notes live, how the shell is told.
 `verification/models/drain/Drain.tla`, six configurations (`verification/models.txt`). The table "The whole table for packet M3-21" in `docs/plan/reports/MODEL-drain.md` is part of this packet: each promise, its scenarios and what its property test carries, with the two rows that round 5b changed on top. Property tests, marked `// model: Drain.<promise> (<scenario>)`: `no_link_is_overlooked` and `no_event_is_held_up` (new); `two_drains_that_take_turns_decide_every_event` without its limit; `every_event_is_decided_by_some_drain` without its exception (commits in two worktrees, a marker that names a sub-session, a rebase in one of the two). In `crates/core/tests/drain/properties.rs`: the exception in `is_awaited` goes, `is_looked_at` asks the markers of every commit in the queue, `note()` notes the whole family. Scenario tests in `crates/cli/tests/cli/drain/scenarios.rs`: `news_elsewhere`, `news_meanwhile`, `held_up`, `held_behind`, `vanishes`, `sub_vanishes`, `taken`, `appears`, `newer`. `late_starts` changes: the sub-agent writes on and a commit comes in each round; say the old and the new numbers. If the code needs a step that the model does not have, stop and report (D66).
 
 ## Files
-May create or change: `crates/core/src/drain/**`, `crates/core/tests/drain/**`, `crates/cli/src/drain.rs`, `crates/cli/src/drain/**`, `crates/cli/tests/cli/drain.rs`, `crates/cli/tests/cli/drain/**`, `tests/e2e/tests/drain_ends.rs` (a case more, no changed expectation), `docs/plan/reports/M3-21-drain-order-and-news.md`.
+May create or change: `crates/cli/src/status.rs`, `crates/cli/src/status/**` and its tests (round 2, point 9), `crates/core/src/drain/**`, `crates/core/tests/drain/**`, `crates/cli/src/drain.rs`, `crates/cli/src/drain/**`, `crates/cli/tests/cli/drain.rs`, `crates/cli/tests/cli/drain/**`, `tests/e2e/tests/drain_ends.rs` (a case more, no changed expectation), `docs/plan/reports/M3-21-drain-order-and-news.md`.
 Must not change: the specification, the models, `crates/cli/src/place.rs`, the room of a round (`MAX_HELD`), any existing expectation without naming it and its reason in the report.
 
 ## Acceptance
@@ -47,6 +47,8 @@ Must not change: the specification, the models, `crates/cli/src/place.rs`, the r
 6. *A sub-session that is gone and has an event of its own* (`SubGone`): step 8.
 7. *A session that only a marker names, with neither file* (`UnwrittenFound`; ARCHITECTURE 5.1 says it already): step 9.
 8. *A session that the marker of another commit of the same round names*: step 10. The model gets this rule first; begin it only when the lead says that the model has it.
+
+9. *It is not silent* (the architect, 2026-12-28): a session whose state file cannot be written has one line in the log for each drain, and `status` says beside the waiting events how many wait for this reason, also in `--json`.
 
 Tests of part 2: every row of the table "Property tests" in that report, with the change of `world.rs` that it asks for. An exception that the table takes away goes; none gets wider.
 
