@@ -18,11 +18,13 @@ use register_core::sync::transport::{Ask, RemoteRef, Seen};
 use register_core::sync::{Trusted, arrived, cut_words, new_conflicts};
 use register_host::transport::{Fetched, Transport, Wanted};
 use register_host::{Applied, Damage, Earlier, HostError, Layout, Locked, Store, StoreError};
+use register_kernel::names::FORMAT_PATH;
 
 use super::letters;
 pub use super::received::{Asked, Merge, Outcome, Received};
 use super::state::{Files, Name};
-use super::stop::{NOT_VALID, Stop, invalid, not_valid};
+pub use super::stop::Stop;
+use super::stop::{NOT_VALID, invalid, not_valid};
 use super::taken::{Arriving, Merging};
 use crate::advice;
 use crate::machine::Machine;
@@ -34,6 +36,9 @@ const LOOKS: usize = 5;
 
 /// How often the merge is planned, when other writers without a lock move the ledger meanwhile.
 const TRIES: usize = 3;
+
+/// What stands in a message for a file in the ledger of a remote. Whoever wrote the ledger chose its name (DECISIONS D93).
+const ONE_FILE: &str = "one of its files";
 
 /// What this clone knows of the ledger of a remote.
 #[derive(Clone, PartialEq, Eq)]
@@ -107,10 +112,61 @@ fn scrubs_any(ledger: &Ledger) -> bool {
 }
 
 /// What came of the receiving half when nothing stopped it.
-struct Done {
+pub struct Done {
     outcome: Outcome,
-    merge: Option<Merge>,
+    pub merge: Option<Merge>,
     is_accepted: bool,
+}
+
+/// The same half for a caller that asks for one ref more in each look, and that has the lock of the store when it takes what the
+/// look saw: `transcript --fetch`, which looks at a remote again in the hold in which it fetched (DECISIONS D93 point 5).
+pub struct Steps<'a>(Run<'a>);
+
+/// What one look saw, and what this clone knew of the remote just before it.
+pub struct Looked {
+    before: Known,
+    pub seen: Seen,
+}
+
+impl<'a> Steps<'a> {
+    /// What comes before the first look. The caller does not have the lock.
+    pub fn begin(
+        machine: &mut impl Machine,
+        layout: &'a Layout,
+        remote: &'a RemoteName,
+        asked: &'a Asked<'a>,
+    ) -> Result<Steps<'a>, Stop> {
+        let files = Files::find(machine, layout, remote);
+        let files = files.map_err(|error| {
+            let problem = advice::of_host(&error, asked.program);
+            Stop::for_now(Outcome::Incomplete, problem)
+        })?;
+        let run = Run {
+            layout,
+            remote,
+            files,
+            asked,
+        };
+        run.begin(machine)?;
+        Ok(Steps(run))
+    }
+
+    /// Step 1, for the ledger and for `also` in one answer.
+    pub fn look(&self, machine: &mut impl Machine, also: &RemoteRef) -> Result<Looked, Stop> {
+        let asks = [Ask::Ref(RemoteRef::ledger()), Ask::Ref(also.clone())];
+        let (before, seen) = self.0.look(machine, &asks)?;
+        Ok(Looked { before, seen })
+    }
+
+    /// Steps 2 to 4 for that look, in a hold of the lock that the caller has. None when the look was too early.
+    pub fn take(
+        &self,
+        machine: &mut impl Machine,
+        looked: &Looked,
+        lock: Locked,
+    ) -> Result<Option<Done>, Stop> {
+        self.0.take(machine, &looked.before, &looked.seen, lock)
+    }
 }
 
 /// One remote in one command.
@@ -122,7 +178,8 @@ pub(super) struct Run<'a> {
 }
 
 impl Run<'_> {
-    fn receive<M: Machine>(&self, machine: &mut M, seen: &mut Seen) -> Result<Done, Stop> {
+    /// What comes before the first look.
+    fn begin(&self, machine: &mut impl Machine) -> Result<(), Stop> {
         if let Some(path) = self.files.of_other() {
             // That another remote has that name is said by the look at the settings.
             let place = Transport::new(machine, self.layout).remote(self.remote);
@@ -135,34 +192,58 @@ impl Run<'_> {
             let problem = advice::of_link(&link);
             return Err(Stop::for_now(Outcome::Incomplete, problem));
         }
-        let mut asks = vec![Ask::Ref(RemoteRef::ledger())];
-        asks.extend(self.asked.with_heads.then_some(Ask::Heads));
-        asks.extend(self.asked.with_sessions.then_some(Ask::Sessions));
         if !self.asked.is_dry {
             self.follow_letters(machine)?;
         }
+        Ok(())
+    }
+
+    /// Step 1. What this clone knows of the remote is read before the look.
+    fn look(&self, machine: &mut impl Machine, asks: &[Ask]) -> Result<(Known, Seen), Stop> {
+        let kept = self
+            .asked
+            .before
+            .and_then(|before| before.kept(self.remote));
+        let before = match kept {
+            Some(kept) => Known {
+                file: self.trusted(machine)?,
+                kept,
+            },
+            None => self.known(machine)?,
+        };
+        let looked = Transport::new(machine, self.layout).look(self.remote, asks);
+        let seen = looked.map_err(|error| self.of_transport(error))?;
+        Ok((before, seen))
+    }
+
+    /// Steps 2 to 4, with the lock, and the note about a remote that is not done.
+    fn take<M: Machine>(
+        &self,
+        machine: &mut M,
+        before: &Known,
+        seen: &Seen,
+        lock: Locked,
+    ) -> Result<Option<Done>, Stop> {
+        let ended = self.locked(machine, before, seen, lock);
+        if let Err(stop) = &ended
+            && !self.asked.is_dry
+        {
+            self.remember(machine, stop);
+        }
+        ended
+    }
+
+    fn receive<M: Machine>(&self, machine: &mut M, seen: &mut Seen) -> Result<Done, Stop> {
+        self.begin(machine)?;
+        let mut asks = vec![Ask::Ref(RemoteRef::ledger())];
+        asks.extend(self.asked.with_heads.then_some(Ask::Heads));
+        asks.extend(self.asked.with_sessions.then_some(Ask::Sessions));
         let path = self.layout.lock();
         for _ in 0..LOOKS {
-            let kept = self
-                .asked
-                .before
-                .and_then(|before| before.kept(self.remote));
-            let before = match kept {
-                Some(kept) => Known {
-                    file: self.trusted(machine)?,
-                    kept,
-                },
-                None => self.known(machine)?,
-            };
-            let looked = Transport::new(machine, self.layout).look(self.remote, &asks);
-            *seen = looked.map_err(|error| self.of_transport(error))?;
+            let (before, now) = self.look(machine, &asks)?;
+            *seen = now;
             let lock = self.lock(machine)?;
-            let ended = self.locked(machine, &before, seen, lock);
-            if let Err(stop) = &ended
-                && !self.asked.is_dry
-            {
-                self.remember(machine, stop);
-            }
+            let ended = self.take(machine, &before, seen, lock);
             // The system releases it when this program ends, if this fails.
             let _ = machine.unlock(&path);
             if let Some(done) = ended? {
@@ -448,9 +529,8 @@ impl Run<'_> {
         Ok(match history.problems().first().first() {
             None => Ok(ledger),
             Some(problem) => Err(format!(
-                "its ledger does not only grow, and nothing was merged. Commit {}, {}: {}. {NOT_VALID}",
+                "its ledger does not only grow, and nothing was merged. Commit {}, {ONE_FILE}: {}. {NOT_VALID}",
                 problem.commit.as_ref().map_or("", CommitId::as_str),
-                problem.name,
                 problem.fault
             )),
         })
@@ -484,8 +564,15 @@ impl Run<'_> {
             return Err(self.of_store(error));
         }
         let error = match error {
+            // An ID: for a file there is an error of its own.
             StoreError::Damaged { name, .. } => {
                 format!("{} is not what a ledger has there", name.escape_debug())
+            }
+            StoreError::Ledger { commit, mut error } => {
+                if error.path != FORMAT_PATH {
+                    error.path = ONE_FILE.to_string();
+                }
+                format!("{}: {error}", commit.as_str())
             }
             error => error.to_string(),
         };

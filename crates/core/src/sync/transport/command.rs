@@ -220,7 +220,7 @@ pub enum Operation {
     Look,
     /// `fetch`
     Fetch,
-    /// `fetch` with [`Offer::Alone`]
+    /// `fetch` with the objects of the code repository out of sight
     FetchAlone,
     /// `push`
     Push,
@@ -231,8 +231,15 @@ pub enum Operation {
 pub enum What {
     /// Lists refs.
     Look(Vec<Ask>),
-    /// Gets the objects of one ref. No ref is written.
+    /// Gets the objects of what one ref has by then. No ref is written.
     Fetch(RemoteRef, Offer),
+    /// Gets the objects of this commit, or fails, whatever the refs of the remote have by then (DECISIONS D93 point 5). Nothing is
+    /// offered, and no ref is written. Git takes a full ID for an ID also where a branch has that name.
+    FetchCommit {
+        commit: CommitId,
+        /// As [`Offer::Alone`]. Otherwise Git asks nobody for a commit that is here.
+        is_alone: bool,
+    },
     /// Changes refs, each only while it has the value that is expected.
     Push(Vec<Change>),
 }
@@ -251,8 +258,10 @@ impl Command {
     pub fn operation(&self) -> Operation {
         match self.what {
             What::Look(_) => Operation::Look,
-            What::Fetch(_, Offer::Alone) => Operation::FetchAlone,
-            What::Fetch(..) => Operation::Fetch,
+            What::Fetch(_, Offer::Alone) | What::FetchCommit { is_alone: true, .. } => {
+                Operation::FetchAlone
+            }
+            What::Fetch(..) | What::FetchCommit { .. } => Operation::Fetch,
             What::Push(_) => Operation::Push,
         }
     }
@@ -271,18 +280,15 @@ impl Command {
                 patterns.map(str::to_string).collect()
             }
             What::Fetch(name, offer) => {
-                args.extend(strings(&FETCH_SETTINGS));
-                if !matches!(offer, Offer::Tip(_)) {
-                    args.extend(strings(&OFFER_NOTHING));
-                }
-                if matches!(offer, Offer::Alone) {
-                    args.extend(strings(&ALONE));
-                }
-                args.extend(strings(&FETCH));
-                if let Offer::Tip(tip) = offer {
-                    args.push([TIP, tip.as_str()].concat());
-                }
+                args.extend(fetching(offer));
                 vec![name.as_str().to_string()]
+            }
+            What::FetchCommit { commit, is_alone } => {
+                args.extend(fetching(match is_alone {
+                    true => &Offer::Alone,
+                    false => &Offer::Nothing,
+                }));
+                vec![commit.as_str().to_string()]
             }
             What::Push(changes) => {
                 args.extend(strings(&PUSH));
@@ -322,7 +328,7 @@ impl Command {
             let changes = pairs.map(|(lease, refspec)| Change::parse(lease, refspec));
             What::Push(changes.collect::<Option<_>>()?)
         } else {
-            let [name] = operands else {
+            let [source] = operands else {
                 return None;
             };
             let offer = match options.last()?.strip_prefix(TIP) {
@@ -330,7 +336,13 @@ impl Command {
                 None if options.windows(2).any(|pair| pair == ALONE) => Offer::Alone,
                 None => Offer::Nothing,
             };
-            What::Fetch(RemoteRef::parse(name)?, offer)
+            match CommitId::new(source) {
+                Some(commit) => What::FetchCommit {
+                    commit,
+                    is_alone: offer == Offer::Alone,
+                },
+                None => What::Fetch(RemoteRef::parse(source)?, offer),
+            }
         };
         let remote = RemoteName::new(remote)?;
         let command = Command {
@@ -341,6 +353,22 @@ impl Command {
         // Whatever was passed over above shows here.
         (command.args() == args).then_some(command)
     }
+}
+
+/// The arguments of a fetch before the remote.
+fn fetching(offer: &Offer) -> Vec<String> {
+    let mut args = strings(&FETCH_SETTINGS);
+    if !matches!(offer, Offer::Tip(_)) {
+        args.extend(strings(&OFFER_NOTHING));
+    }
+    if matches!(offer, Offer::Alone) {
+        args.extend(strings(&ALONE));
+    }
+    args.extend(strings(&FETCH));
+    if let Offer::Tip(tip) = offer {
+        args.push([TIP, tip.as_str()].concat());
+    }
+    args
 }
 
 fn strings(args: &[&str]) -> Vec<String> {

@@ -258,6 +258,21 @@ impl Clone {
         self.fetch_with(name, commit, tip, Limits::default())
     }
 
+    /// Fetches a commit by its ID, whatever the ref has.
+    fn fetch_commit(
+        &mut self,
+        name: &RemoteRef,
+        commit: &CommitId,
+    ) -> Result<Fetched, TransportError> {
+        let lock = self.layout.lock();
+        wait_until("the lock", || self.host.try_lock(&lock) == Ok(Locked::Held));
+        let mut transport = Transport::new(&mut self.host, &self.layout);
+        let limits = Limits::default();
+        let fetched = transport.fetch_commit(&origin(), (name, commit), Locked::Held, limits);
+        self.host.unlock(&lock).unwrap();
+        fetched
+    }
+
     /// Fetches with the lock, like a command that a person runs.
     fn fetch_with(
         &mut self,

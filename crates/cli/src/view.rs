@@ -138,6 +138,7 @@ impl<'a> Shown<'a> {
     /// The member that says whether there is a transcript, and which snapshots the ledger speaks of.
     pub fn transcript(&self) -> Json {
         let current = self.current();
+        let older = self.shared().older();
         let about = self.body().map(SessionBody::transcript);
         let purged = match &self.facts.standing {
             Standing::Purged { at } => Some(time(*at)),
@@ -157,6 +158,10 @@ impl<'a> Shown<'a> {
             (
                 "snapshot",
                 current.map(|current| text(current.shown.as_str())),
+            ),
+            (
+                "olderSnapshot",
+                older.map(|older| text(older.snapshot_id().as_str())),
             ),
             ("bytes", about.map(|about| integer(about.bytes()))),
             ("format", about.map(|about| text(about.format()))),

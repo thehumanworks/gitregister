@@ -39,8 +39,13 @@ pub struct Answer {
     pub json: Vec<(String, Json)>,
     /// What is written instead of the lines and the JSON, for a command that has a page in the form that was asked for.
     pub page: Option<Page>,
+    /// What the reader has to know before the first line of the answer, because it is not what was asked for. It goes to standard
+    /// error, before anything is printed.
+    pub warning: Option<String>,
     /// What the reader should know beside an answer that is right. It goes to standard error.
     pub notes: Vec<String>,
+    /// What Git or a remote said, a line each. It goes to standard error after everything else, and to no other place.
+    pub git: Vec<String>,
     /// What the command could not do, although the rest of the answer is right. It ends with what to do next.
     pub problem: Option<String>,
     pub status: Status,
@@ -53,7 +58,9 @@ impl Answer {
             lines,
             json: Vec::new(),
             page: None,
+            warning: None,
             notes: Vec::new(),
+            git: Vec::new(),
             problem: None,
             status: Status::Done,
         }
@@ -65,7 +72,9 @@ impl Answer {
             lines: Vec::new(),
             json: Vec::new(),
             page: None,
+            warning: None,
             notes: Vec::new(),
+            git: Vec::new(),
             problem: Some(problem),
             status: Status::Failed,
         }
@@ -93,6 +102,9 @@ pub fn print(mut answer: Answer, as_json: bool, out: &mut dyn Write, err: &mut d
         }
         answer.lines = vec![Safe::json(&Json::Object(answer.json))];
     }
+    let message = |message: &String| Safe::escape(&format!("gitregister: {message}"));
+    // When standard error is closed, the exit status still tells.
+    let _ = write_lines(&Vec::from_iter(answer.warning.iter().map(message)), err);
     let written = match answer.page {
         Some(page) => write_page(page, out),
         None => write_lines(&answer.lines, out),
@@ -110,11 +122,9 @@ pub fn print(mut answer: Answer, as_json: bool, out: &mut dyn Write, err: &mut d
         Ok(()) => {}
     }
     let messages = answer.notes.iter().chain(&answer.problem);
-    let messages: Vec<Safe> = messages
-        .map(|message| Safe::escape(&format!("gitregister: {message}")))
-        .collect();
-    // When standard error is closed, the exit status still tells.
-    let _ = write_lines(&messages, err);
+    let of_git = |line: &String| Safe::escape(&format!("  Git: {line}"));
+    let lines = messages.map(message).chain(answer.git.iter().map(of_git));
+    let _ = write_lines(&lines.collect::<Vec<_>>(), err);
     answer.status as u8
 }
 
@@ -125,11 +135,13 @@ pub struct Sheet<'o>(Pieces<'o>);
 impl Sheet<'_> {
     /// Writes a session. `entries` are those of the whole stored transcript, whatever `kinds` says: those of other kinds
     /// are left out here, and the numbers of the session stay those of all. `started` is how many sessions this one started,
-    /// if that is known; the JSON form does not say it.
+    /// if that is known; the JSON form does not say it. `is_older` says that this is not the current state of the session, which
+    /// the JSON form has to say itself.
     pub fn session(
         &mut self,
         form: Form,
         session: &Session<'_>,
+        is_older: bool,
         entries: impl Iterator<Item = Entry> + Clone,
         kinds: Kinds,
         started: Option<u64>,
@@ -149,16 +161,49 @@ impl Sheet<'_> {
             }
             Form::Html => html::write_session(session, started, entries, kinds, out),
             Form::Json => {
-                write_filtered_view(
-                    session.manifest,
-                    session.links,
-                    entries,
-                    |entry| kinds.contains(entry.kind),
-                    &mut JsonText::new(out),
-                )?;
+                let is_shown = |entry: &Entry| kinds.contains(entry.kind);
+                let (manifest, links) = (session.manifest, session.links);
+                let mut json = JsonText::new(out);
+                if is_older {
+                    // A snapshot ID is hexadecimal digits.
+                    let snapshot = manifest.snapshot_id().as_str();
+                    let first = format!("{{\"current\":false,\"snapshot\":\"{snapshot}\",");
+                    let mut json = Members::after(&first, &mut json)?;
+                    write_filtered_view(manifest, links, entries, is_shown, &mut json)?;
+                } else {
+                    write_filtered_view(manifest, links, entries, is_shown, &mut json)?;
+                }
                 fmt::Write::write_char(out, '\n')
             }
         }
+    }
+}
+
+/// Writes a JSON object without its first brace, so that its members follow others.
+struct Members<'o, W> {
+    out: &'o mut W,
+    has_begun: bool,
+}
+
+impl<'o, W: fmt::Write> Members<'o, W> {
+    /// `first` is the start of an object, up to the comma after its last member.
+    fn after(first: &str, out: &'o mut W) -> Result<Members<'o, W>, fmt::Error> {
+        out.write_str(first)?;
+        Ok(Members {
+            out,
+            has_begun: false,
+        })
+    }
+}
+
+impl<W: fmt::Write> fmt::Write for Members<'_, W> {
+    fn write_str(&mut self, json: &str) -> fmt::Result {
+        if self.has_begun || json.is_empty() {
+            return self.out.write_str(json);
+        }
+        self.has_begun = true;
+        self.out
+            .write_str(json.strip_prefix('{').ok_or(fmt::Error)?)
     }
 }
 

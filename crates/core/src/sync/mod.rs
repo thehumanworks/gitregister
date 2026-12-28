@@ -10,6 +10,7 @@ mod ancestry;
 mod cleanup;
 pub mod commits;
 pub mod consent;
+pub mod demand;
 mod file;
 mod one_place;
 pub mod purge;

@@ -97,6 +97,7 @@ fn a_store_without_a_directory_for_objects_is_named() {
     let one = commit('a');
     let fetched = |host: &mut FakeHost| {
         let what = What::Fetch(RemoteRef::ledger(), Offer::Nothing);
+        crate::answers::expect_kind(host, &one, false);
         expect(host, what, answer(128, ""));
     };
     let objects = format!("{}/objects", layout().store());

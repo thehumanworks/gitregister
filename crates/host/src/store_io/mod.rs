@@ -17,6 +17,7 @@ mod refs;
 mod remotes;
 mod session;
 mod sessions;
+mod shown;
 mod strangers;
 mod unreached;
 mod unreferenced;

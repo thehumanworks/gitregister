@@ -221,7 +221,9 @@ fn the_commands_are_listed_in_two_tiers() {
             ),
             (
                 "Sharing",
-                vec!["private", "allow", "share", "fetch", "sync", "forge"]
+                vec![
+                    "private", "allow", "share", "fetch", "sync", "forge", "purge"
+                ]
             ),
             (
                 "Checking",

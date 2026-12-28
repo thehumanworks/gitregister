@@ -37,8 +37,31 @@ impl<H: Host> Store<'_, H> {
         snapshots: &[(&SessionKey, &SnapshotId)],
     ) -> Result<Vec<HeldSnapshot>, StoreError> {
         // Git follows the ref of each session by itself, and a session without one has no path in it.
-        let of = |(session, snapshot): &(&SessionKey, &SnapshotId)| {
+        let places = snapshots.iter().map(|(session, snapshot)| {
             let name = session_ref(session.id().as_str()).unwrap_or_default();
+            (*session, *snapshot, name)
+        });
+        self.held_in(&places.collect::<Vec<_>>())
+    }
+
+    /// The same, where each of these commits is that of its session, whatever leads to it.
+    pub fn held_at(
+        &mut self,
+        snapshots: &[(&SessionKey, &SnapshotId, &CommitId)],
+    ) -> Result<Vec<HeldSnapshot>, StoreError> {
+        let places = snapshots.iter();
+        let places = places.map(|(session, snapshot, commit)| {
+            let name = commit.as_str().to_string();
+            (*session, *snapshot, name)
+        });
+        self.held_in(&places.collect::<Vec<_>>())
+    }
+
+    fn held_in(
+        &mut self,
+        snapshots: &[(&SessionKey, &SnapshotId, String)],
+    ) -> Result<Vec<HeldSnapshot>, StoreError> {
+        let of = |(_, snapshot, name): &(&SessionKey, &SnapshotId, String)| {
             paths(snapshot).map(|path| format!("{name}:{path}"))
         };
         let names: Vec<String> = snapshots.iter().flat_map(of).collect();
@@ -51,7 +74,7 @@ impl<H: Host> Store<'_, H> {
         let loaded = self.load_records(small.flatten())?;
         let held = snapshots.iter().zip(files);
         let held =
-            held.map(|((session, snapshot), files)| judge(session, snapshot, files, &loaded));
+            held.map(|((session, snapshot, _), files)| judge(session, snapshot, files, &loaded));
         Ok(held.collect())
     }
 

@@ -1,0 +1,198 @@
+//! What `transcript --fetch` says of a remote: a word of its own in the message and in `error`, and Git's words on standard error
+//! alone (DECISIONS D93); and a file system without locks, on which it fetches nothing.
+
+use register_core::sync::MAX_WORDS_BYTES;
+
+use super::world::*;
+use crate::git;
+use crate::plant;
+use crate::run_on;
+use crate::support::put_program;
+use crate::sync::Two;
+
+/// Asks in both forms while the remote cannot serve it. Gives the lines of Git and the sentence of gitregister, which is `error` too.
+#[track_caller]
+fn told(two: &Two) -> (Vec<String>, String) {
+    let ran = two.run(&two.b, &FETCH);
+    assert_eq!((ran.status, ran.out.as_str()), (2, ""));
+    let (git, own) = apart(&ran.err);
+    assert_eq!(own.len(), 1, "{}", ran.err);
+    let json = two.run(&two.b, &[&FETCH[..], &["--json"]].concat());
+    assert_eq!(json.status, 2);
+    let document = json.json();
+    let error = word(&document, &["error"]).unwrap();
+    assert_eq!(own, [format!("gitregister: {error}")]);
+    assert!(!json.out.contains("Git: ") && !json.out.contains("fatal"));
+    (git.into_iter().map(str::to_string).collect(), error.into())
+}
+
+// REQ-NFR-009, REQ-SYNC-007, DECISIONS D93: Git names the address, and a program that reads `error` does not get it.
+#[test]
+fn what_git_says_is_not_in_the_error() {
+    let two = plain();
+    let url = "file:///nowhere/secret-project/repo.git";
+    git(&two.b.code, &["remote", "set-url", "origin", url]);
+    let (git, error) = told(&two);
+    assert!(git[0].starts_with("  Git: fatal: ") && git[0].contains("secret-project"));
+    assert!(!error.contains("nowhere") && !error.contains("secret"));
+    assert!(error.contains("origin: unreachable: There is no Git repository at the address"));
+}
+
+// REQ-PRIV-001, REQ-NFR-009: an address with a password. The words are held back whole, and the sentence says so.
+#[test]
+fn an_address_with_a_password_is_in_no_message() {
+    let two = plain();
+    // Git itself prints it, and no program is started.
+    let url = "git://ada:Zq7Zq7%2Fxyzzy1@127.0.0.1:1/x";
+    git(&two.b.code, &["remote", "set-url", "origin", url]);
+    let (git, error) = told(&two);
+    assert!(git.is_empty(), "{git:?}");
+    for part in ["ada", "Zq7", "xyzzy1", "127.0.0.1"] {
+        assert!(!error.contains(part), "{error}");
+    }
+    assert!(error.contains("origin: unreachable:") && error.contains("its words are held back"));
+}
+
+// REQ-NFR-008, REQ-NFR-009: the look has an answer, and at the fetch the remote says very much. It is cut as that of `fetch` is, and
+// is shown also when the next remote has the transcript.
+#[test]
+fn what_a_remote_says_is_cut() {
+    let two = plain();
+    let long = "\u{e9}".repeat(3 * MAX_WORDS_BYTES);
+    let program = two.b.dir.at("pack");
+    // Of two connections the first is that of the look. The ledger has not moved, so the next one is that of the session.
+    let script = format!(
+        "echo run >> \"$0.runs\"\nif [ $(( $(wc -l < \"$0.runs\") % 2 )) -eq 0 ]; then echo 'x{long}' >&2; exit 1; fi\nexec git upload-pack '{}'",
+        two.remote
+    );
+    put_program(&program, format!("#!/bin/sh\n{script}\n"), 0o755);
+    let key = "remote.origin.uploadpack";
+    git(&two.b.code, &["config", key, &program]);
+    let ran = two.run(&two.b, &FETCH);
+    assert_eq!((ran.status, ran.out.as_str()), (2, ""));
+    let (git_lines, own) = apart(&ran.err);
+    let words = git_lines[0].strip_prefix("  Git: ").unwrap();
+    // No character is cut apart: the `x` leaves an odd byte.
+    assert_eq!(words, format!("x{}", &long[..MAX_WORDS_BYTES - 2]));
+    assert_eq!(git_lines.len(), 1);
+    assert!(own.len() == 1 && !own[0].contains('\u{e9}'));
+
+    let zulu = second(&two.b, "zulu");
+    mirror(&two.remote, &zulu);
+    git(&two.b.code, &["config", "register.zulu.fetch", "true"]);
+    let _ = std::fs::remove_file(format!("{program}.runs"));
+    let ran = two.run(&two.b, &FETCH);
+    assert_eq!((ran.status, ran.out), (0, two.a.ok(&READ)), "{}", ran.err);
+    assert_eq!(apart(&ran.err).0, [format!("  Git: {words}")]);
+}
+
+// REQ-PRIV-002, REQ-NFR-009, DECISIONS D93: without locks a purge can run whole between the question and the fetch. So nothing is
+// fetched, and it is said before anybody is asked.
+#[test]
+fn without_locks_nothing_is_fetched() {
+    let two = plain();
+    for options in [&[][..], &["--json"]] {
+        let mut machine = two.machine(&two.b);
+        machine.without_locks = true;
+        let ran = run_on(&[&FETCH[..], options].concat(), &mut machine);
+        let commands = std::mem::take(&mut machine.git);
+        drop(machine);
+        assert_eq!(ran.status, 2);
+        assert!(!went_out(&two, &commands), "{commands:#?}");
+        let said = match options {
+            [] => ran.err,
+            _ => {
+                let json = ran.json();
+                assert_eq!(word(&json, &["transcript", "state"]), Some("not here"));
+                word(&json, &["error"]).unwrap().to_string()
+            }
+        };
+        for part in ["has no locks", "nothing was fetched", "codex:1"] {
+            assert!(said.contains(part), "{part}: {said}");
+        }
+    }
+    assert!(!holds(&two.b, MARKER) && refs_of(&two.b, SESSION).is_empty());
+    // What is here is read all the same.
+    prints(&two, &two.b, &FETCH);
+    let mut machine = two.machine(&two.b);
+    machine.without_locks = true;
+    let ran = run_on(&FETCH, &mut machine);
+    assert_eq!((ran.status, ran.err.as_str()), (0, ""));
+}
+
+// REQ-PRIV-002, DECISIONS D93: the answer about the lock counts at each request, and the last one is that of the fetch.
+#[test]
+fn at_each_request_the_lock_has_to_be_held() {
+    let two = plain();
+    let saved = two.b.dir.at("saved");
+    crate::copy(&two.b.register(), &saved);
+    let mut machine = two.machine(&two.b);
+    assert_eq!(run_on(&FETCH, &mut machine).status, 0);
+    let requests = machine.locked;
+    drop(machine);
+    for number in 1..=requests {
+        crate::copy(&saved, &two.b.register());
+        let mut machine = two.machine(&two.b);
+        machine.without_locks_from = Some(number);
+        let ran = run_on(&FETCH, &mut machine);
+        let commands = std::mem::take(&mut machine.git);
+        drop(machine);
+        assert_eq!((ran.status, ran.out.as_str()), (2, ""), "{number}");
+        assert!(ran.err.contains("has no locks"), "{number}: {}", ran.err);
+        // A fetch of the session names the commit.
+        let commit = two.session_on_remote(SESSION).unwrap();
+        let is_fetch = |one: &&String| one.contains(" fetch ") && one.contains(&commit);
+        assert_eq!(commands.iter().filter(is_fetch).count(), 0, "{number}");
+        assert!(!holds(&two.b, MARKER), "{number}");
+    }
+}
+
+// REQ-LEDGER-005, REQ-SYNC-006, DECISIONS D93: a remote chooses the names of the files in its ledger. None is in what any of the three
+// commands says that read the ledger, nor in `error`.
+#[test]
+fn a_name_that_the_remote_chose_is_in_no_message() {
+    const NAME: &str = "EVILNAME-https:--x";
+    let two = plain();
+    let ledger = "refs/register/ledger";
+    let old = git(&two.remote, &["rev-parse", ledger]).trim().to_string();
+    let parent = register_core::ids::CommitId::new(&old).unwrap();
+    let list = git(&two.remote, &["ls-tree", "-r", ledger]);
+    let with =
+        |more: &str| plant::git_with(&two.remote, &["mktree"], format!("{more}\n").as_bytes());
+    let top = git(&two.remote, &["ls-tree", ledger]);
+    let blob = list.split_whitespace().nth(2).unwrap();
+    let commit = |tree: &str, parent: &str| {
+        let author = ["-c", "user.name=a", "-c", "user.email=a@example.test"];
+        let commit = ["commit-tree", tree.trim(), "-p", parent, "-m", "x"];
+        let made = plant::git_with(&two.remote, &[&author[..], &commit].concat(), b"");
+        made.trim().to_string()
+    };
+    // A file that no ledger has; one that is there no more; and a commit in the place of a file.
+    let file = commit(
+        &with(&format!("{top}100644 blob {blob}\t{NAME}")),
+        parent.as_str(),
+    );
+    let gone = commit(&with(top.trim_end()), &file);
+    let link = with(&format!("{top}160000 commit {old}\t{NAME}"));
+    let link = commit(&link, parent.as_str());
+    for (theirs, says) in [
+        (
+            file,
+            "one of its files: a ledger has no file at such a path",
+        ),
+        (gone, "one of its files: removed by this commit"),
+        (link, "one of its files"),
+    ] {
+        git(&two.remote, &["update-ref", ledger, &theirs]);
+        for command in [&["fetch", "origin"][..], &["sync", "origin"], &FETCH] {
+            for more in [&[][..], &["--json"]] {
+                let ran = two.run(&two.b, &[command, more].concat());
+                assert_eq!(ran.status, 2, "{command:?}");
+                let all = format!("{}{}", ran.out, ran.err);
+                assert!(all.contains(says), "{command:?}: {all}");
+                assert!(!all.contains("EVILNAME"), "{command:?}: {all}");
+            }
+        }
+        assert!(refs_of(&two.b, SESSION).is_empty());
+    }
+}

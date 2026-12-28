@@ -95,6 +95,20 @@ pub enum StoreError {
     Busy,
 }
 
+impl StoreError {
+    /// Whether it says that a session is not what its ref promises. Another place can still have it whole. Every other error is
+    /// about the store or the machine.
+    pub fn is_about_content(&self) -> bool {
+        matches!(
+            self,
+            StoreError::Session { .. }
+                | StoreError::SessionCommit { .. }
+                | StoreError::TooLarge { .. }
+                | StoreError::Damaged { .. }
+        )
+    }
+}
+
 impl From<HostError> for StoreError {
     fn from(error: HostError) -> StoreError {
         StoreError::Host(error)
