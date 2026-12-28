@@ -209,6 +209,7 @@ Must not change: formats (`docs/spec/FORMATS.md` is the architect's: a format qu
 
 117. **`export` on a large history** (the audit of M5-8, findings 4 and 7, 2026-12-27): with a register over its size limit (1,000,004 files) the peak memory grew with the range, from 548 MB for 50 linked commits to 1,607 MB for 500, and nobody found why; measure again after round 3 of M5-8 (the register is then tried once a run) and find it. A linked commit costs about 26 ms, most of it two `ls-tree` processes: 3,000 linked commits took 78 s on a loaded machine, where `stats` took 0.9 s. The specification sets no bound for `export`; set one with M7-1 or make it one process for the range.
 118. **`repair` says "sessions all valid" beside refs that cannot be read** (audit of M4-4a round 6, finding 6; older than that round): when `git for-each-ref` fails in the store (a `HEAD` of garbage), `repair` says that the refs of the store cannot be read and, in the same run, that all sessions are valid (`crates/cli/src/repair/captures.rs`). It must not say the second.
+119. **No `sync` test holds the stop at state files of another name** (audit of M5-10a part C2, break 4; older than that part): with "files of another name are no stop" in `may_use_files`, every test passes.
 
 ## Out of scope
 New commands or flags. Performance work (M7-1). Linux (M7-4).
