@@ -1122,11 +1122,72 @@ fn clones_with_as_many_records_do_not_take_turns() {
         let run = one.run_in(&other, &["7"], &[]);
         run.ok()
             .says("was left as it is: it was made from 1 record, and this clone has 1. That need not mean that this clone lacks one. '")
-            .says(" fetch origin' can bring more, and then this command replaces the text.\n");
+            .says(&format!(
+                " fetch origin' can bring more, and then this command replaces the text. Delete comment {} on pull request 7 and run this command again to put this clone's text there now.\n",
+                there[0].id
+            ));
         assert_eq!(one.action(), did("unchanged", 0));
     }
     assert_eq!(one.forge.take_writes(), [""; 0]);
     assert_eq!(one.forge.notes(), there);
+}
+
+// REQ-FORGE-001, REQ-FORGE-002, REQ-PRIV-004: the comment was made while the session was held back, and the clone has no record more after
+// `allow`. Nothing is missing that `fetch` could bring, so the run names the other way, and that way works.
+#[test]
+fn after_allow_the_comment_can_be_made_again() {
+    for way in OWN {
+        let one = Request::new(way);
+        is_shared(&one.repo);
+        one.repo.register(&["private", RUN_1]).ok();
+        assert_eq!(one.action(), did("created", 0));
+        let kept = one.forge.notes().remove(0);
+        assert!(!kept.body.contains("my-agent"), "{}", kept.body);
+        one.repo.register(&["allow", RUN_1]).ok();
+        one.forge.take_writes();
+
+        let kind = kind(way.0);
+        one.run(&["7"]).ok().says("was left as it is").says(&format!(
+            "Delete comment {} on {kind} 7 and run this command again to put this clone's text there now.",
+            kept.id
+        ));
+        let json = one.json(&["7"]);
+        assert_eq!(json.at("action").text(), "left");
+        assert_eq!(json.at("found.id").number(), kept.id);
+        assert_eq!(
+            json.at("found.records").number(),
+            json.at("records").number()
+        );
+        assert_eq!(one.forge.take_writes(), [""; 0]);
+
+        one.forge.delete(kept.id);
+        assert_eq!(one.action(), did("created", 0));
+        let body = one.forge.notes().remove(0).body;
+        assert!(body.contains("my-agent"), "{body}");
+        assert_eq!(one.action(), did("unchanged", 0));
+    }
+}
+
+// REQ-FORGE-001, REQ-FORGE-002, REQ-PRIV-004: with as many records, the text of another clone shows a session that this one holds back
+// for the sake of a commit elsewhere. The deletion is asked for once.
+#[test]
+fn a_deletion_is_asked_for_once() {
+    let one = Request::new(WAYS[0]);
+    let other = clone_in(&one.sandbox, "other", WAYS[0].0);
+    let [first, ..] = commits();
+    other
+        .store()
+        .add_records(&[link_record(&first, "codex:x", AT, AGENT)]);
+    let elsewhere = link_record(&"9".repeat(40), "codex:x", AT, AGENT);
+    one.repo.store().add_records(&[elsewhere]);
+    one.repo.register(&["private", "codex:x"]).ok();
+    one.run_in(&other, &["7"], &[]).ok();
+    let run = one.run(&["7"]);
+    run.ok()
+        .says("and this clone has 1. That need not mean")
+        .says("then this command replaces the text. It shows a link")
+        .says("run this command again to take it off");
+    assert_eq!(run.out().matches("Delete comment").count(), 1);
 }
 
 // REQ-FORGE-001, REQ-FORGE-002, DECISIONS D91 point 4: a person changes the text and leaves both hidden lines, as the editor of a forge

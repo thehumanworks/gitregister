@@ -194,19 +194,29 @@ fn numbers(there: u64, own: u64) -> String {
 /// What there is to do about the newest text that stays although this clone has another one.
 fn way_past(done: &Done, (newest, records): (&Found, u64), program: &str) -> String {
     let fetch = format!("'{program} fetch {}'", done.remote);
+    // The sentence about what it shows asks for the same deletion.
+    let is_to_go = done.end.showing_held.contains(&newest.id);
     match done.end.way_past(records) {
         Way::Fetch => format!("Run {fetch} to get the others, and then this command again."),
         Way::Delete => {
             let own = "It can be this clone's own text, from before it held back a session of these commits.";
-            match done.end.showing_held.contains(&newest.id) {
-                // The sentence about what it shows says the rest.
+            match is_to_go {
                 true => own.to_string(),
                 false => format!("{own} {}.", delete(done, &[newest.id])),
             }
         }
-        Way::PerhapsFetch => format!(
-            "That need not mean that this clone lacks one. {fetch} can bring more, and then this command replaces the text."
-        ),
+        Way::PerhapsFetch => {
+            let more = format!(
+                "That need not mean that this clone lacks one. {fetch} can bring more, and then this command replaces the text."
+            );
+            match is_to_go {
+                true => more,
+                false => format!(
+                    "{more} {} to put this clone's text there now.",
+                    delete(done, &[newest.id])
+                ),
+            }
+        }
     }
 }
 
