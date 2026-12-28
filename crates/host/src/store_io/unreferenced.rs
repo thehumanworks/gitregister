@@ -43,7 +43,7 @@ impl<H: Host> Store<'_, H> {
         // Beside a file that is no object Git ends with an error when no ref reaches the object of its name. One that stays keeps
         // Git from dropping anything, or it does not matter; the content that is still there is asked for afterwards.
         self.remove_no_objects()?;
-        self.gc("gc.cruftPacks=false", "--prune=now")?;
+        self.gc("gc.cruftPacks=false", "--prune=now", others)?;
         // Nothing of ours writes one. That of a person names commits that may be gone now, and Git complains about each.
         let _ = self.host.remove_file(&self.path(COMMIT_GRAPH));
         Ok(())

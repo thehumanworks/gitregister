@@ -15,7 +15,8 @@ use register_core::verify::{Fault, Lost};
 use register_host::{Applied, Damage, Heads, Host, SessionManifests, Store, StoreError};
 use register_kernel::names::{self, LEDGER_REF, LedgerPath, SessionPath};
 
-use super::{FILE_FIRST, PACK_FIRST, Place, Remaining, Step};
+use super::damaged::Losses;
+use super::{DAMAGED_PACK_FIRST, FILE_FIRST, PACK_FIRST, Place, Remaining, Step};
 use crate::machine::Machine;
 use crate::words::things;
 
@@ -57,21 +58,34 @@ struct Told {
     remaining: Remaining,
     /// Whether an object that cannot be read is the reason, or can be. What there is to do then depends on what is left of it.
     is_loss: bool,
+    /// The commit of the session that it is about, when it has one.
+    commit: Option<CommitId>,
 }
 
 impl Told {
     fn new(remaining: Remaining, is_loss: bool) -> Told {
-        Told { remaining, is_loss }
+        Told {
+            remaining,
+            is_loss,
+            commit: None,
+        }
     }
 
-    /// As long as a damaged file is in its place, nothing is to be given up (DECISIONS D96, point 8).
-    fn said(self, place: &Place<'_>, has_damaged_file: bool) -> Remaining {
-        let Told { remaining, is_loss } = self;
+    /// As long as a damaged file is in its place, or the damaged copy is in a pack, nothing is to be given up (DECISIONS D96,
+    /// point 8).
+    fn said(self, machine: &mut impl Machine, place: &Place<'_>, losses: &Losses) -> Remaining {
         // About a pack that has no index something else was said.
-        match is_loss && has_damaged_file && !place.has_unindexed {
-            true => Remaining::new(remaining.what, FILE_FIRST),
-            false => remaining,
+        if !self.is_loss || place.has_unindexed {
+            return self.remaining;
         }
+        let first = if losses.has_file() {
+            FILE_FIRST
+        } else if losses.is_in_pack(machine, place, self.commit.as_ref()) {
+            DAMAGED_PACK_FIRST
+        } else {
+            return self.remaining;
+        };
+        Remaining::new(self.remaining.what, first)
     }
 }
 
@@ -132,7 +146,12 @@ pub fn read(
 }
 
 /// The steps "captures" and "sessions". Both come from one reading.
-pub fn steps(mut found: Found, place: &Place<'_>, has_damaged_file: bool) -> (Step, Step) {
+pub fn steps(
+    mut found: Found,
+    machine: &mut impl Machine,
+    place: &Place<'_>,
+    losses: &Losses,
+) -> (Step, Step) {
     let mut done = match found.completed {
         0 => "none was half done".to_string(),
         completed => format!(
@@ -157,9 +176,9 @@ pub fn steps(mut found: Found, place: &Place<'_>, has_damaged_file: bool) -> (St
     if found.is_ledger_waiting {
         done.push_str("; the ledger cannot be read whole while a pack has no index");
     }
-    let said = |told: Vec<Told>| {
+    let mut said = |told: Vec<Told>| {
         let told = told.into_iter();
-        told.map(|told| told.said(place, has_damaged_file))
+        told.map(|told| told.said(machine, place, losses))
             .collect::<Vec<Remaining>>()
     };
     let invalid = found.sessions.len();
@@ -335,8 +354,10 @@ fn invalid(
     let file = file.map_or(String::new(), |file| format!(" {file}"));
     let what = format!("{name} (commit {}){file}: {fault}", commit.as_str());
     let is_loss = matches!(fault, Fault::Lost(_));
-    let told = Told::new(Remaining::new(what, advice), is_loss);
-    found.sessions.push(told);
+    found.sessions.push(Told {
+        commit: Some(commit.clone()),
+        ..Told::new(Remaining::new(what, advice), is_loss)
+    });
 }
 
 /// Gives each snapshot of these sessions its entry when the ledger has none. An error without words is that something of the

@@ -232,8 +232,10 @@ impl Host for Watched {
         let is_keep = path.contains("/objects/pack/") && path.ends_with(".keep") && limit <= 64;
         // What can name a commit and is no ref.
         let names = path.ends_with("/store.git/HEAD") || path.contains("/store.git/logs/");
+        // The IDs of what is in a pack, and none of its content.
+        let is_index = path.contains("/store.git/objects/pack/") && path.ends_with(".idx");
         assert!(
-            is_keep || names,
+            is_keep || names || is_index,
             "the store reads {path}, and a report of a crash least of all"
         );
         self.meets(path)?;

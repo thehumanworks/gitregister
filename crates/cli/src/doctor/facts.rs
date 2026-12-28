@@ -3,7 +3,7 @@
 
 use register_host::{
     EntryKind, GitVersion, Host, HostError, InTheWay, Layout, Leftovers, Limits, Locked,
-    ObjectFormat, Repo, Store, StoreError,
+    ObjectFormat, Repo, Store, StoreError, Unread,
 };
 
 use super::checks::{self, BinaryFact, Check, GROK_BUILD, NAMES, Outcome, StoreFact};
@@ -40,6 +40,9 @@ struct Content {
     /// The paths in the store of the files of single objects in which Git finds no object.
     damaged: Result<Vec<String>, StoreError>,
     loose: Result<usize, HostError>,
+    /// What cannot be read of all that the refs need, which is asked by reading all of it. None when that cannot be told, and then
+    /// other checks say why.
+    unread: Option<Unread>,
     ledger: Result<bool, StoreError>,
 }
 
@@ -85,7 +88,7 @@ impl Facts {
                             layout,
                             program,
                         ),
-                        checks::objects(&content.loose, program),
+                        checks::objects(&content.loose, content.unread.as_ref(), layout, program),
                         checks::ledger(&content.ledger, program),
                     ]),
                     None => outcomes.extend([(); 3].map(|()| skip("needs a register"))),
@@ -131,6 +134,9 @@ fn inside(host: &mut impl Host, layout: &Layout) -> Inside {
         leftovers: leftovers(host, layout, &lock),
         damaged: damaged(host, layout, &lock),
         loose: loose(host, layout),
+        unread: Store::new(host, layout, Limits::default())
+            .unreadable()
+            .ok(),
         ledger: ledger(host, layout),
     });
     if let (

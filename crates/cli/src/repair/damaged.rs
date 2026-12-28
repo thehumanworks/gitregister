@@ -3,7 +3,8 @@
 
 use std::collections::BTreeSet;
 
-use register_host::{Damaged, Locked, StoreError, Unread, Why};
+use register_core::ids::CommitId;
+use register_host::{Damaged, Locked, StoreError, Unread, Unreadable, Why};
 
 use super::{Place, Remaining, Step};
 use crate::advice;
@@ -146,6 +147,43 @@ impl Losses {
         !self.named.is_empty() || objects.any(|object| object.file.is_some())
     }
 
+    /// Whether the damaged copy of such an object is in a pack, or can be.
+    pub fn has_pack(&self) -> bool {
+        let unread = self.unread.as_ref();
+        unread.is_ok_and(|unread| {
+            let mut objects = unread.objects.iter();
+            !unread.indexes.is_empty() || objects.any(|object| !object.packs.is_empty())
+        })
+    }
+
+    /// The same for what this commit leads to, or for anything when it is not known which commit it is. Then an import cannot
+    /// write anew what is lost.
+    pub fn is_in_pack(
+        &self,
+        machine: &mut impl Machine,
+        place: &Place<'_>,
+        commit: Option<&CommitId>,
+    ) -> bool {
+        let Some(unread) = self.unread.as_ref().ok().filter(|_| self.has_pack()) else {
+            return false;
+        };
+        let (packed, others): (Vec<&Unreadable>, _) = unread
+            .objects
+            .iter()
+            .partition(|object| !object.packs.is_empty());
+        let Some(commit) = commit.filter(|_| unread.indexes.is_empty() && !others.is_empty())
+        else {
+            return true;
+        };
+        let lost = place
+            .open(machine)
+            .unreadable_below(std::slice::from_ref(commit));
+        // Without an answer nothing is given up.
+        lost.map_or(true, |lost| {
+            packed.iter().any(|object| lost.contains(&object.id))
+        })
+    }
+
     /// The IDs of the objects that were found.
     pub fn ids(&self) -> BTreeSet<String> {
         let unread = self.unread.as_ref().ok();
@@ -157,12 +195,15 @@ impl Losses {
     /// register's, so nobody is sent there alone.
     pub fn without_file(&self, place: &Place<'_>) -> Option<Remaining> {
         let unread = self.unread.as_ref().ok()?;
+        if unread.objects.is_empty() && !unread.has_broken_ref {
+            return Some(Remaining::new(
+                "the store cannot be packed: `git gc` failed, and everything that a ref of the store or its `HEAD` needs can be read",
+                "see that there is room in memory and on the disk, then run this again; if it stays, an object can be damaged that nothing needs: that does no harm, and Git drops such an object when it is two weeks old",
+            ));
+        }
         let count = u64::try_from(unread.objects.len()).unwrap_or(u64::MAX);
         let why = match count {
-            0 if unread.has_broken_ref => {
-                "a ref of the store, or its `HEAD`, holds no object ID".to_string()
-            }
-            0 => return None,
+            0 => "a ref of the store, or its `HEAD`, holds no object ID".to_string(),
             count => format!(
                 "Git cannot read {} that a ref of the store or its `HEAD` needs, and no whole copy is there",
                 things(count, "object")
@@ -178,7 +219,8 @@ impl Losses {
         ))
     }
 
-    /// What there is to say of each file, but for those about which it was said.
+    /// What there is to say of each file, but for those about which it was said, and of each damaged pack. While an object has a
+    /// damaged file the pack waits: the next run says it.
     pub fn remaining(self, place: &Place<'_>) -> Vec<Remaining> {
         let unread = match self.unread {
             Ok(unread) => unread,
@@ -187,6 +229,8 @@ impl Losses {
                 return vec![Remaining::failed(what, &error, place.program)];
             }
         };
+        let packs = advice::of_damaged_packs(&unread, place.layout, place.program).into_iter();
+        let packs = packs.map(|(what, advice)| Remaining::new(what, advice));
         let files = unread.objects.into_iter().filter_map(|object| object.file);
         let files = files.filter(|file| !self.named.contains(file));
         let files = files.map(|file| {
@@ -196,7 +240,7 @@ impl Losses {
                 to_move(place, &path),
             )
         });
-        files.collect()
+        files.chain(packs).collect()
     }
 }
 

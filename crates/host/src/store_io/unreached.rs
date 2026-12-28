@@ -128,7 +128,7 @@ impl<H: Host> Store<'_, H> {
 }
 
 /// What a directory has. One that is not there has nothing.
-fn entries_of(listing: Result<Listing, HostError>) -> Result<Vec<DirEntry>, StoreError> {
+pub(super) fn entries_of(listing: Result<Listing, HostError>) -> Result<Vec<DirEntry>, StoreError> {
     match listing {
         Ok(listing) => Ok(listing.entries),
         Err(error) if error.is_not_found() => Ok(Vec::new()),

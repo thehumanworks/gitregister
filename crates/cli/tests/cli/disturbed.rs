@@ -275,9 +275,10 @@ impl Disturbed {
         }
     }
 
-    /// The failure of a call that this machine never makes.
+    /// The failure of a call that this machine never makes. What is not there is not there on this machine either.
     fn refusal<T>(&self, path: &str) -> Option<Result<T, HostError>> {
-        let is_kept = self.keeps.is_some_and(|part| path.contains(part));
+        let is_there = std::fs::symlink_metadata(path).is_ok();
+        let is_kept = is_there && self.keeps.is_some_and(|part| path.contains(part));
         is_kept.then(|| failed("remove", path))
     }
 

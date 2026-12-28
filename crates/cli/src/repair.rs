@@ -11,7 +11,7 @@ mod show;
 use std::collections::BTreeSet;
 
 use register_core::ids::Time;
-use register_host::{Damage, Host, Layout, Locked, Packed, Store, StoreError};
+use register_host::{Damage, Host, HostError, Layout, Locked, Packed, Store, StoreError};
 
 use crate::advice;
 use crate::machine::Machine;
@@ -27,6 +27,9 @@ const PACK_FIRST: &str = "see first what is said about the pack that has no inde
 
 /// The same where a damaged file is in the way: with it in its place an import writes nothing (DECISIONS D96, point 8).
 const FILE_FIRST: &str = "see first what is said about the damaged file";
+
+/// The same where the damaged copy is in a pack, or can be.
+const DAMAGED_PACK_FIRST: &str = "see first what is said about the damaged pack";
 
 /// What became of one of the kinds of things that are looked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,8 +80,8 @@ impl Remaining {
     fn failed(what: &str, error: &StoreError, program: &str) -> Remaining {
         // The error says what to do as far as that is known, but never to do what is being done.
         let error = match error {
-            StoreError::Damaged { .. } => {
-                let error = error.to_string();
+            StoreError::Damaged { .. } | StoreError::Host(HostError::GitFailed { .. }) => {
+                let error = advice::of_store(error, program);
                 error.split(" Run ").next().unwrap_or_default().to_string()
             }
             error => advice::of_store(error, program),
@@ -222,11 +225,11 @@ fn repair(machine: &mut impl Machine, is_alone: bool, program: &str) -> Result<V
     leftovers
         .remaining
         .extend(damaged::remaining(machine, &place, stay));
-    // The system releases it when this program ends, if this fails.
-    let _ = machine.unlock(&path);
-    let (captures, sessions) = captures::steps(found, &place, losses.has_file());
+    let (captures, sessions) = captures::steps(found, machine, &place, &losses);
     let mut packing = packing;
     packing.remaining.extend(losses.remaining(&place));
+    // The system releases it when this program ends, if this fails.
+    let _ = machine.unlock(&path);
     Ok(vec![leftovers, captures, caches, sessions, events, packing])
 }
 
@@ -283,7 +286,12 @@ fn pack(
         Err(StoreError::Host(_)) if losses.has_file() => {
             step.done = "not done, because Git stops at a damaged file".to_string();
         }
-        Err(StoreError::Host(_)) if let Some(why) = losses.without_file(place) => {
+        Err(StoreError::Host(_)) if losses.has_pack() => {
+            step.done = "not done, because Git stops at a damaged pack".to_string();
+        }
+        Err(StoreError::Host(HostError::GitFailed { .. }))
+            if let Some(why) = losses.without_file(place) =>
+        {
             step.done = "not done".to_string();
             step.remaining.push(why);
         }

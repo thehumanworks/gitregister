@@ -60,6 +60,38 @@ fn the_state_goes_with_the_session() {
     }
 }
 
+// REQ-PRIV-002: a program that was killed while it wrote the state of the session left a file that no listing shows. It goes
+// too, where the session is purged and where the tombstone comes with a `fetch`; until it is gone the removal is open.
+#[test]
+fn an_unfinished_state_file_goes_with_the_session() {
+    for part in ["captured", "facts", "sessions"] {
+        let two = Two::sharing("all", gits()[0].clone());
+        let session = recorded_by_hooks(&two.a);
+        two.a.ok(&["link", "HEAD", session.as_str()]);
+        two.sync(&two.a, &[], 0);
+        recorded_by_hooks(&two.b);
+        let unfinished = |one: &Fixture| {
+            let path = format!("{}/state/{part}/.gitregister.tmp", one.register());
+            fs::write(&path, MARKER).unwrap();
+            path
+        };
+        let path = unfinished(&two.a);
+        let mut machine = two.machine(&two.a);
+        machine.keeps = Some("/.gitregister.tmp");
+        let done = purge_on(&mut machine, session.as_str(), 2);
+        assert!(text(&done, "error").contains(&path), "{done:?}");
+        let note = two.a.note(session.as_str());
+        assert!(fs::exists(&note).unwrap());
+        purge_on(&mut two.machine(&two.a), session.as_str(), 0);
+        assert!(!fs::exists(note).unwrap());
+        assert!(!fs::exists(path).unwrap() && !two.a.holds(MARKER));
+
+        let path = unfinished(&two.b);
+        assert_eq!(two.run(&two.b, &["fetch"]).status, 0);
+        assert!(!fs::exists(path).unwrap() && !two.b.holds(MARKER));
+    }
+}
+
 // REQ-PRIV-002: a state file that cannot be removed is said, by whoever removes it.
 #[test]
 fn a_state_file_that_stays_is_said() {

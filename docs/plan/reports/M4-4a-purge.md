@@ -987,3 +987,81 @@ All on Linux, with Git 2.56.1 and 2.34.8.
 
 - A purge whose `gc` stops at a damaged file says "Check the repository with `git fsck`" and not `gitregister repair`, which would name the file (`cli/src/sync/leaving.rs`).
 - `doctor` says "is damaged: Git finds no object in it" also of a file that merely may not be opened.
+
+---
+
+# Round 6, second pass
+
+Fresh implementer, from the checkpoint `a8d6c1a`. Not committed.
+
+## What I found and changed
+
+"Before" is the binary built from the checkpoint. The trials ran with Git 2.56.1 and 2.34.8.
+
+1. **A damaged copy inside a pack that has its index** (known point 1). Before, `repair` advised `update-ref -d` and an import. Followed, that ended in "completed" or "unchanged" with `verify` still at 1, or in `import` status 2 for a manifest. Now `repair` names the pack: keep it, delete no ref for it, an import does not help and why, a whole copy of that pack from a backup puts it right. Each session or ledger line whose loss can be in that pack ends with "see first what is said about the damaged pack". The status stays 2; no pack is touched.
+   - What is not lost is said as far as it is true: "whatever is whole in it is read as before, so another session is affected only when it or the ledger needs what is damaged". A manifest is the same object as an entry of the ledger, and two sessions can share a transcript, so "the other sessions are fine" would be false.
+   - When one session's object is gone altogether and another's is damaged in a pack, each gets its own advice.
+2. **A damaged index of a whole pack.** Before, `repair` advised giving up every ref, although everything was whole in the pack: whoever had no transcript files left would have lost it. Now it names the index, to be moved out and kept; the next `repair` makes a new one and `verify` passes.
+3. **`doctor` was a dead end.** `show` and `transcript` send people with a damaged transcript to `doctor`, which said that all is well. Its check "objects" now warns with the words of `repair`, in the text and in `--json`; its status does not change. For that it reads everything the refs need: 1.8 s in place of 0.02 s with 40 transcripts of 10 MB (400 MB of text, a store of 207 MB, one machine, page cache warm).
+4. **`git fsck` as advice** (known point 2). That sentence is about the person's own repository, where Git finds nothing. It reached `purge`, `import`, `show`, `sessions`, `transcript` and `repair` itself. For each failure of Git in the store it is now "Run 'gitregister repair', which says what is damaged there, if anything is". I ran `repair` after a purge beside a transcript, a manifest and the ledger's `format`, each damaged in the pack, damaged loose, and gone: it said something about the damage in all nine. The change is in `advice::of_store`, not in `leaving.rs`. `sync/published.rs` keeps `git fsck`: there it is the code repository.
+5. **A purge said "removed" and left what a killed writer had begun in `state/`.** An unfinished `.gitregister.tmp` in `state/captured`, `state/facts` or `state/sessions` can have edited paths and working directories, and no listing shows it. Now it goes with the state files, also where the tombstone arrives by `sync` or `fetch`, and the removal stays open while it cannot be removed.
+6. **A removal whose `gc` failed left an unfinished pack**, nearly as large as the store, one for each try. `Store::gc` now removes it for every caller that has the lock; before, only `repair` did.
+7. **A damaged object that nothing needs** stopped the `gc` of `repair`, which sent people to `verify`, which found nothing. Now it says that everything needed can be read, to look at memory and disk, and that such an object does no harm and goes when it is two weeks old (tried: it does).
+
+## Changed expectations of existing tests
+
+- `repair::whoever_moved_the_damaged_file_out_hears_what_is_lost`: after the file is out, the copy in the pack is still damaged, so an import would write nothing. It expected `update-ref`; now it expects the words about the pack and no `update-ref`.
+- `tests/cli/disturbed.rs`: a file that the machine "keeps" is refused only when it is there. Before, it refused to remove files that do not exist, which no system does.
+- host `commands::the_store_runs_these_commands_and_no_other` has `show-index`, and `watched.rs` lets the store read `objects/pack/*.idx`. Both lists are longer on purpose: an index has IDs and no content.
+
+## Evidence
+
+- `cargo test -p gitregister --test cli`: 1,198 passed. New: `repair::in_pack` (5 tests), `purge::state::an_unfinished_state_file_goes_with_the_session`, host `unreadable::what_is_lost_in_a_pack_has_the_name_of_the_pack`; longer: `purge::left::a_gc_that_drops_nothing_ends_no_removal`.
+- **The advice is followed word by word in the tests, both Gits**: object gone altogether (transcript, manifest, tree, commit), then the printed command and the import, then `repair` 0 and `verify` 0; damaged pack, then a whole copy in its place, then both 0; damaged index moved out, then both 0.
+- **Breaks by hand, 13 of 13 caught**, each restored:
+
+| Break | Caught by |
+|---|---|
+| the unfinished state file stays | `an_unfinished_state_file_goes_with_the_session` |
+| the old advice also beside a damaged pack | three of `in_pack`, and `whoever_moved_…` |
+| every session gets the words about the pack | `each_session_hears_what_helps_it` |
+| `repair` does not name the pack; `doctor` does not | three of `in_pack`; `a_damaged_pack_is_named_…` |
+| the damaged index is not noted | `a_damaged_index_costs_no_session` |
+| the packs are not noted; always `sha1` for `show-index` | host `unreadable::…`, both |
+| nothing about an object that nobody needs | `a_damaged_object_that_nothing_needs_…` |
+| the packing does not say why | `a_damaged_pack_is_named_…` |
+| `git fsck` again | `a_gc_that_drops_nothing_ends_no_removal` |
+| the unfinished pack stays, always; or for a removal alone | the same; and `a_gc_that_failed_leaves_no_unfinished_pack` |
+
+- **`sweep.py`** with the new binary: the same numbers as in point 10, 532 of 570 (SHA-1) and 280 of 300 (SHA-256) with each Git. The other 38 and 20 are the known kind (a damaged pack without an index; both end with 0 after `repair --nothing-running`).
+- `edges2.sh`, `hand.sh`, `story.sh` and my own trials with both Gits.
+- `scripts/gate fast` after the last source edit: `RESULT: PASS`. `scripts/qa/own-repo.sh` prints nothing.
+- New files that Git does not track yet: `crates/cli/tests/cli/repair/in_pack.rs`, `crates/host/tests/store/unreadable.rs`.
+
+## What I looked at and found right
+
+- A second pack beside whole loose files, with an index that is garbage, empty or cut: `purge` takes it away.
+- The directories in which Git is shown a part of the store hold symbolic links, so one that is left has no content.
+- Without locks no removal says that it is finished.
+
+## Not done / known gaps
+
+- **While a needed object is damaged only in a pack, a purge cannot end.** It says "not known to be gone" and ends with 2, and the pack that is to be kept still has the purged text. The cure is M7-5 item 130.
+- With Git 2.56.1 and nothing to pack, `repair` says "sessions all valid" with status 0 when only the content of a transcript is damaged in the pack: it looks at the size. `verify` and `doctor` find it.
+- An unfinished event file (`events/.gitregister.tmp`, or one with a name of its own) of a killed hook stays after a purge. It has the session key, the path of the transcript and the working directory, and no text. Where there are no locks, unfinished state files can have names of their own too, and stay.
+- A session ref without an ID, and the line about the ledger, get "see first …" whenever any damaged pack is there.
+- `doctor` names damaged packs and indexes, not a cut loose file or an object that is missing.
+- Damage to an index that `git show-index` does not notice (one changed ID) is not named as damage of the index.
+- 14c was not built. macOS, `scripts/gate full`, the end-to-end tests and mutation testing did not run.
+
+## For the architect
+
+1. **D96 point 7.8, in the place of its text:** "*What `repair` advises.* While an object that it cannot read has a loose file, it names that file, to be moved out of the store before the next `repair`. When there is no such file and a pack with an index names the object, it names that pack, to be kept: Git takes the damaged copy for the object, so an import writes nothing, and a deleted ref would be lost for nothing. What is whole in the pack is read as before; another session is affected only when it or the ledger needs what is damaged. A whole copy of that pack, from a backup, puts it right. No program moves or deletes the pack for this. When Git cannot read the index of a pack (`git show-index`), it names the index, to be moved out of the store and kept; the next `repair` makes a new one. It names the ref to delete and the import only when none of this is so and no pack was refused (point 8): the object is then in no pack with an index, or gone altogether, and the import writes it again. `doctor` says the same about packs and indexes, as a warning."
+2. **ARCHITECTURE section 5.1, Leftovers, in the place of "While an object that it cannot read has a loose file, `repair` names that file, to be moved out of the store before the next `repair`, and not the ref.":** "While an object that it cannot read has a loose file, `repair` names that file, to be moved out of the store before the next `repair`, and not the ref. When the damaged copy is in a pack that has its index, it names that pack, to be kept, and not the ref: Git takes that copy for the object, so an import would write nothing, and only a whole copy of the pack puts it right. When Git cannot read the index of a pack, it names the index, to be moved out, and the next `repair` makes it anew. Only when the object is in no pack and has no file does it name the ref to delete and the import. `doctor` warns of such a pack or index in the same words, for which it reads everything that the refs need."
+3. **ARCHITECTURE section 5.1, the sentence about a failed `gc`**, "and when the `gc` failed, it removes with the lock what that left under a temporary name", now holds for a removal too.
+4. **ARCHITECTURE section 5.6 or D87:** "A removal also takes away the unfinished file (`.gitregister.tmp`) that a killed writer left in `state/captured`, `state/facts` or `state/sessions`: nobody can tell whose it is without reading it, and the next writer would drop it anyway."
+
+## Needs a decision
+
+1. Is it right that `doctor` reads the whole store (point 3 above has the cost)? Without it the damage is only found by `verify`, and `show` sends people to `doctor`. The other way is to let `show` and `transcript` say `repair` or `verify`.
+2. Should `repair` read every transcript when it has nothing to pack? D96 rejected it for the cost; then "sessions all valid" can be untrue.

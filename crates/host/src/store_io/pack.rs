@@ -26,8 +26,7 @@ impl<H: Host> Store<'_, H> {
     /// Packs the store, unless there is nothing to pack: a second call changes no file. Objects that nothing reaches are kept
     /// for two weeks, because a person may want them back; they go into a pack of their own. `lock` is what
     /// [`Host::try_lock`] answered for the lock of the store. While there is a pack without an index it is an error: an
-    /// older Git deletes such a pack, and it can be one that lost its index. [`Store::tidy`] gives it the index. When Git
-    /// fails, what it left under a temporary name goes, if there are locks.
+    /// older Git deletes such a pack, and it can be one that lost its index. [`Store::tidy`] gives it the index.
     ///
     /// Git is also started when the file of another `git gc` is all that is there. It takes over one that nobody has any more,
     /// and otherwise the error names the file.
@@ -52,14 +51,7 @@ impl<H: Host> Store<'_, H> {
             });
         }
         // From Git 2.41 on this is so without a word. An older one would leave what nothing reaches as it is.
-        let packed = self.gc("gc.cruftPacks=true", "--prune=2.weeks.ago");
-        // One that stops at an object leaves a pack that is not finished, nearly as large as the store. Beside the file of
-        // another `gc` ours did not begin, and what is there can be of that one.
-        let has_begun = !matches!(packed, Ok(()) | Err(StoreError::GcAtWork { .. }));
-        if has_begun && others == Others::Excluded {
-            self.remove_unfinished();
-        }
-        packed?;
+        self.gc("gc.cruftPacks=true", "--prune=2.weeks.ago", others)?;
         Ok(match is_packed {
             true => Packed::Before,
             false => Packed::Now { loose, packs },
@@ -67,8 +59,14 @@ impl<H: Host> Store<'_, H> {
     }
 
     /// Runs `git gc`. `cruft` is the setting that says whether what nothing reaches gets a pack of its own. When Git refuses
-    /// beside the file of another one, the error names that file.
-    pub(super) fn gc(&mut self, cruft: &str, prune: &str) -> Result<(), StoreError> {
+    /// beside the file of another one, the error names that file. When it fails, what it left under a temporary name goes, if there
+    /// are locks.
+    pub(super) fn gc(
+        &mut self,
+        cruft: &str,
+        prune: &str,
+        others: Others,
+    ) -> Result<(), StoreError> {
         let args = [
             "-c",
             cruft,
@@ -86,15 +84,20 @@ impl<H: Host> Store<'_, H> {
             "--quiet",
             prune,
         ];
-        match self.ask(GC, &args, b"") {
-            Ok(_) => Ok(()),
-            Err(StoreError::Host(HostError::GitFailed { operation, status })) => {
-                let refused = HostError::GitFailed { operation, status };
-                let file = self.file_of_gc()?;
-                Err(file.map_or(refused.into(), |file| StoreError::GcAtWork { file }))
-            }
-            Err(error) => Err(error),
+        let Err(error) = self.ask(GC, &args, b"") else {
+            return Ok(());
+        };
+        if matches!(error, StoreError::Host(HostError::GitFailed { .. }))
+            && let Some(file) = self.file_of_gc()?
+        {
+            // Ours did not begin, and what is there can be of that one.
+            return Err(StoreError::GcAtWork { file });
         }
+        // One that stops at an object leaves a pack that is not finished, nearly as large as the store.
+        if others == Others::Excluded {
+            self.remove_unfinished();
+        }
+        Err(error)
     }
 
     /// The file of a `git gc` that can be at work, so that nobody may change which packs Git sees: `gc.pid.lock` at any age, or a

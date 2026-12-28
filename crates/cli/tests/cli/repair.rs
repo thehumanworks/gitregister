@@ -1,5 +1,7 @@
 //! `repair`: what it puts right, what it leaves and says, and that a second one has nothing to do.
 
+mod in_pack;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::process::CommandExt;
@@ -2794,11 +2796,12 @@ fn whoever_moved_the_damaged_file_out_hears_what_is_lost() {
             let arguments = &["repair", "--json"][..if json { 2 } else { 1 }];
             let (ran, _) = with_git(planted, &program, arguments);
             assert_eq!(ran.status, 2, "{}", ran.out);
-            for name in &names {
-                let command = format!("update-ref --no-deref -d {name}' and import the file again");
-                assert!(ran.out.contains(&command), "{}", ran.out);
+            // An import would write nothing: Git takes the copy in the pack for the object.
+            for word in ["update-ref", "import the file"] {
+                assert!(!ran.out.contains(word), "{}", ran.out);
             }
-            let why = "Git cannot read 1 object that a ref of the store or its `HEAD` needs";
+            let why =
+                "is damaged: Git finds 1 object in it that a ref of the store or its `HEAD` needs";
             assert!(ran.out.contains(why), "{}", ran.out);
             assert!(!ran.out.contains("damaged file"), "{}", ran.out);
         }

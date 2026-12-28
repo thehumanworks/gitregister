@@ -558,6 +558,16 @@ fn a_gc_that_drops_nothing_ends_no_removal() {
             assert!(!ran.out.contains("removed from this clone"), "{ran:?}");
             assert!(one.is_open_here());
             assert_eq!(fs::read(&copy).unwrap(), content);
+            // It sends to the command that names the file, and not to a look at the person's own repository. What Git began is
+            // gone: it can be as large as the store, and each try leaves one more.
+            let advice = "in the store of the register. Run 'gitregister repair'";
+            assert!(ran.err.contains(advice), "{ran:?}");
+            assert!(!ran.err.contains("git fsck"), "{ran:?}");
+            let unfinished = fs::read_dir(format!("{}/objects/pack", one.store()));
+            let mut unfinished = unfinished.unwrap().map(|file| file.unwrap().file_name());
+            assert!(!unfinished.any(|name| name.to_str().unwrap().contains("tmp")));
+            let ran = two.run(one, &["repair"]);
+            assert!(ran.status == 2 && ran.out.contains(&copy), "{ran:?}");
         }
         crate::write(&copy, &whole);
         assert!(one.holds(MARKER));

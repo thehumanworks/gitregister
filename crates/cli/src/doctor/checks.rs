@@ -5,8 +5,10 @@ use std::fmt::Display;
 use register_core::ledger::TreeProblem;
 use register_host::{
     Damage, GitVersion, HostError, InTheWay, Layout, Leftover, Leftovers, Locked, OLDEST_GIT,
-    ObjectFormat, ObjectKind, StoreError,
+    ObjectFormat, ObjectKind, StoreError, Unread,
 };
+
+use crate::advice;
 
 /// What a check found out.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -375,8 +377,24 @@ fn no_objects(damaged: &[String], layout: &Layout) -> String {
 /// limit of 6,700 by 256 and rounds up.
 const LOOSE_IN_ONE: usize = 27;
 
-/// `in_one` is the number of loose objects in the directory `17`.
-pub fn objects(in_one: &Result<usize, HostError>, program: &str) -> Outcome {
+/// `in_one` is the number of loose objects in the directory `17`. A pack that is damaged is said in the words of `repair`. Why
+/// anything else cannot be read `verify` and `repair` say.
+pub fn objects(
+    in_one: &Result<usize, HostError>,
+    unread: Option<&Unread>,
+    layout: &Layout,
+    program: &str,
+) -> Outcome {
+    let packs = unread.as_ref().map_or(Vec::new(), |unread| {
+        advice::of_damaged_packs(unread, layout, program)
+    });
+    if let Some((found, fix)) = packs.first() {
+        let others = match packs.len() {
+            1 => String::new(),
+            count => format!(" (and {} more like it)", count.saturating_sub(1)),
+        };
+        return warn(format!("{found}{others}"), fix);
+    }
     match in_one {
         Err(error) => unreadable(error),
         Ok(in_one) if *in_one <= LOOSE_IN_ONE => ok("packed well enough"),

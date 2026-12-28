@@ -24,6 +24,7 @@ mod session;
 mod strangers;
 #[path = "../support/mod.rs"]
 mod support;
+mod unreadable;
 mod unreferenced;
 mod untrusted;
 mod watched;

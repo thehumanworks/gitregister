@@ -86,6 +86,12 @@ fn the_store_runs_these_commands_and_no_other() {
     assert_eq!(store.remove_no_objects().unwrap().removed, 1);
     store.unreadable().unwrap();
     store.pack(Locked::Unsupported).unwrap();
+    // The packs are asked when an object is lost.
+    let lost = format!("{}/refs/heads/lost", layout.store());
+    std::fs::create_dir_all(format!("{}/refs/heads", layout.store())).unwrap();
+    std::fs::write(lost, format!("{}\n", "4".repeat(40))).unwrap();
+    let unread = store.unreadable().unwrap();
+    assert!(unread.objects.len() == 1 && unread.indexes.is_empty());
 
     let seen: BTreeSet<String> = watched.git.iter().map(|(args, _)| shape(args)).collect();
     let expected = [
@@ -115,6 +121,7 @@ fn the_store_runs_these_commands_and_no_other() {
         "index-pack --no-rev-index -o <new index> <pack>",
         "ls-tree -r -z -l <id>",
         "ls-tree -r -z <id>",
+        "show-index --object-format=sha1",
     ];
     assert_eq!(seen, expected.map(str::to_string).into());
 }
