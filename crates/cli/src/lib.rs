@@ -389,7 +389,7 @@ fn log_asked<'r>(request: &'r Request<'_>, has_colour: bool) -> Result<log::Aske
     let short = text(request.values(&table::COUNT).next());
     let long = text(request.values(&table::MAX_COUNT).next());
     Ok(log::Asked {
-        range: text(request.positionals.first()).unwrap_or("HEAD"),
+        range: text(request.positionals.first()).unwrap_or(log::DEFAULT),
         most: log::count(short, long)?,
         keep,
         as_json: request.has(&JSON),

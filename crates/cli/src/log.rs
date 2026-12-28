@@ -1,13 +1,16 @@
 //! `log`: the commits of a range, each with its sessions (REQ-QUERY-002). It writes while it reads, so the first lines of a
 //! long history do not wait for the last, and a reader that has seen enough ends it.
 
+pub mod column;
 mod page;
 
 use std::io::{self, ErrorKind, Write};
 
 use register_core::ids::CommitId;
+use register_host::Host;
 
 use crate::advice;
+use crate::blame::head;
 use crate::code::Code;
 use crate::machine::Machine;
 use crate::output::{Answer, Status};
@@ -17,6 +20,12 @@ use page::Page;
 
 /// How many commits are read before what is known of them is written.
 const AT_ONCE: usize = 1_000;
+
+/// The range when none is given.
+pub const DEFAULT: &str = "HEAD";
+
+/// What is said when `HEAD` names a branch that has no commit.
+const NO_COMMIT: &str = "There is no commit on this branch yet";
 
 /// The arguments.
 pub struct Asked<'a> {
@@ -91,6 +100,8 @@ struct End {
     is_unsure: bool,
     /// The commits that it left out though their messages could not be read, and so may name a session.
     unread: Vec<CommitId>,
+    /// Whether the branch has no commit yet, so that the default range has none.
+    has_no_commit: bool,
 }
 
 /// Writes the log, and gives the answer that is left to print: what was not possible, and the exit status.
@@ -143,7 +154,17 @@ fn list(
 ) -> Result<End, Stop> {
     let layout = enter_store(machine, program)?;
     let mut code = Code::new(machine, &layout, program)?;
-    let mut walk = code.walk(asked.range)?;
+    let mut walk = match code.walk(asked.range) {
+        Ok(walk) => walk,
+        Err(problem) if !is_unborn(&mut code)? => return Err(problem.into()),
+        Err(_) if asked.range == DEFAULT => {
+            return Ok(End {
+                has_no_commit: true,
+                ..End::default()
+            });
+        }
+        Err(problem) => return Err(format!("{problem} {NO_COMMIT}.").into()),
+    };
     let is_shallow = code.is_shallow()?;
     let mut end = End::default();
     let mut left = asked.most.unwrap_or(usize::MAX);
@@ -199,6 +220,17 @@ fn list(
     }
     end.cut = why_cut(is_shallow, walk.is_cut);
     Ok(end)
+}
+
+/// Whether `HEAD` names a branch that has no commit yet. One whose ref is damaged leads to none either, and then Git refuses
+/// to go through all refs.
+fn is_unborn(code: &mut Code<'_, impl Host>) -> Result<bool, String> {
+    if head(code)?.is_some() {
+        return Ok(false);
+    }
+    let any = ["rev-list", "--max-count=1", "--all"];
+    let (status, _) = code.ask(&any, b"")?;
+    Ok(status == 0)
 }
 
 /// Standard output for a command that writes to it before its answer is printed. An error of the system comes again with
