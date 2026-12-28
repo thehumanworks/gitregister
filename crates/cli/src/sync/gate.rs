@@ -17,6 +17,7 @@ use super::settings::{Key, Settings};
 use super::state::Files;
 use super::stop::Stop;
 use super::synced::{Ended, Published};
+use super::unfinished::Known;
 use crate::advice;
 use crate::config::ConfigError;
 use crate::machine::Machine;
@@ -90,6 +91,9 @@ fn is_signed_enough(before: &ToSignWith, now: &ToSignWith) -> bool {
 pub(super) enum Rests<'a> {
     /// What the user agreed to share.
     Consent(&'a Basis),
+    /// The same, and what was accepted last from the remote: another program of this clone can accept something newer, and then
+    /// what `--restore` is about to put back is old.
+    Restore(&'a Basis, &'a Known),
     /// The removal of a session that the user asked for.
     Removal(&'a Ordered),
 }
@@ -104,16 +108,22 @@ pub(super) struct Ordered {
 impl Rests<'_> {
     pub(super) fn place(&self) -> &Remote {
         match self {
-            Rests::Consent(basis) => &basis.place,
+            Rests::Consent(basis) | Rests::Restore(basis, _) => &basis.place,
             Rests::Removal(ordered) => &ordered.place,
         }
     }
 
     pub(super) fn key(&self) -> &ToSignWith {
         match self {
-            Rests::Consent(basis) => &basis.key,
+            Rests::Consent(basis) | Rests::Restore(basis, _) => &basis.key,
             Rests::Removal(ordered) => &ordered.key,
         }
+    }
+
+    /// Whether the question has to be asked with the lock of the store: a merge that is at work has moved one of the two notes
+    /// about what was accepted and not the other.
+    pub(super) fn is_asked_with_lock(&self) -> bool {
+        matches!(self, Rests::Restore(..))
     }
 }
 
@@ -138,7 +148,7 @@ impl Run<'_> {
             return Ok(false);
         };
         self.may_use_files(machine)?;
-        if self.last_known(machine)? == Last::Unreadable {
+        if self.known(machine)?.last() == Last::Unreadable {
             return Ok(false);
         }
         let Some(commits) = &basis.commits else {
@@ -267,9 +277,15 @@ impl Run<'_> {
         rests: Rests<'_>,
     ) -> Result<(), Ended> {
         let is_open = match rests {
-            Rests::Consent(basis) => {
+            Rests::Consent(basis) | Rests::Restore(basis, _) => {
                 let answer = self.consent(machine).map_err(Ended::here)?.answer;
-                matches!(answer, Answer::Open(now) if now.allows(basis))
+                let is_open = matches!(answer, Answer::Open(now) if now.allows(basis));
+                match rests {
+                    Rests::Restore(_, known) if is_open => {
+                        self.known(machine).map_err(Ended::here)? == *known
+                    }
+                    _ => is_open,
+                }
             }
             Rests::Removal(before) => {
                 let now = self.place(machine).map_err(Ended::here)?;

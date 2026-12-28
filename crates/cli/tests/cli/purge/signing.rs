@@ -14,6 +14,7 @@ use crate::processes::Counted;
 use crate::recorded::tombstone;
 use crate::running::Running;
 use crate::support::plain_env;
+use crate::sync::session_name;
 use crate::sync::signing::signer::{Says, Signer, no_directory};
 
 const DELETED: &str = "The transcripts of the session are deleted there all the same.";
@@ -407,7 +408,10 @@ fn a_purge_beside_a_sync_that_waits_for_its_key() {
             assert!(!two.a.holds(MARKER) && !two.has_marker());
             assert!(two.session_on_remote("codex:9").is_some());
             assert_eq!((two.a.waits(SESSION), two.a.error()), (vec![], None));
-            assert_eq!(two.a.kept(), two.refs());
+            // Of the transcript that only the other clone captured nothing is asked for.
+            let mut there = two.refs();
+            there.retain(|(name, _)| *name != session_name("codex:6"));
+            assert_eq!(two.a.kept(), there);
             assert_eq!(two.tombstones().len(), usize::from(is_there));
             two.is_signed_well(&signer, &two.published()[0]);
             two.remote_is_whole();

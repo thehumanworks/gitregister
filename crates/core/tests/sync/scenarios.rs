@@ -1,12 +1,12 @@
 //! The rows of the table "Eligible for R", each as a whole selection.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use register_core::json;
 use register_core::record::{Body, Manifest, Record, derive_prompt, derive_title};
-use register_core::sync::commits::Standing::{Local, Other, Published};
+use register_core::sync::commits::Standing::{Elsewhere, Local, Other, Published};
 use register_core::sync::{
-    Level, Push, SessionPush, State, Tree, Visit, Why, after, session_push, sessions_to_visit,
+    Item, Level, Push, SessionPush, State, Tree, Visit, Why, after, session_push, sessions_to_visit,
 };
 
 use crate::world::*;
@@ -425,19 +425,164 @@ fn a_sub_session_waits_for_the_pending_work_of_every_session_above_it() {
     });
 }
 
-// REQ-SYNC-004, REQ-LINK-009
+// REQ-SYNC-004, REQ-LINK-009: to a remote that has no link of the pair a withdrawal goes like the link would.
 #[test]
 fn a_void_goes_when_its_commit_is_published() {
     let (link, void) = (link('a', ROOT), void('a', ROOT));
+    let alone = World::new().local([&link, &void]);
+    alone.clone().answer('a', Published).gives(Expected {
+        records: vec![&link, &void],
+        ..Expected::default()
+    });
+    let unpublished = Why::Unpublished(1);
+    let held = [&link, &void].map(|one| (of(one), unpublished));
+    alone.answer('a', Local).gives(Expected {
+        held: held.into(),
+        ..Expected::default()
+    });
+}
+
+// REQ-SYNC-004, REQ-LINK-009: a correction arrives where the link did, wherever the commit is now.
+#[test]
+fn a_void_of_a_pair_that_the_remote_has_always_goes() {
+    let (link, void) = (link('a', ROOT), void('a', ROOT));
     let shared = World::new().both([&link]).local([&void]);
-    shared.clone().answer('a', Published).gives(Expected {
+    let goes = || Expected {
         records: vec![&void],
         ..Expected::default()
+    };
+    for standing in [Published, Local, Other, Elsewhere] {
+        shared.clone().answer('a', standing).gives(goes());
+    }
+    shared.clone().gives(goes());
+    // REQ-PRIV-004: it shares nothing that the remote does not have.
+    shared.clone().state(ROOT, State::Never).gives(goes());
+    let mixed = Entry::new(ROOT, 1).mixed().record();
+    let not_allowed = (What::Session(ROOT), Why::MixedScope);
+    shared.clone().both([&mixed]).gives(Expected {
+        held: vec![not_allowed],
+        ..goes()
     });
-    shared.answer('a', Local).gives(Expected {
-        held: vec![(of(&void), Why::Unpublished(1))],
+    // It is withdrawn there already, and withdrawn here once more.
+    let again = by_hand('a', ROOT);
+    let other = World::new().both([&again]).local([&void]);
+    other.gives(goes());
+    // After a purge nothing goes but the tombstone.
+    let purge = purge(ROOT);
+    shared.local([&purge]).gives(Expected {
+        records: vec![&purge],
+        held: vec![(of(&void), Why::Purged)],
         ..Expected::default()
     });
+    // The remote has a link of another commit, and of another session: neither is this pair.
+    let other = World::new()
+        .both([
+            &crate::world::link('b', ROOT),
+            &crate::world::link('a', OTHER),
+        ])
+        .local([&link, &void]);
+    let held = [&link, &void].map(|one| (of(one), Why::Unpublished(1)));
+    other.gives(Expected {
+        held: held.into(),
+        ..Expected::default()
+    });
+}
+
+// REQ-SYNC-004, REQ-LINK-009, REQ-PRIV-004: a link that is made again after its withdrawal goes where that went, unless the
+// session is private; and what it says there shares the entry of the session as any link does.
+#[test]
+fn a_link_of_a_pair_that_the_remote_has_goes_unless_the_session_is_private() {
+    let (first, void) = (link('a', ROOT), void('a', ROOT));
+    let again = manual('a', ROOT, &void);
+    let entry = entry(ROOT, 1);
+    let withdrawn = World::new().both([&first, &void]).local([&again, &entry]);
+    for standing in [Published, Other] {
+        withdrawn.clone().answer('a', standing).gives(Expected {
+            records: vec![&again, &entry],
+            held: vec![(What::Snapshot(ROOT, 1), Why::NoContentHere)],
+            ..Expected::default()
+        });
+    }
+    // It is work of the session again, and that is pending.
+    withdrawn.clone().answer('a', Local).gives(Expected {
+        records: vec![&again],
+        held: vec![(What::Session(ROOT), Why::PendingWork(1))],
+        ..Expected::default()
+    });
+    withdrawn.state(ROOT, State::Never).gives(Expected {
+        held: vec![
+            (of(&again), Why::Private),
+            (What::Session(ROOT), Why::Private),
+        ],
+        ..Expected::default()
+    });
+}
+
+// REQ-SYNC-004: work that only another remote has holds back like work on a local branch, and has a reason of its own.
+#[test]
+fn work_that_only_another_remote_has_is_pending() {
+    let (shared, fork) = (link('a', ROOT), link('b', ROOT));
+    let (entry, sub) = (entry(ROOT, 1), Entry::new(SUB, 2).under(ROOT).record());
+    let world = World::new()
+        .both([&shared])
+        .local([&fork, &entry, &sub])
+        .answer('a', Published)
+        .answer('b', Elsewhere);
+    let selection = world.select();
+    let is_elsewhere = [ROOT, SUB].map(|one| (key(one), BTreeSet::from([commit('b')])));
+    assert_eq!(selection.elsewhere, BTreeMap::from(is_elsewhere));
+    world.gives(Expected {
+        held: vec![
+            (of(&fork), Why::Unpublished(1)),
+            (What::Session(ROOT), Why::PendingElsewhere(1)),
+            (What::Session(SUB), Why::PendingElsewhere(1)),
+        ],
+        ..Expected::default()
+    });
+    // A commit on a local branch says it all, and then no branch is named.
+    let both = world.clone().local([&link('c', ROOT)]).answer('c', Local);
+    let selection = both.select();
+    assert_eq!(selection.elsewhere, BTreeMap::new());
+    let reasons = selection.held.iter().filter_map(|held| match held.what {
+        Item::Session(_) => Some(held.why),
+        _ => None,
+    });
+    assert_eq!(reasons.collect::<Vec<_>>(), [Why::PendingWork(2); 2]);
+    let allowed = world.clone().state(ROOT, State::Allow).select();
+    assert_eq!(allowed.records.len(), 2);
+    assert_eq!(allowed.elsewhere, BTreeMap::new());
+    assert_eq!(world.answer('b', Published).select().records.len(), 3);
+}
+
+// REQ-SYNC-003, REQ-SYNC-007: of a transcript that others captured nothing is said, because nobody looked at what the remote
+// has of it. Where the remote has no ref of the session, it is said that the transcript is not here.
+#[test]
+fn of_a_ref_that_was_not_looked_at_nothing_is_said() {
+    let world = World::new()
+        .both([&link('a', ROOT), &entry(ROOT, 1)])
+        .answer('a', Published);
+    let not_here = || Expected {
+        held: vec![(What::Snapshot(ROOT, 1), Why::NoContentHere)],
+        ..Expected::default()
+    };
+    world.gives(not_here());
+    world.clone().tree(ROOT, Tree::Absent).gives(not_here());
+    let unread = world.tree(ROOT, Tree::Unread);
+    unread.gives(Expected::default());
+    // Its records go all the same.
+    let newer = Entry::new(ROOT, 2).replacing(1).record();
+    unread.clone().local([&newer]).gives(Expected {
+        records: vec![&newer],
+        ..Expected::default()
+    });
+    // What is held back for another reason is said.
+    unread
+        .state(ROOT, State::Never)
+        .local([&newer])
+        .gives(Expected {
+            held: vec![(What::Session(ROOT), Why::Private)],
+            ..Expected::default()
+        });
 }
 
 // REQ-SYNC-004, REQ-LINK-009
@@ -472,21 +617,21 @@ fn a_withdrawn_link_shares_no_session_and_holds_none_back() {
     });
 }
 
-// REQ-SYNC-004, REQ-LINK-009
+// REQ-SYNC-004, REQ-LINK-009: the link that answers the void goes where the void is, and shares the session there as any link
+// that may go does.
 #[test]
-fn a_withdrawn_link_on_the_remote_does_not_count_for_the_link_that_answers_the_void() {
+fn a_link_that_answers_a_void_shares_the_session_where_the_void_is() {
     let (old, void, entry) = (link('a', ROOT), void('a', ROOT), entry(ROOT, 1));
     let again = manual('a', ROOT, &void);
     let world = World::new()
         .both([&old, &void])
         .local([&again, &entry])
+        .here(ROOT, &[1])
         .answer('a', Other);
     world.gives(Expected {
-        held: vec![
-            (of(&again), Why::Unpublished(1)),
-            (What::Session(ROOT), Why::Unpublished(1)),
-        ],
-        ..Expected::default()
+        records: vec![&again, &entry],
+        snapshots: vec![(ROOT, 1, 100, 1)],
+        held: vec![],
     });
 }
 

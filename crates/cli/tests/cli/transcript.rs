@@ -1,5 +1,17 @@
 //! `transcript`.
 
+mod crossed;
+mod fetched;
+mod older;
+mod purged;
+mod refused;
+mod said;
+mod schedules;
+mod served;
+mod steps;
+mod undone;
+pub mod world;
+
 use std::cell::Cell;
 use std::ffi::OsString;
 use std::io::{self, ErrorKind, Write};

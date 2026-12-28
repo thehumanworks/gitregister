@@ -105,11 +105,12 @@ fn a_ledger_that_is_gone_is_missing() {
     stays(&pair, "missing", Some("missing"));
 }
 
-// REQ-LEDGER-005, REQ-NFR-006: a ledger that lost or changed a record, or that has something no ledger has. The message
-// names the place and never what is there.
+// REQ-LEDGER-005, REQ-NFR-006, DECISIONS D93: a ledger that lost or changed a record, or that has something no ledger has. The message
+// names the fault. It never has what is there, nor the name of a file, which the remote chose.
 #[test]
 fn a_ledger_that_breaks_a_rule_is_invalid() {
     const TEXT: &str = "a private word";
+    const FILE: &str = "one of its files: ";
     let (one, two) = (link(1, 1, 0), link(2, 1, 0));
     let (kept, path) = (files(&[one.clone(), two.clone()]), two.path().to_string());
     let and = |more: File| [kept.clone(), vec![more]].concat();
@@ -123,9 +124,9 @@ fn a_ledger_that_breaks_a_rule_is_invalid() {
         (
             files(std::slice::from_ref(&one)),
             "removed by this commit",
-            path.as_str(),
+            FILE,
         ),
-        (instead(file(&path, TEXT)), "not a valid ledger", &path),
+        (instead(file(&path, TEXT)), "not a valid ledger", FILE),
         // The record of one path at another, which would be a valid record there.
         (
             and(file(
@@ -133,22 +134,18 @@ fn a_ledger_that_breaks_a_rule_is_invalid() {
                 two.encode(),
             )),
             "belongs at another path",
-            "links/",
+            FILE,
         ),
         (
             and(file(record_path("links", commit, large.as_bytes()), &large)),
             "larger than the",
-            "links/",
+            FILE,
         ),
-        (
-            and(file("notes/a", TEXT)),
-            "no file at such a path",
-            "notes/a",
-        ),
+        (and(file("notes/a", TEXT)), "no file at such a path", FILE),
         (
             and(with_mode("100755", record_path("links", commit, b"x"), "x")),
             "not a regular file",
-            "links/",
+            FILE,
         ),
         (kept[1..].to_vec(), "this file is missing", "format"),
         (
@@ -170,7 +167,9 @@ fn a_ledger_that_breaks_a_rule_is_invalid() {
             said.contains(says) && said.contains(place),
             "{says}: {said}"
         );
-        assert!(!said.contains(TEXT), "{said}");
+        for theirs in [TEXT, "links/", "notes/", commit] {
+            assert!(!said.contains(theirs), "{said}");
+        }
         assert_eq!(pair.records().len(), 2);
     }
 }
@@ -194,7 +193,7 @@ fn every_commit_since_the_accepted_one_is_looked_at() {
         pair.share(Some(&gap), &[one.clone(), two.clone()]);
         let said = stays(&pair, "invalid", Some("invalid"));
         assert!(
-            said.contains(gap.as_str()) && said.contains(two.path()),
+            said.contains(gap.as_str()) && !said.contains(two.path()),
             "{said}"
         );
     }

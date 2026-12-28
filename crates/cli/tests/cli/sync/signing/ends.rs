@@ -56,9 +56,9 @@ fn the_published_ledger_is_signed_as_the_commits_of_the_user_are() {
             two.a.did("codex:3", "three", 1, "HEAD");
             two.sync(&two.a, &["--dry-run"], 0);
             assert_eq!(signer.asked().len(), 2);
-            // The other clone takes it, and signs nothing itself.
+            // The other clone takes it, and signs nothing itself. It asks for no transcript that it did not capture.
             two.sync(&two.b, &[], 0);
-            assert_eq!(two.b.kept(), two.refs());
+            assert_eq!(two.b.kept(), two.refs()[..1]);
         }
     }
 }

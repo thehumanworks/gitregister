@@ -74,20 +74,14 @@ impl Clone {
 
     /// The commit to make, with the tree of a commit in the store, in the directory in which Git is to make it.
     pub fn prepared(&mut self, like: &CommitId, parent: Option<&CommitId>, key: Key) -> ToSign {
-        self.prepared_at(AT, like, parent, key)
+        self.prepared_at(AT, like, &Vec::from_iter(parent.cloned()), key)
     }
 
-    fn prepared_at(
-        &mut self,
-        at: u64,
-        like: &CommitId,
-        parent: Option<&CommitId>,
-        key: Key,
-    ) -> ToSign {
+    fn prepared_at(&mut self, at: u64, like: &CommitId, parents: &[CommitId], key: Key) -> ToSign {
         let at = Time::new(at).unwrap();
         let mut store = self.store();
         let tree = store.tree_id(like).unwrap();
-        let prepared = store.prepare_to_sign(tree, parent.cloned(), at, key, Locked::Held);
+        let prepared = store.prepare_to_sign(tree, parents.to_vec(), at, key, Locked::Held);
         prepared.unwrap()
     }
 
@@ -177,10 +171,16 @@ fn the_users_git_signs_the_commit_that_was_asked_for() {
             let one = a.commit(&[("one", "1\n")], &[]);
             let two = a.commit(&[("one", "1\n"), ("two", "2\n")], &[&one]);
             let key = key_of(&mut a);
-            let mut parent = None;
-            // The first one of a remote, and one after it, at the ends of what a time can be.
-            for (like, at) in [(&one, 0), (&two, AT), (&two, 99_999_999_999)] {
-                let asked = a.prepared_at(at, like, parent.as_ref(), key.clone());
+            let mut parents: Vec<CommitId> = Vec::new();
+            // The first one of a remote, and one after it, at the ends of what a time can be. The last joins two histories.
+            for (like, at, other) in [
+                (&one, 0, None),
+                (&two, AT, None),
+                (&two, 99_999_999_999, None),
+                (&two, AT, Some(&two)),
+            ] {
+                parents.extend(other.cloned());
+                let asked = a.prepared_at(at, like, &parents, key.clone());
                 let (own, tree) = (a.own(&asked), asked.tree.clone());
                 assert_eq!(a.all_own(), [own.as_str()]);
                 // Private, as everything in the register.
@@ -194,8 +194,9 @@ fn the_users_git_signs_the_commit_that_was_asked_for() {
                 }
                 let in_store = git(a.layout.store(), &["count-objects", "-v"]);
                 let signed = a.sign(asked).unwrap();
-                assert!(signed.is_of(&tree, parent.as_ref()));
-                assert!(!signed.is_of(&tree, Some(&one)));
+                assert!(signed.is_of(&tree, &parents));
+                assert!(!signed.is_of(&tree, std::slice::from_ref(&one)));
+                assert!(other.is_none() || !signed.is_of(&tree, &parents[..1]));
                 // Until it is brought in, the store is as it was, and the directory is gone already.
                 assert_eq!(git(a.layout.store(), &["count-objects", "-v"]), in_store);
                 assert!(a.all_own().is_empty());
@@ -209,16 +210,17 @@ fn the_users_git_signs_the_commit_that_was_asked_for() {
                 let who = format!("gitregister <gitregister@localhost> {at} +0000");
                 let text = a.text(&made);
                 let (head, signature) = text.split_once("\ngpgsig").unwrap();
-                let parents = parent.map(|id: CommitId| format!("\nparent {}", id.as_str()));
+                let named = parents.iter();
+                let named = named.map(|id| format!("\nparent {}", id.as_str()));
                 let expected = format!(
                     "tree {}{}\nauthor {who}\ncommitter {who}",
                     tree.as_str(),
-                    parents.unwrap_or_default()
+                    named.collect::<String>()
                 );
                 assert_eq!(head, expected);
                 assert!(signature.ends_with("-----END SSH SIGNATURE-----\n\npublish\n"));
                 assert_eq!(a.signature(&made), Signature::Accepted);
-                parent = Some(made);
+                parents = vec![made];
             }
             assert_eq!(git(a.layout.store(), &["for-each-ref"]), "");
             assert_same(&before, &a.footprint());
@@ -324,16 +326,19 @@ fn a_tree_or_a_parent_that_is_not_there_is_not_prepared() {
         let head = git(&a.code, &["rev-parse", "HEAD", "HEAD^{tree}"]);
         let (head, of_head) = head.trim_end().split_once('\n').unwrap();
         let absent = "0123456789012345678901234567890123456789";
-        for (tree, parent) in [
-            (absent, one.as_str()),
-            (tree.as_str(), absent),
-            (of_head, one.as_str()),
-            (tree.as_str(), head),
+        for (tree, parents) in [
+            (absent, vec![one.as_str()]),
+            (tree.as_str(), vec![absent]),
+            (tree.as_str(), vec![one.as_str(), absent]),
+            (of_head, vec![one.as_str()]),
+            (tree.as_str(), vec![head]),
         ] {
-            let (tree, parent) = (TreeId::new(tree).unwrap(), CommitId::new(parent));
+            let tree = TreeId::new(tree).unwrap();
+            let parents = parents.into_iter().map(|id| CommitId::new(id).unwrap());
+            let parents = parents.collect();
             let at = Time::new(AT).unwrap();
             let mut store = a.store();
-            let failed = store.prepare_to_sign(tree, parent, at, named("x"), Locked::Held);
+            let failed = store.prepare_to_sign(tree, parents, at, named("x"), Locked::Held);
             let Err(StoreError::Host(HostError::GitFailed { operation, .. })) = failed else {
                 panic!("{:?}", failed.map(|_| ()));
             };
@@ -343,7 +348,7 @@ fn a_tree_or_a_parent_that_is_not_there_is_not_prepared() {
         let at = Time::new(AT).unwrap();
         let busy = a
             .store()
-            .prepare_to_sign(tree, None, at, named("x"), Locked::Busy);
+            .prepare_to_sign(tree, Vec::new(), at, named("x"), Locked::Busy);
         assert_eq!(busy.map(|_| ()), Err(StoreError::Busy));
     });
 }
@@ -589,7 +594,7 @@ fn a_directory_that_takes_nothing_is_named_before_the_key_is_asked() {
     let at = Time::new(AT).unwrap();
     let failed = a
         .store()
-        .prepare_to_sign(tree, None, at, named("x"), Locked::Held);
+        .prepare_to_sign(tree, Vec::new(), at, named("x"), Locked::Held);
     let Err(StoreError::Host(HostError::Io { path, .. })) = failed else {
         panic!("{:?}", failed.map(|_| ()));
     };

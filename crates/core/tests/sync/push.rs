@@ -7,7 +7,8 @@ use register_core::ledger::Ledger;
 use register_core::session_tree::MAX_SNAPSHOTS;
 use register_core::sync::commits::Standing::Published;
 use register_core::sync::{
-    Left, Push, Selection, SessionPush, Tree, Visit, session_push, sessions_to_visit,
+    Left, Level, Push, Selection, SessionPush, Tree, Visit, session_push, sessions_to_read,
+    sessions_to_visit,
 };
 
 use crate::support::{Rng, check};
@@ -407,4 +408,61 @@ fn the_sessions_to_visit_are_sorted_by_key() {
         refs: &refs,
     };
     assert_eq!(sessions_to_visit(&visit), [DEEP, ROOT, SUB, OTHER].map(key));
+}
+
+// REQ-SYNC-007, REQ-SYNC-005: a run looks at the refs of the sessions that this clone captured, and at those of which a scrub
+// removed something.
+#[test]
+fn only_refs_of_captured_and_scrubbed_sessions_are_read() {
+    let world = World::new().both([
+        &entry(ROOT, 1),
+        &entry(SUB, 2),
+        &Entry::new(SUB, 3).replacing(2).record(),
+        &entry(DEEP, 4),
+        &scrub(DEEP, 4),
+        &entry(OTHER, 5),
+        &Entry::new(OTHER, 6).replacing(5).record(),
+        &purge(OTHER),
+    ]);
+    let all = [ROOT, SUB, DEEP, OTHER];
+    let reads = |captured: &[&str], level| {
+        let captured = captured.iter().map(|one| key(one).id().clone()).collect();
+        let read = sessions_to_read(&world.local, &captured, level);
+        let read = all.into_iter().filter(|one| read.contains(key(one).id()));
+        read.collect::<Vec<_>>()
+    };
+    let nothing: [&str; 0] = [];
+    for captured in [&all[..], &[]] {
+        assert_eq!(reads(captured, Level::None), nothing);
+    }
+    assert_eq!(reads(&[], Level::All), [DEEP]);
+    assert_eq!(reads(&[], Level::Ledger), [DEEP]);
+    assert_eq!(reads(&[ROOT], Level::All), [ROOT, DEEP]);
+    assert_eq!(reads(&all, Level::All), [ROOT, SUB, DEEP]);
+    // At this level only what may have to leave a ref matters.
+    assert_eq!(reads(&all, Level::Ledger), [SUB, DEEP]);
+    // Nothing is decided over a record of a newer version.
+    let newer = world.clone().newer_local(&newer_entry(SUB));
+    let captured = [key(SUB).id().clone()].into();
+    let read = sessions_to_read(&newer.local, &captured, Level::Ledger);
+    assert_eq!(read, [key(DEEP).id().clone()].into());
+}
+
+// REQ-SYNC-007, REQ-PRIV-002: nothing is decided about a ref that nobody looked at, but that a purge deletes it.
+#[test]
+fn a_ref_that_was_not_looked_at_changes_only_by_a_purge() {
+    let newer = Entry::new(ROOT, 2).replacing(1).record();
+    let world = World::new().both([&entry(ROOT, 1), &newer, &scrub(ROOT, 1)]);
+    let push = |world: &World| {
+        session_push(&SessionPush {
+            session: &key(ROOT),
+            ledger: &world.remote,
+            known: &world.local,
+            tree: &Tree::Unread,
+            selected: &ids(&[]),
+            not_moved: false,
+        })
+    };
+    assert_eq!(push(&world), Push::Nothing);
+    assert_eq!(push(&world.both([&purge(ROOT)])), Push::Delete);
 }

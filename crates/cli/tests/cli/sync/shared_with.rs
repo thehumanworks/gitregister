@@ -69,12 +69,13 @@ impl State {
         ran.json().get("records").and_then(Json::as_i64).unwrap()
     }
 
-    /// What `sync` says that it would do with what is here.
-    fn published(&self) -> String {
+    /// What `sync` says that it would do with what is here, and how many records of each class would go. No transcript does.
+    fn published(&self) -> (String, [u64; 4]) {
         let mut machine = Disturbed::new(&self.here.code);
         let ran = run_on(&["sync", "up", "--dry-run", "--json"], &mut machine);
         let one = super::about(&ran, "up");
-        super::text(&one, "published").to_string()
+        assert_eq!(super::transcripts(&one), [""; 0]);
+        (super::text(&one, "published"), super::sent(&one))
     }
 
     fn git(&self, args: &[&str]) {
@@ -100,8 +101,11 @@ type Change = fn(&State);
 const LEDGER: &[&str] = &["ledger"];
 const WITH_OTHER: &[&str] = &["ledger", "--commits", "upstream"];
 
-/// What `sync` says when it would send whatever has to go.
-const OPEN: &str = "nothing to send";
+/// What a dry run says when a run would send what has to go: here the withdrawal, which goes to a remote that has the link also
+/// when the session is private by now (ARCHITECTURE section 5.5).
+const OPEN: &str = "not sent";
+/// Nothing else of the private session goes.
+const THE_WITHDRAWAL: [u64; 4] = [0, 0, 1, 0];
 const AGAIN: &str = "share again";
 const UNFIT: &str = "unfit";
 const NOT_TRIED: &str = "not tried";
@@ -330,9 +334,11 @@ fn the_comment_and_sync_agree_on_who_is_shared_with() {
             && fs::read_dir(one.at("up")).is_ok()
             && fs::read(one.at("up/consent")).is_ok();
         let said = if is_admin { OPEN } else { said };
-        let (records, published) = (one.records(), one.published());
-        if records != before + i64::from(said == OPEN) || published != said {
-            wrong.push((name, records - before, published));
+        let (records, (published, sent)) = (one.records(), one.published());
+        let goes = if said == OPEN { THE_WITHDRAWAL } else { [0; 4] };
+        let is_counted = records == before + i64::from(said == OPEN);
+        if !is_counted || published != said || sent != goes {
+            wrong.push((name, records - before, published, sent));
         }
         let open = fs::Permissions::from_mode(0o700);
         let _ = fs::set_permissions(one.at("up"), open);
@@ -350,7 +356,7 @@ fn a_remote_for_commits_that_does_not_answer_is_not_noticed() {
     fs::remove_dir_all(&one.other).unwrap();
     assert_eq!(
         (one.records(), one.published()),
-        (before + 1, "unreachable".to_string())
+        (before + 1, ("unreachable".to_string(), [0; 4]))
     );
 }
 

@@ -3,7 +3,7 @@
 use register_core::ids::Time;
 use register_core::sync::receive::Last;
 use register_core::sync::transport::{Remote, RemoteRef, shown_url};
-use register_core::sync::{Places, Reason, RemoteError, words};
+use register_core::sync::{Parsed, Places, Reason, RemoteError, words};
 use register_host::transport::{Transport, TransportError, Words};
 use register_host::{HostError, StoreError};
 
@@ -61,10 +61,39 @@ impl Stop {
 }
 
 impl Run<'_> {
-    /// The remote is done, so what was remembered about it is over.
-    pub(super) fn finish(&self, machine: &mut impl Machine) -> Result<(), Stop> {
+    /// What was remembered about the remote is over, because a person tries it again.
+    pub(super) fn forget_error(&self, machine: &mut impl Machine) -> Result<(), Stop> {
         let removed = self.files.remove(machine, Name::Error);
         removed.map(|_| ()).map_err(|error| self.of_host(error))
+    }
+
+    /// The remote gave its ledger, so what was remembered about that is over, and so is a note that is damaged. What is about a push
+    /// stays, and what a newer version wrote, which may be: otherwise one `fetch` would make the next automatic run push again
+    /// (REQ-SYNC-005).
+    pub(super) fn finish(&self, machine: &mut impl Machine) -> Result<(), Stop> {
+        let error = self.files.read(machine, Name::Error);
+        let error = error.map_err(|error| self.of_host(error))?;
+        let is_over = match error.map(|bytes| RemoteError::parse(&bytes)) {
+            Some(Ok(Parsed::Known(error))) => error.reason().is_of_fetch(),
+            Some(Ok(Parsed::Newer)) | None => false,
+            Some(Err(_)) => true,
+        };
+        match is_over {
+            true => self.forget_error(machine),
+            false => Ok(()),
+        }
+    }
+
+    /// The remote took a push of a purge, so a refusal that was remembered is over. A `sync` forgets it before it tries. The note
+    /// that cannot be removed stays for the next run.
+    pub(super) fn refusal_is_over(&self, machine: &mut impl Machine) {
+        let error = self.files.read(machine, Name::Error).ok().flatten();
+        let error = error.map(|bytes| RemoteError::parse(&bytes));
+        if let Some(Ok(Parsed::Known(error))) = error
+            && error.reason() == Reason::Refused
+        {
+            let _ = self.files.remove(machine, Name::Error);
+        }
     }
 
     /// Notes why the remote is not done, for `status` and for the next automatic run. The command says it now, so nothing
@@ -101,12 +130,15 @@ impl Run<'_> {
         let accept = format!(
             "'{program} sync --accept {remote}' takes the ledger that is there now as the new start"
         );
+        let restore = format!(
+            "'{program} sync --restore {remote}' joins it with the one that was accepted before"
+        );
         let problem = match last {
             Last::Unreadable => format!(
-                "the record of what was accepted from it cannot be read, because it is damaged or a newer gitregister wrote it, so nothing was merged. Update gitregister if there is a newer one; otherwise {accept}."
+                "the record of what was accepted from it cannot be read, because it is damaged or a newer gitregister wrote it, so the ledger that is there now was not merged. Update gitregister if there is a newer one; otherwise {accept}."
             ),
             Last::Nothing | Last::Commit(_) => format!(
-                "its ledger does not continue the one that was accepted from it before, so somebody replaced the shared history, and nothing was merged. Ask those who push there; {accept}."
+                "its ledger does not continue the one that was accepted from it before, so somebody replaced the shared history, and it was not merged. Ask those who push there. {restore}, and {accept}."
             ),
         };
         Stop::remembered(Outcome::Replaced, Reason::Replaced, problem)
@@ -120,7 +152,7 @@ impl Run<'_> {
         let cause = place.ok().and_then(|place| two_places(&place));
         let cause = cause.unwrap_or_default();
         let problem = format!(
-            "the ledger that was accepted from it is gone from there, and nothing was changed here.{cause} '{program} sync --restore {remote}' publishes it again, and '{program} sync --accept {remote}' accepts that there is none."
+            "the ledger that was accepted from it is gone from there. What is recorded here stays.{cause} '{program} sync --restore {remote}' publishes it again, and '{program} sync --accept {remote}' accepts that there is none."
         );
         Stop::remembered(Outcome::Missing, Reason::Missing, problem)
     }

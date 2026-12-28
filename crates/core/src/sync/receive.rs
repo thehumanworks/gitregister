@@ -1,8 +1,11 @@
 //! Whether the ledger that a remote has is merged (ARCHITECTURE section 5.5, step 3; REQ-LEDGER-005). Whoever may push to
 //! a remote can put any history there, so only what continues the accepted one gets in by itself.
 
+use std::collections::BTreeSet;
+
 use super::{FileError, Parsed, Trusted};
 use crate::ids::CommitId;
+use register_kernel::names::FORMAT_PATH;
 
 /// The ledger commit that was last accepted from a remote.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,11 +18,19 @@ pub enum Last {
 }
 
 impl Last {
-    /// Finds it in the state file `trusted`, and in the ref for the ledger of this remote in the store, which outlives a
-    /// file that got lost.
-    pub fn find(file: Option<Result<Parsed<Trusted>, FileError>>, kept: Option<&CommitId>) -> Last {
+    /// Finds it in the state file `trusted`, and in the ref for the ledger of this remote in the store. That copy moves first
+    /// and the file after it, so where the copy continues the commit of the file, which is what `continues` says, a program was
+    /// ended between the two and the copy is what was accepted last. The copy also outlives a file that got lost.
+    pub fn find(
+        file: Option<Result<Parsed<Trusted>, FileError>>,
+        kept: Option<&CommitId>,
+        continues: bool,
+    ) -> Last {
         match file {
-            Some(Ok(Parsed::Known(trusted))) => Last::Commit(trusted.commit),
+            Some(Ok(Parsed::Known(trusted))) => {
+                let kept = kept.filter(|_| continues).cloned();
+                Last::Commit(kept.unwrap_or(trusted.commit))
+            }
             Some(Ok(Parsed::Newer) | Err(_)) => Last::Unreadable,
             None => kept.cloned().map_or(Last::Nothing, Last::Commit),
         }
@@ -32,6 +43,33 @@ impl Last {
             Last::Nothing | Last::Unreadable => None,
         }
     }
+}
+
+/// Whether both notes about the ledger that was accepted last, the copy in the store and the state file `trusted`, still say what
+/// a run left there, which is `left`. Another program of this clone can have accepted something since, or can have been ended when
+/// it had changed only one of them. What the run pushed is not noted over that (ARCHITECTURE section 5.5, step 6).
+pub fn is_as_left(
+    left: Option<&CommitId>,
+    file: Option<&Result<Parsed<Trusted>, FileError>>,
+    kept: Option<&CommitId>,
+) -> bool {
+    let is_noted = match file {
+        Some(Ok(Parsed::Known(trusted))) => Some(&trusted.commit) == left,
+        Some(Ok(Parsed::Newer) | Err(_)) => false,
+        None => left.is_none(),
+    };
+    is_noted && kept == left
+}
+
+/// Whether a merge was cut short: the store's copy of a remote's ledger, which moves first, has a record that the ledger of this
+/// clone lacks. A path fixes the record at it, so the paths of the two tell it. `format` is no record.
+pub fn is_cut_short<'a>(
+    copy: impl IntoIterator<Item = &'a str>,
+    own: impl IntoIterator<Item = &'a str>,
+) -> bool {
+    let own: BTreeSet<&str> = own.into_iter().collect();
+    let mut records = copy.into_iter().filter(|path| *path != FORMAT_PATH);
+    records.any(|path| !own.contains(path))
 }
 
 /// What is known when the decision is made.

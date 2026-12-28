@@ -33,6 +33,9 @@ type OnQuestion = Box<dyn FnMut(&str) -> Output>;
 /// What another program does at a call about a file, given its path.
 type OnPath = Box<dyn FnMut(&str)>;
 
+/// What another program does at a command of Git, given its arguments.
+type OnGit = Box<dyn FnMut(&[&str])>;
+
 /// How the answer of a command of Git is lost.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Lost {
@@ -95,6 +98,8 @@ pub struct Disturbed {
     pub has_no_random_source: bool,
     /// Whether the filesystem has no locks.
     pub without_locks: bool,
+    /// The same from this request for the lock on, from 1 on.
+    pub without_locks_from: Option<usize>,
     pub pauses: usize,
     /// What a forge answers. Without it nothing may ask one.
     pub forge: Option<OnQuestion>,
@@ -136,6 +141,8 @@ pub struct Disturbed {
     pub loses: Option<(&'static str, usize, Lost)>,
     /// What happens after each answer of a remote to the question which refs it has.
     pub after_look: Option<Box<dyn FnMut()>>,
+    /// What happens before each command of Git.
+    pub before_git: Option<OnGit>,
     /// What happens before each push.
     pub before_push: Option<Box<dyn FnMut()>>,
     /// How the connection to every remote is lost since then: a look ends without a word.
@@ -215,6 +222,7 @@ impl Disturbed {
             contends: false,
             has_no_random_source: false,
             without_locks: false,
+            without_locks_from: None,
             pauses: 0,
             forge: None,
             instead_of_pause: None,
@@ -235,6 +243,7 @@ impl Disturbed {
             runs: false,
             loses: None,
             after_look: None,
+            before_git: None,
             before_push: None,
             is_cut: None,
             ends_after_writing: None,
@@ -462,6 +471,9 @@ impl Host for &mut Disturbed {
             is_last
         };
         let lost = self.loses.take_if(is_lost);
+        if let Some(before) = &mut self.before_git {
+            before(args);
+        }
         if args.contains(&"push")
             && let Some(before) = &mut self.before_push
         {
@@ -767,7 +779,10 @@ impl Host for &mut Disturbed {
         if let Some(before_lock) = &mut self.before_lock {
             before_lock();
         }
-        if self.without_locks {
+        let is_from = self
+            .without_locks_from
+            .is_some_and(|from| self.locked >= from);
+        if self.without_locks || is_from {
             return unsupported(&mut self.host, path);
         }
         match self.contends {

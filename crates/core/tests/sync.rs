@@ -6,6 +6,8 @@ mod cleanup;
 mod commits;
 #[path = "sync/consent.rs"]
 mod consent;
+#[path = "sync/demand.rs"]
+mod demand;
 #[path = "sync/files.rs"]
 mod files;
 #[path = "sync/lineage.rs"]
@@ -14,6 +16,8 @@ mod lineage;
 mod places;
 #[path = "sync/properties.rs"]
 mod properties;
+#[path = "sync/protocol.rs"]
+mod protocol;
 #[path = "sync/purge.rs"]
 mod purge;
 #[path = "sync/push.rs"]

@@ -547,6 +547,7 @@ fn transcript_asked<'r>(
         form,
         kinds: Kinds::new(&kinds).unwrap_or(Kinds::ALL),
         snapshot: text(request.values(&table::SNAPSHOT).next()),
+        fetch: request.has(&table::FETCH),
     })
 }
 

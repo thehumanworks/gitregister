@@ -44,6 +44,9 @@ const DIGITS: usize = 12;
 pub enum Content<M> {
     /// Its manifest and its transcript.
     Here(M),
+    /// Nothing of it, but an older state of the session that this clone captured itself, with this manifest (FORMATS section
+    /// 3.3). It describes nothing that is current.
+    Older(M),
     /// Nothing.
     NotHere,
     /// Something that a newer version wrote, and that this version cannot read.
@@ -57,6 +60,7 @@ impl Content<Box<Manifest>> {
     pub fn borrowed(&self) -> Content<&Manifest> {
         match self {
             Content::Here(manifest) => Content::Here(manifest),
+            Content::Older(manifest) => Content::Older(manifest),
             Content::NotHere => Content::NotHere,
             Content::Newer => Content::Newer,
             Content::Damaged => Content::Damaged,
@@ -102,6 +106,8 @@ impl<S> Known<S> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
     Here,
+    /// The current state is not here, and an older one is.
+    Older,
     NotHere,
     NeverCaptured,
     /// A newer version described the session, or wrote its content, and this version cannot read that.
@@ -116,6 +122,7 @@ impl State {
     pub fn as_str(self) -> &'static str {
         match self {
             State::Here => "here",
+            State::Older => "older",
             State::NotHere => "not here",
             State::NeverCaptured => "never captured",
             State::Newer => "newer format",
@@ -130,6 +137,7 @@ impl State {
     pub fn in_words(self, program: &str) -> String {
         let word = self.as_str();
         let more = match self {
+            State::Older => "this clone has an older state of it and not the current one",
             State::NotHere => "this clone does not have it",
             State::Newer => "update gitregister to read it",
             State::Scrubbed => "no capture of it is left",
@@ -157,6 +165,7 @@ impl<'a> Shown<'a> {
             (Standing::Purged { .. }, _) => State::Purged,
             (Standing::NoSnapshot { .. }, _) => State::Scrubbed,
             (Standing::Current(_), Content::Here(_)) => State::Here,
+            (Standing::Current(_), Content::Older(_)) => State::Older,
             (Standing::Current(_), Content::NotHere) => State::NotHere,
             (Standing::Current(_), Content::Newer) => State::Newer,
             (Standing::Current(_), Content::Damaged) => State::Damaged,
@@ -175,6 +184,14 @@ impl<'a> Shown<'a> {
     pub fn manifest(&self) -> Option<&'a Manifest> {
         match (self.current(), self.content) {
             (Some(_), Content::Here(manifest)) => Some(manifest),
+            _ => None,
+        }
+    }
+
+    /// The manifest of the older state that is here in the place of the current one. Nothing in it is said of the session.
+    pub fn older(&self) -> Option<&'a Manifest> {
+        match (self.current(), self.content) {
+            (Some(_), Content::Older(manifest)) => Some(manifest),
             _ => None,
         }
     }
@@ -328,6 +345,11 @@ mod tests {
     fn every_state_has_words() {
         for (state, word, more) in [
             (State::Here, "here", ""),
+            (
+                State::Older,
+                "older",
+                ": this clone has an older state of it and not the current one",
+            ),
             (State::NotHere, "not here", ": this clone does not have it"),
             (State::NeverCaptured, "never captured", ""),
             (

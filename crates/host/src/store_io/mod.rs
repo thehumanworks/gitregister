@@ -19,6 +19,7 @@ mod refs;
 mod remotes;
 mod session;
 mod sessions;
+mod shown;
 mod sign;
 mod signatures;
 mod strangers;

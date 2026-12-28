@@ -1,13 +1,14 @@
 //! Whether the ledger of a remote is merged.
 
 use register_core::ids::CommitId;
-use register_core::sync::receive::{Decision, Facts, Last, decide};
+use register_core::sync::receive::{Decision, Facts, Last, decide, is_as_left, is_cut_short};
 use register_core::sync::{FileError, Parsed, Trusted};
 
 use crate::support::{Rng, check};
 use crate::world::{commit, time};
 
-// REQ-LEDGER-005: the note counts; when it is lost the ref in the store does; one that cannot be read allows nothing.
+// REQ-LEDGER-005: the note counts, or the ref in the store where that goes on from it; when the note is lost the ref does; one that
+// cannot be read allows nothing.
 #[test]
 fn the_accepted_commit_is_the_one_of_the_note_or_of_the_ref() {
     let trusted = Trusted {
@@ -16,17 +17,32 @@ fn the_accepted_commit_is_the_one_of_the_note_or_of_the_ref() {
     };
     let known = || Some(Ok(Parsed::Known(trusted.clone())));
     let (a, c) = (commit('a'), commit('c'));
+    // The note, the ref, whether the ref goes on from the note, and the answer.
     let rows = [
-        (None, None, Last::Nothing),
-        (None, Some(&c), Last::Commit(c.clone())),
-        (known(), None, Last::Commit(a.clone())),
-        (known(), Some(&c), Last::Commit(a.clone())),
-        (Some(Ok(Parsed::Newer)), Some(&c), Last::Unreadable),
-        (Some(Err(FileError::NotExact)), Some(&c), Last::Unreadable),
-        (Some(Err(FileError::NotExact)), None, Last::Unreadable),
+        (None, None, false, Last::Nothing),
+        (None, Some(&c), false, Last::Commit(c.clone())),
+        (known(), None, false, Last::Commit(a.clone())),
+        (known(), Some(&c), false, Last::Commit(a.clone())),
+        // A program was ended after it had moved the ref and before it wrote the note.
+        (known(), Some(&c), true, Last::Commit(c.clone())),
+        (known(), Some(&a), true, Last::Commit(a.clone())),
+        (known(), None, true, Last::Commit(a.clone())),
+        (Some(Ok(Parsed::Newer)), Some(&c), true, Last::Unreadable),
+        (
+            Some(Err(FileError::NotExact)),
+            Some(&c),
+            true,
+            Last::Unreadable,
+        ),
+        (
+            Some(Err(FileError::NotExact)),
+            None,
+            false,
+            Last::Unreadable,
+        ),
     ];
-    for (file, kept, expected) in rows {
-        assert_eq!(Last::find(file, kept), expected);
+    for (file, kept, continues, expected) in rows {
+        assert_eq!(Last::find(file, kept, continues), expected);
     }
     assert_eq!(Last::Commit(a.clone()).commit(), Some(&a));
     assert_eq!(Last::Nothing.commit(), None);
@@ -122,4 +138,54 @@ fn only_what_continues_the_accepted_ledger_is_merged() {
             && is_kept
             && (case.seen.is_none()) == matches!(answer, Decision::NoLedger | Decision::Missing)
     });
+}
+
+// REQ-LEDGER-005: a push is noted only when both notes are still what the run left there.
+#[test]
+fn both_notes_say_whether_somebody_accepted_something_meanwhile() {
+    let (a, b) = (commit('a'), commit('b'));
+    let noted = |commit: &CommitId| {
+        let trusted = Trusted {
+            at: time(5),
+            commit: commit.clone(),
+        };
+        Some(Ok(Parsed::Known(trusted)))
+    };
+    let rows = [
+        (None, None, None, true),
+        (Some(&a), noted(&a), Some(&a), true),
+        // Another program accepted `b`, or was ended between its two writes.
+        (Some(&a), noted(&b), Some(&b), false),
+        (Some(&a), noted(&a), Some(&b), false),
+        (Some(&a), noted(&b), Some(&a), false),
+        (None, noted(&b), None, false),
+        (None, None, Some(&b), false),
+        // It took a missing ledger as the new start, and one of the two is gone.
+        (Some(&a), noted(&a), None, false),
+        (Some(&a), None, Some(&a), false),
+        (Some(&a), None, None, false),
+        (Some(&a), Some(Ok(Parsed::Newer)), Some(&a), false),
+        (None, Some(Err(FileError::NotExact)), None, false),
+    ];
+    for (left, file, kept, expected) in rows {
+        let is_left = is_as_left(left, file.as_ref(), kept);
+        assert_eq!(is_left, expected, "{left:?} {file:?} {kept:?}");
+    }
+}
+
+// REQ-STORE-007
+#[test]
+fn a_copy_with_a_record_that_is_not_here_is_a_merge_that_was_cut_short() {
+    let rows: [(&[&str], &[&str], bool); 6] = [
+        (&[], &[], false),
+        (&[], &["format"], false),
+        (&["format"], &[], false),
+        (&["format", "links/a"], &["format", "links/a"], false),
+        (&["format", "links/a"], &["format", "links/b"], true),
+        (&["links/a"], &["format", "links/a", "links/b"], false),
+    ];
+    for (copy, own, expected) in rows {
+        let is_cut = is_cut_short(copy.iter().copied(), own.iter().copied());
+        assert_eq!(is_cut, expected, "{copy:?} {own:?}");
+    }
 }

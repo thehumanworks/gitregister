@@ -52,6 +52,10 @@ fn a_session_that_is_not_here_has_a_summary() {
     for (content, state) in [
         (Content::NotHere, "not here: this clone does not have it"),
         (
+            Content::Older(&case.manifest),
+            "older: this clone has an older state of it and not the current one",
+        ),
+        (
             Content::Newer,
             "newer format: update gitregister to read it",
         ),
@@ -77,7 +81,7 @@ fn a_session_that_is_not_here_has_a_summary() {
             !page.contains("made-up") && !page.contains("<main>"),
             "{page}"
         );
-        let is_elsewhere = matches!(content, Content::NotHere);
+        let is_elsewhere = matches!(content, Content::NotHere | Content::Older(_));
         let command = format!("<code>git register transcript --fetch {key}</code>");
         assert_eq!(page.contains(&command), is_elsewhere);
     }

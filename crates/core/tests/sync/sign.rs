@@ -188,7 +188,7 @@ fn id(digit: char, length: usize) -> String {
 fn to_sign(key: Key) -> ToSign {
     ToSign {
         tree: TreeId::new(&id('a', 40)).unwrap(),
-        parent: CommitId::new(&id('b', 40)),
+        parents: vec![CommitId::new(&id('b', 40)).unwrap()],
         at: Time::new(1_766_430_000).unwrap(),
         key,
         place: place(),
@@ -220,12 +220,24 @@ fn the_command_has_one_form() {
     let expected = [&start[..], &["-Sa key", "-p", &b, &a]].concat();
     assert_eq!(next.args(), expected);
     let first = ToSign {
-        parent: None,
+        parents: Vec::new(),
         ..to_sign(named("k"))
     };
     assert_eq!(first.args(), [&start[..], &["-Sk", &a]].concat());
+    // The one that joins two histories, in the order that is asked for.
+    let c = id('c', 40);
+    let mut join = to_sign(named("k"));
+    join.parents.push(CommitId::new(&c).unwrap());
+    let expected = [&start[..], &["-Sk", "-p", &b, "-p", &c, &a]].concat();
+    assert_eq!(join.args(), expected);
+    // No commit of gitregister has more.
+    let mut more = join.clone();
+    more.parents.push(CommitId::new(&a).unwrap());
+    let args = more.args();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    assert_eq!(ToSign::time_and_place(&args), None);
 
-    for to_sign in [next, first] {
+    for to_sign in [next, first, join] {
         let args = to_sign.args();
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let at = |args: &[&str]| ToSign::time_and_place(args);
@@ -286,7 +298,8 @@ fn the_settings_do_not_show_the_key() {
 #[test]
 fn the_signed_commit_is_the_one_of_a_draft() {
     let asked = to_sign(Settings::read(b"").key());
-    let draft = Draft::ledger(asked.parent.clone(), asked.at, [link('1', "codex:a")]);
+    let parent = asked.parents.first().cloned();
+    let draft = Draft::ledger(parent, asked.at, [link('1', "codex:a")]);
     let import = draft.import(Run::new(1, 2, 3));
     let stream = String::from_utf8(import.stream().unwrap().to_vec()).unwrap();
     let (name, email) = writer();
@@ -316,7 +329,7 @@ fn only_the_signed_commit_that_was_asked_for_is_taken() {
     ] {
         let asked = ToSign {
             tree: TreeId::new(&id('a', length)).unwrap(),
-            parent: CommitId::new(&id('b', length)),
+            parents: vec![CommitId::new(&id('b', length)).unwrap()],
             ..to_sign(Settings::read(b"").key())
         };
         let head = head(length);
@@ -367,6 +380,24 @@ fn only_the_signed_commit_that_was_asked_for_is_taken() {
             assert_eq!(asked.judge(text.as_bytes()), Made::Other, "{text}");
         }
         assert_eq!(asked.judge(b"\xff"), Made::Other);
+
+        // A commit that joins two histories has both, in the order that was asked for.
+        let (b, c) = (id('b', length), id('c', length));
+        let join = ToSign {
+            parents: [&b, &c].map(|id| CommitId::new(id).unwrap()).into(),
+            ..asked
+        };
+        let with = |parents: &str| good.replacen(&format!("parent {b}\n"), parents, 1);
+        let both = with(&format!("parent {b}\nparent {c}\n"));
+        assert_eq!(join.judge(both.as_bytes()), Made::Signed);
+        for other in [
+            good.clone(),
+            with(&format!("parent {c}\n")),
+            with(&format!("parent {c}\nparent {b}\n")),
+            with(&format!("parent {b}\nparent {c}\nparent {c}\n")),
+        ] {
+            assert_eq!(join.judge(other.as_bytes()), Made::Other, "{other}");
+        }
     }
 }
 

@@ -35,6 +35,15 @@ impl Ask {
         }
     }
 
+    /// Whether the answer to it tells of this ref of the register.
+    fn is_about(&self, name: &RemoteRef) -> bool {
+        match self {
+            Ask::Ref(one) => one == name,
+            Ask::Sessions => !name.is_ledger(),
+            Ask::Heads => false,
+        }
+    }
+
     /// What such patterns stand for, if each is known.
     pub(super) fn parse(patterns: &[&str]) -> Option<Vec<Ask>> {
         let mut asked = Vec::new();
@@ -55,6 +64,7 @@ impl Ask {
 /// What a remote has at the moment of a look, of what was asked for.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Seen {
+    asked: Vec<Ask>,
     refs: BTreeMap<RemoteRef, CommitId>,
     /// The refs of the register that a branch is called like.
     like_branches: BTreeSet<RemoteRef>,
@@ -88,15 +98,22 @@ impl Seen {
             }
         }
         Seen {
+            asked: asked.to_vec(),
             refs,
             like_branches,
             heads: heads.into_values().collect(),
         }
     }
 
-    /// The commit of a ref of the register, or none when the remote does not have it.
+    /// The commit of a ref of the register, or none when the remote does not have it or was not asked for it.
     pub fn at(&self, name: &RemoteRef) -> Option<&CommitId> {
         self.refs.get(name)
+    }
+
+    /// Whether the remote was asked for a ref of the register and does not have it. One that nobody asked for can be there.
+    pub fn lacks(&self, name: &RemoteRef) -> bool {
+        let is_asked = self.asked.iter().any(|ask| ask.is_about(name));
+        is_asked && !self.refs.contains_key(name)
     }
 
     /// The refs of the register that are there.
@@ -120,12 +137,8 @@ impl Seen {
 /// The ref of the register with this name, when it was asked for.
 fn register_ref(name: &[u8], asked: &[Ask]) -> Option<RemoteRef> {
     let name = RemoteRef::parse(std::str::from_utf8(name).ok()?)?;
-    let is_asked = |ask: &Ask| match ask {
-        Ask::Ref(one) => *one == name,
-        Ask::Sessions => !name.is_ledger(),
-        Ask::Heads => false,
-    };
-    asked.iter().any(is_asked).then_some(name)
+    let is_asked = asked.iter().any(|ask| ask.is_about(&name));
+    is_asked.then_some(name)
 }
 
 /// Whether a name is that of a branch or a tag, or of what a tag stands for.

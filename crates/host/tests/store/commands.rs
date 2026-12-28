@@ -108,7 +108,7 @@ fn the_store_runs_these_commands_and_no_other() {
     let tree = store.tree_id(&head).unwrap();
     let key = Settings::read(b"").key();
     store
-        .prepare_to_sign(tree, Some(head), at(0), key, Locked::Held)
+        .prepare_to_sign(tree, vec![head], at(0), key, Locked::Held)
         .unwrap();
     // The packs are asked when an object is lost.
     let lost = format!("{}/refs/heads/lost", layout.store());

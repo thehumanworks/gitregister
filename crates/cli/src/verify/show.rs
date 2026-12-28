@@ -53,7 +53,9 @@ pub fn answer(report: &Report<'_>) -> Answer {
         lines,
         json: rows.into_iter().map(json).collect(),
         page: None,
+        warning: None,
         notes: Vec::new(),
+        git: Vec::new(),
         status: match problem {
             _ if is_wrong => Status::No,
             Some(_) => Status::Failed,

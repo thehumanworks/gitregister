@@ -107,6 +107,8 @@ enum Addition<'a> {
         /// The message of the commit.
         word: &'static str,
         records: Ledger,
+        /// The second parent of a commit that joins two histories. With one there is a commit also without a new record.
+        joined: Option<CommitId>,
     },
     Merge {
         parent: CommitId,
@@ -174,11 +176,26 @@ impl<'a> StorePlan<'a> {
         for record in records {
             ledger.insert(record);
         }
-        let records = ledger;
+        StorePlan::with_ledger(base, None, at, word, ledger)
+    }
+
+    /// A plan that adds the records of a ledger to the ledger `base` with a commit at `at`, which also has `joined` as a parent
+    /// when there is one.
+    fn with_ledger(
+        base: Option<CommitId>,
+        joined: Option<CommitId>,
+        at: Time,
+        word: &'static str,
+        records: Ledger,
+    ) -> StorePlan<'a> {
         StorePlan {
             base,
             at,
-            addition: Addition::Records { word, records },
+            addition: Addition::Records {
+                word,
+                records,
+                joined,
+            },
             remote: None,
             remote_sessions: BTreeMap::new(),
             sessions: BTreeMap::new(),
@@ -284,6 +301,14 @@ impl<'a> StorePlan<'a> {
     pub fn merged(&self) -> Option<&CommitId> {
         match &self.addition {
             Addition::Records { .. } => None,
+            Addition::Merge { parent, .. } => Some(parent),
+        }
+    }
+
+    /// The second parent of the ledger commit, whether that merges a ledger or joins a history.
+    fn second_parent(&self) -> Option<&CommitId> {
+        match &self.addition {
+            Addition::Records { joined, .. } => joined.as_ref(),
             Addition::Merge { parent, .. } => Some(parent),
         }
     }

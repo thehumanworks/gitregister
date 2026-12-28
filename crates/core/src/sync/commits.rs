@@ -14,8 +14,21 @@ pub enum Standing {
     Published,
     /// It is not published, the code repository has it, and a local branch or the `HEAD` of a worktree reaches it.
     Local,
-    /// It is not published, and it is not in the repository or nothing local reaches it.
+    /// It is not published, the code repository has it, and only the tracking branch of another remote reaches it: one that
+    /// is not the remote whose branches say what is published, such as a fork.
+    Elsewhere,
+    /// It is not published, and it is not in the repository or nothing in it reaches it.
     Other,
+}
+
+impl Standing {
+    /// Whether it is work that the remote does not have yet, and that keeps the newer state of its session here.
+    pub fn is_pending(self) -> bool {
+        match self {
+            Standing::Local | Standing::Elsewhere => true,
+            Standing::Published | Standing::Other => false,
+        }
+    }
 }
 
 /// The commits to ask Git about: those of the links and voids that the remote lacks and may have, and those of the links

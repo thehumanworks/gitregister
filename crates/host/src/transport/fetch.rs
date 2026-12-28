@@ -43,7 +43,8 @@ pub enum Fetched {
     ///
     /// The remote can have a newer one by now that contains it.
     Whole,
-    /// The ref has another commit now, which does not contain this one. Look again.
+    /// The ref has another commit now. After a fetch of the ref that is the one that Git brought: what came is in the store, and
+    /// nothing says what it is worth. Look again.
     Moved,
     /// The remote does not have the ref any more.
     Missing,
@@ -88,13 +89,58 @@ impl<H: Host> Transport<'_, H> {
         lock: Locked,
         limits: Limits,
     ) -> Result<Fetched, TransportError> {
+        self.get(remote, wanted, false, lock, limits)
+    }
+
+    /// The same for the commit itself, given by its ID and not by the ref: Git brings this commit or fails, whatever the ref has
+    /// by then (DECISIONS D93 point 5). So [`Fetched::Whole`] says nothing about the ref: a remote with protocol 2 also gives a
+    /// commit that no ref has any more. The ref is asked for only after a fetch that failed.
+    pub fn fetch_commit(
+        &mut self,
+        remote: &RemoteName,
+        (name, commit): (&RemoteRef, &CommitId),
+        lock: Locked,
+        limits: Limits,
+    ) -> Result<Fetched, TransportError> {
+        let wanted = Wanted {
+            name,
+            commit,
+            tip: None,
+        };
+        self.get(remote, wanted, true, lock, limits)
+    }
+
+    /// Whether the store has this commit of a ref whole and by itself, so that nothing has to be fetched for it. The error is that
+    /// it has something else than a commit under the ID.
+    pub fn has(&mut self, name: &RemoteRef, commit: &CommitId) -> Result<bool, TransportError> {
+        self.is_whole(name, commit, None)
+    }
+
+    fn get(
+        &mut self,
+        remote: &RemoteName,
+        wanted: Wanted<'_>,
+        is_by_id: bool,
+        lock: Locked,
+        limits: Limits,
+    ) -> Result<Fetched, TransportError> {
         if lock == Locked::Busy {
             return Err(StoreError::Busy.into());
         }
         let place = self.prepare(remote)?;
         let commit = wanted.commit.clone();
+        let fetching = |offer| match is_by_id {
+            true => What::FetchCommit {
+                commit: wanted.commit.clone(),
+                is_alone: offer == Offer::Alone,
+            },
+            false => What::Fetch(wanted.name.clone(), offer),
+        };
         let offer = wanted.tip.cloned().map_or(Offer::Nothing, Offer::Tip);
-        let output = self.run(&place, What::Fetch(wanted.name.clone(), offer))?;
+        // By the name Git brings what the ref has by then. A commit that was here before does not show that it still is this one.
+        let was_here =
+            !is_by_id && Store::new(self.host, self.layout, limits).has_commit(wanted.commit)?;
+        let output = self.run(&place, fetching(offer))?;
         if output.status != 0 {
             self.check_store()?;
             // It can have sent all of a large ledger. The next run of the caller tries again.
@@ -103,24 +149,23 @@ impl<H: Host> Transport<'_, H> {
             return ended.ok_or(TransportError::NotFetched { commit, words });
         }
         if self.is_whole(wanted.name, wanted.commit, wanted.tip)? {
-            return Ok(Fetched::Whole);
+            return self.whole(&place, wanted, !was_here);
         }
         let missing = match self.fill(wanted, limits)? {
             Filled::Yes if self.is_whole(wanted.name, wanted.commit, wanted.tip)? => {
-                return Ok(Fetched::Whole);
+                return self.whole(&place, wanted, is_by_id);
             }
             Filled::Yes => None,
             Filled::No(missing) => missing,
         };
-        if let Some(ended) = self.look_for(&place, wanted)? {
+        if !is_by_id && let Some(ended) = self.look_for(&place, wanted)? {
             return Ok(ended);
         }
         // The code repository has a part of it, and Git took that for all of it. Now everything comes from the remote. The
         // status says nothing here; what the store has does.
-        let everything = What::Fetch(wanted.name.clone(), Offer::Alone);
-        let output = self.run(&place, everything)?;
+        let output = self.run(&place, fetching(Offer::Alone))?;
         if self.is_whole(wanted.name, wanted.commit, None)? {
-            return Ok(Fetched::Whole);
+            return self.whole(&place, wanted, is_by_id);
         }
         if output.status != 0 {
             self.check_store()?;
@@ -146,6 +191,20 @@ impl<H: Host> Transport<'_, H> {
             }
         }
         Ok(())
+    }
+
+    /// The answer when the store has all of the commit. Unless it is certain that this is what came, the ref is looked for: Git can
+    /// have brought something else beside a commit that was here.
+    fn whole(
+        &mut self,
+        place: &Place<'_>,
+        wanted: Wanted<'_>,
+        is_what_came: bool,
+    ) -> Result<Fetched, TransportError> {
+        if is_what_came {
+            return Ok(Fetched::Whole);
+        }
+        Ok(self.look_for(place, wanted)?.unwrap_or(Fetched::Whole))
     }
 
     /// What became of the ref when the commit did not come, or none when it is still there.

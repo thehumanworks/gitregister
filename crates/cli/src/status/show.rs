@@ -8,6 +8,7 @@ use super::recorded::{MAX_OPENED, Recorded};
 use super::{Count, Counted, Facts};
 use crate::output::{Answer, Status, integer, object};
 use crate::place::StoreState;
+use crate::view::present;
 use crate::words::{self, size};
 
 pub fn answer(facts: Facts, program: &str) -> Answer {
@@ -148,13 +149,22 @@ fn recorded_lines(recorded: &Recorded) -> Vec<(&'static str, String)> {
             tally,
             without_transcript,
             is_settled,
+            ..
         } => {
+            let sessions = some(exact(tally.sessions.len()), "session");
+            let without = number(count(*without_transcript, *is_settled));
+            let lacking = match recorded.older() {
+                None => format!("{without} without a transcript here"),
+                Some(older) => {
+                    let has = if older == 1 { "has" } else { "have" };
+                    let older = number(exact(older));
+                    format!(
+                        "{without} without its current transcript here ({older} {has} an older state)"
+                    )
+                }
+            };
             rows.extend([
-                format!(
-                    "{}, {} without a transcript here",
-                    some(exact(tally.sessions.len()), "session"),
-                    number(count(*without_transcript, *is_settled))
-                ),
+                format!("{sessions}, {lacking}"),
                 format!(
                     "{} of a commit and a session, {} withdrawn",
                     some(exact(tally.links), "link"),
@@ -317,20 +327,25 @@ fn recorded_json(recorded: &Recorded) -> Json {
         Recorded::Opened {
             tally,
             without_transcript,
+            with_older,
             is_settled,
-        } => object([
-            ("sessions", count(tally.sessions.len())),
-            ("sessionsWithoutTranscript", count(*without_transcript)),
-            ("links", count(tally.links)),
-            ("withdrawn", count(tally.withdrawn)),
-            ("newerFormat", count(tally.newer_format)),
+        } => Json::Object(present([
+            ("sessions", Some(count(tally.sessions.len()))),
+            (
+                "sessionsWithoutTranscript",
+                Some(count(*without_transcript)),
+            ),
+            ("sessionsWithOlderTranscript", with_older.map(count)),
+            ("links", Some(count(tally.links))),
+            ("withdrawn", Some(count(tally.withdrawn))),
+            ("newerFormat", Some(count(tally.newer_format))),
             // In this form every record was opened.
-            ("recordsNotOpened", count(0)),
+            ("recordsNotOpened", Some(count(0))),
             (
                 "lowerBounds",
-                lower_bounds([("sessionsWithoutTranscript", !is_settled)]),
+                Some(lower_bounds([("sessionsWithoutTranscript", !is_settled)])),
             ),
-        ]),
+        ])),
         Recorded::Named {
             tally,
             with_content,
