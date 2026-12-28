@@ -115,7 +115,8 @@ fn states_that_fail() -> World {
     world.write(ONE, &header(ONE, None));
     commits(&mut world, 11, 100, HERE, &[THREE]);
     commits(&mut world, 13, 160, HERE, &[ONE]);
-    (world.states_fail, world.room) = (true, Some(1));
+    world.fail_states(&[ONE, THREE], true);
+    (world.cache_fails, world.room) = (true, Some(1));
     world
 }
 
@@ -260,8 +261,8 @@ fn news_from_the_disk_counts_once_in_a_drain() {
 }
 
 // REQ-LINK-008, REQ-CAPTURE-008: the commit of a person reads a transcript that it is not linked to and that nobody stores.
-// It is judged again when the next one names a session of which nobody told, and the drain stores that. The third one, which
-// no round has judged yet, comes before it then, or that round would settle nothing.
+// Then a commit comes that names a session of which nobody told, and the next round stores that. So the first commit is judged
+// again. The third one, which no round has judged yet, comes before it then, or that round would settle nothing.
 #[test]
 fn a_commit_that_is_judged_again_does_not_take_the_room() {
     let mut world = World::new(200);
@@ -273,16 +274,18 @@ fn a_commit_that_is_judged_again_does_not_take_the_room() {
     began(&mut world, 1, 80, ONE, HERE);
     began(&mut world, 3, 80, THREE, OTHER);
     commits(&mut world, 11, 102, HERE, &[]);
-    commits(&mut world, 12, 101, HERE, &[TWO]);
     commits(&mut world, 13, 102, OTHER, &[]);
-    let rounds = world.drain();
-    assert!(is_linked(&world, 12, TWO));
-    assert!(
-        [11, 12, 13]
-            .iter()
-            .all(|n| world.tried().is_decided(&name(*n)))
-    );
-    assert_eq!((rounds.len(), kinds(&world)), (3, vec![]));
+    let first = world.round(Carried::default());
+    assert!(first.more && world.tried().is_decided(&name(11)));
+    assert!(!world.tried().is_decided(&name(13)));
+    commits(&mut world, 12, 101, HERE, &[TWO]);
+    let second = world.round(first.carried);
+    assert!(is_linked(&world, 12, TWO) && !world.tried().is_decided(&name(11)));
+    assert!(!world.tried().is_decided(&name(13)));
+    let third = world.round(second.carried);
+    let decided = [11, 12, 13].map(|n| world.tried().is_decided(&name(n)));
+    assert_eq!((third.more, decided), (false, [true; 3]));
+    assert_eq!(kinds(&world), []);
 }
 
 /// `ONE` has grown and nobody told of it. A round read it for the commit of a person, which is not linked to it and waits for

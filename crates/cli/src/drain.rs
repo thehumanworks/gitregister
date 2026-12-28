@@ -42,6 +42,7 @@ use crate::worktrees;
 pub use announce::{announced, directory as announcements, running};
 use news::news;
 use queue::{Found, Queue};
+pub use round::MAX_SESSION_STATE;
 use round::{Around, Given};
 use standing::{is_busy, wait_for_ends};
 

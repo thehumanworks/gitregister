@@ -57,6 +57,14 @@ impl Begun {
                 }
             }
         }
+        round.filed = round.states.keys().cloned().collect();
+        // What this turn could not write takes the place of what the file says, and the write is tried again.
+        for (session, state) in &round.carried.unwritten {
+            round.states.insert(session.clone(), state.clone());
+            if !round.barred.contains(session.id()) {
+                round.changed.insert(session.clone());
+            }
+        }
         let mut to_capture = BTreeSet::new();
         for queued in std::mem::take(&mut round.batch.sessions) {
             let session = &queued.event.session;

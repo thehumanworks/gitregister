@@ -129,7 +129,16 @@ pub fn step(rng: &mut Rng, world: &mut World, subs: &[(&str, &str)], n: u64) {
         }
         11 => match rng.below(6) {
             0 => world.store_fails ^= true,
-            1 => world.states_fail ^= true,
+            1 => {
+                // That of one session, or of all.
+                let all = [SESSIONS[0], SESSIONS[1], SESSIONS[2], SUB, DEEP];
+                let from = rng.below(all.len());
+                let some = match rng.below(2) {
+                    0 => &all[..],
+                    _ => &all[from..=from],
+                };
+                world.fail_states(some, world.unwritten.is_empty());
+            }
             2 => world.search_fails ^= true,
             3 => world.is_paused ^= true,
             4 => {
@@ -341,7 +350,8 @@ fn every_event_is_accounted_for() {
         drain(&mut world);
         // When all is well again and every session has ended, nothing waits for more than a day.
         world.unreadable.clear();
-        (world.store_fails, world.states_fail, world.search_fails) = (false, false, false);
+        (world.store_fails, world.search_fails) = (false, false);
+        world.unwritten.clear();
         world.is_paused = false;
         for made in world.commits.values_mut() {
             made.standing = Standing::Here;
@@ -452,13 +462,48 @@ pub fn states(world: &World) -> BTreeMap<SessionKey, SessionState> {
     states.collect()
 }
 
+/// What a round knows of the sessions: what the state files say, with what the events in the queue of `before` said.
+pub fn known(before: &World, world: &World) -> BTreeMap<SessionKey, SessionState> {
+    with_queue(before, states(world))
+}
+
+/// The same with what no state file could say. The turn knows that until its end, also of a session to which only a marker led.
+pub fn known_or_found(before: &World, world: &World) -> BTreeMap<SessionKey, SessionState> {
+    let lost = world.lost.values().cloned();
+    let lost = lost.map(|state| (state.session().clone(), state));
+    with_queue(before, states(world).into_iter().chain(lost).collect())
+}
+
+fn with_queue(
+    before: &World,
+    mut known: BTreeMap<SessionKey, SessionState>,
+) -> BTreeMap<SessionKey, SessionState> {
+    for bytes in before.queue.values() {
+        let Ok(event::Parsed::Known(event)) = event::parse(bytes) else {
+            continue;
+        };
+        if let Body::Session(event) = event.body() {
+            let old = known.remove(&event.session);
+            let new = SessionState::fold(old, [event]).unwrap();
+            known.insert(event.session.clone(), new);
+        }
+    }
+    known
+}
+
+/// Whether the state file of its session has what the event says.
+pub fn is_folded(world: &World, event: &event::Session) -> bool {
+    let state = world.state(&event.session);
+    state.is_some() && SessionState::fold(state.clone(), [event]) == state
+}
+
 /// Whether a commit waits for a transcript, and rightly so (the `KeptOnPurpose` of the model): a session that is open and can have
 /// made it, or that was started by one that can, stops before it, or cannot be read. Or the session has gone on past it, and nobody
 /// has said so: no event did, the store has nothing of it, and it is none at whose file every drain looks, because the marker of a
 /// commit in the queue names it and its agent is silent.
 /// That `tried` calls the commit decided is no reason.
 fn is_awaited(world: &World, commit: &event::Commit, told: &Told) -> bool {
-    let states = states(world);
+    let states = known_or_found(world, world);
     let worktrees: Vec<_> = world.worktrees.iter().map(|one| path(one)).collect();
     let found = candidates(commit, &states, &worktrees);
     let at = world.commits[&commit.commit].time;
@@ -489,7 +534,10 @@ fn is_awaited(world: &World, commit: &event::Commit, told: &Told) -> bool {
         let mut stored = world.trees.get(session).into_iter().flatten();
         let is_stored =
             stored.any(|(_, (_, text))| reaches_past(str::from_utf8(text).unwrap(), at));
-        let is_looked_at = state.is_silent() && named.contains(session);
+        // A drain knows that by the state file alone. When there is none, the commit stays undecided and leads to the session again.
+        // A `start` that could not be written down is not enough.
+        let file = world.state(session);
+        let is_looked_at = named.contains(session) && file.is_none_or(|state| state.is_silent());
         state.is_open() && !is_told && !is_stored && !is_looked_at
     };
     let is_over = is_over(commit.at, time(world.now));
@@ -530,6 +578,12 @@ fn chain(world: &World, rewrite: &Rewrite) -> BTreeSet<CommitId> {
     all
 }
 
+/// Whether the state file of a session that the marker of the commit names cannot be written, and there is none.
+fn lacks_its_state(world: &World, commit: &event::Commit) -> bool {
+    let mut named = commit.markers.sessions().into_iter();
+    named.any(|session| world.lost.contains_key(session.id()) && world.state(&session).is_none())
+}
+
 /// Whether the event stays in the queue on purpose, whatever else is in it.
 pub fn is_kept(world: &World, name: &str, told: &Told) -> bool {
     use register_core::event::Parsed;
@@ -539,10 +593,10 @@ pub fn is_kept(world: &World, name: &str, told: &Told) -> bool {
         Ok(Parsed::Newer) => return true,
         Err(_) => return false,
     };
-    // It was judged and waits. Without state files nobody can write that down.
+    // It was judged and waits.
     let is_decided = || {
         let name = EventName::parse(name).unwrap();
-        world.is_paused || world.states_fail || world.tried().is_decided(&name)
+        world.is_paused || world.tried().is_decided(&name)
     };
     // When a later version wrote the file that would say so: it waits with the commits before it, or for its minute, while Git can
     // still tell what became of a commit that is not there.
@@ -560,15 +614,26 @@ pub fn is_kept(world: &World, name: &str, told: &Told) -> bool {
     match event.body() {
         // For a command that shares.
         Body::Pushed(_) => true,
-        Body::Session(_) => world.is_paused,
+        // The state file of its session cannot be written and lacks what this event or another one says.
+        Body::Session(event) => {
+            let is_unwritten = world.unwritten.contains(event.session.id());
+            let knows = known(world, world);
+            let lacks = world.state(&event.session).as_ref() != knows.get(&event.session);
+            world.is_paused || (is_unwritten && lacks)
+        }
         Body::Commit(event) => {
-            let is_held = world.is_paused || world.states_fail;
-            is_early(&event.commit) || is_held || is_awaited(world, event, told)
+            let is_unwritten = lacks_its_state(world, event);
+            let is_awaited = || is_awaited(world, event, told);
+            is_early(&event.commit) || world.is_paused || is_unwritten || is_awaited()
         }
         Body::Rewrite(event) => {
             // What it passes on is not known before the old commit is decided, and before the rewrites that lead to that one.
             let chain = chain(world, event);
-            chain.iter().any(|id| is_early(id) || waits(id)) || is_decided()
+            // It waits with a commit that stays.
+            let queued = queued(world).into_iter();
+            let mut old = queued.filter(|commit| chain.contains(&commit.commit));
+            let stays = old.any(|commit| lacks_its_state(world, &commit));
+            stays || chain.iter().any(|id| is_early(id) || waits(id)) || is_decided()
         }
     }
 }
@@ -615,13 +680,26 @@ fn every_event_is_decided_by_some_drain() {
             }
         }
         let gives_way = rng.below(2) == 0;
-        for _ in 0..=most_drains(&world) {
+        let mut left = most_drains(&world) + 1;
+        while left > 0 {
+            left -= 1;
             let before = found(&world);
             let last = match gives_way {
                 true => world.drain_in_turns(),
                 false => world.drain().pop().unwrap(),
             };
-            if !last.is_stalled && before == found(&world) {
+            if before != found(&world) {
+                continue;
+            }
+            if last.is_stalled {
+                // The store cannot be written either, so nothing is kept of what a turn read. Each turn takes the event again that
+                // stays for its state, and has no room for it a second time. The drain ends with the word that it settles nothing
+                // more, and all is still there when the store can be written again.
+                if gives_way && world.store_fails && !world.unwritten.is_empty() {
+                    world.store_fails = false;
+                    left = most_drains(&world) + 1;
+                }
+            } else {
                 let mut left = world.queue.keys();
                 return left.all(|name| is_kept(&world, name, &told));
             }
@@ -717,7 +795,8 @@ pub fn trouble(rng: &mut Rng, world: &mut World) {
 fn all_is_well(world: &mut World) {
     world.unreadable.clear();
     world.missing.clear();
-    (world.store_fails, world.states_fail, world.search_fails) = (false, false, false);
+    (world.store_fails, world.search_fails) = (false, false);
+    world.unwritten.clear();
     let sessions = SESSIONS.map(|one| (one, None)).into_iter();
     for (one, parent) in sessions.chain(SUBS.map(|(sub, parent)| (sub, Some(parent)))) {
         let text = world.transcripts.entry(transcript_of(one));
@@ -741,12 +820,23 @@ pub fn turn(
     rounds: usize,
     comes: bool,
 ) -> Option<Turned> {
-    let (mut carried, learned) = drain.unwrap_or_default();
-    world.remembered = learned;
-    let queue = world.queue.clone();
+    let (carried, learned) = drain.unwrap_or_default();
+    world.lost.clear();
+    let queue = &world.queue;
     // As in the shell: once when the turn before ended, and once with what the queue has now.
-    carried = carried.for_next_turn(|_| true);
-    carried = carried.for_next_turn(|event| queue.contains_key(&event.to_string()));
+    let carried = carried.for_next_turn(|_| true);
+    let carried = carried.for_next_turn(|event| queue.contains_key(&event.to_string()));
+    go_on(world, (carried, learned), rounds, comes)
+}
+
+/// The next rounds of a turn. Nobody else had the lock since the last one.
+pub fn go_on(
+    world: &mut World,
+    (mut carried, learned): Turned,
+    rounds: usize,
+    comes: bool,
+) -> Option<Turned> {
+    world.remembered = learned;
     for _ in 0..rounds {
         let ended = world.round(carried);
         // One that was killed says nothing to anybody.
@@ -835,6 +925,9 @@ fn a_drain_is_bounded_however_the_transcripts_grow() {
             world.write(&one, &(header(&one, Some(ONE)) + &a_line(&mut rng)));
         }
         world.cache_fails = rng.below(4) == 0;
+        for one in SESSIONS {
+            world.fail_states(&[one], rng.below(3) == 0);
+        }
         let gives_way = rng.below(2) == 0;
         let all: Vec<String> = world.transcripts.keys().cloned().collect();
         world.growing = all.iter().filter(|_| rng.below(2) == 0).cloned().collect();

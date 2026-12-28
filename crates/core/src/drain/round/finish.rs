@@ -5,9 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::decision::Asked;
 use super::{Drafted, Failure, Fate, Round};
 use crate::capture::{Captured, Decision, Prepared, Writing};
+use crate::drain::chains::Ways;
 use crate::drain::queue::Carried;
 use crate::drain::{
-    About, Family, Fault, Kind, LogLine, Looked, Operation, Refused, SessionFacts, Tried,
+    About, Family, Fault, Kind, LogLine, Looked, Operation, Refused, SessionFacts, SessionState,
+    Tried,
 };
 use crate::event::{EventName, Phase};
 use crate::ids::{CommitId, SessionId, SessionKey};
@@ -272,18 +274,12 @@ impl Applied {
     pub fn answer(self, unwritten: &BTreeSet<SessionId>) -> Ended {
         let mut round = self.round.clone();
         self.note_captures(&mut round);
+        self.note_states(&mut round, unwritten);
         for queued in &self.round.batch.sessions {
+            let event = &queued.event;
             // Capture is paused, so it waits until capture goes on, whatever became of its state.
             if round.is_paused {
-                round.fates.insert(queued.name, Fate::Kept);
-                continue;
-            }
-            let event = &queued.event;
-            let id = event.session.id();
-            if unwritten.contains(id) {
-                let about = Some(About::Session(id.clone()));
-                let failure = (Operation::Write, Kind::State, about);
-                round.fail_session(queued.name, &event.session, failure);
+                round.keep_session(queued, event.phase != Phase::Start);
                 continue;
             }
             let outcome = match event.phase == Phase::Start {
@@ -291,6 +287,20 @@ impl Applied {
                 false => self.outcome(&event.session),
             };
             match outcome {
+                // What is left of it is done in the next round.
+                Ok(Fate::Postponed) => {
+                    round.fates.insert(queued.name, Fate::Postponed);
+                }
+                // Only the event says where the session works. Nothing is wrong with it, whatever became of the capture.
+                _ if unwritten.contains(event.session.id()) => {
+                    // As in `Begun::answer`. Of a start that asks for nothing a commit can have had the session captured.
+                    let state = round.states.get(&event.session);
+                    let is_outside = state.is_some_and(SessionState::is_outside);
+                    let asks = event.phase != Phase::Start
+                        || (is_outside && round.to_store.contains(&event.session));
+                    round.keep_session(queued, asks);
+                    round.lacks_state = true;
+                }
                 Ok(fate) => {
                     round.fates.insert(queued.name, fate);
                 }
@@ -305,10 +315,63 @@ impl Applied {
                 round.fail(*event, failure);
             }
         }
+        self.keep_commits(&mut round, unwritten);
         // Before the news, for which a commit is judged once more.
         self.note_settled(&mut round);
-        self.tell_commits(&mut round, unwritten);
+        self.tell_commits(&mut round);
         round.end()
+    }
+
+    /// Keeps for the next rounds what the state files lack, and says it in the log, once in a drain. While capture is paused every
+    /// event of a session waits anyway.
+    fn note_states(&self, round: &mut Round, unwritten: &BTreeSet<SessionId>) {
+        for session in &self.round.changed {
+            let id = session.id();
+            let state = self.round.states.get(session);
+            let Some(state) = state.filter(|_| unwritten.contains(id)) else {
+                round.carried.unwritten.remove(session);
+                continue;
+            };
+            round
+                .carried
+                .unwritten
+                .insert(session.clone(), state.clone());
+            if !round.is_paused {
+                round.say_unwritten(id);
+            }
+        }
+    }
+
+    /// Keeps the commits whose marker names a session of which there was no state file, when none could be written: perhaps nothing else
+    /// tells of that session, and then only the commit leads there again (DECISIONS D102). Nothing is wrong with them, whatever
+    /// became of their links. The rewrites that lead on from them wait too: without them nothing would reach the old commit.
+    fn keep_commits(&self, round: &mut Round, unwritten: &BTreeSet<SessionId>) {
+        let mut kept = BTreeSet::new();
+        for queued in &self.round.batch.commits {
+            let fate = round.fates.get(&queued.name);
+            // The next round decides it, or it is there until the pause ends.
+            let is_open = matches!(fate, Some(Fate::Postponed | Fate::Kept));
+            if is_open || !round.known.contains_key(&queued.name) {
+                continue;
+            }
+            let mut lacking = queued.event.markers.sessions();
+            lacking.retain(|one| unwritten.contains(one.id()) && !round.filed.contains(one));
+            for session in &lacking {
+                round.say_unwritten(session.id());
+            }
+            if !lacking.is_empty() {
+                round.fates.insert(queued.name, Fate::Kept);
+                round.failures.remove(&queued.name);
+                round.lacks_state = true;
+                kept.insert(&queued.event.commit);
+            }
+        }
+        let ways = Ways::of(&self.round.batch.rewrites);
+        for rewrite in ways.with_later(ways.from(kept)) {
+            if round.fates.get(&rewrite) != Some(&Fate::Failed) {
+                round.fates.insert(rewrite, Fate::Kept);
+            }
+        }
     }
 
     /// Notes what this round did for the first time in the drain.
@@ -427,6 +490,14 @@ fn failed_capture(session: &SessionKey, kind: Kind) -> Failure {
 }
 
 impl Round {
+    /// Says in the log that the state file of a session cannot be written, once in a drain.
+    fn say_unwritten(&mut self, session: &SessionId) {
+        if self.carried.unwritten_said.insert(session.clone()) {
+            let about = Some(About::Session(session.clone()));
+            self.lines.note(Operation::Write, Kind::State, about);
+        }
+    }
+
     /// Counts the failures and sorts the events.
     fn end(mut self) -> Ended {
         self.note_chains();
@@ -473,7 +544,7 @@ impl Round {
             log: self.lines.finish(),
             more: is_unfinished && !is_stalled,
             is_stalled,
-            is_unread: self.unlisted.is_some() || is_stalled,
+            is_unread: self.unlisted.is_some() || is_stalled || self.lacks_state,
             carried: self.carried,
         };
         ended.carried.waiting.clear();
@@ -487,6 +558,8 @@ impl Round {
                     continue;
                 }
                 Fate::Failed if third.contains(&event) => {
+                    // Nobody tries it again.
+                    carried.asking.remove(&event);
                     ended.set_aside.push(event.to_string());
                     continue;
                 }

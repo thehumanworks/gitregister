@@ -198,6 +198,8 @@ fn a_chain_of_amends_keeps_the_session() {
 /// hook of the new commit starts a drain, and Git has not named the pair yet.
 fn amended_again(age: u64) -> World {
     let mut world = lost();
+    // The session went on past the last commit, so no commit waits for it.
+    world.write(ONE, &(header(ONE, None) + &moment(102 + age)));
     world.made(&id('B'), 101, &[]);
     world.add(12, made(101, 'B', &[]));
     world.add(20, rewrite(101, How::Amend, 'A', 'B'));

@@ -163,6 +163,7 @@ pub fn begin(opening: Opening) -> Begun {
         is_paused: opening.is_paused,
         worktrees: opening.worktrees,
         states: BTreeMap::new(),
+        filed: BTreeSet::new(),
         changed: BTreeSet::new(),
         barred: BTreeSet::new(),
         damaged: BTreeSet::new(),
@@ -176,6 +177,7 @@ pub fn begin(opening: Opening) -> Begun {
         failures: BTreeMap::new(),
         lines: Lines::default(),
         has_settled: false,
+        lacks_state: false,
     };
     for _ in &round.batch.damaged {
         let lines = &mut round.lines;
@@ -233,6 +235,8 @@ struct Round {
     is_paused: bool,
     worktrees: Vec<AbsolutePath>,
     states: BTreeMap<SessionKey, SessionState>,
+    /// Those of which a state file told that this version can use.
+    filed: BTreeSet<SessionKey>,
     /// The sessions whose state is to be written.
     changed: BTreeSet<SessionKey>,
     /// The sessions whose state file is there and cannot be used. It is not written over.
@@ -256,15 +260,26 @@ struct Round {
     lines: Lines,
     /// Whether the round did something that no other round of this drain did.
     has_settled: bool,
+    /// Whether an event stays because the state file of its session could not be written.
+    lacks_state: bool,
 }
 
 impl Round {
     /// Counts a failure of an event of a session, which holds up the commits that the session can have made.
     fn fail_session(&mut self, event: EventName, session: &SessionKey, failure: Failure) {
-        self.carried.failed.insert(session.clone(), failure.1);
-        let failed = Failed::Session(session.clone(), failure.1);
+        self.carried.asking.insert(event, session.clone());
+        let failed = Failed::Session(session.clone());
         self.carried.failures.insert(event, failed);
         self.fail(event, failure);
+    }
+
+    /// Leaves an event of a session in the queue, with which nothing is wrong. When it asks for a capture, it is tried again for that.
+    fn keep_session(&mut self, event: &Queued<event::Session>, asks: bool) {
+        self.fates.insert(event.name, Fate::Kept);
+        if asks {
+            let session = event.event.session.clone();
+            self.carried.asking.insert(event.name, session);
+        }
     }
 
     fn fail(&mut self, event: EventName, failure: Failure) {

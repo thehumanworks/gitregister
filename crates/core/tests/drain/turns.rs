@@ -86,6 +86,35 @@ fn what_was_only_kept_is_looked_at_in_the_next_turn() {
     }
 }
 
+// REQ-CAPTURE-008 (ARCHITECTURE section 5.1, DECISIONS D102): a round could not write the state of a session, and its drain gave
+// way. Another drain writes it, with what the session said meanwhile, or a purge takes all of it away. The next turn does not
+// bring back what the first one knew.
+// model: Drain.NoEventLeavesUnfolded (UnwrittenTurns)
+#[test]
+fn a_state_that_another_drain_wrote_between_two_turns_stays() {
+    for is_purged in [false, true] {
+        let mut world = a_session();
+        world.queue.clear();
+        world.add(1, stopped(150, ONE));
+        world.fail_states(&[ONE], true);
+        let carried = world.round(Carried::default()).carried;
+        assert!(world.has_event(1) && world.state(&key(ONE)).is_none());
+        world.fail_states(&[ONE], false);
+        if is_purged {
+            world.purge(&key(ONE));
+            world.queue.clear();
+        } else {
+            world.add(2, Body::Session(session(160, ONE, Phase::End)));
+            world.drain();
+            assert!(world.queue.is_empty());
+        }
+        let state = world.state(&key(ONE));
+        assert_eq!(state.is_none(), is_purged);
+        go_on(&mut world, &carried);
+        assert_eq!(world.state(&key(ONE)), state, "{is_purged}");
+    }
+}
+
 // REQ-CAPTURE-008, REQ-LINK-001 (ARCHITECTURE section 5.1): what a drain found out about a transcript that the store has counts
 // for as long as the store has it, and as it has it. Without that the transcript is read again, and where there is no room for
 // it, its facts judge a commit and link none.

@@ -16,7 +16,7 @@ mod quiet;
 mod readers;
 mod refused;
 pub mod rewrites;
-mod scenarios;
+pub mod scenarios;
 mod stale;
 mod together;
 mod turns;

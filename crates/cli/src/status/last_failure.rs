@@ -5,7 +5,7 @@ use register_host::log::MAX_LOG_BYTES;
 use register_host::{Host, HostError};
 
 /// How much of the log is read. It can be a little over its limit when two processes write at once.
-const MAX_READ: u64 = 4 * MAX_LOG_BYTES;
+pub const MAX_READ: u64 = 4 * MAX_LOG_BYTES;
 
 /// The longest word of a line.
 const MAX_WORD: usize = 32;

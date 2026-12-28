@@ -128,8 +128,14 @@ impl<'l> Matched<'l> {
     /// The sessions to look for, each once: for the first commit whose marker names it.
     pub fn searches(&self) -> Vec<SearchFor<'_>> {
         let mut searches: BTreeMap<&SessionKey, SearchFor<'_>> = BTreeMap::new();
-        let first = self.first();
-        let is_first = |session| first.is_some_and(|case| case.candidates.search.contains(session));
+        // What is found counts for every commit, so one in the worktree of the first commit is a session that can have made that one.
+        let first = self.first().map(|first| &first.event.worktree);
+        let is_first = |session| {
+            let mut there = self.cases.iter();
+            there.any(|case| {
+                Some(&case.event.worktree) == first && case.candidates.search.contains(session)
+            })
+        };
         for case in &self.cases {
             for session in &case.candidates.search {
                 searches.entry(session).or_insert(SearchFor {
@@ -159,15 +165,22 @@ impl<'l> Matched<'l> {
         }
     }
 
-    /// Fails the commits that a session can have made.
+    /// Fails the commits that a session can have made, also one that nobody could look for.
     fn fail(self, fault: Fault) -> Weighed<'l> {
         let mut round = self.round;
         let mut cases = self.cases;
+        let unsearched = cases
+            .iter()
+            .filter(|case| !case.candidates.search.is_empty());
+        let unsearched = unsearched.map(|case| case.event.worktree.clone());
+        let unsearched: BTreeSet<AbsolutePath> = unsearched.collect();
         cases.retain(|case| {
-            if case.has_candidates() {
+            let is_nameless = case.is_nameless() && unsearched.contains(&case.event.worktree);
+            let can_fail = case.has_candidates() || is_nameless;
+            if can_fail {
                 round.fail(case.name, case.failure(Kind::from(fault)));
             }
-            !case.has_candidates()
+            !can_fail
         });
         Weighed {
             round,
@@ -215,10 +228,7 @@ impl<'l> Matched<'l> {
                         {
                             absent.insert(session);
                         }
-                        Looked::Failed(fault) if !family.stored.contains_key(&session) => {
-                            failed.insert(session, fault);
-                        }
-                        // The file is of use, or the store has what it said before.
+                        // The file is of use, or the store has what it said before. Or it cannot be read now, and is waited for.
                         _ => {
                             round.admit(&session, Some(*family));
                             found.insert(session, (Phase::Start, Some(transcript)));
@@ -240,23 +250,40 @@ impl<'l> Matched<'l> {
                 }
             }
         }
-        let asked = round.asked();
-        self.cases.retain_mut(|case| {
-            let search = std::mem::take(&mut case.candidates.search);
-            if let Some(fault) = search.iter().find_map(|session| failed.get(session)) {
-                round.fail(case.name, case.failure(Kind::from(*fault)));
-                return false;
-            }
-            // The marker says that there is such a session, so it is waited for until the commit's day is over.
-            let is_awaited = search.iter().any(|session| absent.contains(session));
-            for session in search {
-                if let Some((phase, transcript)) = found.get(&session) {
-                    if let Some(transcript) = transcript {
-                        round.add_found(&session, *phase, transcript, &case.event);
-                    }
-                    case.candidates.sessions.push(session);
+        // What was found counts for every commit, so all of it is known before the first one is matched.
+        for case in &self.cases {
+            for session in &case.candidates.search {
+                if let Some((phase, Some(transcript))) = found.get(session) {
+                    round.add_found(session, *phase, transcript, &case.event);
                 }
             }
+        }
+        let failed_for = |case: &Case| {
+            let mut search = case.candidates.search.iter();
+            search.find_map(|session| failed.get(session)).copied()
+        };
+        let cases = self.cases.iter();
+        let unsearched =
+            cases.filter_map(|case| Some((case.event.worktree.clone(), failed_for(case)?)));
+        let unsearched: BTreeMap<AbsolutePath, Fault> = unsearched.collect();
+        let asked = round.asked();
+        self.cases.retain_mut(|case| {
+            // The session that nobody could look for can have made each commit there.
+            let there = unsearched.get(&case.event.worktree).copied();
+            let there = there.filter(|_| case.is_nameless());
+            let fault = failed_for(case).or(there);
+            if let Some(fault) = fault {
+                round.fail(case.name, case.failure(Kind::from(fault)));
+                return false;
+            }
+            case.candidates = round.candidates(&case.event);
+            let search = std::mem::take(&mut case.candidates.search);
+            // The marker says that there is such a session, so it is waited for until the commit's day is over.
+            let is_awaited = search.iter().any(|session| absent.contains(session));
+            // Of the others only the store has something, and no state says where they work.
+            let stored = search.into_iter();
+            let stored = stored.filter(|session| found.contains_key(session));
+            case.candidates.sessions.extend(stored);
             // Of a sub-session whose file is gone the round has only what the store has.
             let families = case.candidates.sessions.iter();
             let families = families.filter_map(|main| Some((main, round.families.get(main)?)));
@@ -267,10 +294,14 @@ impl<'l> Matched<'l> {
                 round.leave_without(case, kind);
                 return false;
             }
-            let families = case.candidates.sessions.iter();
+            let sessions = case.candidates.sessions.iter();
+            let families = sessions.clone();
             let families = families.filter_map(|session| round.families.get(session));
             let families: Vec<&Family> = families.collect();
-            let fate = if is_awaited && !is_over(case.event.at, round.now) {
+            let fate = if families.len() < sessions.len() {
+                // The round has not looked at one of them. The next one does.
+                Fate::Postponed
+            } else if is_awaited && !is_over(case.event.at, round.now) {
                 Fate::Waiting
             } else if families.iter().any(|family| family.is_paused()) {
                 // What the pause holds back is captured after it, and the commit is decided then.
@@ -315,13 +346,13 @@ impl Round {
 
 impl Round {
     /// The sessions with an event that asks for a capture and stays in the queue as long as that cannot be made: those of this round,
-    /// also while capture is paused, and those that failed in an earlier one of the drain.
+    /// also while capture is paused, and those that an earlier one left there.
     pub(super) fn asked(&self) -> BTreeSet<SessionKey> {
-        let failed = self.carried.failed.keys();
+        let earlier = self.carried.asking.values();
         let told = self.batch.sessions.iter().map(|queued| &queued.event);
         let told = told.filter(|event| event.phase != Phase::Start);
         let told = told.map(|event| &event.session);
-        let asked = self.to_store.iter().chain(failed).chain(told);
+        let asked = self.to_store.iter().chain(earlier).chain(told);
         asked.cloned().collect()
     }
 
@@ -339,6 +370,9 @@ impl Round {
     /// about a commit whose event is gone. An open session is waited for in any case, and one without an event may never be readable
     /// again.
     ///
+    /// For a sub-session that cannot be read the event of the main session is tried again too. For one whose file is gone it is not, so
+    /// only an event of its own counts. That one had its own look at the file.
+    ///
     /// A session whose last capture reaches past the commit is not missing: the store has what it said of it. The time of the
     /// commit is None as long as Git was not asked for it, and then such a capture counts for the time being.
     pub(super) fn missing(
@@ -355,18 +389,30 @@ impl Round {
             let state = self.states.get(session);
             !is_last && state.is_some_and(SessionState::is_open)
         };
+        let is_past = |facts: &SessionFacts| {
+            let last = facts.last();
+            time.is_none_or(|time| last.is_some_and(|last| last > time))
+        };
         case.candidates.sessions.iter().find_map(|main| {
             let family = self.families.get(main)?;
-            family.members(main).find_map(|(session, looked)| {
+            let mut unread = family.members(main).find_map(|(session, looked)| {
                 let fault = looked.failed().filter(|_| !is_waited_for(session))?;
                 let is_asked = asked.contains(main) || asked.contains(session);
-                let is_past = |facts: &SessionFacts| {
-                    let last = facts.last();
-                    time.is_none_or(|time| last.is_some_and(|last| last > time))
-                };
                 let is_stored = family.stored.get(session).is_some_and(is_past);
                 (is_asked && !is_stored).then(|| Kind::from(fault))
-            })
+            });
+            let is_there = |session: &SessionKey| {
+                let own = self.families.get(session);
+                own.is_some_and(|own| own.main.failed().is_none())
+            };
+            let is_lost = |(session, facts): (&SessionKey, &SessionFacts)| {
+                let is_unread = asked.contains(session) && !is_there(session);
+                is_unread && !is_waited_for(session) && !is_past(facts)
+            };
+            if unread.is_none() && family.gone(main).any(is_lost) {
+                unread = Some(Kind::Missing);
+            }
+            unread
         })
     }
 }

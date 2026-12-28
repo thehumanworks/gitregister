@@ -73,7 +73,10 @@ pub struct World {
     /// Whether the user has named secrets, so that the rules have no name.
     pub has_secrets: bool,
     pub store_fails: bool,
-    pub states_fail: bool,
+    /// The sessions whose file in `sessions/` cannot be written.
+    pub unwritten: BTreeSet<SessionId>,
+    /// What those files would say, by what the last turn knew.
+    pub lost: BTreeMap<SessionId, SessionState>,
     /// Whether the files that only save work cannot be written, which nobody is told.
     pub cache_fails: bool,
     pub search_fails: bool,
@@ -95,6 +98,10 @@ pub struct World {
     pub writes: Option<usize>,
     /// What the rounds of this drain keep of the transcripts that they read.
     pub remembered: Learned,
+    /// How many rounds there were.
+    pub rounds: usize,
+    /// Sees the world before and after each round.
+    pub watch: Option<fn(&World, &World)>,
     /// What was asked for, since the test last looked.
     pub reads: Vec<SessionKey>,
     /// The sessions of which it was asked who started them.
@@ -153,6 +160,17 @@ impl World {
     pub fn moves(&mut self, worktree: &str, commit: &CommitId, message: &str) {
         let reflog = self.reflogs.entry(worktree.to_string()).or_default();
         *reflog = format!("{} {message}\n{reflog}", commit.as_str());
+    }
+
+    /// From now on the state files of these sessions cannot be written, or they can again.
+    pub fn fail_states(&mut self, sessions: &[&str], fails: bool) {
+        for session in sessions {
+            let id = SessionKey::new(session).unwrap().id().clone();
+            match fails {
+                true => self.unwritten.insert(id),
+                false => self.unwritten.remove(&id),
+            };
+        }
     }
 
     pub fn purge(&mut self, session: &SessionKey) {
@@ -244,6 +262,7 @@ impl World {
             }
             let is_there = |event: &EventName| self.queue.contains_key(&event.to_string());
             // The rules are the same, so what it knows of the transcripts goes on.
+            self.lost.clear();
             carried = ended.carried.for_next_turn(is_there);
         }
         panic!("the drain does not end");
@@ -271,8 +290,19 @@ impl World {
 
     /// One round, from its first question to its last answer.
     pub fn round(&mut self, carried: Carried) -> Ended {
+        let before = self.watch.map(|watch| (watch, self.clone()));
+        let ended = self.a_round(carried);
+        self.rounds += 1;
+        if let Some((watch, before)) = before {
+            watch(&before, self);
+        }
+        ended
+    }
+
+    fn a_round(&mut self, carried: Carried) -> Ended {
         if carried == Carried::default() {
             self.remembered.clear();
+            self.lost.clear();
         }
         let files = self.queue.iter().map(|(name, bytes)| File {
             name: name.clone(),
@@ -508,10 +538,17 @@ impl World {
         let files = applied.files().into_iter();
         let (states, cache): (Vec<_>, Vec<_>) =
             files.partition(|file| file.directory == Directory::Sessions);
-        if self.states_fail {
-            unwritten.extend(applied.files().into_iter().map(|file| file.session));
-        } else {
-            self.write_states(states);
+        for file in states {
+            if self.unwritten.contains(&file.session) {
+                let Ok(Parsed::Known(state)) = SessionState::parse(&file.bytes) else {
+                    panic!("{file:?}");
+                };
+                self.lost.insert(file.session.clone(), state);
+                unwritten.insert(file.session);
+            } else {
+                self.lost.remove(&file.session);
+                self.write_states(vec![file]);
+            }
         }
         let ended = applied.answer(&unwritten);
         if let Some(tried) = &ended.tried
@@ -519,7 +556,7 @@ impl World {
         {
             self.tried = tried.encode().unwrap();
         }
-        if !self.states_fail && !self.cache_fails {
+        if !self.cache_fails {
             self.write_states(cache);
         }
         self.finish(&ended);

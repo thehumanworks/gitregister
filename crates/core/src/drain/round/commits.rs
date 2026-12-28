@@ -27,6 +27,11 @@ impl Case {
         (Operation::Link, kind, Some(about))
     }
 
+    /// Whether its markers name no session. Then each that works in its worktree can have made it.
+    pub fn is_nameless(&self) -> bool {
+        self.event.markers.sessions().is_empty()
+    }
+
     /// Whether there is a session that can have made the commit, as far as anybody knows.
     pub fn has_candidates(&self) -> bool {
         !self.candidates.sessions.is_empty() || !self.candidates.search.is_empty()

@@ -18,16 +18,68 @@ use crate::format::{call, edit, header, moment};
 use crate::round::{a_session, id, kinds, stopped, with_commit};
 use crate::world::World;
 
-// REQ-CAPTURE-008: a search that fails is tried again.
+/// Lets something fail in the world, or no more.
+type Switch = fn(&mut World, bool);
+
+// REQ-CAPTURE-008, REQ-LINK-008 (ARCHITECTURE section 5.3, DECISIONS D102): a search that fails is tried again. The session that
+// nobody found can have made the other commits of that worktree whose markers name nobody, so they fail with it. One whose marker
+// names a session is decided, and so is one of another worktree. It is the same when nobody could say what the store has.
+// model: Drain.NoEventIsLost, Drain.NoCommitFailsForAnother (NamedAtOnce)
 #[test]
 fn a_search_that_fails_is_a_failure() {
+    let plants: [(Switch, Kind); 2] = [
+        (|world, fails| world.search_fails = fails, Kind::Unreadable),
+        (|world, fails| world.is_store_silent = fails, Kind::Git),
+    ];
+    for (plant, kind) in plants {
+        let mut world = World::new(200);
+        world.worktrees.push("/work/other".to_string());
+        let at = |n: usize, place: &str, markers: &[&str]| event::Commit {
+            worktree: path(place),
+            ..commit(101, &commit_id('a', n), markers)
+        };
+        let named = "claude-code:three";
+        let mut commits = vec![
+            at(5, HERE, &[named]),
+            at(6, HERE, &[]),
+            at(7, HERE, &["claude-code"]),
+            at(8, "/work/other", &[]),
+        ];
+        // Whoever can have made a commit is not known without the store.
+        if kind == Kind::Unreadable {
+            world.write(ONE, &(header(ONE, None) + &moment(150)));
+            world.add(1, Body::Session(session(160, ONE, Phase::End)));
+            commits.push(at(9, HERE, &[ONE]));
+        }
+        for (n, commit) in (5..).zip(commits) {
+            world.made(&commit.commit, 101, &["src/a.rs"]);
+            world.add(n, Body::Commit(commit));
+        }
+        plant(&mut world, true);
+        world.drain();
+        let left = [5, 6, 7, 8, 9].map(|n| world.has_event(n));
+        assert_eq!(left, [true, true, true, false, false], "{kind:?}");
+        assert_eq!(kinds(&world), [(Operation::Link, kind, 1, 1); 3]);
+        assert_eq!([5, 6, 7].map(|n| world.tries(&name(n))), [1, 1, 1]);
+        // Now it is found.
+        plant(&mut world, false);
+        let text = header(named, None) + &edit(90, "src/a.rs") + &moment(150);
+        world.write(named, &text);
+        world.drain();
+        assert!(world.queue.is_empty(), "{kind:?}");
+        for n in [5, 6, 7] {
+            let pair = world.ledger.pair(&commit_id('a', n), &key(named));
+            assert!(!pair.links().is_empty(), "{kind:?} {n}");
+        }
+    }
+}
+
+// REQ-LINK-008: a search that found nothing holds nobody up but the commit that names the session, and that one for a day.
+#[test]
+fn what_a_search_did_not_find_is_decided_without_after_a_day() {
     let mut world = with_commit(&["claude-code:three"]);
-    world.search_fails = true;
     world.drain();
-    assert!(world.has_event(5) && world.links().is_empty());
-    assert_eq!(kinds(&world), [(Operation::Link, Kind::Unreadable, 1, 1)]);
-    // Nothing is found now, and at the end of the day the commit is decided without it.
-    world.search_fails = false;
+    assert!(world.has_event(5) && world.log.is_empty());
     world.now += 2 * DAY;
     world.drain();
     assert_eq!(world.links(), ["claude-code:one assisted files:1"]);
@@ -40,7 +92,7 @@ type Plant = (fn(&mut World), Operation, Kind);
 // REQ-CAPTURE-008: each failure is counted, logged without text, and the third sets the event aside.
 #[test]
 fn a_failed_capture_is_tried_three_times() {
-    let cases: [Plant; 4] = [
+    let cases: [Plant; 3] = [
         (
             |world| world.transcripts.clear(),
             Operation::Capture,
@@ -57,11 +109,6 @@ fn a_failed_capture_is_tried_three_times() {
             |world| world.store_fails = true,
             Operation::Write,
             Kind::Git,
-        ),
-        (
-            |world| world.states_fail = true,
-            Operation::Write,
-            Kind::State,
         ),
     ];
     for (plant, operation, kind) in cases {
@@ -80,12 +127,237 @@ fn a_failed_capture_is_tried_three_times() {
     }
 }
 
+// REQ-CAPTURE-008, REQ-QUERY-006 (ARCHITECTURE section 5.1, DECISIONS D102): nothing is wrong with the event of a session whose
+// state file cannot be written. It stays for as long as that is so, also when the transcript cannot be read, and no try is
+// counted. A reader says that it waits.
+// model: Drain.OnlyFailuresCount, Drain.NoEventLeavesUnfolded (UnwrittenEver)
+#[test]
+fn a_state_that_cannot_be_written_counts_no_try() {
+    let state = (Operation::Write, Kind::State, 0, 0);
+    let transcript = (Operation::Capture, Kind::Unreadable, 0, 0);
+    for (phase, is_readable) in [
+        (Phase::Start, true),
+        (Phase::Stop, true),
+        (Phase::End, false),
+    ] {
+        let mut world = a_session();
+        world.queue.clear();
+        world.add(1, Body::Session(session(160, ONE, phase)));
+        world.fail_states(&[ONE], true);
+        if !is_readable {
+            world.unreadable.insert(transcript_of(ONE));
+        }
+        for _ in 0..4 {
+            world.log.clear();
+            let rounds = world.drain();
+            assert!(world.has_event(1) && world.set_aside.is_empty());
+            assert_eq!(world.tries(&name(1)), 0, "{phase:?}");
+            assert!(rounds.last().unwrap().is_unread, "{phase:?}");
+            let lines = [transcript, state];
+            assert_eq!(kinds(&world), lines[usize::from(is_readable)..]);
+        }
+        // What can be done is done.
+        let is_stored = phase == Phase::Stop;
+        assert_eq!(world.trees.contains_key(&key(ONE)), is_stored);
+        world.fail_states(&[ONE], false);
+        world.unreadable.clear();
+        assert!(!world.drain().last().unwrap().is_unread);
+        assert!(world.queue.is_empty() && world.state(&key(ONE)).is_some());
+        assert_eq!(world.trees.len(), usize::from(phase != Phase::Start));
+    }
+}
+
+// REQ-CAPTURE-008 (DECISIONS D102): the log has one line for the session in a drain, however many rounds and turns that has and
+// however many events of the session come meanwhile. The next drain says it again.
+#[test]
+fn a_state_that_cannot_be_written_is_said_once_in_a_drain() {
+    let mut world = a_session();
+    world.write(TWO, &(header(TWO, None) + &moment(150)));
+    world.add(2, stopped(160, TWO));
+    world.fail_states(&[ONE, TWO], true);
+    let said = |world: &World| {
+        let lines = world.log.iter();
+        let lines = lines.filter(|line| line.operation == Operation::Write);
+        let about = lines.map(|line| line.about.clone());
+        about.collect::<Vec<_>>()
+    };
+    let mut both: Vec<_> = [ONE, TWO]
+        .map(|one| Some(About::Session(key(one).id().clone())))
+        .into();
+    both.sort();
+    for drain in 1..=2 {
+        let mut carried = Carried::default();
+        for round in 0..4 {
+            world.add(drain * 10 + round, stopped(161, ONE));
+            carried = world.round(carried).carried;
+            if round == 1 {
+                carried = carried.for_next_turn(|_| true);
+            }
+        }
+        assert_eq!(said(&world), both, "{drain}");
+        world.log.clear();
+    }
+}
+
+// REQ-CAPTURE-008 (ARCHITECTURE section 5.1, DECISIONS D102): the first round has no room for the second session and cannot write
+// its state. The next round of the same turn has the room, and the file can be written. The event of the session says nothing new
+// to that round, which knows the session already. It writes the file all the same before the event goes.
+// model: Drain.NoEventLeavesUnfolded (Unwritten)
+#[test]
+fn a_later_round_writes_the_state_that_it_could_not_write() {
+    let mut world = a_session();
+    world.write(TWO, &(header(TWO, None) + &moment(150)));
+    world.add(2, stopped(160, TWO));
+    world.room = Some(1);
+    world.fail_states(&[ONE, TWO], true);
+    let ended = world.round(Carried::default());
+    assert!(ended.more && world.has_event(2));
+    assert!(world.state(&key(TWO)).is_none() && !world.trees.contains_key(&key(TWO)));
+    world.fail_states(&[ONE, TWO], false);
+    world.round(ended.carried);
+    assert!(world.trees.contains_key(&key(TWO)));
+    assert!(!world.has_event(2), "nothing is left to do for it");
+    let state = world
+        .state(&key(TWO))
+        .expect("the state that the event told");
+    assert_eq!((state.phase(), state.last()), (Phase::Stop, time(160)));
+    // That of the first session as well, whose event stays for the next drain.
+    assert!(world.state(&key(ONE)).is_some() && world.has_event(1));
+}
+
+// REQ-CAPTURE-008 (ARCHITECTURE section 5.1, DECISIONS D102): a round could not write the state of a session, and the next one of
+// the same turn does, with one more event that is done then. A later round does not bring back what the first one knew.
+// model: Drain.NoEventLeavesUnfolded (Unwritten)
+#[test]
+fn a_state_that_a_later_round_wrote_stays() {
+    let mut world = a_session();
+    world.fail_states(&[ONE], true);
+    let mut carried = world.round(Carried::default()).carried;
+    assert!(world.state(&key(ONE)).is_none());
+    world.fail_states(&[ONE], false);
+    world.add(2, Body::Session(session(170, ONE, Phase::End)));
+    carried = world.round(carried).carried;
+    assert!(!world.has_event(2));
+    let state = world.state(&key(ONE)).unwrap();
+    assert_eq!((state.phase(), state.last()), (Phase::End, time(170)));
+    world.round(carried);
+    assert_eq!(world.state(&key(ONE)), Some(state));
+}
+
+// REQ-CAPTURE-008, REQ-LINK-008 (ARCHITECTURE section 5.2, "Not without its session", DECISIONS D102): the pause kept the event
+// of a session, or its state file could not be written. Then capture goes on, or the file can be written, before the next round
+// of the same turn, and a commit comes. The event is still tried again, so the commit is not decided while the transcript cannot
+// be read.
+// model: Drain.NoEventIsLost (PausedFull, UnwrittenFull)
+#[test]
+fn an_event_that_the_pause_kept_is_tried_again() {
+    for by_pause in [true, false] {
+        let mut world = a_session();
+        world.unreadable.insert(transcript_of(ONE));
+        world.is_paused = by_pause;
+        world.fail_states(&[ONE], !by_pause);
+        let mut carried = world.round(Carried::default()).carried;
+        world.is_paused = false;
+        world.fail_states(&[ONE], false);
+        // A round that writes the file does not change that.
+        carried = world.round(carried).carried;
+        assert!(world.state(&key(ONE)).is_some() && world.has_event(1));
+        world.made(&id(), 101, &["src/a.rs"]);
+        world.add(5, Body::Commit(commit(101, &id(), &[])));
+        world.round(carried);
+        assert!(world.has_event(5) && world.links().is_empty(), "{by_pause}");
+        assert_eq!((world.tries(&name(1)), world.tries(&name(5))), (0, 1));
+        world.unreadable.clear();
+        world.drain();
+        assert!(world.queue.is_empty());
+        assert_eq!(world.links(), ["claude-code:one assisted files:1"]);
+    }
+}
+
+// REQ-LINK-008 (ARCHITECTURE section 5.2, "Not without its session", DECISIONS D102): the file of a sub-session is gone, and its
+// last capture stops before the commit. While an event of its own is tried again, the commit is not decided without it. That only
+// the session that started it has an event is not enough: that event does not fail for it, so nothing would be tried again.
+// model: Drain.NoLinkIsOverlooked, Drain.NoCommitFailsForAnother (SubGone)
+#[test]
+fn a_sub_session_that_is_gone_counts_for_an_event_of_its_own() {
+    let sub = "claude-code:one.sub";
+    // Whose turn ended, up to when the last capture has the sub-session, and whether the commit is decided.
+    for (told, last, is_decided) in [(sub, 95, false), (ONE, 95, true), (sub, 102, true)] {
+        let mut world = a_session();
+        world.worktrees.push("/work/other".to_string());
+        world.write(ONE, &(header(ONE, None) + &moment(150)));
+        let text = header(sub, Some(ONE)) + &moment(last);
+        world.write(sub, &text);
+        world.drain();
+        world.transcripts.remove(&transcript_of(sub));
+        // The sub-session works elsewhere, so only the family has it for the commit.
+        world.add(4, ended_elsewhere(156, told));
+        world.made(&id(), 101, &["src/a.rs"]);
+        world.add(5, Body::Commit(commit(101, &id(), &[])));
+        world.drain();
+        assert_eq!(world.has_event(5), !is_decided, "{told} {last}");
+        assert_eq!(world.tries(&name(5)), u64::from(!is_decided));
+        if !is_decided {
+            assert_eq!(
+                kinds(&world),
+                [
+                    (Operation::Capture, Kind::Missing, 1, 1),
+                    (Operation::Link, Kind::Missing, 1, 1)
+                ]
+            );
+            world.write(sub, &(text + &edit(96, "src/a.rs") + &moment(155)));
+            world.drain();
+            assert!(world.queue.is_empty());
+            let expected = "claude-code:one.sub assisted files:1";
+            assert_eq!(world.links(), [expected]);
+        }
+    }
+}
+
+// REQ-LINK-008 (ARCHITECTURE section 5.2, "Decided again"): the same, and only the turn of the sub-session has ended. More can come
+// of it, so the commit waits for it and does not fail.
+#[test]
+fn a_commit_waits_for_a_gone_sub_session_that_is_open() {
+    let sub = "claude-code:one.sub";
+    let mut world = a_session();
+    world.worktrees.push("/work/other".to_string());
+    world.write(ONE, &(header(ONE, None) + &moment(150)));
+    world.write(sub, &(header(sub, Some(ONE)) + &moment(95)));
+    world.drain();
+    world.transcripts.remove(&transcript_of(sub));
+    world.add(4, elsewhere(156, sub));
+    world.made(&id(), 101, &["src/a.rs"]);
+    world.add(5, Body::Commit(commit(101, &id(), &[])));
+    world.drain();
+    assert!(world.has_event(4) && world.has_event(5));
+    assert_eq!((world.tries(&name(4)), world.tries(&name(5))), (1, 0));
+}
+
+// The same, and what is gone is the session between the main one and that with the event, whose own file can be read. Nothing is tried
+// again there, so no commit fails for it.
+#[test]
+fn a_sub_session_that_can_be_read_is_not_missing_when_its_parent_is_gone() {
+    let (sub, deep) = ("claude-code:one.sub", "claude-code:one.sub.deep");
+    let mut world = a_session();
+    world.worktrees.push("/work/other".to_string());
+    world.write(ONE, &(header(ONE, None) + &moment(150)));
+    world.write(sub, &(header(sub, Some(ONE)) + &moment(95)));
+    world.write(deep, &(header(deep, Some(sub)) + &moment(95)));
+    world.drain();
+    world.transcripts.remove(&transcript_of(sub));
+    world.add(4, ended_elsewhere(156, deep));
+    world.made(&id(), 101, &["src/a.rs"]);
+    world.add(5, Body::Commit(commit(101, &id(), &[])));
+    world.drain();
+    assert!(world.queue.is_empty(), "{:?}", kinds(&world));
+}
+
 // REQ-CAPTURE-008: nothing is lost by a failure that ends, also for a commit.
 #[test]
 fn what_failed_is_done_by_the_next_drain() {
-    let plants: [fn(&mut World, bool); 3] = [
+    let plants: [Switch; 3] = [
         |world, fails| world.store_fails = fails,
-        |world, fails| world.states_fail = fails,
+        |world, fails| world.fail_states(&[ONE], fails),
         |world, fails| {
             if fails {
                 world.unreadable.insert(transcript_of(ONE));
@@ -323,6 +595,14 @@ fn elsewhere(at: u64, session: &str) -> Body {
     Body::Session(event::Session {
         cwd: path("/work/other"),
         ..stop
+    })
+}
+
+/// The same for the end of the session, after which no commit waits for it.
+fn ended_elsewhere(at: u64, one: &str) -> Body {
+    Body::Session(event::Session {
+        cwd: path("/work/other"),
+        ..session(at, one, Phase::End)
     })
 }
 
@@ -1049,16 +1329,41 @@ fn the_words_of_the_log_are_a_closed_set() {
     }
 }
 
-// REQ-CAPTURE-008: the file that a search found cannot be read. The commit is tried again, and no state is made.
+// REQ-CAPTURE-008, REQ-LINK-008 (ARCHITECTURE section 5.3, DECISIONS D102): the file that a search found cannot be read. It is the
+// file of the session all the same, so both commits of its worktree wait for it, whether their markers name it or not. No try is
+// counted. When their day is over they are decided.
+// model: Drain.NoEventIsLost (NamedByAnother)
 #[test]
-fn a_found_file_that_cannot_be_read_is_a_failure() {
-    let mut world = with_commit(&[ONE]);
-    world.queue.remove(&name(1).to_string());
-    world.unreadable.insert(transcript_of(ONE));
-    world.drain();
-    assert!(world.has_event(5) && world.links().is_empty());
-    assert_eq!(world.state(&key(ONE)), None);
-    assert_eq!(kinds(&world), [(Operation::Link, Kind::Unreadable, 1, 1)]);
+fn a_found_file_that_cannot_be_read_is_waited_for() {
+    for is_read_again in [true, false] {
+        let mut world = with_commit(&[ONE]);
+        world.queue.remove(&name(1).to_string());
+        let other = commit_id('b', 1);
+        world.made(&other, 101, &["src/a.rs"]);
+        world.add(6, Body::Commit(commit(101, &other, &[])));
+        world.unreadable.insert(transcript_of(ONE));
+        for _ in 0..4 {
+            world.log.clear();
+            world.drain();
+            assert!(world.has_event(5) && world.has_event(6));
+            assert_eq!((world.tries(&name(5)), world.tries(&name(6))), (0, 0));
+            assert_eq!(
+                kinds(&world),
+                [(Operation::Capture, Kind::Unreadable, 0, 0)]
+            );
+        }
+        // So nobody has to look for it again.
+        assert!(world.state(&key(ONE)).unwrap().is_silent());
+        if is_read_again {
+            world.unreadable.clear();
+        } else {
+            world.now += 2 * DAY;
+        }
+        world.drain();
+        assert!(world.queue.is_empty(), "{is_read_again}");
+        let pair = world.ledger.pair(&other, &key(ONE));
+        assert_eq!(!pair.links().is_empty(), is_read_again);
+    }
 }
 
 // REQ-CAPTURE-008: a transcript that is not there fails no commit, and a line of the log says so. An open session can still

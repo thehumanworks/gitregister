@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::chains::Replacements;
 use super::progress::Settled;
 use super::round::Chains;
-use super::{Kind, Tried};
+use super::{SessionState, Tried};
 use crate::event::{self, Body, EventName, Parsed};
-use crate::ids::{CommitId, SessionKey, SnapshotId};
+use crate::ids::{CommitId, SessionId, SessionKey, SnapshotId};
 
 /// The most events that one round takes.
 pub const MAX_EVENTS: usize = 10_000;
@@ -44,11 +44,17 @@ pub struct Carried {
     /// Those that waited in the turns before this one, until its first round. They keep their place beside the others, and `tried`
     /// says whether they wait: another drain can have noted meanwhile that there is news for them.
     pub(super) placed: BTreeSet<EventName>,
-    /// The sessions with an event that failed, and why. The event is not looked at again in this drain, and no commit that
-    /// the session can have made is decided without it.
-    pub(super) failed: BTreeMap<SessionKey, Kind>,
+    /// The events that stay in the queue and ask for a capture, each with its session: one that failed, or that the pause keeps, or a
+    /// state file that cannot be written. This turn does not look at the event again, and while the transcript cannot be read no
+    /// commit that the session can have made is decided without it.
+    pub(super) asking: BTreeMap<EventName, SessionKey>,
     /// The events of sessions whose state file could not be read, so that nobody knows where these work.
     pub(super) unread_states: BTreeSet<EventName>,
+    /// The sessions whose state file this turn could not write, with what it would say. Nobody else writes these files while the
+    /// drain has the lock. In the next turn it would undo what others did meanwhile, and the events that said it are taken again.
+    pub(super) unwritten: BTreeMap<SessionKey, SessionState>,
+    /// Those of which the log has said it in this drain.
+    pub(super) unwritten_said: BTreeSet<SessionId>,
     /// The events that failed, with what a later turn of this drain has to know of them.
     pub(super) failures: BTreeMap<EventName, Failed>,
     /// The snapshots that were news for the commits that wait. Each is news once, also when nothing can be written down about
@@ -67,8 +73,8 @@ pub struct Carried {
 /// An event that failed in this drain.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Failed {
-    /// It is of this session, and failed for this reason.
-    Session(SessionKey, Kind),
+    /// It is of this session.
+    Session(SessionKey),
     /// It is of this commit.
     Commit(CommitId),
     Rewrite(event::Rewrite),
@@ -89,6 +95,7 @@ impl Carried {
             told: self.told.clone(),
             waited: self.waited.clone(),
             settled: self.settled.clone(),
+            unwritten_said: self.unwritten_said.clone(),
             ..Carried::default()
         };
         let failures = self.failures.iter().filter(|(name, _)| is_there(name));
@@ -96,8 +103,8 @@ impl Carried {
             next.done.insert(*name);
             next.failures.insert(*name, failed.clone());
             match failed {
-                Failed::Session(session, kind) => {
-                    next.failed.insert(session.clone(), *kind);
+                Failed::Session(session) => {
+                    next.asking.insert(*name, session.clone());
                     if self.unread_states.contains(name) {
                         next.unread_states.insert(*name);
                     }

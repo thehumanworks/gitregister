@@ -335,5 +335,10 @@ fn a_named_session_outside_the_folders_is_not_read() {
     assert!(!machine.opened.contains(&found) && !machine.opened.contains(&real));
     assert_eq!(fixture.queued(), [name(1)]);
     let line = format!("drain-capture outside session={}", session.id().as_str());
+    assert_eq!(fixture.logged(), [line.as_str()]);
+    // While the commit waits it is no news, and the log does not say it again.
+    let mut machine = at(&fixture, 110);
+    fixture.drain_with(&mut machine);
+    assert_eq!((machine.git.len(), machine.locked), (0, 0));
     assert_eq!(fixture.logged(), [line]);
 }
