@@ -3,7 +3,7 @@
 
 mod answers;
 mod dry;
-mod history;
+pub(super) mod history;
 mod interrupted;
 mod levels;
 mod meanwhile;
@@ -13,7 +13,7 @@ mod races;
 mod restore;
 mod sessions;
 mod shared_with;
-mod signing;
+pub mod signing;
 mod stopped;
 mod went;
 
@@ -35,19 +35,19 @@ use crate::recorded::{key, transcript};
 use crate::{Fixture, Ran, everything, git, real, run_on};
 
 /// Two clones and the bare repository that is the `origin` of both.
-struct Two {
-    a: Fixture,
-    b: Fixture,
-    remote: String,
-    git: PathBuf,
+pub struct Two {
+    pub a: Fixture,
+    pub b: Fixture,
+    pub remote: String,
+    pub git: PathBuf,
 }
 
 impl Two {
-    fn new(git_program: PathBuf) -> Two {
+    pub fn new(git_program: PathBuf) -> Two {
         Two::of("sha1", git_program)
     }
 
-    fn of(format: &str, git_program: PathBuf) -> Two {
+    pub fn of(format: &str, git_program: PathBuf) -> Two {
         let (a, b) = (Fixture::with_store(format), Fixture::with_store(format));
         let remote = a.dir.at("remote.git");
         let format = format!("--object-format={format}");
@@ -68,7 +68,7 @@ impl Two {
     }
 
     /// Both share with `origin` at this level.
-    fn sharing(level: &str, git_program: PathBuf) -> Two {
+    pub fn sharing(level: &str, git_program: PathBuf) -> Two {
         let two = Two::new(git_program);
         for one in [&two.a, &two.b] {
             one.ok(&["share", "origin", level]);
@@ -93,33 +93,33 @@ impl Two {
     }
 
     /// A machine in a clone with the Git of this test.
-    fn machine(&self, of: &Fixture) -> Disturbed {
+    pub fn machine(&self, of: &Fixture) -> Disturbed {
         Disturbed::on(Counted::new(of, &self.git).host())
     }
 
-    fn run(&self, of: &Fixture, arguments: &[&str]) -> Ran {
+    pub fn run(&self, of: &Fixture, arguments: &[&str]) -> Ran {
         run_on(arguments, &mut self.machine(of))
     }
 
     /// Runs `sync` with more arguments, checks the status, and gives what is said about `origin`.
     #[track_caller]
-    fn sync(&self, of: &Fixture, more: &[&str], status: u8) -> Json {
+    pub fn sync(&self, of: &Fixture, more: &[&str], status: u8) -> Json {
         self.sync_on(&mut self.machine(of), more, status)
     }
 
     #[track_caller]
-    fn sync_on(&self, machine: &mut Disturbed, more: &[&str], status: u8) -> Json {
+    pub fn sync_on(&self, machine: &mut Disturbed, more: &[&str], status: u8) -> Json {
         let ran = run_on(&[&["sync", "origin", "--json"], more].concat(), machine);
         assert_eq!(ran.status, status, "{} {}", ran.out, ran.err);
         about(&ran, "origin")
     }
 
     /// The names and the values of the refs of the register on the remote.
-    fn refs(&self) -> Vec<(String, String)> {
+    pub fn refs(&self) -> Vec<(String, String)> {
         refs(&self.remote, "refs/register/")
     }
 
-    fn session_on_remote(&self, session: &str) -> Option<String> {
+    pub fn session_on_remote(&self, session: &str) -> Option<String> {
         let name = session_name(session);
         let refs = self.refs().into_iter();
         refs.filter(|(one, _)| *one == name)
@@ -140,7 +140,7 @@ impl Two {
     }
 
     /// The paths of the records on the remote.
-    fn records_on_remote(&self) -> Vec<String> {
+    pub fn records_on_remote(&self) -> Vec<String> {
         if self.refs().iter().all(|(name, _)| name != LEDGER_REF) {
             return Vec::new();
         }
@@ -160,7 +160,7 @@ impl Two {
     }
 
     /// Writes a hook of the remote.
-    fn hook(&self, name: &str, script: &str) {
+    pub fn hook(&self, name: &str, script: &str) {
         self.a
             .script(&format!("{}/hooks/{name}", self.remote), script);
     }
@@ -168,7 +168,7 @@ impl Two {
 
 impl Fixture {
     /// Records a session with this prompt and links it to a commit.
-    fn did(&self, session: &str, prompt: &str, minutes: u64, commit: &str) {
+    pub fn did(&self, session: &str, prompt: &str, minutes: u64, commit: &str) {
         // A file of the same size and time counts as unchanged.
         self.put_at(
             self.worked_here(session, prompt, minutes),
@@ -180,7 +180,7 @@ impl Fixture {
     }
 
     /// The transcript of a session that ran in this clone and nowhere else, so that nothing but its links holds it back.
-    fn worked_here(&self, session: &str, prompt: &str, minutes: u64) -> String {
+    pub fn worked_here(&self, session: &str, prompt: &str, minutes: u64) -> String {
         let cwd = format!("\"cwd\":\"{}\",\"model\"", self.code);
         let first = transcript(session, prompt, 1).replacen("\"model\"", &cwd, 1);
         // Each more minute goes on where the one before ended.
@@ -192,7 +192,7 @@ impl Fixture {
     }
 
     /// Makes a commit on the current branch and gives its ID.
-    fn committed(&self, message: &str) -> String {
+    pub fn committed(&self, message: &str) -> String {
         let commit = ["commit", "-q", "--allow-empty", "-m", message];
         git(&self.code, &commit);
         self.id("HEAD")
@@ -203,7 +203,7 @@ impl Fixture {
     }
 
     /// The kind of the problem that is remembered about `origin`.
-    fn error(&self) -> Option<&'static str> {
+    pub fn error(&self) -> Option<&'static str> {
         let bytes = fs::read(self.error_path()).ok()?;
         match RemoteError::parse(&bytes) {
             Ok(Parsed::Known(error)) => Some(error.reason().as_str()),
@@ -216,15 +216,22 @@ impl Fixture {
     }
 
     /// What the store keeps of `origin`: names after the remote's own and values.
-    fn kept(&self) -> Vec<(String, String)> {
+    pub fn kept(&self) -> Vec<(String, String)> {
         let start = "refs/register/remotes/origin/";
         let refs = refs(&self.store(), start).into_iter();
         refs.map(|(name, id)| (name.replacen(start, "refs/register/", 1), id))
             .collect()
     }
 
+    /// Keeps the transcripts that a repository has as those of `origin`, as `transcript --fetch` leaves them. No `sync` asks for one
+    /// that only others captured.
+    fn knows_the_transcripts(&self, of: &str) {
+        let all = "+refs/register/sessions/*:refs/register/remotes/origin/sessions/*";
+        git(self.store(), &["fetch", "-q", of, all]);
+    }
+
     /// Writes a program, by a process of its own: Linux does not start a file that is open for writing.
-    fn script(&self, path: &str, script: &str) {
+    pub fn script(&self, path: &str, script: &str) {
         let write = "mkdir -p \"${2%/*}\" && printf '%s' \"$1\" > \"$2\" && chmod +x \"$2\"";
         let text = format!("#!/bin/sh\n{script}\n");
         let done = std::process::Command::new("/bin/sh")
@@ -235,11 +242,11 @@ impl Fixture {
     }
 }
 
-fn session_name(session: &str) -> String {
+pub fn session_name(session: &str) -> String {
     session_ref(key(session).id().as_str()).unwrap()
 }
 
-fn refs(repository: &str, start: &str) -> Vec<(String, String)> {
+pub fn refs(repository: &str, start: &str) -> Vec<(String, String)> {
     let format = "--format=%(refname) %(objectname)";
     let printed = git(repository, &["for-each-ref", format, start]);
     let refs = printed.lines().map(|line| line.split_once(' ').unwrap());
@@ -249,7 +256,7 @@ fn refs(repository: &str, start: &str) -> Vec<(String, String)> {
 
 /// What a document says about a remote. Something is an error exactly when the status says so.
 #[track_caller]
-fn about(ran: &Ran, remote: &str) -> Json {
+pub fn about(ran: &Ran, remote: &str) -> Json {
     let document = ran.json();
     let one = list(&document, "remotes")
         .into_iter()
@@ -267,7 +274,7 @@ fn about(ran: &Ran, remote: &str) -> Json {
 }
 
 #[track_caller]
-fn text(document: &Json, name: &str) -> String {
+pub fn text(document: &Json, name: &str) -> String {
     match document.get(name) {
         Some(Json::String(text)) => text.clone(),
         other => panic!("{name}: {other:?}"),
@@ -275,7 +282,7 @@ fn text(document: &Json, name: &str) -> String {
 }
 
 #[track_caller]
-fn number(document: &Json, name: &str) -> u64 {
+pub fn number(document: &Json, name: &str) -> u64 {
     match document.get(name) {
         Some(Json::Number(number)) => number.parse().unwrap(),
         other => panic!("{name}: {other:?}"),
@@ -283,7 +290,7 @@ fn number(document: &Json, name: &str) -> u64 {
 }
 
 #[track_caller]
-fn list(document: &Json, name: &str) -> Vec<Json> {
+pub fn list(document: &Json, name: &str) -> Vec<Json> {
     match document.get(name) {
         Some(Json::Array(list)) => list.clone(),
         other => panic!("{name}: {other:?}"),

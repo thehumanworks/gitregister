@@ -211,8 +211,9 @@ impl TreeId {
 #[derive(Clone, PartialEq, Eq)]
 pub struct ToSign {
     pub tree: TreeId,
-    /// The ledger that the remote has, or none for its first one.
-    pub parent: Option<CommitId>,
+    /// The ledger that the remote has, or none for its first one. After it comes the one that was accepted last, in the commit with
+    /// which `sync --restore` joins the two.
+    pub parents: Vec<CommitId>,
     pub at: Time,
     pub key: Key,
     /// The attempt whose directory has the tree and the parent, and gets the commit.
@@ -259,7 +260,7 @@ impl ToSign {
         args.extend(["-c".to_string(), place(self.place)]);
         args.push(SUBCOMMAND.to_string());
         args.push(format!("{SIGN}{}", self.key.0.as_deref().unwrap_or("")));
-        if let Some(parent) = &self.parent {
+        for parent in &self.parents {
             args.extend(["-p".to_string(), parent.as_str().to_string()]);
         }
         args.push(self.tree.0.clone());
@@ -276,11 +277,14 @@ impl ToSign {
             _ => return None,
         };
         let place = parse_place(place)?;
-        let is_rest = match rest {
-            [tree] => TreeId::new(tree).is_some(),
-            ["-p", parent, tree] => CommitId::new(parent).is_some() && TreeId::new(tree).is_some(),
-            _ => false,
+        let (parents, tree) = match rest {
+            [tree] => (&[][..], tree),
+            ["-p", parent, tree] => (&[parent][..], tree),
+            ["-p", first, "-p", second, tree] => (&[first, second][..], tree),
+            _ => return None,
         };
+        let is_commit = |id: &&&str| CommitId::new(id).is_some();
+        let is_rest = parents.iter().all(is_commit) && TreeId::new(tree).is_some();
         let at = at.strip_prefix(AT)?;
         let time = Time::new(at.parse().ok()?)?;
         // A number has other forms too, and one alone is written here.
@@ -291,7 +295,7 @@ impl ToSign {
     /// a commit without a signature when the program that signs gives none and does not fail.
     pub fn judge(&self, text: &[u8]) -> Made {
         let mut head = format!("tree {}\n", self.tree.as_str());
-        if let Some(parent) = &self.parent {
+        for parent in &self.parents {
             head.push_str(&format!("parent {}\n", parent.as_str()));
         }
         let when = self.at.seconds();

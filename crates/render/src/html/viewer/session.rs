@@ -67,8 +67,19 @@ pub fn session_page(
         page.ours(NEWER_RECORDS)?;
         page.ours("</p>\n")?;
     }
-    if shown.state() == State::NotHere {
-        page.ours("<p>The transcript is not in this clone. To get it from a remote that has it, run <code>git register transcript --fetch ")?;
+    let lacks = match shown.state() {
+        State::NotHere => Some("The transcript is not in this clone."),
+        State::Older => Some(
+            "This clone has an older state of the transcript, which is not shown here, and not the current one.",
+        ),
+        _ => None,
+    };
+    if let Some(lacks) = lacks {
+        page.ours("<p>")?;
+        page.ours(lacks)?;
+        page.ours(
+            " To get it from a remote that has it, run <code>git register transcript --fetch ",
+        )?;
         page.text(key.as_str())?;
         page.ours("</code>. The viewer fetches nothing.</p>\n")?;
     }

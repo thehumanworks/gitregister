@@ -16,7 +16,7 @@ use register_render::terminal::JsonText;
 use super::commits::written;
 use super::{Problem, waiting};
 use crate::advice;
-use crate::content::{Content, read};
+use crate::content::{Content, older_in, read};
 use crate::machine::Machine;
 use crate::named::{self, Name, whole_ledger};
 use crate::place::{enter_store, open};
@@ -34,7 +34,7 @@ pub fn find(
     program: &str,
 ) -> Result<(CommitId, SessionKey), Problem> {
     let name = match name {
-        SessionName::Id(id) => Name::Digits(id.as_str().to_string()),
+        SessionName::Id(id) => Name::Id(id.clone()),
         SessionName::Key(key) => Name::Key(key.clone()),
     };
     let head = open(machine, layout).ledger_head();
@@ -169,7 +169,7 @@ fn content(
         return Ok((Content::NotHere, None));
     };
     let shown: &SnapshotId = &current.shown;
-    let held = match open(host, layout).read_session_content(&facts.key, Some(shown)) {
+    let held = match open(host, layout).read_shown_content(&facts.key, shown) {
         Ok(held) => held,
         Err(StoreError::Session { error, .. }) if error.problem == SessionTreeProblem::Newer => {
             return Ok((Content::Newer, None));
@@ -183,7 +183,16 @@ fn content(
         Err(error) => return Err(error),
     };
     let Some(held) = held else {
-        return Ok((Content::NotHere, None));
+        let mut store = open(host, layout);
+        let own = store.read_session(&facts.key)?;
+        let Some((own, head)) = own.zip(store.ledger_head()?) else {
+            return Ok((Content::NotHere, None));
+        };
+        let ids = [facts.key.id().clone()];
+        let ledger = store.read_ledger_part(&head, &[], &ids)?.ledger;
+        // Its log is not shown, so that nobody takes it for the current one.
+        let older = older_in(&ledger, &own);
+        return Ok((older.map_or(Content::NotHere, Content::Older), None));
     };
     let (Some(manifest), Some(transcript)) = (held.tree().manifest(shown), held.transcript())
     else {

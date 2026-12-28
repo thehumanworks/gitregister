@@ -34,7 +34,7 @@ const DIGITS: &str = "abababababababababababababababab";
 
 /// An answer. Whoever reads one has seen that it has the headers that every answer has.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Reply {
+pub struct Reply {
     status: u16,
     content_type: String,
     head: String,
@@ -84,7 +84,7 @@ impl Reply {
     }
 
     #[track_caller]
-    fn page(self) -> String {
+    pub fn page(self) -> String {
         self.of(200, HTML)
     }
 
@@ -170,12 +170,12 @@ fn said(port: u16, request: &str) -> Vec<u8> {
 }
 
 /// What a fixture answers to one path.
-fn get(fixture: &Fixture, path: &str) -> Reply {
+pub fn get(fixture: &Fixture, path: &str) -> Reply {
     Site::new(&mut real(&fixture.code)).get(path)
 }
 
 /// The text between the tags of a page, with a space for each tag, and with the characters that were written as entities.
-fn read_aloud(page: &str) -> String {
+pub fn read_aloud(page: &str) -> String {
     let mut text = String::new();
     for part in page.split('<') {
         let rest = part.split_once('>').map_or(part, |(_, rest)| rest);

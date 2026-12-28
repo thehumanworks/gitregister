@@ -130,7 +130,13 @@ fn write<M: Machine>(
     if let Some(problem) = code.would_fetch("the lines that commits add cannot be read here") {
         return Err(Stop::Problem(format!("{problem}.")));
     }
-    let mut walk = code.walk(range)?;
+    let Some(mut walk) = code.walk_unless_unborn(range)? else {
+        let notes = Notes {
+            has_no_commit: true,
+            ..Notes::default()
+        };
+        return Ok((notes, Ok(())));
+    };
     let ends = code.listed_ends()?;
     let is_shallow = ends.is_some();
     let mut export = Export {

@@ -94,7 +94,11 @@ fn a_program_that_gives_no_answer_is_an_error() {
 #[test]
 fn a_program_that_lost_its_reader_has_failed_and_was_not_killed() {
     let mut host = host("/");
-    let mut run = |script: &str, input: &[u8]| host.run("/bin/sh", &["-c", script], input);
+    // A shell cannot take back that a signal is ignored when it starts, as SIGINT is below a job in the background of a shell.
+    // So `env` says what each signal does.
+    let shell = ["--default-signal", "/bin/sh", "-c"];
+    let mut run =
+        |script: &str, input: &[u8]| host.run("env", &[&shell[..], &[script]].concat(), input);
     let unread = vec![0; 1_000_000];
     for (script, input, printed, said) in [
         ("echo why >&2; kill -PIPE $$", &b""[..], "", "why\n"),
@@ -119,7 +123,7 @@ fn a_program_that_lost_its_reader_has_failed_and_was_not_killed() {
     }
     for (name, signal) in [("TERM", 15), ("INT", 2), ("KILL", 9)] {
         let script = format!("echo why >&2; kill -{name} $$");
-        let program = "/bin/sh".to_string();
+        let program = "env".to_string();
         let error = run(&script, b"").unwrap_err();
         assert_eq!(error, HostError::Killed { program, signal });
     }

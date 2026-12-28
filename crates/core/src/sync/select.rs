@@ -31,15 +31,22 @@ pub struct Input<'a> {
     pub commits: &'a BTreeMap<CommitId, Standing>,
     /// The snapshots whose content is in the store: `Judged::used` of the session trees there.
     pub here: &'a Snapshots,
-    /// The session refs of the remote. A session that is not here has none.
+    /// The session refs of the remote. A session that is not here has none, and [`Tree::Unread`] says that it has one that
+    /// this run did not look at.
     pub there: &'a Trees,
 }
 
-/// The path of a record in a ledger: a class, IDs, and nothing else. Only `select` makes one, from a ledger.
+/// The path of a record in a ledger: a class, IDs, and nothing else. Only `select` and `purge::selection` make one, from a
+/// ledger.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct RecordPath(String);
 
 impl RecordPath {
+    /// The path of a record that a ledger gave.
+    pub(super) fn of(path: &str) -> RecordPath {
+        RecordPath(path.to_string())
+    }
+
     /// The path.
     pub fn as_str(&self) -> &str {
         &self.0
@@ -83,6 +90,9 @@ pub enum Why {
     /// The session has this many other commits that are only local. They are counted for the session and the nearest above
     /// it, 64 in all, which is more than an honest family has.
     PendingWork(usize),
+    /// The session has this many other commits, counted likewise, that no local branch has and only the tracking branch of
+    /// another remote, such as a fork. [`Selection::elsewhere`] has them.
+    PendingElsewhere(usize),
     /// The session was purged, or one above it.
     Purged,
     /// A newer version wrote the record, or a record of the session.
@@ -119,6 +129,8 @@ pub struct Selection {
     /// What is held back: records by path, then sessions by key, then snapshots by session key and ID,
     /// then refs by session key.
     pub held: Vec<Held>,
+    /// The commits behind each [`Why::PendingElsewhere`], by the session that they hold back.
+    pub elsewhere: BTreeMap<SessionKey, BTreeSet<CommitId>>,
 }
 
 /// Selects what goes to a remote: the records that it lacks and may have, and with the level `All` the content of the
@@ -142,7 +154,7 @@ pub fn select(input: &Input<'_>) -> Selection {
         if input.remote.get(path).is_some() {
             continue;
         }
-        let path = RecordPath(path.to_string());
+        let path = RecordPath::of(path);
         match stored.known().map(Record::body) {
             Some(Body::Session(entry)) => {
                 let of_session = lacking.entry(entry.body().session()).or_default();
@@ -164,11 +176,19 @@ pub fn select(input: &Input<'_>) -> Selection {
         let lacking = lacking.remove(state.session()).unwrap_or_default();
         found.session(input, &known, &state, gate, lacking);
     }
+    let mut elsewhere = BTreeMap::new();
+    for (what, why) in &found.held {
+        if let (Item::Session(session), Why::PendingElsewhere(_)) = (what, why) {
+            let commits = gates.pending_of(session).into_iter().cloned().collect();
+            elsewhere.insert(session.clone(), commits);
+        }
+    }
     let held = found.held.into_iter();
     Selection {
         records: found.records.into_iter().collect(),
         snapshots: found.snapshots.into_iter().collect(),
         held: held.map(|(what, why)| Held { what, why }).collect(),
+        elsewhere,
     }
 }
 
@@ -179,10 +199,18 @@ fn may_go<'a>(
     standing: impl Fn(&CommitId) -> Standing,
 ) -> Result<&'a SessionKey, Why> {
     let (commit, session) = pair_of(stored).ok_or(Why::UnknownFormat)?;
+    // A correction arrives where the link did, wherever the commit is now.
+    let is_there = view.is_linked_there(commit, session);
+    let is_void = matches!(stored.known().map(Record::body), Some(Body::Void(_)));
+    // It withdraws, and shares nothing that the remote does not have: so it goes whatever the user set for the session.
+    if is_there && is_void && !view.is_purged(session) {
+        return Ok(session);
+    }
     view.open(session)?;
     match standing(commit) {
+        _ if is_there => Ok(session),
         Standing::Published => Ok(session),
-        Standing::Local | Standing::Other => Err(Why::Unpublished(1)),
+        Standing::Local | Standing::Elsewhere | Standing::Other => Err(Why::Unpublished(1)),
     }
 }
 
@@ -263,7 +291,7 @@ impl Found {
         let why = match input.there.get(session.id()) {
             Some(Tree::Newer) => Why::NewerTree,
             Some(Tree::Invalid) if !is_sent => Why::InvalidTree,
-            Some(Tree::Absent | Tree::Invalid | Tree::Holds(_)) | None => return,
+            Some(Tree::Absent | Tree::Invalid | Tree::Holds(_) | Tree::Unread) | None => return,
         };
         self.hold(Item::Ref(session.clone()), why);
     }
@@ -282,11 +310,12 @@ impl Found {
         let tree = input.there.get(session.id());
         let there = match tree {
             Some(Tree::Holds(held)) => Some(held),
-            Some(Tree::Absent | Tree::Newer | Tree::Invalid) | None => None,
+            Some(Tree::Absent | Tree::Newer | Tree::Invalid | Tree::Unread) | None => None,
         };
-        let is_missing = |id: &&SnapshotId| {
-            input.level == Level::All && !there.is_some_and(|there| there.contains(*id))
-        };
+        // Whether the remote lacks anything of a ref that nobody looked at is not known, and this clone has nothing for it.
+        let is_looked_at = input.level == Level::All && tree != Some(&Tree::Unread);
+        let is_missing =
+            |id: &&SnapshotId| is_looked_at && !there.is_some_and(|there| there.contains(*id));
         let missing: Vec<&SnapshotId> = state.current().iter().filter(is_missing).collect();
         if !has_waiting && missing.is_empty() {
             return false;

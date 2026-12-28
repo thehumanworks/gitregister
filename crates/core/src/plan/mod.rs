@@ -3,7 +3,7 @@
 //! transaction for `git update-ref --stdin`, and both texts are made here.
 //!
 //! A plan cannot say that something in the ledger goes away or changes, and new transcript bytes get into one
-//! only as `&Redacted`, by itself or in a `Hashed`.
+//! only in a `Hashed`, which is made from a `Redacted`.
 
 mod draft;
 mod refs;
@@ -19,7 +19,6 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use register_kernel::names::{self, FORMAT_PATH, SESSION_FORMAT, SessionPath};
-use register_kernel::redact::Redacted;
 
 use crate::event::RemoteName;
 use crate::hashed::Hashed;
@@ -73,9 +72,7 @@ impl BlobId {
 /// Where the transcript of a snapshot comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Transcript<'a> {
-    /// New content.
-    New(&'a Redacted),
-    /// New content that was hashed when it was prepared. It is not hashed again.
+    /// New content, which was hashed when it was prepared and is not hashed again.
     Hashed(&'a Hashed),
     /// The blob that the session's tree in the store has for this snapshot. It is not read or written again.
     Kept(BlobId),
@@ -110,6 +107,8 @@ enum Addition<'a> {
         /// The message of the commit.
         word: &'static str,
         records: Ledger,
+        /// The second parent of a commit that joins two histories. With one there is a commit also without a new record.
+        joined: Option<CommitId>,
     },
     Merge {
         parent: CommitId,
@@ -177,11 +176,26 @@ impl<'a> StorePlan<'a> {
         for record in records {
             ledger.insert(record);
         }
-        let records = ledger;
+        StorePlan::with_ledger(base, None, at, word, ledger)
+    }
+
+    /// A plan that adds the records of a ledger to the ledger `base` with a commit at `at`, which also has `joined` as a parent
+    /// when there is one.
+    fn with_ledger(
+        base: Option<CommitId>,
+        joined: Option<CommitId>,
+        at: Time,
+        word: &'static str,
+        records: Ledger,
+    ) -> StorePlan<'a> {
         StorePlan {
             base,
             at,
-            addition: Addition::Records { word, records },
+            addition: Addition::Records {
+                word,
+                records,
+                joined,
+            },
             remote: None,
             remote_sessions: BTreeMap::new(),
             sessions: BTreeMap::new(),
@@ -291,6 +305,14 @@ impl<'a> StorePlan<'a> {
         }
     }
 
+    /// The second parent of the ledger commit, whether that merges a ledger or joins a history.
+    fn second_parent(&self) -> Option<&CommitId> {
+        match &self.addition {
+            Addition::Records { joined, .. } => joined.as_ref(),
+            Addition::Merge { parent, .. } => Some(parent),
+        }
+    }
+
     /// The records that the ledger must have afterwards, with their paths, sorted by path.
     pub fn files(&self) -> impl Iterator<Item = (&str, &[u8])> {
         let ledger = match &self.addition {
@@ -345,7 +367,6 @@ fn session_commit<'a>(
         let path = |path| names::session_path(path).ok_or(PlanError::NoName);
         let stated = one.manifest.body().transcript();
         let content = match &one.transcript {
-            Transcript::New(redacted) => Content::Bytes(redacted.as_bytes()),
             Transcript::Hashed(hashed) => Content::Measured {
                 bytes: u64::try_from(hashed.as_bytes().len()).unwrap_or(u64::MAX),
                 sha256: hashed.sha256(),

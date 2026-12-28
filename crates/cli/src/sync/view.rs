@@ -67,7 +67,8 @@ pub fn lines(received: &Received, program: &str) -> Vec<String> {
     lines
 }
 
-fn of_merge(merge: &Merge, program: &str) -> Vec<String> {
+/// The lines about what a merge brought.
+pub fn of_merge(merge: &Merge, program: &str) -> Vec<String> {
     let mut lines = Vec::new();
     let arrived = merge.arrived;
     let kinds = [
@@ -135,6 +136,7 @@ mod tests {
             removed_here: 0,
             kept_older: 0,
             conflicts: vec![(session, snapshot); conflicts],
+            notes: Vec::new(),
         }
     }
 

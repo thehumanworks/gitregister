@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use register_adapters::{AdapterError, Entries, Moment, Status, Tool};
-use register_core::ids::{CommitId, SessionKey, Time};
+use register_core::ids::{CommitId, SessionKey, SnapshotId, Time};
 use register_core::ledger::{Ledger, SessionState};
 use register_core::query::{SessionFacts, session_facts};
 use register_core::session_tree::SessionTreeProblem;
@@ -204,24 +204,13 @@ pub fn entries<T>(
     else {
         return Ok(Err(session.content.clone()));
     };
-    let mut store = open(machine, layout);
-    let read = match store.read_session(&session.facts.key) {
-        Ok(Some(manifests)) => store.read_transcript(&manifests, &current.shown),
-        Ok(None) => Ok(None),
-        Err(error) => Err(error),
-    };
-    let transcript = match read {
+    let transcript = match transcript(machine, layout, &session.facts.key, &current.shown) {
         Ok(Some(transcript)) => transcript,
         Ok(None) => return Ok(Err(Content::NotHere)),
         Err(StoreError::Session { error, .. }) if error.problem == SessionTreeProblem::Newer => {
             return Ok(Err(Content::Newer));
         }
-        Err(
-            StoreError::Session { .. }
-            | StoreError::SessionCommit { .. }
-            | StoreError::TooLarge { .. }
-            | StoreError::Damaged { .. },
-        ) => return Ok(Err(Content::Damaged)),
+        Err(error) if error.is_about_content() => return Ok(Err(Content::Damaged)),
         Err(error) => return Err(error),
     };
     Ok(match content::read(manifest, &transcript) {
@@ -229,6 +218,31 @@ pub fn entries<T>(
         Err(AdapterError::UnsupportedFormat | AdapterError::Newer) => Err(Content::Newer),
         Err(_) => Err(Content::Damaged),
     })
+}
+
+/// The bytes of a transcript, or none when no place in the store has it.
+fn transcript(
+    machine: &mut impl Host,
+    layout: &Layout,
+    key: &SessionKey,
+    snapshot: &SnapshotId,
+) -> Result<Option<Vec<u8>>, StoreError> {
+    let mut store = open(machine, layout);
+    let own = match store.read_session(key) {
+        Ok(Some(manifests)) => store.read_transcript(&manifests, snapshot),
+        Ok(None) => Ok(None),
+        Err(error) => Err(error),
+    };
+    // Nearly always this clone captured it itself, and then no other transcript is read. Else a remote can have served it.
+    let is_enough = match &own {
+        Ok(transcript) => transcript.is_some(),
+        Err(error) => !error.is_about_content(),
+    };
+    if is_enough {
+        return own;
+    }
+    let content = store.read_shown_content(key, snapshot)?;
+    Ok(content.and_then(|content| Some(content.transcript()?.to_vec())))
 }
 
 /// A call of an entry with these files and this time, as the search for the one that wrote a line sees it.

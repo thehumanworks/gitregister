@@ -30,7 +30,7 @@ pub fn answer(report: &Report<'_>) -> Answer {
         history(report),
         Row {
             name: "signatures",
-            outcome: report.signatures.outcome(),
+            outcome: report.signatures.found.outcome(),
             detail: signatures::detail(report.signatures),
             problems: None,
             below: signatures::below(report.signatures, report.layout),
@@ -53,7 +53,9 @@ pub fn answer(report: &Report<'_>) -> Answer {
         lines,
         json: rows.into_iter().map(json).collect(),
         page: None,
+        warning: None,
         notes: Vec::new(),
+        git: Vec::new(),
         status: match problem {
             _ if is_wrong => Status::No,
             Some(_) => Status::Failed,

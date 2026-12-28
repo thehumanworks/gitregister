@@ -3,6 +3,7 @@
 
 mod beside;
 mod ends;
+mod joined;
 mod orders;
 pub mod signer;
 mod waiting;
@@ -475,43 +476,65 @@ fn a_purge_finishes_while_a_key_waits() {
     for git_program in gits() {
         let (two, signer) = Two::signing("ledger", &git_program);
         two.a.did("codex:1", "one", 1, "HEAD");
-        two.a.did("codex:2", "two", 1, "HEAD");
+        two.a.did("codex:2", "zorblax", 1, "HEAD");
         does(&two, &two.a, &["private", "codex:2"]);
-        let everything = || {
+        let (code, store, lock) = (&two.a.code, two.a.store(), two.a.layout().lock());
+        let everything = |store: &str| {
             let all = [
                 "cat-file",
                 "--batch-all-objects",
                 "--batch-check=%(objectname)",
             ];
-            let all: BTreeSet<String> =
-                git(two.a.store(), &all).lines().map(String::from).collect();
-            all
+            let all = git(store, &all);
+            all.lines().map(String::from).collect::<BTreeSet<String>>()
         };
-        let reachable = || {
-            let all = git(
-                two.a.store(),
-                &["rev-list", "--objects", "--no-object-names", "--all"],
-            );
-            all.lines().map(String::from).collect::<BTreeSet<_>>()
+        let reachable = |store: &str| {
+            let all = ["rev-list", "--objects", "--no-object-names", "--all"];
+            let all = git(store, &all);
+            all.lines().map(String::from).collect::<BTreeSet<String>>()
         };
         let machine = Counted::new(&two.a, &two.git).host();
-        let ran = signer.run_beside(machine, &["sync", "origin", "--json"], |number| {
-            if number == 1 {
-                let mut host = real(&two.a.code);
-                let lock = two.a.layout().lock();
-                crate::take(&mut host, &lock);
-                remove_unreachable(&two.a);
-                signer.answer(number, Says::Yes);
-                // The run has its commit, and waits for the lock to bring it in.
-                crate::install::drained::wait_until("the signature", || no_directory(&two.a));
-                assert_eq!(everything(), reachable());
-                host.unlock(&lock).unwrap();
+        let one = signer.run_beside(machine, &["sync", "origin", "--json"], |number| {
+            if number > 1 {
+                return Says::Yes;
             }
+            let name = session_name("codex:2");
+            let mut purge = two.machine(&two.a);
+            let is_signed = Rc::new(std::cell::Cell::new(false));
+            let (signed, of_store) = (is_signed.clone(), store.to_string());
+            let (code, register) = (code.clone(), two.a.register());
+            let (answers, held) = (signer.answers(), lock.clone());
+            purge.before_each = Some(Box::new(move || {
+                let has_ref = || !git(&of_store, &["for-each-ref", &name]).is_empty();
+                if signed.get() || has_ref() {
+                    return;
+                }
+                signed.set(true);
+                // The refs are gone, and the purge has the lock until it knows that the objects are too.
+                assert_eq!(real(&code).try_lock(&held), Ok(register_host::Locked::Busy));
+                answers(1, Says::Yes);
+                // The run has its commit, and waits for the lock to bring it in.
+                crate::install::drained::wait_until("the signature", || {
+                    fs::read_dir(format!("{register}/signing"))
+                        .unwrap()
+                        .next()
+                        .is_none()
+                });
+            }));
+            let ran = run_on(&["purge", "codex:2", "--json"], &mut purge);
+            drop(purge);
+            assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{}", ran.out);
+            assert!(is_signed.get(), "the test did not come in between");
             Says::Yes
         });
-        assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{}", ran.out);
+        assert_eq!((one.status, one.err.as_str()), (0, ""), "{}", one.out);
+        // The ledger of this clone moved, and what the remote may have did not, so the signature serves.
         assert_eq!(signer.asked().len(), 1);
         two.remote_is_whole();
+        assert!(!has_records_of(&two, "codex:2") && has_records_of(&two, "codex:1"));
+        // The next removal finds nothing that only the signed commit led to.
+        does(&two, &two.a, &["purge", "codex:2"]);
+        assert_eq!(everything(&store), reachable(&store));
     }
 }
 

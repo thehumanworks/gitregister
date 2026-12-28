@@ -14,7 +14,7 @@ pub(super) fn in_step(git_program: PathBuf) -> Two {
 }
 
 /// Removes everything of the register from the remote, as `git push --mirror` from a clone without the store's refs does.
-pub(super) fn mirror(two: &Two) {
+pub fn mirror(two: &Two) {
     git(&two.b.code, &["push", "-q", "--mirror", &two.remote]);
     assert!(two.refs().is_empty());
 }
@@ -69,11 +69,21 @@ fn a_missing_history_is_restored() {
         for name in ["records", "transcripts", "refs", "held"] {
             assert_eq!(dry.get(name), one.get(name), "{name}");
         }
-        assert_eq!((two.refs(), two.a.kept()), (before, kept));
+        assert_eq!((two.refs(), two.a.kept()), (before.clone(), kept));
         assert_eq!(two.a.error(), None);
         let ran = two.run(&two.a, &["sync", "origin", "--restore"]);
         assert_eq!(ran.status, 0);
         assert!(ran.err.contains("nothing to restore"), "{}", ran.err);
+        // The transcript alone is missing, and it is one that this clone captured.
+        let name = session_name("codex:1");
+        git(&two.remote, &["update-ref", "-d", &name]);
+        for more in [&["--dry-run"][..], &[]] {
+            let restore = [&["sync", "origin", "--json", "--restore"], more].concat();
+            let ran = two.run(&two.a, &restore);
+            assert_eq!(transcripts(&about(&ran, "origin")), ["codex:1"]);
+            assert!(!ran.err.contains("nothing to restore"), "{}", ran.err);
+        }
+        assert_eq!(two.refs(), before);
     }
 }
 

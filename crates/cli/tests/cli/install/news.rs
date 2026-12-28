@@ -24,7 +24,7 @@ fn assert_all_are_linked(is_told: bool) {
     // Whoever is at work on the queue has ended when a drain returns.
     for file in ["f0", "f1"] {
         made.push(commit(&world, file, "text"));
-        world.ok(&["drain"]);
+        world.drains();
     }
     assert_eq!(world.waiting(), 2);
     // No commit of this test is later than what was said last. The file is no new one, of which nobody can tell whether it is
@@ -34,10 +34,10 @@ fn assert_all_are_linked(is_told: bool) {
     let earlier = SystemTime::now() - Duration::from_secs(3600);
     transcript.unwrap().set_modified(earlier).unwrap();
     made.push(commit(&world, "f2", "text"));
-    world.ok(&["drain"]);
+    world.drains();
     world.env.clear();
     world.tells("Stop");
-    world.ok(&["drain"]);
+    world.drains();
     assert_eq!(world.waiting(), 0);
     for commit in &made {
         let links = shown(&world, commit);
@@ -70,7 +70,7 @@ fn a_commit_that_is_amended_when_the_session_stops_keeps_its_session() {
     world.begins_to_work();
     let old = commit(&world, "f1", "text");
     world.env.clear();
-    world.ok(&["drain"]);
+    world.drains();
     assert_eq!(world.waiting(), 1);
 
     let (hook, reached, goes) = (
@@ -79,9 +79,9 @@ fn a_commit_that_is_amended_when_the_session_stops_keeps_its_session() {
         world.dir.at("goes"),
     );
     let own = std::fs::read_to_string(&hook).unwrap();
-    // It ends when the directory of the test is gone.
+    // It ends when the directory of the test is gone, and at the latest after five minutes.
     let waits = format!(
-        "touch '{reached}'\nwhile [ -e '{reached}' ] && [ ! -e '{goes}' ]; do sleep 0.05; done\n"
+        "touch '{reached}'\nn=0; while [ -e '{reached}' ] && [ ! -e '{goes}' ]; do n=$((n + 1)); [ $n -gt 6000 ] && exit 1; sleep 0.05; done\n"
     );
     world.put(&hook, format!("{own}\n{waits}").as_bytes(), 0o755);
     // Its last words are from before the commit. The event is put there by hand, because the hook for it starts one more drain.

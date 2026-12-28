@@ -94,7 +94,7 @@ fn act(two: &Two, step: Step, past: &mut Past) {
         }
         Removes => remove_unreachable(&two.a),
         PurgesHere => {
-            add_with_lock(&two.a, vec![tombstone("codex:3", None)]);
+            does(two, &two.a, &["purge", "codex:3"]);
             past.is_purged_here = true;
         }
         PurgesThere => {

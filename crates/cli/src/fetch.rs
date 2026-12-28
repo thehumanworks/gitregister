@@ -12,7 +12,9 @@ use crate::output::{Answer, Status};
 use crate::place::{StoreState, enter, still_there, store_state};
 use crate::sync::receive::{Asked, Received, receive};
 use crate::sync::settings::{self, Key, Settings};
+use crate::sync::synced::{Asking, Wish};
 use crate::sync::view;
+use crate::sync::{leaving, left, purging, removal};
 use crate::view::text;
 use crate::words::repeated;
 
@@ -43,10 +45,31 @@ fn fetch(
         Some(remote) => vec![remote.clone()],
         None => settings.fetched(),
     };
-    if remotes.is_empty() {
-        return Ok(nothing_enabled(program));
+    let state = store_state(machine, &layout).map_err(of_host)?;
+    // What a purge has not finished in this clone comes before anything else (ARCHITECTURE section 5.6).
+    let leaving::Again {
+        mut problems,
+        unknown,
+        notes,
+        before,
+    } = match state {
+        StoreState::Present => leaving::again(machine, &layout, program),
+        StoreState::Broken | StoreState::Absent => leaving::Again::default(),
+    };
+    if !problems.is_empty() {
+        // It waited for the lock, and nothing is asked for a register that went meanwhile.
+        still_there(machine, program)?;
     }
-    match store_state(machine, &layout).map_err(of_host)? {
+    if remotes.is_empty() {
+        problems.extend(unknown);
+        let waiting = purging::all(machine, &layout).map_err(of_host)?;
+        let mut answer = nothing_enabled(program);
+        answer.notes.extend(notes);
+        answer.notes.extend(waiting.unreadable(program));
+        left::tell(machine, &layout, problems, &mut answer, program)?;
+        return Ok(answer);
+    }
+    match state {
         StoreState::Present => {}
         StoreState::Broken => return Err(advice::of_broken_store(&layout, program)),
         StoreState::Absent => {
@@ -57,19 +80,41 @@ fn fetch(
     let asked = Asked {
         accept: false,
         with_heads: false,
-        with_sessions: false,
+        // A tombstone that arrives has to know whether the transcript is there too, from the same answer.
+        with_sessions: true,
         is_dry: false,
         limits,
         program,
+        before: Some(&before),
+    };
+    let asking = Asking {
+        wish: Wish::Plain,
+        is_dry: false,
+        limits,
+        program,
+        before: None,
     };
     let mut received: Vec<Received> = Vec::new();
     for remote in &remotes {
-        received.push(receive(machine, &layout, remote, &asked));
+        let one = receive(machine, &layout, remote, &asked);
+        if one.is_done() {
+            // After it, so that every purge that it brought is in this clone before the look.
+            problems.extend(removal::look(machine, &layout, remote, &asking).err());
+        }
+        received.push(one);
         // No other remote is asked for a register that went, and nothing is enabled for it. When this command made it,
         // `with_register` does not know that it went.
         still_there(machine, program)?;
     }
+    let waiting = purging::all(machine, &layout).map_err(of_host)?;
     let mut answer = answer(&received, program);
+    let merged = received.iter().filter_map(|one| one.merge.as_ref());
+    answer.notes.extend(notes);
+    answer
+        .notes
+        .extend(merged.flat_map(|merge| merge.notes.clone()));
+    answer.notes.extend(waiting.unreadable(program));
+    left::tell(machine, &layout, problems, &mut answer, program)?;
     // The next `fetch` without a name takes it too.
     if let (Some(remote), Some(one)) = (&named, received.first())
         && one.merge.is_some()
@@ -149,6 +194,13 @@ pub fn fail_of<'a>(answer: &mut Answer, received: impl Iterator<Item = &'a Recei
 /// [`Answer::problem`], which would be a line on standard error too.
 pub fn fail(answer: &mut Answer, sentences: Vec<String>, all: String) {
     answer.notes.extend(sentences);
+    // A document has one.
+    let before = answer.json.iter().position(|(name, _)| name == "error");
+    let before = before.map(|at| answer.json.remove(at).1);
+    let all = match before.as_ref().and_then(Json::as_str) {
+        Some(before) => format!("{before} {all}"),
+        None => all,
+    };
     answer.json.push(("error".to_string(), text(&all)));
     answer.status = Status::Failed;
 }

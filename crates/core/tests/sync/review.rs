@@ -14,30 +14,51 @@ use crate::properties::{CASES, MAX_SIZE, a_world};
 use crate::support::check;
 use crate::world::*;
 
-// REQ-SYNC-004, REQ-LINK-009
+// REQ-SYNC-004, REQ-LINK-009: a correction arrives where the link did, wherever the commit is now, and shares the session there.
 #[test]
-fn a_withdrawn_link_of_a_person_on_the_remote_shares_no_session() {
+fn a_link_of_a_person_that_is_made_again_shares_the_session_where_the_withdrawn_one_was() {
     let (first, void, entry) = (by_hand('a', ROOT), void('a', ROOT), entry(ROOT, 1));
     let again = manual('a', ROOT, &void);
     let world = World::new()
         .both([&first, &void])
         .local([&again, &entry])
         .here(ROOT, &[1]);
-    // The pair counts here, by a link of the same kind and origin as the withdrawn one there.
-    world.clone().answer('a', Other).gives(Expected {
-        held: vec![
-            (of(&again), Why::Unpublished(1)),
-            (What::Session(ROOT), Why::Unpublished(1)),
-        ],
-        ..Expected::default()
-    });
-    // With the correction the pair counts there too.
-    let corrected = Expected {
-        records: vec![&again, &entry],
-        snapshots: vec![(ROOT, 1, 100, 1)],
-        held: vec![],
+    for standing in [Other, Published] {
+        world.clone().answer('a', standing).gives(Expected {
+            records: vec![&again, &entry],
+            snapshots: vec![(ROOT, 1, 100, 1)],
+            held: vec![],
+        });
+    }
+}
+
+// REQ-SYNC-004, REQ-LINK-009, REQ-PRIV-004: a link that stays here because its session is private shares nothing below it, though
+// the remote has a link of the pair: that one is withdrawn there, or is another one than the one that counts here.
+#[test]
+fn a_link_of_a_private_session_counts_only_when_the_same_one_counts_on_the_remote() {
+    let void = void('a', ROOT);
+    let again = manual('a', ROOT, &void);
+    let sub = Entry::new(SUB, 1).under(ROOT).record();
+    let agent = link('a', ROOT);
+    let person = by_hand('a', ROOT);
+    let below = |there: &[&register_core::record::Record]| {
+        World::new()
+            .both(there.iter().copied())
+            .local([&void, &again, &sub, &entry(ROOT, 9)])
+            .state(ROOT, State::Never)
+            .state(SUB, State::Allow)
+            .answer('a', Other)
     };
-    world.answer('a', Published).gives(corrected);
+    let why = |world: World| {
+        let held = world.select().held.into_iter();
+        let mut of_sub = held.filter(|held| held.what == Item::Session(key(SUB)));
+        of_sub.next().map(|held| held.why)
+    };
+    let not_shared = Some(Why::NoLinkShared);
+    assert_eq!(why(below(&[&agent, &void])), not_shared);
+    assert_eq!(why(below(&[&person, &void])), not_shared);
+    assert_eq!(why(below(&[&agent])), not_shared);
+    assert_eq!(why(below(&[&agent, &void, &again])), None);
 }
 
 // REQ-SYNC-004, REQ-LINK-009
@@ -50,17 +71,15 @@ fn a_link_that_counts_on_the_remote_and_is_withdrawn_here_shares_no_session() {
         .here(ROOT, &[1])
         .answer('a', Other);
     world.gives(Expected {
-        held: vec![
-            (of(&void), Why::Unpublished(1)),
-            (What::Session(ROOT), Why::NoLinkShared),
-        ],
+        records: vec![&void],
+        held: vec![(What::Session(ROOT), Why::NoLinkShared)],
         ..Expected::default()
     });
 }
 
 // REQ-SYNC-004, REQ-LINK-009
 #[test]
-fn a_link_of_another_kind_on_the_remote_shares_no_session() {
+fn a_link_of_another_kind_that_is_made_again_shares_the_session_too() {
     // The link of the agent counts there. Here it was withdrawn, and a person linked again.
     let (first, void, entry) = (link('a', ROOT), void('a', ROOT), entry(ROOT, 1));
     let again = manual('a', ROOT, &void);
@@ -69,12 +88,11 @@ fn a_link_of_another_kind_on_the_remote_shares_no_session() {
         .local([&void, &again, &entry])
         .here(ROOT, &[1])
         .answer('a', Other);
-    let held = world.select().held;
-    let session = held
-        .iter()
-        .find(|held| held.what == Item::Session(key(ROOT)));
-    assert_eq!(session.map(|held| held.why), Some(Why::Unpublished(1)));
-    assert_eq!(world.select().records, []);
+    world.gives(Expected {
+        records: vec![&void, &again, &entry],
+        snapshots: vec![(ROOT, 1, 100, 1)],
+        held: vec![],
+    });
 }
 
 // REQ-NFR-007

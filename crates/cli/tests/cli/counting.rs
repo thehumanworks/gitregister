@@ -46,6 +46,7 @@ fn opened(fixture: &Fixture, limit: usize) -> (usize, usize) {
             tally,
             without_transcript,
             is_settled: true,
+            ..
         } => (tally.sessions.len(), without_transcript),
         other => panic!("{other:?}"),
     }
@@ -173,6 +174,7 @@ fn a_ledger_is_counted_exactly_or_by_name() {
     let numbers = [
         ("sessions", 1),
         ("sessionsWithoutTranscript", 1),
+        ("sessionsWithOlderTranscript", 0),
         ("links", 9_990),
         ("withdrawn", 1),
         ("newerFormat", 2),
@@ -238,7 +240,7 @@ fn a_large_ledger_is_not_opened() {
         .map(|call| call.strip_prefix("Store: git ").unwrap())
         .collect();
     let ledger = "for-each-ref --format=%(objectname) %(objecttype) refs/register/ledge[r]";
-    let sessions = "for-each-ref --format=%(refname) %(objectname) refs/register/sessions";
+    let sessions = "for-each-ref --format=%(refname) %(objectname) refs/register/ledger refs/register/sessions refs/register/remotes refs/register/tmp";
     assert_eq!(git[..3], [ledger, sessions, ledger]);
     assert!(git[3].starts_with("ls-tree -r -z "));
     // The commit with its tree, and the one file `format`, which says how to read the rest.
@@ -529,7 +531,10 @@ fn a_git_that_fails_is_an_error_and_not_a_count() {
     let args = [
         "for-each-ref",
         "--format=%(refname) %(objectname)",
+        "refs/register/ledger",
         "refs/register/sessions",
+        "refs/register/remotes",
+        "refs/register/tmp",
     ];
     let none = Output {
         status: 0,

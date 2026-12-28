@@ -6,6 +6,7 @@ mod support;
 use std::collections::{BTreeMap, BTreeSet};
 
 use register_core::event::RemoteName;
+use register_core::hashed::Hashed;
 use register_core::ids::{CommitId, SessionId, SessionKey, Time};
 use register_core::json::{self, Json, Limits};
 use register_core::ledger::{Content, Leaf, Ledger, MODE_FILE};
@@ -19,7 +20,7 @@ use register_core::record::{
 };
 use register_core::session_tree::{MAX_SNAPSHOTS, SessionTree, SessionTreeProblem};
 use register_kernel::names::{LEDGER_FORMAT, SESSION_FORMAT};
-use register_kernel::redact::{self, Redacted};
+use register_kernel::redact;
 use register_kernel::sha256::hex_digest;
 use support::{Rng, check};
 
@@ -41,8 +42,8 @@ fn run() -> Run {
     Run::new(12, 34, 5)
 }
 
-fn redacted(text: &str) -> Redacted {
-    redact::replace(text, &[]).unwrap()
+fn redacted(text: &str) -> Hashed {
+    Hashed::new(redact::replace(text, &[]).unwrap())
 }
 
 fn link(commit: char, seconds: u64) -> Record {
@@ -88,10 +89,10 @@ fn manifest(session: &str, ended: u64, transcript: &str) -> Manifest {
     Manifest::new(body.unwrap(), None).unwrap()
 }
 
-fn new_snapshot<'a>(session: &str, ended: u64, transcript: &'a Redacted) -> Snapshot<'a> {
+fn new_snapshot<'a>(session: &str, ended: u64, transcript: &'a Hashed) -> Snapshot<'a> {
     Snapshot {
-        manifest: manifest(session, ended, transcript.as_str()),
-        transcript: Transcript::New(transcript),
+        manifest: manifest(session, ended, transcript.text().as_str()),
+        transcript: Transcript::Hashed(transcript),
     }
 }
 
@@ -308,7 +309,7 @@ fn a_session_is_one_commit_without_a_parent() {
         },
         new_snapshot("codex:a", AT, &new),
     ];
-    let new_manifest = manifest("codex:a", AT, new.as_str());
+    let new_manifest = manifest("codex:a", AT, new.text().as_str());
     let mut plan = StorePlan::records(Some(id('1')), at(AT), Word::Records, []);
     assert!(plan.is_empty());
     plan.replace_session(&key("codex:a"), Some(id('3')), snapshots)
@@ -379,7 +380,7 @@ fn a_session_commit_says_what_the_vectors_say() {
                 .filter(|one| text(one, "path").ends_with(end));
             of_kind.map(|one| text(one, "text")).collect()
         };
-        let transcripts: Vec<Redacted> = content("/transcript")
+        let transcripts: Vec<Hashed> = content("/transcript")
             .iter()
             .map(|text| redacted(text))
             .collect();
@@ -388,7 +389,7 @@ fn a_session_commit_says_what_the_vectors_say() {
             .zip(&transcripts)
             .map(|(manifest, transcript)| Snapshot {
                 manifest: Manifest::parse(manifest.as_bytes()).unwrap(),
-                transcript: Transcript::New(transcript),
+                transcript: Transcript::Hashed(transcript),
             });
         let mut plan = StorePlan::records(None, at(AT), Word::Records, []);
         plan.replace_session(&key(&text(case, "session")), None, snapshots.collect())
@@ -415,7 +416,7 @@ fn a_session_that_is_not_valid_is_not_planned() {
     };
     let good = new_snapshot("codex:a", AT, &one);
     let wrong = Snapshot {
-        transcript: Transcript::New(&other),
+        transcript: Transcript::Hashed(&other),
         ..good.clone()
     };
     assert_eq!(problem("codex:a", vec![wrong]), SessionTreeProblem::Hash);
@@ -660,7 +661,7 @@ fn a_session_that_is_done_already_is_checked_by_the_transaction() {
 // REQ-CAPTURE-005: FORMATS section 4. What is written can be read.
 #[test]
 fn a_session_with_more_snapshots_than_a_reader_takes_is_not_planned() {
-    let texts: Vec<Redacted> = (0..=MAX_SNAPSHOTS)
+    let texts: Vec<Hashed> = (0..=MAX_SNAPSHOTS)
         .map(|number| redacted(&number.to_string()))
         .collect();
     let snapshots: Vec<Snapshot<'_>> = texts
@@ -729,7 +730,10 @@ fn a_temporary_ref_is_read_back_only_from_its_own_name() {
             "12-34-5",
         ] {
             let name = format!("refs/register/tmp/{run}/{of}");
-            assert_eq!(TempRef::parse(&name).unwrap().name(), name);
+            let parsed = TempRef::parse(&name).unwrap();
+            assert_eq!(parsed.name(), name);
+            let of_session = parsed.session().map(|id| id.as_str());
+            assert_eq!(of_session, (of != "ledger").then_some(of));
         }
     }
     let parsed = TempRef::parse("refs/register/tmp/12-34-5/ledger").unwrap();
@@ -862,7 +866,7 @@ fn no_content_can_change_what_a_stream_means() {
             .collect(),
     };
     check(3000, 12, generate, |input| {
-        let texts: Vec<Vec<Redacted>> = input
+        let texts: Vec<Vec<Hashed>> = input
             .transcripts
             .iter()
             .map(|texts| texts.iter().map(|text| redacted(text)).collect())
@@ -1077,6 +1081,7 @@ fn what_goes_to_a_remote_is_drafted_on_its_ledger() {
     let record = link('a', AT);
     let draft = Draft::ledger(Some(id('2')), at(AT + 1), [record.clone()]);
     assert_eq!(draft.parent(), Some(&id('2')));
+    assert_eq!(draft.parents(), [id('2')]);
     let import = draft.import(run());
     let text = String::from_utf8(import.stream().unwrap().to_vec()).unwrap();
     let start = format!(
@@ -1126,6 +1131,67 @@ fn what_goes_to_a_remote_is_drafted_on_its_ledger() {
     assert_eq!(commits, BTreeMap::from(expected));
 
     assert_eq!(Draft::sessions(at(AT)).import(run()).stream(), None);
+}
+
+// REQ-SYNC-005, REQ-LEDGER-001, REQ-NFR-007: the remote's commit is the first parent and what was accepted last the second, and the
+// commit is made also when the remote has every record already. A record of a newer format goes with the others. Every other draft
+// without a record makes none.
+#[test]
+fn a_join_has_both_as_parents_also_without_a_new_record() {
+    let record = link('1', AT);
+    let commit = "5".repeat(40);
+    let newer = format!("{{\"commit\":\"{commit}\",\"t\":\"link\",\"v\":2}}");
+    let newer_path = format!("links/55/{commit}/{}", hex_digest(newer.as_bytes()));
+    let ledger = |records: &[(&str, &[u8])]| {
+        let files = [&[("format", LEDGER_FORMAT)], records].concat();
+        let leaves = files.into_iter().map(|(path, bytes)| Leaf {
+            path,
+            mode: MODE_FILE,
+            content: Content::Bytes(bytes),
+        });
+        Ledger::read(leaves).unwrap()
+    };
+    let (path, bytes) = (record.path(), record.encode());
+    let (known, unknown) = ((path, bytes), (&newer_path[..], newer.as_bytes()));
+    let last_ledger = ledger(&[known, unknown]);
+    let sha256 = CommitId::new(&"b".repeat(64)).unwrap();
+    let start = |first: &CommitId, second: &CommitId| {
+        format!(
+            "feature done\ncommit refs/register/tmp/12-34-5/ledger\nmark :1\nauthor {WHO} {AT} +0000\ncommitter {WHO} {AT} +0000\ndata 8\npublish\n\nfrom {}\nmerge {}\n",
+            first.as_str(),
+            second.as_str(),
+        )
+    };
+    let file = |(path, bytes): (&str, &[u8])| {
+        let head = format!("M 100644 inline {path}\ndata {}\n", bytes.len());
+        [head.as_bytes(), bytes, b"\n"].concat()
+    };
+    for (theirs, last) in [(id('2'), id('3')), (sha256.clone(), sha256.clone())] {
+        for (there, added) in [
+            (ledger(&[known, unknown]), vec![]),
+            (ledger(&[known]), vec![unknown]),
+            (ledger(&[unknown]), vec![known]),
+        ] {
+            let last_id = last.clone();
+            let last = (last.clone(), last_ledger.clone());
+            let start = start(&theirs, &last_id);
+            let join = Draft::join((theirs.clone(), &there), last, at(AT));
+            assert_eq!(join.parent(), Some(&theirs));
+            assert_eq!(join.parents(), [theirs.clone(), last_id.clone()]);
+            let import = join.import(run());
+            let files: Vec<u8> = added.iter().flat_map(|one| file(*one)).collect();
+            let end = b"get-mark :1\ndone\n";
+            let expected = [start.as_bytes(), &files, end].concat();
+            assert_eq!(import.stream().unwrap(), expected);
+            let written = format!("{}\n", id('9').as_str());
+            let written = import.written(written.as_bytes()).unwrap();
+            // The tree of the first parent and these paths are the union.
+            let paths: Vec<&str> = added.iter().map(|(path, _)| *path).collect();
+            assert_eq!(written.added(), paths);
+        }
+    }
+    let nothing = Draft::ledger(Some(id('2')), at(AT), []);
+    assert_eq!(nothing.import(run()).stream(), None);
 }
 
 const WHO: &str = "gitregister <gitregister@localhost>";

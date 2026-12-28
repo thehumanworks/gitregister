@@ -4,8 +4,10 @@
 //! What to send, what to hold back and what to do with each ref is decided in the core. Nothing is pushed without a look at
 //! the consent just before it ([`Run::still_open`]).
 
+use std::collections::BTreeSet;
+
 use register_core::event::RemoteName;
-use register_core::ids::CommitId;
+use register_core::ids::{CommitId, SessionId};
 use register_core::ledger::Ledger;
 use register_core::plan::Draft;
 use register_core::sync::commits::commits_to_ask;
@@ -14,14 +16,15 @@ use register_core::sync::{Input, Selection, after, arrived, select};
 use register_host::Layout;
 use register_host::transport::{End, Transport};
 
-use super::gate::{Answer, Basis, Gate};
+use super::gate::{Answer, Basis, Gate, Rests};
 use super::published;
 use super::pushed::Refused;
 use super::receive::{Asked, Outcome, Received, Run, receive};
+use super::restore::{HAS_ALL, Remains};
 use super::sent::Sent;
 use super::state::{Files, Name};
 use super::stop::Stop;
-use super::synced::{Asking, Base, Ended, Published, Synced, Wish};
+use super::synced::{Asking, Base, Ended, Published, Signatures, Synced, Wish};
 use crate::advice;
 use crate::machine::Machine;
 use crate::place::open;
@@ -29,14 +32,19 @@ use crate::place::open;
 /// How often steps 1 to 6 run for a remote that moves meanwhile.
 pub(super) const TRIES: usize = 5;
 
-/// Synchronises with one remote. The store is there. What went wrong is in the answer, so that the other remotes go on.
-pub fn sync(
+/// Synchronises with one remote, as far as sharing goes. The store is there. What went wrong is in the answer, so that the
+/// other remotes go on. `signatures` is what the key answered for this remote before.
+pub fn publish(
     machine: &mut impl Machine,
     layout: &Layout,
     remote: &RemoteName,
+    signatures: Signatures,
     asking: &Asking<'_>,
 ) -> Synced {
-    let mut done = Synced::new(remote);
+    let mut done = Synced {
+        signatures,
+        ..Synced::new(remote)
+    };
     let files = match Files::find(machine, layout, remote) {
         Ok(files) => files,
         Err(error) => {
@@ -49,10 +57,11 @@ pub fn sync(
     let asked = Asked {
         accept: false,
         with_heads: false,
-        with_sessions: false,
+        with_sessions: true,
         is_dry: asking.is_dry,
         limits: asking.limits,
         program: asking.program,
+        before: asking.before,
     };
     let run = Run {
         layout,
@@ -60,7 +69,12 @@ pub fn sync(
         files,
         asked: &asked,
     };
-    let stop = match run.tries(machine, asking.wish, &mut done) {
+    let ended = run.tries(machine, asking.wish, &mut done);
+    if !done.sent.transcripts.is_empty() {
+        // One that the remote had lost goes like any other when this clone captured it.
+        done.notes.retain(|note| note != HAS_ALL);
+    }
+    let stop = match ended {
         Ok(published) => {
             done.published = published;
             // The marker is over with a run that finished, whatever it is of (ARCHITECTURE section 4.5), and so is what another
@@ -70,7 +84,7 @@ pub fn sync(
                 true => {
                     let removed = run.files.remove(machine, Name::Pushed);
                     let removed = removed.map_err(|error| run.of_host(error));
-                    removed.and_then(|_| run.finish(machine))
+                    removed.and_then(|_| run.forget_error(machine))
                 }
                 false => Ok(()),
             };
@@ -107,7 +121,7 @@ impl Run<'_> {
             // A person runs this, so what was refused before is tried again.
             let link = self.files.link(machine);
             if link.is_ok_and(|link| link.is_none()) {
-                self.finish(machine)
+                self.forget_error(machine)
                     .map_err(|stop| ended(Ended::here(stop)))?;
             }
         }
@@ -119,7 +133,12 @@ impl Run<'_> {
         while done.tries < TRIES {
             done.tries = done.tries.saturating_add(1);
             let accept = wish == Wish::Accept && done.tries == 1;
-            match self.once(machine, accept, restored.take(), done) {
+            let now = match wish {
+                Wish::Accept if !accept => Wish::Plain,
+                wish => wish,
+            };
+            let ended = self.once(machine, now, restored.take(), done);
+            match self.or_moved(machine, ended, done) {
                 Ok(published) => {
                     if accept && done.is_done() && !done.received.is_accepted {
                         done.notes.push(
@@ -136,7 +155,7 @@ impl Run<'_> {
         Err(ended(last))
     }
 
-    fn kept_moving(&self) -> Stop {
+    pub(super) fn kept_moving(&self) -> Stop {
         Stop::for_now(
             Outcome::Incomplete,
             format!(
@@ -151,7 +170,7 @@ impl Run<'_> {
     fn once<M: Machine>(
         &self,
         machine: &mut M,
-        accept: bool,
+        wish: Wish,
         restored: Option<Base>,
         done: &mut Synced,
     ) -> Result<Published, Ended> {
@@ -173,9 +192,9 @@ impl Run<'_> {
             None => {
                 let is_open = matches!(answer, Answer::Open(_));
                 let asked = Asked {
-                    accept,
+                    accept: wish == Wish::Accept,
                     with_heads: is_open && done.commits.is_none(),
-                    with_sessions: is_open,
+                    with_sessions: true,
                     ..*self.asked
                 };
                 let received = receive(machine, self.layout, self.remote, &asked);
@@ -187,6 +206,7 @@ impl Run<'_> {
                 self.base(machine, &done.received).map_err(Ended::here)?
             }
         };
+        self.stand(&base, done);
         let basis = match answer {
             Answer::Open(basis) => Basis {
                 ledger: base.head.clone(),
@@ -202,21 +222,26 @@ impl Run<'_> {
             None => done.received.seen.heads().to_vec(),
             Some(commits) => self.heads_of(machine, commits)?,
         };
-        self.publish(machine, &basis, &heads, base, done)
+        self.publish(machine, wish, &basis, &heads, base, done)
     }
 
     /// What the remote and this clone have after a step 4 that finished.
-    fn base(&self, machine: &mut impl Machine, received: &Received) -> Result<Base, Stop> {
+    pub(super) fn base(
+        &self,
+        machine: &mut impl Machine,
+        received: &Received,
+    ) -> Result<Base, Stop> {
         let seen = &received.seen;
         let sessions = seen.refs().iter();
         let sessions = sessions.filter_map(|(name, id)| Some((name.session_id()?, id.clone())));
         let (theirs, merged, head) = match &received.merge {
-            Some(merge) => (
+            Some(merge) if received.outcome != Outcome::NoLedger => (
                 merge.theirs.clone(),
                 merge.merged.clone(),
                 merge.head.clone(),
             ),
-            None => {
+            // What was merged then is what an earlier run had left, and the ledger can have moved since.
+            _ => {
                 let (head, own) = self.own_ledger(machine)?;
                 (Ledger::new(), own, head)
             }
@@ -242,7 +267,8 @@ impl Run<'_> {
             Some(head) => store.read_ledger(head),
             None => Ok(Ledger::new()),
         };
-        Ok((head, ledger.map_err(|error| self.of_store(error))?))
+        let ledger = ledger.map_err(|error| self.of_store(error))?;
+        Ok((head, self.with_left(machine, ledger)?))
     }
 
     /// The heads of the remote that says which commits are published.
@@ -281,10 +307,11 @@ impl Run<'_> {
         Ok(seen.heads().to_vec())
     }
 
-    /// Steps 5 to 7.
+    /// Steps 5 to 7, and the end of a `--restore`.
     fn publish<M: Machine>(
         &self,
         machine: &mut M,
+        wish: Wish,
         basis: &Basis,
         heads: &[CommitId],
         base: Base,
@@ -296,7 +323,8 @@ impl Run<'_> {
         } = *self.asked;
         let (level, states) = (basis.level, &basis.states);
         let asked = commits_to_ask(&base.merged, &base.theirs, states);
-        let found = published::find(machine, self.layout, &asked, heads, program);
+        let of = basis.commits.as_ref().unwrap_or(self.remote);
+        let found = published::find(machine, self.layout, &asked, (of, heads), program);
         let found = found.map_err(|problem| here(Stop::for_now(Outcome::Incomplete, problem)))?;
         done.heads_not_here = found.heads_not_here;
         done.is_shallow = found.is_shallow;
@@ -323,6 +351,9 @@ impl Run<'_> {
             here(stop)
         })?;
         done.held.clone_from(&selection.held);
+        // The names are only shown. What is held back is decided, so a Git that does not give them stops nothing.
+        let named = found.away.branches(machine, &selection.elsewhere, program);
+        done.elsewhere = named.unwrap_or_default();
 
         let mut current = base.commit.clone();
         if !selection.records.is_empty() {
@@ -334,14 +365,31 @@ impl Run<'_> {
             if is_dry {
                 done.sent.add(sent);
             } else {
+                let rests = Rests::Consent(basis);
                 let commit =
-                    self.publish_ledger(machine, basis, &base, &selection, &next, sent, done)?;
+                    self.publish_ledger(machine, rests, &base, &selection, &next, sent, done)?;
                 current = Some(commit);
             }
         }
         self.publish_sessions(
-            machine, basis, &base, &selection, &next, current, there, &own, done,
+            machine, basis, &base, &selection, &next, current, &there, &own, done,
         )?;
+        if wish == Wish::Restore {
+            let mut there: BTreeSet<SessionId> = base.sessions.keys().cloned().collect();
+            let sent = done.sent.transcripts.iter();
+            there.extend(sent.map(|one| one.session.id().clone()));
+            let remote = Remains {
+                basis,
+                merged: &base.merged,
+                ledger: &next,
+                commits: &found.commits,
+                there: &there,
+            };
+            // The run before can have been cut between the ledger and these, or somebody else put the ledger back alone.
+            if self.put_sessions_back(machine, &remote, done)? {
+                return Err(Ended::Moved);
+            }
+        }
         Ok(match (done.sent.is_empty(), is_dry) {
             (true, _) => Published::NothingToSend,
             (false, true) => Published::NotSent,
@@ -351,10 +399,10 @@ impl Run<'_> {
 
     /// Step 6. Gives the commit that the remote has now.
     #[allow(clippy::too_many_arguments)] // allow: each is a result of a step before
-    fn publish_ledger<M: Machine>(
+    pub(super) fn publish_ledger<M: Machine>(
         &self,
         machine: &mut M,
-        basis: &Basis,
+        rests: Rests<'_>,
         base: &Base,
         selection: &Selection,
         next: &Ledger,
@@ -365,11 +413,13 @@ impl Run<'_> {
         let records = selection.records.iter();
         let records = records.filter_map(|path| base.merged.get(path.as_str())?.known().cloned());
         let at = self.now(machine).map_err(here)?;
+        // No content of a session is in it.
         let draft = Draft::ledger(base.commit.clone(), at, records);
-        let commit = self.make_ledger(machine, &draft, basis.key.as_ref(), &mut done.signed)?;
+        let commit = self.make_ledger(machine, &draft, rests.key(), &mut done.signatures)?;
+        done.made([&commit]);
         let name = RemoteRef::ledger();
         let change = Change::write(name.clone(), commit.clone(), base.commit.clone());
-        let pushed = self.push(machine, &[change], basis)?;
+        let pushed = self.push(machine, &[change], rests)?;
         match pushed.ends.get(&name) {
             Some(End::Taken) => {}
             Some(End::Moved) => return Err(Ended::Moved),

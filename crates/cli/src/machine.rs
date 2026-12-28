@@ -3,7 +3,9 @@
 use std::io::{Read, Write, stderr, stdin};
 use std::time::Duration;
 
-use register_host::{HookPlace, Host, HostError, Layout, RealHost, random_bytes};
+use register_host::{HookPlace, Host, HostError, Layout, RealHost, Waits, random_bytes};
+
+use crate::place::say_wait;
 
 /// A host that can also find the repository and create the store. The real host has these two beside the trait `Host`;
 /// a test with a host in memory gives the answers itself.
@@ -17,6 +19,10 @@ pub trait Machine: Host + Sized {
         directory: Option<&str>,
         with_head: bool,
     ) -> Result<HookPlace, HostError>;
+    /// The same for each of these absolute directories, in their order and at the same time. One for which Git does not answer
+    /// in time has failed, and takes nothing from the others.
+    fn discover_each_for_hook(&mut self, directories: &[&str])
+    -> Vec<Result<HookPlace, HostError>>;
     /// Goes back to where [`Machine::discover_for_hook`] was for this absolute path, without a run of Git. False when that
     /// found no repository there.
     fn return_to(&mut self, directory: &str) -> bool;
@@ -47,6 +53,10 @@ pub trait Machine: Host + Sized {
     fn messages(&mut self) -> Box<dyn Write> {
         Box::new(stderr())
     }
+    /// How long the command has waited for others. None when no person typed it, so that nobody is told.
+    fn waits(&mut self) -> Option<&mut Waits> {
+        None
+    }
 }
 
 impl Machine for RealHost {
@@ -62,19 +72,32 @@ impl Machine for RealHost {
         RealHost::discover_for_hook(self, directory, with_head)
     }
 
+    fn discover_each_for_hook(
+        &mut self,
+        directories: &[&str],
+    ) -> Vec<Result<HookPlace, HostError>> {
+        RealHost::discover_each_for_hook(self, directories)
+    }
+
     fn return_to(&mut self, directory: &str) -> bool {
         RealHost::return_to(self, directory)
     }
 
     fn ensure_store(&mut self) -> Result<bool, HostError> {
-        RealHost::ensure_store(self)
+        let mut said = self.messages();
+        self.ensure_store_for_a_person(&mut || say_wait(&mut said))
     }
 
     fn remove_register(&mut self) -> Result<(), HostError> {
-        RealHost::remove_register(self)
+        let mut said = self.messages();
+        self.remove_register_for_a_person(&mut || say_wait(&mut said))
     }
 
     fn own_path(&self) -> Option<String> {
         RealHost::own_path(self)
+    }
+
+    fn waits(&mut self) -> Option<&mut Waits> {
+        RealHost::waits(self)
     }
 }

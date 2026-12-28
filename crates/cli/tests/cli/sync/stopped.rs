@@ -199,3 +199,39 @@ fn a_store_that_is_locked_sends_nothing() {
     assert!(text(&one, "error").contains("another gitregister command is running"));
     assert!(two.refs().is_empty() && two.a.error().is_none());
 }
+
+// REQ-SYNC-006: a `fetch` that went well says nothing about a push, so what is remembered of one stays until a `sync` went well. A
+// problem of a fetch is over, and so is a note that nobody can read. One of a newer version belongs to that version.
+#[test]
+fn a_fetch_removes_only_what_a_fetch_can_say() {
+    let two = Two::sharing("all", gits()[0].clone());
+    two.a.did("codex:1", "one", 1, "HEAD");
+    two.hook("pre-receive", "exit 1");
+    two.sync(&two.a, &[], 2);
+    let refused = fs::read(two.a.error_path()).unwrap();
+    let refused = String::from_utf8(refused).unwrap();
+    assert!(refused.contains("\"kind\":\"refused\""), "{refused}");
+    let of_kind = |kind: &str| refused.replacen("\"refused\"", &format!("\"{kind}\""), 1);
+    let newer = refused.replacen("\"v\":1", "\"v\":2", 1);
+    assert_ne!(newer, refused);
+    let cases = [
+        (refused.clone(), true),
+        (of_kind("unsigned"), true),
+        (newer, true),
+        (of_kind("missing"), false),
+        (of_kind("replaced"), false),
+        (of_kind("invalid"), false),
+        (of_kind("incomplete"), false),
+        ("x".to_string(), false),
+    ];
+    for (note, stays) in cases {
+        fs::write(two.a.error_path(), &note).unwrap();
+        assert_eq!(two.run(&two.a, &["fetch", "origin"]).status, 0);
+        let left = fs::read_to_string(two.a.error_path()).ok();
+        assert_eq!(left, stays.then(|| note.clone()), "{note}");
+    }
+    fs::write(two.a.error_path(), &refused).unwrap();
+    fs::remove_file(format!("{}/hooks/pre-receive", two.remote)).unwrap();
+    two.sync(&two.a, &[], 0);
+    assert_eq!(two.a.error(), None);
+}

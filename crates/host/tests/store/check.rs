@@ -1,24 +1,25 @@
 //! The reads for `verify` and `repair`: they find everything that is wrong, one damaged object stops none of them, and
 //! what is large is read in parts. What each kind of damage is called is tested with the commands.
 
+use std::collections::BTreeSet;
 use std::fs;
+use std::process::Command;
 
 use register_core::ids::{CommitId, SessionId};
 use register_core::session_tree::SessionTreeProblem;
 use register_core::verify::{Contents, Fault, History, Lost, Outcome, Structure};
 use register_host::{
-    Earlier, HostError, InTheWay, Limits, Locked, MAX_OUTPUT_BYTES, Output, Packed, Store,
-    StoreError,
+    Earlier, Holds, HostError, Limits, Locked, MAX_OUTPUT_BYTES, Output, Packed, Store, StoreError,
 };
 use register_kernel::names::{LEDGER_REF, session_ref};
 use register_kernel::sha256::hex_digest;
 
-use crate::make::{at, entry, link, manifest, manifest_of, session};
+use crate::make::{adding, at, entry, link, manifest, manifest_of, redacted, session, snapshot};
 use crate::plant::{
     self, File, file, git_with, ledger_format, session_commit, session_files, session_format,
 };
 use crate::watched::{OfInput, Watched};
-use crate::{FORMATS, Fixture, host, wait_until};
+use crate::{FORMATS, Fixture, host, moves, wait_until};
 
 const TEXT: &[u8] = b"{\"kind\":\"prompt\",\"text\":\"hello\"}\n";
 
@@ -837,20 +838,29 @@ fn one_transcript_is_read_without_the_others() {
     assert!(store.read_transcript(&read, two.snapshot_id()).is_err());
 }
 
-fn of_refs(names: &[&str]) -> InTheWay {
-    InTheWay {
-        refs: names.iter().map(|name| name.to_string()).collect(),
-        broken: vec![],
-    }
+/// The refs that are in the way, by name.
+fn in_the_way(fixture: &mut Fixture) -> Vec<(String, Holds)> {
+    let strangers = fixture.store().strangers().unwrap().into_iter();
+    let strangers = strangers.filter(|stranger| stranger.is_in_the_way);
+    let name = |name: Vec<u8>| String::from_utf8(name).unwrap();
+    strangers
+        .map(|stranger| (name(stranger.name), stranger.holds))
+        .collect()
 }
 
-// REQ-INST-006, DECISIONS D35: only a ref that keeps Git from making one of the register is in the way.
+fn delete(fixture: &Fixture, name: &str, id: &str) {
+    fixture.git(&["update-ref", "--no-deref", "-d", name, id]);
+}
+
+// REQ-INST-006, DECISIONS D101: only a ref that keeps Git from making one of the register is in the way, and with the command
+// that a person is given for it a write gets through.
 #[test]
 fn the_refs_in_the_way_are_those_below_or_above_a_ref_of_the_register() {
     let mut fixture = Fixture::new("sha1");
     let store = fixture.layout.store();
     let own = session_ref(session(1).id().as_str()).unwrap();
     let blob = plant::object(&store, "blob", b"x");
+    let holds = Holds::Object(CommitId::new(&blob).unwrap());
     let harmless = [
         "refs/register/ledgers",
         "refs/register/other/ledger/x",
@@ -858,6 +868,10 @@ fn the_refs_in_the_way_are_those_below_or_above_a_ref_of_the_register() {
         "refs/register/sessions/EF",
         "refs/register/sessions/ab/x/y",
         "refs/register/tmp/a/b",
+        "refs/register/remotes/origin/ledgers",
+        "refs/register/remotes/origin/sessions/xyz",
+        "refs/register/remotes/origin/x/ledger/y",
+        "refs/register/remotes/-x/ledger/y",
         "refs/registers",
         "refs/other/main",
     ];
@@ -865,19 +879,68 @@ fn the_refs_in_the_way_are_those_below_or_above_a_ref_of_the_register() {
         plant::point(&store, name, &blob);
     }
     let before = fixture.refs();
-    assert_eq!(fixture.store().in_the_way(), Ok(InTheWay::default()));
+    assert_eq!(in_the_way(&mut fixture), []);
+    let strangers = fixture.store().strangers().unwrap();
+    let mut names: Vec<&[u8]> = harmless.map(str::as_bytes).to_vec();
+    names.sort_unstable();
+    let found: Vec<&[u8]> = strangers.iter().map(|one| &*one.name).collect();
+    assert_eq!(found, names);
+    let temporary = strangers.iter().filter(|one| one.is_temporary);
+    assert_eq!(temporary.count(), 1);
+
+    let (of, text) = (session(1), redacted("text"));
+    let mut plan = adding(None, vec![link(1, 1, 0)]);
+    plan.replace_session(&of, None, vec![snapshot(&of, 1, &text)])
+        .unwrap();
     let below = format!("{own}/x");
+    let shard = own.rsplit_once('/').unwrap().0;
     for name in [
         "refs/register/ledger/x",
         "refs/register/ledger/x/y",
-        "refs/register/sessions/cd",
+        shard,
         &below,
     ] {
         plant::point(&store, name, &blob);
-        assert_eq!(fixture.store().in_the_way(), Ok(of_refs(&[name])));
-        assert_eq!(fixture.store().clear_the_way(), Ok(1));
+        let expected = [(name.to_string(), holds.clone())];
+        assert_eq!(in_the_way(&mut fixture), expected);
+        assert!(fixture.apply(&plan).is_err(), "{name}");
+        delete(&fixture, name, &blob);
         assert_eq!(fixture.refs(), before);
-        assert_eq!(fixture.store().clear_the_way(), Ok(0));
+        assert_eq!(in_the_way(&mut fixture), []);
+    }
+    moves(fixture.apply(&plan));
+    // The same below the name of each remote, where the copies of its refs are (DECISIONS D101, point 2).
+    let of_remote = |name: &str| name.replace("refs/register", "refs/register/remotes/origin");
+    let kept = [LEDGER_REF, &own].map(of_remote);
+    let kept_shard = of_remote(shard);
+    for name in [
+        "refs/register/remotes",
+        "refs/register/remotes/origin",
+        "refs/register/remotes/origin/ledger/x",
+        "refs/register/remotes/origin/sessions",
+        &kept_shard,
+        &format!("{}/x", kept[1]),
+    ] {
+        fixture = Fixture::new("sha1");
+        let store = fixture.layout.store();
+        plant::object(&store, "blob", b"x");
+        plant::point(&store, name, &blob);
+        let expected = [(name.to_string(), holds.clone())];
+        assert_eq!(in_the_way(&mut fixture), expected);
+        let is_made = |name: &str| {
+            let git = Command::new("git")
+                .envs([crate::support::ceiling()])
+                .args(["-C", &store, "update-ref", name, &blob])
+                .output();
+            git.unwrap().status.success()
+        };
+        let blocked = kept.iter().filter(|kept| !is_made(kept)).count();
+        assert!(blocked > 0, "{name}");
+        fixture.git(&["update-ref", "--no-deref", "-d", name, &blob]);
+        assert!(kept.iter().all(|kept| is_made(kept)), "{name}");
+        assert_eq!(in_the_way(&mut fixture), []);
+        let strangers = fixture.store().strangers().unwrap();
+        assert!(strangers.len() == 2 && strangers.iter().all(|one| one.is_copy));
     }
     for name in [
         "refs/register",
@@ -888,48 +951,101 @@ fn the_refs_in_the_way_are_those_below_or_above_a_ref_of_the_register() {
         let store = fixture.layout.store();
         let blob = plant::object(&store, "blob", b"x");
         plant::point(&store, name, &blob);
-        assert_eq!(fixture.store().in_the_way(), Ok(of_refs(&[name])));
-        assert_eq!(fixture.store().clear_the_way(), Ok(1));
+        let expected = [(name.to_string(), holds.clone())];
+        assert_eq!(in_the_way(&mut fixture), expected);
+        assert!(fixture.apply(&plan).is_err(), "{name}");
+        delete(&fixture, name, &blob);
         assert_eq!(fixture.refs(), "");
+        moves(fixture.apply(&plan));
     }
 }
 
-// REQ-INST-006: a file in the place of a directory that holds no object ID. Git lists no such ref and removes none, so it is
-// named and stays. What is in no way is not named.
+// REQ-INST-006, DECISIONS D101: what Git lists no ref for: a file without an object ID, one with a name that Git does not take,
+// and one that stands for a ref that is not there, which matters only in the way. The ledger and the sessions are told of elsewhere.
 #[test]
-fn a_ref_in_the_way_without_an_object_id_is_named() {
+fn a_ref_that_git_does_not_list_is_found() {
     let mut fixture = Fixture::new("sha1");
     let store = fixture.layout.store();
     let head = grow(&fixture, 1).pop().unwrap();
-    let name = "refs/register/sessions/cd";
     let own = session_ref(session(1).id().as_str()).unwrap();
     fs::create_dir_all(format!("{store}/{}", own.rsplit_once('/').unwrap().0)).unwrap();
-    for name in [name, "refs/register/other", &own] {
+    for name in ["refs/register/sessions/cd", "refs/register/other", &own] {
         fs::write(format!("{store}/{name}"), "garbage\n").unwrap();
     }
-    let expected = InTheWay {
-        refs: vec![],
-        broken: vec![name.to_string()],
-    };
-    assert_eq!(fixture.store().in_the_way(), Ok(expected.clone()));
-    assert_eq!(fixture.store().clear_the_way(), Ok(0));
-    assert_eq!(fixture.store().in_the_way(), Ok(expected));
+    // One of ours is what a killed writer left.
+    fs::create_dir_all(format!("{store}/refs/register/tmp/1-2-3")).unwrap();
+    fs::write(format!("{store}/refs/register/tmp/1-2-3/ledger"), "").unwrap();
+    // This one has no file.
+    plant::point_packed(&store, b"refs/heads/\xff..b", head.as_str());
+    fs::write(
+        format!("{store}/refs/heads/a b"),
+        format!("{}\n", head.as_str()),
+    )
+    .unwrap();
+    for name in ["refs/register/sessions/ef", "refs/register/another"] {
+        fs::write(format!("{store}/{name}"), "ref: refs/heads/nowhere\n").unwrap();
+    }
+    let strangers = fixture.store().strangers().unwrap();
+    let found: Vec<(&str, &Holds, bool)> = strangers
+        .iter()
+        .map(|one| {
+            let name = std::str::from_utf8(&one.name).unwrap_or("no text");
+            assert_eq!(one.has_file, name != "no text");
+            (name, &one.holds, one.is_in_the_way)
+        })
+        .collect();
+    let expected = [
+        ("refs/heads/a b", &Holds::BadName, false),
+        ("no text", &Holds::BadName, false),
+        ("refs/register/other", &Holds::Nothing, false),
+        ("refs/register/sessions/cd", &Holds::Nothing, true),
+        ("refs/register/sessions/ef", &Holds::Nowhere, true),
+    ];
+    assert_eq!(found, expected);
+    let unread = fixture.store().unreadable(&mut BTreeSet::new()).unwrap();
+    assert!(unread.has_broken_ref);
     let heads = fixture.store().heads().unwrap();
     assert_eq!(heads.ledger, Ok(Some(head)));
     assert_eq!(heads.broken, [session(1).id().clone()]);
 }
 
-// REQ-INST-006, DECISIONS D35: a symbolic ref in the way goes, and not what it stands for.
+// REQ-NFR-008: a ref that has a name which Git does not take, below that of the ledger or beside it, is no damage to the ledger.
+#[test]
+fn a_name_with_a_space_is_not_taken_for_its_last_word() {
+    let mut fixture = Fixture::new("sha1");
+    let store = fixture.layout.store();
+    fs::create_dir_all(format!("{store}/refs/register")).unwrap();
+    for name in ["refs/register/ledger x", "refs/register/a refs/register"] {
+        let file = format!("{store}/{name}");
+        fs::create_dir_all(file.rsplit_once('/').unwrap().0).unwrap();
+        fs::write(file, "garbage\n").unwrap();
+    }
+    assert_eq!(fixture.store().ledger_head(), Ok(None));
+    let unread = fixture.store().unreadable(&mut BTreeSet::new()).unwrap();
+    assert!(unread.has_broken_ref);
+}
+
+// REQ-INST-006, DECISIONS D101: the command for a symbolic ref in the way takes it away, and not what it stands for. A `HEAD` that
+// names an object by itself keeps that as a ref does.
 #[test]
 fn a_symbolic_ref_in_the_way_goes_without_the_ref_that_it_stands_for() {
     let mut fixture = Fixture::new("sha1");
     let store = fixture.layout.store();
     let blob = plant::object(&store, "blob", b"x");
     plant::point(&store, "refs/other/main", &blob);
-    let symbolic = ["symbolic-ref", "refs/register/ledger/x", "refs/other/main"];
-    fixture.git(&symbolic);
-    assert_eq!(fixture.store().clear_the_way(), Ok(1));
+    let name = "refs/register/ledger/x";
+    fixture.git(&["symbolic-ref", name, "refs/other/main"]);
+    let id = CommitId::new(&blob).unwrap();
+    let expected = [(name.to_string(), Holds::Object(id.clone()))];
+    assert_eq!(in_the_way(&mut fixture), expected);
+    delete(&fixture, name, &blob);
     assert_eq!(fixture.refs(), format!("refs/other/main {blob}\n"));
+
+    fs::write(format!("{store}/HEAD"), format!("{blob}\n")).unwrap();
+    let strangers = fixture.store().strangers().unwrap();
+    assert_eq!(strangers.len(), 2);
+    assert_eq!(strangers[0].name, b"HEAD");
+    assert_eq!(strangers[0].holds, Holds::Object(id));
 }
 
 // REQ-INST-006, DECISIONS D30: packing keeps what nothing reaches, does nothing the second time, and needs the lock.
@@ -984,6 +1100,31 @@ fn a_pack_that_somebody_keeps_is_not_counted() {
     let packed = fixture.store().pack(Locked::Held).unwrap();
     assert!(matches!(packed, Packed::Now { packs: 0, .. }), "{packed:?}");
     assert_eq!(fixture.store().pack(Locked::Held), Ok(Packed::Before));
+}
+
+// REQ-STORE-007: Git is not started while a pack has no index, of any age, because an older one deletes it then. `tidy` gives it the
+// index before.
+#[test]
+fn nothing_is_packed_beside_a_pack_without_an_index() {
+    let fixture = Fixture::new("sha1");
+    grow(&fixture, 2);
+    let path = "objects/pack/pack-7.pack";
+    let odd = format!("{}/{path}", fixture.layout.store());
+    std::fs::create_dir_all(format!("{}/objects/pack", fixture.layout.store())).unwrap();
+    std::fs::write(&odd, "PACK").unwrap();
+    let now = register_host::Host::now(&host(&fixture.code));
+    for hours in [0, 1000] {
+        let mut watched = Watched::new(host(&fixture.code));
+        watched.time = Some(now + hours * 3_600_000_000_000);
+        let mut store = Store::new(&mut watched, &fixture.layout, Limits::default());
+        let path = path.to_string();
+        assert_eq!(
+            store.pack(Locked::Held),
+            Err(StoreError::PackWithoutIndex { path })
+        );
+        assert!(!watched.log.iter().any(|call| call.contains(" gc ")));
+        assert!(std::fs::exists(&odd).unwrap());
+    }
 }
 
 // REQ-INST-006: two packs of what nothing reaches become one. A store without the directory of the packs has none, and one

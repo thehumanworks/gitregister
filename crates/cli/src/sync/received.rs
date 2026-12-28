@@ -1,5 +1,6 @@
 //! What the receiving half is asked, and what it came to for a remote.
 
+use super::cut_short::Before;
 use register_core::event::RemoteName;
 use register_core::ids::{CommitId, SessionKey, SnapshotId};
 use register_core::ledger::Ledger;
@@ -73,6 +74,8 @@ pub struct Asked<'a> {
     pub limits: Limits,
     /// The name that this program was called by.
     pub program: &'a str,
+    /// What the command read before it went to the first remote.
+    pub before: Option<&'a Before>,
 }
 
 /// What came of it for one remote.
@@ -112,6 +115,29 @@ pub struct Merge {
     pub kept_older: usize,
     /// The snapshots for which there are entries now that disagree.
     pub conflicts: Vec<(SessionKey, SnapshotId)>,
+    /// What a person should know beside that, a sentence each.
+    pub notes: Vec<String>,
+}
+
+impl Merge {
+    /// This merge and a later one as one. What arrived counts for both, and the rest is as the later one found it.
+    pub(super) fn then(self, later: Merge) -> Merge {
+        let (first, second) = (self.arrived, later.arrived);
+        Merge {
+            arrived: Arrived {
+                links: first.links.saturating_add(second.links),
+                sessions: first.sessions.saturating_add(second.sessions),
+                voids: first.voids.saturating_add(second.voids),
+                tombstones: first.tombstones.saturating_add(second.tombstones),
+                newer: first.newer.saturating_add(second.newer),
+            },
+            removed_here: self.removed_here.saturating_add(later.removed_here),
+            kept_older: self.kept_older.saturating_add(later.kept_older),
+            conflicts: [self.conflicts, later.conflicts].concat(),
+            notes: [self.notes, later.notes].concat(),
+            ..later
+        }
+    }
 }
 
 impl Received {
@@ -125,32 +151,33 @@ impl Received {
         self.pushed.as_ref().or(self.ledger())
     }
 
+    /// What was done before a look, when a merge that was cut short was ended.
+    pub(super) fn of_left(remote: &RemoteName, merge: Merge) -> Received {
+        Received {
+            remote: remote.clone(),
+            outcome: Outcome::Merged,
+            seen: Seen::default(),
+            merge: Some(merge),
+            pushed: None,
+            is_accepted: false,
+            problem: None,
+            words: None,
+        }
+    }
+
     /// What two runs of the receiving half came to together. What arrived counts for both, and the rest is as the later one
     /// found it.
     pub(super) fn then(self, later: Received) -> Received {
         let is_merged = self.outcome == Outcome::Merged && later.outcome == Outcome::Unchanged;
         let merge = match (self.merge, later.merge) {
-            (Some(first), Some(second)) => Some(Merge {
-                arrived: Arrived {
-                    links: first.arrived.links.saturating_add(second.arrived.links),
-                    sessions: first
-                        .arrived
-                        .sessions
-                        .saturating_add(second.arrived.sessions),
-                    voids: first.arrived.voids.saturating_add(second.arrived.voids),
-                    tombstones: first
-                        .arrived
-                        .tombstones
-                        .saturating_add(second.arrived.tombstones),
-                    newer: first.arrived.newer.saturating_add(second.arrived.newer),
-                },
-                removed_here: first.removed_here.saturating_add(second.removed_here),
-                kept_older: first.kept_older.saturating_add(second.kept_older),
-                conflicts: [first.conflicts, second.conflicts].concat(),
-                ..second
-            }),
+            (Some(first), Some(second)) => Some(first.then(second)),
             (first, None) if later.problem.is_some() => first,
-            (_, second) => second,
+            // The remote has no ledger, and what was merged is what an earlier run had fetched from it.
+            (Some(first), None) => Some(Merge {
+                theirs: Ledger::new(),
+                ..first
+            }),
+            (None, second) => second,
         };
         Received {
             outcome: match is_merged {

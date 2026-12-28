@@ -12,7 +12,7 @@ use register_kernel::names::{self, FORMAT_PATH, SESSION_FORMAT, SessionPath};
 use register_kernel::sha256::hex_digest;
 
 use super::ledger::{NOT_READ, is_newer, readable};
-use super::objects::{Object, TreeFile};
+use super::objects::{MAX_CONTENT, Object, TreeFile};
 use super::refs::damaged;
 use super::{Damage, ObjectKind, Store, StoreError};
 use crate::Host;
@@ -58,14 +58,17 @@ impl SessionManifests {
         self.transcripts.get(snapshot)
     }
 
-    /// The same, unless its size is not the one that its manifest states, which is `bytes`.
+    /// The same, unless its size is not the one that its manifest states, which is `bytes`, or more than this version can read.
     pub fn check_size(&self, snapshot: &SnapshotId, bytes: u64) -> Result<&Object, StoreError> {
         let Some(blob) = self.transcript(snapshot) else {
             return Err(damaged(&transcript_path(snapshot), None, Damage::Missing));
         };
-        match blob.size == bytes {
-            true => Ok(blob),
-            false => Err(self.refuse(snapshot, SessionTreeProblem::Size)),
+        if blob.size != bytes {
+            Err(self.refuse(snapshot, SessionTreeProblem::Size))
+        } else if blob.size > MAX_CONTENT {
+            Err(self.refuse(snapshot, SessionTreeProblem::TooLarge))
+        } else {
+            Ok(blob)
         }
     }
 
@@ -186,8 +189,17 @@ impl<H: Host> Store<'_, H> {
         let Some(commit) = self.resolve(&name)? else {
             return Ok(None);
         };
-        let (object, top) = self.commit_and_tree(&commit)?;
-        let files = self.files_below(&commit, &top, self.limits.session_files)?;
+        self.read_session_at(session, &commit).map(Some)
+    }
+
+    /// The same for the session in this commit, whatever leads to it. No transcript is read.
+    pub fn read_session_at(
+        &mut self,
+        session: &SessionKey,
+        commit: &CommitId,
+    ) -> Result<SessionManifests, StoreError> {
+        let (object, top) = self.commit_and_tree(commit)?;
+        let files = self.files_below(commit, &top, self.limits.session_files)?;
         let refuse = |error| {
             let commit = commit.clone();
             StoreError::Session { commit, error }
@@ -221,16 +233,7 @@ impl<H: Host> Store<'_, H> {
             .filter_map(|(path, ..)| Some((*path, contents.next()?)))
             .collect();
 
-        build(
-            session,
-            &commit,
-            &top,
-            &files,
-            &contents,
-            text,
-            Sizes::Found,
-        )
-        .map(Some)
+        build(session, commit, &top, &files, &contents, text, Sizes::Found)
     }
 
     /// The transcript of a snapshot, checked against its manifest, or none when the tree does not hold that snapshot. No
@@ -266,12 +269,26 @@ impl<H: Host> Store<'_, H> {
         let Some(manifests) = self.read_session(session)? else {
             return Ok(None);
         };
-        // One that is too large is refused before any is read.
+        self.check_transcript_sizes(&manifests)?;
+        self.read_content(manifests, chosen).map(Some)
+    }
+
+    /// Refuses a session with a transcript that is larger than one may be. None is read.
+    pub fn check_transcript_sizes(&self, manifests: &SessionManifests) -> Result<(), StoreError> {
         let limit = self.limits.transcript_bytes;
         let mut large = manifests.transcripts.iter();
-        if let Some((id, _)) = large.find(|(_, blob)| blob.size > limit) {
-            return Err(manifests.refuse(id, SessionTreeProblem::TooLarge));
+        match large.find(|(_, blob)| blob.size > limit) {
+            Some((id, _)) => Err(manifests.refuse(id, SessionTreeProblem::TooLarge)),
+            None => Ok(()),
         }
+    }
+
+    /// Reads every transcript of a session and compares it with its manifest. That of the snapshot `chosen` is kept.
+    pub fn read_content(
+        &mut self,
+        manifests: SessionManifests,
+        chosen: Option<&SnapshotId>,
+    ) -> Result<SessionContent, StoreError> {
         let mut transcript = None;
         // One at a time, because each can be large.
         for id in manifests.snapshots() {
@@ -280,10 +297,10 @@ impl<H: Host> Store<'_, H> {
                 transcript = content;
             }
         }
-        Ok(Some(SessionContent {
+        Ok(SessionContent {
             manifests,
             transcript,
-        }))
+        })
     }
 }
 

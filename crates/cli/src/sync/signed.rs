@@ -13,9 +13,10 @@ use register_core::sync::sign::{Key, ToSign};
 use register_host::{Locked, NotSigned, Signed, StoreError};
 use register_render::terminal::Safe;
 
+use super::gate::ToSignWith;
 use super::receive::{Outcome, Run};
 use super::stop::Stop;
-use super::synced::{Ended, Published};
+use super::synced::{Ended, Published, Signatures};
 use crate::machine::Machine;
 use crate::place::open;
 
@@ -28,17 +29,27 @@ enum Made {
 }
 
 impl Run<'_> {
-    /// Makes the ledger commit of a draft in the store as the remote is to get it, signed with `key` if there is one. `signed`
-    /// keeps the one that was signed last, for a run that starts again.
+    /// Makes the ledger commit of a draft in the store as the remote is to get it, signed with `key` if there is one.
+    /// `signatures` keeps what the key answered, for a run that starts again.
     pub(super) fn make_ledger(
         &self,
         machine: &mut impl Machine,
         draft: &Draft<'_>,
-        key: Option<&Key>,
-        signed: &mut Option<Signed>,
+        key: &ToSignWith,
+        signatures: &mut Signatures,
     ) -> Result<CommitId, Ended> {
+        let key = match key {
+            Ok(key) => key.as_ref(),
+            Err(problem) => {
+                let stop = Stop::for_now(Outcome::Incomplete, problem.clone());
+                return Err(Ended::Stop(Published::NotSigned, stop));
+            }
+        };
+        if let (Some(_), Some(stop)) = (key, &signatures.refused) {
+            return Err(Ended::Stop(Published::NotSigned, stop.clone()));
+        }
         let lock = self.lock(machine).map_err(Ended::here)?;
-        let made = self.make_locked(machine, draft, key, signed.as_ref(), lock);
+        let made = self.draft_or_prepare(machine, draft, key, signatures.last.as_ref(), lock);
         let _ = machine.unlock(&self.layout.lock());
         let wanted = match made.map_err(Ended::here)? {
             Made::Ready(commit) => return Ok(commit),
@@ -54,15 +65,28 @@ impl Run<'_> {
         // When standard error is closed, there is nobody to tell.
         let mut waits = || drop(said.write_all(line.as_bytes()));
         let new = open(machine, self.layout).sign(wanted, &mut waits);
-        let new = new.map_err(|error| self.not_signed(error))?;
-        let commit = self.bring_in(machine, &new);
-        *signed = Some(new);
+        // A plain run would only say that the history was replaced.
+        let again = match draft.parents().len() > 1 {
+            true => format!("{} sync --restore", self.asked.program),
+            false => format!("{} sync", self.asked.program),
+        };
+        let new = match new.map_err(|error| self.not_signed(error, &again)) {
+            Ok(new) => new,
+            Err(ended) => {
+                if let Ended::Stop(_, stop) = &ended {
+                    signatures.refused = Some(stop.clone());
+                }
+                return Err(ended);
+            }
+        };
+        let commit = self.bring_in(machine, &new, &again);
+        signatures.last = Some(new);
         commit
     }
 
     /// Makes the tree, and what Git needs to sign a commit with it in the same hold of the lock: nothing leads to either, so
     /// after it another command can take them away.
-    fn make_locked(
+    fn draft_or_prepare(
         &self,
         machine: &mut impl Machine,
         draft: &Draft<'_>,
@@ -80,47 +104,50 @@ impl Run<'_> {
         let at = self.now(machine)?;
         let mut store = open(machine, self.layout);
         let tree = store.tree_id(&commit).map_err(of_store)?;
-        let parent = draft.parent();
-        if let Some(signed) = signed.filter(|signed| signed.is_of(&tree, parent)) {
+        let parents = draft.parents();
+        if let Some(signed) = signed.filter(|signed| signed.is_of(&tree, &parents)) {
             // It can have been removed with the tree that was made again just now.
             let commit = store.bring_in(signed, lock).map_err(of_store)?;
             return Ok(Made::Ready(commit));
         }
-        let wanted = store.prepare_to_sign(tree, parent.cloned(), at, key.clone(), lock);
+        let wanted = store.prepare_to_sign(tree, parents, at, key.clone(), lock);
         wanted.map(Made::ToSign).map_err(of_store)
     }
 
     /// Writes a commit that was just signed into the store.
-    fn bring_in(&self, machine: &mut impl Machine, signed: &Signed) -> Result<CommitId, Ended> {
+    fn bring_in(
+        &self,
+        machine: &mut impl Machine,
+        signed: &Signed,
+        again: &str,
+    ) -> Result<CommitId, Ended> {
         let lock = self.lock(machine).map_err(|stop| match stop.outcome {
-            Outcome::Busy => Ended::here(self.signed_in_vain()),
+            Outcome::Busy => Ended::here(self.signed_in_vain(again)),
             _ => Ended::here(stop),
         })?;
         let commit = open(machine, self.layout).bring_in(signed, lock);
         let _ = machine.unlock(&self.layout.lock());
         commit.map_err(|error| match error {
-            StoreError::Busy => Ended::here(self.signed_in_vain()),
+            StoreError::Busy => Ended::here(self.signed_in_vain(again)),
             error => Ended::here(self.of_store(error)),
         })
     }
 
-    fn signed_in_vain(&self) -> Stop {
+    fn signed_in_vain(&self, again: &str) -> Stop {
         Stop::for_now(
             Outcome::Busy,
             format!(
-                "its ledger commit was signed, but another gitregister command kept the register busy, so nothing was sent and the signature is lost. Run '{} sync {}' again, which asks for a new one.",
-                self.asked.program,
+                "its ledger commit was signed, but another gitregister command kept the register busy, so it was not sent and the signature is lost. Run '{again} {}' again, which asks for a new one.",
                 self.remote.as_str()
             ),
         )
     }
 
     /// The end of a run whose commit has no signature. A failure of the key is remembered, so that no automatic run asks for it
-    /// again, and it ends the run whatever else has changed meanwhile.
-    fn not_signed(&self, error: NotSigned) -> Ended {
+    /// again, and it ends the run whatever else has changed meanwhile. `again` is the command for the next try.
+    fn not_signed(&self, error: NotSigned, again: &str) -> Ended {
         let problem = format!(
-            "its ledger commit has to be signed and was not, so nothing was sent. {error} Then run '{} sync {}' again.",
-            self.asked.program,
+            "its ledger commit has to be signed and was not, so it was not sent. {error} Then run '{again} {}' again.",
             self.remote.as_str()
         );
         match error {

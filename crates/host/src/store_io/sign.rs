@@ -1,7 +1,7 @@
 //! Making the signed commit that a remote gets as its ledger (ARCHITECTURE section 5.5, "Signing"; DECISIONS D99).
 //!
 //! A key can wait for a person for as long as it likes. So Git signs without the lock of the store, and in a directory that
-//! only this run has, with its own copies of the tree and the parent: whatever other commands take away in the store meanwhile,
+//! only this run has, with its own copies of the tree and the parents: whatever other commands take away in the store meanwhile,
 //! a failure there is one of the key. The run has a lock on a file in the directory, which says that it is still at work.
 
 use std::fmt;
@@ -40,14 +40,14 @@ const PROBE: [u8; 4096] = [0; 4096];
 pub struct Signed {
     id: CommitId,
     tree: TreeId,
-    parent: Option<CommitId>,
+    parents: Vec<CommitId>,
     text: Vec<u8>,
 }
 
 impl Signed {
-    /// Whether it is the commit with this tree and this parent. The time does not count: it is that of the signature.
-    pub fn is_of(&self, tree: &TreeId, parent: Option<&CommitId>) -> bool {
-        self.tree == *tree && self.parent.as_ref() == parent
+    /// Whether it is the commit with this tree and these parents. The time does not count: it is that of the signature.
+    pub fn is_of(&self, tree: &TreeId, parents: &[CommitId]) -> bool {
+        self.tree == *tree && self.parents == parents
     }
 }
 
@@ -121,13 +121,13 @@ impl<H: Host> Store<'_, H> {
         TreeId::new(&tree.id).ok_or(unexpected("cat-file"))
     }
 
-    /// Makes the directory in which [`Store::sign`] has Git make the commit, with this tree and this parent of the store in it.
+    /// Makes the directory in which [`Store::sign`] has Git make the commit, with this tree and these parents of the store in it.
     /// `lock` is what [`Host::try_lock`] answered for the lock of the store: the caller has it since before the tree was made, so
-    /// nobody has taken either away.
+    /// nobody has taken any of them away.
     pub fn prepare_to_sign(
         &mut self,
         tree: TreeId,
-        parent: Option<CommitId>,
+        parents: Vec<CommitId>,
         at: Time,
         key: Key,
         lock: Locked,
@@ -135,7 +135,7 @@ impl<H: Host> Store<'_, H> {
         Others::with(lock)?;
         let wanted = ToSign {
             tree,
-            parent,
+            parents,
             at,
             key,
             place: self.new_run(),
@@ -156,10 +156,10 @@ impl<H: Host> Store<'_, H> {
         if self.host.try_lock(&lock)? == Locked::Busy {
             return Err(StoreError::Busy);
         }
-        let parent = wanted.parent.iter().map(CommitId::as_str);
+        let parents = wanted.parents.iter().map(CommitId::as_str);
         let names: String = [wanted.tree.as_str()]
             .into_iter()
-            .chain(parent)
+            .chain(parents)
             .map(|id| format!("{id}\n"))
             .collect();
         let args = code_commands::copy_to(wanted.place);
@@ -210,7 +210,7 @@ impl<H: Host> Store<'_, H> {
                 Made::Signed => Ok(Signed {
                     id,
                     tree: wanted.tree.clone(),
-                    parent: wanted.parent.clone(),
+                    parents: wanted.parents.clone(),
                     text,
                 }),
                 Made::NotSigned => Err(NotSigned::Nothing { words }),

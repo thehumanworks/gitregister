@@ -75,8 +75,8 @@ pub fn expect_store(host: &mut FakeHost, args: &[&str], stdin: &str, status: i32
     );
 }
 
-/// Says that the store has a commit, or lacks it.
-fn expect_kind(host: &mut FakeHost, one: &CommitId, is_here: bool) {
+/// Says that the store has a commit, or lacks it. A fetch asks that before it starts Git, and again when Git has ended.
+pub fn expect_kind(host: &mut FakeHost, one: &CommitId, is_here: bool) {
     let found = if is_here { "commit 5" } else { "missing" };
     let check = ["cat-file", "--batch-check", "--buffer"];
     let id = one.as_str();
@@ -121,6 +121,7 @@ pub fn expect_look(host: &mut FakeHost, seen: Option<&CommitId>) {
 fn fetched_in_part(one: &CommitId) -> FakeHost {
     let mut host = machine();
     let what = What::Fetch(RemoteRef::ledger(), Offer::Nothing);
+    expect_kind(&mut host, one, false);
     expect(&mut host, what, answer(0, ""));
     let whole = [
         "-c",
@@ -244,6 +245,7 @@ fn after_a_tip_only_what_is_new_is_gone_through() {
     ] {
         let mut host = machine();
         let offer = before.cloned().map_or(Offer::Nothing, Offer::Tip);
+        expect_kind(&mut host, &one, false);
         expect(
             &mut host,
             What::Fetch(RemoteRef::ledger(), offer),
@@ -280,6 +282,7 @@ fn the_last_fetch_is_judged_by_all_of_the_store() {
     ] {
         let mut host = machine_with_store();
         let ledger = RemoteRef::ledger;
+        expect_kind(&mut host, &one, false);
         expect(
             &mut host,
             What::Fetch(ledger(), Offer::Tip(tip.clone())),
@@ -301,9 +304,8 @@ fn the_last_fetch_is_judged_by_all_of_the_store() {
         if status == 0 {
             expect_store(&mut host, &walk, "", 0, "");
         }
-        if status != 0 {
-            expect_look(&mut host, Some(&one));
-        }
+        // It may have been here before, so in both cases the remote has to show it still.
+        expect_look(&mut host, Some(&one));
         assert_eq!(fetch_after(&mut host, &one, Some(&tip)), expected);
     }
 }
@@ -359,9 +361,74 @@ fn a_fetch_that_failed_is_not_made_twice() {
     ] {
         let mut host = machine_with_store();
         let what = What::Fetch(RemoteRef::ledger(), Offer::Nothing);
+        expect_kind(&mut host, &one, false);
         expect(&mut host, what, answer(128, ""));
         expect_look(&mut host, seen);
         assert_eq!(fetch(&mut host, &one), expected);
+    }
+}
+
+// REQ-SYNC-007, REQ-NFR-004, DECISIONS D93: by its ID a commit is fetched in one connection, also when the code repository had all or a
+// part of it, and the ref is asked for only when that failed.
+#[test]
+fn a_fetch_by_id_looks_only_when_it_failed() {
+    let (one, other) = (commit('a'), commit('b'));
+    let name = RemoteRef::ledger();
+    let fetching = |is_alone| What::FetchCommit {
+        commit: commit('a'),
+        is_alone,
+    };
+    let walk = [
+        "-c",
+        "core.commitGraph=false",
+        "rev-list",
+        "--objects",
+        "--quiet",
+        one.as_str(),
+    ];
+    let ended = |mut host: FakeHost, expected: Result<Fetched, TransportError>| {
+        let layout = layout();
+        let mut transport = Transport::new(&mut host, &layout);
+        let limits = Limits::default();
+        let fetched = transport.fetch_commit(&origin(), (&name, &one), Locked::Held, limits);
+        assert_eq!(fetched, expected);
+        assert_eq!((host.unexpected(), host.missing()), (&[][..], 0));
+    };
+    let mut host = machine();
+    expect(&mut host, fetching(false), answer(0, ""));
+    expect_kind(&mut host, &one, true);
+    expect_store(&mut host, &walk, "", 0, "");
+    ended(host, Ok(Fetched::Whole));
+
+    // A part of it was among the code.
+    let mut host = machine();
+    expect(&mut host, fetching(false), answer(0, ""));
+    expect_kind(&mut host, &one, false);
+    let (id, gap) = (
+        format!("{}\n", one.as_str()),
+        format!("?{}\n", "c".repeat(40)),
+    );
+    expect_store(&mut host, &LIST, &id, 0, &gap);
+    expect(&mut host, fetching(true), answer(1, ""));
+    expect_kind(&mut host, &one, true);
+    expect_store(&mut host, &walk, "", 0, "");
+    ended(host, Ok(Fetched::Whole));
+
+    for (seen, expected) in [
+        (None, Ok(Fetched::Missing)),
+        (Some(&other), Ok(Fetched::Moved)),
+        (
+            Some(&one),
+            Err(TransportError::NotFetched {
+                commit: one.clone(),
+                words: Words::Passed(String::new()),
+            }),
+        ),
+    ] {
+        let mut host = machine_with_store();
+        expect(&mut host, fetching(false), answer(1, ""));
+        expect_look(&mut host, seen);
+        ended(host, expected);
     }
 }
 
@@ -375,6 +442,7 @@ fn every_tree_has_to_be_answered() {
         let name = crate::session('7');
         let mut host = machine();
         let what = What::Fetch(name.clone(), Offer::Nothing);
+        expect_kind(&mut host, &one, false);
         expect(&mut host, what, answer(0, ""));
         expect_kind(&mut host, &one, false);
         let ids = format!("{}\n{tree}\n{file}\n", one.as_str());
@@ -420,5 +488,35 @@ fn a_gap_that_is_filled_needs_no_other_fetch() {
         one.as_str(),
     ];
     expect_store(&mut host, &walk, "", 0, "");
+    expect_look(&mut host, Some(&one));
     assert_eq!(fetch(&mut host, &one), Ok(Fetched::Whole));
+}
+
+// REQ-SYNC-005, REQ-NFR-004, DECISIONS D93: the remote is asked again only when the store had the commit before the fetch, and
+// what it says then decides.
+#[test]
+fn a_commit_that_was_here_is_looked_for_again() {
+    let (one, other) = (commit('a'), commit('b'));
+    for (seen, expected) in [
+        (Some(&one), Fetched::Whole),
+        (Some(&other), Fetched::Moved),
+        (None, Fetched::Missing),
+    ] {
+        let mut host = machine();
+        expect_kind(&mut host, &one, true);
+        let what = What::Fetch(RemoteRef::ledger(), Offer::Nothing);
+        expect(&mut host, what, answer(0, ""));
+        expect_kind(&mut host, &one, true);
+        let walk = [
+            "-c",
+            "core.commitGraph=false",
+            "rev-list",
+            "--objects",
+            "--quiet",
+            one.as_str(),
+        ];
+        expect_store(&mut host, &walk, "", 0, "");
+        expect_look(&mut host, seen);
+        assert_eq!(fetch(&mut host, &one), Ok(expected));
+    }
 }

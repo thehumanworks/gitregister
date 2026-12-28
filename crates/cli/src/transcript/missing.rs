@@ -1,8 +1,10 @@
 //! Why a session has no transcript to print, and what to do about it (ARCHITECTURE section 7.5).
 
+use register_core::event::RemoteName;
 use register_core::ids::{SessionKey, SnapshotId, Time};
 use register_core::json::Json;
 
+use super::Lacks;
 use crate::named::short;
 use crate::output::Answer;
 use crate::view::{State, present, text, time};
@@ -72,6 +74,102 @@ pub fn not_here(key: &SessionKey, program: &str) -> Missing {
         key.as_str()
     );
     Missing::new(State::NotHere, problem)
+}
+
+/// The transcript is not here, and these remotes may have it. Each comes with whether its ledger names the session.
+pub fn elsewhere(
+    key: &SessionKey,
+    remotes: &[(RemoteName, bool)],
+    snapshot: Option<&str>,
+    program: &str,
+) -> Missing {
+    let key = key.as_str();
+    let named = |knows: bool| {
+        let remotes = remotes.iter().filter(|(_, it_knows)| *it_knows == knows);
+        remotes
+            .map(|(remote, _)| remote.as_str())
+            .collect::<Vec<_>>()
+    };
+    let snapshot = snapshot.map_or(String::new(), |id| format!(" --snapshot {id}"));
+    let command = format!("'{program} transcript {key}{snapshot} --fetch'");
+    let who = match named(true).as_slice() {
+        [] => format!("{command} asks {} for it.", listed(&named(false))),
+        [one] => format!("The ledger of {one} names it, and {command} asks for it there."),
+        some => format!(
+            "The ledgers of {} name it, and {command} asks for it there.",
+            listed(some)
+        ),
+    };
+    let problem = format!(
+        "the transcript of {key} is not here: this clone does not have it. {who} '{program} import <file>' records it from the file of the session."
+    );
+    Missing::new(State::NotHere, problem)
+}
+
+fn listed(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.to_string(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
+}
+
+/// Remotes were to be asked, and none is enabled.
+pub(super) fn nobody_asked(lacks: &Lacks, program: &str) -> Missing {
+    let problem = format!(
+        "{}, and there is no remote to ask: '{program} fetch <remote>' reads the ledger of one and enables it. {}",
+        lead(lacks),
+        what_else(lacks, program)
+    );
+    Missing::new(state(lacks), problem)
+}
+
+/// Remotes were asked, and none gave it. `said` is what each of them answered.
+pub(super) fn not_got(lacks: &Lacks, said: &[String], program: &str) -> Missing {
+    let problem = format!(
+        "{}, and no remote gave it. {} {}",
+        lead(lacks),
+        said.join(" "),
+        what_else(lacks, program)
+    );
+    Missing::new(state(lacks), problem)
+}
+
+/// A purge at the same time could not be kept out, and could leave the transcript here.
+pub(super) fn without_locks(lacks: &Lacks, program: &str) -> Missing {
+    let problem = format!(
+        "{}, and nothing was fetched: the file system of this clone has no locks, so a purge at the same time could leave the transcript here. Run this in a clone on a file system that has locks, such as a local disk. {}",
+        lead(lacks),
+        what_else(lacks, program)
+    );
+    Missing::new(state(lacks), problem)
+}
+
+fn lead(lacks: &Lacks) -> String {
+    let key = lacks.session.as_str();
+    match state(lacks) {
+        State::Older => format!("the current state of {key} is not here"),
+        State::NeverCaptured => format!("{key} was never captured here"),
+        _ => format!("the transcript of {key} is not here"),
+    }
+}
+
+fn state(lacks: &Lacks) -> State {
+    match lacks.is_captured {
+        _ if lacks.has_older => State::Older,
+        true => State::NotHere,
+        false => State::NeverCaptured,
+    }
+}
+
+fn what_else(lacks: &Lacks, program: &str) -> String {
+    let key = lacks.session.as_str();
+    match lacks.has_older {
+        true => {
+            format!("'{program} transcript {key}' prints the older state that this clone has.")
+        }
+        false => format!("'{program} import <file>' records it from the file of the session."),
+    }
 }
 
 pub fn newer(key: &SessionKey) -> Missing {

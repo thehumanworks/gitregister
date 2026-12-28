@@ -1,5 +1,17 @@
 //! `transcript`.
 
+mod crossed;
+mod fetched;
+mod older;
+mod purged;
+mod refused;
+mod said;
+mod schedules;
+mod served;
+mod steps;
+mod undone;
+pub mod world;
+
 use std::cell::Cell;
 use std::ffi::OsString;
 use std::io::{self, ErrorKind, Write};
@@ -331,7 +343,7 @@ pub fn stored_as(format: &str, content: &str) -> Fixture {
     let mut plan = make::adding(None, vec![make::entry(&manifest)]);
     let snapshot = Snapshot {
         manifest,
-        transcript: Transcript::New(&content),
+        transcript: Transcript::Hashed(&content),
     };
     plan.replace_session(&key(), None, vec![snapshot]).unwrap();
     let (mut host, layout) = (real(&fixture.code), fixture.layout());

@@ -42,6 +42,7 @@ pub mod parse;
 mod pause;
 mod place;
 mod private;
+mod purge;
 mod real_paths;
 mod redact;
 mod repair;
@@ -49,6 +50,7 @@ mod resolve;
 pub mod serve;
 pub mod sessions;
 mod share;
+mod shell;
 mod show;
 mod source;
 mod stats;
@@ -364,6 +366,21 @@ fn answer<M: Machine>(
             }),
             Err(problem) => Answer::failed(format!("{problem} Run '{program} help forge'.")),
         }),
+        Action::Purge => with_register(machine(), program, |machine| {
+            let asked = purge::Asked {
+                // As for `sync`.
+                had_register: place::no_register(machine, program).is_none(),
+                session: file(request),
+                is_dry: request.has(&table::DRY_RUN),
+                give_up: text(request.values(&table::GIVE_UP).next()),
+            };
+            let purge = |machine: &mut M| purge::run(machine, &asked, Limits::default(), program);
+            match asked.is_dry {
+                // A drain writes.
+                true => purge(machine),
+                false => up_to_date(machine, program, false, |machine, _| purge(machine)),
+            }
+        }),
         Action::Uninstall => with(machine(), program, |machine| {
             let asked = uninstall::Asked {
                 agents: request.has(&table::AGENTS),
@@ -530,6 +547,7 @@ fn transcript_asked<'r>(
         form,
         kinds: Kinds::new(&kinds).unwrap_or(Kinds::ALL),
         snapshot: text(request.values(&table::SNAPSHOT).next()),
+        fetch: request.has(&table::FETCH),
     })
 }
 

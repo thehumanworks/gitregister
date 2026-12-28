@@ -12,14 +12,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use register_core::sync::transport::Operation;
 
 use crate::code_commands::{InOwn, OfSignature};
-use crate::discover::Asked;
+use crate::discover::{Asked, TIME_TO_LOOK};
 use crate::environment::{Environment, OWN_GIT, git_dir_option, store_options};
 use crate::forge::{self, Bounds};
 use crate::process::{Ended, Late, Lent, MAX_OUTPUT_BYTES, capture, capture_into};
 use crate::reader::{Question, Readers};
 use crate::{
     EntryKind, HookPlace, Host, HostError, Layout, Listing, Locked, MAX_DIR_ENTRIES, Metadata,
-    Mode, Output, PATIENCE, Repo, code_commands, discover, files, store,
+    Mode, Output, PATIENCE, Repo, Waits, code_commands, discover, files, store,
 };
 use store::Removal;
 
@@ -42,6 +42,10 @@ pub struct RealHost {
     readers: Readers,
     /// How long a Git that waits for a person may take before that is told.
     patience: Duration,
+    /// How long Git may take to find the repositories of a hook.
+    time_to_look: Duration,
+    /// How long the command has waited for others. None when no person typed it.
+    waits: Option<Waits>,
 }
 
 impl RealHost {
@@ -62,12 +66,22 @@ impl RealHost {
             locks: BTreeMap::new(),
             readers: Readers::default(),
             patience: PATIENCE,
+            time_to_look: TIME_TO_LOOK,
+            waits: (mode == Mode::Foreground).then(Waits::default),
         }
     }
 
     /// The same host with another time in the place of [`PATIENCE`], for a test.
     pub fn with_patience(self, patience: Duration) -> RealHost {
         RealHost { patience, ..self }
+    }
+
+    /// The same host with another time in the place of the 2 seconds in which a hook finds its repositories, for a test.
+    pub fn with_time_to_look(self, time_to_look: Duration) -> RealHost {
+        RealHost {
+            time_to_look,
+            ..self
+        }
     }
 
     /// The host of this process.
@@ -91,30 +105,62 @@ impl RealHost {
     /// (ARCHITECTURE section 7.1), or without a directory the one that Git works on, as [`RealHost::discover`] finds it.
     /// `with_head` asks for the commit of `HEAD` too. From here on this host works in `directory`, and what it runs or
     /// starts is for this repository. Git is not asked for its version: the one in the layout is a floor and not a fact.
+    /// It has 2 seconds. A Git that has not answered then is stopped, and nobody waits for one that cannot be.
     pub fn discover_for_hook(
         &mut self,
         directory: Option<&str>,
         with_head: bool,
     ) -> Result<HookPlace, HostError> {
-        let asked = match directory {
-            Some(directory) => {
-                self.cwd = self.at(directory);
-                Asked::OfDirectory
-            }
-            None => Asked::OfGit,
+        let (directory, asked) = match directory {
+            Some(directory) => (self.at(directory), Asked::OfDirectory),
+            None => (self.cwd.clone(), Asked::OfGit),
         };
-        let git = self.find_git()?;
-        let environment = &self.environment;
-        let place = discover::discover_for_hook(&git, &self.cwd, environment, asked, with_head)?;
-        // One that is open asks the store of the repository from before.
-        self.end_readers();
-        let found = (git, place.layout.clone());
-        if asked == Asked::OfDirectory {
-            self.looked_at.insert(self.cwd.clone(), found.clone());
+        let mut places = self.look(vec![directory], asked, with_head);
+        places.pop().unwrap_or(Err(HostError::GitNotFound))
+    }
+
+    /// The same for each of these directories, in their order. Git looks for all of them at the same time and has the 2
+    /// seconds for all of them together, so one that never answers takes nothing from the others. From here on this host is
+    /// where it would be after one [`RealHost::discover_for_hook`] after the other.
+    pub fn discover_each_for_hook(
+        &mut self,
+        directories: &[&str],
+    ) -> Vec<Result<HookPlace, HostError>> {
+        let at = directories.iter().map(|directory| self.at(directory));
+        self.look(at.collect(), Asked::OfDirectory, false)
+    }
+
+    fn look(
+        &mut self,
+        directories: Vec<PathBuf>,
+        asked: Asked,
+        with_head: bool,
+    ) -> Vec<Result<HookPlace, HostError>> {
+        if let Some(last) = directories.last() {
+            self.cwd = last.clone();
         }
-        self.found = Some(found);
-        self.is_hook = true;
-        Ok(place)
+        let git = match self.find_git() {
+            Ok(git) => git,
+            Err(error) => return vec![Err(error); directories.len()],
+        };
+        let environment = &self.environment;
+        let time = self.time_to_look;
+        let places =
+            discover::discover_for_hook(&git, &directories, environment, asked, with_head, time);
+        for (directory, place) in directories.into_iter().zip(&places) {
+            let Ok(place) = place else {
+                continue;
+            };
+            // One that is open asks the store of the repository from before.
+            self.end_readers();
+            let found = (git.clone(), place.layout.clone());
+            if asked == Asked::OfDirectory {
+                self.looked_at.insert(directory, found.clone());
+            }
+            self.found = Some(found);
+            self.is_hook = true;
+        }
+        places
     }
 
     /// Goes back to where this host was after [`RealHost::discover_for_hook`] for `directory`, an absolute path, without a
@@ -132,10 +178,21 @@ impl RealHost {
 
     /// Creates the store of the repository unless it is there. True when this call created it.
     pub fn ensure_store(&mut self) -> Result<bool, HostError> {
+        self.ensure_store_for_a_person(&mut || {})
+    }
+
+    /// The same, and it calls `tell` when the person who typed the command has to be told that it waits for another one.
+    pub fn ensure_store_for_a_person(&mut self, tell: &mut dyn FnMut()) -> Result<bool, HostError> {
         let (git, layout) = self.find()?;
         self.refuse_link(&layout)?;
         self.end_readers();
-        store::ensure(&git, &layout, &self.environment)
+        let mut waited = counted(self.waits.as_mut(), tell);
+        store::ensure(&git, &layout, &self.environment, &mut waited)
+    }
+
+    /// How long the command has waited for others. None when no person typed it, so that nobody is told.
+    pub fn waits(&mut self) -> Option<&mut Waits> {
+        self.waits.as_mut()
     }
 
     /// Removes everything that gitregister has in the repository. The caller has the lock of the store. What is not there
@@ -144,17 +201,34 @@ impl RealHost {
         self.remove_register_in_steps(&mut |_| {})
     }
 
+    /// The same, and it calls `tell` when the person who typed the command has to be told that it waits for another one.
+    pub fn remove_register_for_a_person(
+        &mut self,
+        tell: &mut dyn FnMut(),
+    ) -> Result<(), HostError> {
+        self.remove_in_steps(&mut |_| {}, tell)
+    }
+
     /// The same, and it calls `step` at each step. With this a test stops a deletion there.
     pub fn remove_register_in_steps(
         &mut self,
         step: &mut dyn FnMut(Removal),
+    ) -> Result<(), HostError> {
+        self.remove_in_steps(step, &mut || {})
+    }
+
+    fn remove_in_steps(
+        &mut self,
+        step: &mut dyn FnMut(Removal),
+        tell: &mut dyn FnMut(),
     ) -> Result<(), HostError> {
         let (_, layout) = self.find()?;
         self.refuse_link(&layout)?;
         // Some filesystems keep a file of the store as long as somebody has it open.
         self.end_readers();
         let lock = self.lock_of_store(&layout)?;
-        store::remove(&layout, lock.as_ref(), step)
+        let mut waited = counted(self.waits.as_mut(), tell);
+        store::remove(&layout, lock.as_ref(), step, &mut waited)
     }
 
     /// Where the program is that this process runs, unless the path is not UTF-8.
@@ -316,6 +390,8 @@ impl RealHost {
         let (git, layout) = self.find()?;
         let mut command = Command::new(git);
         let mut lent = Lent::Nothing;
+        // Its directory goes with it, so it stays until Git has ended.
+        let mut part = None;
         let mut printed = None;
         match repo {
             Repo::Code => {
@@ -357,6 +433,14 @@ impl RealHost {
                     .arg(git_dir_option(&layout.git_dir))
                     .current_dir(layout.worktree.as_ref().unwrap_or(&layout.git_dir));
             }
+            Repo::Loose | Repo::Packs => {
+                self.require_store(&layout)?;
+                let made = part.insert(store::Part::make(&layout, repo == Repo::Packs)?);
+                self.environment.for_store(&mut command);
+                command
+                    .args(store_options(made.path()))
+                    .current_dir(made.path());
+            }
             Repo::Store => {
                 self.require_store(&layout)?;
                 let environment = &self.environment;
@@ -388,17 +472,37 @@ impl RealHost {
                 if code_commands::writes(args) {
                     self.end_readers();
                     if let Some(lock) = self.lock_of_store(&layout)? {
-                        lent = Lent::Errors(lock);
+                        // This one starts no program and reads no input, and why it ended is needed.
+                        lent = match args.contains(&"index-pack") && stdin.is_empty() {
+                            true => Lent::Input(lock),
+                            false => Lent::Errors(lock),
+                        };
                     }
                 }
             }
         }
         command.args(args);
         let ended = capture_into(command, "git", stdin, lent, late, stdout)?;
+        drop(part);
         if let Some(path) = printed {
             *stdout = files::read(Path::new(&path), &path, MAX_OUTPUT_BYTES)?;
         }
         Ok(ended)
+    }
+}
+
+/// Counts the time of a wait for another command, and calls `tell` when the person has to be told of it.
+fn counted<'w>(
+    mut waits: Option<&'w mut Waits>,
+    tell: &'w mut dyn FnMut(),
+) -> impl FnMut(Duration) + 'w {
+    move |time| {
+        if let Some(waits) = waits.as_deref_mut() {
+            waits.add(time);
+            if waits.is_due() {
+                tell();
+            }
+        }
     }
 }
 
@@ -674,6 +778,29 @@ mod tests {
         assert_eq!(host.exchange("new", None, b"x", 0o600), Ok(true));
         assert_eq!(flushed(before), 2);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    // REQ-INST-005, REQ-NFR-004: the person who typed a command is told once, when all of its waits together are a second or
+    // more. Nobody is told of a command that a hook or another program started.
+    #[test]
+    fn a_person_is_told_once_that_a_command_waits() {
+        let told = |mode, times: &[u64]| -> Vec<usize> {
+            let mut host = RealHost::new(PathBuf::new(), Vec::new(), PathBuf::new(), mode);
+            let told = std::cell::Cell::new(0);
+            let mut tell = || told.set(told.get() + 1);
+            let mut waited = counted(host.waits(), &mut tell);
+            let count = |time: &u64| {
+                waited(Duration::from_millis(*time));
+                told.get()
+            };
+            times.iter().map(count).collect()
+        };
+        assert_eq!(
+            told(Mode::Foreground, &[0, 999, 1, 5000, 1]),
+            [0, 0, 1, 1, 1]
+        );
+        assert_eq!(told(Mode::Foreground, &[u64::MAX, u64::MAX]), [1, 1]);
+        assert_eq!(told(Mode::Background, &[0, 999, 1, 5000]), [0; 4]);
     }
 
     /// The one place where the environment of the process counts.

@@ -39,13 +39,13 @@ pub fn signed(range: &Range, remotes: &[RemoteLedger]) -> Verdict {
             }
         };
         for (commit, signature) in commits {
-            verdict.look_at_one();
             let this = Item {
                 ledger_commit: Some(commit.clone()),
                 ..of_remote.clone()
             };
             let is_certain = !doubts.unsettled;
             match signature {
+                Signature::LeftOut => continue,
                 Signature::Accepted => {}
                 Signature::NotSigned => {
                     verdict.find_wrong(&this, Violation::NotSigned, is_certain, &[]);
@@ -55,6 +55,7 @@ pub fn signed(range: &Range, remotes: &[RemoteLedger]) -> Verdict {
                 }
                 Signature::CannotVerify => verdict.leave_open(&this, &[Gap::CannotVerify]),
             }
+            verdict.look_at_one();
         }
     }
     verdict
