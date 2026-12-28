@@ -138,7 +138,20 @@ impl<'a> Steps<'a> {
         Ok(Steps(run))
     }
 
-    /// Step 1, for the ledger and for `also` in one answer.
+    /// Step 1, for the ledger and for `also` in one answer. The caller does not have the lock: a merge that was cut short is ended
+    /// first, in a hold of its own, and added to `left`.
+    pub fn end_and_look(
+        &self,
+        machine: &mut impl Machine,
+        also: &RemoteRef,
+        left: &mut Option<Merge>,
+    ) -> Result<Looked, Stop> {
+        let asks = [Ask::Ref(RemoteRef::ledger()), Ask::Ref(also.clone())];
+        let (before, seen) = self.0.end_and_look(machine, &asks, left)?;
+        Ok(Looked { before, seen })
+    }
+
+    /// The same in a hold of the lock that the caller has, so that no merge can have been cut.
     pub fn look(&self, machine: &mut impl Machine, also: &RemoteRef) -> Result<Looked, Stop> {
         let asks = [Ask::Ref(RemoteRef::ledger()), Ask::Ref(also.clone())];
         let (before, seen) = self.0.look(machine, &asks)?;
@@ -154,7 +167,11 @@ impl<'a> Steps<'a> {
         machine: &mut impl Machine,
         lock: Locked,
     ) -> Result<Option<Merge>, Stop> {
-        self.0.end_locked(machine, lock)
+        let ended = self.0.end_locked(machine, lock);
+        if let Err(stop) = &ended {
+            self.0.remember(machine, stop);
+        }
+        ended
     }
 
     /// Steps 2 to 4 for that look, in a hold of the lock that the caller has. None when the look was too early.

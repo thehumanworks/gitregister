@@ -314,6 +314,62 @@ fn a_remote_whose_ledger_is_refused_is_passed_over() {
     assert_eq!(commands.iter().filter(of_session).count(), 0);
 }
 
+// REQ-SYNC-006, REQ-PRIV-002, DECISIONS D96: a write that a power cut ended can leave a loose file that is no object. Git stops at it and
+// would remove nothing, and that is nobody's reason to keep what was refused.
+// model: OnDemand.NothingStaysWithoutARef
+#[test]
+fn what_is_refused_goes_beside_a_file_that_is_no_object() {
+    for git_program in gits() {
+        let two = shared(git_program);
+        let (manifest, text) = captured(&two.a, SESSION);
+        let text = String::from_utf8(text).unwrap();
+        let text = text.replacen("is what ", FALSE, 1);
+        let objects = format!("{}/objects", two.b.store());
+        let no_objects = [("ab", ""), ("cd", "no object")].map(|(directory, content)| {
+            let directory = format!("{objects}/{directory}");
+            std::fs::create_dir_all(&directory).unwrap();
+            let path = format!("{directory}/{}", "0".repeat(38));
+            std::fs::write(&path, content).unwrap();
+            path
+        });
+        refuses(
+            &two,
+            &session_files(&manifest, text.as_bytes()),
+            "wrong transcript",
+        );
+        for path in no_objects {
+            assert!(!std::path::Path::new(&path).exists(), "{path}");
+        }
+        let (ran, _) = asked(&two, &two.b, &FETCH);
+        assert!(!ran.err.contains("may still be"), "{}", ran.err);
+    }
+}
+
+// REQ-SYNC-006, REQ-NFR-009, ARCHITECTURE section 5.6: somebody's own ref in the store. What was refused is deleted all the same, and the
+// message does not say that this failed. It names the ref, which nobody can tell from one that keeps some of it.
+#[test]
+fn what_is_refused_beside_a_ref_of_somebody_else_is_deleted() {
+    let two = plain();
+    let (manifest, text) = captured(&two.a, SESSION);
+    let text = String::from_utf8(text).unwrap();
+    let text = text.replacen("is what ", FALSE, 1);
+    let ended = manifest.body().ended().seconds();
+    let files = session_files(&manifest, text.as_bytes());
+    put(&two.remote, SESSION, ended, &files);
+    let blob = plant::object(&two.b.store(), "blob", b"of somebody else");
+    git(two.b.store(), &["update-ref", "refs/mine/x", &blob]);
+    let said = says(&two, &two.b, &FETCH);
+    assert!(said.contains("origin: refused (wrong transcript)"));
+    assert!(!holds(&two.b, FALSE));
+    assert!(!said.contains("could not be cleaned"), "{said}");
+    let expected =
+        "What was fetched and is not kept was deleted, but some of it may still be in the store: ";
+    assert!(
+        said.contains(expected) && said.contains("refs/mine/x"),
+        "{said}"
+    );
+}
+
 // REQ-SYNC-006, REQ-NFR-009: what was refused and cannot be taken out of the store again is said.
 #[test]
 fn what_cannot_be_removed_is_said() {

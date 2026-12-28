@@ -13,6 +13,7 @@ use register_host::transport::{Fetched, Transport, TransportError};
 use register_host::{Applied, Layout, Limits, Locked, Store};
 
 use super::judged::{Checked, Failure, check, of_stop, of_transport, refusal_of, unfit};
+use super::told::Told;
 use crate::advice;
 use crate::machine::Machine;
 use crate::place::{open, take_lock};
@@ -30,22 +31,6 @@ pub(super) struct Bringing<'a> {
     /// The most bytes of a transcript that this user takes.
     pub max_bytes: u64,
     pub program: &'a str,
-}
-
-/// What is to be said beside the answer, whatever comes of the transcript, from all remotes that were asked.
-#[derive(Default)]
-pub(super) struct Told {
-    /// What the remotes answered from which it did not come, a sentence each.
-    pub said: Vec<String>,
-    /// What Git or a remote said, line by line. It comes from outside: it is for standard error alone.
-    pub git: Vec<String>,
-    /// What a person should know, a sentence each.
-    pub notes: Vec<String>,
-    /// Why something that was fetched and is not kept may still be in the store. A removal is of the whole store, so the last one
-    /// decides.
-    pub left: Option<String>,
-    /// Whether tombstones came with the ledger of a remote.
-    pub has_tombstones: bool,
 }
 
 /// How a try ended.
@@ -85,14 +70,6 @@ struct Known {
 
 const NO_REF: &str = "no such ref.";
 
-impl Told {
-    /// Passes on what Git said, and gives the words of gitregister.
-    fn failed(&mut self, failure: Failure) -> String {
-        self.git.extend(failure.git);
-        failure.words
-    }
-}
-
 impl Bringing<'_> {
     /// Asks one remote for the session. Gives what the remote answered, for the case that the clone still lacks something, in words
     /// of gitregister alone, or none when nothing was fetched because the file system has no locks. The error is about this
@@ -121,7 +98,10 @@ impl Bringing<'_> {
         let mut undescribed = None;
         for _ in 0..TRIES {
             // The look at the ledger and that at the session are one.
-            let first = match steps.look(machine, &name) {
+            let mut left = None;
+            let looked = steps.end_and_look(machine, &name, &mut left);
+            told.ended(self.remote, left, self.program);
+            let first = match looked {
                 Ok(looked) => looked,
                 Err(stop) => return Ok(Some(told.failed(of_stop(stop)))),
             };
@@ -155,9 +135,10 @@ impl Bringing<'_> {
         )))
     }
 
-    /// What follows the first look, in one hold of the lock. The ledger of the look is taken in, and then this clone's ledger is
-    /// asked for the purge, before anything of the session is written: a purge comes before this hold, and then nothing is
-    /// fetched, or after it, and then it finds the ref or what a killed run left (`TakeLedger`, `Hold`).
+    /// What follows the first look, in one hold of the lock. A merge that was cut since the look is ended, the ledger of the look is
+    /// taken in, and then this clone's ledger is asked for the purge, before anything of the session is written: a purge comes before
+    /// this hold, and then nothing is fetched, or after it, and then it finds the ref or what a killed run left (`EndsMerge`,
+    /// `TakeLedger`, `Hold`).
     fn try_once(
         &self,
         machine: &mut impl Machine,
@@ -166,7 +147,18 @@ impl Bringing<'_> {
         undescribed: Option<&(Look, Refused)>,
         told: &mut Told,
     ) -> Result<Held, String> {
-        if let Some(held) = self.take_ledger(machine, holding, first, told) {
+        let ended = match holding.steps.end_merge(machine, holding.lock) {
+            Ok(left) => {
+                let has_ended = left.is_some();
+                told.ended(self.remote, left, self.program);
+                if has_ended && self.is_purged(&self.known(machine)?) {
+                    return Ok(Held::Purged);
+                }
+                self.take_ledger(machine, holding, first, told)
+            }
+            Err(stop) => Some(Held::Failed(of_stop(stop))),
+        };
+        if let Some(held) = ended {
             // The fetch of its ledger failed, or brought one that is not accepted.
             told.left = self.remove(machine, holding.lock);
             return Ok(held);
@@ -215,8 +207,7 @@ impl Bringing<'_> {
         match holding.steps.take(machine, looked, holding.lock) {
             Ok(Some(done)) => {
                 if let Some(merge) = done.merge {
-                    told.has_tombstones |= merge.arrived.tombstones > 0;
-                    told.notes.extend(merge.notes);
+                    told.merged(self.remote, &merge);
                 }
                 None
             }
@@ -368,14 +359,18 @@ impl Bringing<'_> {
     fn remove(&self, machine: &mut impl Machine, lock: Locked) -> Option<String> {
         let mut store = open(machine, self.layout);
         let removed = store.remove_unreferenced(lock);
-        let why = match removed.and_then(|()| store.unreached()) {
+        Some(match removed.and_then(|()| store.unreached()) {
             Ok(None) => return None,
-            Ok(Some(unreached)) => kept_by(self.layout, &unreached, lock, self.program),
-            Err(error) => advice::of_store(&error, self.program),
-        };
-        Some(format!(
-            "This clone's store could not be cleaned, so what was fetched and is not kept may still be in the store: {why}"
-        ))
+            // It was done, and what it left is not gitregister's to remove.
+            Ok(Some(unreached)) => format!(
+                "What was fetched and is not kept was deleted, but some of it may still be in the store: {}",
+                kept_by(self.layout, &unreached, lock, self.program)
+            ),
+            Err(error) => format!(
+                "This clone's store could not be cleaned, so what was fetched and is not kept may still be in the store: {}",
+                advice::of_store(&error, self.program)
+            ),
+        })
     }
 }
 

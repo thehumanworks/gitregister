@@ -12,7 +12,7 @@ use super::world::*;
 use crate::disturbed::{Disturbed, Fault};
 use crate::processes::gits;
 use crate::recorded::{key, tombstone};
-use crate::sync::Two;
+use crate::sync::{Two, refs, session_name};
 use crate::{Fixture, Ran, run_on};
 
 /// Runs a purge in a clone that cannot reach a remote, so that the transcript stays there.
@@ -299,6 +299,90 @@ fn a_purge_between_any_two_connections_is_seen() {
                     served.fetches();
                     has_nothing(&served, &told);
                 }
+            }
+        }
+    }
+}
+
+/// What the remote has when a run goes on after another one was cut in its merge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum After {
+    /// What the purge left there.
+    Purged,
+    /// What it had before the purge: somebody put an older copy of it back.
+    AsBefore,
+    /// Nobody answers.
+    Gone,
+}
+
+// REQ-PRIV-002, REQ-LEDGER-002, REQ-SYNC-007, ARCHITECTURE section 5.5: another program of the clone took in the tombstone and was killed in its
+// merge, so the copy of the ledger of the remote has it and the ledger of the clone does not. That was before the command started, or
+// between its look and the hold in which it would fetch. The command ends that merge from the store alone, whatever the remote has by
+// then or says, and tells it as `fetch` does.
+// model: OnDemand.NothingPurgedIsKept
+#[test]
+fn a_merge_that_was_cut_since_the_look_is_ended_in_the_hold() {
+    for git_program in gits() {
+        let two = shared(git_program);
+        let [before, cut, remote_before, remote_after] =
+            ["before", "cut", "before.git", "after.git"].map(|name| two.b.dir.at(name));
+        crate::copy(&two.b.register(), &before);
+        crate::copy(&two.remote, &remote_before);
+        let mut machine = two.machine(&two.b);
+        assert_eq!(run_on(&FETCH, &mut machine).status, 0);
+        let requests = machine.locked;
+        drop(machine);
+        crate::copy(&before, &two.b.register());
+        assert_eq!(two.run(&two.a, &["purge", SESSION]).status, 0);
+        crate::copy(&two.remote, &remote_after);
+        cuts_a_merge(&two, &two.b);
+        crate::copy(&two.b.register(), &cut);
+        let commit = refs(&remote_before, &session_name(SESSION)).remove(0).1;
+
+        // At 0 the merge was cut before the command started. The last request is the one behind the look.
+        for number in 0..=requests {
+            for after in [After::Purged, After::AsBefore, After::Gone] {
+                let told = format!("request {number}, {after:?}");
+                crate::copy(&before, &two.b.register());
+                crate::copy(&remote_before, &two.remote);
+                let (code, cut) = (two.b.register(), cut.clone());
+                let (remote, purged) = (two.remote.clone(), remote_after.clone());
+                let act = move || {
+                    crate::copy(&cut, &code);
+                    match after {
+                        After::Purged => crate::copy(&purged, &remote),
+                        After::AsBefore => {}
+                        After::Gone => std::fs::remove_dir_all(&remote).unwrap(),
+                    }
+                };
+                if number == 0 {
+                    act();
+                    assert!(is_cut(&two.b), "{told}");
+                }
+                let mut machine = match number {
+                    0 => two.machine(&two.b),
+                    _ => at_request(&two, &two.b, number, act),
+                };
+                let ran = run_on(&FETCH, &mut machine);
+                let commands = std::mem::take(&mut machine.git);
+                drop(machine);
+                assert_eq!((ran.status, ran.out.as_str()), (2, ""), "{told}");
+                for says in [
+                    "gitregister: origin: an earlier run was cut short while it merged its ledger",
+                    "gitregister: origin: arrived: 1 tombstone",
+                    "codex:1 was purged at",
+                ] {
+                    let count = ran.err.matches(says).count();
+                    assert_eq!(count, 1, "{told}: {says}: {}", ran.err);
+                }
+                assert!(!is_cut(&two.b), "{told}");
+                let is_fetch = |one: &&String| one.contains(" fetch ") && one.contains(&commit);
+                assert_eq!(commands.iter().filter(is_fetch).count(), 0, "{told}");
+                // The tombstone that is found in the hold is the answer, and nobody is asked once more.
+                let looks = commands.iter().filter(|one| one.contains("ls-remote"));
+                assert!(looks.count() == 1 || number < requests, "{told}");
+                assert!(!holds(&two.b, MARKER), "{told}");
+                assert!(refs_of(&two.b, SESSION).is_empty(), "{told}");
             }
         }
     }

@@ -6,8 +6,9 @@ use register_core::ids::SessionKey;
 use register_core::sync::demand::order;
 use register_host::{Layout, LedgerPart, Locked};
 
-use super::bring::{Bringing, Told};
+use super::bring::Bringing;
 use super::missing::{elsewhere, nobody_asked, not_got, without_locks};
+use super::told::Told;
 use super::{Asked, Lacks, find};
 use crate::machine::Machine;
 use crate::output::{Answer, Status};

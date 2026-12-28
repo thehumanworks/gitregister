@@ -209,6 +209,9 @@ esac
 pub struct Served {
     pub two: Two,
     pub remote: Rc<Remote>,
+    /// At which requests of the next run for the lock another program of the clone was cut in its merge with the remote, as that is
+    /// then. At 0 it was before the run.
+    pub cuts: RefCell<BTreeSet<usize>>,
 }
 
 impl Served {
@@ -251,6 +254,7 @@ impl Served {
         Served {
             two,
             remote: Rc::new(remote),
+            cuts: RefCell::default(),
         }
     }
 
@@ -324,6 +328,16 @@ impl Served {
                 wrong: step.wrong,
             });
         }));
+        let (cuts, mut request) = (self.cuts.take(), 0);
+        let (path, store) = (self.remote.path.clone(), self.two.b.store());
+        let mut cuts_now = move || {
+            if cuts.contains(&request) {
+                takes_the_copy(&store, &path);
+            }
+            request += 1;
+        };
+        cuts_now();
+        machine.before_lock = Some(Box::new(cuts_now));
         let ran = run_on(&FETCH, &mut machine);
         machine.before_git = None;
         drop(machine);

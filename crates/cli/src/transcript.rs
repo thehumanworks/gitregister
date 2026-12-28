@@ -8,6 +8,7 @@ mod fetch;
 mod judged;
 mod missing;
 mod page;
+mod told;
 
 use register_core::ids::{CommitId, SessionKey, SnapshotId};
 use register_core::ledger::Ledger;

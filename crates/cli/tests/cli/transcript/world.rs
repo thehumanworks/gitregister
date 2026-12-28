@@ -1,5 +1,6 @@
 //! Two clones and a remote, of which one has recorded a session and the other only knows of it, and what the tests ask of them.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -7,7 +8,7 @@ use register_core::json::Json;
 use register_core::record::Manifest;
 use register_host::{Limits, Store};
 
-use crate::disturbed::Disturbed;
+use crate::disturbed::{Disturbed, Fault};
 use crate::plant::{self, File};
 use crate::processes::gits;
 use crate::recorded::key;
@@ -166,6 +167,48 @@ pub fn clone(two: &Two, name: &str, option: &str) -> Fixture {
     let ran = two.run(&clone, &["fetch", "origin"]);
     assert_eq!((ran.status, ran.err.as_str()), (0, ""));
     clone
+}
+
+/// The store's copy of the ledger of `origin`.
+const COPY: &str = "refs/register/remotes/origin/ledger";
+
+/// Moves that copy, and not the ledger of the clone, to what the remote has.
+pub fn takes_the_copy(store: &str, remote: &str) {
+    let ledger = format!("+refs/register/ledger:{COPY}");
+    let fetch = ["fetch", "-q", "--no-write-fetch-head", remote, &ledger];
+    git(store, &fetch);
+}
+
+/// Whether a merge with `origin` was cut short: the copy of its ledger has a file that the ledger of the clone lacks.
+pub fn is_cut(of: &Fixture) -> bool {
+    let store = of.store();
+    let files = |name: &str| -> BTreeSet<String> {
+        if refs(&store, name).is_empty() {
+            return BTreeSet::new();
+        }
+        let listed = git(&store, &["ls-tree", "-r", "--name-only", name]);
+        listed.lines().map(str::to_string).collect()
+    };
+    !files(COPY).is_subset(&files("refs/register/ledger"))
+}
+
+/// A `fetch` in this clone that is killed inside its merge: the copy of the ledger of the remote has moved, and the ledger of the
+/// clone has not. The clone needs something to fetch.
+#[track_caller]
+pub fn cuts_a_merge(two: &Two, of: &Fixture) {
+    let saved = of.dir.at("before-the-cut");
+    crate::copy(&of.register(), &saved);
+    for at in 1..60 {
+        let mut machine = two.machine(of);
+        machine.at_write = Some((at, Fault::EndsAfter));
+        run_on(&["fetch", "origin"], &mut machine);
+        drop(machine);
+        if is_cut(of) {
+            return;
+        }
+        crate::copy(&saved, &of.register());
+    }
+    panic!("no write of a fetch leaves a merge that was cut");
 }
 
 /// A machine that lets another program act at one request for the lock, from 1 on.

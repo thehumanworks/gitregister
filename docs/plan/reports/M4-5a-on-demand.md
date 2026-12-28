@@ -1,6 +1,88 @@
 PACKET: M4-5a-on-demand
-STATUS: done (round 4 and a second pass; round 5, the merge that was cut, comes after `M4-7`)
+STATUS: done (rounds 1 to 5 and three passes; the gate has one failure that belongs to `M4-7`, see the third pass)
 REQS: REQ-SYNC-007 (the part on demand), REQ-QUERY-005, REQ-QUERY-009, REQ-PRIV-002, REQ-SYNC-006, REQ-NFR-009
+
+# Third pass: round 5, and a look at the joined base
+
+**Round 5 is built, and the look at the joined base found no way in which a purged, scrubbed or refused transcript is printed, gets a ref or stays.** The look found three smaller faults, all in what the command says or does first. They are corrected.
+
+## Round 5: a merge that was cut short
+
+`transcript --fetch` now ends such a merge with the remote that it asks, in two places:
+
+- **Before each first look**, in a hold of its own, with the same function as `fetch` and `sync`. ARCHITECTURE section 5.5, step 4, asks for this "also when the remote has nothing new or is gone". The packet's round 5 names only the hold; without this place a remote that did not answer left the merge as it was.
+- **At the start of the hold behind the look**, before the ledger of the look is taken in. When that brings the tombstone of the session, the answer is "purged" at once and nobody is asked again. That is `EndsMerge` and then `Hold` in the model.
+
+What the merge brought is told on standard error as `fetch` tells it, with the name of the remote: that an earlier run was cut short, and what arrived. A failure ends the remote as a failure of the ledger's fetch does.
+
+**What was wrong before.** While the remote answered, the next look healed the merge, silently. When it did not answer, or had an older ledger again, the tombstone stayed out of the ledger of the clone, and the command said "unreachable" or "replaced" for a session that was purged. Nothing of the session came in then.
+
+## What the look found
+
+| | Fault | Now |
+|---|---|---|
+| 1 | No merge was ended before the look (above) | It is ended |
+| 2 | The notes of a merge did not say which remote they are about | Each begins with the name of the remote, as in `sync` |
+| 3 | With somebody's own ref in the store, each refusal said "This clone's store could not be cleaned". It had been cleaned; only what that ref keeps was left | "What was fetched and is not kept was deleted, but some of it may still be in the store", and then the ref and what to do. When the removal really fails, the sentence is the old one |
+
+## What changed
+
+| File | Change |
+|---|---|
+| `crates/cli/src/transcript/bring.rs` | The two places, the question for the purge behind the second, the sentence of fault 3 |
+| `crates/cli/src/transcript/told.rs` (new) | `Told`, moved out of `bring.rs`, and how it takes over a merge |
+| `crates/cli/src/transcript.rs`, `fetch.rs` | One line each for the new module |
+| `crates/cli/src/sync/receive.rs` | `Steps::end_and_look` is new; `Steps::end_merge` remembers a problem as the other two do |
+| `crates/cli/src/sync/view.rs` | `of_merge` is `pub` |
+| `crates/cli/tests/cli/transcript/{purged,refused,said,schedules,served,world}.rs` | Six tests, and the cut merge among the things that happen in `every_order…` |
+| `verification/models/README.md` | The row of `NothingPurgedIsKept` says that the test exists. The row of `WhatIsRefusedIsGone` named its test already as if it existed; now it does |
+
+## Evidence
+
+| Test | Before the code |
+|---|---|
+| `a_merge_that_was_cut_since_the_look_is_ended_in_the_hold`: before the command and at each request for the lock; the remote purged, as before, or gone; both Gits | red, the merge was not told |
+| `a_merge_that_was_cut_is_told_beside_the_transcript` | red, standard error was empty |
+| `a_merge_that_cannot_be_ended_ends_the_remote` | red, the remote was asked |
+| `every_order_of_a_remote_keeps_the_promises` with cut merges | red, none was ended |
+| `what_is_refused_beside_a_ref_of_somebody_else_is_deleted` | red, "could not be cleaned" |
+| `what_is_refused_goes_beside_a_file_that_is_no_object`, both Gits | green at first: the purge's change had built it. Red in break 7 |
+| `a_merge_that_cannot_be_ended_in_the_hold_ends_the_remote` | written after the code, because break 6 was green. Red in it now |
+
+Nine breaks, each in one place, each file compared by SHA-256 afterwards. All are red now: (1) no ending in the hold, (2) none before the look, (3) no question for the purge right after it, (4) what arrived is not told, (5) no name of the remote, (6) a failure of the ending passed over, (7) loose files that are no object stay, (8) the old sentence of fault 3, (9) tombstones of a merge not noted.
+
+**The gate is red with one failure, which is not of this packet.** `scripts/gate fast` on the last state of code and tests: `RESULT: FAIL`, 1,323 tests of the command passed and 1 failed, every other step ok. The failure is `sync::shared_with::the_comment_and_sync_agree_on_who_is_shared_with`. The lead says that it belongs to `M4-7`, is corrected in that copy, and that a gate with only this one and `install::rewritten::a_squash_has_the_links_of_all` counts as passed.
+
+| Other runs, Linux | Result |
+|---|---|
+| `cargo test --workspace --no-fail-fast`, because the gate stops at the first package with a failure | 3,933 passed, 2 failed: the two tests above |
+| `transcript:: sync:: purge:: fetch::`, before the last test was added | 385 passed, 1 failed: the first of the two |
+| The four `nothing_stays_...` and `every_order...` with `GITREGISTER_TESTS=whole` | passed. Of 600 generated runs 211 kept, 124 purged, 99 killed, 72 no such ref, 46 refused, 45 failed, 3 changed; 111 ended a merge that was cut |
+
+**By hand**, with the built binary, SHA-1 and SHA-256: a cut merge with news and with two tombstones, the remote there and gone. The transcript that had been kept of a purged session was out of the store after the command, though the remote was away. With SHA-1, the binaries from before and after the change side by side: a cut merge with the remote gone, and with an older ledger there again ("unreachable" and "replaced" before, "purged" now); a refusal alone, beside a ref of somebody else, beside loose files that are no object, and beside a `git gc` at work; a damaged pack; a remote removed from Git before and after a transcript was kept. In the second group only the sentence of fault 3 differs. A session that goes on, and a purge that comes with `sync`, were tried with the binary from before.
+
+## Looked at and found right
+
+- **A kept ref later.** It is no capture of this clone: `sync` at the level `all` had nothing to send. When the session goes on, `sync` leaves the kept state alone, `sessions` says "not here", and `--fetch` replaces it. The tombstone of a purge that comes with `sync` removes it. (A scrub was not tried by hand: this base has no `scrub` command. The tests with a tombstone of a scrub pass.)
+- **A remote that was removed from Git.** What was kept is still printed; asking says that there is no such remote.
+- **`Steps` against `receive`.** The same order now, the same notes and remembered errors. `trusted` does not move when a merge is ended.
+- **The loose files of D96 point 7** go in every removal of this command.
+
+## Not done / known gaps
+
+- That `Steps::end_merge` remembers a problem has no test. The problems that are remembered at this place need a ledger over the limits, or two contents with one hash.
+- When a cut merge brings the tombstone and the remote then does not answer, Git's words about the connection stand below "was purged", without a sentence that names the remote.
+- "Then run the command again" does not always help; see the second pass, "What stays open".
+- Not run: the full gate, the larger models, a forge, macOS.
+
+## Needs a decision
+
+None.
+
+## Out-of-scope observations
+
+- **Plain `fetch` does not name the remote in its notes** (`crates/cli/src/fetch.rs`): "an earlier run was cut short while it merged its ledger". `sync` does. To see it: two remotes with `fetch`, a merge cut with one of them, then `fetch`.
+- Comments in the code cite DECISIONS D101 (`crates/cli/src/sync/left.rs`), and `docs/spec/DECISIONS.md` has no such entry.
 
 # Second pass
 
@@ -188,7 +270,7 @@ After Anna's purge of `run-7` and Ben's `sync`, `--fetch` says "was purged at" a
 
 ## Not done / known gaps
 
-- `a_merge_that_was_cut_since_the_look_is_ended_in_the_hold` and its code: round 5, after `M4-7`.
+- (Done in the third pass: `a_merge_that_was_cut_since_the_look_is_ended_in_the_hold` and its code.)
 - D93 point 7: what a remote sends beside the commit that was asked for can stay.
 - `scrub` is not covered by this text.
 - A second `transcript --fetch` of the same session at the same time (M7-5 item 121). (The second pass tried eight at once by hand; there is no test.)

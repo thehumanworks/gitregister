@@ -332,6 +332,9 @@ impl World {
             !is_purged || all.is_disjoint(&stored),
         )?;
 
+        // EndsMerge
+        is("a merge that was cut is ended", !is_cut(&served.two.b))?;
+
         // ItSaysWhatIs, NoHonestTranscriptIsRefused
         let has_failed = run.had.iter().any(|had| had.wrong != Wrong::Nothing);
         let differ = |two: &[Had]| (two[0].state, &two[0].adds) != (two[1].state, &two[1].adds);
@@ -407,7 +410,7 @@ impl World {
 }
 
 // REQ-SYNC-005, REQ-SYNC-006, REQ-SYNC-007, REQ-PRIV-002, REQ-NFR-009, DECISIONS D93: whatever others do to the remote before each time
-// that it is asked, and whatever goes wrong with its answers: what is kept was judged and was still there, nothing else stays, what
+// that it is asked, whatever goes wrong with its answers, and whenever another program of the clone is cut in its merge: what is kept was judged and was still there, nothing else stays, what
 // is said is so, and a transcript whose ref stands still comes.
 // model: OnDemand.OnlyWhatWasJudgedIsKept, OnDemand.NothingStaysWithoutARef, OnDemand.WhatIsKeptWasStillThere
 // model: OnDemand.NothingPurgedIsKept, OnDemand.WhatIsPurgedHereStaysAway, OnDemand.RefsLeadToWhatIsThere
@@ -415,6 +418,7 @@ impl World {
 #[test]
 fn every_order_of_a_remote_keeps_the_promises() {
     let mut ends = BTreeMap::new();
+    let mut has_ended = 0;
     let each = if is_whole() { 300 } else { 30 };
     let all = gits();
     for (number, git_program) in all.iter().enumerate() {
@@ -446,11 +450,14 @@ fn every_order_of_a_remote_keeps_the_promises() {
             let steps = (0..30).map(|number| step(&mut rng, mood, number));
             let steps = steps.collect();
             let killed_at = (mood == Mood::Killed).then(|| 1 + rng.below(160));
+            let cuts: BTreeSet<usize> = (0..8).filter(|_| rng.below(6) == 0).collect();
             let told = format!(
-                "seed {seed} {mood:?} {:?} knows {} protocol {protocol} from {state:?} {adds:?} killed at {killed_at:?}",
+                "seed {seed} {mood:?} {:?} knows {} protocol {protocol} from {state:?} {adds:?} killed at {killed_at:?} cut at {cuts:?}",
                 begun.start, begun.knows
             );
+            served.cuts.replace(cuts);
             let ran = served.runs(adds, steps, killed_at);
+            has_ended += usize::from(ran.ran.err.contains("cut short while it merged"));
             // A run that was over before its kill is as any other.
             let kept = match killed_at.is_some() && ran.ran.status != 0 {
                 true => world.keeps_after_a_kill(&ran),
@@ -465,7 +472,8 @@ fn every_order_of_a_remote_keeps_the_promises() {
             }
         }
     }
-    eprintln!("{ends:?}");
+    eprintln!("{ends:?}, {has_ended} ended a merge that was cut");
+    assert!(has_ended > 0);
     for word in [
         "kept",
         "purged",

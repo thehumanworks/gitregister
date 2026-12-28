@@ -6,6 +6,7 @@ use register_core::sync::MAX_WORDS_BYTES;
 use super::world::*;
 use crate::git;
 use crate::plant;
+use crate::recorded::key;
 use crate::run_on;
 use crate::support::put_program;
 use crate::sync::Two;
@@ -84,6 +85,105 @@ fn what_a_remote_says_is_cut() {
     let ran = two.run(&two.b, &FETCH);
     assert_eq!((ran.status, ran.out), (0, two.a.ok(&READ)), "{}", ran.err);
     assert_eq!(apart(&ran.err).0, [format!("  Git: {words}")]);
+}
+
+// REQ-LEDGER-002, REQ-SYNC-007, REQ-NFR-009, ARCHITECTURE section 5.5: what a merge that was cut had brought is told beside the transcript, once
+// and with the name of the remote, also when the remote does not answer then. Standard output has the transcript alone.
+#[test]
+fn a_merge_that_was_cut_is_told_beside_the_transcript() {
+    let two = plain();
+    two.a.did("codex:4", "another one", 1, "HEAD");
+    two.sync(&two.a, &[], 0);
+    cuts_a_merge(&two, &two.b);
+    let saved = two.b.dir.at("cut");
+    crate::copy(&two.b.register(), &saved);
+    let told = [
+        "gitregister: origin: an earlier run was cut short while it merged its ledger, and that merge was finished first.",
+        "gitregister: origin: arrived: 1 link, 1 session record.",
+    ];
+    let ran = two.run(&two.b, &FETCH);
+    assert_eq!((ran.status, ran.out), (0, two.a.ok(&READ)), "{}", ran.err);
+    assert_eq!(ran.err.lines().collect::<Vec<_>>(), told);
+    assert!(!is_cut(&two.b));
+
+    crate::copy(&saved, &two.b.register());
+    let url = "file:///nowhere/repo.git";
+    git(&two.b.code, &["remote", "set-url", "origin", url]);
+    let ran = two.run(&two.b, &FETCH);
+    assert_eq!((ran.status, ran.out.as_str()), (2, ""));
+    let (_, own) = apart(&ran.err);
+    assert_eq!(own[..2], told, "{}", ran.err);
+    assert!(own.len() == 3 && own[2].contains("origin: unreachable"));
+    assert!(!is_cut(&two.b));
+    // It is over.
+    assert_eq!(apart(&two.run(&two.b, &FETCH).err).1, own[2..]);
+}
+
+// REQ-SYNC-006, REQ-NFR-007, REQ-NFR-009: the merge that was cut cannot be ended, because a newer version keeps the file of the purge that it
+// brings. The remote is passed over before it is asked, for the reason that `fetch` gives, and nothing of it comes in.
+#[test]
+fn a_merge_that_cannot_be_ended_ends_the_remote() {
+    let two = plain();
+    let id = key(SESSION).id().as_str().to_string();
+    let file = format!("{}/state/purging/{id}", two.b.register());
+    assert_eq!(two.run(&two.a, &["purge", SESSION]).status, 0);
+    cuts_a_merge(&two, &two.b);
+    crate::write(&file, b"{\"t\":\"purging\",\"v\":99}");
+    let of_fetch = two.run(&two.b, &["fetch"]);
+    let error = two.b.error();
+    let (ran, commands) = asked(&two, &two.b, &FETCH);
+    assert_eq!((ran.status, ran.out.as_str()), (2, ""));
+    // It is the sentence of `fetch`.
+    let why = "codex:1 was purged there, and what waits of that deletion here was written by a newer gitregister";
+    assert!(of_fetch.err.contains(why), "{}", of_fetch.err);
+    let expected = format!("origin: incomplete: {why}");
+    assert!(ran.err.contains(&expected), "{}", ran.err);
+    assert!(!went_out(&two, &commands), "{commands:#?}");
+    assert_eq!(two.b.error(), error);
+    assert!(is_cut(&two.b) && !holds(&two.b, MARKER));
+}
+
+// REQ-SYNC-006, REQ-NFR-009, ARCHITECTURE section 5.5: the same for a merge that was cut since the look. The reason goes away behind the hold,
+// and this run has ended the remote all the same, as after a fetch of its ledger that failed.
+#[test]
+fn a_merge_that_cannot_be_ended_in_the_hold_ends_the_remote() {
+    let two = plain();
+    let [before, cut] = ["before", "cut"].map(|name| two.b.dir.at(name));
+    let register = two.b.register();
+    crate::copy(&register, &before);
+    let mut machine = two.machine(&two.b);
+    assert_eq!(run_on(&FETCH, &mut machine).status, 0);
+    let requests = machine.locked;
+    drop(machine);
+    crate::copy(&before, &register);
+    let remote = two.b.dir.at("before.git");
+    crate::copy(&two.remote, &remote);
+    assert_eq!(two.run(&two.a, &["purge", SESSION]).status, 0);
+    cuts_a_merge(&two, &two.b);
+    let file = format!("state/purging/{}", key(SESSION).id().as_str());
+    crate::copy(&register, &cut);
+    crate::write(&format!("{cut}/{file}"), b"{\"t\":\"purging\",\"v\":99}");
+    crate::copy(&before, &register);
+    crate::copy(&remote, &two.remote);
+
+    let code = register.clone();
+    let mut machine = at_request(&two, &two.b, requests, move || crate::copy(&cut, &code));
+    // What was fetched is removed at the end of the try.
+    machine.before_git = Some(Box::new(move |args| {
+        if args.contains(&"gc") {
+            let _ = std::fs::remove_file(format!("{register}/{file}"));
+        }
+    }));
+    let ran = run_on(&FETCH, &mut machine);
+    machine.before_git = None;
+    drop(machine);
+    assert_eq!((ran.status, ran.out.as_str()), (2, ""));
+    let why = "origin: incomplete: codex:1 was purged there, and what waits of that deletion";
+    assert!(ran.err.contains(why), "{}", ran.err);
+    assert!(!holds(&two.b, MARKER) && refs_of(&two.b, SESSION).is_empty());
+    // The next one ends it.
+    let said = two.run(&two.b, &FETCH).err;
+    assert!(said.contains("codex:1 was purged at") && !is_cut(&two.b));
 }
 
 // REQ-PRIV-002, REQ-NFR-009, DECISIONS D93: without locks a purge can run whole between the question and the fetch. So nothing is
