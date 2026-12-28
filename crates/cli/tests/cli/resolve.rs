@@ -484,7 +484,8 @@ fn add_many(fixture: &Fixture, count: usize) -> Vec<String> {
     with_change.map(|(_, id)| id.clone()).collect()
 }
 
-const NOT_LOOKED_AT: &str = "Git failed on too many commits, and no more were looked at";
+const NOT_LOOKED_AT: &str = "Git failed 500 times, on 250 commits or more, and no more were looked at; a setting that Git refuses can be the cause";
+const NO_PATCHES: &str = "No candidates were looked for: Git makes no patch of the commits that would be compared. 'git show' of one of them says why.";
 
 // REQ-NFR-005, REQ-NFR-009, ARCHITECTURE section 5.7: one commit that Git cannot compare would take the others with it, or cost a
 // search among all of them.
@@ -600,13 +601,15 @@ fn the_search_ends_when_git_fails_too_often() {
             (ran, asked(&machine, command))
         };
         let all = [&many[..], std::slice::from_ref(&original)].concat();
-        for broken in [&all, &[&all[..], std::slice::from_ref(&copy)].concat()] {
+        let with_copy = [&all[..], std::slice::from_ref(&copy)].concat();
+        for (broken, is_none) in [(&all, false), (&with_copy, true)] {
             let (ran, calls) = run(broken, true);
             let expected = MOST..=MOST * 3 / 2;
             assert!(expected.contains(&calls), "{command}: {calls}");
             assert!(is_incomplete(&ran));
-            // Nobody knows whether Git makes a patch of the rest.
-            assert!(ran.out.contains("\"candidatesNotSearched\":false"));
+            // It says that none was looked for when Git made nothing at all, whatever it would make of the rest.
+            let says = format!("\"candidatesNotSearched\":{is_none}");
+            assert!(ran.out.contains(&says), "{command}");
             assert_eq!(items(&ran, "written"), [format!("trailer {CODEX}")]);
         }
         let (text, _) = run(&all, false);
@@ -629,6 +632,151 @@ fn the_search_ends_when_git_fails_too_often() {
             "{failed} {rest}"
         );
     }
+}
+
+/// `resolve` of HEAD where Git makes nothing: that is said, `--accept-candidates` is refused, and how often Git was asked for
+/// the files and for patches.
+fn refused_everything(fixture: &Fixture) -> [usize; 2] {
+    let mut machine = watched(real(&fixture.code));
+    let ran = run_on(&["resolve", "HEAD"], &mut machine);
+    assert_eq!((ran.status, ran.err.as_str()), (0, ""));
+    assert!(
+        ran.out.ends_with(&format!("\n\n{NO_PATCHES}\n")),
+        "{}",
+        ran.out
+    );
+    let json = fixture.run(&["resolve", "HEAD", "--json"]);
+    assert!(json.out.contains("\"candidatesNotSearched\":true"));
+    let before = fixture.refs();
+    let err = fixture.refused(&["resolve", "HEAD", "--write", "--accept-candidates"]);
+    assert!(err.contains(NO_PATCHES), "{err}");
+    assert_eq!(fixture.refs(), before, "something was written");
+    [FILES, PATCHES].map(|command| asked(&machine, command))
+}
+
+// REQ-NFR-005, REQ-LINEAGE-003, FORMATS section 8, ARCHITECTURE section 5.7: with a setting that Git refuses nothing is looked for,
+// however many commits are linked, and a person hears where to look.
+#[test]
+fn a_refused_setting_is_told_from_damaged_commits() {
+    let (fixture, ..) = fixture();
+    add_many(&fixture, 700);
+    // Git reads these before it looks at a commit.
+    for (key, value) in [
+        ("diff.renameLimit", "bad"),
+        ("diff.wsErrorHighlight", "bad"),
+        ("diff.indentHeuristic", "bad"),
+        ("color.diff.meta", "bad"),
+    ] {
+        git(&fixture.code, &["config", key, value]);
+        let [files, patches] = refused_everything(&fixture);
+        // A failure, and the question whether Git refuses to start. `cat-file` can have said it already.
+        assert!(files <= 2 && patches == 0, "{key}: {files} {patches}");
+        git(&fixture.code, &["config", "--unset", key]);
+    }
+    // And this one when it makes the patch of a file.
+    write(
+        &format!("{}/.git/info/attributes", fixture.code),
+        b"* diff=d\n",
+    );
+    git(&fixture.code, &["config", "diff.d.xfuncname", "("]);
+    let [files, patches] = refused_everything(&fixture);
+    assert_eq!((files, patches), (1, 501));
+}
+
+// REQ-NFR-009, REQ-LINEAGE-003: a damaged commit ends no search: neither one that is linked, wherever it stands, nor the one that
+// is asked about.
+#[test]
+fn one_damaged_commit_is_no_refusal() {
+    let (fixture, original, copy) = fixture();
+    let damaged = change(&fixture, "damaged", "x\n", "Damaged");
+    git(&fixture.code, &["checkout", "-q", "copy"]);
+    fixture.add(vec![linked(&damaged, "codex:x", &["tool-commit"], None)]);
+    for (broken, found) in [(&damaged, 1), (&copy, 0)] {
+        for command in [FILES, PATCHES] {
+            let mut machine = watched(real(&fixture.code));
+            machine.broken = Some((command, [broken.clone()].into()));
+            let ran = run_on(&["resolve", "HEAD", "--json"], &mut machine);
+            assert!(ran.out.contains("\"candidatesNotSearched\":false"));
+            assert!(is_incomplete(&ran));
+            assert_eq!(ran.out.matches(&original).count(), 2 * found, "{command}");
+        }
+    }
+}
+
+// REQ-NFR-009, REQ-LINEAGE-003, ARCHITECTURE section 5.7: a rebase of 1,000 commits, and Git fails on many of them and of their
+// originals. The two have a limit each, and no patch is made of an original when Git made none of its copy.
+#[test]
+fn the_commits_asked_about_use_up_no_limit_of_the_linked_ones() {
+    const BAD: usize = 450;
+    let fixture = Fixture::with_store("sha1");
+    let mut stream = String::new();
+    for branch in ["old", "new"] {
+        stream += &format!("reset refs/heads/{branch}\n");
+        for number in 0..1_000 {
+            let name = if number < BAD { "bad" } else { "good" };
+            stream += &format!(
+                "commit refs/heads/{branch}\ncommitter A <a@example.com> {number} +0000\ndata 3\n{branch}M 644 inline {name}\ndata <<END\n{number}\nEND\n\n"
+            );
+        }
+    }
+    let args = ["fast-import", "--quiet"];
+    crate::plant::git_with(&fixture.code, &args, stream.as_bytes());
+    let [old, new] = ["old", "new"].map(|branch| {
+        let listed = git(&fixture.code, &["rev-list", "--reverse", branch]);
+        Vec::from_iter(listed.lines().map(str::to_string))
+    });
+    let links = old.iter();
+    let links = links.map(|id| linked(id, "codex:old", &["tool-commit"], None));
+    fixture.add(links.collect());
+    // Without a word of Git about the commit it takes two calls to find it, so fewer of these are within the limit.
+    for (command, bad, most_calls) in [(FILES, 200, 900), (PATCHES, BAD, BAD + 1)] {
+        let mut machine = watched(real(&fixture.code));
+        let broken = old[..bad].iter().chain(&new[..bad]);
+        machine.broken = Some((command, broken.cloned().collect()));
+        let ran = run_on(&["resolve", "new~999..new", "--json"], &mut machine);
+        assert_eq!((ran.status, ran.err.as_str()), (0, ""));
+        let json = ran.json();
+        let commits = json.get("commits").unwrap().as_array().unwrap().iter();
+        let found = commits.filter(|one| one.get("candidates") != Some(&Json::Array(Vec::new())));
+        assert_eq!(found.count(), 1_000 - bad, "{command}");
+        let calls = asked(&machine, command);
+        assert!(calls <= most_calls, "{command}: {calls}");
+    }
+}
+
+// REQ-LINEAGE-003, REQ-INST-005, ARCHITECTURE section 5.7: a commit that got its link from its message can be a candidate now, and
+// was none when this run looked.
+#[test]
+fn a_second_run_can_find_more_and_that_is_said() {
+    const SAYS: &str = "\n\nLinks were recorded from messages. Another run can now find these commits as candidates for others.\n";
+    let accept = ["resolve", "copy", "twin", "--write", "--accept-candidates"];
+    let fixture = || {
+        let (fixture, _, copy) = fixture();
+        let twin = change(&fixture, "twin", "x\n", "Twin");
+        (fixture, copy, twin)
+    };
+    let (one, copy, twin) = fixture();
+    let out = one.ok(&accept);
+    assert!(out.ends_with(SAYS), "{out}");
+    // It holds: the commit is the origin of a link then.
+    let out = one.ok(&accept);
+    assert!(
+        out.contains(&format!("candidate {}", &copy[..12])),
+        "{twin} {out}"
+    );
+    // No message gave a link.
+    assert!(!out.contains(SAYS), "{out}");
+    for arguments in [
+        &accept[..4],
+        &accept[..3],
+        &["resolve", "twin", "--write", accept[4]],
+    ] {
+        let (other, ..) = fixture();
+        assert!(!other.ok(arguments).contains(SAYS), "{arguments:?}");
+    }
+    let (other, ..) = fixture();
+    let json = [&accept[..], &["--json"]].concat();
+    assert!(!other.ok(&json).contains("Links were recorded"));
 }
 
 // REQ-NFR-005: Git that refused every patch at the first look is not asked for them again under the lock.

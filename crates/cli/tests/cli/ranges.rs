@@ -52,11 +52,15 @@ fn a_range_with_an_end_that_is_no_commit_is_refused() {
     }
 }
 
-// REQ-NFR-008, REQ-QUERY-001, REQ-INST-005: a name that could be an option for Git names nothing, for every command that takes
+// REQ-NFR-008, REQ-QUERY-001, REQ-INST-005, REQ-FORGE-005, REQ-FORGE-001: a name that could be an option for Git names nothing, for every command that takes
 // one. Git is not given such a name, and nobody is told of a fault of the program.
 #[test]
 fn a_name_that_looks_like_an_option_names_nothing() {
     let fixture = with_link();
+    // `forge` looks for its project first, and asks this host nothing.
+    let url = "https://forge.invalid/group/project.git";
+    git(&fixture.code, &["remote", "add", "origin", url]);
+    git(&fixture.code, &["config", "register.forge", "github"]);
     let before = fixture.everything();
     for name in [
         "-",
@@ -94,6 +98,7 @@ fn a_name_that_looks_like_an_option_names_nothing() {
             &["resolve", "--", name],
             &["resolve", "--write", "--", "HEAD", name],
             &["resolve", "--from", name, "HEAD"],
+            &["forge", "sync", "--", name],
             &["link", "--", name, KEY],
             &["unlink", "--", name, KEY],
         ] {
@@ -117,6 +122,16 @@ fn a_name_that_looks_like_an_option_names_nothing() {
                 "{given:?}"
             );
         }
+        // The name is the number of a request here, and no program is started for it.
+        let mut machine = watched(real(&fixture.code));
+        machine.writes = Writes::Never;
+        let ran = run_on(&["forge", "comment", "--", name], &mut machine);
+        let says = format!(
+            "gitregister: '{name}' is not the number of a pull request. Give the number alone.\n"
+        );
+        assert_eq!((ran.status, ran.err), (2, says));
+        let given = machine.calls.iter().find(|call| call.contains("=x"));
+        assert!(given.is_none(), "{given:?}");
     }
     assert!(fixture.everything() == before, "something was written");
 }

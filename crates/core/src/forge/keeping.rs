@@ -344,6 +344,14 @@ pub struct Sending {
     write: Write,
 }
 
+/// A write that the forge did, with the comment that it was about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Landed {
+    Created(u64),
+    Replaced(u64),
+    Removed(u64),
+}
+
 /// The answer to a write does not show that it was done. Whether it was is not known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NotDone;
@@ -364,19 +372,37 @@ impl Sending {
         &self.decided.made.body
     }
 
-    /// Goes on with the answer of the forge to the write. It counts only when it names the comment, or for a deletion has the
-    /// status for one: a program can end well after a refusal and print no status, which then looks like 200.
-    pub fn answered(self, status: u16, answer: &[u8]) -> Result<Next, NotDone> {
-        let Sending { mut decided, write } = self;
+    /// What the answer of the forge shows to be done. It counts only when it names the comment, or for a deletion has the status
+    /// for one: a program can end well after a refusal and print no status, which then looks like 200.
+    pub fn landed(&self, status: u16, answer: &[u8]) -> Option<Landed> {
         let named = read_comment(answer).ok();
         let named = named.filter(|_| (200..300).contains(&status));
+        match self.write {
+            Write::Create => named.map(Landed::Created),
+            Write::Replace(id) => (named == Some(id)).then_some(Landed::Replaced(id)),
+            Write::Remove(id) => (status == DELETED).then_some(Landed::Removed(id)),
+        }
+    }
+
+    /// Goes on with the answer of the forge to the write.
+    pub fn answered(self, status: u16, answer: &[u8]) -> Result<Next, NotDone> {
+        let landed = self.landed(status, answer);
+        let Sending { mut decided, write } = self;
+        if let Some(landed) = landed {
+            return Ok(match landed {
+                Landed::Created(id) => {
+                    decided.run.created = Some(id);
+                    // It counts also when the next list does not show it yet.
+                    decided.run.look(Own::from([(id, decided.made.body)]))
+                }
+                Landed::Replaced(_) => decided.remove(),
+                Landed::Removed(_) => {
+                    decided.run.deleted = decided.run.deleted.saturating_add(1);
+                    decided.remove()
+                }
+            });
+        }
         match write {
-            Write::Create => {
-                let id = named.ok_or(NotDone)?;
-                decided.run.created = Some(id);
-                // It counts also when the next list does not show it yet.
-                Ok(decided.run.look(Own::from([(id, decided.made.body)])))
-            }
             Write::Replace(id) if status == NOT_THERE => {
                 let was_refused = decided.run.refused.replace(id) == Some(id);
                 Ok(match decided.run.look(Own::new()) {
@@ -384,17 +410,12 @@ impl Sending {
                     next => next,
                 })
             }
-            Write::Replace(id) if named == Some(id) => Ok(decided.remove()),
-            Write::Remove(_) if status == DELETED => {
-                decided.run.deleted = decided.run.deleted.saturating_add(1);
-                Ok(decided.remove())
-            }
             // Somebody else was faster, or a right is missing.
             Write::Remove(_) if status == NOT_THERE => {
                 decided.run.not_there = decided.run.not_there.saturating_add(1);
                 Ok(decided.remove())
             }
-            Write::Replace(_) | Write::Remove(_) => Err(NotDone),
+            Write::Create | Write::Replace(_) | Write::Remove(_) => Err(NotDone),
         }
     }
 
