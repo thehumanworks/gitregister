@@ -11,7 +11,7 @@ use e2e::reading::{
     leave_the_queue_unread, lineage, moving_git, naming, nested, newer, on_each_git, plain, quiet,
     quiet_with, rev_list, with_json,
 };
-use e2e::{Format, Json, Repo, Run, Sandbox, Started, link_record, text, void_record};
+use e2e::{Format, Json, Repo, Run, Sandbox, Started, link_record, next_second, text, void_record};
 
 /// Checks that nothing but tabs in the output could steer a terminal.
 fn is_safe_but_for_tabs(run: &Run) {
@@ -1991,6 +1991,8 @@ fn a_lineage_is_shown_and_repaired_at_every_step() {
         // A person who picks the commit into another worktree of this clone: the hooks saw it, and nothing says who made it.
         repo.git(&["checkout", "-q", "main"]);
         let elsewhere = sandbox.worktree(repo, "elsewhere");
+        // In the second of the agent's commit the picked one would be the same commit, with its link.
+        next_second();
         elsewhere.git_as(&[], &["cherry-pick", &made.work[0]]).ok();
         let local = elsewhere.head();
         repo.settle();
