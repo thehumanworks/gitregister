@@ -14,15 +14,12 @@ use register_kernel::limits::MAX_CANONICAL_BYTES;
 
 use super::{Place, Transport, TransportError, failed};
 use crate::code_commands::{LIST_FROM_BOTH, MEASURE_FROM_BOTH, PACK_FROM_BOTH};
+use crate::store_io::writable::probe;
 use crate::{Host, Limits, Locked, Repo, Store, StoreError};
 
 /// How many bytes of objects go into one pack, unless one object alone is larger. It is well below what the host takes
 /// from a program.
 const BYTES_AT_ONCE: u64 = 64 * 1024 * 1024;
-
-/// The name of the file that is made to see whether the store can be written. It has this name from the start, so that
-/// `git prune` removes it, as every file here that begins with `tmp_`, when a look at the store was ended in between.
-const PROBE: &str = "tmp_gitregister";
 
 /// The name of a transcript in the tree of its snapshot (FORMATS section 4).
 const TRANSCRIPT: &str = "transcript";
@@ -132,19 +129,13 @@ impl<H: Host> Transport<'_, H> {
         ended.ok_or(TransportError::Incomplete { commit, missing })
     }
 
-    /// Whether the store can be written, after a Git that writes to it has failed. That is tried and not read from what Git
-    /// says. A disk that is full can still take an empty file, and is not noticed here.
+    /// Whether the store can be written, after a Git that writes to it has failed.
     fn check_store(&mut self) -> Result<(), TransportError> {
         let objects = format!("{}/objects", self.layout.store());
         let packs = format!("{objects}/pack");
         for directory in [&objects, &packs] {
-            let probe = format!("{directory}/{PROBE}");
-            // One that was left behind would hide that a new one cannot be made.
-            let removed = self.host.remove_file(&probe);
-            // To append makes the file at once under its name, and no directory for it.
-            match removed.and_then(|()| self.host.append(&probe, b"")) {
-                // One that cannot be removed, or that somebody else has removed, was made all the same.
-                Ok(()) => drop(self.host.remove_file(&probe)),
+            match probe(self.host, directory) {
+                Ok(()) => {}
                 // Git makes the one for packs itself, and a store without the other one is none.
                 Err(error) if directory == &packs && error.is_not_found() => {}
                 Err(_) => {

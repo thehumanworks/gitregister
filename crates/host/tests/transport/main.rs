@@ -20,6 +20,8 @@ mod refusals;
 mod remotes;
 mod reports;
 mod settings;
+mod signatures;
+mod signing;
 mod stored;
 #[path = "../support/mod.rs"]
 mod support;

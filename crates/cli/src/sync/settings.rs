@@ -1,9 +1,10 @@
 //! What the configuration says about sharing: `register.<remote>.share`, `.fetch` and `.commits`. Of `.auto` only that it is
-//! there is read.
+//! there is read. What it says about signing comes with it, so that a sync starts no Git more for that.
 
 use std::collections::BTreeMap;
 
 use register_core::event::RemoteName;
+use register_core::sync::sign::{self, SETTINGS, Signing};
 use register_core::sync::{Level, UnknownLevel};
 use register_host::{Host, HostError, Repo};
 
@@ -12,17 +13,16 @@ use crate::config::is_true;
 use crate::machine::Machine;
 use crate::place::still_there;
 
-/// The one read. Of a remote itself only the names of its keys are used, because a URL can hold a password.
-const READ: [&str; 4] = [
-    "config",
-    "--get-regexp",
-    "-z",
-    r"^(register\..*\.(share|fetch|commits|auto)|remote\..*)$",
-];
+/// The keys about remotes in the one read. Of a remote itself only the names of its keys are used, because a URL can hold a
+/// password.
+const REMOTES: &str = r"^(register\..*\.(share|fetch|commits|auto)|remote\..*)$";
 
-/// The settings of the remotes that have any.
+/// The settings of the remotes that have any, and those about signing.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Settings(BTreeMap<String, OfRemote>);
+pub struct Settings {
+    remotes: BTreeMap<String, OfRemote>,
+    pub signing: Signing,
+}
 
 /// What the configuration says about one remote.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,7 +57,9 @@ impl Default for OfRemote {
 impl Settings {
     /// Reads them from the configuration of the repository.
     pub fn read(host: &mut impl Host) -> Result<Settings, HostError> {
-        let output = host.git(Repo::Code, &READ, b"")?;
+        let keys = format!("{REMOTES}|{SETTINGS}");
+        let read = ["config", "--get-regexp", "-z", &keys];
+        let output = host.git(Repo::Code, &read, b"")?;
         match output.status {
             // 1 is for no such key at all.
             0 | 1 => Ok(Settings::from_entries(&output.stdout)),
@@ -102,17 +104,21 @@ impl Settings {
                 _ => {}
             }
         }
-        Settings(all)
+        Settings {
+            remotes: all,
+            signing: sign::Settings::read(printed).signing(),
+        }
     }
 
     /// What is set for a remote.
     pub fn of(&self, remote: &RemoteName) -> OfRemote {
-        self.0.get(remote.as_str()).cloned().unwrap_or_default()
+        let set = self.remotes.get(remote.as_str());
+        set.cloned().unwrap_or_default()
     }
 
     /// The remotes to fetch from, in the order of their names.
     pub fn fetched(&self) -> Vec<RemoteName> {
-        let fetched = self.0.iter().filter(|(_, remote)| remote.fetch);
+        let fetched = self.remotes.iter().filter(|(_, remote)| remote.fetch);
         fetched
             .filter_map(|(name, _)| RemoteName::new(name))
             .collect()
@@ -125,7 +131,7 @@ impl Settings {
     pub fn synced(&self) -> Vec<RemoteName> {
         let is_shared = |remote: &OfRemote| remote.level != Ok(Level::None);
         let synced = self
-            .0
+            .remotes
             .iter()
             .filter(|(_, remote)| remote.fetch || is_shared(remote));
         synced
@@ -193,8 +199,23 @@ pub fn shared_by(host: &mut impl Host, remote: &RemoteName) -> Result<Option<Lef
     }))
 }
 
-/// The level and its file as `git config --get-all` gives them with these options, when the level shares something.
+/// The level and its file as Git gives them with these options, when the level shares something.
 fn shared_in(host: &mut impl Host, options: &[&str]) -> Result<Option<(Level, String)>, HostError> {
+    let Some((value, place)) = last_with_place(host, options)? else {
+        return Ok(None);
+    };
+    let level = Level::parse(&value).ok();
+    let level = level.filter(|level| *level != Level::None);
+    let file = place.strip_prefix("file:").unwrap_or(&place);
+    Ok(level.map(|level| (level, file.to_string())))
+}
+
+/// The value that counts and the place that has it, as `git config --get-all` gives them with these options, among them
+/// `--show-origin` and `-z`. A file has `file:` before its name.
+pub fn last_with_place(
+    host: &mut impl Host,
+    options: &[&str],
+) -> Result<Option<(String, String)>, HostError> {
     let read = [&["config", "--get-all"], options].concat();
     let output = host.git(Repo::Code, &read, b"")?;
     // 1 is for no such key.
@@ -207,13 +228,8 @@ fn shared_in(host: &mut impl Host, options: &[&str]) -> Result<Option<(Level, St
     let printed = String::from_utf8_lossy(&output.stdout);
     // A place and a value for each, and the last one counts.
     let mut parts = printed.split_terminator('\0').rev();
-    let (Some(value), Some(place)) = (parts.next(), parts.next()) else {
-        return Ok(None);
-    };
-    let level = Level::parse(value).ok();
-    let level = level.filter(|level| *level != Level::None);
-    let file = place.strip_prefix("file:").unwrap_or(place);
-    Ok(level.map(|level| (level, file.to_string())))
+    let last = parts.next().zip(parts.next());
+    Ok(last.map(|(value, place)| (value.to_string(), place.to_string())))
 }
 
 /// Sets a key in the configuration of this repository, unless it has the value there: the file is the user's, and other
@@ -272,6 +288,8 @@ fn set_if<M: Machine>(
 
 #[cfg(test)]
 mod tests {
+    use register_core::sync::sign::Required;
+
     use super::*;
 
     fn name(text: &str) -> RemoteName {
@@ -293,11 +311,18 @@ mod tests {
             "register.bad.commits\na b",
             "register.a/b.fetch\ntrue",
             "register.share\nall",
+            // These are no settings of a remote.
+            "register.sign\ntrue",
+            "user.name\nA U Thor",
             "",
         ]
         .join("\0");
         let settings = Settings::from_entries(printed.as_bytes());
-        assert!(!format!("{settings:?}").contains("hunter2"));
+        let shown = format!("{settings:?}");
+        assert!(!shown.contains("hunter2") && !shown.contains("Thor"));
+        assert_eq!(settings.signing.required, Required::Yes);
+        let remotes: Vec<&String> = settings.remotes.keys().collect();
+        assert_eq!(remotes, ["a.b", "a/b", "bad", "off", "origin"]);
         let origin = settings.of(&name("origin"));
         assert!(origin.is_remote && origin.is_ours && origin.fetch);
         assert_eq!(origin.level, Ok(Level::Ledger));

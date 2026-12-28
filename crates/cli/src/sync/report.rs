@@ -96,6 +96,9 @@ fn members(done: &Synced) -> Vec<(String, Json)> {
         ("refs", Json::Array(refs.collect())),
         ("held", Json::Array(done.held.iter().map(held).collect())),
     ]);
+    if done.is_restored_unsigned {
+        more.push(("isRestoredUnsigned", Json::Bool(true)));
+    }
     members.extend(
         more.into_iter()
             .map(|(name, value)| (name.to_string(), value)),

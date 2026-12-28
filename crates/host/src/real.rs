@@ -7,18 +7,19 @@ use std::io::{self, ErrorKind};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use register_core::sync::transport::Operation;
 
+use crate::code_commands::{InOwn, OfSignature};
 use crate::discover::Asked;
 use crate::environment::{Environment, OWN_GIT, git_dir_option, store_options};
 use crate::forge::{self, Bounds};
-use crate::process::{Ended, Lent, capture, capture_into};
+use crate::process::{Ended, Late, Lent, MAX_OUTPUT_BYTES, capture, capture_into};
 use crate::reader::{Question, Readers};
 use crate::{
     EntryKind, HookPlace, Host, HostError, Layout, Listing, Locked, MAX_DIR_ENTRIES, Metadata,
-    Mode, Output, Repo, code_commands, discover, files, store,
+    Mode, Output, PATIENCE, Repo, code_commands, discover, files, store,
 };
 use store::Removal;
 
@@ -39,6 +40,8 @@ pub struct RealHost {
     locks: BTreeMap<String, File>,
     /// The Git that is kept open for questions about objects. It ends with this host.
     readers: Readers,
+    /// How long a Git that waits for a person may take before that is told.
+    patience: Duration,
 }
 
 impl RealHost {
@@ -58,7 +61,13 @@ impl RealHost {
             looked_at: BTreeMap::new(),
             locks: BTreeMap::new(),
             readers: Readers::default(),
+            patience: PATIENCE,
         }
+    }
+
+    /// The same host with another time in the place of [`PATIENCE`], for a test.
+    pub fn with_patience(self, patience: Duration) -> RealHost {
+        RealHost { patience, ..self }
     }
 
     /// The host of this process.
@@ -298,21 +307,41 @@ impl RealHost {
         repo: Repo,
         args: &[&str],
         stdin: &[u8],
+        late: Option<Late<'_>>,
         stdout: &mut Vec<u8>,
     ) -> Result<Ended, HostError> {
         code_commands::check(repo, args)?;
         let transport = code_commands::transport(repo, args);
+        let of_signature = code_commands::of_signature(repo, args);
         let (git, layout) = self.find()?;
         let mut command = Command::new(git);
         let mut lent = Lent::Nothing;
+        let mut printed = None;
         match repo {
             Repo::Code => {
-                match transport {
-                    Some(operation) => {
-                        self.environment
-                            .for_transport(&mut command, operation, &layout);
+                let environment = &self.environment;
+                match (transport, of_signature) {
+                    (Some(operation), _) => {
+                        environment.for_transport(&mut command, operation, &layout);
                     }
-                    None => self.environment.for_code(&mut command),
+                    (None, Some(OfSignature::Make(at, run))) => {
+                        // It is not lent the lock of the store, where it writes nothing: a key can wait for a person.
+                        environment.for_signing(&mut command, &layout.signing_of(run), at);
+                    }
+                    (None, Some(OfSignature::Check)) => {
+                        environment.for_signature_check(&mut command, &layout);
+                    }
+                    (None, None) => environment.for_code(&mut command),
+                }
+                if of_signature.is_some() {
+                    self.require_store(&layout)?;
+                }
+                if let Some(OfSignature::Make(_, run)) = of_signature {
+                    // The program that signs can have the output of this Git, and so can one that it leaves behind.
+                    let path = format!("{}/printed", layout.signing_of(run));
+                    let file = files::create_for_output(Path::new(&path));
+                    lent = Lent::Output(file.map_err(HostError::io("create", &path))?);
+                    printed = Some(path);
                 }
                 if transport.is_some_and(|operation| operation != Operation::Look) {
                     self.require_store(&layout)?;
@@ -330,10 +359,19 @@ impl RealHost {
             }
             Repo::Store => {
                 self.require_store(&layout)?;
-                if code_commands::sees_both(args) {
-                    self.environment.for_store_and_code(&mut command, &layout);
-                } else {
-                    self.environment.for_store(&mut command);
+                let environment = &self.environment;
+                match code_commands::in_own(args) {
+                    Some(InOwn::Copy(run)) => {
+                        let directory = layout.signing_of(run);
+                        environment.for_own(&mut command, &directory, Some(&layout));
+                    }
+                    Some(InOwn::Read(run)) => {
+                        environment.for_own(&mut command, &layout.signing_of(run), None);
+                    }
+                    None if code_commands::sees_both(args) => {
+                        environment.for_store_and_code(&mut command, &layout);
+                    }
+                    None => environment.for_store(&mut command),
                 }
                 command
                     .args(store_options(&layout.store()))
@@ -356,14 +394,34 @@ impl RealHost {
             }
         }
         command.args(args);
-        capture_into(command, "git", stdin, lent, stdout)
+        let ended = capture_into(command, "git", stdin, lent, late, stdout)?;
+        if let Some(path) = printed {
+            *stdout = files::read(Path::new(&path), &path, MAX_OUTPUT_BYTES)?;
+        }
+        Ok(ended)
     }
 }
 
 impl Host for RealHost {
     fn git(&mut self, repo: Repo, args: &[&str], stdin: &[u8]) -> Result<Output, HostError> {
         let mut stdout = Vec::new();
-        let ended = self.git_to(repo, args, stdin, &mut stdout)?;
+        let ended = self.git_to(repo, args, stdin, None, &mut stdout)?;
+        Ok(ended.with(stdout))
+    }
+
+    fn git_with_a_person(
+        &mut self,
+        repo: Repo,
+        args: &[&str],
+        stdin: &[u8],
+        waits: &mut dyn FnMut(),
+    ) -> Result<Output, HostError> {
+        let mut stdout = Vec::new();
+        let late = Late {
+            after: self.patience,
+            tell: waits,
+        };
+        let ended = self.git_to(repo, args, stdin, Some(late), &mut stdout)?;
         Ok(ended.with(stdout))
     }
 
@@ -374,7 +432,7 @@ impl Host for RealHost {
         stdin: &[u8],
         printed: &mut Vec<u8>,
     ) -> Result<i32, HostError> {
-        let ended = self.git_to(repo, args, stdin, printed)?;
+        let ended = self.git_to(repo, args, stdin, None, printed)?;
         Ok(ended.status)
     }
 

@@ -13,6 +13,7 @@ mod races;
 mod restore;
 mod sessions;
 mod shared_with;
+mod signing;
 mod stopped;
 mod went;
 

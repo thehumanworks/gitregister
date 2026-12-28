@@ -478,7 +478,7 @@ What the implementation of the transport found beyond the spike (M4-2a, the same
 **Decision.** ARCHITECTURE §5.5 "Signing" and the `signatures` row of §5.8.
 
 1. *What is signed.* The commit of step 6 and nothing else. A local ledger commit is made by the drain inside other people's commits and must not ask for a passphrase (D15); a merge is local; a session commit has fixed bytes so that two machines make the same one (FORMATS §4), which a signature would end. The published commit is the one that others fetch, and its tree holds every record that was published before it, so one signature covers what a remote's ledger says at that point.
-2. *Who signs.* The user's Git with the user's configuration. gitregister starts `git commit-tree -S` in the code repository, as it does for transport, with the store as object directory. Reading the signing settings and starting `gpg` or `ssh-keygen` itself would be a second implementation of what Git does, and would be wrong for every setup that Git learns later.
+2. *Who signs.* The user's Git with the user's configuration. gitregister starts `git commit-tree -S` in the code repository, as it does for transport, with a directory of the run's own as object directory (D99, which replaces "with the store as object directory"). Reading the signing settings and starting `gpg` or `ssh-keygen` itself would be a second implementation of what Git does, and would be wrong for every setup that Git learns later.
 3. *The identity stays `gitregister`.* A ledger commit names no person (REQ-PRIV-005 is about records, but a name and an address in every published commit would be personal data that nobody asked to share). Git's verification does not compare the committer with the key (OpenPGP checks the signature and the trust in the key; SSH finds the principal by the key in the allowed-signers file). A forge's "verified" mark does compare them, but no forge shows `refs/register/`. The cost: the default key of OpenPGP is found by the committer's name, so gitregister passes the key that Git would have used for the user (`user.signingkey`, else the user's name and address).
 4. *A commit that cannot be signed is not published,* and the failure is remembered for the remote like a refusal: a background sync that fails at every push, or opens a passphrase window at every push, is worse than one line in `status`. A `sync` by hand tries again.
 5. *`verify` checks what was published, with the user's trust.* The commits with one parent in a remote's ledger history are exactly the published ones. Which signers count is Git's and the user's decision (keyring, allowed-signers file), not gitregister's: there is no list of keys in the register. A team that wants to enforce it runs `verify --require-signed` where it decides (CI, or before a release).
@@ -1293,7 +1293,25 @@ Whether the step is right without locks beside a writer is the model's to say (r
 
 **What it costs.** Nobody who only reads looks at the last pass. The gate, the property tests that carry the model's promises, the trial by hand and the architect's own reading of the diff are what is left there. The closing review of a milestone by a second model (ROADMAP) is not changed by this.
 
-## D99. (kept for signing outside the lock, `M4-3`: the text comes with its landing)
+## D99. A key is asked without the lock, in a directory of the run's own (2026-12-28) — refines D47 point 2
+
+**Decision.** ARCHITECTURE §5.5 "Signing", by the rules that the model `Signing` found (packet M4-3, "After the model of signing"). The user's Git signs without `lock`, with its own copies of the tree and the parent, and gitregister brings the commit into the store itself, with `lock`. Rules 3 and 11, about the automatic sync, come with M4-5b.
+
+**Why.** A key can wait for a person as long as it likes. With `lock` held, every other command of the clone is refused meanwhile. Without `lock` and in the store, a writer that takes leftovers away can take the file that Git is about to name. Git then ends as it does when the key says no, and no program can tell the two apart (23 of 300 signings under a sweep in a tight loop with Git 2.56.1, 17 of 300 with 2.34.8). D31 ("whoever writes to the store holds its lock") stays without an exception.
+
+**Alternatives**, each with the promise that fails and the number of states in the trace:
+
+| | Design | What fails |
+|---|---|---|
+| A | with the lock in hand | every other command is refused as long as the key waits (4); another run waits for ever (8) |
+| B | without the lock, into the store | `unsigned` is remembered for a sweep (9); a purge finds something in the store and denies that it is finished (9) |
+| B and one rule more | a failure is not the key's when somebody swept meanwhile | a real No after any drain is asked again (7); the purge stays denied (9) |
+| C with the store as alternate | the run's own directory, Git finds tree and parent in the store | the tree was gone when Git started, and another sync makes it again before the run asks: `unsigned` is remembered (9) |
+| **C with its own copies** | **as decided** | **nothing** |
+
+Another last look (whether all that the commit adds may still go, and not whether the ledger is the same) would cost fewer signatures when a drain adds something meanwhile. It changes the look before every push, and was left.
+
+**What it costs.** Five commands of Git more for each signed commit (20 to 35 ms in two trials), none when nothing is signed. A signature is lost when the lock stays busy after it.
 
 ## D100. Small decisions from the hardening list (2026-12-28)
 

@@ -1,5 +1,6 @@
 //! A `sync` that ends anywhere and the next one (REQ-SYNC-005, REQ-STORE-007), and a connection that is cut.
 
+use super::signing::signer::{Signer, no_directory};
 use super::*;
 use crate::copy;
 use crate::disturbed::Fault;
@@ -12,13 +13,14 @@ fn content(repository: &str) -> String {
 }
 
 /// Whatever call of a run is the last one or fails, the remote has no transcript without the ledger that describes it, and
-/// the next run leaves both sides as a run without a fault does.
-fn interrupt(fault: Fault) {
+/// the next run leaves both sides as a run without a fault does. When commits are to be signed, no other one is there.
+fn interrupt(fault: Fault, signs: bool) {
     let two = Two::sharing("all", gits()[0].clone());
     two.b.did("codex:9", "theirs", 1, "HEAD");
     two.sync(&two.b, &[], 0);
     two.a.did("codex:1", "one", 1, "HEAD");
     two.a.did("codex:2", "two", 1, "HEAD");
+    let signer = signs.then(|| Signer::of(&two.a));
     let register = two.a.register();
     let saved = [
         (register.clone(), two.a.dir.at("saved")),
@@ -59,6 +61,11 @@ fn interrupt(fault: Fault) {
         drop(machine);
         let there = two.records_on_remote().len();
         let transcripts = two.refs().len() - 1;
+        if let Some(signer) = &signer
+            && content(&two.remote) != start
+        {
+            two.is_signed_well(signer, &two.published()[0]);
+        }
         assert!(
             transcripts == 1 || there == 6,
             "{at}: {there} {transcripts}"
@@ -68,6 +75,10 @@ fn interrupt(fault: Fault) {
         let now = (content(&two.remote), content(&two.a.store()));
         assert_eq!(now, expected, "{fault:?} at {at}: {one:?}");
         assert_eq!((two.a.kept(), two.a.error()), (two.refs(), None), "{at}");
+        if let Some(signer) = &signer {
+            two.is_signed_well(signer, &two.published()[0]);
+        }
+        assert!(no_directory(&two.a), "{at}");
     }
     assert!(lost_answers > 0);
 }
@@ -75,13 +86,25 @@ fn interrupt(fault: Fault) {
 // REQ-SYNC-005, REQ-STORE-007
 #[test]
 fn a_sync_that_ends_anywhere_is_completed_by_the_next_one() {
-    interrupt(Fault::EndsAfter);
+    interrupt(Fault::EndsAfter, false);
 }
 
 // REQ-SYNC-005, REQ-STORE-007
 #[test]
 fn a_sync_in_which_one_call_fails_is_completed_by_the_next_one() {
-    interrupt(Fault::Fails);
+    interrupt(Fault::Fails, false);
+}
+
+// REQ-SYNC-005, REQ-LEDGER-004, model: Signing (NothingUnsignedLands, NothingStaysOfAKilledRun): the same with a key.
+#[test]
+fn a_signed_sync_that_ends_anywhere_is_completed_by_the_next_one() {
+    interrupt(Fault::EndsAfter, true);
+}
+
+// REQ-SYNC-005, REQ-LEDGER-004
+#[test]
+fn a_signed_sync_in_which_one_call_fails_is_completed_by_the_next_one() {
+    interrupt(Fault::Fails, true);
 }
 
 // REQ-SYNC-005, REQ-SYNC-006: a connection that is cut while the ledger comes is remembered as the one thing that the

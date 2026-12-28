@@ -4,7 +4,8 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::unix::process::ExitStatusExt;
 use std::process::{Child, Command, Stdio};
-use std::thread::{Builder, JoinHandle};
+use std::thread::{Builder, JoinHandle, sleep};
+use std::time::{Duration, Instant};
 
 use crate::{HostError, Output};
 
@@ -22,11 +23,20 @@ const SIGPIPE: i32 = 13;
 /// The exit status that a shell gives for a program that this signal ended.
 const LOST_ITS_READER: i32 = 128 + SIGPIPE;
 
+/// How often it is asked whether a program has ended that can wait for a person.
+const STEP: Duration = Duration::from_millis(5);
+
+/// What to do once when a program is still at work after some time.
+pub(crate) struct Late<'a> {
+    pub(crate) after: Duration,
+    pub(crate) tell: &'a mut dyn FnMut(),
+}
+
 /// Runs `command` with `stdin` as its input and gives what it wrote. When there is no answer the program
 /// is ended before this returns.
 pub(crate) fn capture(command: Command, program: &str, stdin: &[u8]) -> Result<Output, HostError> {
     let mut stdout = Vec::new();
-    let ended = capture_into(command, program, stdin, Lent::Nothing, &mut stdout)?;
+    let ended = capture_into(command, program, stdin, Lent::Nothing, None, &mut stdout)?;
     Ok(ended.with(stdout))
 }
 
@@ -53,14 +63,18 @@ pub(crate) enum Lent {
     Input(File),
     /// As its standard error. What the program writes there is lost.
     Errors(File),
+    /// As its standard output. What the program writes there is in the file, and nobody waits for others that have it too.
+    Output(File),
 }
 
-/// The same for a program that is lent a file, and what it writes takes the place of what is in `stdout`.
+/// The same for a program that is lent a file or can wait for a person, and what it writes takes the place of what is in
+/// `stdout`.
 pub(crate) fn capture_into(
     mut command: Command,
     program: &str,
     stdin: &[u8],
     lent: Lent,
+    late: Option<Late<'_>>,
     stdout: &mut Vec<u8>,
 ) -> Result<Ended, HostError> {
     stdout.clear();
@@ -69,18 +83,19 @@ pub(crate) fn capture_into(
     } else {
         Stdio::piped()
     };
-    let (input, stderr) = match lent {
-        Lent::Nothing => (given, Stdio::piped()),
-        Lent::Input(file) => (Stdio::from(file), Stdio::piped()),
-        Lent::Errors(file) => (given, Stdio::from(file)),
+    let (input, output, errors) = match lent {
+        Lent::Nothing => (given, Stdio::piped(), Stdio::piped()),
+        Lent::Input(file) => (Stdio::from(file), Stdio::piped(), Stdio::piped()),
+        Lent::Errors(file) => (given, Stdio::piped(), Stdio::from(file)),
+        Lent::Output(file) => (given, Stdio::from(file), Stdio::piped()),
     };
     let mut child = command
         .stdin(input)
-        .stdout(Stdio::piped())
-        .stderr(stderr)
+        .stdout(output)
+        .stderr(errors)
         .spawn()
         .map_err(HostError::io("start", program))?;
-    let ended = converse(&mut child, program, stdin, stdout);
+    let ended = converse(&mut child, program, stdin, late, stdout);
     if ended.is_err() {
         // It may have ended already; then there is nothing to do.
         let _ = child.kill();
@@ -95,6 +110,7 @@ fn converse(
     child: &mut Child,
     program: &str,
     stdin: &[u8],
+    late: Option<Late<'_>>,
     stdout: &mut Vec<u8>,
 ) -> Result<Ended, HostError> {
     let failed = |operation| HostError::io(operation, program);
@@ -111,6 +127,9 @@ fn converse(
         None => None,
     };
 
+    if let Some(late) = late {
+        tell_when_late(child, late).map_err(failed("wait for"))?;
+    }
     if let Some(pipe) = child.stdout.take() {
         pipe.take(MAX_OUTPUT_BYTES.saturating_add(1))
             .read_to_end(stdout)
@@ -147,6 +166,24 @@ fn converse(
     })
 }
 
+/// Waits for the end of `child`, but no longer than until it is late, which is told then. Nothing is told of one that has
+/// ended.
+fn tell_when_late(child: &mut Child, late: Late<'_>) -> io::Result<()> {
+    let start = Instant::now();
+    loop {
+        // The time is taken first: whoever is late is asked once more whether it has ended.
+        let left = late.after.saturating_sub(start.elapsed());
+        if child.try_wait()?.is_some() {
+            return Ok(());
+        }
+        if left.is_zero() {
+            (late.tell)();
+            return Ok(());
+        }
+        sleep(left.min(STEP));
+    }
+}
+
 /// The start of what `pipe` gives. The rest is read and dropped, so that the program is not stopped.
 fn read_start(mut pipe: impl Read) -> io::Result<Vec<u8>> {
     let mut start = Vec::new();
@@ -171,5 +208,35 @@ fn finish<T: Default>(job: Option<Job<T>>) -> io::Result<T> {
             .join()
             .unwrap_or_else(|_| Err(io::ErrorKind::Other.into())),
         None => Ok(T::default()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // REQ-LEDGER-004: it is told of a program at work, once, and never of one that has ended, however late that was.
+    #[test]
+    fn only_a_program_at_work_is_late() {
+        let count = |child: &mut Child, after| {
+            let mut told = 0;
+            let tell = &mut || told += 1;
+            tell_when_late(child, Late { after, tell }).unwrap();
+            told
+        };
+        let start = |program: &str| {
+            let mut command = Command::new(program);
+            command.stdin(Stdio::piped()).stdout(Stdio::null());
+            command.spawn().unwrap()
+        };
+        // It ends with its input.
+        let mut child = start("cat");
+        assert_eq!(count(&mut child, Duration::ZERO), 1);
+        assert_eq!(count(&mut child, STEP * 3), 1);
+        drop(child.stdin.take());
+        let hour = Duration::from_secs(3600);
+        assert_eq!(count(&mut child, hour), 0);
+        assert_eq!(count(&mut child, Duration::ZERO), 0);
+        assert!(child.wait().unwrap().success());
     }
 }
