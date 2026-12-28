@@ -672,3 +672,9 @@ The script and both outputs are `trial.sh`, `trial-new.txt` and `trial-old.txt` 
 - **`scripts/remote` can test an old build.** It keeps the times of files. A file edited here while a run there is still to compile looks older than that run's build, so the next run may not compile it. I believe this is why `the_line_about_an_older_state_comes_first` failed once on Linux; I did not prove it.
 - `verify` still counts `sessionsWithoutTranscript` by the clone's own refs only, so its number can differ from that of `status` after a `--fetch`.
 - The viewer's API gives the document of `transcript --json`, so an older state goes out there with `current: false`.
+
+## Joined with `main` (the lead, 2026-12-28, after `purge` landed)
+
+`main` holds `purge` as one commit (`518c086`); this branch held the purge thread's commits, so the two were joined with that thread's last commit (`808b5fa`) as the merge base. Only texts differed, and the merge had no conflict. The code is the same as at the commit before it (`db5d277`).
+
+On that code, on Linux: `scripts/gate fast` passed; the whole `e2e` package with the built binary passed, 508 of 508, with `GITREGISTER_TEST_OLD_GIT` as the dev shell sets it; `nix build` passed. A trial by hand with the built binary, with Git 2.56.1 and 2.34.8: record and share in one clone; `fetch`, `transcript --fetch`, `sync` and `verify` in a second one; `purge` in the first; `fetch` and `transcript --fetch` in the second, which say that the session was purged. No file of the three repositories had the word of the transcript afterwards. The bare remote still had it in objects that no ref leads to, until Git there removes them, which ARCHITECTURE §5.6 says that nobody can guarantee.
