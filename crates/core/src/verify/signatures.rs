@@ -7,6 +7,176 @@ use super::{MAX_PROBLEMS, Outcome, Reason};
 use crate::check::{History, RemoteLedger, Signature};
 use crate::ids::CommitId;
 
+/// A commit of a published ledger.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    pub commit: CommitId,
+    pub parents: Vec<CommitId>,
+    /// Whether it has a signature, good or bad.
+    pub is_signed: bool,
+}
+
+/// The published ledgers, each with all of its history.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Published {
+    pub ledgers: Vec<RemoteLedger>,
+    /// The commits that an earlier check accepted. Git was not asked about them again, and they stand as accepted.
+    pub accepted_earlier: BTreeSet<CommitId>,
+    /// How the unsigned commits lie in the ledger of each remote that does not leave out all of them.
+    pub unsigned: Vec<(String, Unsigned)>,
+}
+
+/// How the commits without a signature lie in a ledger, without those that are left out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unsigned {
+    /// They end with this commit, and neither it nor any commit before it has a signature.
+    Beginning(CommitId),
+    /// A commit before this one has a signature.
+    AfterSigned(CommitId),
+    /// The user names a commit up to which this ledger needs no signature. This one is neither that commit nor before it, and no
+    /// commit before it has a signature.
+    NotLeftOut(CommitId),
+}
+
+/// The remote whose `signedFrom` names no commit of its ledger, so that nothing was judged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotInLedger(pub String);
+
+impl Published {
+    /// Judges every commit of the ledgers, of which one that was not listed whole has no commits here. `from` has for a remote
+    /// the commit that its `signedFrom` names: this one and all before it need no signature in the ledger of that remote.
+    ///
+    /// `ask` asks Git, once for each commit that has a signature, that some remote does not leave out and that is not in
+    /// `accepted_earlier`.
+    pub fn judge<E>(
+        listed: &[(String, Option<Vec<Listed>>)],
+        from: &BTreeMap<String, CommitId>,
+        accepted_earlier: BTreeSet<CommitId>,
+        mut ask: impl FnMut(&CommitId) -> Result<Signature, E>,
+    ) -> Result<Result<Published, NotInLedger>, E> {
+        // Before anything is judged.
+        let mut histories = Vec::with_capacity(listed.len());
+        for (remote, commits) in listed {
+            let left_out = match (commits, from.get(remote)) {
+                (Some(commits), Some(from)) => match up_to(commits, from) {
+                    Some(left_out) => left_out,
+                    None => return Ok(Err(NotInLedger(remote.clone()))),
+                },
+                _ => BTreeSet::new(),
+            };
+            histories.push((remote, commits, left_out));
+        }
+        let mut known: BTreeMap<&CommitId, Signature> = BTreeMap::new();
+        let mut ledgers = Vec::with_capacity(listed.len());
+        let mut unsigned = Vec::new();
+        for (remote, commits, left_out) in histories {
+            let mut history = History::NotRead;
+            if let Some(commits) = commits {
+                let mut judged = Vec::with_capacity(commits.len());
+                for Listed {
+                    commit, is_signed, ..
+                } in commits
+                {
+                    let signature = match known.get(commit) {
+                        _ if left_out.contains(commit) => Signature::LeftOut,
+                        _ if accepted_earlier.contains(commit) => Signature::Accepted,
+                        Some(signature) => *signature,
+                        None if *is_signed => ask(commit)?,
+                        None => Signature::NotSigned,
+                    };
+                    // Another remote may not leave it out.
+                    if signature != Signature::LeftOut {
+                        known.insert(commit, signature);
+                    }
+                    judged.push((commit.clone(), signature));
+                }
+                history = History::Whole(judged);
+                let how = Unsigned::of(commits, &left_out);
+                unsigned.extend(how.map(|how| (remote.clone(), how)));
+            }
+            ledgers.push(RemoteLedger {
+                remote: remote.clone(),
+                history,
+            });
+        }
+        Ok(Ok(Published {
+            ledgers,
+            accepted_earlier,
+            unsigned,
+        }))
+    }
+}
+
+impl Unsigned {
+    /// None when no commit is without a signature, and when no one commit ends those that are.
+    fn of(commits: &[Listed], left_out: &BTreeSet<&CommitId>) -> Option<Unsigned> {
+        let unsigned: Vec<&CommitId> = commits
+            .iter()
+            .filter(|one| !one.is_signed && !left_out.contains(&one.commit))
+            .map(|one| &one.commit)
+            .collect();
+        if unsigned.is_empty() {
+            return None;
+        }
+        let mut children: Lines<'_> = BTreeMap::new();
+        for one in commits {
+            for parent in &one.parents {
+                children.entry(parent).or_default().push(&one.commit);
+            }
+        }
+        let signed = commits.iter().filter(|one| one.is_signed);
+        let after = reached(&children, signed.map(|one| &one.commit).collect());
+        if let Some(found) = unsigned.iter().find(|commit| after.contains(*commit)) {
+            return Some(Unsigned::AfterSigned((*found).clone()));
+        }
+        // The commit that is named is left out itself, so without one the user has named none.
+        if !left_out.is_empty() {
+            return unsigned
+                .first()
+                .map(|first| Unsigned::NotLeftOut((*first).clone()));
+        }
+        // No signature came before any of them, so all of these are unsigned.
+        let all = reached(&parents_of(commits), unsigned.clone());
+        let is_last = |commit: &&&CommitId| {
+            let mut children = children.get(**commit).into_iter().flatten();
+            !children.any(|child| all.contains(child))
+        };
+        let mut last = unsigned.iter().filter(is_last);
+        match (last.next(), last.next()) {
+            (Some(last), None) => Some(Unsigned::Beginning((*last).clone())),
+            _ => None,
+        }
+    }
+}
+
+/// The parents of each commit, or its children.
+type Lines<'l> = BTreeMap<&'l CommitId, Vec<&'l CommitId>>;
+
+fn parents_of(commits: &[Listed]) -> Lines<'_> {
+    let commits = commits.iter();
+    commits
+        .map(|one| (&one.commit, one.parents.iter().collect()))
+        .collect()
+}
+
+/// These commits and all to which the lines lead from them.
+fn reached<'l>(lines: &Lines<'l>, mut open: Vec<&'l CommitId>) -> BTreeSet<&'l CommitId> {
+    let mut reached = BTreeSet::new();
+    // Each commit adds its lines once.
+    while let Some(commit) = open.pop() {
+        if reached.insert(commit) {
+            open.extend(lines.get(commit).into_iter().flatten().copied());
+        }
+    }
+    reached
+}
+
+/// This commit of a history and all before it, or none when the history does not have it.
+fn up_to<'l>(commits: &'l [Listed], last: &CommitId) -> Option<BTreeSet<&'l CommitId>> {
+    let last = commits.iter().find(|one| one.commit == *last)?;
+    Some(reached(&parents_of(commits), vec![&last.commit]))
+}
+
 /// Why the signature of a published commit is not accepted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unproven {
@@ -34,7 +204,7 @@ impl fmt::Display for Unproven {
 pub struct Failing {
     pub commit: CommitId,
     pub why: Unproven,
-    /// The remotes whose ledger has it. The names can be any text.
+    /// The remotes whose ledger has it and does not leave it out. The names can be any text.
     pub remotes: Vec<String>,
 }
 
@@ -48,6 +218,7 @@ pub struct Signatures {
     unsigned: u64,
     refused: u64,
     unverified: u64,
+    left_out: u64,
     failing: Vec<Failing>,
     not_read: Vec<String>,
 }
@@ -70,6 +241,8 @@ impl Signatures {
         }
         // Two remotes can have the same commit. The place of one that is not accepted, or none for the others.
         let mut seen: BTreeMap<&CommitId, Option<usize>> = BTreeMap::new();
+        // With a remote that leaves it out. Another one may not.
+        let mut left_out: BTreeMap<&CommitId, &str> = BTreeMap::new();
         for ledger in ledgers {
             // The copy of a ledger has a commit at least, so an empty list is no whole one.
             let commits = match &ledger.history {
@@ -80,6 +253,10 @@ impl Signatures {
                 }
             };
             for (commit, signature) in commits {
+                if *signature == Signature::LeftOut {
+                    left_out.insert(commit, &ledger.remote);
+                    continue;
+                }
                 if let Some(place) = seen.get(commit) {
                     let failing = place.and_then(|place| report.failing.get_mut(place));
                     if let Some(failing) = failing {
@@ -89,6 +266,11 @@ impl Signatures {
                 }
                 let place = report.add(commit, *signature, earlier, &ledger.remote);
                 seen.insert(commit, place);
+            }
+        }
+        for (commit, remote) in left_out {
+            if !seen.contains_key(commit) {
+                report.add(commit, Signature::LeftOut, earlier, remote);
             }
         }
         report
@@ -103,6 +285,7 @@ impl Signatures {
         remote: &str,
     ) -> Option<usize> {
         let (count, why) = match signature {
+            Signature::LeftOut => (&mut self.left_out, None),
             Signature::Accepted if earlier.contains(commit) => (&mut self.accepted_earlier, None),
             Signature::Accepted => (&mut self.accepted, None),
             Signature::NotSigned => (&mut self.unsigned, Some(Unproven::NotSigned)),
@@ -176,6 +359,11 @@ impl Signatures {
     /// How many commits an earlier check accepted, and this one did not look at.
     pub fn accepted_earlier(&self) -> u64 {
         self.accepted_earlier
+    }
+
+    /// How many commits need no signature, because every remote whose ledger has them leaves them out.
+    pub fn left_out(&self) -> u64 {
+        self.left_out
     }
 
     /// The commits without an accepted signature, at most [`MAX_PROBLEMS`], in the order of the histories.

@@ -1,22 +1,30 @@
 //! Reading the ledger: all of it, or the directories of some commits and sessions.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::mpsc::sync_channel;
+use std::thread::{self, Builder};
 
 use register_core::ids::{CommitId, SessionId};
-use register_core::ledger::{Content, Leaf, Ledger, MODE_FILE, TreeError, TreeProblem};
+use register_core::ledger::{Content, Files, Leaf, Ledger, MODE_FILE, TreeError, TreeProblem};
 use register_kernel::limits::MAX_CANONICAL_BYTES;
 use register_kernel::names::{self, FORMAT_PATH, LEDGER_FORMAT, LEDGER_REF, LedgerPath};
 
 use super::objects::{
-    CAT_FILE, LS_TREE, MODE_TREE, Object, TreeEntry, TreeFile, check_commit, listed, read_tree,
-    tree_of, unexpected,
+    CAT_FILE, LS_TREE, MODE_TREE, Object, TreeEntry, TreeFile, check_commit, contents_in, listed,
+    read_tree, tree_of, unexpected,
 };
 use super::refs::damaged;
 use super::{Damage, ObjectKind, Store, StoreError};
-use crate::Host;
+use crate::{Host, HostError};
 
 /// The class directories that this version knows (FORMATS section 3).
 const KNOWN_CLASSES: [&str; 4] = ["links", "sessions", "tombstones", "voids"];
+
+/// How many records Git is asked for at once. They have at most 64 MiB, because one has at most 64 KiB.
+const RECORDS_AT_ONCE: usize = 1024;
+
+/// How many answers of Git may wait until they are checked.
+const PARTS_WAITING: usize = 2;
 
 /// Some of the records of a ledger. For the commits and sessions that were asked for it answers like the whole ledger;
 /// about others it says nothing.
@@ -263,33 +271,75 @@ impl<H: Host> Store<'_, H> {
             let commit = commit.clone();
             StoreError::Ledger { commit, error }
         };
+        let mut found = Files::with_capacity(files.len());
         let mut paths = Vec::with_capacity(files.len());
-        let mut wanted = Vec::new();
+        let mut wanted = Vec::with_capacity(files.len());
         for file in &files {
             let path = std::str::from_utf8(&file.path).map_err(|_| {
                 let path = String::from_utf8_lossy(&file.path).into_owned();
                 let problem = TreeProblem::Shape;
                 refuse(TreeError { path, problem })
             })?;
-            let blob = readable(path, file, MAX_CANONICAL_BYTES as u64)?;
-            paths.push((path, file.mode, blob.is_some()));
-            wanted.extend(blob);
+            match readable(path, file, MAX_CANONICAL_BYTES as u64)? {
+                Some(blob) => {
+                    paths.push(path);
+                    wanted.push(blob);
+                }
+                None => found.add(&Leaf {
+                    path,
+                    mode: file.mode,
+                    content: NOT_READ,
+                }),
+            }
         }
         self.check_bytes(commit, wanted.iter().map(|blob| blob.size))?;
-        let mut contents = self.load(&wanted)?.into_iter();
-        let contents: Vec<Option<Vec<u8>>> = paths
-            .iter()
-            .map(|(_, _, is_read)| if *is_read { contents.next() } else { None })
-            .collect();
-        let leaves = paths
-            .iter()
-            .zip(&contents)
-            .map(|((path, mode, _), content)| Leaf {
-                path,
-                mode: *mode,
-                content: content.as_deref().map_or(NOT_READ, Content::Bytes),
-            });
-        Ledger::read(leaves).map_err(refuse)
+        if wanted.len() <= RECORDS_AT_ONCE {
+            let printed = match wanted.as_slice() {
+                [] => Vec::new(),
+                wanted => self.print(wanted)?,
+            };
+            add_records(&mut found, &printed, &wanted, &paths)?;
+        } else {
+            found = self.add_many(found, &wanted, &paths)?;
+        }
+        found.ledger().map_err(refuse)
+    }
+
+    /// Adds many records. Git takes about as long to print them as the core takes to check them, so another thread checks
+    /// them while Git prints the next ones.
+    fn add_many(
+        &mut self,
+        mut files: Files,
+        blobs: &[Object],
+        paths: &[&str],
+    ) -> Result<Files, StoreError> {
+        thread::scope(|scope| {
+            let (sender, printed) = sync_channel::<(Vec<u8>, &[Object], &[&str])>(PARTS_WAITING);
+            let checker = Builder::new()
+                .spawn_scoped(scope, move || {
+                    for (printed, blobs, paths) in printed {
+                        add_records(&mut files, &printed, blobs, paths)?;
+                    }
+                    Ok(files)
+                })
+                .map_err(HostError::io("start a thread for", "the ledger"))?;
+            let paths = paths.chunks(RECORDS_AT_ONCE);
+            let parts = blobs.chunks(RECORDS_AT_ONCE).zip(paths);
+            // It owns the sender, so the checker comes to its end when this does.
+            let ask = move || {
+                for (blobs, paths) in parts {
+                    if sender.send((self.print(blobs)?, blobs, paths)).is_err() {
+                        break;
+                    }
+                }
+                Ok(())
+            };
+            let asked: Result<(), StoreError> = ask();
+            // The checker ends early only with an error. It has looked at everything that came before a question that
+            // failed, so its error is the first one.
+            let checked = checker.join().unwrap_or(Err(unexpected(CAT_FILE)));
+            checked.and_then(|files| asked.map(|()| files))
+        })
     }
 
     /// Refuses to read more bytes than a ledger may have.
@@ -305,6 +355,23 @@ impl<H: Host> Store<'_, H> {
         }
         Ok(())
     }
+}
+
+/// Adds the records at `paths`, whose content is in what Git printed for `blobs`.
+fn add_records(
+    files: &mut Files,
+    printed: &[u8],
+    blobs: &[Object],
+    paths: &[&str],
+) -> Result<(), StoreError> {
+    for (path, content) in paths.iter().zip(contents_in(printed, blobs)) {
+        files.add(&Leaf {
+            path,
+            mode: MODE_FILE,
+            content: Content::Bytes(content?),
+        });
+    }
+    Ok(())
 }
 
 /// Stands for content that was not read. The core refuses such a file by its mode or because it is large.

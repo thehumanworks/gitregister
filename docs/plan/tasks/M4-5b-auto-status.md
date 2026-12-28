@@ -59,3 +59,5 @@ Must not change: the other hooks, the drain, transport, formats, `docs/**` other
 ## Out of scope
 
 A daemon, a schedule, retries with a delay, publishing from any other hook.
+
+**Added 2026-12-28 (model `AutoSync`, DECISIONS D103).** Build rules 1 to 14 of `docs/plan/reports/MODEL-auto-sync.md`, with `rounds` for rule 11 of D99, and the changes to the code of M4-3 that the report lists; where this packet says otherwise about rules 3 and 11, the report and ARCHITECTURE §5.5 count. The nine properties named in `verification/models/README.md` get property tests. The way to find the pushing Git (rule 1) was tried on Linux only: on macOS ask `ps`, and say that it was not tried.

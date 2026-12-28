@@ -165,7 +165,7 @@ fn an_unknown_command_or_option_is_refused_with_the_nearest_name() {
     let sandbox = Sandbox::new();
     let repo = sandbox.registered("code");
     let cases: [(&[&str], &str); 7] = [
-        (&["statsu"], "status"),
+        (&["statsu"], "stats"),
         (&["docter"], "doctor"),
         (&["imprt", "x"], "import"),
         (&["status", "--jsno"], "--json"),

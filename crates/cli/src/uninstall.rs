@@ -66,6 +66,7 @@ fn uninstall(machine: &mut impl Machine, asked: &Asked, program: &str) -> Result
         (why_left.is_some() && state.has_shared_lines()) || state.has_call_by_hand();
     let mut has_failed = steps.iter().any(Step::has_failed);
     let mut lines = section("Git hooks:", "No Git hook of gitregister is here.", &steps);
+    lines.extend(where_git_looks(&state, &steps));
     let has_register = lock.is_some();
     let lock = match asked.delete_data {
         true => lock,
@@ -108,6 +109,42 @@ fn uninstall(machine: &mut impl Machine, asked: &Asked, program: &str) -> Result
         status,
         ..Answer::done(lines.iter().map(|line| Safe::escape(line)).collect())
     })
+}
+
+/// Where Git looks for hooks today, when that is not where `init` had put the files that went: somebody set `core.hooksPath`
+/// after it.
+fn where_git_looks(state: &State, steps: &[Step]) -> Option<String> {
+    let hooks_path = state.hooks_path.as_ref()?;
+    let is_gone = |step: &Step| matches!(step.done, Done::Removed | Done::Deleted);
+    let is_in = |directory: &str, step: &Step| {
+        let path = step.path.as_deref().and_then(|path| path.rsplit_once('/'));
+        path.is_some_and(|(of, _)| of == directory.trim_end_matches('/'))
+    };
+    let mut steps_of_own = steps.iter().filter(|step| is_in(&state.own.path, step));
+    if !steps_of_own.any(is_gone) {
+        return None;
+    }
+    let Some(directory) = &hooks_path.directory else {
+        return Some(format!(
+            "  core.hooksPath is {:?} today, which leads nowhere from here.",
+            hooks_path.value
+        ));
+    };
+    let there: Vec<&Step> = steps
+        .iter()
+        .filter(|step| is_in(&directory.path, step))
+        .collect();
+    let what = if there.is_empty() {
+        "gitregister has none there"
+    } else if there.iter().all(|step| is_gone(step)) {
+        "those of gitregister there were removed too"
+    } else {
+        "not all of gitregister were removed there, as said above"
+    };
+    Some(format!(
+        "  Git looks for hooks in {} today (core.hooksPath), and {what}.",
+        directory.path
+    ))
 }
 
 /// Deletes the register and says what went with it. The lock is held.

@@ -382,3 +382,36 @@ fn neither_uses_state_files_behind_a_link() {
         assert!(ran.err.contains("is a symbolic link"), "{}", ran.err);
     }
 }
+
+// REQ-SYNC-002, REQ-SYNC-003: a file system that does not tell the letters apart finds the state of `UP` where that of `up`
+// would be. `sync` stops there, and takes it neither for that of `up` nor for none. Not every file system is one, so the
+// directory gets its other name between the look for it and the look at how it is called.
+#[test]
+fn state_files_of_another_name_stop_a_sync() {
+    let one = State::new(LEDGER);
+    let other = format!(
+        "{:?} belongs to a name that differs from 'up'",
+        one.at("UP")
+    );
+    let mut stopped = 0;
+    for at in 1.. {
+        let (from, to) = (one.at("up"), one.at("UP"));
+        let mut machine = Disturbed::new(&one.here.code);
+        machine.before_call = Some((at, Box::new(move || fs::rename(&from, &to).unwrap())));
+        let ran = run_on(&["sync", "up", "--dry-run", "--json"], &mut machine);
+        if machine.calls < at {
+            break;
+        }
+        fs::rename(one.at("UP"), one.at("up")).unwrap();
+        if ran.err.contains(&other) {
+            let asked = machine.git.iter().filter(|git| git.contains("ls-remote"));
+            assert_eq!((ran.status, asked.count()), (2, 0), "{at}: {ran:?}");
+            assert_eq!(
+                super::text(&super::about(&ran, "up"), "published"),
+                NOT_TRIED
+            );
+            stopped += 1;
+        }
+    }
+    assert_eq!(stopped, 1, "the one moment between the two looks");
+}

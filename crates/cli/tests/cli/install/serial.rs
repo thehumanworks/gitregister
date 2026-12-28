@@ -5,9 +5,10 @@ use std::process::Child;
 use std::time::{Duration, Instant};
 
 use super::machine::hold_git;
+use super::passed_by::machine;
 use super::{HOOKS, World};
 use crate::disturbed::Disturbed;
-use crate::{Fixture, Ran, TEN_SECONDS, git, in_the_end, run_on, write};
+use crate::{Fixture, Ran, TEN_SECONDS, git, in_the_end, real, run_on, write};
 
 /// Whether a program ends within a while in which it does when nothing holds it up.
 fn ends(child: &mut Child) -> bool {
@@ -19,10 +20,11 @@ fn ends(child: &mut Child) -> bool {
 
 /// For each hook, whether the configuration has its command and its event.
 fn keys(world: &World) -> [[bool; 2]; 4] {
-    let settings = git(
-        world.code(),
-        &["config", "--local", "--list", "--name-only"],
-    );
+    keys_of(&world.code())
+}
+
+fn keys_of(code: &str) -> [[bool; 2]; 4] {
+    let settings = git(code, &["config", "--local", "--list", "--name-only"]);
     HOOKS.map(|name| {
         ["command", "event"].map(|key| {
             let key = format!("hook.gitregister-{name}.{key}");
@@ -199,5 +201,53 @@ fn a_register_that_is_deleted_meanwhile_stays_away() {
         assert!(!fs::exists(world.register()).unwrap());
         assert_eq!(keys(&world), [[status != 0; 2]; 4]);
         assert_eq!(ran.err.contains("deleted the register"), status != 0);
+    }
+}
+
+// REQ-INST-001, REQ-CAPTURE-008: where no lock keeps an `uninstall` away, it can come between any two steps of `init`, and
+// `init` reads the section of a hook back after it has set it. No event is left without its command, at which Git would
+// refuse every commit. Whoever knows of no lock can come where there are some.
+// model: Store.AnEventKeyIsNotLeftAlone
+#[test]
+fn no_step_of_init_leaves_an_event_alone_beside_an_uninstall() {
+    for without_locks in [true, false] {
+        // What `init` does when nobody comes, and one more.
+        let (mut at, mut last, mut set_again) = (1, 1, 0);
+        while at <= last {
+            let fixture = Fixture::new("sha1");
+            git(&fixture.code, &["config", "core.hooksPath", "/nowhere"]);
+            let mut machine = machine(&fixture);
+            machine.without_locks = without_locks;
+            let code = fixture.code.clone();
+            machine.before_call = Some((
+                at,
+                Box::new(move || {
+                    if without_locks {
+                        assert_eq!(run_on(&["uninstall"], real(&code)).status, 0);
+                        return;
+                    }
+                    for (name, [command, event]) in HOOKS.iter().zip(keys_of(&code)) {
+                        let section = format!("hook.gitregister-{name}");
+                        if command || event {
+                            git(&code, &["config", "--remove-section", &section]);
+                        }
+                    }
+                }),
+            ));
+            let ran = run_on(&["init", "--hooks", "config", "--no-agents"], &mut machine);
+            assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{at}: {ran:?}");
+            last = last.max(machine.calls);
+            let is_command =
+                |call: &&String| call.contains("--local hook.") && call.contains(".command ");
+            let commands = machine.git.iter().filter(is_command).count();
+            set_again += commands - HOOKS.len();
+            for [command, event] in keys_of(&fixture.code) {
+                assert!(command || !event, "{at} of {last}: an event is alone");
+            }
+            git(&fixture.code, &["commit", "-q", "--allow-empty", "-m", "x"]);
+            at += 1;
+        }
+        // Once for each hook, when somebody came between its two keys.
+        assert_eq!(set_again, HOOKS.len());
     }
 }

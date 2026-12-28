@@ -78,7 +78,15 @@ fn the_store_runs_these_commands_and_no_other() {
     store.check_history(&head, Some(&head)).unwrap();
     let published = BTreeMap::from([("origin".to_string(), Some(head.clone()))]);
     let accepted = BTreeSet::from([head.clone()]);
-    store.signatures(&published, &accepted).unwrap();
+    for from in [
+        BTreeMap::new(),
+        BTreeMap::from([("origin".to_string(), head.clone())]),
+    ] {
+        store
+            .signatures(&published, &from, &accepted)
+            .unwrap()
+            .unwrap();
+    }
     store.published_ledgers().unwrap();
     store.in_the_way().unwrap();
     store.clear_the_way().unwrap();
@@ -97,8 +105,9 @@ fn the_store_runs_these_commands_and_no_other() {
         "-c core.commitGraph=false rev-list --max-count=1 <id> ^<id>",
         "-c core.commitGraph=false rev-list --parents <id>",
         "-c core.commitGraph=false rev-list <id>",
+        "-c core.commitGraph=false rev-list <id> ^<id>",
         "-c core.commitGraph=false rev-list --parents <id> ^<id>",
-        "-c core.fsync=loose-object fast-import --quiet",
+        "-c core.fsync=loose-object -c pack.compression=1 fast-import --depth=0 --quiet",
         "-c gc.cruftPacks=true -c rerere.enabled=false -c gc.writeCommitGraph=false gc --quiet --prune=2.weeks.ago",
         "cat-file --batch --buffer",
         "cat-file --batch-check --buffer",

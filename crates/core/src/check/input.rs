@@ -87,6 +87,8 @@ pub enum History {
 /// What Git says of the signature of a commit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Signature {
+    /// Git was not asked: the user says that this remote's ledger needs no signature up to here (REQ-LEDGER-006).
+    LeftOut,
     Accepted,
     NotSigned,
     /// It is bad, or by a signer that Git does not accept.

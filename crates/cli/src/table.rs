@@ -18,6 +18,8 @@ pub enum Action {
     Log,
     Blame,
     Why,
+    Stats,
+    Export,
     Resolve,
     Sessions,
     Transcript,
@@ -327,6 +329,17 @@ pub const FORM: Opt = Opt {
     summary: "text (the default), markdown, json or html",
 };
 
+/// What `export` writes. It is always needed, so that another format can come without a change of this one.
+pub const EXPORTED: Opt = Opt {
+    name: "--format",
+    value: Some(Place {
+        name: "format",
+        kind: Kind::Text,
+    }),
+    repeats: false,
+    summary: "The format of the records: agent-trace; always needed",
+};
+
 /// The entries of a transcript that are printed.
 pub const KIND: Opt = Opt {
     name: "--kind",
@@ -533,6 +546,16 @@ const COMMITS_OR_RANGES: Positional = Positional {
     ..COMMIT
 };
 
+/// The commits that are looked at, all of `HEAD` when it is left out.
+const RANGE: Positional = Positional {
+    place: Place {
+        name: "range",
+        kind: Kind::Text,
+    },
+    required: false,
+    repeats: false,
+};
+
 const SESSION: Positional = Positional {
     place: Place {
         name: "session",
@@ -722,6 +745,38 @@ pub const COMMANDS: &[Command] = &[
         ],
     },
     Command {
+        name: "stats",
+        action: Action::Stats,
+        purpose: Purpose::Reading,
+        is_daily: false,
+        summary: "Count the linked commits by agent, author and path",
+        positionals: &[RANGE],
+        options: &[],
+        json: true,
+        help: &[
+            "Counts the commits of a range, those that are linked to a session, and those whose message only names one. A range is what 'git log' takes, such as main..HEAD; without one it is HEAD.",
+            "Then it counts them for each agent, with the number of its sessions; for the address of each author, as the commits have it, without a mailmap; and for each file or directory at the top of the repository that they change: the twenty with the most linked commits, and the others together. A merge is counted as a commit, and changes no path.",
+            "A link says that a session was recorded with a commit, not who wrote its changes.",
+            "It first records what the hooks have queued, for which it waits a moment when another gitregister command is at work. Beside that it only reads.",
+        ],
+    },
+    Command {
+        name: "export",
+        action: Action::Export,
+        purpose: Purpose::Reading,
+        is_daily: false,
+        summary: "Say who wrote the lines of commits, as Agent Trace",
+        positionals: &[RANGE],
+        options: &[EXPORTED],
+        json: false,
+        help: &[
+            "Writes one record for each commit of a range that is linked to a session, as one line of JSON in the format Agent Trace 0.1.0 (agent-trace.dev). A range is what 'git log' takes, such as main..HEAD; without one it is HEAD.",
+            "A record has the lines that the commit adds to each file, compared with its first parent, and says who wrote them: 'ai' for lines that a tool call of a linked session, or of one that it started, has all in a row, by the rules of '{program} why', and 'unknown' for all others. No line is ever said to be of a person.",
+            "Only transcripts that are here are read. No text of one is in a record: sessions are named by their IDs, and lines by their numbers and a hash. What 'private' marked is left out, with what it started.",
+            "What a reader should know beside the records is on standard error. It first records what the hooks have queued, for which it waits a moment when another gitregister command is at work. Beside that it only reads.",
+        ],
+    },
+    Command {
         name: "resolve",
         action: Action::Resolve,
         purpose: Purpose::Recording,
@@ -851,6 +906,7 @@ pub const COMMANDS: &[Command] = &[
             "Prints four results, each pass, fail or not checked. Structure: every record is valid and at its place. History: no commit of the ledger removed or changed a record. Signatures: Git accepts the signature of every commit in the ledgers of the remotes, as last seen here. Content: every transcript here is the one that was recorded.",
             "Below them stands a line for each problem, at most 50 for a result and 10 for signatures; --json has up to 10,000. A session whose transcript is not here is counted and not checked.",
             "Signatures are checked when signing is required: register.sign is true, or it is not set and commit.gpgSign is true. --require-signed asks for it once. Git decides with your keys and your trust. After a change of these --full asks again about commits that an earlier check accepted.",
+            "A commit that was published cannot be signed afterwards. When your team began to sign later, name the last commit from before that in register.<remote>.signedFrom, with 'git config --local': no signature is asked for on it and on those before it, and the line says how many these are.",
             "The exit status is 0 when nothing failed, 1 when something did, and 2 when the check could not be made.",
             "It looks at what came since the last check that found nothing wrong, and each line says so. The first check and --full look at everything, so --full also finds damage to what is older. Nothing changes but the note about the last good check.",
         ],

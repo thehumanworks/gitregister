@@ -74,6 +74,42 @@ fn a_state_directory_that_is_a_link_is_refused() {
     assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
 }
 
+// REQ-PRIV-004, ARCHITECTURE section 5.9: somebody deletes the register at any moment of the command. It says what it says
+// without one, and does not make the directory again.
+#[test]
+fn a_register_that_goes_meanwhile_is_not_made_again() {
+    for command in ["pause", "resume"] {
+        let without = Fixture::new("sha1").run(&[command]);
+        assert_eq!((without.status, without.out.as_str()), (2, ""));
+        // At 0 nobody comes, which tells how many calls there are.
+        let mut calls = 0;
+        for at in 0.. {
+            if at > calls {
+                break;
+            }
+            let fixture = Fixture::with_store("sha1");
+            if command == "resume" {
+                fixture.ok(&["pause"]);
+            }
+            let register = fixture.register();
+            let mut machine = Disturbed::new(&fixture.code);
+            machine.starts = true;
+            let gone = register.clone();
+            let go = Box::new(move || fs::remove_dir_all(&gone).unwrap());
+            machine.before_call = Some((at, go));
+            let ran = run_on(&[command], &mut machine);
+            if at == 0 {
+                assert_eq!(ran.status, 0, "{ran:?}");
+                calls = machine.calls;
+                continue;
+            }
+            assert_eq!(ran, without, "{command} {at}");
+            assert!(!fs::exists(&register).unwrap(), "{command} {at}");
+        }
+        assert!(calls > 3);
+    }
+}
+
 const MAY_RUN: &str = "A drain may still be finishing one capture";
 
 // REQ-PRIV-004: `pause` returns when no drain is within a capture any more. Somebody else has the lock here for that drain.

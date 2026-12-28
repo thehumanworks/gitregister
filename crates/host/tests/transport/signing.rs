@@ -135,7 +135,10 @@ impl Clone {
     /// What Git says of the only commit of a ledger.
     fn signature(&mut self, commit: &CommitId) -> Signature {
         let heads = BTreeMap::from([("origin".to_string(), Some(commit.clone()))]);
-        let found = self.store().signatures(&heads, &BTreeSet::new()).unwrap();
+        let found = self
+            .store()
+            .signatures(&heads, &BTreeMap::new(), &BTreeSet::new());
+        let found = found.unwrap().unwrap();
         match &found.ledgers[0].history {
             History::Whole(commits) => commits[0].1,
             History::NotRead => panic!("not read"),

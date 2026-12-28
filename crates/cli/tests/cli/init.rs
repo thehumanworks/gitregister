@@ -249,6 +249,61 @@ fn what_is_left_of_a_deleted_register_is_in_the_way() {
     }
 }
 
+// REQ-STORE-001, REQ-INST-005: `share` creates a store too, and where it cannot, it gives the same advice. The register is not
+// damaged, it was deleted. Nothing is enabled.
+#[test]
+fn what_is_left_of_a_deleted_register_is_in_the_way_of_share_too() {
+    let fixture = || {
+        let fixture = Fixture::new("sha1");
+        git(
+            &fixture.code,
+            &["remote", "add", "origin", "https://host.test/x.git"],
+        );
+        fixture
+    };
+    for file in PIECES {
+        let fixture = fixture();
+        let store = fixture.store();
+        leave(&store, file);
+        let before = (paths(&fixture.code), fixture.everything());
+        for arguments in [
+            &["share", "origin", "ledger"][..],
+            &["share", "origin", "all"],
+        ] {
+            let ran = fixture.run(arguments);
+            assert_eq!((ran.status, ran.out.as_str()), (2, ""), "{file:?}");
+            assert_eq!(ran.err, in_the_way(&store), "{file:?}");
+            assert_eq!((paths(&fixture.code), fixture.everything()), before);
+        }
+        fixture.ok(&["uninstall", "--delete-data"]);
+        fixture.ok(&["share", "origin", "ledger"]);
+    }
+    // They can also come while it is at work.
+    let mut said = 0;
+    for at in 1.. {
+        let fixture = fixture();
+        let store = fixture.store();
+        let mut machine = Disturbed::new(&fixture.code);
+        let was_first = Rc::new(Cell::new(None));
+        let (first, place) = (Rc::clone(&was_first), store.clone());
+        let come = Box::new(move || {
+            first.set(Some(!fs::exists(&place).unwrap()));
+            leave(&place, PIECES[1]);
+        });
+        machine.before_call = Some((at, come));
+        let ran = run_on(&["share", "origin", "ledger"], &mut machine);
+        match was_first.get() {
+            None => break,
+            Some(true) => {
+                assert_eq!((ran.status, ran.err), (2, in_the_way(&store)), "{at}");
+                said += 1;
+            }
+            Some(false) => assert_eq!(ran.status, 0, "{at}: {}", ran.err),
+        }
+    }
+    assert!(said > 1);
+}
+
 // REQ-INST-001: an empty directory holds nothing that could be lost, and a store that lost one of its files is damaged.
 #[test]
 fn only_pieces_without_a_store_are_in_the_way() {
