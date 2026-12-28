@@ -1,6 +1,7 @@
 //! The trailer through real Git (REQ-LINK-005).
 
 use std::fs;
+use std::io::ErrorKind;
 use std::os::unix::fs::{PermissionsExt, symlink};
 
 use super::{AGENT, SESSION, Twins, Wired, call, git_in, write_program};
@@ -233,6 +234,18 @@ fn only_a_small_regular_file_is_changed() {
     wired.assert_nowhere("PLANTED");
 }
 
+/// Whether a directory can get the set-group-ID bit here; makes one at this path to ask.
+fn can_set_group_id(path: &str) -> bool {
+    fs::create_dir(path).unwrap();
+    match fs::set_permissions(path, fs::Permissions::from_mode(0o2770)) {
+        Ok(()) => fs::metadata(path).unwrap().permissions().mode() & 0o2000 != 0,
+        Err(error) => {
+            assert_eq!(error.kind(), ErrorKind::PermissionDenied, "{error}");
+            false
+        }
+    }
+}
+
 // REQ-LINK-005, REQ-STORE-004 (ARCHITECTURE section 5.2): in a shared repository Git writes the message for the group.
 #[test]
 fn the_message_file_keeps_its_mode() {
@@ -251,7 +264,11 @@ fn the_message_file_keeps_its_mode() {
         assert_eq!(mode(), given, "{given:o}");
     }
 
-    // Through Git, with and without the trailer.
+    // Through Git, with and without the trailer. Git gives the directories of a shared repository the set-group-ID bit,
+    // and fails where the system refuses it (the sandbox of Nix).
+    if !can_set_group_id(&wired.fixture.dir.at("shared")) {
+        return;
+    }
     git(code, &["config", "core.sharedRepository", "group"]);
     let args = ["commit", "-q", "--allow-empty", "-m", "one"];
     let mut modes = Vec::new();

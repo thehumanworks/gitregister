@@ -8,7 +8,7 @@ use register_kernel::names::{parse_remote_session_ref, remote_ledger_ref};
 
 use super::leftovers::Others;
 use super::objects::unexpected;
-use super::refs::REMOTE_REFS;
+use super::refs::{Found, REMOTE_REFS, warned};
 use super::{Store, StoreError};
 use crate::{Host, Locked};
 
@@ -34,12 +34,10 @@ impl<H: Host> Store<'_, H> {
     pub fn remotes(&mut self) -> Result<BTreeMap<String, OfRemote>, StoreError> {
         let mut remotes: BTreeMap<String, OfRemote> = BTreeMap::new();
         for (name, commit) in self.find(&[REMOTE_REFS])?.refs {
-            let below = name.strip_prefix(REMOTE_REFS);
-            let below = below.and_then(|below| below.strip_prefix('/')?.split_once('/'));
-            let Some((remote, _)) = below else {
+            let Some(remote) = remote_of(&name) else {
                 continue;
             };
-            if remote_ledger_ref(remote).as_ref() == Some(&name) {
+            if is_ledger_of(remote, &name) {
                 remotes.entry(remote.to_string()).or_default().ledger = Some(commit);
             } else if let Some(session) = parse_remote_session_ref(remote, &name)
                 && let Some(session) = SessionId::new(session)
@@ -49,6 +47,21 @@ impl<H: Host> Store<'_, H> {
             }
         }
         Ok(remotes)
+    }
+
+    /// The commit of the ledger that the store keeps of each remote, by the name of the remote and read at once, or none
+    /// where a ref holds no object ID. Such a ledger is damaged, and must not look like one that is not there.
+    pub fn published_ledgers(&mut self) -> Result<BTreeMap<String, Option<CommitId>>, StoreError> {
+        let output = self.find_some(&[REMOTE_REFS])?;
+        let mut found = Found::default();
+        found.add_all(&output)?;
+        let broken = warned(&output).map(|name| (name, None));
+        let found = found.refs.into_iter().map(|(name, id)| (name, Some(id)));
+        let of_ledgers = broken.chain(found).filter_map(|(name, id)| {
+            let remote = remote_of(&name).filter(|remote| is_ledger_of(remote, &name))?;
+            Some((remote.to_string(), id))
+        });
+        Ok(of_ledgers.collect())
     }
 
     /// Makes the commits of a draft. No ref names them afterwards, so they are gone after some weeks unless a remote took
@@ -81,4 +94,14 @@ impl<H: Host> Store<'_, H> {
                 .collect(),
         })
     }
+}
+
+/// The part of the name of a ref that says which remote it is about.
+fn remote_of(name: &str) -> Option<&str> {
+    let below = name.strip_prefix(REMOTE_REFS)?.strip_prefix('/')?;
+    Some(below.split_once('/')?.0)
+}
+
+fn is_ledger_of(remote: &str, name: &str) -> bool {
+    remote_ledger_ref(remote).as_deref() == Some(name)
 }

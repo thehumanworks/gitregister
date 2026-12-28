@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 
 use register_core::ids::CommitId;
-use register_core::plan::{TempRef, delete_temporary};
+use register_core::plan::{Run, TempRef, delete_temporary};
 
 use super::refs::{Found, REFS, TEMP_REFS};
 use super::{Store, StoreError, failed};
@@ -64,6 +64,8 @@ pub enum Leftover {
     Keep,
     /// What `fast-import` wrote about its own failure.
     CrashReport,
+    /// The directory of a run that waited for a signature (ARCHITECTURE section 5.5, "Signing"). It is beside the store.
+    Signature,
     /// A ref among the temporary ones whose name this version does not make, whether it is text or not. It can belong to
     /// a newer version, so no writer removes it, at any age: only the person who says that nothing else is running.
     StrangeRef,
@@ -226,6 +228,9 @@ impl<H: Host> Store<'_, H> {
         for (kind, _) in self.left_behind(&mut seen, others) {
             leftovers.add(kind);
         }
+        for _ in self.left_signing(others, &mut seen) {
+            leftovers.add(Leftover::Signature);
+        }
         let found = self.find(&[TEMP_REFS])?;
         for _ in self.left_refs(&found, others) {
             leftovers.add(Leftover::TemporaryRef);
@@ -259,6 +264,12 @@ impl<H: Host> Store<'_, H> {
                 Err(error) => seen.note(error),
             }
         }
+        for directory in self.left_signing(others, &mut seen) {
+            match self.remove_own(&directory) {
+                Ok(()) => removed.add(Leftover::Signature),
+                Err(error) => seen.note(error),
+            }
+        }
 
         let found = self.find(&[&[TEMP_REFS], names].concat())?;
         let left = self.left_refs(&found, others);
@@ -273,8 +284,7 @@ impl<H: Host> Store<'_, H> {
         }
         for run in std::mem::take(&mut seen.runs) {
             let name = format!("{TEMP_REFS}/{run}");
-            let place = TempRef::parse(&format!("{name}/ledger"));
-            let is_old = place.is_some_and(|place| self.is_old(place.run().nanoseconds()));
+            let is_old = Run::parse(&run).is_some_and(|run| self.is_old(run.nanoseconds()));
             if others == Others::Excluded || is_old {
                 // One that is not empty stays, and an empty one is in nobody's way.
                 let _ = self.host.remove_dir(&self.path(&name));
@@ -385,6 +395,37 @@ impl<H: Host> Store<'_, H> {
             });
         }
         files
+    }
+
+    /// The directories of the runs that waited for a signature and are over. A run at work has the lock on a file in its own;
+    /// without locks one that is older than an hour counts as over. A name that this version does not make is left alone.
+    fn left_signing(&mut self, others: Others, seen: &mut Seen) -> Vec<String> {
+        let entries = match self.host.list_dir(&self.signing) {
+            Ok(listing) => listing.entries,
+            // Most registers have none.
+            Err(error) if error.is_not_found() => return Vec::new(),
+            Err(error) => {
+                seen.note(error);
+                return Vec::new();
+            }
+        };
+        let mut left = Vec::new();
+        for entry in entries {
+            let Some(run) = Run::parse(&entry.name).filter(|_| entry.kind == EntryKind::Dir) else {
+                continue;
+            };
+            let directory = format!("{}/{}", self.signing, entry.name);
+            let is_over = match others {
+                Others::Excluded => self.is_at_work(&directory).map(|is_at_work| !is_at_work),
+                Others::Possible => Ok(self.is_old(run.nanoseconds())),
+            };
+            match is_over {
+                Ok(true) => left.push(directory),
+                Ok(false) => {}
+                Err(error) => seen.note(error),
+            }
+        }
+        left
     }
 
     /// Those of the refs that are temporary and that no writer uses any more.

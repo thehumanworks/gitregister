@@ -1,0 +1,9 @@
+[package]
+name = "perf"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+# Reads JSON, quotes it, and starts programs. Nothing of the product is linked in: it is measured as a process.
+e2e = { path = "../e2e" }

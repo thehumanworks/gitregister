@@ -1,7 +1,8 @@
 //! The `gitregister` command: argument parsing, command dispatch and the wiring of the other crates.
 //!
 //! A command never prints. It gives back an [`Answer`](output::Answer) made of text that is safe for a terminal, and
-//! [`run`] prints it. Only `log` and `serve` write before they come to an end, through [`log::Out`].
+//! [`run`] prints it. Only `log` and `serve` write before they come to an end, through [`log::Out`], and a `sync` that waits for
+//! a key says so, through [`Machine::messages`].
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -78,7 +79,7 @@ pub use machine::Machine;
 use output::{Answer, Form, Status, print};
 use parse::{Request, UsageError, Value, parse};
 use table::{Action, COMMANDS, DIRECTORY, HELP, JSON};
-use words::repeated;
+use words::{repeated, without_login};
 
 /// The version of the program.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -185,7 +186,11 @@ fn answer<M: Machine>(
             doctor::run(machine, program, colour)
         }),
         Action::Verify => with_register(machine(), program, |machine| {
-            verify::run(machine, request.has(&table::FULL), program)
+            let asked = verify::Asked {
+                is_full: request.has(&table::FULL),
+                needs_signatures: request.has(&table::REQUIRE_SIGNED),
+            };
+            verify::run(machine, &asked, program)
         }),
         Action::Repair => with_register(machine(), program, |machine| {
             repair::run(machine, request.has(&table::NOTHING_RUNNING), program)
@@ -298,12 +303,10 @@ fn answer<M: Machine>(
             }
             Answer::done(Vec::new())
         }
-        Action::Redact if !request.has(&table::CHECK) => {
-            let file = file(request);
-            Answer::failed(format!(
-                "'redact' never changes a file, it only reports. Run '{program} redact --check {file}'."
-            ))
-        }
+        Action::Redact if !request.has(&table::CHECK) => Answer::failed(format!(
+            "'redact' never changes a file, it only reports. Run '{program} redact --check {}'.",
+            without_login(file(request))
+        )),
         Action::Redact => with(machine(), program, |machine| {
             redact::run(machine, file(request), program)
         }),

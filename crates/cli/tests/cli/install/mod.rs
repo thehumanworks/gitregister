@@ -362,6 +362,18 @@ impl World {
     }
 }
 
+/// The first line of a hook for Bash that is run here: the one people write, or where there is no `/usr/bin/env` (the
+/// sandbox of Nix) the path of the `bash` on `PATH`.
+pub fn for_bash() -> String {
+    if Path::new("/usr/bin/env").exists() {
+        return "#!/usr/bin/env bash".to_string();
+    }
+    let path = std::env::var_os("PATH").unwrap();
+    let mut files = std::env::split_paths(&path).map(|dir| dir.join("bash"));
+    let bash = files.find(|file| file.is_file());
+    format!("#!{}", bash.expect("a bash on PATH").display())
+}
+
 /// The text of a file.
 pub fn read(path: &str) -> String {
     fs::read_to_string(path).unwrap()

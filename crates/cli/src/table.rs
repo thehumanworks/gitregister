@@ -481,6 +481,14 @@ pub const FULL: Opt = Opt {
     summary: "Check everything, not only what is new",
 };
 
+/// Whether `verify` checks signatures though the configuration does not ask for them.
+pub const REQUIRE_SIGNED: Opt = Opt {
+    name: "--require-signed",
+    value: None,
+    repeats: false,
+    summary: "Check the signatures of what was published",
+};
+
 /// What the person says before `repair` removes what a running program could still need.
 pub const NOTHING_RUNNING: Opt = Opt {
     name: "--nothing-running",
@@ -837,11 +845,12 @@ pub const COMMANDS: &[Command] = &[
         is_daily: false,
         summary: "Check that what is recorded can be believed",
         positionals: &[],
-        options: &[FULL],
+        options: &[FULL, REQUIRE_SIGNED],
         json: true,
         help: &[
-            "Prints four results, each pass, fail or not checked. Structure: every record is valid and at its place. History: no commit of the ledger removed or changed a record. Signatures: not checked, because nothing asks for them. Content: every transcript here is the one that was recorded.",
-            "Below them stands a line for each problem, at most 50 for a result; --json has up to 10,000. A session whose transcript is not here is counted and not checked.",
+            "Prints four results, each pass, fail or not checked. Structure: every record is valid and at its place. History: no commit of the ledger removed or changed a record. Signatures: Git accepts the signature of every commit in the ledgers of the remotes, as last seen here. Content: every transcript here is the one that was recorded.",
+            "Below them stands a line for each problem, at most 50 for a result and 10 for signatures; --json has up to 10,000. A session whose transcript is not here is counted and not checked.",
+            "Signatures are checked when signing is required: register.sign is true, or it is not set and commit.gpgSign is true. --require-signed asks for it once. Git decides with your keys and your trust. After a change of these --full asks again about commits that an earlier check accepted.",
             "The exit status is 0 when nothing failed, 1 when something did, and 2 when the check could not be made.",
             "It looks at what came since the last check that found nothing wrong, and each line says so. The first check and --full look at everything, so --full also finds damage to what is older. Nothing changes but the note about the last good check.",
         ],
@@ -1017,7 +1026,7 @@ pub const COMMANDS: &[Command] = &[
             "The request's commits need not be in this clone, but their links have to be: 'fetch' gets those that others shared. What is left out is named. Of a request that was merged by rebase only the last commit is linked; 'resolve' looks for the others.",
             "'{program} forge comment [<number>]' keeps one comment on a pull or merge request: for each commit the sessions that are linked here and the commands that open them, and no title, prompt or other text of a session. The next run replaces it, unless it was made from as many records as are here, or more. In a pipeline of its own project the number is known.",
             "Both ask with 'gh' or 'glab', which have your login, or else with 'curl' and the token in GH_TOKEN or GITHUB_TOKEN (GH_ENTERPRISE_TOKEN for a GitHub of your own) or in GITLAB_TOKEN. 'sync' sends the project, commit IDs and numbers of requests, and nothing else. 'comment' also sends its text: provider, model and digits of each session and of its capture, kind and time of each link, and two hidden lines with digests of the commits and of the text and the number of records.",
-            "The remote is the only one, or 'origin'; --remote names another. For a host other than github.com, gitlab.com and the server of a pipeline set register.forge to github or gitlab in this repository; your own configuration does not count for that. The value 'none' switches the forge commands off, also from your own configuration.",
+            "The remote is the only one, or 'origin'; --remote names another. For a host other than github.com, gitlab.com and the server of a pipeline set register.<remote>.forge to github or gitlab in this repository, or register.forge when it is the only such host. Your own configuration counts only for 'none', which switches the forge commands off.",
         ],
     },
     Command {

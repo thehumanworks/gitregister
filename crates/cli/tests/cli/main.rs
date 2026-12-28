@@ -63,6 +63,7 @@ mod support;
 mod sync;
 mod table;
 mod transcript;
+mod typed;
 mod verify;
 mod went;
 mod why;
