@@ -19,6 +19,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "perf"
+version = "0.1.0"
+dependencies = [
+ "e2e",
+]
+
+[[package]]
 name = "register-adapters"
 version = "0.1.0"
 dependencies = [
