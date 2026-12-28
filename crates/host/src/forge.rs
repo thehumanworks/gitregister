@@ -49,6 +49,7 @@ pub enum Method {
     Post,
     Put,
     Patch,
+    Delete,
 }
 
 impl Method {
@@ -58,6 +59,7 @@ impl Method {
             Method::Post => "POST",
             Method::Put => "PUT",
             Method::Patch => "PATCH",
+            Method::Delete => "DELETE",
         }
     }
 }
@@ -69,6 +71,9 @@ pub struct Answer {
     /// the shape of the body shows that it is an answer to the question.
     pub status: u16,
     pub body: Vec<u8>,
+    /// Whether the headers name a next page of a list. None when they have no `Link`. The address in it is not kept: a page is
+    /// asked for by its number.
+    pub has_next: Option<bool>,
 }
 
 /// Why there is no answer. It holds no text that came from a program or a forge, and no token.
@@ -97,6 +102,8 @@ pub enum ForgeError {
     TimedOut { program: &'static str, host: String },
     /// The answer is larger than 16 MiB.
     TooLarge { host: String },
+    /// The headers of the answer are larger than 64 KiB, or do not end.
+    HeadTooLarge { host: String },
     /// The machine did not start the program, or lost it.
     Host(HostError),
 }
@@ -157,6 +164,11 @@ impl fmt::Display for ForgeError {
                 f,
                 "an answer of {host} is larger than {} MiB, so it was not read. Check with register.forge that this host is the forge it is taken for",
                 MAX_ANSWER_BYTES / (1024 * 1024)
+            ),
+            ForgeError::HeadTooLarge { host } => write!(
+                f,
+                "the headers of an answer of {host} are larger than {} KiB, so it was not read. Check with register.forge that this host is the forge it is taken for",
+                MAX_HEAD_BYTES / 1024
             ),
             ForgeError::Host(error) => {
                 let error = error.to_string();
@@ -266,11 +278,13 @@ fn with_own_program(
     }
     args.push(question);
     let output = run(host, program, project, &args, body.as_bytes())?;
-    let (status, body) = match printed(&output.stdout) {
-        Some((Some(status), body)) => (status, body),
-        // The manual of `glab` promises the headers and not the line before them. A failure can then be anything, also of the
-        // network, so it is no answer. What the program calls a success is one, and its reader judges the shape.
-        Some((None, body)) if output.status == 0 => (OK, body),
+    let (status, printed) = match printed(&output.stdout) {
+        Err(NoHead::TooLong) => return Err(head_too_large(project)),
+        Ok(printed) if printed.status.is_some() || output.status == 0 => {
+            // The manual of `glab` promises the headers and not the line before them. A failure can then be anything, also of
+            // the network, so it is no answer. What the program calls a success is one, and its reader judges the shape.
+            (printed.status.unwrap_or(OK), printed)
+        }
         _ if output.status != 0 => return Err(no_answer(program, project, &output)),
         _ => return Err(ForgeError::NotUnderstood { program }),
     };
@@ -278,7 +292,7 @@ fn with_own_program(
     if output.status != 0 && status < 400 && !is_redirect(status) {
         return Err(no_answer(program, project, &output));
     }
-    answer(project, status, body)
+    answer(project, status, &printed)
 }
 
 fn is_redirect(status: u16) -> bool {
@@ -299,6 +313,8 @@ impl Request<'_> {
     fn configuration(&self) -> String {
         let mut lines = vec![
             "silent".to_string(),
+            // The headers, which say whether a list has a next page.
+            "include".to_string(),
             // Signs in the address stand for themselves.
             "globoff".to_string(),
             option("proto", "=https"),
@@ -356,49 +372,178 @@ fn with_curl(
         let status = status(output.stdout.get(end + 1..)?)?;
         Some((status, output.stdout.get(..end)?))
     });
-    let (status, body) = parts.ok_or(ForgeError::NotUnderstood { program: "curl" })?;
-    answer(project, status, body)
-}
-
-fn answer(project: &Project, status: u16, body: &[u8]) -> Result<Answer, ForgeError> {
-    if body.len() > MAX_ANSWER_BYTES {
-        let host = project.host().to_string();
-        return Err(ForgeError::TooLarge { host });
+    let not_understood = ForgeError::NotUnderstood { program: "curl" };
+    let Some((status, printed)) = parts else {
+        return Err(not_understood);
+    };
+    match last_head(printed, status) {
+        Ok(printed) => answer(project, status, &printed),
+        Err(NoHead::TooLong) => Err(head_too_large(project)),
+        Err(NoHead::Other) => Err(not_understood),
     }
-    let body = body.to_vec();
-    Ok(Answer { status, body })
 }
 
-/// The status, when it is there, and the body of what `gh` or `glab` printed: the line with the status, the headers, an empty
-/// line and the body, without that line, or the body alone, which is JSON.
-fn printed(printed: &[u8]) -> Option<(Option<u16>, &[u8])> {
+fn answer(project: &Project, status: u16, printed: &Printed<'_>) -> Result<Answer, ForgeError> {
+    if printed.body.len() > MAX_ANSWER_BYTES {
+        return Err(too_large(project));
+    }
+    Ok(Answer {
+        status,
+        body: printed.body.to_vec(),
+        has_next: printed.has_next,
+    })
+}
+
+fn too_large(project: &Project) -> ForgeError {
+    let host = project.host().to_string();
+    ForgeError::TooLarge { host }
+}
+
+fn head_too_large(project: &Project) -> ForgeError {
+    let host = project.host().to_string();
+    ForgeError::HeadTooLarge { host }
+}
+
+/// What a program printed: the headers, as far as they matter here, and what stands after them.
+struct Printed<'a> {
+    /// None when there is no line with it.
+    status: Option<u16>,
+    /// As [`Answer::has_next`].
+    has_next: Option<bool>,
+    /// Whether a header says that a body follows.
+    announces_body: bool,
+    body: &'a [u8],
+}
+
+/// Why what was printed has no headers that can be read.
+enum NoHead {
+    /// They are longer than any that a forge sends, or do not end.
+    TooLong,
+    Other,
+}
+
+/// Reads the line with the status, the headers and an empty line, of which `gh` or `glab` can leave the first out, or the body
+/// alone, which is JSON.
+fn printed(printed: &[u8]) -> Result<Printed<'_>, NoHead> {
     let mut lines = printed.split_inclusive(|byte| *byte == b'\n').peekable();
-    let first = *lines.peek()?;
-    let start = printed.trim_ascii_start().first()?;
+    let first = *lines.peek().ok_or(NoHead::Other)?;
+    let start = printed.trim_ascii_start().first().ok_or(NoHead::Other)?;
+    let mut head = Printed {
+        status: None,
+        has_next: None,
+        announces_body: false,
+        body: printed,
+    };
     if matches!(start, b'[' | b'{') {
-        return Some((None, printed));
+        return Ok(head);
     }
-    let (mut said, mut at) = (None, 0);
+    let mut at = 0;
     if let Some(line) = first.strip_prefix(b"HTTP/") {
-        said = Some(status(
-            line.split(|byte| byte.is_ascii_whitespace()).nth(1)?,
-        )?);
+        let digits = line.split(|byte| byte.is_ascii_whitespace()).nth(1);
+        head.status = Some(digits.and_then(status).ok_or(NoHead::Other)?);
         at = first.len();
         lines.next();
     }
+    let mut is_empty = false;
     for line in lines {
         at += line.len();
+        if at > MAX_HEAD_BYTES {
+            return Err(NoHead::TooLong);
+        }
         if line == b"\n" || line == b"\r\n" {
-            return Some((said, printed.get(at..)?));
+            head.announces_body &= !is_empty;
+            head.body = printed.get(at..).ok_or(NoHead::Other)?;
+            return Ok(head);
         }
         // A sentence of the program is no header.
-        let (name, _) = line.split_at_checked(line.iter().position(|byte| *byte == b':')?)?;
+        let colon = line.iter().position(|byte| *byte == b':');
+        let (name, value) = line
+            .split_at_checked(colon.ok_or(NoHead::Other)?)
+            .ok_or(NoHead::Other)?;
         let is_name = |byte: &u8| byte.is_ascii_alphanumeric() || b"-_".contains(byte);
         if name.is_empty() || !name.iter().all(is_name) {
-            return None;
+            return Err(NoHead::Other);
+        }
+        let value = value.strip_prefix(b":").unwrap_or(value).trim_ascii();
+        match name.to_ascii_lowercase().as_slice() {
+            b"link" => head.has_next = Some(head.has_next == Some(true) || names_next(value)),
+            b"content-length" => {
+                head.announces_body = true;
+                is_empty = value == b"0";
+            }
+            b"content-type" | b"transfer-encoding" => head.announces_body = true,
+            _ => {}
         }
     }
-    None
+    match at > MAX_HEAD_BYTES {
+        true => Err(NoHead::TooLong),
+        false => Err(NoHead::Other),
+    }
+}
+
+/// The headers and the body of what `curl` printed, whose status is known. The heads of a proxy and of a `100 Continue` stand
+/// before the real one. Each of them is followed by another one, and it has another status or announces no body: a body that
+/// begins like a head stays a body.
+fn last_head(all: &[u8], status: u16) -> Result<Printed<'_>, NoHead> {
+    let mut rest = all;
+    loop {
+        let head = printed(rest)?;
+        let is_before = head.status != Some(status) || !head.announces_body;
+        let is_followed = head.body.starts_with(b"HTTP/")
+            && printed(head.body).is_ok_and(|next| next.status.is_some());
+        if head.status.is_some() && is_before && is_followed {
+            rest = head.body;
+            continue;
+        }
+        if all.len() - head.body.len() > MAX_HEAD_BYTES {
+            return Err(NoHead::TooLong);
+        }
+        return match head.status == Some(status) {
+            true => Ok(head),
+            false => Err(NoHead::Other),
+        };
+    }
+}
+
+/// Whether one of the links of a `Link` header has the relation `next` (RFC 8288): `<address>; rel="next", <address>; …`. An
+/// address and a quoted value can have the signs that separate the others.
+fn names_next(value: &[u8]) -> bool {
+    let mut parameter = Vec::new();
+    let (mut in_address, mut in_quotes, mut is_escaped) = (false, false, false);
+    // The last parameter ends with the header.
+    for byte in value.iter().chain(b",") {
+        let is_plain = !in_address && !in_quotes;
+        match byte {
+            _ if is_escaped => is_escaped = false,
+            b'\\' if in_quotes => is_escaped = true,
+            b'"' if !in_address => in_quotes = !in_quotes,
+            b'<' if is_plain => in_address = true,
+            b'>' if in_address => in_address = false,
+            b';' | b',' if is_plain => {
+                if is_next(&parameter) {
+                    return true;
+                }
+                parameter.clear();
+                continue;
+            }
+            _ => {}
+        }
+        if !in_address {
+            parameter.push(*byte);
+        }
+    }
+    false
+}
+
+/// Whether a parameter of a link is `rel` with `next` among its relations. The case of the letters means nothing.
+fn is_next(parameter: &[u8]) -> bool {
+    let mut parts = parameter.splitn(2, |byte| *byte == b'=');
+    let name = parts.next().unwrap_or_default().trim_ascii();
+    let value = parts.next().unwrap_or_default().trim_ascii();
+    let value = value.strip_prefix(b"\"").unwrap_or(value);
+    let value = value.strip_suffix(b"\"").unwrap_or(value);
+    let mut relations = value.split(|byte| byte.is_ascii_whitespace());
+    name.eq_ignore_ascii_case(b"rel") && relations.any(|one| one.eq_ignore_ascii_case(b"next"))
 }
 
 /// The three digits of a status.
@@ -421,9 +566,7 @@ fn run(
     };
     let output = host.run_within(program, args, stdin, bounds);
     output.map_err(|error| match error {
-        HostError::OutputTooLarge { .. } => ForgeError::TooLarge {
-            host: project.host().to_string(),
-        },
+        HostError::OutputTooLarge { .. } => too_large(project),
         HostError::Io {
             kind: ErrorKind::TimedOut,
             ..

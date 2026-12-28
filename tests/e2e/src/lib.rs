@@ -26,6 +26,7 @@ pub mod forge;
 pub mod html;
 pub mod json;
 pub mod killing;
+pub mod notes;
 mod picture;
 mod program;
 pub mod reading;

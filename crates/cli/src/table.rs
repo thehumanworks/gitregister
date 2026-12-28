@@ -415,12 +415,12 @@ pub const REMOTE: Opt = Opt {
     summary: "The remote of the project, when it is not 'origin'",
 };
 
-/// The same for links that a forge leads to. The events of the hooks are handled before, so more than nothing can change.
-pub const DRY_LINKS: Opt = Opt {
+/// The same for what `forge` does. The events of the hooks are handled before, so more than nothing can change.
+pub const DRY_FORGE: Opt = Opt {
     name: "--dry-run",
     value: None,
     repeats: false,
-    summary: "Say which links would be recorded, and record none of them",
+    summary: "Say what would be recorded or sent, and do neither",
 };
 
 /// A remote where a deletion waits and that is not tried any more.
@@ -965,7 +965,7 @@ pub const COMMANDS: &[Command] = &[
         action: Action::Forge,
         purpose: Purpose::Sharing,
         is_daily: false,
-        summary: "Ask GitHub or GitLab about merged requests",
+        summary: "Ask a forge about requests, or comment on one",
         positionals: &[
             Positional {
                 place: Place {
@@ -977,20 +977,21 @@ pub const COMMANDS: &[Command] = &[
             },
             Positional {
                 place: Place {
-                    name: "range",
+                    name: "target",
                     kind: Kind::Text,
                 },
-                required: true,
+                required: false,
                 repeats: false,
             },
         ],
-        options: &[REMOTE, DRY_LINKS],
+        options: &[REMOTE, DRY_FORGE],
         json: true,
         help: &[
-            "'{program} forge sync <range>' looks for merge and squash commits that a pull or merge request made, and links each to the sessions of the request's commits. It asks the forge about every commit of the range that has no link yet, at most 1,000, and records what it finds in one step. With --dry-run it asks the same and records none of it. What the hooks left waiting is handled first in both cases.",
-            "The request's commits need not be in this clone, but their links have to be: 'fetch' gets those that others shared. What the forge no longer lists, a commit without a link and a pair that 'unlink' withdrew are named and left out. Of a request that was merged by rebase only the last commit is linked; 'resolve' looks for the others.",
-            "It asks with 'gh' or 'glab', which have your login, or else with 'curl' and the token in GH_TOKEN or GITHUB_TOKEN (GH_ENTERPRISE_TOKEN for a GitHub of your own) or in GITLAB_TOKEN. The project, commit IDs and the numbers of requests are all that is sent.",
-            "The remote is the only one, or 'origin'; --remote names another. On github.com, gitlab.com and the server of a pipeline nothing else is needed. For another host set register.forge to github or gitlab in this repository (a value in your own configuration does not count for it), because no host is guessed by its name. The value 'none' switches the forge commands off, also from your own configuration; the setting of the repository itself comes last.",
+            "'{program} forge sync <range>' looks for merge and squash commits that a pull or merge request made, and links each to the sessions of the request's commits. It asks the forge about every commit of the range that has no link yet, at most 1,000, and records what it finds in one step.",
+            "The request's commits need not be in this clone, but their links have to be: 'fetch' gets those that others shared. What is left out is named. Of a request that was merged by rebase only the last commit is linked; 'resolve' looks for the others.",
+            "'{program} forge comment [<number>]' keeps one comment on a pull or merge request: for each commit the sessions that are linked here and the commands that open them, and no title, prompt or other text of a session. The next run replaces it, unless it was made from as many records as are here, or more. In a pipeline of its own project the number is known.",
+            "Both ask with 'gh' or 'glab', which have your login, or else with 'curl' and the token in GH_TOKEN or GITHUB_TOKEN (GH_ENTERPRISE_TOKEN for a GitHub of your own) or in GITLAB_TOKEN. 'sync' sends the project, commit IDs and numbers of requests, and nothing else. 'comment' also sends its text: provider, model and digits of each session and of its capture, kind and time of each link, and two hidden lines with digests of the commits and of the text and the number of records.",
+            "The remote is the only one, or 'origin'; --remote names another. For a host other than github.com, gitlab.com and the server of a pipeline set register.forge to github or gitlab in this repository; your own configuration does not count for that. The value 'none' switches the forge commands off, also from your own configuration.",
         ],
     },
     Command {

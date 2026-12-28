@@ -12,6 +12,7 @@ mod published;
 mod races;
 mod restore;
 mod sessions;
+mod shared_with;
 mod stopped;
 mod went;
 

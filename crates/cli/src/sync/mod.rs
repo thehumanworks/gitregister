@@ -4,7 +4,7 @@
 pub mod command;
 pub mod copies;
 pub mod cut_short;
-mod gate;
+pub mod gate;
 mod late;
 pub mod leaving;
 pub mod left;
