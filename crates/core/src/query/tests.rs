@@ -136,10 +136,11 @@ fn those_that_a_session_started_are_counted_in_one_pass() {
     assert!(started.values().all(|count| *count == 1));
     assert!(!started.contains_key(&keys[keys.len() - 1]));
     // This guards against work for each row that goes through all sessions. The list is held against one bare scan for each
-    // row, which is the least that such work costs, so a list that does it takes longer on any machine. The scans grow with
-    // the square of the sessions and the list does not: with so many, it takes less than a tenth of them.
+    // row, which is the least that such work costs. The scans grow with the square of the sessions and the list does not: with
+    // so many, it takes less than a tenth of them. A list that does such scans takes about as long as they do, sometimes a
+    // little less, so the limit is a quarter.
     let scan = quickest(|| assert_eq!(ledger.records_under("sessions/").count(), keys.len() - 1));
     let whole = quickest(|| drop(session_list(&ledger, &Filter::default())));
     let scans = scan * SESSIONS;
-    assert!(whole < scans, "{whole:?}, and the scans {scans:?}");
+    assert!(whole < scans / 4, "{whole:?}, and the scans {scans:?}");
 }
