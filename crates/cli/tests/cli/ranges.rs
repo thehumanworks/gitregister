@@ -39,6 +39,8 @@ fn a_range_with_an_end_that_is_no_commit_is_refused() {
             &["sessions", name, "--path", "file"],
             &["log", name],
             &["log", name, "--agent-only"],
+            &["stats", name],
+            &["export", "--format", "agent-trace", name],
         ] {
             assert_eq!(fixture.refused(arguments), says, "{arguments:?}");
         }
@@ -91,6 +93,8 @@ fn a_name_that_looks_like_an_option_names_nothing() {
             &["show", "--", "HEAD", name],
             &["log", "--", name],
             &["log", "--agent-only", "--", name],
+            &["stats", "--", name],
+            &["export", "--format", "agent-trace", "--", name],
             &["sessions", "--", name],
             &["sessions", "--path", "file", "--", name],
             &["blame", "--", name, "file"],
