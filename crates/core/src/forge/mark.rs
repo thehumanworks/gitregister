@@ -9,8 +9,9 @@ use register_kernel::limits::MAX_INT;
 use register_kernel::sha256;
 
 use super::comments::Listed;
+use super::held::{Holding, directory};
 use crate::ids::{CommitId, SessionId};
-use crate::ledger::Ledger;
+use crate::ledger::{Ledger, Stored};
 use crate::record::Body;
 
 /// The first line of every comment that gitregister writes.
@@ -19,7 +20,7 @@ pub const FIRST_LINE: &str = "<!-- gitregister:comment -->";
 /// The format of the comments that this version writes.
 pub const FORMAT: u64 = 1;
 
-/// How many digits stand for a list of commits.
+/// How many digits stand for a list of commits, and for a text.
 const DIGITS: usize = 16;
 
 /// What a text was made from.
@@ -30,12 +31,13 @@ pub struct Stamp {
 }
 
 impl Stamp {
-    /// For the commits of a request, in the order of the forge, and what a ledger has about them. `held` are the sessions that
-    /// this clone holds back from every remote.
-    pub fn new(ledger: &Ledger, commits: &[Listed], held: &BTreeSet<SessionId>) -> Stamp {
+    /// For the commits of a request, in the order of the forge, and what a ledger has about them. Only records that other clones
+    /// can have count: a text made from others would stand in the way of every clone that has more to say (DECISIONS D91).
+    pub fn new(ledger: &Ledger, commits: &[Listed], holding: &Holding<'_>) -> Stamp {
+        let counts = |path: &str, stored: &Stored| holding.counts(path, stored);
         Stamp {
-            commits: digest(commits),
-            records: count(ledger, commits, held),
+            commits: of_commits(commits),
+            records: count(ledger, commits, counts).0,
         }
     }
 
@@ -44,68 +46,81 @@ impl Stamp {
         self.records
     }
 
-    /// The second line of a comment.
-    pub fn line(&self) -> String {
+    /// Whether both texts were made for the same list of commits.
+    pub fn is_for_the_commits_of(&self, other: &Stamp) -> bool {
+        self.commits == other.commits
+    }
+
+    /// The second line of a comment. `text` is everything after it.
+    pub fn line(&self, text: &str) -> String {
         format!(
-            "<!-- format={FORMAT} commits={} records={} -->",
-            self.commits, self.records
+            "<!-- format={FORMAT} commits={} records={} text={} -->",
+            self.commits,
+            self.records,
+            of_text(text)
         )
     }
 }
 
+/// The first digits of the SHA-256 of a text, whatever a forge does to it.
+fn of_text(text: &str) -> String {
+    digest(plain(text).as_bytes())
+}
+
+fn digest(bytes: &[u8]) -> String {
+    sha256::hex_digest(bytes).chars().take(DIGITS).collect()
+}
+
 /// The first digits of the SHA-256 of the commit IDs, each with a line feed after it.
-fn digest(commits: &[Listed]) -> String {
+fn of_commits(commits: &[Listed]) -> String {
     let mut lines = String::new();
     for commit in commits {
         lines.push_str(commit.id.as_str());
         lines.push('\n');
     }
-    let digest = sha256::hex_digest(lines.as_bytes());
-    digest.chars().take(DIGITS).collect()
+    digest(lines.as_bytes())
 }
 
-/// How many records there are about the commits and their sessions. A ledger only grows, and so does this number.
+/// How many of the records about the commits and their sessions count, and which sessions these are. A ledger only grows, and so
+/// does this number.
 ///
-/// Those of a session that is held back do not count: no other clone can ever have them, and a text made from them would stand
-/// in the way of every clone that has more to say (DECISIONS D81).
-///
-/// The sessions are those that any record of the commits names, and those that the messages name, whether the comment shows
-/// them or not: if a withdrawn session did not count, a withdrawal would make the number smaller.
-fn count(ledger: &Ledger, commits: &[Listed], held: &BTreeSet<SessionId>) -> u64 {
+/// The sessions are those that such a record of the commits names, and those that the messages name, whether the comment shows
+/// them or not: if a withdrawn session did not count, a withdrawal would make the number smaller. One that is named by nothing
+/// that counts is not among them: its entry can be at a remote for the sake of another commit, and no other clone would count
+/// it here.
+pub(super) fn count<'a>(
+    ledger: &'a Ledger,
+    commits: &'a [Listed],
+    counts: impl Fn(&str, &Stored) -> bool,
+) -> (u64, BTreeSet<&'a SessionId>) {
     let ids: BTreeSet<&CommitId> = commits.iter().map(|commit| &commit.id).collect();
     let named = commits.iter().flat_map(|commit| &commit.said.sessions);
     let mut sessions: BTreeSet<&SessionId> = named.map(|key| key.id()).collect();
     let mut records: u64 = 0;
     for class in ["links", "voids"] {
         for id in &ids {
-            for (_, stored) in ledger.records_under(&directory(class, id.as_str())) {
-                let session = match stored.known().map(|record| record.body()) {
+            for (path, stored) in ledger.records_under(&directory(class, id.as_str())) {
+                if !counts(path, stored) {
+                    continue;
+                }
+                records = records.saturating_add(1);
+                sessions.extend(match stored.known().map(|record| record.body()) {
                     Some(Body::Link(link)) => Some(link.session().id()),
                     Some(Body::Void(void)) => Some(void.session().id()),
                     // What a newer version wrote does not say here whose it is.
                     Some(Body::Session(_) | Body::Tombstone(_)) | None => None,
-                };
-                if session.is_none_or(|session| !held.contains(session)) {
-                    records = records.saturating_add(1);
-                }
-                sessions.extend(session);
+                });
             }
         }
     }
-    sessions.retain(|session| !held.contains(session));
     for class in ["sessions", "tombstones"] {
         for id in &sessions {
-            for _ in ledger.records_under(&directory(class, id.as_str())) {
-                records = records.saturating_add(1);
+            for (path, stored) in ledger.records_under(&directory(class, id.as_str())) {
+                records = records.saturating_add(counts(path, stored).into());
             }
         }
     }
-    records
-}
-
-/// Where the ledger has the records of a class about a commit or a session (FORMATS section 3).
-fn directory(class: &str, id: &str) -> String {
-    format!("{class}/{}/{id}/", id.get(..2).unwrap_or_default())
+    (records, sessions)
 }
 
 /// What the second line of a comment says, as far as it can be read. A person can have changed it.
@@ -113,14 +128,17 @@ fn directory(class: &str, id: &str) -> String {
 pub struct Mark {
     /// None when the line says none.
     pub format: Option<u64>,
-    /// What the text was made from. None when the format is not that of this version.
+    /// What the text was made from. None when the format is not that of this version, and when the text is not the one that the
+    /// line was written for: somebody changed it by hand.
     pub stamp: Option<Stamp>,
 }
 
 impl Mark {
     /// Reads the second line of a comment.
     pub fn read(body: &str) -> Mark {
-        let line = body.split('\n').nth(1).unwrap_or_default().trim_end();
+        let (_, below) = body.split_once('\n').unwrap_or_default();
+        let (line, text) = below.split_once('\n').unwrap_or((below, ""));
+        let line = line.trim_end();
         let members = line.strip_prefix("<!-- format=");
         let members = members.and_then(|rest| rest.strip_suffix(" -->"));
         let Some(members) = members else {
@@ -129,31 +147,33 @@ impl Mark {
         let (format, rest) = members.split_once(' ').unwrap_or((members, ""));
         let format = number(format);
         let stamp = match format {
-            Some(FORMAT) => stamp(rest),
+            Some(FORMAT) => stamp(rest, text),
             _ => None,
         };
         Mark { format, stamp }
-    }
-
-    /// Whether a text made from `own` would take something back that is there: the text there is of a newer format, or it was
-    /// made for the same commits from more records.
-    pub fn is_newer_than(&self, own: &Stamp) -> bool {
-        let has_more = |there: &Stamp| there.commits == own.commits && there.records > own.records;
-        self.is_of_newer_format() || self.stamp.as_ref().is_some_and(has_more)
     }
 
     /// Whether a newer version wrote the comment.
     pub fn is_of_newer_format(&self) -> bool {
         self.format.is_some_and(|format| format > FORMAT)
     }
+
+    /// Whether the text is not one that this version or an older one wrote: a person changed it, or its second line.
+    pub fn is_changed(&self) -> bool {
+        self.stamp.is_none() && !self.is_of_newer_format()
+    }
 }
 
-/// `commits=<16 hex digits> records=<n>`.
-fn stamp(members: &str) -> Option<Stamp> {
-    let (commits, records) = members.split_once(' ')?;
+/// `commits=<16 hex digits> records=<n> text=<16 hex digits>`, when the last are those of the text.
+fn stamp(members: &str, text: &str) -> Option<Stamp> {
+    let (commits, rest) = members.split_once(' ')?;
+    let (records, of_this) = rest.split_once(' ')?;
     let commits = commits.strip_prefix("commits=")?;
     let is_digit = |byte: u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
     if commits.len() != DIGITS || !commits.bytes().all(is_digit) {
+        return None;
+    }
+    if of_this.strip_prefix("text=")? != of_text(text) {
         return None;
     }
     Some(Stamp {

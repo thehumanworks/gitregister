@@ -43,6 +43,15 @@ fn output(status: i32, stdout: &[u8]) -> Result<Output, HostError> {
     })
 }
 
+/// An answer that says nothing of pages.
+fn plain(status: u16, body: &[u8]) -> Answer {
+    Answer {
+        status,
+        body: body.to_vec(),
+        has_next: None,
+    }
+}
+
 fn missing(program: &str) -> Result<Output, HostError> {
     let program = program.to_string();
     Err(HostError::ProgramNotFound { program })
@@ -115,7 +124,7 @@ fn with_curl(
 /// The configuration of a question.
 fn configuration(url: &str, header: &str) -> String {
     format!(
-        "silent\ngloboff\nproto = \"=https\"\nmax-time = \"30\"\nurl = \"{url}\"\nheader = \"{header}\"\nwrite-out = \"\\n%{{http_code}}\"\n"
+        "silent\ninclude\ngloboff\nproto = \"=https\"\nmax-time = \"30\"\nurl = \"{url}\"\nheader = \"{header}\"\nwrite-out = \"\\n%{{http_code}}\"\n"
     )
 }
 
@@ -248,9 +257,9 @@ fn curl_gets_the_token_on_its_standard_input() {
         let input = configuration(url, header);
         assert_eq!(input.matches(WRITTEN).count(), 1);
         let get = (Method::Get, "");
-        let answer = with_curl(&project, variables, get, &input, output(0, b"[1]\n\n200"));
-        let body = b"[1]\n".to_vec();
-        assert_eq!(answer, Ok(Answer { status: 200, body }));
+        let printed = output(0, b"HTTP/2 200 \r\nserver: x\r\n\r\n[1]\n\n200");
+        let answer = with_curl(&project, variables, get, &input, printed);
+        assert_eq!(answer, Ok(plain(200, b"[1]\n")));
     }
 }
 
@@ -267,18 +276,15 @@ write-out"#;
     let input = configuration(OF_GITHUB, &header).replace(end, of_body);
     let variables = [("GH_TOKEN", TOKEN)];
     let sent = (Method::Patch, body);
-    let answer = with_curl(&github(), &variables, sent, &input, output(0, b"\n201"));
-    let body = Vec::new();
-    assert_eq!(answer, Ok(Answer { status: 201, body }));
+    let printed = output(0, b"HTTP/2 201 \r\n\r\n\n201");
+    let answer = with_curl(&github(), &variables, sent, &input, printed);
+    assert_eq!(answer, Ok(plain(201, b"")));
 }
 
 // REQ-FORGE-001, REQ-FORGE-002: a deletion has no body, and neither has its answer.
 #[test]
 fn a_deletion_is_sent_as_one() {
-    let deleted = Answer {
-        status: 204,
-        body: Vec::new(),
-    };
+    let deleted = plain(204, b"");
     for (project, program) in [(github(), "gh"), (gitlab(), "glab")] {
         let mut host = FakeHost::new();
         let mut args = own(program, project.host()).1;
@@ -298,7 +304,7 @@ fn a_deletion_is_sent_as_one() {
         let input = configuration(url, &header);
         let input = input.replace("write-out", "request = \"DELETE\"\nwrite-out");
         let sent = (Method::Delete, "");
-        let printed = output(0, b"\n204");
+        let printed = output(0, b"HTTP/2 204 \r\nx: y\r\n\r\n\n204");
         let answer = with_curl(&project, &[(variable, TOKEN)], sent, &input, printed);
         assert_eq!(answer, Ok(deleted.clone()));
     }
@@ -432,7 +438,21 @@ fn what_a_program_says_without_an_answer_is_not_passed_on() {
     let (program, host) = ("curl", host());
     let late = Err(ForgeError::TimedOut { program, host });
     assert_eq!(of_curl(28, b"[\n200"), late);
-    for printed in [&b""[..], b"200", b"[]", b"[]\n000", b"[]\n20", b"[]\n2000"] {
+    for printed in [
+        &b""[..],
+        b"200",
+        b"[]",
+        b"HTTP/2 200\n\n[]\n000",
+        b"HTTP/2 200\n\n[]\n20",
+        b"HTTP/2 200\n\n[]\n2000",
+        // It was asked for the headers, so they are there, and with the same status.
+        b"[]\n200",
+        b"x: y\n\n[]\n200",
+        b"HTTP/2 200\nx: y\n200",
+        b"HTTP/2 200\nno header\n\n[]\n200",
+        b"HTTP/2 500\n\n[]\n200",
+        b"HTTP/2 200\n\nHTTP/2 500\n\n[]\n200",
+    ] {
         let error = of_curl(0, printed);
         assert_eq!(error, Err(ForgeError::NotUnderstood { program }));
     }
@@ -456,6 +476,172 @@ fn an_answer_has_at_most_16_mib() {
     let (program, limit) = ("glab".to_string(), 1);
     let ended = Err(HostError::OutputTooLarge { program, limit });
     assert_eq!(asked(&gitlab(), ended), too_large);
+}
+
+/// Asks github.com with `curl`, which prints this.
+fn curl_prints(printed: &[u8]) -> Result<Answer, ForgeError> {
+    let input = configuration(OF_GITHUB, &format!("Authorization: Bearer {WRITTEN}"));
+    let (variables, get) = ([("GH_TOKEN", TOKEN)], (Method::Get, ""));
+    with_curl(&github(), &variables, get, &input, output(0, printed))
+}
+
+// REQ-FORGE-001, REQ-LINEAGE-004, DECISIONS D81 point 4: whether a `Link` header names a next page, with each of the programs. The
+// address in it goes nowhere.
+#[test]
+fn a_link_header_says_whether_a_page_follows() {
+    let next = r#"<https://evil.test/x?page=2>; rel="next""#;
+    let last = r#"<https://evil.test/x?page=9>; rel="last""#;
+    let link = |value: &str| format!("Link: {value}\r\n");
+    for (headers, has_next) in [
+        (String::new(), None),
+        ("X-Link: <a>; rel=\"next\"\r\n".to_string(), None),
+        ("X: Link: <a>; rel=\"next\"\r\n".to_string(), None),
+        (link(next), Some(true)),
+        (link(last), Some(false)),
+        (link(""), Some(false)),
+        (link(&format!("{last}, {next}")), Some(true)),
+        (link(&format!("{next}, {last}")), Some(true)),
+        (link(&format!("{next},{last}")), Some(true)),
+        // The name and the relation in any letters, with and without quotes and spaces.
+        ("LINK: <a>; rel=\"next\"\r\n".to_string(), Some(true)),
+        ("link:<a>;rel=next\r\n".to_string(), Some(true)),
+        (link("<a> ; REL = \"NEXT\""), Some(true)),
+        (link(r#"<a>; rel="last next""#), Some(true)),
+        (link(r#"<a>; title="x"; rel=next; type=y"#), Some(true)),
+        // Several headers are one list.
+        (link(next) + &link(last), Some(true)),
+        (link(last) + "X: y\r\n" + &link(next), Some(true)),
+        (link(last) + &link(last), Some(false)),
+        // The word in another place says nothing.
+        (link("<a?rel=next>; rel=last"), Some(false)),
+        (link("<a;rel=next,b>; rel=last"), Some(false)),
+        (link(r#"<a>; title="; rel=next""#), Some(false)),
+        (link(r#"<a>; title="\"; rel=next; x""#), Some(false)),
+        (link(r#"<a>; title="x, <b>; rel=next""#), Some(false)),
+        (link(r#"<a>; rel="nextpage""#), Some(false)),
+        (link("<a>; rel=prev; x=next"), Some(false)),
+        (link("<a>; rev=next"), Some(false)),
+        // One that is not whole.
+        (link("<a; rel=next"), Some(false)),
+        (link("<a>; rel"), Some(false)),
+        (link("<a>; rel=\"next"), Some(false)),
+    ] {
+        let printed = format!("HTTP/2.0 200 OK\r\nServer: x\r\n{headers}X: y\r\n\r\n[1]");
+        let expected = Answer {
+            has_next,
+            ..plain(200, b"[1]")
+        };
+        for project in [github(), gitlab()] {
+            let answer = asked(&project, output(0, printed.as_bytes()));
+            assert_eq!(answer.as_ref(), Ok(&expected), "{headers}");
+        }
+        let answer = curl_prints(format!("{printed}\n200").as_bytes());
+        assert_eq!(answer, Ok(expected), "{headers}");
+    }
+    // Without the line with the status, and without any header.
+    let answer = asked(
+        &gitlab(),
+        output(0, format!("{}\r\n[]", link(next)).as_bytes()),
+    );
+    assert_eq!(answer.unwrap().has_next, Some(true));
+    assert_eq!(asked(&gitlab(), output(0, b"[]")).unwrap().has_next, None);
+}
+
+// REQ-FORGE-005, REQ-NFR-008: `curl` prints the head of a proxy and that of a `100 Continue` too. Only the last one is that of the
+// answer, and the body after it is what the forge sent, to the byte.
+#[test]
+fn the_head_before_the_real_one_is_left_out() {
+    let link = "Link: <a>; rel=\"next\"\r\n";
+    let real = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n{link}\r\n");
+    let with_length = format!("HTTP/1.1 200 OK\r\ncontent-length: 41\r\n{link}\r\n");
+    let bare = format!("HTTP/2 200 \r\n{link}\r\n");
+    let like_a_head = "HTTP/1.1 500 X\r\nContent-Type: x\r\n\r\n[1]";
+    let proxy = "HTTP/1.1 200 Connection established\r\nLink: <a>; rel=last\r\n\r\n";
+    let continues = "HTTP/1.1 100 Continue\r\n\r\n";
+    let refused = "HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 9\r\n\r\n";
+    let empty = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
+    for (before, head, body) in [
+        ("", &real, "[1]"),
+        (proxy, &real, "[1]\r\n\n"),
+        (continues, &real, "[1]"),
+        (empty, &real, "[1]"),
+        (&[proxy, continues][..].concat(), &real, "[1]"),
+        (&[refused, proxy][..].concat(), &real, "[1]"),
+        (proxy, &bare, "[1]"),
+        // A body that begins like a head stays one.
+        ("", &real, like_a_head),
+        ("", &with_length, like_a_head),
+        (proxy, &real, like_a_head),
+        ("", &real, "HTTP/1.1 200 OK\r\n\r\n"),
+        ("", &bare, "HTTP/1.1 is no head"),
+        ("", &real, "Link: <a>; rel=last\r\n\r\n[1]"),
+        ("", &real, ""),
+        ("", &real, "\n\n"),
+    ] {
+        let printed = format!("{before}{head}{body}\n200");
+        let expected = Answer {
+            has_next: Some(true),
+            ..plain(200, body.as_bytes())
+        };
+        assert_eq!(curl_prints(printed.as_bytes()), Ok(expected), "{printed}");
+    }
+    // Any bytes at all.
+    let body: Vec<u8> = (0..=255).collect();
+    let printed = [real.as_bytes(), &body, b"\n200"].concat();
+    assert_eq!(curl_prints(&printed).unwrap().body, body);
+}
+
+// REQ-NFR-008, REQ-NFR-006: headers that are too long, or that do not end, are refused like an answer that is too large, and no
+// word of them is in the sentence.
+#[test]
+fn headers_have_a_limit() {
+    let head = |filler: usize| {
+        let start = "HTTP/1.1 200 OK\r\nContent-Type: x\r\nX: secret";
+        let rest = "x".repeat(filler - start.len() - 4);
+        format!("{start}{rest}\r\n\r\n")
+    };
+    let most = 64 * 1024;
+    let too_large = |host: &str| {
+        let host = host.to_string();
+        Err(ForgeError::HeadTooLarge { host })
+    };
+    let (own, by_curl) = ("gitlab.example.com:8443", "github.com");
+    let printed = head(most) + "[]";
+    assert_eq!(
+        asked(&gitlab(), output(0, printed.as_bytes())),
+        Ok(plain(200, b"[]"))
+    );
+    assert_eq!(
+        curl_prints(format!("{printed}\n200").as_bytes()),
+        Ok(plain(200, b"[]"))
+    );
+    let endless = format!("HTTP/1.1 200 OK\r\n{}", "X: secret\r\n".repeat(10_000));
+    for printed in [head(most + 1) + "[]", endless] {
+        let answer = asked(&gitlab(), output(0, printed.as_bytes()));
+        assert_eq!(answer, too_large(own));
+        assert_eq!(
+            asked(&gitlab(), output(1, printed.as_bytes())),
+            too_large(own)
+        );
+        let answer = curl_prints(format!("{printed}\n200").as_bytes());
+        assert_eq!(answer, too_large(by_curl));
+        let words = answer.unwrap_err().to_string();
+        assert!(words.contains("larger than 64 KiB"), "{words}");
+        assert!(!words.contains("secret") && !words.contains("MiB"));
+    }
+    // All heads together.
+    let printed = format!(
+        "{}{}[]\n200",
+        head(most / 2).replace("200", "100"),
+        head(most / 2 + 1)
+    );
+    assert_eq!(curl_prints(printed.as_bytes()), too_large(by_curl));
+    // A body of the most bytes is still taken with them.
+    let printed = [head(most).as_bytes(), &vec![b' '; LIMIT], b"\n200"].concat();
+    assert_eq!(curl_prints(&printed).unwrap().body.len(), LIMIT);
+    let printed = [head(200).as_bytes(), &vec![b' '; LIMIT + 1], b"\n200"].concat();
+    let host = by_curl.to_string();
+    assert_eq!(curl_prints(&printed), Err(ForgeError::TooLarge { host }));
 }
 
 fn bounds(bytes: u64, time: Duration) -> Bounds {

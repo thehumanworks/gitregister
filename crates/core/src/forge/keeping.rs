@@ -5,16 +5,19 @@
 //! answer it waits for, so the caller does nothing but send what it says and give the answer back. A run that gets no answer,
 //! or one that is refused, is dropped by the caller; nothing is sent twice.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::comments::{Comment, read_comment};
-use super::mark::{Mark, Stamp, is_equal, is_marked};
-use super::question::{MAX_PAGES, PAGE};
+use super::decision::{Decision, decide};
+use super::mark::{Mark, Stamp, is_marked};
+use super::question::{MAX_PAGES, PAGE, goes_on};
+use super::shown::{Named, Shown};
+use super::way::InAll;
 
 /// How far one run goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Bounds {
-    /// How many comments a page has. One with fewer is the last.
+    /// How many comments a page has at most.
     pub page: usize,
     /// The most pages of comments that are read.
     pub pages: usize,
@@ -63,6 +66,13 @@ pub struct Made {
     pub body: String,
     /// What it was made from, as its second line has it.
     pub stamp: Stamp,
+    /// The links and captures of sessions that this clone holds back which it has and no remote has, of any commit. A comment
+    /// that shows one of them was written by this clone, before it held the session back.
+    pub alone: Shown,
+    /// The first digits of the sessions that this clone holds back, as the text has them.
+    pub held: BTreeSet<String>,
+    /// What this clone has about the request, with what it holds back.
+    pub in_all: InAll,
 }
 
 /// What a run did with the comment.
@@ -72,11 +82,11 @@ pub enum Action {
     Replaced,
     /// It had the same text.
     Unchanged,
-    /// Its text was made from more records, or by a newer version.
+    /// Its text was made from as many records or from more, or by a newer version.
     Left,
 }
 
-/// The comment of its own that a run found and kept.
+/// A comment of its own that a run found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found {
     pub id: u64,
@@ -88,8 +98,16 @@ pub struct Found {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct End {
     pub action: Action,
-    /// The comment that was there. None when the run created the one that stays.
+    /// The comment that was there and is kept, or with `Left` the one that was left. None when the run created the one that
+    /// stays.
     pub found: Option<Found>,
+    /// The comments of its own that stay beside that one, because one of them has a newer text than this run could write.
+    pub stay: Vec<Found>,
+    /// The comments of its own that keep their text and show a link or a capture of a session that this clone holds back, by ID in
+    /// rising order. A remote has it then, or another clone wrote the text from a record that this clone does not have.
+    pub showing_held: Vec<u64>,
+    /// The comment that the run created, by ID. It can be one that was left, or one that stays beside that.
+    pub created: Option<u64>,
     /// How many others of its own it deleted.
     pub deleted: u64,
     /// How many others it was to delete of which the forge said that there is no such comment.
@@ -152,9 +170,20 @@ impl Run {
     }
 }
 
+/// One page of the comments, as a forge gives it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Page {
+    pub comments: Vec<Comment>,
+    /// Whether the answer names a next page. None when it says nothing of pages.
+    pub has_next: Option<bool>,
+}
+
 /// A run that reads the comments, from the first to the last page to learn how many there are, and then from the last to the
 /// first. A comment that is deleted meanwhile moves the later ones towards the first page, so on the way back none is missed
 /// that stays.
+///
+/// What the last page that showed a comment says of it counts, in both directions, for every comment that the run knows of: its
+/// text, or that it is not its own any more. New ones are learnt on the way back alone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reading {
     run: Run,
@@ -169,28 +198,25 @@ impl Reading {
         self.page
     }
 
-    /// Goes on with the comments of that page.
-    pub fn read(mut self, comments: Vec<Comment>) -> Next {
-        if !self.goes_back {
-            if comments.len() >= self.run.bounds.page {
-                if self.page >= self.run.bounds.pages {
-                    return Next::Stop(Stop::TooLong);
-                }
-                self.page = self.page.saturating_add(1);
-                return Next::Read(self);
-            }
-            self.goes_back = true;
-            if self.page > 1 {
-                return Next::Read(self);
-            }
+    /// Goes on with that page.
+    pub fn read(mut self, page: Page) -> Next {
+        let shown = page.comments.len();
+        let goes_on = !self.goes_back && goes_on(page.has_next, shown, self.run.bounds.page);
+        // One page alone is read once.
+        let counts = self.goes_back || (self.page <= 1 && !goes_on);
+        for comment in page.comments {
+            self.learn(comment, counts);
         }
-        for comment in comments {
-            self.run.is_listed |= self.run.created == Some(comment.id);
-            // The forge writes comments of its own in the name of whoever did what they are about.
-            let is_own = !comment.is_system && comment.author == Some(self.run.account);
-            if is_own && is_marked(&comment.body) {
-                self.own.insert(comment.id, comment.body);
+        if goes_on {
+            if self.page >= self.run.bounds.pages {
+                return Next::Stop(Stop::TooLong);
             }
+            self.page = self.page.saturating_add(1);
+            return Next::Read(self);
+        }
+        if !counts {
+            self.goes_back = true;
+            return Next::Read(self);
         }
         if self.page > 1 {
             self.page = self.page.saturating_sub(1);
@@ -200,6 +226,18 @@ impl Reading {
             run: self.run,
             own: self.own,
         })
+    }
+
+    /// Takes what a page says of a comment. `counts` is false on the way to the last page.
+    fn learn(&mut self, comment: Comment, counts: bool) {
+        self.run.is_listed |= counts && self.run.created == Some(comment.id);
+        // The forge writes comments of its own in the name of whoever did what they are about.
+        let is_own = !comment.is_system && comment.author == Some(self.run.account);
+        if !is_own || !is_marked(&comment.body) {
+            self.own.remove(&comment.id);
+        } else if counts || self.own.contains_key(&comment.id) {
+            self.own.insert(comment.id, comment.body);
+        }
     }
 }
 
@@ -212,35 +250,25 @@ pub struct Making {
 }
 
 impl Making {
-    /// Goes on with the text: creates a comment when there is none of its own, or else keeps the one with the smallest ID,
-    /// replaces its text if this one says something newer, and deletes the others.
+    /// What the comments of its own name, for the ledger to be asked about.
+    pub fn named(&self) -> Named<'_> {
+        Named::in_texts(self.own.values().map(String::as_str))
+    }
+
+    /// Goes on with the text: creates a comment when there is none of its own, or else does what [`decide`] says.
     pub fn made(self, made: Made) -> Next {
         let Making { run, own } = self;
-        let mut own = own.into_iter();
-        let (found, action, write) = match own.next() {
-            None => {
-                // Somebody may have deleted the one that it created.
-                let write = run.created.is_none().then_some(Write::Create);
-                (None, Action::Created, write)
-            }
-            Some((id, text)) => {
-                let mark = Mark::read(&text);
-                let (action, write) = if is_equal(&text, &made.body) {
-                    (Action::Unchanged, None)
-                } else if mark.is_newer_than(&made.stamp) {
-                    (Action::Left, None)
-                } else {
-                    (Action::Replaced, Some(Write::Replace(id)))
-                };
-                (Some(Found { id, mark }), action, write)
-            }
+        let decision = decide(&own, &made);
+        let write = match decision.replaces {
+            Some(id) => Some(Write::Replace(id)),
+            // Somebody may have deleted the one that it created, or made it theirs.
+            None if own.is_empty() && run.created.is_none() => Some(Write::Create),
+            None => None,
         };
         let decided = Decided {
             run,
             made,
-            found,
-            action,
-            others: own.map(|(id, _)| id).collect(),
+            decision,
         };
         match write {
             Some(write) => decided.send(write),
@@ -254,11 +282,8 @@ impl Making {
 struct Decided {
     run: Run,
     made: Made,
-    /// The comment that is kept. None when there was none of its own.
-    found: Option<Found>,
-    action: Action,
-    /// Those of its own that are still to be deleted, by ID.
-    others: Vec<u64>,
+    /// Of those to delete it has the ones that are left to do.
+    decision: Decision,
 }
 
 impl Decided {
@@ -271,29 +296,29 @@ impl Decided {
 
     /// Deletes the next of the others, or ends.
     fn remove(mut self) -> Next {
-        if self.others.is_empty() {
-            return self.end();
+        if self.decision.removes.is_empty() {
+            return Next::End(self.ended());
         }
-        let id = self.others.remove(0);
+        let id = self.decision.removes.remove(0);
         self.send(Write::Remove(id))
-    }
-
-    fn end(self) -> Next {
-        Next::End(self.ended())
     }
 
     fn ended(self) -> End {
         let own = self.run.created;
         // The comment that the run created is listed as well. What another run made of it meanwhile is worth saying.
-        let is_own = self.found.as_ref().is_none_or(|one| own == Some(one.id));
-        let (action, found) = match self.action {
-            Action::Left => (Action::Left, self.found),
+        let Decision { action, found, .. } = self.decision;
+        let is_own = found.as_ref().is_none_or(|one| own == Some(one.id));
+        let (action, found) = match action {
+            Action::Left => (Action::Left, found),
             _ if is_own => (Action::Created, None),
-            action => (action, self.found),
+            action => (action, found),
         };
         End {
             action,
             found,
+            stay: self.decision.stay,
+            showing_held: self.decision.showing_held,
+            created: own,
             deleted: self.run.deleted,
             not_there: self.run.not_there,
             is_listed: self.run.is_listed || own.is_none(),
@@ -376,7 +401,12 @@ impl Sending {
     /// How the run would end if every write were done and nobody else were there.
     pub fn outlook(self) -> End {
         let is_one = matches!(self.write, Write::Remove(_));
-        let left = self.decided.others.len().saturating_add(is_one.into());
+        let left = self
+            .decided
+            .decision
+            .removes
+            .len()
+            .saturating_add(is_one.into());
         let mut end = self.decided.ended();
         end.deleted = u64::try_from(left).unwrap_or(u64::MAX);
         end

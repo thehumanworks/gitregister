@@ -4,9 +4,13 @@
 //! that has a token beside it.
 
 pub mod comments;
+mod decision;
+pub mod held;
 pub mod keeping;
 pub mod mark;
 pub mod question;
+pub mod shown;
+pub mod way;
 
 use std::fmt;
 

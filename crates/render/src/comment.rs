@@ -4,19 +4,21 @@
 //! sessions this clone holds back is the one thing in it that only this clone knows. No title, prompt, path or address is
 //! in it, and every text that is not ours stands inside code.
 
-use std::collections::BTreeSet;
 use std::fmt::{self, Write};
 
 use register_adapters::Moment;
 use register_core::forge::comments::Listed;
+use register_core::forge::held::Holding;
 use register_core::forge::keeping::Made;
 use register_core::forge::mark::{FIRST_LINE, Stamp};
-use register_core::ids::{SessionId, SessionKey};
+use register_core::forge::shown::{Shown, ShownCapture, ShownLink};
+use register_core::forge::way::InAll;
+use register_core::ids::{SessionKey, Time};
 use register_core::ledger::{Ledger, LogicalLink};
 use register_core::query::{
     SessionFacts, Standing, commit_sessions, named_sessions, session_facts,
 };
-use register_core::record::Forge;
+use register_core::record::{Forge, LinkKind};
 
 use crate::markdown::page::Page;
 use crate::shown::{NAMES_MORE, NEWER_RECORDS, ONLY_NAMED, State, short};
@@ -29,13 +31,15 @@ pub const MAX_BYTES: usize = 60_000;
 #[derive(Debug, Clone, Copy)]
 pub struct Facts<'a> {
     pub forge: Forge,
+    /// The whole ledger, or the part of it that is about the commits and their sessions.
     pub ledger: &'a Ledger,
     /// The commits of the request, each once, in the order of the forge.
     pub commits: &'a [Listed],
     /// Whether the request has more commits than the forge lists.
     pub is_cut: bool,
-    /// The sessions that this clone holds back from every remote. Only their digits are shown, and their records do not count.
-    pub held: &'a BTreeSet<SessionId>,
+    /// The sessions that this clone holds back from every remote, and what the remotes have. Only the digits of such a session
+    /// are shown.
+    pub holding: Holding<'a>,
 }
 
 /// The text of the comment, with what it was made from.
@@ -43,15 +47,16 @@ pub struct Facts<'a> {
 /// It has no carriage return, no white space at the end of a line and no line feed at its end, because a forge takes these
 /// away.
 pub fn comment(facts: &Facts<'_>) -> Made {
-    let stamp = Stamp::new(facts.ledger, facts.commits, facts.held);
-    let mut body = format!("{FIRST_LINE}\n{}\n", stamp.line());
-    body.push_str(&written(|page| page.ours(heading(facts.forge))));
+    let stamp = Stamp::new(facts.ledger, facts.commits, &facts.holding);
+    // The second line has the same length whatever the text is.
+    let head = format!("{FIRST_LINE}\n{}\n", stamp.line(""));
+    let mut text = written(|page| page.ours(heading(facts.forge)));
 
     let end = written(|page| write_end(facts, page));
     // The longest that the line about the others can be.
     let reserve = written(|page| write_left_out(facts.commits.len(), page)).len();
     let most = MAX_BYTES.saturating_sub(end.len());
-    let (mut size, mut size_with_line) = (body.len(), None);
+    let (mut size, mut size_with_line) = (head.len().saturating_add(text.len()), None);
     let mut lines: Vec<String> = Vec::new();
     for commit in facts.commits {
         let line = written(|page| write_commit(facts, commit, page));
@@ -69,13 +74,33 @@ pub fn comment(facts: &Facts<'_>) -> Made {
         Some(shown) if size > most => shown,
         _ => lines.len(),
     };
-    body.extend(lines.into_iter().take(shown));
+    text.extend(lines.into_iter().take(shown));
     let left_out = facts.commits.len().saturating_sub(shown);
     if left_out > 0 {
-        body.push_str(&written(|page| write_left_out(left_out, page)));
+        text.push_str(&written(|page| write_left_out(left_out, page)));
     }
-    body.push_str(&end);
-    Made { body, stamp }
+    text.push_str(&end);
+    let alone = facts.holding.alone(facts.ledger);
+    let links = alone.links.into_iter().map(|link| ShownLink {
+        commit: short(link.commit().as_str()).to_string(),
+        session: digits_of(link.session()).to_string(),
+        words: written(|page| write_link(link.kind(), link.at(), page)),
+    });
+    let captures = alone.entries.into_iter().map(|entry| ShownCapture {
+        session: digits_of(entry.body().session()).to_string(),
+        capture: short(entry.snapshot().as_str()).to_string(),
+    });
+    let held = facts.holding.sessions.iter();
+    Made {
+        body: format!("{FIRST_LINE}\n{}\n{text}", stamp.line(&text)),
+        stamp,
+        alone: Shown {
+            links: links.collect(),
+            captures: captures.collect(),
+        },
+        held: held.map(|id| short(id.as_str()).to_string()).collect(),
+        in_all: InAll::new(facts.ledger, facts.commits, &facts.holding),
+    }
 }
 
 /// What a function writes to a page.
@@ -138,7 +163,7 @@ fn write_session(
 ) -> fmt::Result {
     let digits = digits_of(&session.key);
     page.ours("  - ")?;
-    if facts.held.contains(session.key.id()) {
+    if facts.holding.sessions.contains(session.key.id()) {
         page.ours("session ")?;
         page.span(digits)?;
         return page.ours("\n");
@@ -155,8 +180,15 @@ fn write_session(
     }
     page.ours(", session ")?;
     page.span(digits)?;
+    if let Some(current) = current {
+        page.ours(", capture ")?;
+        page.span(short(current.shown.as_str()))?;
+    }
     match links {
-        Some(links) => links.iter().try_for_each(|link| write_link(link, page))?,
+        Some(links) => links.iter().try_for_each(|link| {
+            page.ours(", ")?;
+            write_link(link.kind(), link.at(), page)
+        })?,
         None => {
             page.ours(", ")?;
             page.ours(ONLY_NAMED)?;
@@ -185,11 +217,11 @@ fn write_session(
     page.ours("\n")
 }
 
-fn write_link(link: &LogicalLink, page: &mut Page<'_, impl Write>) -> fmt::Result {
-    page.ours(", ")?;
-    page.ours(link.kind().as_str())?;
+/// The words by which [`shown_in`](register_core::forge::shown::shown_in) knows a link in a comment that is there.
+fn write_link(kind: LinkKind, at: Time, page: &mut Page<'_, impl Write>) -> fmt::Result {
+    page.ours(kind.as_str())?;
     page.ours(" link")?;
-    if let Some(moment) = Moment::from_seconds(link.at().seconds()) {
+    if let Some(moment) = Moment::from_seconds(at.seconds()) {
         page.ours(" of ")?;
         page.words(&Words::time(moment))?;
     }

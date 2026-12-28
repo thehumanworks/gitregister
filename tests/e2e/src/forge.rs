@@ -132,8 +132,14 @@ fi
 find_answer() {{
     at="$dir/answers/$1"
     [ -d "$at" ] || at="$dir/answers/${{1%&page=*}}&page=any"
-    status=404
+    status=404 link=
     [ ! -d "$at" ] || read -r status < "$at/status"
+    [ ! -f "$at/link" ] || read -r link < "$at/link"
+}}
+say_headers() {{
+    printf 'Server: stand-in\r\n'
+    [ -z "$link" ] || printf 'Link: %s\r\n' "$link"
+    printf '\r\n'
 }}
 say_body() {{
     if [ -d "$at" ]; then {cat} "$at/body"; else printf '{{"message":"Not Found"}}'; fi
@@ -158,14 +164,16 @@ done
 if act "$method" "$question" "$input"; then
     [ "$way" != lost ] || exit 1
     if [ "$way" = words ]; then printf '%s' "$answer"; exit 0; fi
-    printf 'HTTP/2.0 %s Words\r\nServer: stand-in\r\n\r\n%s' "$status" "$answer"
+    printf 'HTTP/2.0 %s Words\r\n' "$status"
+    say_headers
+    printf '%s' "$answer"
     [ "$status" -lt 400 ]
     exit
 fi
 find_answer "$question"
 if [ -f "$at/bare" ]; then say_body; exit 0; fi
 [ -f "$dir/no-status-line" ] || printf 'HTTP/2.0 %s Words\r\n' "$status"
-[ -f "$dir/no-headers" ] || printf 'Server: stand-in\r\n\r\n'
+[ -f "$dir/no-headers" ] || say_headers
 say_body
 [ "$status" -lt 400 ]
 "#
@@ -183,9 +191,10 @@ say_body
         let rest = format!(
             r#"input=$({cat})
 printf '%s\n--\n' "$input" >> "$dir/input"
-url= method=GET sent=
+url= method=GET sent= include=
 while IFS= read -r line; do
     case $line in
+        include) include=1 ;;
         'url = "'*) url=${{line#url = \"}}; url=${{url%\"}} ;;
         'request = "'*) method=${{line#request = \"}}; method=${{method%\"}} ;;
         'data-raw = "'*) sent=${{line#data-raw = \"}}; sent=${{sent%\"}} ;;
@@ -193,6 +202,9 @@ while IFS= read -r line; do
 done <<END
 $input
 END
+say_head() {{
+    [ -z "$include" ] || {{ printf 'HTTP/2 %s \r\n' "$status"; say_headers; }}
+}}
 case $url in
     '{api}/'*) question=${{url#'{api}/'}} ;;
     {other}*) question=${{url#{other}}} ;;
@@ -203,10 +215,12 @@ esac
 sent=$(printf '%s' "$sent" | {sed} 's/\\\(.\)/\1/g')
 if act "$method" "$question" "$sent"; then
     [ "$way" != lost ] || {{ printf '\n000'; exit 28; }}
+    say_head
     printf '%s\n%s' "$answer" "$status"
     exit 0
 fi
 find_answer "$question"
+say_head
 say_body
 printf '\n%s' "$status"
 "#
@@ -238,6 +252,27 @@ printf '\n%s' "$status"
         std::fs::create_dir_all(&at).expect("a directory");
         std::fs::write(at.join("status"), format!("{status}\n")).expect("a file");
         std::fs::write(at.join("body"), body).expect("a file");
+    }
+
+    /// Says in the headers of an answer whether the list has a next page. The address leads nowhere.
+    pub fn say_of_pages(&self, question: &str, has_next: bool) {
+        let relation = if has_next { "next" } else { "first" };
+        let link = format!(
+            "<https://pages.invalid/{relation}>; rel=\"{relation}\", <https://pages.invalid/last>; rel=\"last\"\n"
+        );
+        let at = self.dir.join("answers").join(question).join("link");
+        std::fs::write(at, link).expect("a file");
+    }
+
+    /// Puts what the first page of a list has on a second one. The first has nothing that the login may read, and names the
+    /// next.
+    pub fn leave_the_first_page_empty(&self, first: &str) {
+        let second = first.replace("&page=1", "&page=2");
+        let answers = self.dir.join("answers");
+        std::fs::rename(answers.join(first), answers.join(&second)).expect("an answer");
+        self.answer(first, 200, "[]");
+        self.say_of_pages(first, true);
+        self.say_of_pages(&second, false);
     }
 
     /// Says what the forge's own program prints for a question before it ends well, without a status and headers.

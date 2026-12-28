@@ -2,7 +2,7 @@
 //! a remote, and the two halves of a synchronisation.
 
 pub mod command;
-mod gate;
+pub mod gate;
 mod letters;
 mod publish;
 pub mod published;

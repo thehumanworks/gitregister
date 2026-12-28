@@ -15,7 +15,7 @@ use crate::record::Forge;
 /// The most bytes of one answer: 16 MiB.
 pub const MAX_ANSWER_BYTES: usize = 16 * 1024 * 1024;
 
-/// How many entries a page of a list has. Both forges give no more. A page with fewer is the last one.
+/// How many entries a page of a list has. Both forges give no more.
 pub const PAGE: usize = 100;
 
 /// The most pages of one list.
@@ -59,6 +59,13 @@ impl Project {
     pub fn commits_of(&self, number: u64, page: usize) -> String {
         paged(&format!("{}/commits", self.request(number)), page)
     }
+}
+
+/// Whether a list goes on after a page with so many entries, of the `size` that were asked for. `has_next` is what the answer
+/// says of a next page, or none when it says nothing of pages. A forge leaves out of a page what the account may not read, so
+/// a page that is not full is no sign of the end by itself (DECISIONS D81).
+pub fn goes_on(has_next: Option<bool>, entries: usize, size: usize) -> bool {
+    has_next.unwrap_or(entries >= size)
 }
 
 pub(super) fn paged(list: &str, page: usize) -> String {

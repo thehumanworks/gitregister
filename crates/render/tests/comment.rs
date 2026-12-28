@@ -5,8 +5,11 @@ mod support;
 use std::collections::BTreeSet;
 
 use register_core::forge::comments::Listed;
+use register_core::forge::held::{Holding, RemoteCopy};
 use register_core::forge::keeping::Made;
 use register_core::forge::mark::{FIRST_LINE, Mark};
+use register_core::forge::shown::{Shown, ShownCapture, ShownLink, shown_in};
+use register_core::forge::way::InAll;
 use register_core::ids::{CommitId, SessionId, SessionKey, SnapshotId, Time};
 use register_core::ledger::Ledger;
 use register_core::message;
@@ -32,6 +35,15 @@ fn key(name: &str) -> SessionKey {
 
 fn digits(name: &str) -> String {
     key(name).id().as_str()[..12].to_string()
+}
+
+/// The digits of the snapshot that `entry` makes for a session.
+fn capture(name: &str) -> String {
+    snapshot(name)[..12].to_string()
+}
+
+fn snapshot(name: &str) -> String {
+    hex_digest(format!("a capture of {name}").as_bytes())
 }
 
 fn at(seconds: u64) -> Time {
@@ -67,7 +79,7 @@ fn agent(commit: char, session: &str) -> Record {
 /// What the ledger has of a session that was captured. Whatever can hold a text holds the marker.
 fn entry(session: &str, model: Option<&str>) -> Record {
     let session = key(session);
-    let digest = hex_digest(session.as_str().as_bytes());
+    let digest = snapshot(session.as_str());
     let counts = StatsParts {
         prompts: 1,
         responses: 1,
@@ -102,13 +114,32 @@ fn ledger(records: Vec<Record>) -> Ledger {
 }
 
 fn made(forge: Forge, ledger: &Ledger, commits: &[Listed], held: &[&str]) -> Made {
+    made_beside(forge, ledger, commits, held, &[])
+}
+
+/// The same for a clone that knows what these remotes have, and shares with none of them.
+fn made_beside(
+    forge: Forge,
+    ledger: &Ledger,
+    commits: &[Listed],
+    held: &[&str],
+    remotes: &[Ledger],
+) -> Made {
     let held: BTreeSet<SessionId> = held.iter().map(|one| key(one).id().clone()).collect();
+    let remotes = remotes.iter().map(|ledger| RemoteCopy {
+        ledger: ledger.clone(),
+        is_shared_with: false,
+    });
+    let remotes: Vec<RemoteCopy> = remotes.collect();
     comment(&Facts {
         forge,
         ledger,
         commits,
         is_cut: false,
-        held: &held,
+        holding: Holding {
+            sessions: &held,
+            remotes: &remotes,
+        },
     })
 }
 
@@ -147,13 +178,11 @@ fn the_comment_as_it_is() {
     ];
     let made = made(Forge::GitHub, &ledger, &commits, &[]);
     let expected = format!(
-        "{FIRST_LINE}
-{line}
-
+        "
 **AI agent sessions of the commits in this pull request**
 
 - `aaaaaaaaaaaa`: `git register show aaaaaaaaaaaa`
-  - `claude-code`, `claude-opus-5`, session `{one}`, agent link of 2025-12-22 21:46:40 UTC, manual link of 2025-12-22 21:47:40 UTC: `git register transcript {one}`
+  - `claude-code`, `claude-opus-5`, session `{one}`, capture `{capture}`, agent link of 2025-12-22 21:46:40 UTC, manual link of 2025-12-22 21:47:40 UTC: `git register transcript {one}`
   - `codex`, session `{two}`, assisted link of 2025-12-22 21:46:45 UTC, never captured
 - `bbbbbbbbbbbb`: `git register show bbbbbbbbbbbb`
   - `codex`, session `{purged}`, agent link of 2025-12-22 21:46:40 UTC, purged
@@ -161,13 +190,14 @@ fn the_comment_as_it_is() {
 - `cccccccccccc`: no session recorded
 
 gitregister replaces this comment when it runs again. Changes made to it by hand are lost.",
-        line = made.stamp.line(),
         one = digits(one),
+        capture = capture(one),
         two = digits(two),
         purged = digits("codex:purged"),
         named = digits("codex:named"),
     );
-    assert_eq!(made.body, expected);
+    let line = made.stamp.line(&expected);
+    assert_eq!(made.body, format!("{FIRST_LINE}\n{line}\n{expected}"));
     assert_eq!(made.stamp.records(), 8);
     assert_eq!(Mark::read(&made.body).stamp, Some(made.stamp));
 }
@@ -203,8 +233,11 @@ fn what_no_comment_has() {
             let line = format!("\n  - session `{}`\n", digits(one));
             assert!(body.contains(&line), "{body}");
         }
+        // Of the captures too the one alone that is not held back.
+        assert!(body.contains(&format!("capture `{}`", capture(&own))));
+        assert!(!body.contains(&capture(&private)), "{body}");
         // The link and the entry of the one that is not held back.
-        assert!(body.contains(" records=2 -->"), "{body}");
+        assert!(body.contains(" records=2 text="), "{body}");
     }
 }
 
@@ -238,6 +271,7 @@ fn a_reader_finds_the_list() {
         "codex",
         "a_b_c",
         &one,
+        &capture("codex:one"),
         &transcript,
         "bbbbbbbbbbbb",
     ];
@@ -305,7 +339,12 @@ fn a_commit_that_is_too_long_is_left_out() {
 // REQ-FORGE-001, REQ-FORGE-002: a list that the forge cut, and one that is empty.
 #[test]
 fn a_list_that_is_not_whole_is_said() {
-    let (ledger, held) = (Ledger::new(), BTreeSet::new());
+    let ledger = Ledger::new();
+    let sessions = BTreeSet::new();
+    let holding = Holding {
+        sessions: &sessions,
+        remotes: &[],
+    };
     for (forge, name, request) in [
         (Forge::GitHub, "GitHub", "pull request"),
         (Forge::GitLab, "GitLab", "merge request"),
@@ -315,7 +354,7 @@ fn a_list_that_is_not_whole_is_said() {
             ledger: &ledger,
             commits: &[listed('a', "")],
             is_cut: true,
-            held: &held,
+            holding,
         };
         let line = format!("{name} lists only a part of the commits of this {request}, ");
         assert!(comment(&facts).body.contains(&line));
@@ -340,4 +379,83 @@ fn a_message_that_names_too_many() {
     );
     let line = "\n  - the message names more sessions than are read\n";
     assert!(body.contains(line), "{body}");
+}
+
+fn shown(session: &str, words: &str) -> ShownLink {
+    ShownLink {
+        commit: "aaaaaaaaaaaa".to_string(),
+        session: digits(session),
+        words: words.to_string(),
+    }
+}
+
+// REQ-FORGE-001, REQ-PRIV-001, DECISIONS D91 point 5 and D95: the links and captures that a text shows are found in it again,
+// and so what only this clone has is known by its words.
+#[test]
+fn the_links_in_a_comment_are_known_again() {
+    let (one, two, other) = ("claude-code:one", "codex:two", "codex:other");
+    let ledger = ledger(vec![
+        agent('a', one),
+        link(&id('a'), one, LinkKind::Manual, 60),
+        entry(one, Some("session-agent-link")),
+        link(&id('a'), two, LinkKind::Assisted, 5),
+        agent('a', other),
+        record(Body::Void(Void::new(id('a'), key(other), at(9)))),
+        agent('b', "codex:three"),
+        entry("codex:named", Some("a-model")),
+        // The request does not list this commit any more.
+        agent('d', one),
+    ]);
+    let message = "x\n\nAgent-Session: codex:named";
+    let commits = [listed('a', message), listed('c', "")];
+    let words = [
+        shown(one, "agent link of 2025-12-22 21:46:40 UTC"),
+        shown(one, "manual link of 2025-12-22 21:47:40 UTC"),
+        shown(two, "assisted link of 2025-12-22 21:46:45 UTC"),
+    ];
+    let captures = |sessions: &[&str]| {
+        let captures = sessions.iter().map(|name| ShownCapture {
+            session: digits(name),
+            capture: capture(name),
+        });
+        BTreeSet::from_iter(captures)
+    };
+    let before = made(Forge::GitHub, &ledger, &commits, &[]);
+    let expected = Shown {
+        links: BTreeSet::from(words.clone()),
+        captures: captures(&[one, "codex:named"]),
+    };
+    assert_eq!(shown_in(&before.body), expected);
+    assert_eq!(before.alone, Shown::default());
+    assert!(before.held.is_empty());
+    let in_all = |is_holding| InAll {
+        records: 7,
+        is_holding,
+    };
+    assert_eq!(before.in_all, in_all(false));
+
+    // Now the first is held back, and a remote has one of its links and the entry of the other.
+    let mut there = Ledger::new();
+    there.insert(agent('a', one));
+    there.insert(entry("codex:named", Some("a-model")));
+    let held = [one, "codex:named"];
+    let after = made_beside(Forge::GitHub, &ledger, &commits, &held, &[there]);
+    let of_the_commit_that_left = ShownLink {
+        commit: "d".repeat(12),
+        ..words[0].clone()
+    };
+    let expected = Shown {
+        links: BTreeSet::from([words[1].clone(), of_the_commit_that_left]),
+        captures: captures(&[one]),
+    };
+    assert_eq!(after.alone, expected);
+    assert_eq!(after.held, BTreeSet::from(held.map(digits)));
+    assert_eq!(after.in_all, in_all(true));
+    let left = Shown {
+        links: BTreeSet::from([words[2].clone()]),
+        ..Shown::default()
+    };
+    assert_eq!(shown_in(&after.body), left);
+    // The link and the entry that are shared, both links of the other sessions, and the withdrawal.
+    assert_eq!((before.stamp.records(), after.stamp.records()), (7, 5));
 }

@@ -69,6 +69,7 @@ act() {{
         echo "$method${{id:+ $id}}" >> "$dir/writes"
         if [ -f "$dir/way" ]; then read -r way < "$dir/way"; fi
     fi
+    link=
     case $way in
         words) status=200 answer='{{"message":"Resource not accessible by integration"}}'; return 0 ;;
         [0-9]*) status=$way answer='{{"message":"Forbidden"}}'; return 0 ;;
@@ -103,18 +104,28 @@ perform() {{
         esac
         page=${{question##*&page=}}
         page=${{page%%&*}}
-        items= place=0
+        items= place=0 more=
         for note in "$dir/notes"/*; do
             [ -d "$note" ] || continue
             place=$((place + 1))
             [ "$place" -gt $(((page - 1) * 100)) ] || continue
-            [ "$place" -le $((page * 100)) ] || break
+            [ "$place" -le $((page * 100)) ] || {{ more=1; break; }}
+            # What the login may not read has its place on the page, and is not on it.
+            [ ! -f "$note/hidden" ] || continue
             item "$note"
             items="$items${{items:+,}}$one"
         done
         [ "$page" != 1 ] || echo listed >> "$dir/listings"
         : > "$dir/listed-page-$page"
         status=200 answer="[$items]"
+        # GitHub sends no such header for a list of one page, and GitLab always does.
+        if [ -f "$dir/no-link" ]; then
+            return
+        elif [ -n "$more" ]; then
+            link='<https://pages.invalid/1>; rel="next", <https://pages.invalid/2>; rel="last"'
+        elif [ "$page" != 1 ] || [ -f "$dir/is-gitlab" ]; then
+            link='<https://pages.invalid/1>; rel="first", <https://pages.invalid/2>; rel="last"'
+        fi
     elif [ "$method" = POST ]; then
         read -r id < "$dir/next"
         echo $((id + 1)) > "$dir/next"
@@ -147,11 +158,15 @@ impl Forge {
         self.dir.join("notes")
     }
 
-    /// Opens a request with these commits, each with its message, and says whose the login is. There is no comment yet.
+    /// Opens a request with these commits, each with its message, and says whose the login is. Again it is a push, and the comments
+    /// stay.
     pub fn open_request(&self, number: u64, commits: &[(&str, &str)]) {
         let project = self.product.project();
         std::fs::create_dir_all(self.notes_dir()).expect("a directory");
-        std::fs::write(self.dir.join("next"), format!("{FIRST}\n")).expect("a file");
+        let next = self.dir.join("next");
+        if !next.exists() {
+            std::fs::write(next, format!("{FIRST}\n")).expect("a file");
+        }
         self.answer("user", 200, format!(r#"{{"id":{ACCOUNT}}}"#));
         let items = commits.iter().map(|(id, message)| {
             let message = quote(message);
@@ -229,6 +244,19 @@ impl Forge {
     /// From now on a new comment waits until the comments were listed so many times, by whomever.
     pub fn hold_new_comments(&self, listings: usize) {
         std::fs::write(self.dir.join("hold"), format!("{listings}\n")).expect("a file");
+    }
+
+    /// Adds a comment that the login may not read. It takes a place on its page, and is not listed.
+    pub fn post_hidden(&self) -> u64 {
+        let id = self.post(ACCOUNT + 1, false, "not for everybody");
+        let at = self.notes_dir().join(id.to_string()).join("hidden");
+        std::fs::write(at, "").expect("a file");
+        id
+    }
+
+    /// From now on the lists of comments say nothing of pages.
+    pub fn say_nothing_of_pages(&self) {
+        std::fs::write(self.dir.join("no-link"), "").expect("a file");
     }
 
     /// From now on the comments come back with other line ends.

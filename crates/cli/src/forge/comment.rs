@@ -3,33 +3,33 @@
 //! What is sent next is decided by `register_core::forge::keeping` alone. Here is only what asks the forge, reads the ledger
 //! and gives the answers back. A write is sent once, whatever comes back.
 
+mod known;
 mod page;
 mod private;
 
 use std::collections::BTreeSet;
 
 use register_core::forge::comments::{
-    ACCOUNT, Comment, GRAPHQL, Listed, NoNumber, Pipeline, VIEWER, read_account, read_comments,
+    ACCOUNT, GRAPHQL, Listed, NoNumber, Pipeline, VIEWER, read_account, read_comments,
     read_commit_count, read_listed, read_viewer, request_number, sent,
 };
+use register_core::forge::held::Holding;
 use register_core::forge::keeping::{
-    Bounds, End, Made, Next, NotDone, Sending, Stop, Write, begin,
+    Bounds, End, Made, Next, NotDone, Page, Sending, Stop, Write, begin,
 };
 use register_core::forge::question::{MAX_PAGES, NotUnderstood, PAGE};
+use register_core::forge::shown::Named;
 use register_core::forge::{Project, name};
-use register_core::ids::{CommitId, SessionId, SessionKey};
-use register_core::ledger::Ledger;
 use register_core::record::Forge;
 use register_host::forge::{Answer, Method, ask};
 use register_host::{Layout, ObjectFormat};
 use register_render::comment::{Facts, comment};
 
 use super::ask::{List, Questions};
-use crate::advice;
 use crate::machine::Machine;
-use crate::place::open;
 use crate::words::{digits, repeated};
 
+use known::known;
 pub use page::{json, lines};
 
 /// The arguments of `forge comment`.
@@ -49,8 +49,6 @@ pub struct Done {
     pub end: End,
     /// The name of the remote.
     pub remote: String,
-    /// How many sessions of the commits this clone holds back.
-    pub held: usize,
     pub has_unknown_classes: bool,
 }
 
@@ -76,17 +74,19 @@ pub fn keep(
         questions: Questions::new(machine, project, program),
         layout,
         request,
-        held: 0,
         has_unknown_classes: false,
     };
     let mut next = begin(run.account()?, Bounds::OF_A_RUN);
     let end = loop {
         next = match next {
             Next::Read(reading) => {
-                let comments = run.comments(reading.page())?;
-                reading.read(comments)
+                let page = run.comments(reading.page())?;
+                reading.read(page)
             }
-            Next::Make(making) => making.made(run.text()?),
+            Next::Make(making) => {
+                let made = run.text(&making.named())?;
+                making.made(made)
+            }
             Next::Send(sending) if asked.is_dry => break sending.outlook(),
             Next::Send(sending) => run.send(sending)?,
             Next::End(end) => break end,
@@ -98,7 +98,6 @@ pub fn keep(
         request,
         end,
         remote: remote.to_string(),
-        held: run.held,
         has_unknown_classes: run.has_unknown_classes,
     })
 }
@@ -148,8 +147,6 @@ struct Run<'a, M> {
     questions: Questions<'a, M>,
     layout: &'a Layout,
     request: u64,
-    /// How many sessions of the commits this clone holds back.
-    held: usize,
     /// Whether the ledger has a class of records that this version does not know.
     has_unknown_classes: bool,
 }
@@ -198,7 +195,7 @@ impl<M: Machine> Run<'_, M> {
     }
 
     /// One page of the comments of the request.
-    fn comments(&mut self, page: usize) -> Result<Vec<Comment>, String> {
+    fn comments(&mut self, page: usize) -> Result<Page, String> {
         let project = self.questions.project;
         let answer = self
             .questions
@@ -208,7 +205,10 @@ impl<M: Machine> Run<'_, M> {
         }
         self.questions.expect_done(&answer)?;
         let comments = read_comments(self.forge(), &answer.body);
-        comments.map_err(|NotUnderstood| self.questions.odd())
+        Ok(Page {
+            comments: comments.map_err(|NotUnderstood| self.questions.odd())?,
+            has_next: answer.has_next,
+        })
     }
 
     fn no_request(&self) -> String {
@@ -221,39 +221,22 @@ impl<M: Machine> Run<'_, M> {
         )
     }
 
-    /// The text for the commits that the request has now, by the ledger as it is now.
-    fn text(&mut self) -> Result<Made, String> {
+    /// The text for the commits that the request has now, by the ledger as it is now. `named` is what the comments that are there
+    /// name.
+    fn text(&mut self, named: &Named<'_>) -> Result<Made, String> {
         let (commits, is_cut) = self.commits()?;
         let (machine, program) = (&mut *self.questions.machine, self.questions.program);
-        let of_store = |error| advice::of_store(&error, program);
-        let head = open(machine, self.layout).ledger_head();
-        let head = head.map_err(of_store)?;
-        let ids: Vec<CommitId> = commits.iter().map(|one| one.id.clone()).collect();
-        let named = commits.iter().flat_map(|one| &one.said.sessions);
-        let mut keys: BTreeSet<SessionKey> = named.cloned().collect();
-        let mut ledger = Ledger::new();
-        if let Some(head) = &head {
-            let mut store = open(machine, self.layout);
-            let mut sessions = store.sessions_named_by(head, &ids).map_err(of_store)?;
-            sessions.extend(keys.iter().map(|key| key.id().clone()));
-            let sessions: Vec<SessionId> = sessions.into_iter().collect();
-            let part = store.read_ledger_part(head, &ids, &sessions);
-            let part = part.map_err(of_store)?;
-            self.has_unknown_classes = part.has_unknown_classes;
-            ledger = part.ledger;
-        }
-        for id in &ids {
-            let pairs = ledger.pairs_of_commit(id);
-            keys.extend(pairs.iter().map(|pair| pair.session().clone()));
-        }
-        let held = private::held(machine, self.layout, head.as_ref(), &keys, program)?;
-        self.held = held.len();
+        let known = known(machine, self.layout, &commits, named, program)?;
+        self.has_unknown_classes = known.has_unknown_classes;
         Ok(comment(&Facts {
             forge: self.forge(),
-            ledger: &ledger,
+            ledger: &known.ledger,
             commits: &commits,
             is_cut,
-            held: &held,
+            holding: Holding {
+                sessions: &known.held,
+                remotes: &known.remotes,
+            },
         }))
     }
 

@@ -254,9 +254,9 @@ impl<'a, M: Machine> Questions<'a, M> {
             }
             self.expect_done(&answer)?;
             let more = read(&answer.body).map_err(|NotUnderstood| self.odd())?;
-            let is_last = more.len() < question::PAGE;
+            let goes_on = question::goes_on(answer.has_next, more.len(), PAGE);
             items.extend(more);
-            if is_last {
+            if !goes_on {
                 let is_cut = false;
                 return Ok(List::Items { items, is_cut });
             }
