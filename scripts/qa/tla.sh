@@ -45,20 +45,41 @@ key_of() {
 }
 
 # run_tlc <tla> <cfg> <seconds> <log>
+#
+# Java itself crashes now and then (once in more than 2,000 runs; M7-5 item 109). That says nothing about the model, so then
+# there is one more try, and `tries` says so. A run in which TLC said anything of an error is never made again.
 run_tlc() {
+  tries=1
+  try_tlc "$@"; local rc=$?
+  if [ "$rc" -ne 0 ] && [ "$rc" -ne 124 ] &&
+    grep -q 'fatal error has been detected by the Java Runtime Environment' "$4" &&
+    ! grep -qE '^Error:|Model checking completed' "$4"; then
+    tries=2
+    try_tlc "$@"; rc=$?
+  fi
+  return "$rc"
+}
+
+# How often TLC was started, for the line about a model.
+again() { [ "$tries" -eq 1 ] || echo ", second try: Java crashed in the first"; }
+
+# try_tlc <tla> <cfg> <seconds> <log>
+try_tlc() {
   local dir name
   dir="$(dirname "$1")"; name="$(basename "$1")"
   rm -rf "$work/meta"
   # TLC unpacks its standard modules into Java's temporary directory; one of its own for each run, so that two runs on a
-  # machine cannot take each other's files (a run failed at parsing for that, 2026-12-26).
+  # machine cannot take each other's files (a run failed at parsing for that, 2026-12-26). The report of a crash goes
+  # there too, and not beside the model.
   mkdir -p "$work/tmp"
-  ( cd "$dir" && JAVA_TOOL_OPTIONS="-Djava.io.tmpdir=$work/tmp" timeout "$3" tlc -workers "${TLA_WORKERS:-2}" -metadir "$work/meta" -config "$2" "$name" ) > "$4" 2>&1
+  ( cd "$dir" && JAVA_TOOL_OPTIONS="-Djava.io.tmpdir=$work/tmp -XX:ErrorFile=$work/tmp/crash.log" timeout "$3" tlc -workers "${TLA_WORKERS:-2}" -metadir "$work/meta" -config "$2" "$name" ) > "$4" 2>&1
 }
 
 if [ "$mode" = one ]; then
   [ "$#" -eq 3 ] || { echo "usage: scripts/qa/tla.sh one <tla> <cfg>" >&2; exit 2; }
   run_tlc "$2" "$3" "${TLA_TIMEOUT:-1800}" "$work/log"; rc=$?
   cat "$work/log"
+  [ "$tries" -eq 1 ] || echo "tla.sh: this was the second try, because Java crashed in the first" >&2
   exit "$rc"
 fi
 case "$mode" in fast|full) ;; *) echo "usage: scripts/qa/tla.sh fast|full|one <tla> <cfg>" >&2; exit 2 ;; esac
@@ -108,13 +129,13 @@ while read -r when tla cfg least props; do
   took="$(( $(date +%s) - start ))"
   states="$(sed -nE 's/.* ([0-9]+) distinct states found.*/\1/p' "$log" | tail -1)"
   if [ "$rc" -eq 124 ]; then
-    echo "FAIL $tla $cfg: not finished after ${limit}s (make the configuration smaller with a reason, or mark it full)"; fail=1
+    echo "FAIL $tla $cfg: not finished after ${limit}s$(again) (make the configuration smaller with a reason, or mark it full)"; fail=1
   elif ! grep -q 'Model checking completed. No error has been found.' "$log"; then
-    echo "FAIL $tla $cfg: TLC found an error or did not run"; tail -n 40 "$log"; fail=1
+    echo "FAIL $tla $cfg: TLC found an error or did not run$(again)"; tail -n 40 "$log"; fail=1
   elif [ -z "$states" ] || [ "$states" -lt "$least" ]; then
-    echo "FAIL $tla $cfg: ${states:-no} distinct states, the list asks for at least $least"; fail=1
+    echo "FAIL $tla $cfg: ${states:-no} distinct states, the list asks for at least $least$(again)"; fail=1
   else
-    echo "ok   $tla $cfg: $states distinct states, ${took}s"
+    echo "ok   $tla $cfg: $states distinct states, ${took}s$(again)"
     if [ -n "$key" ]; then
       { printf '%s\n' "$states" > "$cache/.$key.$$" && mv -f "$cache/.$key.$$" "$cache/$key"; } 2>/dev/null
     fi
