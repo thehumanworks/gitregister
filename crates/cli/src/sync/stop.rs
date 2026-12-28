@@ -13,7 +13,8 @@ use crate::advice;
 use crate::machine::Machine;
 
 /// Why a remote is not done.
-pub(super) struct Stop {
+#[derive(Clone)]
+pub struct Stop {
     pub outcome: Outcome,
     /// What is remembered about it, when the reason stays until somebody acts.
     pub reason: Option<Reason>,

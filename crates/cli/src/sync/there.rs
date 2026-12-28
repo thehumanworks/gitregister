@@ -4,18 +4,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use register_core::ids::{CommitId, SessionId, SessionKey, SnapshotId};
-use register_core::ledger::SessionState;
+use register_core::ledger::{Ledger, SessionState};
 use register_core::sync::transport::RemoteRef;
 use register_core::sync::{
     Held, Item, Level, Selection, Snapshots, States, Tree, Trees, Visit, Why, sessions_to_visit,
 };
 use register_host::transport::{Fetched, Transport, TransportError, Wanted};
-use register_host::{SessionManifests, StoreError};
+use register_host::{Locked, SessionManifests, StoreError};
 
 use super::receive::Run;
 use super::stop::Stop;
 use super::synced::{Base, Ended};
-use super::trees::{is_clean, keys, read};
+use super::trees::{Read, is_clean, keys, read};
 use crate::machine::Machine;
 use crate::marks;
 use crate::place::open;
@@ -120,39 +120,87 @@ impl Run<'_> {
         let kept = store.remotes().map_err(of_store)?;
         let kept = kept.get(self.remote.as_str()).cloned().unwrap_or_default();
         let own = store.session_refs().map_err(of_store)?;
+        let states = base.merged.sessions();
+        let states = states.iter().map(|state| (state.session().id(), state));
+        let states: BTreeMap<&SessionId, &SessionState> = states.collect();
         let mut here = Vec::new();
         for (id, commit) in refs {
             // What a ref of the store names was whole when it was written.
             let is_here = kept.sessions.get(&id) == Some(&commit) || own.get(&id) == Some(&commit);
-            if !is_here && !self.fetch_session(machine, &id, &commit)? {
-                found.trees.insert(id.clone(), Tree::Invalid);
-                found.not_here.insert(id);
+            if is_here {
+                here.push((id, commit));
                 continue;
             }
-            here.push((id, commit));
+            match self.bring(machine, base, &states, &id, &commit)? {
+                Some(read) => {
+                    found.trees.extend(read.trees);
+                    found.manifests.extend(read.manifests);
+                }
+                None => {
+                    found.trees.insert(id.clone(), Tree::Invalid);
+                    found.not_here.insert(id);
+                }
+            }
         }
         let read = read(&mut open(machine, self.layout), &here).map_err(of_store)?;
-        let states = base.merged.sessions();
-        let known: BTreeMap<&SessionId, &SessionState> = states
-            .iter()
-            .map(|state| (state.session().id(), state))
-            .collect();
-        // A tree with a snapshot that the ledger does not describe is not kept: the ledger may say that it was removed.
-        let is_kept = |id: &SessionId| {
-            let state = known.get(id);
-            let is_described = |snapshot: &SnapshotId| {
-                state.is_some_and(|state| !state.entries(snapshot).is_empty())
-            };
-            is_clean(&base.merged, &read.trees, id)
-                && matches!(read.trees.get(id), Some(Tree::Holds(held)) if held.iter().all(is_described))
-        };
-        let now = here.iter().filter(|(id, _)| is_kept(id));
+        let now = here.iter();
+        let now = now.filter(|(id, _)| may_keep(&base.merged, &states, &read.trees, id));
         let now = now.map(|(id, commit)| (id.clone(), Some(commit.clone())));
-        self.keep_sessions(machine, &now.collect())
-            .map_err(Ended::here)?;
+        let known = base.head.as_ref();
+        let kept = self.keep_sessions(machine, known, &now.collect(), &BTreeMap::new());
+        if kept.map_err(Ended::here)?.was_purged {
+            return Err(Ended::Moved);
+        }
         found.trees.extend(read.trees);
         found.manifests.extend(read.manifests);
         Ok(())
+    }
+
+    /// Gets the commit of a session into the store, reads it, and keeps it under a ref, all in one hold of the lock: a purge
+    /// comes before it, and then nothing is fetched, or after it, and then it finds the ref. None when it is not a whole one.
+    fn bring<M: Machine>(
+        &self,
+        machine: &mut M,
+        base: &Base,
+        states: &BTreeMap<&SessionId, &SessionState>,
+        id: &SessionId,
+        commit: &CommitId,
+    ) -> Result<Option<Read>, Ended> {
+        let lock = self.lock(machine).map_err(Ended::here)?;
+        let brought = self.bring_locked(machine, base, states, (id, commit), lock);
+        let _ = machine.unlock(&self.layout.lock());
+        brought
+    }
+
+    fn bring_locked<M: Machine>(
+        &self,
+        machine: &mut M,
+        base: &Base,
+        states: &BTreeMap<&SessionId, &SessionState>,
+        (id, commit): (&SessionId, &CommitId),
+        lock: Locked,
+    ) -> Result<Option<Read>, Ended> {
+        let of_store = |error| Ended::here(self.of_store(error));
+        let known = base.head.as_ref();
+        let head = open(machine, self.layout).ledger_head().map_err(of_store)?;
+        let ids = std::slice::from_ref(id);
+        let purged = self.purged_since(machine, known, head.as_ref(), ids);
+        if !purged.map_err(Ended::here)?.is_empty() {
+            return Err(Ended::Moved);
+        }
+        if !self.fetch_session(machine, id, commit, lock)? {
+            return Ok(None);
+        }
+        let one = [(id.clone(), commit.clone())];
+        let read = read(&mut open(machine, self.layout), &one).map_err(of_store)?;
+        if may_keep(&base.merged, states, &read.trees, id) {
+            let now = BTreeMap::from([(id.clone(), Some(commit.clone()))]);
+            let kept = self.keep_locked(machine, known, &now, &BTreeMap::new(), lock);
+            if kept.map_err(Ended::here)?.was_purged {
+                return Err(Ended::Moved);
+            }
+        }
+        Ok(Some(read))
     }
 
     /// Gets the commit of a session into the store. False when it is not a whole one.
@@ -161,11 +209,11 @@ impl Run<'_> {
         machine: &mut impl Machine,
         session: &SessionId,
         commit: &CommitId,
+        lock: Locked,
     ) -> Result<bool, Ended> {
         let Some(name) = RemoteRef::session(session) else {
             return Ok(false);
         };
-        let lock = self.lock(machine).map_err(Ended::here)?;
         let wanted = Wanted {
             name: &name,
             commit,
@@ -173,7 +221,6 @@ impl Run<'_> {
         };
         let mut transport = Transport::new(machine, self.layout);
         let fetched = transport.fetch(self.remote, wanted, lock, self.asked.limits);
-        let _ = machine.unlock(&self.layout.lock());
         match fetched {
             Ok(Fetched::Whole) => Ok(true),
             Ok(Fetched::Moved | Fetched::Missing) => Err(Ended::Moved),
@@ -232,4 +279,21 @@ impl Run<'_> {
             manifests,
         })
     }
+}
+
+/// Whether the store may keep what a ref of the remote names. A tree with a snapshot that the ledger does not describe is not
+/// kept: the ledger may say that it was removed.
+fn may_keep(
+    merged: &Ledger,
+    states: &BTreeMap<&SessionId, &SessionState>,
+    trees: &Trees,
+    id: &SessionId,
+) -> bool {
+    let is_described = |snapshot: &SnapshotId| {
+        let state = states.get(id);
+        state.is_some_and(|state| !state.entries(snapshot).is_empty())
+    };
+    let held = trees.get(id);
+    is_clean(merged, trees, id)
+        && matches!(held, Some(Tree::Holds(held)) if held.iter().all(is_described))
 }

@@ -1,5 +1,6 @@
 //! What the receiving half is asked, and what it came to for a remote.
 
+use super::cut_short::Before;
 use register_core::event::RemoteName;
 use register_core::ids::{CommitId, SessionKey, SnapshotId};
 use register_core::ledger::Ledger;
@@ -73,6 +74,8 @@ pub struct Asked<'a> {
     pub limits: Limits,
     /// The name that this program was called by.
     pub program: &'a str,
+    /// What the command read before it went to the first remote.
+    pub before: Option<&'a Before>,
 }
 
 /// What came of it for one remote.
@@ -112,6 +115,8 @@ pub struct Merge {
     pub kept_older: usize,
     /// The snapshots for which there are entries now that disagree.
     pub conflicts: Vec<(SessionKey, SnapshotId)>,
+    /// What a person should know beside that, a sentence each.
+    pub notes: Vec<String>,
 }
 
 impl Received {
@@ -147,6 +152,7 @@ impl Received {
                 removed_here: first.removed_here.saturating_add(second.removed_here),
                 kept_older: first.kept_older.saturating_add(second.kept_older),
                 conflicts: [first.conflicts, second.conflicts].concat(),
+                notes: [first.notes, second.notes].concat(),
                 ..second
             }),
             (first, None) if later.problem.is_some() => first,

@@ -35,11 +35,17 @@ pub struct Input<'a> {
     pub there: &'a Trees,
 }
 
-/// The path of a record in a ledger: a class, IDs, and nothing else. Only `select` makes one, from a ledger.
+/// The path of a record in a ledger: a class, IDs, and nothing else. Only `select` and `purge::selection` make one, from a
+/// ledger.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct RecordPath(String);
 
 impl RecordPath {
+    /// The path of a record that a ledger gave.
+    pub(super) fn of(path: &str) -> RecordPath {
+        RecordPath(path.to_string())
+    }
+
     /// The path.
     pub fn as_str(&self) -> &str {
         &self.0
@@ -142,7 +148,7 @@ pub fn select(input: &Input<'_>) -> Selection {
         if input.remote.get(path).is_some() {
             continue;
         }
-        let path = RecordPath(path.to_string());
+        let path = RecordPath::of(path);
         match stored.known().map(Record::body) {
             Some(Body::Session(entry)) => {
                 let of_session = lacking.entry(entry.body().session()).or_default();
