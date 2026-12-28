@@ -326,8 +326,14 @@ fn the_port_of_a_pipeline_of_gitlab_counts() {
                 assert_eq!(number, expected, "{port:?} {url}");
                 // The same server is known without a setting, and the other is not.
                 let servers = Servers::new(None, Some(&server));
-                let is_known = Project::find(url, None, &servers).is_ok();
-                assert_eq!(is_known, expected.is_ok(), "{port:?} {url}");
+                let known = Project::find(url, None, &servers);
+                assert_eq!(known.is_ok(), expected.is_ok(), "{port:?} {url}");
+                // It is asked at the port of the pipeline, whose number is that of its request.
+                if let Ok(known) = known {
+                    assert_eq!(known.host(), server, "{port:?} {url}");
+                    let number = known.number_in(&pipeline(&server, "g/p", "12"));
+                    assert_eq!(number, Ok(12), "{port:?} {url}");
+                }
             }
         }
     }

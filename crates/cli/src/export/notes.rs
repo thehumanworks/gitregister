@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use register_core::ids::{CommitId, SessionKey};
 
-use crate::code::MOST_FAILURES;
+use crate::code::{MOST_FAILURES, NO_COMMIT};
 use crate::named::short;
 use crate::view::UNKNOWN_CLASSES;
 use crate::words::{digits, things};
@@ -24,6 +24,8 @@ pub enum Unread {
 #[derive(Default)]
 pub struct Notes {
     pub cut: Option<&'static str>,
+    /// Whether the branch has no commit yet, so that the default range has none.
+    pub has_no_commit: bool,
     /// The sessions whose transcripts cannot be read here: the linked ones, and those that these started.
     pub without_transcript: BTreeSet<SessionKey>,
     pub started_without: BTreeSet<SessionKey>,
@@ -43,6 +45,9 @@ pub struct Notes {
 impl Notes {
     pub fn in_words(&self, program: &str) -> Vec<String> {
         let mut notes = Vec::from_iter(self.cut.map(str::to_string));
+        if self.has_no_commit {
+            notes.push(format!("{NO_COMMIT}, so there is nothing to export."));
+        }
         let their = |count: usize| match count {
             1 => ("has", "its"),
             _ => ("have", "their"),

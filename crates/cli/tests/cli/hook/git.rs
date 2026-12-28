@@ -442,7 +442,9 @@ fn a_hook_runs_git_once_or_twice() {
     git(code, &["config", "register.trailer", "true"]);
     let dir = TempDir::new();
     let (path, calls) = counting_git(&dir);
-    let find = "rev-parse --path-format=absolute --is-bare-repository --show-object-format --git-common-dir --git-dir --show-toplevel";
+    let find = &format!(
+        "-C {code} rev-parse --path-format=absolute --is-bare-repository --show-object-format --git-common-dir --git-dir --show-toplevel"
+    );
     let find_with_head = &find.replace("--git-dir ", "--git-dir HEAD ");
     let ask = &format!("--git-dir={code}/.git config --get --type=bool register.trailer");
     fs::write(format!("{code}/.git/COMMIT_EDITMSG"), "one\n").unwrap();

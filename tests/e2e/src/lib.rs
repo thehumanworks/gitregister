@@ -47,7 +47,7 @@ pub use agent::{
 };
 pub use json::Json;
 pub use picture::Picture;
-pub use program::{copy_program, put_program};
+pub use program::{copy_program, kill_group, put_program};
 pub use repo::{Format, Repo};
 pub use run::{Run, Started};
 pub use sandbox::{Env, Sandbox, ceiling};

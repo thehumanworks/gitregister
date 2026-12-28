@@ -7,10 +7,8 @@ mod page;
 use std::io::{self, ErrorKind, Write};
 
 use register_core::ids::CommitId;
-use register_host::Host;
 
 use crate::advice;
-use crate::blame::head;
 use crate::code::Code;
 use crate::machine::Machine;
 use crate::output::{Answer, Status};
@@ -23,9 +21,6 @@ const AT_ONCE: usize = 1_000;
 
 /// The range when none is given.
 pub const DEFAULT: &str = "HEAD";
-
-/// What is said when `HEAD` names a branch that has no commit.
-const NO_COMMIT: &str = "There is no commit on this branch yet";
 
 /// The arguments.
 pub struct Asked<'a> {
@@ -154,16 +149,11 @@ fn list(
 ) -> Result<End, Stop> {
     let layout = enter_store(machine, program)?;
     let mut code = Code::new(machine, &layout, program)?;
-    let mut walk = match code.walk(asked.range) {
-        Ok(walk) => walk,
-        Err(problem) if !is_unborn(&mut code)? => return Err(problem.into()),
-        Err(_) if asked.range == DEFAULT => {
-            return Ok(End {
-                has_no_commit: true,
-                ..End::default()
-            });
-        }
-        Err(problem) => return Err(format!("{problem} {NO_COMMIT}.").into()),
+    let Some(mut walk) = code.walk_unless_unborn(asked.range)? else {
+        return Ok(End {
+            has_no_commit: true,
+            ..End::default()
+        });
     };
     let is_shallow = code.is_shallow()?;
     let mut end = End::default();
@@ -220,17 +210,6 @@ fn list(
     }
     end.cut = why_cut(is_shallow, walk.is_cut);
     Ok(end)
-}
-
-/// Whether `HEAD` names a branch that has no commit yet. One whose ref is damaged leads to none either, and then Git refuses
-/// to go through all refs.
-fn is_unborn(code: &mut Code<'_, impl Host>) -> Result<bool, String> {
-    if head(code)?.is_some() {
-        return Ok(false);
-    }
-    let any = ["rev-list", "--max-count=1", "--all"];
-    let (status, _) = code.ask(&any, b"")?;
-    Ok(status == 0)
 }
 
 /// Standard output for a command that writes to it before its answer is printed. An error of the system comes again with

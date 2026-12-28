@@ -366,3 +366,39 @@ fn the_numbers_are_those_that_git_gives() {
         }
     });
 }
+
+// REQ-QUERY-008, FORMATS §8 (`stats`): a repository that was just made has nothing to count, which is no mistake of the person.
+// The document is that of a range without a commit.
+#[test]
+fn a_branch_without_a_commit() {
+    with_each_git(|git| {
+        let sandbox = Sandbox::plain(git);
+        for format in [Format::Sha1, Format::Sha256] {
+            let repo = sandbox.empty_repo(&format!("{format:?}"), format);
+            repo.register(&["init"]).ok();
+            let numbers = "0 commits: 0 linked to a session\n";
+            let nothing = format!(
+                "{numbers}\nThere is no commit on this branch yet, so there is nothing to count.\n\n{NOTE}\n"
+            );
+            let mut documents = Vec::new();
+            for args in [&["stats"][..], &["stats", "HEAD"]] {
+                let run = repo.register(args);
+                assert_eq!(
+                    (run.ok().out(), run.err()),
+                    (nothing.clone(), String::new())
+                );
+                let run = repo.register(&[args, &["--json"]].concat());
+                documents.push(run.ok().json().canonical());
+            }
+            repo.commit("One");
+            let empty = repo.register(&["stats", "HEAD..HEAD"]);
+            assert_eq!(empty.ok().out(), format!("{numbers}\n{NOTE}\n"));
+            let empty = repo
+                .register(&["stats", "HEAD..HEAD", "--json"])
+                .ok()
+                .json();
+            assert_eq!(documents, [empty.canonical(), empty.canonical()]);
+            repo.register(&["stats"]).ok().says("1 commit: 0 linked");
+        }
+    });
+}

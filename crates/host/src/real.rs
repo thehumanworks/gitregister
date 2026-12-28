@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use register_core::sync::transport::Operation;
 
 use crate::code_commands::{InOwn, OfSignature};
-use crate::discover::Asked;
+use crate::discover::{Asked, TIME_TO_LOOK};
 use crate::environment::{Environment, OWN_GIT, git_dir_option, store_options};
 use crate::forge::{self, Bounds};
 use crate::process::{Ended, Late, Lent, MAX_OUTPUT_BYTES, capture, capture_into};
@@ -42,6 +42,8 @@ pub struct RealHost {
     readers: Readers,
     /// How long a Git that waits for a person may take before that is told.
     patience: Duration,
+    /// How long Git may take to find the repositories of a hook.
+    time_to_look: Duration,
     /// How long the command has waited for others. None when no person typed it.
     waits: Option<Waits>,
 }
@@ -64,6 +66,7 @@ impl RealHost {
             locks: BTreeMap::new(),
             readers: Readers::default(),
             patience: PATIENCE,
+            time_to_look: TIME_TO_LOOK,
             waits: (mode == Mode::Foreground).then(Waits::default),
         }
     }
@@ -71,6 +74,14 @@ impl RealHost {
     /// The same host with another time in the place of [`PATIENCE`], for a test.
     pub fn with_patience(self, patience: Duration) -> RealHost {
         RealHost { patience, ..self }
+    }
+
+    /// The same host with another time in the place of the 2 seconds in which a hook finds its repositories, for a test.
+    pub fn with_time_to_look(self, time_to_look: Duration) -> RealHost {
+        RealHost {
+            time_to_look,
+            ..self
+        }
     }
 
     /// The host of this process.
@@ -94,30 +105,62 @@ impl RealHost {
     /// (ARCHITECTURE section 7.1), or without a directory the one that Git works on, as [`RealHost::discover`] finds it.
     /// `with_head` asks for the commit of `HEAD` too. From here on this host works in `directory`, and what it runs or
     /// starts is for this repository. Git is not asked for its version: the one in the layout is a floor and not a fact.
+    /// It has 2 seconds. A Git that has not answered then is stopped, and nobody waits for one that cannot be.
     pub fn discover_for_hook(
         &mut self,
         directory: Option<&str>,
         with_head: bool,
     ) -> Result<HookPlace, HostError> {
-        let asked = match directory {
-            Some(directory) => {
-                self.cwd = self.at(directory);
-                Asked::OfDirectory
-            }
-            None => Asked::OfGit,
+        let (directory, asked) = match directory {
+            Some(directory) => (self.at(directory), Asked::OfDirectory),
+            None => (self.cwd.clone(), Asked::OfGit),
         };
-        let git = self.find_git()?;
-        let environment = &self.environment;
-        let place = discover::discover_for_hook(&git, &self.cwd, environment, asked, with_head)?;
-        // One that is open asks the store of the repository from before.
-        self.end_readers();
-        let found = (git, place.layout.clone());
-        if asked == Asked::OfDirectory {
-            self.looked_at.insert(self.cwd.clone(), found.clone());
+        let mut places = self.look(vec![directory], asked, with_head);
+        places.pop().unwrap_or(Err(HostError::GitNotFound))
+    }
+
+    /// The same for each of these directories, in their order. Git looks for all of them at the same time and has the 2
+    /// seconds for all of them together, so one that never answers takes nothing from the others. From here on this host is
+    /// where it would be after one [`RealHost::discover_for_hook`] after the other.
+    pub fn discover_each_for_hook(
+        &mut self,
+        directories: &[&str],
+    ) -> Vec<Result<HookPlace, HostError>> {
+        let at = directories.iter().map(|directory| self.at(directory));
+        self.look(at.collect(), Asked::OfDirectory, false)
+    }
+
+    fn look(
+        &mut self,
+        directories: Vec<PathBuf>,
+        asked: Asked,
+        with_head: bool,
+    ) -> Vec<Result<HookPlace, HostError>> {
+        if let Some(last) = directories.last() {
+            self.cwd = last.clone();
         }
-        self.found = Some(found);
-        self.is_hook = true;
-        Ok(place)
+        let git = match self.find_git() {
+            Ok(git) => git,
+            Err(error) => return vec![Err(error); directories.len()],
+        };
+        let environment = &self.environment;
+        let time = self.time_to_look;
+        let places =
+            discover::discover_for_hook(&git, &directories, environment, asked, with_head, time);
+        for (directory, place) in directories.into_iter().zip(&places) {
+            let Ok(place) = place else {
+                continue;
+            };
+            // One that is open asks the store of the repository from before.
+            self.end_readers();
+            let found = (git.clone(), place.layout.clone());
+            if asked == Asked::OfDirectory {
+                self.looked_at.insert(directory, found.clone());
+            }
+            self.found = Some(found);
+            self.is_hook = true;
+        }
+        places
     }
 
     /// Goes back to where this host was after [`RealHost::discover_for_hook`] for `directory`, an absolute path, without a

@@ -114,6 +114,18 @@ impl Servers {
             _ => None,
         }
     }
+
+    /// The server of GitLab with its port, when a remote whose address has no port of the web is on it. A public host is asked
+    /// where it always is, whatever the environment says.
+    fn with_port(&self, address: &Address<'_>) -> Option<String> {
+        let host = &address.host;
+        let is_open = !address.is_web && of_public(host).is_none();
+        if !is_open || self.forge(host, false) != Some(Forge::GitLab) {
+            return None;
+        }
+        let (name, port) = host_and_port(self.gitlab.as_deref()?)?;
+        port.map(|port| format!("{name}:{port}"))
+    }
 }
 
 /// The public host of a forge.
@@ -148,7 +160,7 @@ pub struct Project {
     forge: Forge,
     /// In small letters, with its port when that is not the usual one.
     host: String,
-    /// Whether the address of the remote is one of the web, so that the host is said with its port.
+    /// Whether the host is said with its port of the web: the address of the remote has it, or the pipeline on this server.
     is_web: bool,
     path: String,
 }
@@ -174,7 +186,7 @@ impl Project {
             found => return Ok(found),
         };
         let urls = urls()?;
-        let hosts = urls.iter().filter_map(|url| address(url));
+        let hosts = urls.iter().filter_map(|url| address_in(url, servers));
         let hosts = hosts.map(|address| address.host);
         let mut hosts: BTreeSet<String> = hosts.filter(|host| of_public(host).is_none()).collect();
         hosts.insert(host);
@@ -198,7 +210,8 @@ impl Project {
             Some(Setting::Forge(forge)) => Some(forge),
             None => None,
         };
-        let Address { host, is_web, path } = address(url).ok_or(NoProject::NoHost)?;
+        let address = address_in(url, servers).ok_or(NoProject::NoHost)?;
+        let Address { host, is_web, path } = address;
         let known = of_public(&host).or_else(|| servers.forge(&host, is_web));
         let Some(forge) = known.or(said) else {
             return Err(NoProject::UnknownHost(host));
@@ -285,10 +298,25 @@ struct Address<'a> {
 
 /// The host in the address of a server, which is one of the web. The short form of ssh is for a repository.
 fn server_host(url: &str) -> Option<String> {
-    let (protocol, _) = url.split_once("://")?;
+    let (protocol, rest) = url.split_once("://")?;
     let is_web = ["https", "http"].contains(&protocol.to_ascii_lowercase().as_str());
-    let address = address(url).filter(|_| is_web);
+    // One slash too many is for `curl` to pass over, and this is no address that Git is given.
+    let is_plain = is_web && !rest.starts_with('/');
+    let address = address(url).filter(|_| is_plain);
     address.map(|address| address.host)
+}
+
+/// The same as [`address`], and at the port of the pipeline when only that says where the API of the server is.
+fn address_in<'a>(url: &'a str, servers: &Servers) -> Option<Address<'a>> {
+    let address = address(url)?;
+    Some(match servers.with_port(&address) {
+        Some(host) => Address {
+            host,
+            is_web: true,
+            path: address.path,
+        },
+        None => address,
+    })
 }
 
 /// Takes a URL apart as Git does: with a protocol, or as `<user>@<host>:<path>`.
@@ -300,18 +328,25 @@ fn address(url: &str) -> Option<Address<'_>> {
     if !["https", "http", "ssh", "git", "git+ssh", "ssh+git"].contains(&protocol.as_str()) {
         return None;
     }
+    let usual = match protocol.as_str() {
+        "https" => Some(HTTPS_PORT),
+        "http" => Some(HTTP_PORT),
+        _ => None,
+    };
+    // `curl`, which Git reaches the web with, passes over one slash too many before the host and refuses two. In the other
+    // protocols the host is empty there.
+    let rest = match usual {
+        Some(_) => rest.strip_prefix('/').unwrap_or(rest),
+        None => rest,
+    };
     let (place, path) = rest.split_once('/').unwrap_or((rest, ""));
     let (host, port) = host_and_port(without_user(place))?;
-    let usual = match protocol.as_str() {
-        "https" => HTTPS_PORT,
-        "http" => HTTP_PORT,
-        _ => {
-            return Some(Address {
-                host,
-                is_web: false,
-                path,
-            });
-        }
+    let Some(usual) = usual else {
+        return Some(Address {
+            host,
+            is_web: false,
+            path,
+        });
     };
     let host = match port.filter(|port| *port != usual) {
         Some(port) => format!("{host}:{port}"),

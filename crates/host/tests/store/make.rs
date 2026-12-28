@@ -1,12 +1,13 @@
 //! Valid records, snapshots and ledgers, made from small numbers.
 
+use register_core::hashed::Hashed;
 use register_core::ids::{CommitId, SessionKey, SnapshotId, Time};
 use register_core::plan::{Snapshot, StorePlan, Transcript, Word};
 use register_core::record::{
     Body, Evidence, Link, LinkKind, Manifest, Provider, Record, Scope, SessionBody, SessionParts,
     Stats, StatsParts, Tombstone, TranscriptInfo, Void,
 };
-use register_kernel::redact::{self, Redacted};
+use register_kernel::redact;
 use register_kernel::sha256::hex_digest;
 
 pub const AT: u64 = 1_766_430_000;
@@ -50,8 +51,8 @@ pub fn tombstone(session_number: u64, snapshot: Option<SnapshotId>) -> Record {
     Record::new(Body::Tombstone(tombstone)).unwrap()
 }
 
-pub fn redacted(text: &str) -> Redacted {
-    redact::replace(text, &[]).unwrap()
+pub fn redacted(text: &str) -> Hashed {
+    Hashed::new(redact::replace(text, &[]).unwrap())
 }
 
 pub fn manifest(of: &SessionKey, seconds: u64, transcript: &[u8]) -> Manifest {
@@ -90,10 +91,10 @@ pub fn entry(manifest: &Manifest) -> Record {
     Record::new(Body::Session(manifest.entry().clone())).unwrap()
 }
 
-pub fn snapshot<'a>(of: &SessionKey, seconds: u64, transcript: &'a Redacted) -> Snapshot<'a> {
+pub fn snapshot<'a>(of: &SessionKey, seconds: u64, transcript: &'a Hashed) -> Snapshot<'a> {
     Snapshot {
         manifest: manifest(of, seconds, transcript.as_bytes()),
-        transcript: Transcript::New(transcript),
+        transcript: Transcript::Hashed(transcript),
     }
 }
 
