@@ -98,10 +98,10 @@ fn a_directory_that_never_answers_takes_nothing_from_the_others() {
     );
 }
 
-// REQ-CAPTURE-008, REQ-NFR-004: a program that ignores the polite signal, and one that holds its output through a child of its
-// own, whether it goes on itself or not.
+// REQ-CAPTURE-008, REQ-NFR-004: a program that ignores the polite signal and holds its output through a child of its own,
+// whether it goes on itself or not. That child is none of ours: Git has none here.
 #[test]
-fn a_git_that_does_not_end_is_ended_with_its_children() {
+fn a_git_that_does_not_end_is_ended() {
     let dir = TempDir::new();
     let slow = dir.at("slow");
     make_repository(&slow, "sha1");
@@ -131,11 +131,11 @@ fn a_git_that_does_not_end_is_ended_with_its_children() {
         // The shell may have been ended before it came to say it.
         if let [own, of_child] = &numbers[..] {
             assert!(!signal("0", own), "{stuck}");
-            wait_until_gone("the child", "0", &[of_child, &format!("-{own}")]);
+            wait_until_gone("the child", "KILL", &[of_child]);
         }
     }
 
-    // One that has ended has answered, whoever holds its output. Nobody waits for that one, and it is none of ours.
+    // One that has ended has answered, whoever holds its output. Nobody waits for that one.
     let (place, numbers) = look(&format!("{child}; '{real}' \"$@\"; exit $?"), LONG * 2);
     let of_child = numbers.last().unwrap();
     assert!(signal("KILL", of_child));

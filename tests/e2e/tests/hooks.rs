@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -1195,8 +1196,7 @@ fn strange_input_of_a_hook_is_survived() {
 // ---- a directory that never answers ----
 
 /// A `git` in front of the real one that never answers for the directories whose path has `slow` in it, wherever the caller
-/// says which one it means. It ignores the polite signal and has a child of its own that holds its output. Gives the `PATH`
-/// and the file that gets the numbers of both.
+/// says which one it means. It ignores the polite signal. Gives the `PATH` and the file that gets the number of its process.
 fn stalling_git(sandbox: &Sandbox, slow: &str) -> (String, PathBuf) {
     let caller = std::env::var("PATH").unwrap();
     let real = std::env::split_paths(&caller).map(|dir| dir.join("git"));
@@ -1208,10 +1208,8 @@ fn stalling_git(sandbox: &Sandbox, slow: &str) -> (String, PathBuf) {
 case \"$* $(pwd -P)\" in
 *'{slow}'*)
   trap '' TERM
-  sleep 60 &
-  echo \"$$ $!\" >>'{}'
-  wait
-  exit 1 ;;
+  echo $$ >>'{}'
+  exec sleep 60 ;;
 esac
 exec '{}' \"$@\"
 ",
@@ -1359,4 +1357,31 @@ fn a_git_that_never_answers_holds_up_no_hook_of_git() {
         assert_all_ended(&stalled, 1);
         assert_eq!(repo.waiting(), 0, "{hook:?}");
     }
+}
+
+// REQ-CAPTURE-008: whoever gives up on a hook ends its process group, an agent at its own limit and the terminal at Ctrl-C.
+// The Git that the hook waits for is in this group.
+#[test]
+fn a_git_that_never_answers_ends_with_the_group_of_its_hook() {
+    let sandbox = Sandbox::with_agents();
+    let repo = sandbox.repo("slow");
+    repo.register(&["init"]).ok();
+    let (path, stalled) = stalling_git(&sandbox, text(&repo.dir));
+    let mut command = sandbox
+        .env
+        .register_command(&repo.dir, &["hook", "post-commit"]);
+    command.env("PATH", &path).process_group(0);
+    let hook = Started::new(command, b"");
+    let read = || std::fs::read_to_string(&stalled).unwrap();
+    eventually(
+        "Git is asked",
+        || read().ends_with('\n').then_some(()),
+        read,
+    );
+    let mut kill = std::process::Command::new("/bin/sh");
+    let group = format!("-{}", hook.id());
+    kill.args(["-c", "kill -s KILL -- \"$1\"", "sh", &group]);
+    assert!(kill.envs([e2e::ceiling()]).status().unwrap().success());
+    hook.wait();
+    assert_all_ended(&stalled, 1);
 }

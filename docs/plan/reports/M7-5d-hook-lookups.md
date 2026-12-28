@@ -2,6 +2,70 @@ PACKET: M7-5d-hook-lookups
 STATUS: done
 REQS: REQ-CAPTURE-008, REQ-NFR-004, REQ-PRIV-004 (scope `mixed`), REQ-CAPTURE-009
 
+## Second pass
+
+A fresh look at the first pass's result (DECISIONS D98). Two things were wrong, and the end of a late lookup was larger than it has to be. Where this section and the rest of the report differ, this section holds.
+
+### Found and changed
+
+1. **Whoever ended the hook's process group left the Git behind.** Each lookup ran in a process group of its own. Ctrl-C during `git commit`, or an agent that kills the group of its hook, ended the hook and not the `git` it was waiting for. That Git then stayed as long as the directory gave no answer. Before this packet it ended with the group. The lookups are in the group of the hook again. The new end-to-end test `a_git_that_never_answers_ends_with_the_group_of_its_hook` failed on the first pass's code (`process 511 is still there`, after 20 s) and passes now.
+2. **The kill of a group could, in theory, meet a stranger.** The hook waited at most 100 ms for the shell that ran `kill`, and then took the status of its children. If the shell was later than that, the numbers it was about to use were free again. A child whose status could not be asked for was also killed. No group is killed now, no shell is started, and only a child that is known to be at work is killed. This one comes from reading the code; I did not make it happen.
+
+### Made simpler
+
+- `end_all`, its shell script and the group are gone. `kill_all` is `Child::kill` for each, then up to 100 ms for all of them to take their status. `git rev-parse` starts no program, so there is nothing else to kill.
+- `Timed::answer` is one loop. Before, it had two loops, a second function and a type for what was read.
+- `RealHost::look` gives one list of results and no longer a result around it.
+
+**What this gives up:** if the `git` on `PATH` is a wrapper that starts the real Git as a child (and does not replace itself with `exec`), a late lookup ends the wrapper and not that child. The child holds no file of the hook, and it ends when the directory answers. The wrappers that I know of use `exec`; I did not check any. The two tests that asked for the end of such a grandchild changed for this reason: the stand-in of the end-to-end tests is one process now, and `a_git_that_does_not_end_is_ended` (host, before `..._with_its_children`) still has a child that holds the output, and checks that nobody waits for it and that the program itself is gone.
+
+### Looked at and found right
+
+| Question | Answer |
+|---|---|
+| Waits without a limit on the way out | None in the lookups: `try_wait` only, reads with a limit of 5 ms, and no thread. Dropping a `Child` does not wait. The drain is started in a directory that answered |
+| `git` on a dead entry of `PATH` | Has no limit, as the first pass says. The shell that starts the hook searches the same `PATH` |
+| The socket | Output is read while the program runs, so a small buffer stops nobody; more than 64 KiB is an error at once. A program that was left behind and still writes is not waited for: after the end only what is there is read |
+| A simpler way than the socket | None in std: a pipe can be read with a time limit only through a thread, and that thread would be left behind |
+| `-C` and `/` in the place of the working directory | Git resolves a relative `GIT_DIR` after `-C`; the tests with hooks of Git pass |
+| How many run at once | At most 8. The bound is `MAX_PATHS` in `crates/cli/src/hook/agent.rs`, by the position in the input; every other hook asks for one. `capture_each` has no bound of its own, and its comment says so now |
+
+### Numbers
+
+Release builds in turn, 500 runs each, one repository, warm cache. Milliseconds, minimum (median):
+
+| Hook | Before the packet | First pass | Now |
+|---|---|---|---|
+| Claude Code, start | 4.49 (4.90) | 4.58 (4.98) | 4.61 (4.97) |
+| Antigravity, 1 path | 4.54 (4.85) | 4.60 (4.93) | 4.67 (4.94) |
+| Antigravity, 3 paths | 11.59 (12.15) | 5.34 (5.65) | 5.31 (5.63) |
+| Antigravity, 8 paths | 28.30 (29.99) | 9.54 (10.60) | 9.47 (10.53) |
+| `post-commit`, no register | 4.47 (4.81) | 4.50 (4.89) | 4.54 (4.90) |
+
+A hook with one lookup is about 0.1 ms slower than before the packet, in all three rows. The first pass called this nothing that it could measure. I left it: the limit is 20 ms, and the likely cause (not measured apart) is the pause between two questions whether Git has ended.
+
+With the FUSE file system that never answers, the hook ended with status 0 after 2.11 s for both inputs, and both repositories had their event with `outside`. The first pass's program took 2.11 s and 2.12 s in the same run. Each such call leaves one Git for each dead path, which no signal reaches; all of them were gone as soon as the file system was. With a mount that stays dead they add up, one for each turn and path.
+
+### Evidence
+
+- gate: `RESULT: PASS` (`scripts/gate fast`). The run before it failed with one test, `install::somebody::a_hook_keeps_its_arguments_and_its_input`, because the disk was full (`No space left on device`); I emptied this copy's `target` and ran the gate again
+- end-to-end: `hooks` 29 passed, `capture` 25, `drain_ends` 1, `messages` 4; the hook tests of the `cli` target 64 passed; no failure
+- mutations, each red in `looking` and taken back: the child is not killed; what is there after the end is not read; the limit is 70 s later; a program that is silent for 5 ms counts as failed. That a lookup in a group of its own is found was shown by the first pass's code. Not found by a test: without `set_nonblocking` after the end, only a program that was left behind and writes all the time would hold the hook up.
+
+### Sentences for the specification
+
+In the text for ARCHITECTURE §7.1 below, the sentence "It is killed with its process group, and the hook waits at most 100 ms for its end; one that no signal reaches is left to the system." becomes:
+
+> It is killed, and the hook waits at most 100 ms for its end; one that no signal reaches is left to the system. The lookups are in the process group of the hook, so whoever ends the group ends them too.
+
+### Still open
+
+- The drain on a dead path that a transcript names (observation 1 below) is a separate item and not built.
+- Not tried: macOS, a dead NFS or SMB mount.
+- **New, outside this packet:** `kill` in `tests/e2e/tests/concurrency.rs` runs `kill -KILL -- "-<group>"` and drops the error. The `sh` of this machine (dash) refuses that form (`Illegal number: -`) and kills nothing, so there the tests with `group` kill only the program and not what it started. `kill -s KILL -- "-<group>"` works in dash.
+
+## First pass
+
 A workspace path that Git never answers for now costs an agent's hook about 2 s, and the other repositories of the conversation get their events, with `outside`. This also holds for a directory where no signal reaches the process: I tried it with a real file system that never answers (below).
 
 One thing remains open, outside this packet: when the transcript itself names a file on the dead place, the drain that the hook starts hangs there and keeps the lock of the store (see "Out-of-scope observations", 1).

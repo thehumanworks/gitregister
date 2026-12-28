@@ -112,7 +112,7 @@ impl RealHost {
             Some(directory) => (self.at(directory), Asked::OfDirectory),
             None => (self.cwd.clone(), Asked::OfGit),
         };
-        let mut places = self.look(vec![directory], asked, with_head)?;
+        let mut places = self.look(vec![directory], asked, with_head);
         places.pop().unwrap_or(Err(HostError::GitNotFound))
     }
 
@@ -124,10 +124,7 @@ impl RealHost {
         directories: &[&str],
     ) -> Vec<Result<HookPlace, HostError>> {
         let at = directories.iter().map(|directory| self.at(directory));
-        match self.look(at.collect(), Asked::OfDirectory, false) {
-            Ok(places) => places,
-            Err(error) => directories.iter().map(|_| Err(error.clone())).collect(),
-        }
+        self.look(at.collect(), Asked::OfDirectory, false)
     }
 
     fn look(
@@ -135,12 +132,14 @@ impl RealHost {
         directories: Vec<PathBuf>,
         asked: Asked,
         with_head: bool,
-    ) -> Result<Vec<Result<HookPlace, HostError>>, HostError> {
-        let git = self.find_git();
+    ) -> Vec<Result<HookPlace, HostError>> {
         if let Some(last) = directories.last() {
             self.cwd = last.clone();
         }
-        let git = git?;
+        let git = match self.find_git() {
+            Ok(git) => git,
+            Err(error) => return vec![Err(error); directories.len()],
+        };
         let environment = &self.environment;
         let time = self.time_to_look;
         let places =
@@ -158,7 +157,7 @@ impl RealHost {
             self.found = Some(found);
             self.is_hook = true;
         }
-        Ok(places)
+        places
     }
 
     /// Goes back to where this host was after [`RealHost::discover_for_hook`] for `directory`, an absolute path, without a
