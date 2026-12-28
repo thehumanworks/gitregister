@@ -1,5 +1,5 @@
 PACKET: M4-4a-purge
-STATUS: done. All six rounds; points 10, 14a and 14b of round 6 are in the section "Round 6, point 10". Point 14c is built in the last section, "Round 6, third pass", which also takes back 14b
+STATUS: done, and ready to land: see "Ready checks", the last section. All six rounds; points 10, 14a and 14b of round 6 are in the section "Round 6, point 10". Point 14c is built in "Round 6, third pass", which also takes back 14b
 REQS: REQ-PRIV-002. Held by tests of this packet too: REQ-LEDGER-001, REQ-STORE-004, REQ-STORE-007, REQ-NFR-006, REQ-CAPTURE-005, REQ-SYNC-004, REQ-SYNC-005.
 
 ## State at the pause (2026-12-28)
@@ -1420,3 +1420,32 @@ One more break survived in its first form: it showed that a tolerance I had adde
 ## Needs a decision
 
 Nothing.
+
+# Ready checks
+
+Run on `a1dc86d`, with `main` at `597a441` merged in (CLOUD.md, "Ready"). The only commit after it changes this report.
+
+| What | Result |
+|---|---|
+| `scripts/gate fast` | `RESULT: PASS` |
+| `cargo build --workspace && cargo test -p e2e --no-fail-fast`, both Gits, without the two root capabilities | 508 passed, 0 failed |
+| `nix build` of the commit | exit 0; its tests: 4,045 passed, 0 failed |
+| By hand, built binary, `mktemp -d`, Git 2.56.1: `story.sh` (two clones, a bare remote, a refusal and then a yes) and `hand.sh` (damaged files and packs) | both exit 0, and behave as the sections above describe |
+
+The container is root. Run with its capabilities, `commands::a_register_that_cannot_be_written` and `hooks::a_failure_is_shown_by_status` of `e2e` fail, because root can write a read-only directory. `scripts/gate` drops the capabilities itself; a `cargo test` by hand needs `setpriv`.
+
+**How it was checked** (D98): three fresh passes on round 6, then one fresh implementer for the join with signing. What each found and changed is in the sections above.
+
+**The merges after "Joined with signing"**, all committed (the words there about an unstaged merge are about that day):
+
+- M7-7, M5-8, M4-9 and the AutoSync model: `signatures.rs` (`main`'s `reached(accepted, from)` is `up_to` here, because `index.rs` has a `reached`), `tests/store/commands.rs` (both lists), `tests/cli/table.rs` (the count of `STATUS_NOWHERE` is 32), `advice.rs` (both imports).
+- M7-5 group 4: `host.rs` and `lib.rs` (both sides' items), and `store.rs` needed `lock_within` imported again, which `main` no longer uses there.
+
+**Open, none of it stops the landing:**
+
+- While a needed object is damaged only in a pack, a purge cannot end (M7-5 item 130).
+- An unfinished event file of a killed hook stays after a purge. It has no text.
+- `decided` in `state/tried` is not emptied (decided by the architect: not part of this landing).
+- Not run: `scripts/gate full`, mutation testing, macOS, TLC on all models beyond what the gate runs. No real passphrase prompt, hardware key or OpenPGP key with a purge.
+
+**For the architect:** the text for the specification is under "For the architect" in "Joined with signing", which also says what still holds of the list before it.
