@@ -6,6 +6,8 @@ The owner, 2026-12-28: "Read this project's brain handoff then coordinate all th
 
 - The container is Linux, 4 cores, 15 GB of memory, about 60 GB of disk, and yours alone. A run here **is** the Linux run that the handoff asks for: `scripts/remote -- X` runs `X` here. macOS cannot be tried; say so.
 - The first `nix develop -c true` takes one to a few minutes (Kani and Git 2.34.8 are built). Start it in the background at once.
+- The container runs as root, and root passes over file modes, so nine tests that take rights away from a file fail without a fault in the code (found by piece C). `scripts/gate` and the other scripts drop those two rights by themselves since 2026-12-28 (`scripts/lib/devshell.sh`); merge `main` to have it. Put the same in front of `cargo test`, `nix build` and `nix flake check` that you start yourself: `setpriv --bounding-set=-dac_override,-dac_read_search --inh-caps=-dac_override,-dac_read_search`.
+- The whole CLI test target takes about eight minutes here: filter while working. Independent parts of a slow check may run side by side as long as no test that goes by the clock runs beside them.
 - One heavy cargo or TLC run at a time. `cargo clean` before the disk is full.
 - `docs/plan/kit/` has the scripts that the handoff names under `.work/`; paths in them are the Mac's.
 - `scripts/codex` has no login here. No forge is contacted, and nothing goes to GitLab, Linear or Modal.
