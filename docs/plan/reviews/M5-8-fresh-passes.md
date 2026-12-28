@@ -39,3 +39,22 @@ The corrected test of the hardening work (`claude/project-thread-fsqt7z`) was ta
 | `cargo build --workspace && cargo test -p e2e --no-fail-fast`, Git 2.56.1 and 2.34.8 | `7f660f1` | 503 passed, 0 failed |
 | `cargo fmt --check`, clippy and unit tests (release build) of `register-core` | `c539adf` (after it, only that test file differs) | clean |
 | `nix build` | `c539adf` | passed, 3,620 tests, 0 failed |
+
+## The merges after that
+
+`main` moved three times while this was checked: signed ledger commits with M4-3 and the model store work, the hardening groups 2 and 3, and the capture speed work (M7-7).
+
+- One conflict in `crates/host/src/environment.rs` and one in `crates/cli/src/lib.rs`: two neighbouring additions, both kept.
+- One test of the signing work failed on the merged code: `signing::commands::the_commands_about_a_signature_have_these_variables`. This packet makes every command on the store run with `GIT_ATTR_NOSYSTEM=1`, and the three commands on the store that signing added are such commands. The expected list now names the variable.
+
+| What | On | Result |
+|---|---|---|
+| `scripts/gate fast`, e2e with both Gits (506), `nix build` (3,721 tests) | `ab9dea1` | all passed, 0 failed |
+| `scripts/gate fast`, e2e with both Gits (506), after the merge of M7-7 | `ce1aeb4` | passed, 0 failed |
+
+`nix build` was not run on `ce1aeb4`.
+
+## Left for the hardening list
+
+Item 19 (a repository without a commit): `stats` and `export` say that Git cannot list the commits of 'HEAD', with status 2, as `show`, `link` and `resolve` do. `log` alone says that there is no commit yet. The one place to change them all is `crates/cli/src/code.rs` with the question `is_unborn` of `log.rs`.
+
