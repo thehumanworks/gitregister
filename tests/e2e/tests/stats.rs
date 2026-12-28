@@ -1,8 +1,12 @@
 //! `stats`: REQ-QUERY-008 (ARCHITECTURE §5.7, FORMATS §8).
 
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
+
+use e2e::json::quote;
 use e2e::reading::{AGENT, AT, newer, quiet_with};
 use e2e::transport::with_each_git;
-use e2e::{Format, Repo, Sandbox, link_record};
+use e2e::{Format, Json, Repo, Sandbox, link_record};
 
 const NOTE: &str =
     "A link says that a session was recorded with a commit, not who wrote its changes.";
@@ -149,6 +153,214 @@ fn a_partial_clone_is_not_filled() {
                 run.refused(2);
                 run.says(
                     "the paths of the commits cannot be counted here: this is a partial clone",
+                );
+            }
+        }
+    });
+}
+
+/// A history of merges, roots, renames, deletions and files that become directories, and the sessions that are linked to each commit
+/// and that its message names.
+fn made_up_history(
+    sandbox: &Sandbox,
+    repo: &Repo,
+    seed: u64,
+) -> BTreeMap<String, (BTreeSet<&'static str>, bool)> {
+    let mut state = seed;
+    let mut below = |bound: u64| {
+        // xorshift64
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 16) % bound
+    };
+    let sessions = ["codex:1", "codex:2", "my-agent:1", "claude-code:1"];
+    let addresses = [
+        "a@example.com",
+        "",
+        "A@example.com",
+        "\u{e9} b@example.com",
+        "z",
+    ];
+    let (mut stream, mut said) = (String::new(), Vec::new());
+    for mark in 1..=80 {
+        let author = addresses[below(5) as usize];
+        let is_named = below(6) == 0;
+        let message = match is_named {
+            true => "Work\n\nAgent-Session: codex:named\n",
+            false => "Work\n",
+        };
+        let branch = below(3);
+        let at = AT + mark;
+        stream += &format!(
+            "commit refs/heads/b{branch}\nmark :{mark}\nauthor A <{author}> {at} +0000\ncommitter A <c@example.com> {at} +0000\ndata {}\n{message}",
+            message.len()
+        );
+        // Without one it goes on from the last commit of its branch, and the first one of each is a root.
+        let mut parents: BTreeSet<u64> = (0..below(3)).map(|_| 1 + below(mark)).collect();
+        // Most of them stand in one long line.
+        if mark > 20 && below(4) > 0 {
+            parents.insert(mark - 1);
+        }
+        for (at, parent) in parents.iter().filter(|parent| **parent < mark).enumerate() {
+            let word = if at == 0 { "from" } else { "merge" };
+            stream += &format!("{word} :{parent}\n");
+        }
+        for _ in 0..below(8) {
+            let top = ["d1", "d2", "a file", "\"\\303\\251\"", "x", "y", "z"][below(7) as usize];
+            let top = match below(2) {
+                0 => format!("n{}", below(30)),
+                _ => top.to_string(),
+            };
+            stream += &match (below(4), top.starts_with(['"', 'a'])) {
+                (0, _) => format!("D {top}\n"),
+                (1, false) => format!(
+                    "M 100644 inline {top}/deep/f{}\ndata 2\n{}\n\n",
+                    below(3),
+                    below(9)
+                ),
+                _ => format!("M 100644 inline {top}\ndata 2\n{}\n\n", below(9)),
+            };
+        }
+        stream += "\n";
+        let linked = sessions.into_iter().filter(|_| below(5) == 0);
+        said.push((linked.collect::<BTreeSet<_>>(), is_named));
+    }
+    let marks = sandbox.path("marks");
+    let export = format!("--export-marks={}", e2e::text(&marks));
+    let args = ["fast-import", "--quiet", "--force", &export];
+    repo.env
+        .git_at(&repo.dir, AT, &args, stream.as_bytes())
+        .ok();
+    let mut all = BTreeMap::new();
+    for line in std::fs::read_to_string(&marks).unwrap().lines() {
+        let (mark, id) = line.strip_prefix(':').unwrap().split_once(' ').unwrap();
+        all.insert(
+            id.to_string(),
+            said[mark.parse::<usize>().unwrap() - 1].clone(),
+        );
+    }
+    let mut records = Vec::new();
+    for (id, (linked, _)) in &all {
+        for session in linked {
+            let provider = session.split(':').next().unwrap();
+            let members = AGENT.replace("my-agent", provider);
+            records.push(link_record(id, session, AT, &members));
+        }
+    }
+    repo.record(&records);
+    all
+}
+
+/// Names with how many commits they have and how many of these are linked, in the order of FORMATS §8.
+fn in_order(counts: BTreeMap<String, (u64, u64)>) -> Vec<(String, u64, u64)> {
+    let rows = counts
+        .into_iter()
+        .map(|(name, (all, linked))| (name, all, linked));
+    let mut rows: Vec<_> = rows.collect();
+    rows.sort_by_key(|(name, all, linked)| (Reverse(*linked), Reverse(*all), name.clone()));
+    rows
+}
+
+// REQ-QUERY-008, FORMATS §8 (`stats`): for histories that are made up and ranges of each form, the document has the numbers that come
+// from asking plain Git about one commit after the other.
+#[test]
+fn the_numbers_are_those_that_git_gives() {
+    with_each_git(|git| {
+        for (seed, format) in [(7, Format::Sha1), (1_234_567, Format::Sha256)] {
+            let sandbox = Sandbox::plain(git);
+            let repo = quiet_with(&sandbox, format.name(), format);
+            let known = made_up_history(&sandbox, &repo, seed);
+            let ranges = [
+                "b0", "b0..b1", "b1..b0", "b0...b2", "b2^@", "b1^!", "b2~1..", "..b1", "b1..b1",
+                "b0~1",
+            ];
+            for range in ranges {
+                let listed = repo.git(&["rev-list", "--parents", range]);
+                let (mut linked, mut named) = (0, 0);
+                let mut authors: BTreeMap<String, (u64, u64)> = BTreeMap::new();
+                let mut kinds: BTreeMap<&str, (u64, BTreeSet<&str>)> = BTreeMap::new();
+                let mut paths: BTreeMap<String, (u64, u64)> = BTreeMap::new();
+                let mut touched = Vec::new();
+                for line in listed.lines() {
+                    let ids: Vec<&str> = line.split(' ').collect();
+                    let none = (BTreeSet::new(), false);
+                    let (sessions, is_named) = known.get(ids[0]).unwrap_or(&none);
+                    let one = u64::from(!sessions.is_empty());
+                    linked += one;
+                    named += u64::from(*is_named && one == 0);
+                    let of: BTreeSet<&str> = sessions
+                        .iter()
+                        .map(|it| it.split(':').next().unwrap())
+                        .collect();
+                    for kind in of {
+                        let count = kinds.entry(kind).or_default();
+                        count.0 += 1;
+                        count.1.extend(
+                            sessions
+                                .iter()
+                                .filter(|it| it.split(':').next() == Some(kind)),
+                        );
+                    }
+                    let count = authors.entry(repo.git(&["show", "-s", "--format=%ae", ids[0]]));
+                    let count = count.or_default();
+                    *count = (count.0 + 1, count.1 + one);
+                    let changed = match ids[..] {
+                        [id] => repo.git(&["ls-tree", "-r", "-z", "--name-only", id]),
+                        [id, parent] => {
+                            let diff = ["diff", "--no-renames", "-z", "--name-only"];
+                            repo.git(&[&diff[..], &[parent, id]].concat())
+                        }
+                        _ => String::new(),
+                    };
+                    let tops = changed
+                        .split_terminator('\0')
+                        .map(|path| path.split('/').next().unwrap());
+                    let tops: BTreeSet<String> = tops.map(str::to_string).collect();
+                    for top in &tops {
+                        let count = paths.entry(top.clone()).or_default();
+                        *count = (count.0 + 1, count.1 + one);
+                    }
+                    touched.push((tops, one));
+                }
+                let counted = |word: &str, rows: &[(String, u64, u64)]| {
+                    let rows = rows.iter().map(|(name, all, linked)| {
+                        format!(
+                            r#"{{"{word}":{},"commits":{all},"linked":{linked}}}"#,
+                            quote(name)
+                        )
+                    });
+                    rows.collect::<Vec<_>>().join(",")
+                };
+                let kinds = kinds.into_iter().map(|(kind, (commits, sessions))| {
+                    (kind.to_string(), (commits, sessions.len() as u64))
+                });
+                let mut kinds: Vec<(String, (u64, u64))> = kinds.collect();
+                kinds.sort_by_key(|(kind, (commits, _))| (Reverse(*commits), kind.clone()));
+                let kinds = kinds.into_iter().map(|(kind, (commits, sessions))| {
+                    format!(r#"{{"kind":"{kind}","commits":{commits},"sessions":{sessions}}}"#)
+                });
+                let paths = in_order(paths);
+                let (first, others) = paths.split_at(paths.len().min(20));
+                let of_others =
+                    |tops: &BTreeSet<String>| others.iter().any(|(name, _, _)| tops.contains(name));
+                let beside = touched.iter().filter(|(tops, _)| of_others(tops));
+                let beside: Vec<u64> = beside.map(|(_, one)| *one).collect();
+                let expected = format!(
+                    r#"{{"range":{{"commits":{all},"isCut":false}},"commits":{{"all":{all},"linked":{linked},"namedOnly":{named}}},"providers":[{}],"authors":[{}],"paths":[{}],"otherPaths":{{"paths":{},"commits":{},"linked":{}}},"note":"{NOTE}","mayBeIncomplete":false,"queueNotRead":false}}"#,
+                    kinds.collect::<Vec<_>>().join(","),
+                    counted("address", &in_order(authors)),
+                    counted("path", first),
+                    others.len(),
+                    beside.len(),
+                    beside.iter().sum::<u64>(),
+                    all = listed.lines().count(),
+                );
+                let run = repo.register(&["stats", "--json", range]);
+                assert_eq!(
+                    Json::parse(&run.ok().out()),
+                    Json::parse(&expected),
+                    "seed {seed}, {range}"
                 );
             }
         }

@@ -63,7 +63,8 @@ impl<M: Machine> Export<'_, '_, '_, M> {
             let mut at = looked_at(&BTreeSet::new());
             let mut keys: BTreeSet<SessionKey> = at.iter().flatten().cloned().collect();
             let machine = self.code.machine();
-            let private = private_of(machine, layout, &register, &keys)?;
+            // Also one that a person withdrew from a commit: what it started is still looked at, and its record would name it.
+            let private = private_of(machine, layout, &register, &register.reached(&linked))?;
             let mut left_out = BTreeSet::new();
             if !private.is_empty() {
                 at = looked_at(&private);

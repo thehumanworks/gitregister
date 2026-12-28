@@ -118,6 +118,11 @@ impl Register {
         }
     }
 
+    /// These sessions and those that they started, whatever a person said of the commits that they are linked to.
+    pub fn reached(&self, linked: &BTreeSet<SessionKey>) -> BTreeSet<SessionKey> {
+        with_started(linked, self.started.iter().cloned())
+    }
+
     /// The sessions to look at for each of these commits, given with the ones that are linked to it: these, and those that they
     /// started. None of `without` is looked at, nor what only one of these leads to.
     pub fn looked_at(

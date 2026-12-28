@@ -1,8 +1,7 @@
 //! What the trees of the commits have, as far as the paths of the calls need it: the question of `why` (ARCHITECTURE section 5.7),
 //! for many files at once.
 
-use std::collections::BTreeMap;
-
+use register_core::agent_trace::Questions;
 use register_core::ids::CommitId;
 use register_core::written::Ends;
 use register_host::Host;
@@ -10,7 +9,8 @@ use register_host::Host;
 use crate::code::Code;
 use crate::why::tree::ask;
 
-/// The most bytes of the names of one question, so that they fit on a command line. The names for one file are never more.
+/// The most bytes of the names of one question, so that they fit on a command line. Those for one file and one session are never
+/// more.
 const MOST_NAMES: usize = 64 * 1024;
 
 /// How many questions are asked for a commit. Each is asked of two commits. A commit of a thousand files needs ten.
@@ -23,7 +23,7 @@ pub fn answer(
     code: &mut Code<'_, impl Host>,
     commit: &CommitId,
     tip: Option<&CommitId>,
-    questions: &mut BTreeMap<usize, Ends>,
+    questions: &mut Questions,
 ) -> Result<bool, String> {
     let mut commits = vec![commit];
     commits.extend(tip.filter(|tip| *tip != commit));

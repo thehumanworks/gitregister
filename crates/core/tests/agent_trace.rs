@@ -168,13 +168,41 @@ fn a_file_with_the_same_name() {
     let mut search = Search::new(&files, 10);
     search.call(1, &calls()[1].1.call());
     let asked = search.questions();
-    let names: Vec<&str> = asked[&0].asked().collect();
+    let names: Vec<&str> = asked[&(0, 1)].asked().collect();
     assert_eq!(
         names,
         ["docs", "docs/README.md", "w", "w/docs", "w/docs/README.md"]
     );
     assert_eq!(search.writers(&asked), [[None]]);
     assert_eq!(search.writers(&BTreeMap::new()), [[None]]);
+}
+
+// REQ-QUERY-007: many sessions that each worked in a worktree of their own can write one file of a commit that joins their work.
+// What has to be asked about one of them leaves room for the others, as it does when `why` is asked about their lines one by one.
+#[test]
+fn many_sessions_in_places_of_their_own() {
+    let file = "packages/server/src/components/button.ts";
+    let lines: Vec<String> = (0..60)
+        .map(|n| format!("this is the line of session {n}"))
+        .collect();
+    let runs: Vec<[&str; 1]> = lines.iter().map(|line| [line.as_str()]).collect();
+    let runs: Vec<(u64, &[&str])> = (0..)
+        .map(|n| 2 * n + 1)
+        .zip(runs.iter().map(|run| &run[..]))
+        .collect();
+    let patch = patch(&[(file, &runs)]);
+    let files = files_of(&patch);
+    let place = |n: usize| {
+        format!("/Users/somebody/Documents/code/company/product/.worktrees/agent-{n}/{file}")
+    };
+    let calls: Vec<(usize, Did)> = (0..60)
+        .map(|n| {
+            let args = format!(r#"{{"content":"{}"}}"#, lines[n]);
+            (n, did(&[&place(n)], &args))
+        })
+        .collect();
+    let expected: Vec<Option<usize>> = (0..60).map(Some).collect();
+    assert_eq!(writers(&files, &calls, &[file]), [expected]);
 }
 
 // REQ-NFR-008: a path that is not UTF-8 stands in no transcript.

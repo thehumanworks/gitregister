@@ -13,6 +13,11 @@ pub const MOST_WORK: u64 = 4 << 30;
 /// For each run of each file the session that wrote it, by the number that [`Search::call`] was given.
 pub type Writers = Vec<Vec<Option<usize>>>;
 
+/// What has to be asked about the repository, for each file and each session with a call that has lines of it, by their numbers.
+/// Each session has its own question, because one has room for few directories: twenty sessions that each worked in a worktree of
+/// their own would leave none for the others.
+pub type Questions = BTreeMap<(usize, usize), Ends>;
+
 /// The search for the sessions that wrote the added lines of a commit, call by call.
 #[derive(Debug, Clone)]
 pub struct Search<'s> {
@@ -29,6 +34,9 @@ struct File<'s> {
     /// None when it is no text. A transcript is text, so no call of one names the file then.
     path: Option<&'s str>,
     runs: Vec<Run<'s>>,
+    /// The sessions with a call that has all lines of a run, each with a path by which that call wrote them, and the number that
+    /// stands for the two in the runs. A path can be long and stand for many runs.
+    places: BTreeMap<(usize, String), usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -36,8 +44,8 @@ struct Run<'s> {
     added: &'s patch::Run<'s>,
     /// Whether it is long enough to say who wrote it.
     can_tell: bool,
-    /// The sessions with a call that has all of the lines, and the paths by which that call wrote them.
-    places: BTreeMap<usize, BTreeSet<String>>,
+    /// The sessions with a call that has all of the lines, each with the number of a place.
+    places: BTreeSet<(usize, usize)>,
     /// Whether a call was not looked at. That one could be of a later session, so nobody is named then.
     is_open: bool,
 }
@@ -55,11 +63,14 @@ impl<'s> Search<'s> {
             let runs = file.runs.iter().map(|added| Run {
                 added,
                 can_tell: can_tell(added),
-                places: BTreeMap::new(),
+                places: BTreeSet::new(),
                 is_open: false,
             });
-            let runs = runs.collect();
-            searched.push(File { path, runs });
+            searched.push(File {
+                path,
+                runs: runs.collect(),
+                places: BTreeMap::new(),
+            });
         }
         Search {
             files: searched,
@@ -115,10 +126,10 @@ impl<'s> Search<'s> {
                     block: &Block::of(run.added.lines()),
                     committed: self.committed,
                 };
-                let places = call.places(&wanted);
-                if !places.is_empty() {
-                    let of_session = run.places.entry(session).or_default();
-                    of_session.extend(places.into_iter().map(str::to_string));
+                for place in call.places(&wanted) {
+                    let next = file.places.len();
+                    let number = file.places.entry((session, place.to_string()));
+                    run.places.insert((session, *number.or_insert(next)));
                 }
             }
         }
@@ -129,16 +140,12 @@ impl<'s> Search<'s> {
         self.is_cut_off
     }
 
-    /// What has to be asked about the repository before anybody is named, for each file with a call by its number.
-    pub fn questions(&self) -> BTreeMap<usize, Ends> {
-        let mut questions: BTreeMap<usize, Ends> = BTreeMap::new();
+    /// What has to be asked about the repository before anybody is named.
+    pub fn questions(&self) -> Questions {
+        let mut questions = Questions::new();
         for (at, file) in self.files.iter().enumerate() {
-            for place in file
-                .runs
-                .iter()
-                .flat_map(|run| run.places.values().flatten())
-            {
-                let ends = questions.entry(at).or_default();
+            for (session, place) in file.places.keys() {
+                let ends = questions.entry((at, *session)).or_default();
                 ends.ask(place, file.path.unwrap_or_default());
             }
         }
@@ -146,13 +153,18 @@ impl<'s> Search<'s> {
     }
 
     /// Who wrote each run, given the answers to all [`Search::questions`]. Without an answer nobody did.
-    pub fn writers(&self, answered: &BTreeMap<usize, Ends>) -> Writers {
+    pub fn writers(&self, answered: &Questions) -> Writers {
         let files = self.files.iter().enumerate().map(|(at, file)| {
+            let is_named = |session: usize, place: &str| {
+                let ends = answered.get(&(at, session));
+                ends.is_some_and(|ends| ends.name(place, file.path.unwrap_or_default()))
+            };
+            let places = file.places.iter();
+            let named = places.filter(|((session, place), _)| is_named(*session, place));
+            let named: BTreeSet<usize> = named.map(|(_, number)| *number).collect();
             let writer = |run: &Run<'_>| {
-                let ends = answered.get(&at).filter(|_| !run.is_open)?;
-                let path = file.path?;
-                let mut sessions = run.places.iter().rev();
-                let last = sessions.find(|(_, places)| places.iter().any(|it| ends.name(it, path)));
+                let mut places = run.places.iter().rev().filter(|_| !run.is_open);
+                let last = places.find(|(_, number)| named.contains(number));
                 last.map(|(session, _)| *session)
             };
             file.runs.iter().map(writer).collect()

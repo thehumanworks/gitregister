@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use register_core::json::Json;
 use register_host::{Host, Output, RealHost};
@@ -60,6 +61,9 @@ fn a_commit_that_is_linked_while_the_lock_is_waited_for_is_left_as_it_is() {
         if let Some(mut other) = theirs.take() {
             within.add(vec![linked(&commit, THEIRS, &["tool-commit"], None)]);
             other.unlock(&lock).unwrap();
+        } else {
+            // A program that another test is starting has a copy of the open file for a moment, and with it the lock.
+            std::thread::sleep(Duration::from_millis(10));
         }
     }));
 

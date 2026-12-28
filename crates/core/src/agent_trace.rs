@@ -16,7 +16,7 @@ use crate::ledger::LogicalLink;
 use crate::patch::{Added, Run};
 use crate::record::Provider;
 
-pub use search::{MOST_WORK, Search, Writers};
+pub use search::{MOST_WORK, Questions, Search, Writers};
 
 /// The version of the format.
 const VERSION: &str = "0.1.0";

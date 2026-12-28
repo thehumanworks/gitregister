@@ -3,16 +3,17 @@
 
 use std::collections::BTreeSet;
 
+use register_core::ids::CommitId;
 use register_core::json::Json;
-use register_core::record::{Manifest, Record, SessionBody, SessionParts};
+use register_core::record::{Body, Manifest, Record, SessionBody, SessionParts, Void};
 use register_host::Output;
 
 use crate::changes::{EXPORT, LINE, add, facts, many, named, records, started, url, wrote};
 use crate::import::EXAMPLE;
 use crate::machines::watched;
-use crate::recorded::{key, linked};
+use crate::recorded::{at, key, linked};
 use crate::transcript::stored_as;
-use crate::{Fixture, git, make, plant, real, run_on};
+use crate::{Fixture, Ran, git, make, plant, real, run_on};
 
 const LATER: &str = "The register has records of a kind that only a newer gitregister knows, so this may be incomplete: update to see everything.";
 
@@ -315,4 +316,32 @@ fn what_a_private_session_started() {
     fixture.run(&["private", "a:1"]);
     assert_eq!(named(&fixture.run(&EXPORT)), [None]);
     assert_eq!(left_out(&fixture), (Some('3'), true));
+}
+
+// REQ-PRIV-004, DECISIONS D97, FORMATS section 9 (`startedSessions`): a private session is named nowhere, also when it is no session of
+// the commit any more because a person withdrew it, and one that it started has a mark of its own.
+#[test]
+fn a_private_session_that_was_withdrawn() {
+    let fixture = Fixture::with_store("sha1");
+    for (name, parent) in [("2", "1"), ("3", "2")] {
+        started(&fixture, name, parent);
+    }
+    let id = add(&fixture, "f.txt", LINE);
+    let void = Void::new(CommitId::new(&id).unwrap(), key("a:2"), at(1_800_000_000));
+    fixture.add(vec![
+        linked(&id, "a:1", &["env:a"], None),
+        linked(&id, "a:2", &["env:a"], None),
+        Record::new(Body::Void(void)).unwrap(),
+    ]);
+    let middle = key("a:2");
+    let has_middle = |ran: &Ran| ran.out.contains(middle.id().as_str());
+    let before = fixture.run(&EXPORT);
+    assert_eq!(named(&before), [url("a:3")]);
+    assert!(has_middle(&before));
+    fixture.run(&["private", "a:2"]);
+    fixture.run(&["allow", "a:3"]);
+    let after = fixture.run(&EXPORT);
+    assert_eq!(named(&after), [None]);
+    assert!(!has_middle(&after) && !after.out.contains("a:2"));
+    assert_eq!(left_out(&fixture), (Some('1'), true));
 }

@@ -1342,7 +1342,8 @@ fn the_lines_of_commits_are_asked_of_the_store() {
     }
 }
 
-// REQ-NFR-009, DECISIONS D97: variables of the user that change what a patch looks like do not reach Git.
+// REQ-NFR-009, DECISIONS D97: variables of the user that change what a patch looks like, or which files a path means, do not
+// reach Git.
 #[test]
 fn no_variable_changes_a_patch() {
     let (dir, code) = with_repository();
@@ -1352,6 +1353,10 @@ fn no_variable_changes_a_patch() {
         ("GIT_DIFF_OPTS", "-u3"),
         ("GIT_ATTR_SOURCE", "HEAD"),
         ("GIT_ATTR_NOSYSTEM", "0"),
+        ("GIT_LITERAL_PATHSPECS", "0"),
+        ("GIT_GLOB_PATHSPECS", "1"),
+        ("GIT_NOGLOB_PATHSPECS", "0"),
+        ("GIT_ICASE_PATHSPECS", "1"),
     ];
     let mut host = host_with(&code, &given);
     host.ensure_store().unwrap();
@@ -1359,6 +1364,10 @@ fn no_variable_changes_a_patch() {
         let seen = environment_of(&mut host, repo);
         let has = |name: &str| seen.iter().any(|line| line.starts_with(name));
         assert!(!has("GIT_DIFF_OPTS="), "{repo:?}");
+        assert!(
+            !seen.iter().any(|line| line.contains("PATHSPECS=")),
+            "{repo:?}"
+        );
         if repo == Repo::Store {
             assert!(!has("GIT_ATTR_SOURCE=") && has("GIT_ATTR_NOSYSTEM=1"));
         }

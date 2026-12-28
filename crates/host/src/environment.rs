@@ -50,6 +50,15 @@ const COUNTED: [&str; 2] = ["GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"];
 /// A file that is always empty, and a directory that never has a hook in it.
 const NULL_DEVICE: &str = "/dev/null";
 
+/// Variables with which the user gives every path of a command another meaning. gitregister says of each path what it means, and with
+/// some of these Git refuses to look into a tree.
+const PATHS_MEAN: [&str; 4] = [
+    "GIT_LITERAL_PATHSPECS",
+    "GIT_GLOB_PATHSPECS",
+    "GIT_NOGLOB_PATHSPECS",
+    "GIT_ICASE_PATHSPECS",
+];
+
 /// Names directories that Git also looks for objects in.
 const ALTERNATES: &str = "GIT_ALTERNATE_OBJECT_DIRECTORIES";
 
@@ -107,6 +116,9 @@ impl Environment {
         command.envs(NO_MONITOR).env(OWN_GIT, "1");
         // It wins over the options that a patch is asked for with.
         command.env_remove("GIT_DIFF_OPTS");
+        for name in PATHS_MEAN {
+            command.env_remove(name);
+        }
     }
 
     /// The same for a transport command (ARCHITECTURE section 5.5), which has the objects of the store within reach. The

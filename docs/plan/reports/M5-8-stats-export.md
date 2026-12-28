@@ -1,6 +1,115 @@
 PACKET: M5-8-stats-export
-STATUS: partial
+STATUS: partial (the gate passes; the end-to-end package has one failure, a fault of a test outside this packet that was there at the checkpoint: "Failures of the baseline", with the line that corrects it)
 REQS: REQ-QUERY-007, REQ-QUERY-008, REQ-PRIV-004, REQ-PRIV-005 (also touched: REQ-CAPTURE-010, REQ-LEDGER-002, REQ-QUERY-004, REQ-QUERY-006, REQ-NFR-005, REQ-NFR-007, REQ-NFR-008, REQ-NFR-009, REQ-STORE-004)
+
+# Round 4 (2026-12-28): a fresh pass from the checkpoint
+
+Three faults of the records found and corrected, and one of cost. This part counts where the rounds below say something else. macOS was not tried: everything ran in a Linux container.
+
+## What I found and changed
+
+1. **Many sessions with worktrees of their own: lines `unknown` without a word** (weight: medium). All sessions of a file shared one question of at most 64 KiB of names, and the earliest sessions asked first, unlike `why`. *Reproduce:* a squash commit of the work of 40 sessions, each of which wrote its file as `/Users/somebody/Documents/code/company/product/.worktrees/agent-N/packages/server/src/components/button.ts`. The checkpoint gives 23 runs `ai` and 17 `unknown` and no note, while `why` is `exact` for all 40. *Now* each file **and session** has a question of its own (`agent_trace::Questions`): 40 `ai`. Test: core `many_sessions_in_places_of_their_own`.
+2. **The ID of a private session in `startedSessions.of`** (medium, privacy; FORMATS §9: "neither its key nor its ID is anywhere in the output"). *Reproduce:* a private session P started S; a person withdrew P from the commit; S has its own `allow` and a link of its own. P was no longer among the sessions looked at, so nobody asked for its mark, and the record named it as the one that started S. *Now* the marks are asked for every session that the links lead to, withdrawn or not (`Register::reached`). Test: cli `a_private_session_that_was_withdrawn`.
+3. **`GIT_ICASE_PATHSPECS` or `GIT_GLOB_PATHSPECS` in the environment: every line `unknown`, no note** (low to medium; D97 point 1). Git refuses `ls-tree` with them, and `why` said `candidate` for the same reason. *Reproduce:* `GIT_ICASE_PATHSPECS=1 gitregister export --format agent-trace`. *Now* `for_code` takes the four variables of that kind out (`GIT_LITERAL_`, `GIT_GLOB_`, `GIT_NOGLOB_`, `GIT_ICASE_PATHSPECS`), as it does `GIT_DIFF_OPTS`; `why` is right too. Tests: host `no_variable_changes_a_patch`, e2e `binary_is_what_the_content_says`.
+4. **Memory with a hostile transcript** (low). A path was kept again for each run. *Reproduce:* 15,000 runs in a call with 12 nested paths of about 3.7 KB: 12.9 s and 664 MB at the peak; now 8.6 s and 24 MB, with an output of the same size. A path is kept once a session and file, with a number.
+5. **A test that failed under load**, `forge::a_commit_that_is_linked_while_the_lock_is_waited_for_is_left_as_it_is` (red in the baseline). Its pause took no time, so all 200 tries for the lock could pass while a program that another test was starting still held a copy of the lock's open file. Seen once more in under nine minutes of repeated runs with 32 threads; with a pause of 10 ms after the release, 121 such runs in eight minutes had no failure. The product waits 50 ms between tries and is not concerned. What the test asserts is unchanged.
+
+New comparisons that stay: e2e `a_record_says_what_why_says` (generated histories: each added line of each record against `why`, hashes and numbers against plain Git) and e2e `the_numbers_are_those_that_git_gives` (`stats --json` whole against numbers counted with plain Git, ten forms of a range, both object formats).
+
+**Seen and not changed:** when `export` ends midway with status 2, only the problem is printed, not the notes on what was left out before it.
+
+## What I tried without finding a fault
+
+- 30 seeds with each of the two Gits of the generated comparison with `why`: 0 differences (562 s). The suite keeps 4 seeds a Git.
+- Ranges: `HEAD`, a branch, `@`, an annotated tag, `A..B`, `B..A`, `A...B`, open ends, `^@`, `^!`, `^-`, short IDs, `--all`, an empty range, a tree, a file, a path, a name that is not there. The same as `log`; refusals have status 2 and say what to do.
+- Detached HEAD, a worktree, a subdirectory, inside `.git`, a bare repository, an unborn branch, no repository, no register; alternates by relative paths, one and two deep; repository paths with spaces, quotes, `:`, `\`, `$`, `é`.
+- Hostile variables (`GIT_EXTERNAL_DIFF`, `PAGER`, `GIT_TRACE`, `GIT_DIR`, `GIT_NAMESPACE`, `LC_ALL` and others) and settings (`diff.noprefix`, `diff.renames=copies`, `diff.orderFile`, `log.showSignature`, `i18n.logOutputEncoding`); replaced objects and grafts.
+- `| head -1` (status 0, quiet) and `/dev/full` (status 2, one sentence).
+
+## Mutation check
+
+Each break put back; checksums compared. The unbroken tree was green in each repeated round.
+
+| Break | Red |
+|---|---|
+| marks asked only for the sessions looked at | cli `a_private_session_that_was_withdrawn` |
+| one question a file | core `many_sessions_in_places_of_their_own`, `a_file_with_the_same_name` |
+| the path variables let through | host `no_variable_changes_a_patch`, e2e `binary_is_what_the_content_says` |
+| every place names the file; one number for all places | core `a_file_with_the_same_name`, `every_run_has_the_writer_that_why_would_name` |
+| a run that was not looked for everywhere is named | core `a_run_that_was_not_looked_for_everywhere` |
+| the first session named, not the last | e2e `a_record_says_what_why_says` |
+| `stats`: other paths added up; authors not ordered by linked commits | e2e `the_numbers_are_those_that_git_gives` (the first only after I made its histories denser) |
+| a late call not refused in `Search::call` | none: equivalent, `Call::places` checks again |
+| merges given to `diff-tree` in `stats` | none: equivalent, Git prints nothing for them |
+
+`cargo mutants` on `crates/core/src/agent_trace/search.rs` as it is now, with the tests of `agent_trace`: 38 mutants, 34 caught, 2 do not compile, 2 missed. The two are the equivalent ones of round 1. The run was made in pieces: the first copied `.work` too and one piece of it filled the disk, so I threw that one away and ran all again on a copy of the sources in `/tmp/m58r4-Hl8JOw` (20 MB). The permission check refused my command to remove that directory; it is still there and nothing needs it.
+
+## Runs
+
+All in the Linux container, on 2026-12-28 (UTC), without root's rights over file modes, with both Gits.
+
+| Run | Result |
+|---|---|
+| `scripts/gate fast`, 05:19 to 05:34 | `RESULT: FAIL`: host `transport` `fetch::a_remote_that_gives_no_answer_says_why`, 84 of 85 passed. Not of this packet, see below |
+| `scripts/gate fast`, 05:37 to 05:50, nothing edited in between but this report | `RESULT: PASS` |
+| the whole end-to-end package, 05:50 to 05:57 | 454 passed, 1 failed: `a_lineage_is_shown_and_repaired_at_every_step`, as at the checkpoint, see below |
+
+The gate passed a third time after the report was written (07:05 to 07:17). No code and no test was edited after 05:19, only this report. `nix build` was not run on the new state; at the checkpoint it fails here (below).
+
+**A test that fails now and then**: `a_remote_that_gives_no_answer_says_why` (`crates/host/tests/transport/fetch.rs:177`) got `Host(Killed { program: "git", signal: 13 })` where it wants `Unreachable`: twice in seven runs of the whole `transport` target (two gates, five runs of the target alone), never in 120 runs of the test alone. The gate's output shows Git 2.34.8 for the first of the two. I take it that Git still writes to a remote helper or a server program that has ended, and dies of the broken pipe. If so it is not only the test: a user would read that Git was killed, and not that the remote gives no answer. The transport is not on my list; it needs an item of its own.
+
+## Failures of the baseline (the checkpoint, before any edit)
+
+- Six CLI tests, e2e `a_register_that_cannot_be_written` and `a_failure_is_shown_by_status`: the container's root passes over file modes. Both e2e tests pass with the two rights taken away.
+- `forge::a_commit_that_is_linked_…`: point 5 above.
+- e2e `a_lineage_is_shown_and_repaired_at_every_step` (`tests/e2e/tests/reading.rs:1997`): **a fault of the test, and it always fails on a machine this fast**, 5 of 5 alone. It picks an agent's commit again onto the same parent. Within the same second that is the same commit, with the same ID, and so has the agent's link. The file is not on my list, so I did not change it. The line that corrects it is below; with it, 3 of 3 passed in a copy.
+- Four in `nix build`. Two are the Nix sandbox: `install::by_hand::init_takes_its_lines_away_…` and `install::somebody::a_hook_keeps_its_arguments_and_its_input` write hooks with `#!/usr/bin/env bash`, which the sandbox does not have. `hook::message::the_message_file_keeps_its_mode` sets `core.sharedRepository`, and Git is then refused ("Operation not permitted"); I take that for the sandbox's ban on set-group-ID modes and did not prove it. `held::a_test_that_panics_leaves_no_program_behind` I did not explain. None touches this packet; a Mac with its sandbox off does not show the first three.
+
+## For the architect
+
+**`tests/e2e/tests/reading.rs`**, before `let elsewhere = sandbox.worktree(repo, "elsewhere");`:
+
+```
+        // A copy of this commit on the same parent and in the same second would be the same commit.
+        e2e::next_second();
+```
+
+**ARCHITECTURE §7.1**, after the sentence with the two forms for `resolve` ("… (the patches for `patch-id --stable`)."):
+
+> A third form lists for `stats` (§5.7) the names in the top directory that each commit changes: `git --git-dir=<dir> -c core.fsmonitor=false diff-tree --stdin --root -z --name-status --no-renames --ignore-submodules=none`.
+
+**ARCHITECTURE §7.1**, in the sentence "beside them only three exact commands on the store that read from both repositories …", after "have the code repository's objects as an alternate":
+
+> , and a fourth, which prints for `export` (§5.7) the lines that commits add: `git --git-dir=<store> -c core.attributesFile=/dev/null -c attr.tree= diff-tree --stdin --root -r -p --unified=0 --inter-hunk-context=0 --find-renames=50% -l1000 --diff-algorithm=myers --indent-heuristic --no-ext-diff --no-textconv --no-color --no-relative --src-prefix=a/ --dst-prefix=b/ --submodule=short --ignore-submodules=none`, with the ID of each commit and that of its first parent on a line of standard input (a root commit: its ID alone). It runs on the store because no attribute and no setting of the user or of a commit is read there, so the content alone says what is binary (DECISIONS D97). Every command on the store has `GIT_ATTR_NOSYSTEM=1`.
+
+**ARCHITECTURE §7.1**, a sentence after the removed variables of `git rev-parse --local-env-vars`:
+
+> A command on the code repository also never gets `GIT_DIFF_OPTS`, which wins over the options of a patch, nor `GIT_LITERAL_PATHSPECS`, `GIT_GLOB_PATHSPECS`, `GIT_NOGLOB_PATHSPECS` and `GIT_ICASE_PATHSPECS`, with some of which Git refuses `ls-tree`.
+
+**ARCHITECTURE §7.5**, the list under Reading becomes (`why` is missing there today):
+
+> Reading: `show`, `log`, `blame`, `why`, `stats`, `export`, `sessions`, `transcript`, `serve`.
+
+and as a sentence of that section:
+
+> `export` writes one JSON document a line as it goes and has no `--json`: with it, it ends with status 2 and a sentence. What a reader should know beside the records is on standard error. It ends with status 2 when it stops before the end of the range; the records before that are whole.
+
+**ARCHITECTURE §5.7, `export`**, after "every other added line of the commit is `unknown`":
+
+> The repository is asked about the paths of the calls as for `why`, with a question of its own for each file and each session.
+
+**ARCHITECTURE §5.7, `export`**, after "nor is one that it started (…)":
+
+> That holds for a private session that a person withdrew from the commit too: it is not named as the one that started another.
+
+**`verification/mutants-accepted.txt`**: the two equivalent mutants of round 1 have new line numbers:
+
+```
+crates/core/src/agent_trace/search.rs:228:24: replace && with || in Texts<'j>::have_start # it only skips work, `written` decides afterwards
+crates/core/src/agent_trace/search.rs:228:20: replace > with >= in Texts<'j>::have_start # the same
+```
+
+**Nix:** round 4 has no new files.
 
 # Round 3 (2026-12-28)
 

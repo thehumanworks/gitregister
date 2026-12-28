@@ -1,5 +1,6 @@
 //! `export --format agent-trace`: REQ-QUERY-007, REQ-PRIV-005 (ARCHITECTURE §5.7, FORMATS §9).
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use e2e::json::quote;
@@ -624,6 +625,14 @@ fn binary_is_what_the_content_says() {
             same("attr.tree", &[("GIT_CONFIG_GLOBAL", &global)]);
             same("GIT_ATTR_SOURCE", &[("GIT_ATTR_SOURCE", &later)]);
             same("GIT_DIFF_OPTS", &[("GIT_DIFF_OPTS", "-u3")]);
+            // With these Git refuses to look into a tree, and nobody was named for a line without a word of why.
+            for name in [
+                "GIT_ICASE_PATHSPECS",
+                "GIT_GLOB_PATHSPECS",
+                "GIT_LITERAL_PATHSPECS",
+            ] {
+                same(name, &[(name, "1")]);
+            }
 
             // Some versions of Git read those of `HEAD` in a repository without a worktree, which the store is.
             let store = repo.store();
@@ -897,4 +906,298 @@ fn a_mark_that_cannot_be_read_is_one() {
     let (_, run) = export(&repo, &[]);
     run.hides("codex:one");
     run.says("3 sessions were left out");
+}
+
+/// Numbers that are the same at every run.
+struct Rng(u64);
+
+impl Rng {
+    fn below(&mut self, bound: usize) -> usize {
+        // xorshift64
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        ((self.0 >> 16) % bound as u64) as usize
+    }
+
+    fn one_in(&mut self, bound: usize) -> bool {
+        self.below(bound) == 0
+    }
+}
+
+/// The sessions of a history that is made up: the key, the one that started it, and when it began. The first two began at once.
+const MADE_UP: [(&str, Option<&str>, u64); 5] = [
+    ("codex:s0", None, PROMPT_AT),
+    ("claude-code:s1", None, PROMPT_AT),
+    ("codex:s2", Some("s0"), PROMPT_AT + 60),
+    ("codex:s3", Some("s2"), PROMPT_AT + 120),
+    ("my-agent:s4", None, PROMPT_AT + 30),
+];
+
+/// A line of a transcript with a call that wrote these lines, or says so in a way that is no evidence, or not of all of them.
+fn made_up_call(
+    rng: &mut Rng,
+    dir: &Path,
+    path: &str,
+    whole: &[String],
+    lines: &[String],
+    at: u64,
+) -> String {
+    let own = text(&dir.join(path)).to_string();
+    let place = match rng.below(10) {
+        0 => path.to_string(),
+        1 => format!("/elsewhere/clone/{path}"),
+        2 => text(&dir.join(".worktrees/x").join(path)).to_string(),
+        // The path of another file, which is there or is not.
+        3 => text(&dir.join("docs").join(path)).to_string(),
+        _ => own.clone(),
+    };
+    let joined = |lines: &[String]| quote(&lines.join("\n"));
+    let added: Vec<String> = lines.iter().map(|line| format!("+{line}")).collect();
+    let half = &lines[..lines.len().div_ceil(2)];
+    let other = quote(text(&dir.join("other.txt")));
+    let place = quote(&place);
+    let (args, files) = match rng.below(9) {
+        0 => (format!(r#"{{"content":{}}}"#, joined(whole)), place),
+        1 => (
+            format!(
+                r#"{{"changes":{{{place}:{{"type":"update","diff":{}}}}}}}"#,
+                joined(&added)
+            ),
+            place,
+        ),
+        2 => (
+            format!(
+                r#"{{{other}:{{"content":"x"}},{place}:{{"content":{}}}}}"#,
+                joined(lines)
+            ),
+            format!("{other},{place}"),
+        ),
+        3 => (
+            format!(r#"{{"content":{}}}"#, joined(lines)),
+            format!("{other},{place}"),
+        ),
+        4 => (
+            format!(r#"{{"old_string":{},"new_string":"x"}}"#, joined(lines)),
+            place,
+        ),
+        5 => (format!(r#"{{"content":{}}}"#, joined(half)), place),
+        _ => (
+            format!(r#"{{"old_string":"x","new_string":{}}}"#, joined(lines)),
+            place,
+        ),
+    };
+    let at = if rng.one_in(10) { at + 50 } else { at - 10 };
+    let status = if rng.one_in(10) { "failure" } else { "success" };
+    format!(
+        r#"{{"kind":"tool","at":{at},"tool":{{"name":"Edit","args":{args},"status":"{status}"}},"files":[{files}]}}"#
+    )
+}
+
+/// A history whose lines are of sessions and of a person, in every form that a call has, with links that were made and withdrawn as
+/// it came.
+fn made_up_history(sandbox: &Sandbox, repo: &Repo, rng: &mut Rng) {
+    let mut files: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut calls: [Vec<String>; MADE_UP.len()] = Default::default();
+    let mut records = Vec::new();
+    let mut line = 0;
+    for step in 1..=8 {
+        let at = COMMIT_AT + 100 * step;
+        let git = |args: &[&str]| repo.env.git_at(&repo.dir, at, args, b"").ok().out();
+        let is_merge = rng.one_in(4);
+        if is_merge {
+            git(&["checkout", "-q", "-b", "side"]);
+            repo.write(
+                &format!("side{step}.txt"),
+                &format!("a line beside the others {step}\n"),
+            );
+            git(&["add", "-A"]);
+            git(&["commit", "-q", "-m", "Beside"]);
+            git(&["checkout", "-q", "main"]);
+        }
+        let mut wrote = Vec::new();
+        for _ in 0..1 + rng.below(3) {
+            let names = [
+                "notes.txt",
+                "docs/notes.txt",
+                "src/deep/notes.txt",
+                "app.txt",
+            ];
+            let path = names[rng.below(names.len())].to_string();
+            let content = files.entry(path.clone()).or_default();
+            if content.len() > 2 && rng.one_in(3) {
+                content.remove(rng.below(content.len()));
+            }
+            let lines = (0..1 + rng.below(4)).map(|_| {
+                line += 1;
+                let end = if rng.one_in(8) { "\r" } else { "" };
+                match rng.below(12) {
+                    0 => format!("}}{end}"),
+                    1 => String::new(),
+                    2 => "a line that comes again and again".to_string(),
+                    _ => format!("this is the line {line} of all{end}"),
+                }
+            });
+            let lines: Vec<String> = lines.collect();
+            let place = rng.below(content.len() + 1);
+            content.splice(place..place, lines.iter().cloned());
+            if !rng.one_in(5) {
+                let session = rng.below(MADE_UP.len());
+                let call = made_up_call(rng, &repo.dir, &path, content, &lines, at);
+                calls[session].push(call);
+                wrote.push(session);
+            }
+        }
+        for (path, content) in &files {
+            let end = if rng.one_in(6) { "" } else { "\n" };
+            repo.write(path, &format!("{}{end}", content.join("\n")));
+        }
+        if rng.one_in(6) {
+            let (from, to) = ("app.txt", format!("moved{step}.txt"));
+            if let Some(content) = files.remove(from) {
+                std::fs::rename(repo.dir.join(from), repo.dir.join(&to)).unwrap();
+                files.insert(to, content);
+            }
+        }
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "Work"]);
+        if is_merge {
+            git(&["merge", "-q", "--no-ff", "-m", "Merge", "side"]);
+            git(&["branch", "-q", "-d", "side"]);
+        }
+        let ids = repo.git(&["rev-list", "--first-parent", "--max-count=2", "HEAD"]);
+        for id in ids.lines().take(1 + usize::from(is_merge)) {
+            for (session, (key, _, _)) in MADE_UP.iter().enumerate() {
+                let is_linked = match wrote.contains(&session) {
+                    true => !rng.one_in(5),
+                    false => rng.one_in(4),
+                };
+                if is_linked {
+                    let provider = key.split(':').next().unwrap();
+                    let members = format!(r#""kind":"agent","evidence":["env:{provider}"]"#);
+                    records.push(e2e::link_record(id, key, AT, &members));
+                }
+                if rng.one_in(8) {
+                    records.push(void_record(id, key, AT + 5));
+                }
+            }
+        }
+    }
+    repo.record(&records);
+    for ((key, parent, start), calls) in MADE_UP.iter().zip(calls) {
+        // One of them has no transcript here now and then.
+        if rng.one_in(12) {
+            continue;
+        }
+        let (provider, name) = key.split_once(':').unwrap();
+        let mut transcript = Transcript::new(provider, name).header("model", "m-1");
+        if let Some(parent) = parent {
+            transcript = transcript.header("parent", parent);
+        }
+        transcript = transcript.cwd(&repo.dir).line(&format!(
+            r#"{{"kind":"prompt","at":{start},"text":{}}}"#,
+            quote(PROMPT)
+        ));
+        for call in &calls {
+            transcript = transcript.line(call);
+        }
+        let path = transcript.save(&sandbox.path(&format!("{name}.jsonl")));
+        repo.register(&["import", &path]).ok();
+    }
+}
+
+/// What `why` says of a line of a commit: the commit that has it from, and the session for `exact`.
+fn why(repo: &Repo, id: &str, path: &str, line: u64) -> (String, Option<String>) {
+    let place = format!("{path}:{line}");
+    let out = repo.register(&["why", "--json", id, &place]).ok().out();
+    let answer = Json::parse(&out).unwrap();
+    let is_exact = answer.at("result").text() == "exact";
+    let session = is_exact.then(|| answer.at("session").at("id").text().to_string());
+    (answer.at("commit").at("id").text().to_string(), session)
+}
+
+// REQ-QUERY-007, REQ-PRIV-004, FORMATS §9: for histories that are made up. The ranges of a record are the lines that plain Git says
+// the commit adds, each once, with the hash of these lines. A run of one line has the session that `why` names for it. A run of
+// several is a session's only when `why` is sure of each line that is long enough, and names this session or a later one.
+// Nothing of a session that is private here is in the output.
+#[test]
+fn a_record_says_what_why_says() {
+    with_each_git(|git| {
+        let (mut owned, mut nobody) = (0, 0);
+        for seed in 1..=4 {
+            let mut rng = Rng(0x9e37_79b9_7f4a_7c15_u64.wrapping_mul(seed));
+            let sandbox = Sandbox::plain(git);
+            let repo = quiet_with(&sandbox, "code", Format::Sha1);
+            made_up_history(&sandbox, &repo, &mut rng);
+            let listed = repo.git(&["rev-list", "HEAD"]);
+            for id in listed.lines() {
+                let (records, _) = export(&repo, &[&format!("{id}^!")]);
+                let Some(record) = records.first() else {
+                    continue;
+                };
+                let counts =
+                    repo.git(&["diff-tree", "-r", "-M", "--numstat", &format!("{id}^"), id]);
+                let counts = counts.lines().map(|line| line.split('\t').next().unwrap());
+                let added: u64 = counts.map(|count| count.parse::<u64>().unwrap()).sum();
+                let mut seen = 0;
+                for file in record.at("files").items() {
+                    let path = file.at("path").text();
+                    let content = repo.git_run(&["cat-file", "blob", &format!("{id}:{path}")]);
+                    let content = content.ok().out();
+                    let lines: Vec<&str> = content.split_inclusive('\n').collect();
+                    for one in file.at("conversations").items() {
+                        let url = one.get("url").map(|url| url.text());
+                        let owner = url.map(|url| url.rsplit(':').next().unwrap().to_string());
+                        for range in one.at("ranges").items() {
+                            let what = format!("seed {seed}, {id}, {path}, {range:?}");
+                            let start = range.at("start_line").number();
+                            let end = range.at("end_line").number();
+                            seen += end + 1 - start;
+                            let run = &lines[start as usize - 1..end as usize];
+                            let hash = format!("sha256:{}", sha256::hex(run.concat().as_bytes()));
+                            assert_eq!(range.at("content_hash").text(), hash, "{what}");
+                            for (line, content) in (start..).zip(run) {
+                                let is_long =
+                                    content.split_whitespace().map(str::len).sum::<usize>() >= 12;
+                                let (blamed, named) = why(&repo, id, path, line);
+                                // Of equal lines Git can take another one for the new one.
+                                if !is_long || blamed != id {
+                                    continue;
+                                }
+                                match &owner {
+                                    Some(_) => owned += 1,
+                                    None => nobody += 1,
+                                }
+                                if start == end {
+                                    assert_eq!(owner, named, "{what}");
+                                } else if let Some(owner) = &owner {
+                                    let order = |id: &str| {
+                                        let mut all = MADE_UP.iter();
+                                        let one = all.find(|(key, _, _)| session_id(key) == id);
+                                        let (key, _, start) = one.unwrap();
+                                        (*start, *key)
+                                    };
+                                    let named = named.unwrap_or_else(|| panic!("{what}"));
+                                    assert!(order(&named) >= order(owner), "{what}");
+                                }
+                            }
+                        }
+                    }
+                }
+                assert_eq!(seen, added, "seed {seed}, {id}");
+            }
+
+            // Whichever session is private, and whatever hangs on it.
+            let (key, _, _) = MADE_UP[rng.below(MADE_UP.len())];
+            repo.register(&["private", key]).ok();
+            for (other, parent, _) in MADE_UP {
+                if parent.is_some() && other != key && rng.one_in(2) {
+                    repo.register(&["allow", other]).ok();
+                }
+            }
+            let (_, run) = export(&repo, &[]);
+            run.hides(key).hides(&session_id(key));
+        }
+        assert!(owned > 30 && nobody > 30, "{owned} and {nobody}");
+    });
 }
