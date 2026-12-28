@@ -250,6 +250,39 @@ fn a_ledger_that_moves_at_every_connection_costs_no_second_download() {
     }
 }
 
+// REQ-SYNC-007, DECISIONS D78: the tree has no entry yet, and the ledger still moves: the second look brings somebody else's record.
+// Or the store had the tree from a run that was killed, and there was one look only. Neither is a reason to refuse it: the entry is
+// on its way, and the next try finds it.
+// model: OnDemand.NoHonestTranscriptIsRefused
+#[test]
+fn a_transcript_without_an_entry_is_not_refused_while_the_ledger_moves() {
+    for git_program in gits() {
+        for protocol in [0, 2] {
+            for is_here in [false, true] {
+                let served = waits(git_program.clone(), protocol, false);
+                let mut steps = vec![Step::default()];
+                if is_here {
+                    let name = session_name(SESSION);
+                    let by_hand = ["fetch", "-q", "--no-write-fetch-head", &served.two.remote];
+                    let store = served.two.b.store();
+                    git(store, &[&by_hand[..], &[&name]].concat());
+                    assert!(served.objects(&[NEW]).is_subset(&served.stored()));
+                } else {
+                    // The fetch, the second look and its ledger.
+                    let nothing = Step::default;
+                    steps.extend([nothing(), adds(Add::Record(1)), nothing()]);
+                }
+                steps.push(adds(Add::Entry));
+                let run = served.runs(vec![], steps, None);
+                let told = format!("protocol {protocol}, here: {is_here}");
+                assert_eq!(run.ran.status, 0, "{told}: {}", run.ran.err);
+                assert_eq!(run.ran.out, served.two.a.ok(&READ), "{told}");
+                assert_eq!((served.kept(), served.left()), (Some(NEW), [].into()));
+            }
+        }
+    }
+}
+
 // REQ-SYNC-006, REQ-SYNC-007, REQ-NFR-009, DECISIONS D93: a fetch that fails can leave objects, and so can one before a look without an
 // answer. Nothing of it stays. With the same commit at the ref this remote is done, and with another one it is tried again.
 // model: OnDemand.NothingStaysWithoutARef
@@ -320,6 +353,18 @@ fn a_fetch_that_fails_leaves_nothing() {
                 run.ran.err
             );
             assert_eq!((run.connections, run.packs, served.kept()), (3, 1, None));
+
+            // The ledger moved, and another state comes in its place: at the first look, and at the second one.
+            for looks in [1, 2] {
+                let mut steps = vec![Step::default(); 2 * looks - 2];
+                steps.extend([adds(Add::Record(1)), goes(Wrong::Another(FOREIGN))]);
+                let run = runs(steps);
+                let said = "origin: incomplete: Git could not fetch";
+                assert!(run.ran.err.contains(said), "{looks}: {}", run.ran.err);
+                // The last one asks what became of the ledger.
+                let cost = (run.looks().len(), run.connections);
+                assert_eq!((cost, served.kept()), ((looks, 2 * looks + 1), None));
+            }
         }
     }
 }

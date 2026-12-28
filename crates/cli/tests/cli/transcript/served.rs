@@ -196,7 +196,7 @@ late) git -C '{path}' update-ref {name} "$more"; exec "$@";;
 esac
 "#
         );
-        put_program(&format!("{program}.pack"), pack, 0o755);
+        put_program(format!("{program}.pack"), pack, 0o755);
     }
 
     fn count(&self, what: &str) -> usize {

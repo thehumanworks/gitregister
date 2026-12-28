@@ -240,7 +240,7 @@ fn a_fetch_by_id_brings_that_commit_or_fails() {
                 };
                 let holds = |clone: &crate::Clone, id: &CommitId| {
                     let ids = git(
-                        &clone.layout.store(),
+                        clone.layout.store(),
                         &[
                             "cat-file",
                             "--batch-all-objects",

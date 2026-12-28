@@ -1,12 +1,19 @@
 //! A purge and a transcript that is asked for (ARCHITECTURE sections 5.5 and 5.6): nothing of a purged session comes in, also when
 //! the purge runs while the command is on its way, and what came before goes with the tombstone.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
+use register_core::sync::Parsed;
+use register_core::sync::purge::Purging;
+
 use super::served::*;
 use super::world::*;
 use crate::disturbed::{Disturbed, Fault};
 use crate::processes::gits;
 use crate::recorded::{key, tombstone};
-use crate::run_on;
+use crate::sync::Two;
+use crate::{Fixture, Ran, run_on};
 
 /// Runs a purge in a clone that cannot reach a remote, so that the transcript stays there.
 fn purges_here_alone(code: &str) {
@@ -276,6 +283,10 @@ fn a_purge_between_any_two_connections_is_seen() {
                             _ => "was purged at",
                         };
                         assert!(run.ran.err.contains(says), "{told}: {}", run.ran.err);
+                        if (to, at) == (None, 2) {
+                            // The look, the fetch, the look and its ledger. That is the answer, and nobody is asked once more.
+                            assert_eq!(run.connections, 4, "{told}");
+                        }
                         has_nothing(&served, &told);
                         continue;
                     }
@@ -289,6 +300,108 @@ fn a_purge_between_any_two_connections_is_seen() {
                     has_nothing(&served, &told);
                 }
             }
+        }
+    }
+}
+
+/// A session that the second clone has never heard of.
+const UNKNOWN: &str = "codex:9";
+
+/// The first clone shares it and purges it, while the second one is away. The remote can refuse to delete the transcript.
+fn unknown_and_purged(git_program: std::path::PathBuf, is_refused: bool) -> Two {
+    let two = shared(git_program);
+    two.a.did(UNKNOWN, "quagga", 1, "HEAD");
+    two.sync(&two.a, &[], 0);
+    if is_refused {
+        two.hook(
+            "update",
+            "case \"$1\" in refs/register/sessions/*) exit 1;; esac",
+        );
+    }
+    let ran = two.run(&two.a, &["purge", UNKNOWN]);
+    assert_eq!(ran.status, if is_refused { 2 } else { 0 }, "{}", ran.err);
+    assert_eq!(two.session_on_remote(UNKNOWN).is_some(), is_refused);
+    two
+}
+
+/// Runs a command in the second clone, and says how often it wrote the file of a deletion.
+fn files_written(two: &Two, arguments: &[&str]) -> (Ran, usize) {
+    let mut machine = two.machine(&two.b);
+    let count = Rc::new(Cell::new(0));
+    let seen = count.clone();
+    machine.before_write = Some(Box::new(move |path| {
+        seen.set(seen.get() + usize::from(path.contains("/state/purging/")));
+    }));
+    let ran = run_on(arguments, &mut machine);
+    drop(machine);
+    (ran, count.get())
+}
+
+/// The remotes at which a deletion of the session waits, when it is finished in this clone.
+fn waits_at(of: &Fixture, session: &str) -> Vec<String> {
+    let id = key(session).id().as_str().to_string();
+    let path = format!("{}/state/purging/{id}", of.register());
+    let Ok(bytes) = std::fs::read(path) else {
+        return Vec::new();
+    };
+    let Ok(Parsed::Known(purging)) = Purging::parse(&bytes) else {
+        panic!("it cannot be read");
+    };
+    assert!(!purging.is_open_here());
+    let remotes = purging.remotes().iter();
+    remotes.map(|one| one.remote.as_str().to_string()).collect()
+}
+
+// REQ-PRIV-002, REQ-SYNC-007, ARCHITECTURE section 5.6: the ledger that comes with a transcript has the tombstone of a session that this
+// clone knows nothing of and that nobody asked the remote about. Its transcript can still be there, so the clone remembers that. A
+// `fetch` looks, and a `sync` with a consent deletes what is there.
+// model: Purge.OwedIsRemembered
+#[test]
+fn a_tombstone_of_a_session_that_nobody_asked_about_is_remembered() {
+    for git_program in gits() {
+        let two = unknown_and_purged(git_program, true);
+        prints(&two, &two.b, &FETCH);
+        assert_eq!(waits_at(&two.b, UNKNOWN), ["origin"]);
+        assert!(refs_of(&two.b, UNKNOWN).is_empty());
+
+        // It is there, and a `fetch` deletes nothing.
+        let ran = two.run(&two.b, &["fetch"]);
+        assert_eq!(ran.status, 0, "{}", ran.err);
+        assert_eq!(waits_at(&two.b, UNKNOWN), ["origin"]);
+        assert!(two.b.ok(&["status"]).contains("deletion"));
+
+        std::fs::remove_file(format!("{}/hooks/update", two.remote)).unwrap();
+        two.b.ok(&["share", "origin", "all"]);
+        let ran = two.run(&two.b, &["sync"]);
+        assert_eq!(ran.status, 0, "{}", ran.err);
+        assert_eq!(two.session_on_remote(UNKNOWN), None);
+        assert!(two.session_on_remote(SESSION).is_some());
+        assert_eq!(waits_at(&two.b, UNKNOWN), [""; 0]);
+    }
+}
+
+// REQ-PRIV-002, REQ-NFR-004, ARCHITECTURE section 5.6: the same when nothing is left on the remote. `transcript --fetch` cannot know that, and
+// the next `fetch` or `sync` finds it out. The look of a `fetch` asks for every session, so a `fetch` writes no file at all.
+// model: Purge.OwedIsRemembered
+#[test]
+fn only_a_look_that_asked_for_a_session_says_that_it_is_gone() {
+    for git_program in gits() {
+        let two = unknown_and_purged(git_program, false);
+        let saved = two.b.dir.at("saved");
+        crate::copy(&two.b.register(), &saved);
+        let (ran, count) = files_written(&two, &["fetch"]);
+        assert_eq!((ran.status, count), (0, 0), "{}", ran.err);
+        assert_eq!(waits_at(&two.b, UNKNOWN), [""; 0]);
+
+        for command in ["fetch", "sync"] {
+            crate::copy(&saved, &two.b.register());
+            let (ran, count) = files_written(&two, &FETCH);
+            assert_eq!((ran.status, ran.err.as_str()), (0, ""));
+            assert!(count > 0);
+            assert_eq!(waits_at(&two.b, UNKNOWN), ["origin"]);
+            let ran = two.run(&two.b, &[command]);
+            assert_eq!(ran.status, 0, "{command}: {}", ran.err);
+            assert_eq!(waits_at(&two.b, UNKNOWN), [""; 0], "{command}");
         }
     }
 }

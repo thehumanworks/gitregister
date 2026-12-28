@@ -1,56 +1,13 @@
 PACKET: M4-5a-on-demand
-STATUS: partial (round 4: paused by the owner; code and tests are written and pass in filtered runs on macOS, the gate did not run)
-REQS: REQ-SYNC-007 (the part on demand), REQ-QUERY-005, REQ-QUERY-009, REQ-PRIV-002 (nothing comes back by `--fetch`)
+STATUS: done (round 4; round 5, the merge that was cut, comes after `M4-7`)
+REQS: REQ-SYNC-007 (the part on demand), REQ-QUERY-005, REQ-QUERY-009, REQ-PRIV-002, REQ-SYNC-006, REQ-NFR-009
 
-# Round 4: the fetch names the commit, and a second look (D93 point 5)
+# Round 4: the fetch names the commit, a second look, and a tombstone that nobody asked about
 
-## State at the pause (2026-12-28)
-
-### Finished and checked, all of it on macOS with filtered tests
-
-The product code of points 1 to 6 of the packet's "Round 4" (files below) and the tests of point 8.
-
-| Run | Result |
-|---|---|
-| `cargo test -p gitregister --test cli transcript::` | 73 tests, 5 failed. One was an expectation in a new test, four were expectations of existing tests. After correcting them: |
-| the same without `transcript::schedules` | 67 passed. The six tests of `schedules` had passed in the run before, and neither they nor the product changed since |
-| `every_order_of_a_remote_keeps_the_promises` with `GITREGISTER_TESTS=whole` | passed, 600 runs: 211 kept, 129 purged, 99 killed, 70 no such ref, 48 failed, 43 refused; 18 minutes under load. No run ended with "changed by others"; `a_state_that_moves_after_every_look_is_given_up` covers that |
-| the four `nothing_stays_…` with `GITREGISTER_TESTS=whole` (128 orders each) | passed, but before the last product change (the removal after a ledger that was not taken). Their samples passed after it |
-| `cargo test -p register-host --test transport` | 89 passed. `a_fetch_by_id_brings_that_commit_or_fails` was tidied afterwards (an unused clone and a `mut`) and not run again |
-| `cargo test -p register-core --test sync` | 197 passed |
-
-**Old code (the index) under the new tests**: 14 of 73 red.
-- New tests that were red: `a_tombstone_of_another_session_costs_a_try_and_not_the_transcript`, `a_ledger_that_moves_at_every_connection_costs_no_second_download`, `a_fetch_that_fails_leaves_nothing`, `a_purge_between_any_two_connections_is_seen`, `a_ref_that_goes_away_after_the_look_brings_nothing`, `a_transcript_costs_the_connections_that_it_needs`, `every_order_of_a_remote_keeps_the_promises`, and three of the four `nothing_stays_…`. Three of these are red for the number of connections alone, or stopped there first: the tombstone of another session, the moving ledger and the fetch that fails. `every_order…` stopped because the test counts only looks for the ledger and the session together, which the old code does not make; it says nothing about a promise there.
-- `nothing_stays_beside_a_kept_state` was green with the old code, in its sample.
-- Red because of a changed expectation: `a_remote_that_knows_the_session_is_asked_and_no_other`, `a_state_that_was_there_for_a_moment_leaves_nothing`, `a_state_that_moves_on_is_not_judged_by_the_look_at_the_old_one`, `an_honest_transcript_is_neither_refused_nor_sent_on`.
-
-**The order was wrong**: the product code of this round was written before its tests. The run above makes up for a part of it. The host and core tests of the new form cannot compile with the old code, so nobody saw them red.
-
-**Breaks** (`.work/_scratch/m45a/r4/mutate.py`, results in `mutate.log` beside it): three of 17 ran, all red.
-
-| Break | Red tests |
-|---|---|
-| 2, a moved or missing ref at the second look is ignored | 6, among them `a_ref_that_goes_away_after_the_look_brings_nothing`, `a_purge_between_any_two_connections_is_seen`, `every_order…` |
-| 3, the ledger of the second look is not taken | 6, among them `a_tombstone_of_another_session…`, `a_ledger_that_moves_at_every_connection…`, `every_order…` |
-| 4, a moved ledger costs a try | 3, among them `a_ledger_that_moves_at_every_connection…`, `every_order…` |
-
-### Changed and not checked
-
-- `scripts/gate fast` did not run on this tree, nor anything else on Linux.
-- Clippy ran on the product code before the last change to `bring.rs` (three lines), and never on the new tests. `cargo fmt` ran after the last edit of Rust code.
-- The ten `OnDemand` rows in `verification/models/README.md` are taken over with the places of the tests. They link to `sharing/OnDemand.tla`, which this copy does not have yet.
-- `fetch::`, `sync::`, `purge::`, `table::` and `counting::` of the command's tests were not run in this round, although `receive.rs` and the transport changed.
-- The hand trial with both Gits was not made in this round.
-
-### Half done, and what was running
-
-The trial of the breaks was running, on this Mac only. I stopped it by process ID at break 5 (`mutate.py`, its `cargo` and the test program). It had left its break in `crates/cli/src/transcript/bring.rs`: `if false {` where `if self.is_purged(known) {` belongs. **I put that line back**; the six product files have the checksums from before the trial (`r4/keep.sum`, copies in `r4/keep/`). Breaks 5 to 18 have no result. No process of mine is left, and no `scripts/remote` run of mine was going.
-
-### The next three steps
-
-1. Run `python3 .work/_scratch/m45a/r4/mutate.py 4 5 6 7 8 9 10 11 12 13 14 15 16 17` (about two minutes each; the numbers are positions from 0, so 4 is break 5). Each has to turn a test red; look closely at 8 and 9, which should turn `nothing_stays_beside_a_kept_state` red. Do not stop it halfway: it restores the file only at the end of each break. Compare with `shasum -c .work/_scratch/m45a/r4/keep.sum` from inside the copy.
-2. Run clippy with tests, `fetch:: sync:: purge:: table:: counting::` of `cli`, `register-host --test transport`, the four `nothing_stays_…` with `GITREGISTER_TESTS=whole`, and a short hand trial with both Gits (`.work/_scratch/m45a/trial.sh <git bin directory>`).
-3. Have the three new files tracked (below), run `scripts/remote -- scripts/gate fast` after the last edit, and finish this report. Then round 5 with `M4-7`.
+- `transcript --fetch` names the commit by its ID and looks at the remote again after the fetch (D93 point 5).
+- **New at the end of the round:** a tombstone of a session that the look did not ask for writes the file in `purging/`, as you decided. Both new tests were red before the code.
+- **The breaks found four holes in the tests, and no fault in the product.** All 17 breaks, and three for the new point, are red now. Three of them were green at first, and a fourth missed the test that should have caught it.
+- The gate, the filters, the whole generated runs and the hand trial ran on Linux, all after the merge with `main`.
 
 ## What changed
 
@@ -58,20 +15,94 @@ The trial of the breaks was running, on this Mac only. I stopped it by process I
 |---|---|
 | `crates/core/src/sync/transport/command.rs` | `What::FetchCommit { commit, is_alone }`: the source of a fetch is a full commit ID, without a negotiation tip |
 | `crates/host/src/transport/fetch.rs` | `fetch_commit` and `has`. By an ID there is no question whether the commit was here before, and no look after a fetch that worked. The look after a failed fetch stays |
-| `crates/cli/src/sync/receive.rs` | For a caller that has the lock: `Steps` (`begin`, `look`, `take`), `Looked`. `Run::receive` is cut into the same three parts, which it calls itself. **Moved**: the start of `receive` (other name, link, letters) into `begin`, the look into `look`, the call of `locked` with what it remembers into `take`. `Done` and its `merge` are `pub`, `Stop` is exported. `locked`, `fetch`, `check_and_merge` and `merge` did not change |
-| `crates/cli/src/transcript/bring.rs` | The two looks, five tries, the removal at the end of a try |
-| `crates/cli/src/transcript/judged.rs` | **New**: the checks and the words, taken out of `bring.rs` for its size. Not in the packet's list, as is its `mod` line in `transcript.rs` |
-| `crates/cli/tests/cli/transcript/schedules.rs`, `served.rs` | **New**: the generated runs, and the remote that changes before each command. `served.rs` is not in the packet's list |
-| `crates/cli/tests/cli/disturbed.rs`, `crates/host/tests/transport/main.rs` | Test support outside the list: `before_git`; `Clone::fetch_commit` |
-| `crates/cli/tests/cli/transcript/*.rs`, `crates/host/tests/transport/{fetch,answers}.rs`, `crates/core/tests/sync/transport/commands.rs` | Tests |
+| `crates/cli/src/sync/receive.rs` | For a caller that has the lock: `Steps` (`begin`, `look`, `take`), `Looked`. **Moved**, for the join with `M4-7`: the start of `receive` (other name, link, letters) into `begin`, the look into `look`, the call of `locked` with what it remembers into `take`. `Done` and its `merge` are `pub`, `Stop` is exported. `locked`, `fetch`, `check_and_merge` and `merge` did not change |
+| `crates/cli/src/transcript/bring.rs`, `judged.rs` (new) | The two looks, five tries, the removal at the end of a try; the checks and the words |
+| `crates/core/src/sync/transport/listing.rs` | **New at the end:** `Seen` keeps what the look asked for. `Seen::lacks(name)` is true only for a ref that was asked for and is not there |
+| `crates/cli/src/sync/taken.rs` | **New at the end:** the file is left out only when the look `lacks` the session's ref |
+| `verification/models/README.md` | The rows of `OnDemand`, and one of `Purge`, name the tests |
+| `crates/cli/tests/cli/transcript/*.rs`, `disturbed.rs`, `table.rs`; `crates/host/tests/transport/{main,fetch,answers}.rs`; `crates/core/tests/sync/transport/{commands,listing}.rs` | Tests |
 
-`judged.rs`, `schedules.rs` and `served.rs` are untracked, and Nix sees only tracked files.
+`listing.rs` and `taken.rs` are not in the packet's list. Point 1 left the place to me, and this is where nobody can forget it: `Seen::read` gets the same list as `ls-remote`, and a `Seen` from no look says of every ref that it was not asked for.
 
-One fault was found by the generated runs and corrected: nothing was removed after a try that ended because the ledger could not be taken.
+**A correction after the merge:** `crates/cli/tests/cli/table.rs` did not compile, because its table of 30 commands was declared with 29. `main` had added `forge` and this branch `purge`.
 
 **The hold.** Each try is one hold of the lock: the first look without it, then its ledger, the question for the tombstone, the fetch, the second look, its ledger if that moved, the checks, the ref, the removal. The model takes the first ledger outside the hold. One hold has fewer orders and no step that the model lacks.
 
 **Connections**: 3 for a transcript that is fetched, 2 when only the code repository has it, 1 when the store has all of it; one more for a ledger that moved.
+
+## Evidence
+
+- gate: `RESULT: PASS` (`scripts/gate fast`, Linux, after the last edit of code and tests)
+- tests added at the end of the round: `a_tombstone_of_a_session_that_nobody_asked_about_is_remembered`, `only_a_look_that_asked_for_a_session_says_that_it_is_gone` (`purged.rs`), `a_transcript_without_an_entry_is_not_refused_while_the_ledger_moves` (`crossed.rs`), `a_ref_that_nobody_asked_for_is_not_missing` (`core`, `listing.rs`; written together with the code, so not seen red before it)
+- tests of the round from before the pause: `every_order_of_a_remote_keeps_the_promises`, the four `nothing_stays_…`, `a_transcript_costs_the_connections_that_it_needs`, `a_ref_that_goes_away_after_the_look_brings_nothing`, `a_purge_between_any_two_connections_is_seen`, `a_tombstone_of_another_session_costs_a_try_and_not_the_transcript`, `a_ledger_that_moves_at_every_connection_costs_no_second_download`, `a_fetch_that_fails_leaves_nothing`, `a_fetch_by_id_brings_that_commit_or_fails`, `a_fetch_by_id_looks_only_when_it_failed`
+- verification: no proof harness belongs to this packet
+
+### The runs, all on Linux
+
+| Run | Result |
+|---|---|
+| clippy for the workspace with tests | clean. It found seven faults of style in the tests of this round, corrected |
+| `cli`: `transcript::` | 76 passed |
+| `cli`: `fetch:: sync:: purge:: table:: counting::` | 284 passed |
+| `register-host --test transport` | 89 passed |
+| `register-core --test sync` | 198 passed |
+| The four `nothing_stays_…` and `every_order…` with `GITREGISTER_TESTS=whole` | passed: four times 128 orders, and 600 generated runs, of which 211 kept, 129 purged, 99 killed, 70 no such ref, 48 failed, 43 refused |
+
+In my first runs two tests failed because this container runs as root, which passes over file modes: `a_store_that_cannot_be_written_is_named` (`host`) and `a_store_that_cannot_be_written_is_a_fault_of_this_clone` (`cli`). They pass without that right, and I did not change them.
+
+### Breaks
+
+`docs/plan/kit/m45a/mutate.py` in a scratch copy with this machine's paths. Each file was restored and compared by SHA-256. Breaks 2, 3 and 4 ran on macOS before the pause (6, 6 and 3 tests red) and not again here. Break 1 of the script has no command and never ran; 2 and 3 are its two halves.
+
+| Break | Went red |
+|---|---|
+| 5, no question for the purge after the second look | **Green at first.** Now `a_purge_between_any_two_connections_is_seen` |
+| 6, the ledger of before judges | 3, among them `an_entry_that_comes_between_two_looks_is_seen` |
+| 7, the store is not asked again after a taken ledger | `a_tombstone_of_another_session_…`, `every_order…` |
+| 8, nothing is removed | 20 |
+| 9, nothing is removed when the ref left another state | 3, and `nothing_stays_beside_a_kept_state` only after a change |
+| 10, nothing is removed when the ledger was not taken | **Green at first.** Now `a_fetch_that_fails_leaves_nothing` |
+| 11, no question for the purge before the fetch | `a_purge_between_the_look_and_the_fetch_holds` |
+| 12, a failed fetch ends the remote | 3 |
+| 13 and 14, the fetch names the ref | 8 of the command, 2 of `host` |
+| 15, a part among the code is not fetched alone | 2 of `host` |
+| 16, what the store has whole is fetched | 3 |
+| 17, tries without an end | `a_state_that_moves_after_every_look_is_given_up` |
+| 18, refused at the first look | **Green at first.** Now `a_transcript_without_an_entry_is_not_refused_while_the_ledger_moves` |
+| 19, a ref that nobody asked about counts as gone | both new tests |
+| 20, the look says that it asked about everything | both new tests |
+| 21, every tombstone writes a file | `only_a_look_that_asked_…`, `a_clone_with_nothing_of_the_session_writes_no_file` |
+
+What the four holes were:
+- **5**: without the question the removal for the tombstone takes the commit away all the same, and the next try says "purged". It costs one connection, and after a fifth try the wrong sentence. The test counts the connections now.
+- **9**: the fast sample had no run in which the new state simply stays. It has one now.
+- **10**: only the whole set of runs reached a ledger whose own fetch brings something else. There is a direct case for each look now.
+- **18**: the generated runs took "refused" for right also when the ledger had moved between the two looks. They ask now that two looks in a row saw the same, and the case has a test of its own.
+
+### Hand trial
+
+The built binary with Git 2.56.1 and 2.34.8, made-up content, bare remotes under `mktemp -d`; once with SHA-1 and once with SHA-256 repositories. The outputs of both Gits agree apart from hashes, times and paths (compared for SHA-1; for SHA-256 I read the messages, the status 2 and the counts). Points 1 to 7 of the Acceptance; of point 4 only a ref that leads to no session tree, the other falsified trees have tests.
+
+```
+ben  $ transcript my-agent:run-7           -> status 2, names origin and --fetch
+ben  $ transcript my-agent:run-7 --fetch   -> the session, status 0; the files of the code repository are unchanged
+ben  $ sync second (level all)             -> held back, not here: 1 transcript; the remote has no session ref
+carl $ … --fetch (first remote away)       -> the session, status 0, "backup: unreachable: …"
+a shallow and a partial clone              -> the session, status 0
+dora $ … --fetch (the ref leads to a branch's commit) -> origin: refused (not a session), status 2
+dora $ … --fetch (the ref is gone)         -> origin: no such ref, status 2
+```
+
+The new point, where Dora never heard of `run-9`, Anna purged it, and a hook of the remote refused to delete its ref:
+
+```
+dora $ transcript my-agent:run-7 --fetch   -> status 0, nothing on standard error; state/purging has 1 file
+dora $ fetch                               -> status 0; still 1 file
+dora $ status                              -> deletions  1 session not deleted on every remote yet
+dora $ sync (hook gone, level all)         -> deletion of my-agent:run-9: done; 0 files, the ref is gone on the remote
+```
+
+After Anna's purge of `run-7` and Ben's `sync`, `--fetch` says "was purged at" and the store has no ref of it. In every clone `git fsck --unreachable --no-reflogs` of the store named nothing.
 
 ## Existing expectations that changed
 
@@ -83,6 +114,7 @@ One fault was found by the generated runs and corrected: nothing was removed aft
 | `crossed.rs`: `a_state_that_was_there_for_a_moment_leaves_nothing` | It also expects one connection, for the same reason. The case itself is now in `nothing_stays_…` |
 | `steps.rs`: `an_honest_transcript_is_neither_refused_nor_sent_on` | Still two looks, counted at `origin` alone, because the other remote can be asked before |
 | `purged.rs`: `a_purge_between_the_look_and_the_fetch_holds`; `refused.rs`: `a_remote_whose_ledger_is_refused_is_passed_over`; `said.rs`: `at_each_request_the_lock_has_to_be_held` | They look for a fetch by the commit and not by the ref's name. With the name they would have passed whatever happened |
+| `core`, `listing.rs`: `a_look_tells_the_ledger_the_sessions_and_the_heads`, `a_line_that_is_not_whole_is_nothing` | They compared an answer without anything in it with `Seen::default()`. A look that found nothing is no longer the same as no look, so they compare with the empty answer to the same question |
 
 ## Not done / known gaps
 
@@ -93,16 +125,25 @@ One fault was found by the generated runs and corrected: nothing was removed aft
 - Only a local path and `file://` were tried, no forge (M7-5 item 122).
 - With protocol 0, a ref that is away at the fetch and back at the look after it gives "could not fetch … although it is there", also when a tombstone came meanwhile. Nothing is kept. Packet point 4 asks for the ref alone there.
 - The tests leave out, as not this command's, objects of a newer ledger that came with a fetch of the ledger by its name.
+- A part of round 4's product code was written before its tests. On macOS the code of round 3 failed 14 of 73 tests of `transcript::`; the host and core tests of the new form cannot compile with it, so nobody saw them red. The breaks make up for that.
+- Not run: the full gate, the end-to-end tests, the larger models, `nix build`, macOS after the last edit.
 
 ## Needs a decision
 
-- ARCHITECTURE §5.6 says that no file is needed when the look that brought a tombstone saw no ref of the session. The look has only two names now. For a tombstone of another session that this clone does not know, the ref can still be on the remote, and no file is written; the old look at all sessions wrote one. I read this in the code and did not try it.
+None.
+
+## For the architect
+
+**ARCHITECTURE §5.6**, "A clone that a tombstone reaches". The sentence "A clone needs no file when …" ends with "and the look that brought the tombstone saw no ref of the session on that remote." In its place:
+
+> …, and the look that brought the tombstone asked for the session's ref on that remote and saw none. A look that did not ask for it proves nothing: the first and the second look of `transcript --fetch` (§5.5) ask for one session, so the tombstone of every other session that comes with one of them writes the file as if its ref had been seen, and the next `fetch` or `sync` looks there and takes the file away when nothing is left to do.
+
+**What this costs.** `fetch` and `sync` look at the remote once for each file (`removal::look`, `removal::finish`). So N purges that arrive with a `transcript --fetch` mean N more looks in the next `fetch`, once. Usually these are the purges since the last `fetch`. A clone that sets `register.<remote>.fetch` by hand and starts with `transcript --fetch` has all that there ever were. I read this in the code and did not measure it.
 
 ## Out-of-scope observations
 
-- `crates/host/tests/transport/fetch.rs` (about 505 lines), `answers.rs` (522) and `schedules.rs` (474) are longer than the usual 400 lines.
-
-GATE-BLOCKED: paused by the owner before the gate
+- `crates/host/tests/transport/fetch.rs` (503 lines), `answers.rs` (522) and `schedules.rs` (479) are longer than the usual 400 lines; `bring.rs` has 417.
+- `docs/plan/kit/m45a/mutate.py`: break 1 has no command.
 
 # Round 3: the second audit, D93 points 5 to 7
 

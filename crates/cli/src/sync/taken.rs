@@ -104,10 +104,14 @@ impl Run<'_> {
                 true => copies.may_hold(session, stamp),
                 false => Vec::new(),
             };
-            let there = RemoteRef::session(id).and_then(|name| merging.seen.at(&name).cloned());
+            let name = RemoteRef::session(id);
+            let there = name.as_ref();
+            let there = there.and_then(|name| merging.seen.at(name).cloned());
+            // A look that did not ask for the ref does not know that it is gone.
+            let can_be_there = name.is_some_and(|name| !merging.seen.lacks(&name));
             let has_something = knows(session, merging.before)
                 || !remotes.is_empty()
-                || there.is_some()
+                || can_be_there
                 || note.is_some()
                 || overview.sessions.contains_key(id)
                 || overview.drafts_of(id).next().is_some()

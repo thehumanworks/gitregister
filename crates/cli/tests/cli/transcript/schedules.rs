@@ -86,8 +86,8 @@ fn nothing_stays(start: Start, turn: usize) {
     for number in 0..128 {
         let (protocol, order) = (number / 64 * 2, number % 64);
         let schedule = [order / 16, order / 4 % 4, order % 4];
-        // A child of what the look saw; and another state for the fetch alone.
-        let is_known = matches!(schedule, [1, 3, 0] | [0, 1 | 2 | 3, 0]);
+        // A child of what the look saw; another state for the fetch alone; and the new state all the time.
+        let is_known = matches!(schedule, [1, 3, 0] | [0, 1..=3, 0] | [1, 1, 1]);
         if !(is_whole() || is_known || order % 16 == turn + protocol) {
             continue;
         }
@@ -205,8 +205,8 @@ fn step(rng: &mut Rng, mood: Mood, number: u8) -> Step {
         _ if mood != Mood::Broken => Wrong::Nothing,
         0 => Wrong::Silent,
         1 | 2 => Wrong::Hollow,
-        3 => Wrong::Another([OLD, NEW, FOREIGN][rng.below(3) as usize]),
-        4 => Wrong::Late([OLD, NEW, FOREIGN, CHILD][rng.below(4) as usize]),
+        3 => Wrong::Another([OLD, NEW, FOREIGN][rng.below(3)]),
+        4 => Wrong::Late([OLD, NEW, FOREIGN, CHILD][rng.below(4)]),
         _ => Wrong::Nothing,
     };
     Step { to, adds, wrong }
@@ -339,7 +339,12 @@ impl World {
         // With protocol 0 a remote refuses a commit that no ref has, also when the ref is back a moment later.
         let was_away = |had: &Had| !had.is_look && had.state != last.state;
         let is_refused = run.had.iter().any(was_away);
-        let is_undescribed = last.state == Some(NEW) && !knows_new;
+        // What lacks its entry is refused only when two looks in a row saw the same.
+        let stood_still = match looks.as_slice() {
+            [.., one, other] => (one.state, &one.adds) == (other.state, &other.adds),
+            _ => false,
+        };
+        let is_undescribed = last.state == Some(NEW) && !knows_new && stood_still;
         let phrases = [
             ("kept", has_kept, true),
             (
@@ -425,7 +430,7 @@ fn every_order_of_a_remote_keeps_the_promises() {
                 4 => Mood::Broken,
                 _ => Mood::Killed,
             };
-            let protocol = 2 * rng.below(2) as usize;
+            let protocol = 2 * rng.below(2);
             let has_entry = begun.knows || rng.below(2) == 0;
             let adds = if has_entry { vec![Add::Entry] } else { vec![] };
             let state = match rng.below(8) {
@@ -440,7 +445,7 @@ fn every_order_of_a_remote_keeps_the_promises() {
             served.remote.has(state, &adds);
             let steps = (0..30).map(|number| step(&mut rng, mood, number));
             let steps = steps.collect();
-            let killed_at = (mood == Mood::Killed).then(|| 1 + rng.below(160) as usize);
+            let killed_at = (mood == Mood::Killed).then(|| 1 + rng.below(160));
             let told = format!(
                 "seed {seed} {mood:?} {:?} knows {} protocol {protocol} from {state:?} {adds:?} killed at {killed_at:?}",
                 begun.start, begun.knows
