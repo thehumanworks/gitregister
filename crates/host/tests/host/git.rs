@@ -1178,10 +1178,51 @@ const PATCHES: [&str; 14] = [
     "--ignore-submodules=none",
 ];
 
-// REQ-STORE-004, REQ-LINEAGE-003, ARCHITECTURE section 7.1: the two calls that `resolve` compares commits with run as they
-// are written there. Any other could start a program, or give patches that depend on the settings of the user.
+/// Which files and directories of the top directory each commit on standard input changes.
+const TOP_PATHS: [&str; 9] = [
+    "-c",
+    "core.fsmonitor=false",
+    "diff-tree",
+    "--stdin",
+    "--root",
+    "-z",
+    "--name-status",
+    "--no-renames",
+    "--ignore-submodules=none",
+];
+
+/// The lines that each of them adds, asked of the store.
+const ADDED_LINES: [&str; 23] = [
+    "-c",
+    "core.attributesFile=/dev/null",
+    "-c",
+    "attr.tree=",
+    "diff-tree",
+    "--stdin",
+    "--root",
+    "-r",
+    "-p",
+    "--unified=0",
+    "--inter-hunk-context=0",
+    "--find-renames=50%",
+    "-l1000",
+    "--diff-algorithm=myers",
+    "--indent-heuristic",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-color",
+    "--no-relative",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    "--submodule=short",
+    "--ignore-submodules=none",
+];
+
+// REQ-STORE-004, REQ-LINEAGE-003, REQ-QUERY-008, ARCHITECTURE section 7.1: the calls that `resolve` and `stats`
+// read the changes of commits with run as they are written there. Any other could start a program, or give patches
+// that depend on the settings of the user.
 #[test]
-fn the_changes_of_many_commits_are_listed_in_two_forms() {
+fn the_changes_of_many_commits_are_listed_in_three_forms() {
     for format in ["sha1", "sha256"] {
         let dir = TempDir::new();
         let code = dir.at("code");
@@ -1202,15 +1243,17 @@ fn the_changes_of_many_commits_are_listed_in_two_forms() {
         assert!(files.starts_with(&format!("{}\0:", head.trim())), "{files}");
         let patches = ask(&mut host, Repo::Code, &PATCHES, head.as_bytes());
         assert!(patches.starts_with(&head) && patches.contains("\ndiff --git a/"));
+        let top = ask(&mut host, Repo::Code, &TOP_PATHS, head.as_bytes());
+        assert!(top.starts_with(&format!("{}\0M\0", head.trim())), "{top}");
         assert!(!Path::new(&ran).exists(), "a program ran");
-        for form in [&CHANGED_FILES[..], &PATCHES] {
+        for form in [&CHANGED_FILES[..], &PATCHES, &TOP_PATHS] {
             // The fake one has no answer for it, and takes it.
             let answer = fake.git(Repo::Code, form, b"");
             assert!(!matches!(answer, Err(HostError::NotReading { .. })));
         }
 
         let mut refused: Vec<Vec<&str>> = Vec::new();
-        for form in [&CHANGED_FILES[..], &PATCHES] {
+        for form in [&CHANGED_FILES[..], &PATCHES, &TOP_PATHS] {
             // Without one of its words, with one more, with another value, or in another order.
             for at in 0..form.len() {
                 let mut args = form.to_vec();
@@ -1234,6 +1277,9 @@ fn the_changes_of_many_commits_are_listed_in_two_forms() {
         // Without its settings.
         refused.push(CHANGED_FILES[2..].to_vec());
         refused.push(PATCHES[2..].to_vec());
+        refused.push(TOP_PATHS[2..].to_vec());
+        // It is for the store, where no attribute of this repository is read.
+        refused.push(ADDED_LINES.to_vec());
         refused.push(PATCHES[4..].to_vec());
         refused.push(vec!["diff-tree", "--stdin", "-p"]);
         for args in refused {
@@ -1243,6 +1289,79 @@ fn the_changes_of_many_commits_are_listed_in_two_forms() {
             assert_eq!(fake.git(Repo::Code, &args, b""), refusal, "{args:?}");
         }
         assert_eq!(Footprint::of(&code), before);
+    }
+}
+
+// REQ-STORE-004, REQ-QUERY-007, DECISIONS D97, ARCHITECTURE section 7.1: the lines that commits add are asked of the store, which sees
+// the objects of the code repository for these exact arguments and for no others. No attribute and no program has a say.
+#[test]
+fn the_lines_of_commits_are_asked_of_the_store() {
+    for format in ["sha1", "sha256"] {
+        let dir = TempDir::new();
+        let code = dir.at("code");
+        make_repository(&code, format);
+        let program = dir.at("program");
+        let ran = put_hook(&program);
+        git(&code, &["config", "core.fsmonitor", &program]);
+        git(&code, &["config", "diff.external", &program]);
+        git(&code, &["config", "diff.x.textconv", &program]);
+        fs::write(format!("{code}/.git/info/attributes"), "* -diff diff=x\n").unwrap();
+        let head = git(&code, &["rev-parse", "HEAD"]);
+        let attributes = dir.at("attributes");
+        fs::write(&attributes, "* -diff\n").unwrap();
+        fs::create_dir_all(dir.at("home/.config/git")).unwrap();
+        fs::copy(&attributes, dir.at("home/.config/git/attributes")).unwrap();
+        let mut host = host_with(
+            &code,
+            &[
+                ("HOME", &dir.at("home")),
+                ("GIT_DIFF_OPTS", "-u3"),
+                ("GIT_ATTR_SOURCE", "HEAD"),
+                ("GIT_ATTR_NOSYSTEM", "0"),
+            ],
+        );
+        host.ensure_store().unwrap();
+        let before = Footprint::of(&code);
+        let _ = fs::remove_file(&ran);
+        let added = ask(&mut host, Repo::Store, &ADDED_LINES, head.as_bytes());
+        assert!(
+            added.starts_with(&head) && added.contains("\n@@ -"),
+            "{added}"
+        );
+        assert!(!added.lines().any(|line| line.starts_with(' ')), "{added}");
+        assert!(!Path::new(&ran).exists(), "a program ran");
+        // Another form does not find the commit.
+        for at in 0..ADDED_LINES.len() {
+            let mut args = ADDED_LINES.to_vec();
+            args.remove(at);
+            let answer = host.git(Repo::Store, &args, head.as_bytes());
+            let has_seen = answer.is_ok_and(|output| output.stdout.starts_with(head.as_bytes()));
+            assert!(!has_seen, "{args:?}");
+        }
+        assert_eq!(Footprint::of(&code), before);
+    }
+}
+
+// REQ-NFR-009, DECISIONS D97: variables of the user that change what a patch looks like do not reach Git.
+#[test]
+fn no_variable_changes_a_patch() {
+    let (dir, code) = with_repository();
+    let path = format!("{}:{}", print_env(&dir), std::env::var("PATH").unwrap());
+    let given = [
+        ("PATH", path.as_str()),
+        ("GIT_DIFF_OPTS", "-u3"),
+        ("GIT_ATTR_SOURCE", "HEAD"),
+        ("GIT_ATTR_NOSYSTEM", "0"),
+    ];
+    let mut host = host_with(&code, &given);
+    host.ensure_store().unwrap();
+    for repo in [Repo::Code, Repo::Store] {
+        let seen = environment_of(&mut host, repo);
+        let has = |name: &str| seen.iter().any(|line| line.starts_with(name));
+        assert!(!has("GIT_DIFF_OPTS="), "{repo:?}");
+        if repo == Repo::Store {
+            assert!(!has("GIT_ATTR_SOURCE=") && has("GIT_ATTR_NOSYSTEM=1"));
+        }
     }
 }
 

@@ -177,8 +177,8 @@ fn try_every_moment(recorded: &Recorded, arguments: &[&str]) {
         }
         // It cannot know that there was more than what it finds at its first look.
         let is_first_look = at <= 4 && (ran == without || git_goes_on);
-        // What a log wrote before stays, and its end says the same.
-        let is_broken_off = arguments[0] == "log"
+        // What a log or an export wrote before stays, and its end says the same.
+        let is_broken_off = ["log", "export"].contains(&arguments[0])
             && (ran.status, &ran.err) == (gone.status, &gone.err)
             && (!is_json || ran.out.contains(NONE));
         // A log that has told everything has nothing to take back.

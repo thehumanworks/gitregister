@@ -105,6 +105,8 @@ impl Environment {
     pub(crate) fn for_code(&self, command: &mut Command) {
         self.without_repository(command);
         command.envs(NO_MONITOR).env(OWN_GIT, "1");
+        // It wins over the options that a patch is asked for with.
+        command.env_remove("GIT_DIFF_OPTS");
     }
 
     /// The same for a transport command (ARCHITECTURE section 5.5), which has the objects of the store within reach. The
@@ -165,8 +167,8 @@ impl Environment {
         self.fill(command, kept);
     }
 
-    /// For the store: also without every other variable of Git, and without the configuration of the
-    /// system and the user. `GIT_EXEC_PATH` stays, because it says where Git itself is installed.
+    /// For the store: also without every other variable of Git, and without the configuration and the attributes of the
+    /// system and the configuration of the user. `GIT_EXEC_PATH` stays, because it says where Git itself is installed.
     pub(crate) fn for_store(&self, command: &mut Command) {
         let kept =
             |name: &OsStr| name == "GIT_EXEC_PATH" || !name.as_encoded_bytes().starts_with(b"GIT_");
@@ -174,6 +176,7 @@ impl Environment {
         command
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", NULL_DEVICE)
+            .env("GIT_ATTR_NOSYSTEM", "1")
             .envs(NO_MONITOR)
             .env(OWN_GIT, "1");
     }

@@ -3,19 +3,16 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use register_adapters::{AdapterError, Entry, Kind, Moment, Status, Tool};
-use register_core::ids::{CommitId, SessionKey};
-use register_core::query::Current;
+use register_adapters::{Entry, Kind, Moment, Tool};
+use register_core::ids::CommitId;
 use register_core::record::derive_prompt;
-use register_core::session_tree::SessionTreeProblem;
-use register_core::written::{Call, Ends, Wanted};
+use register_core::written::{Ends, Wanted};
 use register_host::{Host, Layout, StoreError};
 use register_render::shown::{Start, start_of};
 
-use super::{Looked, tree};
+use super::sessions::{Looked, call_of, entries};
+use super::tree;
 use crate::code::Code;
-use crate::content::{self, Content};
-use crate::place::open;
 
 /// The most bytes of the name of a tool that are shown.
 const NAME_BYTES: usize = 64;
@@ -111,29 +108,16 @@ pub fn calls(
 ) -> Result<Vec<Candidate>, StoreError> {
     let mut found = Vec::new();
     for (at, session) in sessions.iter_mut().enumerate() {
-        let Some(current) = session.shown().current() else {
-            continue;
-        };
-        let Content::Here(manifest) = &session.content else {
-            continue;
-        };
-        let missing = match transcript(machine, layout, &session.facts.key, current)? {
-            Ok(transcript) => match content::read(manifest, &transcript) {
-                Ok(entries) => {
-                    let calls = calls_of(entries, wanted).into_iter();
-                    found.extend(calls.map(|(file, written)| Candidate {
-                        session: at,
-                        file,
-                        written,
-                    }));
-                    continue;
-                }
-                Err(AdapterError::UnsupportedFormat | AdapterError::Newer) => Content::Newer,
-                Err(_) => Content::Damaged,
-            },
-            Err(missing) => missing,
-        };
-        session.content = missing;
+        match entries(machine, layout, session, |entries| {
+            calls_of(entries, wanted)
+        })? {
+            Ok(calls) => found.extend(calls.into_iter().map(|(file, written)| Candidate {
+                session: at,
+                file,
+                written,
+            })),
+            Err(missing) => session.content = missing,
+        }
     }
     Ok(found)
 }
@@ -158,34 +142,6 @@ pub fn last(
     Ok(last.map(|call| (call.session, call.written)))
 }
 
-/// The bytes of a transcript, or what there is instead of them.
-fn transcript(
-    machine: &mut impl Host,
-    layout: &Layout,
-    key: &SessionKey,
-    current: &Current,
-) -> Result<Result<Vec<u8>, Content>, StoreError> {
-    let mut store = open(machine, layout);
-    let read = match store.read_session(key) {
-        Ok(Some(manifests)) => store.read_transcript(&manifests, &current.shown),
-        Ok(None) => Ok(None),
-        Err(error) => Err(error),
-    };
-    match read {
-        Ok(transcript) => Ok(transcript.ok_or(Content::NotHere)),
-        Err(StoreError::Session { error, .. }) if error.problem == SessionTreeProblem::Newer => {
-            Ok(Err(Content::Newer))
-        }
-        Err(
-            StoreError::Session { .. }
-            | StoreError::SessionCommit { .. }
-            | StoreError::TooLarge { .. }
-            | StoreError::Damaged { .. },
-        ) => Ok(Err(Content::Damaged)),
-        Err(error) => Err(error),
-    }
-}
-
 /// The calls of a transcript that can have written the block, each with a path that it says: the last one for each path.
 fn calls_of(
     entries: impl Iterator<Item = Entry>,
@@ -208,12 +164,7 @@ fn calls_of(
         let Some(tool) = entry.tool else {
             continue;
         };
-        let call = Call {
-            files: &entry.files,
-            args: tool.args.as_ref(),
-            at: entry.at.map(Moment::seconds),
-            has_failed: matches!(tool.status, Status::Failure | Status::Cancelled),
-        };
+        let call = call_of(&entry.files, &tool, entry.at);
         let files = call.places(wanted);
         if files.is_empty() {
             continue;
@@ -231,6 +182,7 @@ fn calls_of(
 mod tests {
     use std::collections::BTreeSet;
 
+    use register_adapters::Status;
     use register_core::json::Json;
     use register_core::written::Block;
 

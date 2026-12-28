@@ -17,6 +17,8 @@ pub enum Action {
     Log,
     Blame,
     Why,
+    Stats,
+    Export,
     Resolve,
     Sessions,
     Transcript,
@@ -326,6 +328,17 @@ pub const FORM: Opt = Opt {
     summary: "text (the default), markdown, json or html",
 };
 
+/// What `export` writes. It is always needed, so that another format can come without a change of this one.
+pub const EXPORTED: Opt = Opt {
+    name: "--format",
+    value: Some(Place {
+        name: "format",
+        kind: Kind::Text,
+    }),
+    repeats: false,
+    summary: "The format of the records: agent-trace; always needed",
+};
+
 /// The entries of a transcript that are printed.
 pub const KIND: Opt = Opt {
     name: "--kind",
@@ -505,6 +518,16 @@ const COMMITS_OR_RANGES: Positional = Positional {
     ..COMMIT
 };
 
+/// The commits that are looked at, all of `HEAD` when it is left out.
+const RANGE: Positional = Positional {
+    place: Place {
+        name: "range",
+        kind: Kind::Text,
+    },
+    required: false,
+    repeats: false,
+};
+
 const SESSION: Positional = Positional {
     place: Place {
         name: "session",
@@ -673,6 +696,38 @@ pub const COMMANDS: &[Command] = &[
             "'unavailable': the line is not committed, no session is linked to its commit, or no linked session has its transcript here.",
             "A line that held a secret is never 'exact', because secrets are replaced in what is recorded. The line that is meant is that of the file as it is now, or with <rev> as that commit has it.",
             "It first records what the hooks have queued, for which it waits a moment when another gitregister command is at work. Beside that it only reads.",
+        ],
+    },
+    Command {
+        name: "stats",
+        action: Action::Stats,
+        purpose: Purpose::Reading,
+        is_daily: false,
+        summary: "Count the linked commits by agent, author and path",
+        positionals: &[RANGE],
+        options: &[],
+        json: true,
+        help: &[
+            "Counts the commits of a range, those that are linked to a session, and those whose message only names one. A range is what 'git log' takes, such as main..HEAD; without one it is HEAD.",
+            "Then it counts them for each agent, with the number of its sessions; for the address of each author, as the commits have it, without a mailmap; and for each file or directory at the top of the repository that they change: the twenty with the most linked commits, and the others together. A merge is counted as a commit, and changes no path.",
+            "A link says that a session was recorded with a commit, not who wrote its changes.",
+            "It first records what the hooks have queued, for which it waits a moment when another gitregister command is at work. Beside that it only reads.",
+        ],
+    },
+    Command {
+        name: "export",
+        action: Action::Export,
+        purpose: Purpose::Reading,
+        is_daily: false,
+        summary: "Say who wrote the lines of commits, as Agent Trace",
+        positionals: &[RANGE],
+        options: &[EXPORTED],
+        json: false,
+        help: &[
+            "Writes one record for each commit of a range that is linked to a session, as one line of JSON in the format Agent Trace 0.1.0 (agent-trace.dev). A range is what 'git log' takes, such as main..HEAD; without one it is HEAD.",
+            "A record has the lines that the commit adds to each file, compared with its first parent, and says who wrote them: 'ai' for lines that a tool call of a linked session, or of one that it started, has all in a row, by the rules of '{program} why', and 'unknown' for all others. No line is ever said to be of a person.",
+            "Only transcripts that are here are read. No text of one is in a record: sessions are named by their IDs, and lines by their numbers and a hash. What 'private' marked is left out, with what it started.",
+            "What a reader should know beside the records is on standard error. It first records what the hooks have queued, for which it waits a moment when another gitregister command is at work. Beside that it only reads.",
         ],
     },
     Command {
