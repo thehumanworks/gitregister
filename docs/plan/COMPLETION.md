@@ -69,11 +69,15 @@ targets GitHub `main`. No GitLab branch was pushed.
   lists 14 focused core checks and two CLI checks. They use a focused
   harness and do not replace the workspace run.
 - [ ] Integrated build, checks, suites and install.
-- [x] [Synthetic two-clone demonstration](kit/demo/DEMO.md) on `3089180`
+- [x] [Synthetic two-clone demonstration](kit/demo/DEMO.md) on `6c7da97`
   with both Git 2.34.8 and 2.56.1. Attribution, private refusal, explicit
   consent, 14,998 matching redacted bytes, loopback viewer, offline comment
-  preview, purge and all three `git fsck` checks passed. This run predates
-  the fixes for the first review.
+  preview, purge and all three `git fsck` checks passed. The [trial
+  record](reports/verification-integration.md) gives the revision, binary
+  digest and commands.
+- [x] [Reader cleanup](reviews/integration-2026-12-29.md) passed the
+  original two-clone test on both Gits. Seven scrub tests, three ledger
+  tests and two lockless drain tests passed in the focused CLI run.
 - [x] [First independent review](reviews/integration-2026-12-29.md).
   All three findings have changes in the tree. Seven new regressions
   reproduced the faults on the earlier product. The same tests and a

@@ -4,6 +4,41 @@ This record accompanies the [completion checklist](../COMPLETION.md).
 The reference is [the verification layer](../../spec/PRODUCT.md)
 and the exit conditions in the [roadmap](../ROADMAP.md).
 
+## Two clones on Linux
+
+Revision `6c7da97fb30208097550cc2d23c2eb6665ae32ac` has the same tree
+as the GitHub checkpoint `199fa5e`. Run these commands in the pinned
+shell at that revision. The first build used Cargo's dev profile with
+optimisation and debug information off. The demonstration uses only
+temporary homes, invented sessions, a bare Git remote on disk and
+loopback HTTP.
+
+```sh
+git rev-parse HEAD
+export CARGO_PROFILE_DEV_OPT_LEVEL=0 CARGO_PROFILE_DEV_DEBUG=0
+CARGO_INCREMENTAL=1 CARGO_BUILD_JOBS=1 cargo build -p gitregister --bins --offline --locked
+scripts/demo "$PWD/target/debug"
+PATH="$(dirname "$GITREGISTER_OLD_GIT"):$PATH" scripts/demo "$PWD/target/debug"
+```
+
+Both invocations used `gitregister` with SHA-256
+`e0cc2aef0fe6f1ea00c6054053bef9ce8a389313090e80d0ea3d6751d87bab5a`
+and the matching `git-register`. Each also used `--page` with a fresh
+path to save local excerpts. The [walk-through](../kit/demo/DEMO.md)
+gives the individual Git commands.
+
+| Observation | Git 2.56.1 and 2.34.8 |
+|---|---|
+| Author attribution | Two files and a tool commit for the first session, one file and an amend for the second. No session for the manual commit. `why cache.py:7` was exact. |
+| Ledger only | The peer saw the second link. Neither transcript was available. |
+| Explicit consent | One session ref on the remote, no private blob. The peer still could not fetch the private session or the child session. The allowed transcript matched all 14,998 redacted bytes in its author's store. |
+| Checks | Both ledgers passed structure and history. The author's content check and the peer's linked and transcript policies passed. The peer's `verify --full` did not check content under a remote ref. |
+| Local preview | The viewer required its key. The read-only GitLab stand-in allowed a comment preview. No comment was posted. |
+| Purge | The remote ref disappeared. The peer could no longer fetch the transcript. Both stores and the bare remote passed `git fsck`. |
+
+Each run generates fresh timestamps, so the script compares the
+author's bytes with the peer's bytes during that run.
+
 ## Mutation results (REQ-VER-004)
 
 Before `6c7da97`, the wrapper could succeed when the runner timed out
