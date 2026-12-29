@@ -97,3 +97,12 @@ ran out of time at 180 seconds. A timeout provides no verdict about
 the properties. The [D109 model runs](MODEL-real-source.md) include
 the later configuration and negative controls. They cover only
 those models.
+
+The model step of `nix flake check --no-update-lock-file --keep-going
+--cores 2 --max-jobs 2 -L` at `a3f2700` included all 48 small
+configurations. Fifteen passed and 33 exceeded 180 seconds. The
+passing runs reported 117,937 distinct states in total, counting
+each configuration separately. They included both purge loss cases,
+`RealSource`, `SourceBatches`, `SessionEvidence`, `Watching`,
+`Workspaces` and `AutoSyncMarkers`. These results leave the gate
+red. See [Linux validation](M7-4-linux.md) for the sandbox limitation.

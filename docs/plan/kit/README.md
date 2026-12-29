@@ -1,12 +1,13 @@
 # Working kit
 
-The [offline demonstration](demo/DEMO.md) runs with `scripts/demo` from the repository root. The other materials were copied from a previous worktree on 28 December 2026. See the [integration checklist](../COMPLETION.md) for the disposition of that work.
+The [offline demonstration](demo/DEMO.md) runs with `scripts/demo` from the repository root. The [drain trial](../reports/M3-22-drains-without-locks.md) runs two real processes with different clocks. The historical materials came from a previous worktree on 28 December 2026. See the [integration checklist](../COMPLETION.md) for the disposition of that work.
 
 | Here | From | What it is |
 |---|---|---|
 | `demo/` | `.work/_architect/demo/` | The walk-through (`DEMO.md`) and the scripts that build its invented world. The token in `setup_demo.py` is made up |
 | `forge-trial/` | `.work/_architect/forge-trial/` | The scripts of the trial on the private scratch project, and the `glab` wrapper (its paths are the Mac's) |
 | `trials/sign.sh` | `.work/_architect/trials/` | The trial of signed commits that packet M4-3 names |
+| `trials/drain-sleep.py` and `.rs` | M3-22 | The lockless takeover and same-clock control. Run `python3 -I docs/plan/kit/trials/drain-sleep.py` from the root in the pinned shell. |
 | `patches/m46b-r4.patch` | `.work/_architect/` | The end-to-end tests of M4-6b, written ahead. Integrated into the [deletion suite](../../../tests/e2e/tests/deletion.rs) |
 | `patches/m56-r2-check.patch` | `.work/_architect/` | The tests of `check`. Integrated into the [policy suite](../../../tests/e2e/tests/check.rs) |
 | `m45a/mutate.py` | `.work/_scratch/m45a/r4/` | Historical manual trials of `transcript --fetch`. See [M4-5a](../reports/M4-5a-on-demand.md) for later work |
