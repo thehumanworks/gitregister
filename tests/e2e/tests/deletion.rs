@@ -51,6 +51,18 @@ fn shared_session(scene: &Scene, name: &str) -> Session {
     session
 }
 
+/// D103, MODEL-auto-sync "A purge that signs". A standalone deletion sends no other
+/// records and takes no last look at pushes. Its success ends the deletion, while
+/// a push that stepped back still has the original reason for waiting.
+#[track_caller]
+fn still_blocked(repo: &Repo, error: &Json) -> Json {
+    assert_eq!(state(repo, "origin", "error").as_ref(), Some(error));
+    let remote = standing(repo, "origin");
+    assert_eq!(remote.at("purging").number(), 0);
+    assert_eq!(remote.at("error.kind"), error.at("kind"));
+    remote
+}
+
 // --------------------------------------------------------------------------------------------------------------- purge
 
 // REQ-PRIV-002, REQ-NFR-006: after a leak the user would read "deleted" while the text is still in a pack, on the remote
@@ -220,6 +232,11 @@ fn a_deletion_that_a_remote_does_not_take_is_finished_later() {
             let all = document(a, &["sync", "origin"], 2);
             why(&all, "origin");
             assert!(unfinished(a, &session).is_some());
+            let refusal = (how == "refused").then(|| {
+                let error = state(a, "origin", "error").expect("the sync was refused too");
+                assert_eq!(error.at("kind").text(), "refused");
+                error
+            });
 
             match how {
                 "refused" => let_in(&scene.remote),
@@ -239,12 +256,18 @@ fn a_deletion_that_a_remote_does_not_take_is_finished_later() {
                 sync_well(a);
             }
             assert!(unfinished(a, &session).is_none(), "{how}, by {by}");
-            assert!(state(a, "origin", "error").is_none(), "{how}, by {by}");
             assert_eq!(standing(a, "origin").at("purging").number(), 0);
             assert!(refs_of(&shared, &session).is_empty());
             assert_eq!(tombstones(&shared, &session), ["whole session"]);
             prune(&scene.remote);
             assert_nowhere(&session.marks(), &[&shared]);
+            if by == "purge"
+                && let Some(error) = refusal
+            {
+                still_blocked(a, &error);
+                sync_well(a);
+            }
+            assert!(state(a, "origin", "error").is_none(), "{how}, by {by}");
         }
     });
 }
@@ -373,6 +396,8 @@ fn a_deletion_does_not_wait_for_a_signature() {
             let remote = standing(a, "origin");
             assert_eq!(remote.at("purging").number(), 1);
             assert_eq!(remote.at("error.kind").text(), "unsigned");
+            let error = state(a, "origin", "error").expect("the key refused");
+            assert_eq!(error.at("kind").text(), "unsigned");
 
             // The automatic sync does not start the program again.
             take_log(&log);
@@ -391,7 +416,6 @@ fn a_deletion_does_not_wait_for_a_signature() {
                 assert_eq!(about(&done, "origin").at("result").text(), "done");
             }
             assert!(unfinished(a, &session).is_none(), "{command}, by {by}");
-            assert!(state(a, "origin", "error").is_none(), "{command}, by {by}");
             assert!(signer.signed(&scene.remote, &shared.refs()[LEDGER]));
             if command == "purge" {
                 assert_eq!(tombstones(&shared, &session), ["whole session"]);
@@ -402,6 +426,12 @@ fn a_deletion_does_not_wait_for_a_signature() {
             }
             assert_nowhere(&[&word], &[&shared]);
             shared.assert_sound();
+            if by != "sync" {
+                let remote = still_blocked(a, &error);
+                assert_eq!(remote.at("hasPushWaiting"), &Json::Bool(true));
+                sync_well(a);
+            }
+            assert!(state(a, "origin", "error").is_none(), "{command}, by {by}");
         }
     });
 }
@@ -419,6 +449,7 @@ fn a_refused_deletion_is_not_tried_again_at_every_push() {
             session.link(a, "HEAD");
             share(a, "all");
             sync_well(a);
+            let old = a.store().snapshot(&session.key).id;
             a.git(&["config", "register.origin.auto", "true"]);
             call_secret(a, &word);
             let log = refuse(&scene.remote, "refs/register/", "no deletions here");
@@ -433,12 +464,24 @@ fn a_refused_deletion_is_not_tried_again_at_every_push() {
                 assert_eq!(push_to_the_end(a, &["origin", "main"]).0, 0);
                 assert_eq!(lines(&log), 0, "tried again at a push");
             }
+            let error = state(a, "origin", "error").expect("the last refusal still stands");
+            assert_eq!(error.at("kind").text(), "refused");
             let_in(&scene.remote);
             scene.commit(a, "accepted");
             assert_eq!(push_to_the_end(a, &["origin", "main"]).0, 0);
             assert!(tombstones(&shared, &session).is_empty());
             quiet(a, &[command, &session.key]).ok();
             assert_eq!(tombstones(&shared, &session).len(), 1);
+            let expected = if command == "purge" {
+                "whole session"
+            } else {
+                old.as_str()
+            };
+            assert_eq!(tombstones(&shared, &session), [expected]);
+            assert!(unfinished(a, &session).is_none());
+            let remote = still_blocked(a, &error);
+            assert_eq!(remote.at("hasPushWaiting"), &Json::Bool(true));
+            sync_well(a);
             assert!(state(a, "origin", "error").is_none());
         }
     });
@@ -1102,6 +1145,7 @@ fn a_scrub_that_a_remote_does_not_take_is_finished_later() {
             share(a, "all");
             sync_well(a);
             let before = shared.refs();
+            let old = a.store().snapshot(&session.key).id;
             call_secret(a, &word);
             refuse(&scene.remote, "refs/register/", "not now");
             let all = document(a, &["scrub", &session.key], 2);
@@ -1115,6 +1159,8 @@ fn a_scrub_that_a_remote_does_not_take_is_finished_later() {
             let remote = standing(a, "origin");
             assert_eq!(remote.at("purging").number(), 1);
             assert_eq!(remote.at("error.kind").text(), "refused");
+            let error = state(a, "origin", "error").expect("the scrub was refused");
+            assert_eq!(error.at("kind").text(), "refused");
             assert_eq!(shared.refs(), before);
 
             let_in(&scene.remote);
@@ -1129,7 +1175,13 @@ fn a_scrub_that_a_remote_does_not_take_is_finished_later() {
             prune(&scene.remote);
             assert_nowhere(&[&word], &[&shared]);
             assert_eq!(shared.snapshot(&session.key).id, new);
+            assert_eq!(tombstones(&shared, &session), [old.as_str()]);
             shared.assert_sound();
+            if by == "scrub" {
+                still_blocked(a, &error);
+                sync_well(a);
+            }
+            assert!(state(a, "origin", "error").is_none(), "by {by}");
         }
     });
 }
