@@ -92,6 +92,12 @@ fn lines(facts: &Facts, program: &str) -> Vec<Safe> {
     }
     let names = ["deletions", ""].into_iter();
     rows.extend(names.zip(deletions));
+    rows.extend(
+        facts
+            .remotes
+            .iter()
+            .map(|row| ("remote", row.line(program))),
+    );
     rows.push((
         "last failure",
         match &facts.last_failure {
@@ -309,14 +315,7 @@ fn json(facts: &Facts) -> Vec<(String, Json)> {
             lower_bounds([("bytes", !facts.disk.is_exact)]),
         ),
     ]);
-    let remotes = facts.purging.remotes().into_iter();
-    // Only the remotes where a deletion waits, and only that. The rest is not told by this version.
-    let remotes = remotes.map(|(remote, purging)| {
-        object([
-            ("remote", Json::String(remote.as_str().to_string())),
-            ("purging", integer(purging as u64)),
-        ])
-    });
+    let remotes = facts.remotes.iter().map(super::remotes::Row::json);
     let members = [
         ("store", store),
         ("isStoreDamaged", Json::Bool(is_damaged)),

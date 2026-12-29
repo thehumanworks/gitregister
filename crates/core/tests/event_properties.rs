@@ -91,6 +91,7 @@ fn body(rng: &mut Rng, size: usize) -> Body {
             is_outside: rng.below(2) == 0,
         }),
         _ => Body::Pushed(Pushed {
+            pusher: std::num::NonZeroU32::new(rng.below(10) as u32),
             at,
             remote: RemoteName::new(&word(rng, &['a', 'Z', '0', '_'], 64)).unwrap(),
         }),

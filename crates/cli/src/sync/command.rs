@@ -7,12 +7,14 @@ use register_core::json::Json;
 use register_host::{HostError, Layout, Limits};
 use register_render::terminal::Safe;
 
+use super::auto;
+use super::markers::Markers;
 use super::publish::publish;
 use super::purging::{self, Notes};
 use super::removal::{self, Waited};
 use super::report;
 use super::settings::{self, Key, Settings};
-use super::synced::{Asking, Signatures, Synced, Wish};
+use super::synced::{Asking, Origin, Published, Signatures, Synced, Wish};
 use super::{leaving, left};
 use crate::advice;
 use crate::fetch::{fail, fail_of, known};
@@ -33,10 +35,20 @@ pub struct Asked<'a> {
 
 /// The answer of `gitregister sync`.
 pub fn run(machine: &mut impl Machine, asked: &Asked<'_>, limits: Limits, program: &str) -> Answer {
-    match all(machine, asked, limits, program) {
-        Ok(answer) => answer,
-        Err(problem) => Answer::failed(problem),
-    }
+    let mut markers = if asked.is_dry {
+        Markers::default()
+    } else {
+        match enter(machine, program) {
+            Ok(layout) => Markers::read(machine, &layout),
+            Err(problem) => return Answer::failed(problem),
+        }
+    };
+    crate::up_to_date(machine, program, false, |machine, drained| {
+        match all(machine, asked, limits, program, &mut markers, drained) {
+            Ok(answer) => answer,
+            Err(problem) => Answer::failed(problem),
+        }
+    })
 }
 
 fn all(
@@ -44,6 +56,8 @@ fn all(
     asked: &Asked<'_>,
     limits: Limits,
     program: &str,
+    markers: &mut Markers,
+    drained: bool,
 ) -> Result<Answer, String> {
     let of_host = |error| advice::of_host(&error, program);
     let wish = wish(asked, program)?;
@@ -98,7 +112,18 @@ fn all(
     };
     let mut done: Vec<Synced> = Vec::new();
     for remote in &remotes {
-        done.push(sync(machine, &layout, remote, &asking));
+        let first = sync(machine, &layout, remote, &asking, Origin::Person);
+        if !asked.is_dry && first.is_done() {
+            let next = markers
+                .take(remote)
+                .finish(machine, &layout, remote, drained);
+            if next.is_some() {
+                machine.automatic(true);
+                auto::more(machine, &layout, remote, next);
+                machine.automatic(false);
+            }
+        }
+        done.push(first);
         // No other remote is asked for a register that went, and nothing is enabled for it. When this command made it,
         // `with_register` does not know that it went.
         still_there(machine, program)?;
@@ -125,18 +150,38 @@ fn all(
 /// Synchronises with one remote. What a purge has left to do there is done first (ARCHITECTURE section 5.6), whether anything
 /// is shared with the remote or not. Only what the user decides about a lost or replaced history comes before it, because
 /// nothing can be published to such a remote.
-pub fn sync(
+pub(super) fn sync(
     machine: &mut impl Machine,
     layout: &Layout,
     remote: &RemoteName,
     asking: &Asking<'_>,
+    origin: Origin,
 ) -> Synced {
     let is_plain = asking.wish == Wish::Plain;
     let mut tried = BTreeSet::new();
     let mut waited = Ok(Vec::new());
-    let mut signatures = Signatures::default();
+    let mut signatures = Signatures {
+        origin,
+        ..Signatures::default()
+    };
+    if !asking.is_dry && origin == Origin::Person {
+        let forgotten = super::stop::begin_again(machine, layout, remote);
+        if let Err(error) = forgotten {
+            let mut done = Synced::new(remote);
+            done.received.problem = Some(advice::of_host(&error, asking.program));
+            return done;
+        }
+    }
     if is_plain {
         waited = removal::finish(machine, layout, remote, &mut tried, &mut signatures, asking);
+        if let Ok(list) = &waited
+            && let Some(Waited::Tried(removed)) = list.last()
+            && removed.done.published == Published::LeftToAnother
+        {
+            let mut done = Synced::new(remote);
+            done.published = Published::LeftToAnother;
+            return done;
+        }
     }
     let released = waited
         .iter()
@@ -154,7 +199,10 @@ pub fn sync(
         true => !asking.is_dry,
         false => done.is_done(),
     };
-    if is_after && let Ok(before) = &mut waited {
+    if is_after
+        && done.published != Published::LeftToAnother
+        && let Ok(before) = &mut waited
+    {
         let signatures = &mut done.signatures;
         match removal::finish(machine, layout, remote, &mut tried, signatures, asking) {
             Ok(more) => before.extend(more),
@@ -165,7 +213,10 @@ pub fn sync(
         Ok(waited) => {
             for one in &waited {
                 if let Waited::Tried(removed) = one {
-                    removed.pass_on(machine, layout, asking, &mut done);
+                    if removed.done.published == Published::LeftToAnother {
+                        done.published = Published::LeftToAnother;
+                    }
+                    removed.pass_on(&mut done);
                 }
                 if let Waited::Not(problem) = one {
                     done.received.problem.get_or_insert(problem.clone());

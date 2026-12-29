@@ -324,7 +324,7 @@ fn key(signing: &Signing, program: &str) -> ToSignWith {
 }
 
 /// Why nothing may be pushed to a remote, whatever was agreed to.
-fn refusal(remote: &RemoteName, place: &Remote) -> Option<String> {
+pub(super) fn refusal(remote: &RemoteName, place: &Remote) -> Option<String> {
     let refused = place.check_push().map_err(|refusal| refusal.to_string());
     let several = check_one_push_url(remote, place).map_err(|several| several.to_string());
     refused.and(several).err()

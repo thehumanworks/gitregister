@@ -47,7 +47,7 @@ fn session(key: &SessionKey) -> Json {
 }
 
 /// Everything that the run sent: what was shared, and what the deletions that waited published and deleted there.
-fn all_sent(done: &Synced) -> Sent {
+pub(super) fn all_sent(done: &Synced) -> Sent {
     let mut sent = done.sent.clone();
     for waited in &done.waited {
         if let Waited::Tried(removed) = waited {

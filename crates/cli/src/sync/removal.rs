@@ -59,8 +59,6 @@ pub struct Removed {
     pub done: Synced,
     /// Why the end could not be noted in the file of the session.
     pub not_noted: Option<String>,
-    /// What is remembered of why it is not finished, unless the receiving half has noted that already.
-    stop: Option<Stop>,
 }
 
 /// What waits for `sync` at a remote.
@@ -98,7 +96,6 @@ pub fn remove(
         was_held: false,
         done: Synced::new(remote),
         not_noted: None,
-        stop: None,
     };
     let run = match run_of(machine, layout, remote, &asked) {
         Ok(run) => run,
@@ -113,19 +110,11 @@ pub fn remove(
     *signatures = std::mem::take(&mut removed.done.signatures);
     if let Err((why, stop)) = ended {
         removed.ending = Ending::Not(why);
-        // The deletion can have ended for a reason of its own after a key that gave no signature, which stays to be remembered.
-        let of_key = signatures.refused.clone();
-        let remembered = match stop.reason {
-            Some(_) => stop.clone(),
-            None => of_key.unwrap_or_else(|| stop.clone()),
-        };
-        // A look that did not come to its end says nothing of the deletion.
-        let is_try = may != May::Look;
+        let is_try = may != May::Look && removed.done.published != Published::LeftToAnother;
         if is_try {
-            run.remember(machine, &remembered);
+            run.remember_after(machine, &stop);
         }
         removed.done.stop(removed.done.published, stop);
-        removed.stop = Some(remembered);
         if is_try {
             note_failure(machine, layout, remote, &mut removed, asking.program);
         }
@@ -208,6 +197,9 @@ pub(super) fn finish(
         };
         let mut removed = remove(machine, layout, remote, &session, may, signatures, asking);
         removed.was_held = !note.held().is_empty();
+        if removed.done.published == Published::LeftToAnother {
+            return Ok(vec![Waited::Tried(Box::new(removed))]);
+        }
         if let Some(problem) = removed.not_noted {
             return Err(problem);
         }
@@ -338,13 +330,7 @@ fn run_of<'a>(
 impl Removed {
     /// Adds to what a sync came to why this is not finished, unless the sync has a problem of its own. That one is the same
     /// then, or has to be solved first.
-    pub(super) fn pass_on(
-        &self,
-        machine: &mut impl Machine,
-        layout: &Layout,
-        asking: &Asking<'_>,
-        done: &mut Synced,
-    ) {
+    pub(super) fn pass_on(&self, done: &mut Synced) {
         if self.ending.is_over() || !done.is_done() {
             return;
         }
@@ -352,13 +338,6 @@ impl Removed {
             .problem
             .clone_from(&self.done.received.problem);
         done.received.words.clone_from(&self.done.received.words);
-        // A sync that finished has forgotten what was remembered before it.
-        let asked = asked(asking);
-        if let Some(stop) = &self.stop
-            && let Ok(run) = run_of(machine, layout, &self.done.received.remote, &asked)
-        {
-            run.remember(machine, stop);
-        }
     }
 }
 
@@ -369,7 +348,7 @@ fn unfinished(published: Published, outcome: Outcome) -> Unfinished {
         Published::KeptMoving => Unfinished::KeptMoving,
         Published::NotSigned => Unfinished::NotSigned,
         Published::Unfit => Unfinished::Unfit,
-        Published::Unreachable => Unfinished::Unreachable,
+        Published::Unreachable | Published::LeftToAnother => Unfinished::Unreachable,
         Published::Done
         | Published::NothingToSend
         | Published::NotSent

@@ -3,6 +3,7 @@
 mod events;
 mod last_failure;
 pub mod recorded;
+mod remotes;
 mod show;
 mod unwritten;
 
@@ -16,6 +17,7 @@ use crate::machine::Machine;
 use crate::output::Answer;
 use crate::place::{StoreState, enter, store_state, there};
 use crate::sync::purging::{self, Notes};
+use crate::sync::{diagnosis, settings::Settings};
 use events::{Bounds, Waiting};
 use last_failure::Failure;
 use recorded::Recorded;
@@ -57,6 +59,7 @@ struct Facts {
     hooked: Vec<&'static str>,
     recorded: Counted,
     waiting: Waiting,
+    remotes: Vec<remotes::Row>,
     /// The deletions of sessions that are not finished.
     purging: Notes,
     /// For how many nanoseconds a drain seems to run, where the filesystem has no locks. Elsewhere nothing says it.
@@ -81,20 +84,35 @@ fn gather(machine: &mut impl Machine, layout: Layout, program: &str) -> Result<F
     let register = layout.register();
     let store = store_state(machine, &layout)?;
     let tried = events::known(drain::tried(machine, &layout));
+    let waiting = events::count(machine, &register, QUEUE, tried.as_ref())?;
+    let purging = purging::all(machine, &layout)?;
+    let settings = Settings::for_status(machine)?;
+    let rows = diagnosis::read(machine, &layout, &settings, &purging)?;
+    let mut remotes: Vec<_> = rows
+        .into_iter()
+        .map(|row| remotes::Row::new(machine, &layout, row, &waiting))
+        .collect();
+    let recorded = match store {
+        StoreState::Absent => Counted::Recorded(Recorded::default()),
+        StoreState::Broken => Counted::Unknown {
+            problem: advice::of_broken_store(&layout, program),
+            is_damaged: true,
+        },
+        StoreState::Present => count(machine, &layout, program, &mut remotes),
+    };
+    if matches!(recorded, Counted::Unknown { .. }) {
+        for row in &mut remotes {
+            row.unknown();
+        }
+    }
     Ok(Facts {
         store,
         paused: there(machine.metadata(&format!("{register}/state/paused")))?.is_some(),
         hooked: hooked(machine),
-        recorded: match store {
-            StoreState::Absent => Counted::Recorded(Recorded::default()),
-            StoreState::Broken => Counted::Unknown {
-                problem: advice::of_broken_store(&layout, program),
-                is_damaged: true,
-            },
-            StoreState::Present => count(machine, &layout, program),
-        },
-        waiting: events::count(machine, &register, QUEUE, tried.as_ref())?,
-        purging: purging::all(machine, &layout)?,
+        recorded,
+        waiting,
+        purging,
+        remotes,
         // Not to know it takes nothing from the rest of the answer.
         draining: drain::running(machine, &layout).unwrap_or(None),
         last_failure: last_failure::read(machine, &register)?,
@@ -110,8 +128,13 @@ fn hooked(host: &mut impl Host) -> Vec<&'static str> {
     hooked.map(|place| place.agent.name()).collect()
 }
 
-fn count(host: &mut impl Host, layout: &Layout, program: &str) -> Counted {
-    match recorded::read(host, layout, recorded::MAX_OPENED) {
+fn count(
+    host: &mut impl Host,
+    layout: &Layout,
+    program: &str,
+    remotes: &mut [remotes::Row],
+) -> Counted {
+    match recorded::read_for(host, layout, recorded::MAX_OPENED, remotes) {
         Ok(recorded) => Counted::Recorded(recorded),
         Err(error) => Counted::Unknown {
             problem: advice::of_unreadable_store(&error, layout, program),

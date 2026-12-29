@@ -2,6 +2,7 @@
 //! an interruption (ARCHITECTURE section 5.5). Each test runs with both Gits where Git decides.
 
 mod answers;
+mod auto;
 mod dry;
 pub(super) mod history;
 mod interrupted;

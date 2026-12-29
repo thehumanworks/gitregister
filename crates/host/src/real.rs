@@ -192,7 +192,21 @@ impl RealHost {
 
     /// How long the command has waited for others. None when no person typed it, so that nobody is told.
     pub fn waits(&mut self) -> Option<&mut Waits> {
-        self.waits.as_mut()
+        if self.environment.automatic.is_some() {
+            None
+        } else {
+            self.waits.as_mut()
+        }
+    }
+
+    /// Gives the children of an automatic sync no opportunity to prompt. The next remote of a
+    /// command that a person typed can be in the foreground again.
+    pub fn automatic(&mut self, enabled: bool) {
+        self.environment.automatic = enabled.then_some(false);
+        if enabled {
+            let read = self.git(Repo::Code, &["config", "--get", "core.sshCommand"], b"");
+            self.environment.automatic = Some(!read.is_ok_and(|answer| answer.status == 0));
+        }
     }
 
     /// Removes everything that gitregister has in the repository. The caller has the lock of the store. What is not there

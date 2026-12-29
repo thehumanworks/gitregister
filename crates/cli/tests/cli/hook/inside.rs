@@ -35,6 +35,17 @@ fn machine(writes: Writes) -> With<FakeHost> {
 }
 
 fn run(machine: &mut With<FakeHost>, arguments: &[&str]) {
+    if arguments.first() == Some(&"pre-push") && machine.host.missing() == 0 {
+        let ask = [
+            "config",
+            "--get-regexp",
+            "-z",
+            r"^(register\..*\.(commits|auto)|remote\..*)$",
+        ];
+        machine
+            .host
+            .expect(Call::git(Repo::Code, &ask, b""), printed(""));
+    }
     let ran = run_on(&[&["hook"], arguments].concat(), machine);
     assert_eq!(
         (ran.status, &*ran.out, &*ran.err),
@@ -416,7 +427,9 @@ fn nothing_depends_on_the_version_of_git() {
             machine.host.write_file_atomic(file, b"one\n").unwrap();
             let ask = ["config", "--get", "--type=bool", "register.trailer"];
             let call = Call::git(Repo::Code, &ask, b"");
-            machine.host.expect(call, printed("true\n"));
+            if arguments[0] == "prepare-commit-msg" {
+                machine.host.expect(call, printed("true\n"));
+            }
             run(&mut machine, &arguments);
             let files = [file, &name(0), "/code/.git/register/log"];
             let files = files.map(|file| machine.host.file(file).map(<[u8]>::to_vec));
@@ -464,6 +477,53 @@ fn a_hook_of_our_own_git_does_nothing() {
             assert_eq!(machine.host.file(&name(0)), None, "{arguments:?}");
             assert_eq!(log(&machine), "", "{arguments:?}");
             assert_eq!(machine.host.spawned.len(), 0, "{arguments:?}");
+        }
+    }
+}
+
+// REQ-SYNC-008, REQ-PRIV-001
+// model: Sharing.EveryPushIsFollowedEverywhere
+// model: Sharing.AWaitingPushIsShownEverywhere
+#[test]
+fn only_one_process_follows_a_push_to_the_commits_remote() {
+    for enabled in [None, Some("false"), Some("true")] {
+        let mut machine = machine(Writes::Kept);
+        let mut config = "remote.origin.url\nPLANTED\0remote.mirror.url\nPLANTED\0remote.off.url\nPLANTED\0register.mirror.commits\norigin\0register.off.commits\nelsewhere\0register.off.auto\ntrue\0".to_string();
+        if let Some(value) = enabled {
+            config.push_str(&format!(
+                "register.mirror.auto\n{value}\0register.origin.auto\n{value}\0"
+            ));
+        }
+        for target in ["origin", "mirror"] {
+            let ask = [
+                "config",
+                "--get-regexp",
+                "-z",
+                r"^(register\..*\.(commits|auto)|remote\..*)$",
+            ];
+            machine
+                .host
+                .expect(Call::git(Repo::Code, &ask, b""), printed(&config));
+            run(&mut machine, &["pre-push", target, "PLANTED"]);
+            assert!(machine.host.unexpected().is_empty());
+            assert_eq!(machine.host.missing(), 0);
+            assert_eq!(
+                machine.host.spawned.len(),
+                usize::from(enabled == Some("true"))
+            );
+            if let Some(args) = machine.host.spawned.first() {
+                assert_eq!(args, &["sync", "--after-push", "origin"]);
+            }
+            let events =
+                [0, 1].map(|n| std::str::from_utf8(machine.host.file(&name(n)).unwrap()).unwrap());
+            for (event, remote) in events.into_iter().zip(["mirror", "origin"]) {
+                assert!(
+                    event.contains(&format!("\"remote\":\"{remote}\"")),
+                    "{event}"
+                );
+                assert!(!event.contains("PLANTED"));
+            }
+            assert_eq!(machine.host.file(&name(2)), None);
         }
     }
 }

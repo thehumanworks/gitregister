@@ -523,6 +523,7 @@ mod tests {
 
     fn pushed() -> Vec<u8> {
         let pushed = Pushed {
+            pusher: None,
             at: Time::new(1).unwrap(),
             remote: RemoteName::new("origin").unwrap(),
         };

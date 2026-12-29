@@ -51,10 +51,20 @@ fn failure(line: &[u8]) -> Option<Failure> {
         let is_word = (1..=MAX_WORD).contains(&word.len()) && word.bytes().all(is_name);
         is_word.then(|| word.to_string())
     };
+    let operation = word()?;
+    let kind = word()?;
+    if operation == "auto-sync"
+        && matches!(
+            kind.as_str(),
+            "done" | "nothing-to-send" | "not-shared" | "left-to-another"
+        )
+    {
+        return None;
+    }
     Some(Failure {
         time,
-        operation: word()?,
-        kind: word()?,
+        operation,
+        kind,
     })
 }
 

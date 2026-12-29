@@ -1,5 +1,4 @@
-//! What the configuration says about sharing: `register.<remote>.share`, `.fetch` and `.commits`. Of `.auto` only that it is
-//! there is read. What it says about signing comes with it, so that a sync starts no Git more for that.
+//! What the configuration says about sharing: `register.<remote>.share`, `.fetch` and `.commits`. Includes the automatic sync after a push. What it says about signing comes with it, so that a sync starts no Git more for that.
 
 use std::collections::BTreeMap;
 
@@ -34,6 +33,10 @@ pub struct OfRemote {
     /// What is shared, which is nothing when the configuration does not say.
     pub level: Result<Level, UnknownLevel>,
     pub fetch: bool,
+    /// Whether share or fetch is configured, even when the value is off.
+    pub configured: bool,
+    /// Whether a push starts a sync for it.
+    pub auto: bool,
     /// The remote whose commits count as published, when one is set. The error is that the value is no name of a remote.
     pub commits: Result<Option<RemoteName>, NoRemoteName>,
 }
@@ -49,6 +52,8 @@ impl Default for OfRemote {
             is_ours: false,
             level: Ok(Level::None),
             fetch: false,
+            configured: false,
+            auto: false,
             commits: Ok(None),
         }
     }
@@ -58,7 +63,21 @@ impl Settings {
     /// Reads them from the configuration of the repository.
     pub fn read(host: &mut impl Host) -> Result<Settings, HostError> {
         let keys = format!("{REMOTES}|{SETTINGS}");
-        let read = ["config", "--get-regexp", "-z", &keys];
+        Self::matching(host, &keys)
+    }
+
+    /// The remote configuration only. No signing identity for status.
+    pub fn for_status(host: &mut impl Host) -> Result<Settings, HostError> {
+        Self::matching(host, r"^register\..*\.(share|fetch|commits)$")
+    }
+
+    /// What pre-push needs, without the settings that can name a person.
+    pub fn for_push(host: &mut impl Host) -> Result<Settings, HostError> {
+        Self::matching(host, r"^(register\..*\.(commits|auto)|remote\..*)$")
+    }
+
+    fn matching(host: &mut impl Host, keys: &str) -> Result<Settings, HostError> {
+        let read = ["config", "--get-regexp", "-z", keys];
         let output = host.git(Repo::Code, &read, b"")?;
         match output.status {
             // 1 is for no such key at all.
@@ -94,7 +113,11 @@ impl Settings {
             }
             remote.is_ours = true;
             let text = value.and_then(|value| std::str::from_utf8(value).ok());
+            remote.configured |= matches!(name, "share" | "fetch");
             match name {
+                "auto" => {
+                    remote.auto = value.is_none_or(|bytes| sign::boolean(bytes) == Some(true))
+                }
                 "share" => remote.level = text.ok_or(UnknownLevel).and_then(Level::parse),
                 "fetch" => remote.fetch = value.is_none_or(is_true),
                 "commits" => {
@@ -114,6 +137,37 @@ impl Settings {
     pub fn of(&self, remote: &RemoteName) -> OfRemote {
         let set = self.remotes.get(remote.as_str());
         set.cloned().unwrap_or_default()
+    }
+
+    /// Every remote with settings for sharing or fetching, even when no longer enabled.
+    pub fn configured(&self) -> impl Iterator<Item = RemoteName> + '_ {
+        self.remotes
+            .iter()
+            .filter(|(_, set)| set.configured)
+            .filter_map(|(name, _)| RemoteName::new(name))
+    }
+
+    /// Whether a push to any remote needs a working hook.
+    pub fn any_auto(&self) -> bool {
+        self.remotes.values().any(|set| set.auto)
+    }
+
+    /// The remotes that use the pushed commits. A named push still leaves its marker if Git reports no settings.
+    pub fn followers(&self, pushed: &RemoteName) -> Vec<RemoteName> {
+        let mut followers = self
+            .remotes
+            .iter()
+            .filter(|(_, set)| set.is_remote)
+            .filter_map(|(name, set)| {
+                let remote = RemoteName::new(name)?;
+                let follows = set.commits.as_ref().ok()?.as_ref().unwrap_or(&remote);
+                (follows == pushed).then_some(remote)
+            })
+            .collect::<Vec<_>>();
+        if !self.remotes.contains_key(pushed.as_str()) {
+            followers.push(pushed.clone());
+        }
+        followers
     }
 
     /// The remotes to fetch from, in the order of their names.

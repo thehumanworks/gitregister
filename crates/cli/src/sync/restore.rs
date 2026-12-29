@@ -344,6 +344,11 @@ impl Run<'_> {
                 return Err(self.refused(refused, pushed));
             }
         }
+        // This restore does not take the new ledger until its next look.
+        if self.lock(machine).is_ok() {
+            self.ledger_taken(machine);
+            let _ = machine.unlock(&self.layout.lock());
+        }
         done.sent.add(of_ledger(going, after));
         done.received.pushed = Some(commit);
         Ok(())
@@ -493,7 +498,13 @@ impl Run<'_> {
         }
         // A purge can have come between, as with every other push of a transcript.
         let sent = brought(&changes, |name| ends.can_have(name));
-        let kept = self.keep_sessions(machine, known, &now, &sent);
+        let kept = self.keep_sessions(
+            machine,
+            known,
+            &now,
+            &sent,
+            done.signatures.origin != super::synced::Origin::Deletion,
+        );
         let kept = kept.map_err(Ended::here)?;
         if !kept.notes.is_empty() {
             done.notes.extend(kept.notes);

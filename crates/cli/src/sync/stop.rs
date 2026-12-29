@@ -1,14 +1,15 @@
 //! Why a remote was not done, in words that end with what to do, and what is remembered about it.
 
+use register_core::event::RemoteName;
 use register_core::ids::Time;
 use register_core::sync::receive::Last;
 use register_core::sync::transport::{Remote, RemoteRef, shown_url};
 use register_core::sync::{Parsed, Places, Reason, RemoteError, words};
 use register_host::transport::{Transport, TransportError, Words};
-use register_host::{HostError, StoreError};
+use register_host::{HostError, Layout, StoreError};
 
 use super::receive::{Asked, Outcome, Run};
-use super::state::Name;
+use super::state::{Files, Name};
 use crate::advice;
 use crate::machine::Machine;
 
@@ -60,6 +61,29 @@ impl Stop {
     }
 }
 
+/// A person asks to try again, before even the first pending deletion of this remote.
+pub(super) fn begin_again(
+    machine: &mut impl Machine,
+    layout: &Layout,
+    remote: &RemoteName,
+) -> Result<(), HostError> {
+    let files = Files::find(machine, layout, remote)?;
+    if files.of_other().is_none() && files.link(machine)?.is_none() {
+        files.remove(machine, Name::Error)?;
+    }
+    Ok(())
+}
+
+/// A weaker failure cannot hide one that takes a different success to disprove (D103).
+fn priority(reason: Reason) -> u8 {
+    match reason {
+        Reason::Unsigned => 3,
+        Reason::Refused => 2,
+        Reason::Invalid | Reason::Replaced | Reason::Missing => 1,
+        Reason::Incomplete => 0,
+    }
+}
+
 impl Run<'_> {
     /// What was remembered about the remote is over, because a person tries it again.
     pub(super) fn forget_error(&self, machine: &mut impl Machine) -> Result<(), Stop> {
@@ -84,15 +108,31 @@ impl Run<'_> {
         }
     }
 
-    /// The remote took a push of a purge, so a refusal that was remembered is over. A `sync` forgets it before it tries. The note
-    /// that cannot be removed stays for the next run.
-    pub(super) fn refusal_is_over(&self, machine: &mut impl Machine) {
-        let error = self.files.read(machine, Name::Error).ok().flatten();
-        let error = error.map(|bytes| RemoteError::parse(&bytes));
-        if let Some(Ok(Parsed::Known(error))) = error
-            && error.reason() == Reason::Refused
+    /// In the hold in which a signature or an accepted push is noted, only a failure of
+    /// that kind (and for that ref) is over. A purge by itself has no last look at pushes
+    /// and therefore may lift neither failure.
+    pub(super) fn proved(
+        &self,
+        machine: &mut impl Machine,
+        now: impl FnOnce(&RemoteError) -> bool,
+    ) {
+        if let Ok(Some(bytes)) = self.files.read(machine, Name::Error)
+            && let Ok(Parsed::Known(error)) = RemoteError::parse(&bytes)
+            && now(&error)
         {
             let _ = self.files.remove(machine, Name::Error);
+        }
+    }
+
+    /// The receiving half and the key note their own failures before releasing the lock.
+    /// A refusal is noted once, here, only if the lock is obtained.
+    pub(super) fn remember_after(&self, machine: &mut impl Machine, stop: &Stop) {
+        if !self.asked.is_dry
+            && !matches!(stop.reason, None | Some(Reason::Unsigned))
+            && self.lock(machine).is_ok()
+        {
+            self.remember(machine, stop);
+            let _ = machine.unlock(&self.layout.lock());
         }
     }
 
@@ -102,6 +142,19 @@ impl Run<'_> {
         let (Some(reason), Ok(at)) = (stop.reason, self.now(machine)) else {
             return;
         };
+        if reason != Reason::Unsigned {
+            let Ok(last) = self.files.read(machine, Name::Error) else {
+                return;
+            };
+            if let Some(bytes) = last {
+                let Ok(Parsed::Known(old)) = RemoteError::parse(&bytes) else {
+                    return;
+                };
+                if reason == Reason::Incomplete || priority(old.reason()) > priority(reason) {
+                    return;
+                }
+            }
+        }
         let mut error = RemoteError::new(at, reason).about(stop.about.clone());
         if let Some(url) = &stop.url {
             error = error.at_url(url);

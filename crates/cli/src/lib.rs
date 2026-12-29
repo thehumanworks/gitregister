@@ -107,7 +107,9 @@ pub fn runs_in_background(arguments: &[OsString]) -> bool {
         let action = request.command.map(|command| command.action);
         action == Some(Action::Drain) && !request.has(&HELP) && !request.has(&table::VERSION)
     };
-    hook::call(arguments).is_some() || parse(COMMANDS, arguments).as_ref().is_ok_and(is_drain)
+    hook::call(arguments).is_some()
+        || sync::auto::call(arguments).is_some()
+        || parse(COMMANDS, arguments).as_ref().is_ok_and(is_drain)
 }
 
 /// Runs a command and gives the exit status. `open` gives the machine as seen from the working directory, after going
@@ -120,6 +122,12 @@ pub fn run<M: Machine>(
 ) -> u8 {
     if let Some(call) = hook::call(start.arguments) {
         hook::run(&call, open);
+        return Status::Done as u8;
+    }
+    if let Some(call) = sync::auto::call(start.arguments) {
+        if let Ok(mut machine) = open(&[]) {
+            sync::auto::after_push(&mut machine, call);
+        }
         return Status::Done as u8;
     }
     let program = name_of(start.called);
@@ -379,9 +387,7 @@ fn answer<M: Machine>(
                 accept: request.has(&table::ACCEPT),
                 restore: request.has(&table::RESTORE),
             };
-            up_to_date(machine, program, false, |machine, _| {
-                sync::command::run(machine, &asked, Limits::default(), program)
-            })
+            sync::command::run(machine, &asked, Limits::default(), program)
         }),
         Action::Forge => with_register(machine(), program, |machine| match forge_asked(request) {
             Ok(OfForge::Sync(asked)) => up_to_date(machine, program, true, |machine, _| {

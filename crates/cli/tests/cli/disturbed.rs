@@ -126,6 +126,8 @@ pub struct Disturbed {
     pub after_read: Option<OnPath>,
     /// Whether the command may write to the log and move files, as only the drain does.
     pub drains: bool,
+    /// Whether a round of automatic sync may append its summary.
+    pub auto_log: bool,
     /// A word of a command of Git that is always refused.
     pub refuses: Option<&'static str>,
     /// What another program does before the first of them.
@@ -236,6 +238,7 @@ impl Disturbed {
             is_full: false,
             after_read: None,
             drains: false,
+            auto_log: false,
             refuses: None,
             before_refusal: None,
             answers: None,
@@ -606,7 +609,9 @@ impl Host for &mut Disturbed {
     }
 
     fn write_file_atomic(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {
-        assert!(!self.drains, "waited for the disk with {path}");
+        // The second sync can run a drain of its own. Its remote state is still durable.
+        let state = self.auto_log && path.contains("/state/remotes/");
+        assert!(!self.drains || state, "waited for the disk with {path}");
         if self.unwritten.is_some_and(|part| path.contains(part)) {
             return failed("write", path);
         }
@@ -690,7 +695,10 @@ impl Host for &mut Disturbed {
         // A file that is made to see whether a directory takes one, and removed at once, needs no sync. In the store it is empty.
         let is_empty = line.is_empty() || path.contains("/register/signing/");
         let is_probe = path.ends_with("/tmp_gitregister") && is_empty;
-        assert!(self.drains || is_probe, "wrote to {path}");
+        let auto = self.auto_log
+            && path.ends_with("/log")
+            && line.split(|b| *b == b' ').nth(1) == Some(b"auto-sync");
+        assert!(self.drains || is_probe || auto, "wrote to {path}");
         self.changes.push(self.calls + 1);
         self.whole(|host| host.append(path, line))
     }

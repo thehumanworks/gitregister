@@ -112,6 +112,16 @@ impl Hooks {
         )))
     }
 
+    /// Whether a push starts our hook in the directory and settings Git actually uses.
+    pub fn has_pre_push(&self) -> bool {
+        self.git.as_ref().is_ok_and(|state| {
+            Hook::ALL
+                .into_iter()
+                .enumerate()
+                .any(|(i, hook)| hook == Hook::PrePush && in_effect(state, i, hook).0.is())
+        })
+    }
+
     /// The outcomes, in the order of the names of the checks.
     pub fn checks(&self, program: &str) -> Vec<Outcome> {
         let mut outcomes = vec![self.git(program), self.program(program)];

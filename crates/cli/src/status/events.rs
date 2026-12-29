@@ -1,5 +1,7 @@
 //! The events that wait in `events/` (FORMATS section 6): counted by their names, and by what they are about.
 
+use std::collections::BTreeSet;
+
 use register_core::drain::{Parsed as State, Tried};
 use register_core::event::{self, Body, EventName, Parsed};
 use register_host::{EntryKind, Host, HostError};
@@ -8,9 +10,10 @@ use register_kernel::limits::MAX_CANONICAL_BYTES;
 use super::{Count, unwritten};
 
 /// What waits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Waiting {
     pub events: Count,
+    pub pushed: BTreeSet<String>,
     /// Those that were given up, in `events/failed`.
     pub failed: Count,
     /// Entries of both directories that are no events.
@@ -50,6 +53,7 @@ pub fn count(
     let events = of_directory(host, &directory, bounds.entries)?;
     let failed = of_directory(host, &format!("{directory}/failed"), bounds.entries)?;
     let mut waiting = Waiting {
+        pushed: BTreeSet::new(),
         events: events.count(events.names.len()),
         failed: failed.count(failed.names.len()),
         others: Count {
@@ -81,8 +85,10 @@ pub fn count(
                             &mut waiting.commits
                         }
                         Body::Rewrite(_) => &mut waiting.rewrites,
-                        // No drain does anything with it yet.
-                        Body::Pushed(_) => continue,
+                        Body::Pushed(push) => {
+                            waiting.pushed.insert(push.remote.as_str().to_string());
+                            continue;
+                        }
                     },
                     // It is of a newer version or damaged, and the next drain says so. It counts as an event and no more.
                     Ok(Parsed::Newer) | Err(_) => continue,

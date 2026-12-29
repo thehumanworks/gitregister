@@ -164,20 +164,6 @@ impl Run<'_> {
         changes: &[Change],
         rests: Rests<'_>,
     ) -> Result<Ends, NotPushed> {
-        let pushed = self.push_twice(machine, changes, rests)?;
-        let is_taken = |change: &Change| pushed.ends.get(change.name()) == Some(&End::Taken);
-        if matches!(rests, Rests::Removal(_)) && changes.iter().all(is_taken) {
-            self.refusal_is_over(machine);
-        }
-        Ok(pushed)
-    }
-
-    fn push_twice(
-        &self,
-        machine: &mut impl Machine,
-        changes: &[Change],
-        rests: Rests<'_>,
-    ) -> Result<Ends, NotPushed> {
         let first = self.push_once(machine, changes.to_vec(), rests)?;
         let mut unclear = BTreeSet::new();
         let mut all = Ends {
@@ -394,11 +380,21 @@ impl Run<'_> {
         known: Option<&CommitId>,
         now: &BTreeMap<SessionId, Option<CommitId>>,
         sent: &BTreeMap<SessionId, CommitId>,
+        from_sync_push: bool,
     ) -> Result<Kept, Stop> {
         if (now.is_empty() && sent.is_empty()) || self.asked.is_dry {
             return Ok(Kept::default());
         }
         let lock = self.lock(machine)?;
+        if from_sync_push && !now.is_empty() {
+            self.proved(machine, |error| {
+                error.reason() == Reason::Refused
+                    && error
+                        .name()
+                        .and_then(RemoteRef::session_id)
+                        .is_some_and(|id| now.contains_key(&id))
+            });
+        }
         let kept = self.keep_locked(machine, known, now, sent, lock);
         let _ = machine.unlock(&self.layout.lock());
         kept

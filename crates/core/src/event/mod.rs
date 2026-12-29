@@ -56,6 +56,8 @@ pub struct Session {
 pub struct Pushed {
     pub at: Time,
     pub remote: RemoteName,
+    /// The pushing Git, if the hook could identify it (ARCHITECTURE section 5.5).
+    pub pusher: Option<std::num::NonZeroU32>,
 }
 
 /// What an event says.
@@ -193,6 +195,14 @@ pub fn parse(bytes: &[u8]) -> Result<Parsed, EventError> {
         ("pushed", 1) => Body::Pushed(Pushed {
             at: at()?,
             remote: field(&value, "remote", |name| RemoteName::new(name.as_str()?))?,
+            pusher: value
+                .get("pusher")
+                .map(|_| {
+                    field(&value, "pusher", |id| {
+                        std::num::NonZeroU32::new(u32::try_from(id.as_u64()?).ok()?)
+                    })
+                })
+                .transpose()?,
         }),
         _ => return Ok(Parsed::Newer),
     };
@@ -291,7 +301,11 @@ fn to_value(body: &Body) -> Value {
         }
         Body::Pushed(pushed) => {
             let remote = text(pushed.remote.as_str());
-            ("pushed", pushed.at, vec![("remote", remote)])
+            let mut fields = vec![("remote", remote)];
+            if let Some(id) = pushed.pusher {
+                fields.push(("pusher", Value::Int(u64::from(id.get()))));
+            }
+            ("pushed", pushed.at, fields)
         }
     };
     let envelope = [

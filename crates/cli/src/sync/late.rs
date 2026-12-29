@@ -45,7 +45,7 @@ impl Run<'_> {
             return not_pushed.ended;
         }
         let sent = brought(changes, |_| true);
-        match self.keep_sessions(machine, known, &BTreeMap::new(), &sent) {
+        match self.keep_sessions(machine, known, &BTreeMap::new(), &sent, false) {
             Ok(kept) if kept.notes.is_empty() => not_pushed.ended,
             Ok(kept) => {
                 done.notes.extend(kept.notes);

@@ -55,6 +55,7 @@ fn examples() -> [(&'static str, Body); 4] {
         is_outside: false,
     };
     let pushed = Pushed {
+        pusher: None,
         at: at(),
         remote: RemoteName::new("origin").unwrap(),
     };
@@ -434,5 +435,28 @@ fn names_sort_as_bytes_by_time_then_process_then_counter() {
     for pair in names.windows(2) {
         assert!(pair[0] < pair[1]);
         assert!(pair[0].to_string().as_bytes() < pair[1].to_string().as_bytes());
+    }
+}
+
+// REQ-SYNC-008. A marker written before the upgrade has no process, one written now may have it.
+#[test]
+fn a_pusher_is_a_positive_process_id() {
+    for (id, valid) in [
+        ("1", true),
+        ("4294967295", true),
+        ("0", false),
+        ("4294967296", false),
+        ("\"12\"", false),
+        ("null", false),
+    ] {
+        let text = PUSHED.replace("\"remote\"", &format!("\"pusher\":{id},\"remote\""));
+        if valid {
+            let Ok(Parsed::Known(event)) = parse(text.as_bytes()) else {
+                panic!("{text}")
+            };
+            assert_eq!(event.encode(), text.as_bytes());
+        } else {
+            assert_eq!(parse(text.as_bytes()), Err(EventError::BadField("pusher")));
+        }
     }
 }

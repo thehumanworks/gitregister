@@ -460,6 +460,13 @@ impl Run<'_> {
         written.map_err(|error| self.of_host(error))
     }
 
+    pub(super) fn ledger_taken(&self, machine: &mut impl Machine) {
+        self.proved(machine, |error| {
+            error.reason() == register_core::sync::Reason::Refused
+                && error.name() == Some(&RemoteRef::ledger())
+        });
+    }
+
     /// Step 4 for a commit that this clone made and the remote took in the place of `before`, with the ledger in it.
     pub(super) fn take_pushed(
         &self,
@@ -467,8 +474,12 @@ impl Run<'_> {
         before: Option<&CommitId>,
         commit: &CommitId,
         ledger: Ledger,
+        origin: super::synced::Origin,
     ) -> Result<(), Stop> {
         let lock = self.lock(machine)?;
+        if origin != super::synced::Origin::Deletion {
+            self.ledger_taken(machine);
+        }
         let take = || {
             let known = self.known(machine)?;
             if !is_as_left(before, known.trusted().as_ref(), known.kept.as_ref()) {

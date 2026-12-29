@@ -31,6 +31,17 @@ fn pushed(remote: &str) -> String {
     format!("{{\"remote\":\"{remote}\",\"t\":\"pushed\",\"v\":1}}")
 }
 
+// REQ-SYNC-008. A real push gives the hook a Git to name.
+fn by_git(events: &[Event]) {
+    let [one] = events else { panic!("{events:?}") };
+    let Body::Pushed(push) = one.body() else {
+        panic!("{one:?}")
+    };
+    let id = push.pusher.unwrap();
+    let expected = pushed("origin").replacen('{', &format!("{{\"pusher\":{id},"), 1);
+    assert_eq!(timeless(events), [expected]);
+}
+
 // REQ-CAPTURE-009, REQ-CAPTURE-001, REQ-CAPTURE-002: the commit, where it was made, and who made it.
 #[test]
 fn a_commit_is_recorded_with_its_markers() {
@@ -133,9 +144,9 @@ fn every_command_of_git_leaves_its_events_and_nothing_else() {
         git(place, &["remote", "add", "origin", "../bare"]);
     }
     twins.git(&["push", "-q", "origin", "main"], &AGENT);
-    assert_eq!(timeless(&wired.take()), [pushed("origin")]);
+    by_git(&wired.take());
     twins.git(&["push", "-q", "origin", "main"], &[]);
-    assert_eq!(timeless(&wired.take()), [pushed("origin")]);
+    by_git(&wired.take());
     twins.git(&["push", "-q", "../bare", "side"], &[]);
     assert_eq!(wired.take(), []);
     assert_eq!(wired.log(), [""; 0]);
@@ -162,7 +173,7 @@ fn a_push_of_many_refs_succeeds() {
     )
     .unwrap();
     wired.git(&["push", "-q", "--tags", "origin"], &[]);
-    assert_eq!(timeless(&wired.take()), [pushed("origin")]);
+    by_git(&wired.take());
     let there = git(wired.fixture.dir.at("bare"), &["for-each-ref"]);
     assert!(there.lines().count() >= 3000);
 }
@@ -391,10 +402,9 @@ fn a_push_of_gitregister_leaves_no_event() {
     let by_hand = wired.git(&["push", "-q", "origin", &branch("one")], &own);
     assert!(by_hand.status.success());
     assert_eq!(wired.events(), []);
-    let expected = [pushed("origin")];
     let of_user = wired.git(&["push", "-q", "origin", &branch("two")], &[]);
     assert!(of_user.status.success());
-    assert_eq!(timeless(&wired.events()), expected);
+    by_git(&wired.events());
     assert_eq!(wired.log(), [""; 0]);
 }
 
@@ -445,6 +455,9 @@ fn a_hook_runs_git_once_or_twice() {
     let find = &format!(
         "-C {code} rev-parse --path-format=absolute --is-bare-repository --show-object-format --git-common-dir --git-dir --show-toplevel"
     );
+    let auto = &format!(
+        r"--git-dir={code}/.git config --get-regexp -z ^(register\..*\.(commits|auto)|remote\..*)$"
+    );
     let find_with_head = &find.replace("--git-dir ", "--git-dir HEAD ");
     let ask = &format!("--git-dir={code}/.git config --get --type=bool register.trailer");
     fs::write(format!("{code}/.git/COMMIT_EDITMSG"), "one\n").unwrap();
@@ -460,7 +473,7 @@ fn a_hook_runs_git_once_or_twice() {
     let cases: [Case; 14] = [
         (&["post-commit"], &AGENT, b"", &[find_with_head]),
         (&["post-rewrite", "amend"], &[], &pair, &[find]),
-        (&["pre-push", "origin", "../bare"], &[], b"", &[find]),
+        (&["pre-push", "origin", "../bare"], &[], b"", &[find, auto]),
         (&["pre-push", "../bare", "../bare"], &[], b"", &[]),
         (&message, &agent, b"", &[find, ask]),
         (&message, &quiet, b"", &[]),

@@ -1071,3 +1071,53 @@ fn a_fact_that_cannot_be_read_is_a_failure() {
         expect(&ran, name, "fail", &found, Some(fix));
     }
 }
+
+// REQ-QUERY-009, REQ-LEDGER-004, REQ-SYNC-008, REQ-INST-003
+#[test]
+fn remote_problems_name_the_next_command() {
+    use crate::sync::Two;
+    let two = Two::new(gits()[0].clone());
+    let a = &two.a;
+    let set = |k: &str, v: &str| {
+        git(&a.code, &["config", k, v]);
+    };
+    let doctor = || a.run(&["doctor"]).out;
+    let says = |found: &str, fix: &str| {
+        let words = doctor();
+        assert!(
+            words.contains(found) && words.contains(fix),
+            "{found}, {fix}: {words}"
+        );
+        assert!(!words.contains("PLANTED"));
+    };
+    set("register.origin.share", "ledger");
+    says("origin", "gitregister share origin");
+    a.ok(&["share", "origin", "ledger"]);
+    set(
+        "remote.origin.url",
+        "https://person:PLANTED@invalid.example/where",
+    );
+    says("URL", "gitregister share origin");
+    set("remote.origin.mirror", "true");
+    says("mirror", "git config");
+    set("register.origin.auto", "true");
+    says("pre-push", "gitregister init");
+    set("core.hooksPath", a.dir.at("nothing").as_str());
+    says("pre-push", "gitregister init");
+    set("register.sign", "true");
+    set("gpg.format", "ssh");
+    set("user.signingkey", "");
+    says("signingkey", "git config");
+    for (name, next) in [
+        ("trusted", "sync --accept origin"),
+        ("error", "sync origin"),
+    ] {
+        let path = format!("{}/state/remotes/origin/{name}", a.register());
+        fs::write(&path, b"PLANTED").unwrap();
+        says(name, next);
+        fs::remove_file(path).unwrap();
+    }
+    let path = format!("{}/state/purging/{}", a.register(), "a".repeat(64));
+    write(&path, b"PLANTED");
+    says("purging", "gitregister");
+}

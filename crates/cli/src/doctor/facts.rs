@@ -1,6 +1,8 @@
 //! Finding out the facts for the checks. Nothing is written to the store. For one question to Git there is a directory with links
 //! beside it for a moment.
 
+mod remotes;
+
 use std::collections::BTreeSet;
 
 use register_core::sync::sign::{Required, SETTINGS, Settings};
@@ -37,6 +39,7 @@ struct Inside {
     no_sign: Option<NoSign>,
     binary: BinaryFact,
     hooks: Hooks,
+    remotes: remotes::Remotes,
     /// A setting about signing that is no boolean, if there is one, and the file that has it, if Git names one.
     signing: Option<(&'static str, Option<String>)>,
     /// None without a store that can be read.
@@ -128,6 +131,9 @@ impl Facts {
             .and_then(|inside| inside.signing.as_ref());
         let signing = signing.map(|(key, file)| checks::signing(key, file.as_deref()));
         checks.extend(signing.map(|outcome| check((SIGNING, outcome))));
+        if let Some(inside) = &self.inside {
+            checks.extend(inside.remotes.checks(&inside.hooks, program));
+        }
         checks
     }
 }
@@ -153,6 +159,7 @@ fn inside(host: &mut impl Machine, layout: &Layout, program: &str) -> Inside {
             binary: binary(host),
             hooks: Hooks::look(host, layout),
             signing: signing(host),
+            remotes: remotes::Remotes::default(),
             content: None,
         };
     }
@@ -194,6 +201,7 @@ fn inside(host: &mut impl Machine, layout: &Layout, program: &str) -> Inside {
         binary: binary(host),
         hooks: Hooks::look(host, layout),
         signing: signing(host),
+        remotes: remotes::Remotes::look(host, layout),
         content,
     }
 }

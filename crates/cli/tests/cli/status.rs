@@ -620,7 +620,7 @@ fn a_commit_that_waits_for_a_state_file_is_told() {
 
 // REQ-QUERY-009: the whole of what is asked when nothing was recorded yet.
 #[test]
-fn an_empty_register_costs_one_question() {
+fn an_empty_register_costs_one_question_per_repository() {
     let mut host = FakeHost::new();
     let store = "/code/.git/register/store.git";
     host.write_file_atomic(&format!("{store}/HEAD"), b"ref: refs/heads/main\n")
@@ -630,6 +630,13 @@ fn an_empty_register_costs_one_question() {
         "--format=%(objectname) %(objecttype)",
         "refs/register/ledge[r]",
     ];
+    let config = [
+        "config",
+        "--get-regexp",
+        "-z",
+        r"^register\..*\.(share|fetch|commits)$",
+    ];
+    host.expect(Call::git(Repo::Code, &config, b""), printed(""));
     host.expect(Call::git(Repo::Store, &args, b""), printed(""));
     let mut machine = fake(host, Ok(layout()));
     let ran = run_on(&["status"], &mut machine);

@@ -81,6 +81,8 @@ pub enum Mode {
 pub(crate) struct Environment {
     given: BTreeMap<OsString, OsString>,
     mode: Mode,
+    /// Some for an automatic round, true if it should supply its own SSH command.
+    pub(crate) automatic: Option<bool>,
 }
 
 impl Environment {
@@ -88,6 +90,7 @@ impl Environment {
         Environment {
             given: given.into_iter().collect(),
             mode,
+            automatic: None,
         }
     }
 
@@ -243,7 +246,16 @@ impl Environment {
             .envs(self.given.iter().filter(|(name, _)| kept(name)))
             .env("GIT_NO_REPLACE_OBJECTS", "1")
             .env("GIT_NO_LAZY_FETCH", "1");
-        if self.mode == Mode::Background {
+        if let Some(batch) = self.automatic {
+            command
+                .env("GIT_ASKPASS", "false")
+                .env("SSH_ASKPASS", "false")
+                .env("GCM_INTERACTIVE", "never");
+            if batch && self.get("GIT_SSH").is_none() && self.get("GIT_SSH_COMMAND").is_none() {
+                command.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
+            }
+        }
+        if self.mode == Mode::Background || self.automatic.is_some() {
             command.env("GIT_TERMINAL_PROMPT", "0");
         }
     }

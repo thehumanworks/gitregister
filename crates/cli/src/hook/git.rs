@@ -10,6 +10,7 @@ use register_host::log::Kind;
 
 use super::{Hook, Problem, markers, within, wrong_call};
 use crate::machine::Machine;
+use crate::sync::settings::Settings;
 
 /// How many pairs are held at once: those of one event.
 const MAX_PAIRS: usize = 256;
@@ -92,7 +93,26 @@ pub fn pre_push(machine: &mut impl Machine, arguments: &[OsString]) {
     };
     within(machine, OPERATION, None, false, |hook| {
         let at = hook.at()?;
-        hook.record(Body::Pushed(Pushed { at, remote }))
+        let settings = Settings::for_push(hook.machine)?;
+        let followers = settings.followers(&remote);
+        if followers.is_empty() {
+            return Ok(());
+        }
+        let pusher = register_host::pushing::pusher();
+        let auto = followers.iter().any(|name| settings.of(name).auto);
+        let events = followers
+            .into_iter()
+            .map(|remote| super::event_of(Body::Pushed(Pushed { at, remote, pusher })));
+        hook.queue(events.collect::<Result<_, _>>()?)?;
+        if auto {
+            let mut args = vec!["sync", "--after-push", remote.as_str()];
+            let id = pusher.map(|pid| pid.to_string());
+            if let Some(id) = id.as_deref() {
+                args.extend(["--pid", id]);
+            }
+            hook.machine.spawn_detached(&args)?;
+        }
+        Ok(())
     });
 }
 
