@@ -76,9 +76,25 @@ I ran each of these five seeds against the shared pre-watch build of register-co
 
 Exclusive publication assumes consistent lock support, atomic rename from a directory and visibility of listings. Mixed lock support on different machines and network filesystem behavior are unverified. A turn older than an hour can be repeated. Perpetual simultaneous starts or clocks more than an hour apart can prevent progress until somebody runs alone. No D41 hybrid writer is added for an unreleased format. D87 explicitly keeps a local working-state file if an open agent reports after purge. The tombstone still forbids using its transcript. A lost state write and a simultaneous unreadable transcript can delay evidence under D88.
 
+### Additional probe on 968ac68
+
+The fresh register-core library was written at 17:58:58 UTC. I built a standalone observer with pinned rustc against it, leaving the generators, sizes and assertions intact. A read-only round callback recorded the queued names, counts and links. I compared the ledger's actual commit/session pairs and direct link kinds, evidence and times. The existing `World::links()` text does not include the commit or the origin.
+
+| Seed and size | One continuous lock | A turn after every round |
+| --- | --- | --- |
+| 4948, 29 | Pass | Pass |
+| 45264, 25 | Six rewritten records, including B1 as the amend origin on A0 for codex:three | Eight rewritten records. B1 is omitted. Three A2 rebase origins on A0 are added for claude-code:one, its child and codex:three |
+| 62185, 26 | Event 24 has one failure | Event 24 has none |
+| 109063, 24 | Event 21 has one failure | Event 21 has none |
+| 177033, 34 | Events 16 and 31 have one and zero failures | Events 16 and 31 have two and one failures |
+
+For every seed both schedules agree on snapshot sets, set-aside names, queue contents, actual commit/session pairs and all direct links. On clones of each outcome I restored store and session-state writes and ran one more ordinary drain. Those equalities still held. The noted differences persisted. This extra turn did not remove unrelated faults. Counts can therefore differ going into a future third try.
+
+In 45264 the first event is a rebase with pairs B1→B1 and A2→A2. It leaves in the first round. Events 3, 15 and 24 include the cycle A2→B1→A0→A2. B1 is absent and there is no reflog. The in-memory replacement set knows in round two that the first pair named B1 as a real origin. A new turn loses it. The difference in the ledger's origins is real. The single successful rebase in the original Squash model does not cover this case.
+
 ## Needs a decision
 
-None beyond the documented limits and the integration checks above.
+Resolve the cyclic origin difference and confirm the treatment of held versus attempted rewrites before calling the expanded properties complete.
 
 ## Out-of-scope observations
 
