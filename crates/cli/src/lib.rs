@@ -18,6 +18,7 @@
 mod advice;
 mod antigravity;
 mod blame;
+mod check;
 mod code;
 mod config;
 mod content;
@@ -195,6 +196,15 @@ fn answer<M: Machine>(
                 needs_signatures: request.has(&table::REQUIRE_SIGNED),
             };
             verify::run(machine, &asked, program)
+        }),
+        Action::Check => with_register(machine(), program, |machine| {
+            let asked = check::Asked {
+                range: range(request),
+                policies: texts(request.values(&table::POLICY)),
+                fetch: request.has(&table::FETCH),
+                as_json: request.has(&JSON),
+            };
+            check::run(machine, &asked, program)
         }),
         Action::Repair => with_register(machine(), program, |machine| {
             repair::run(machine, request.has(&table::NOTHING_RUNNING), program)

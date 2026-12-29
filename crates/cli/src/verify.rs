@@ -18,6 +18,7 @@ use crate::machine::Machine;
 use crate::output::Answer;
 use crate::place::enter_store;
 use signatures::Looked;
+pub(crate) use signatures::histories;
 
 /// What the person asks for.
 pub struct Asked {

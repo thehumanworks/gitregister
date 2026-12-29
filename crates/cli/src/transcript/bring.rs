@@ -68,17 +68,36 @@ struct Known {
     ledger: Ledger,
 }
 
-const NO_REF: &str = "no such ref.";
+/// What a remote said, kept apart from its words so a policy can use it.
+pub(super) enum Reply {
+    Kept(&'static str),
+    NoRef,
+    Purged,
+    Refused(Refused),
+    Failed(String),
+}
+
+impl Reply {
+    pub fn words(self) -> String {
+        match self {
+            Reply::Kept(words) => words.to_string(),
+            Reply::NoRef => "no such ref.".to_string(),
+            Reply::Purged => "the session was purged.".to_string(),
+            Reply::Refused(why) => format!("refused ({}).", why.as_str()),
+            Reply::Failed(words) => words,
+        }
+    }
+}
 
 impl Bringing<'_> {
-    /// Asks one remote for the session. Gives what the remote answered, for the case that the clone still lacks something, in words
-    /// of gitregister alone, or none when nothing was fetched because the file system has no locks. The error is about this
+    /// Asks one remote for the session. Gives what the remote answered, for the case that the clone still lacks something, or
+    /// none when nothing was fetched because the file system has no locks. The error is about this
     /// clone, and no other remote would change it.
     pub(super) fn bring(
         &self,
         machine: &mut impl Machine,
         told: &mut Told,
-    ) -> Result<Option<String>, String> {
+    ) -> Result<Option<Reply>, String> {
         let asked = Asked {
             accept: false,
             with_heads: false,
@@ -90,10 +109,10 @@ impl Bringing<'_> {
         };
         let steps = match Steps::begin(machine, self.layout, self.remote, &asked) {
             Ok(steps) => steps,
-            Err(stop) => return Ok(Some(told.failed(of_stop(stop)))),
+            Err(stop) => return Ok(Some(Reply::Failed(told.failed(of_stop(stop))))),
         };
         let Some(name) = RemoteRef::session(self.session.id()) else {
-            return Ok(Some(NO_REF.to_string()));
+            return Ok(Some(Reply::NoRef));
         };
         let mut undescribed = None;
         for _ in 0..TRIES {
@@ -103,7 +122,7 @@ impl Bringing<'_> {
             told.ended(self.remote, left, self.program);
             let first = match looked {
                 Ok(looked) => looked,
-                Err(stop) => return Ok(Some(told.failed(of_stop(stop)))),
+                Err(stop) => return Ok(Some(Reply::Failed(told.failed(of_stop(stop))))),
             };
             let lock = take_lock(machine, self.layout, self.program)?;
             let holding = Holding {
@@ -121,18 +140,18 @@ impl Bringing<'_> {
             };
             undescribed = None;
             match held? {
-                Held::Kept { words, .. } => return Ok(Some(words.to_string())),
-                Held::NoRef => return Ok(Some(NO_REF.to_string())),
-                Held::Purged => return Ok(Some("the session was purged.".to_string())),
+                Held::Kept { words, .. } => return Ok(Some(Reply::Kept(words))),
+                Held::NoRef => return Ok(Some(Reply::NoRef)),
+                Held::Purged => return Ok(Some(Reply::Purged)),
                 Held::Moved => {}
                 Held::NotDescribed(look, why) => undescribed = Some((look, why)),
-                Held::Refused(why) => return Ok(Some(refusal(why))),
-                Held::Failed(failure) => return Ok(Some(told.failed(failure))),
+                Held::Refused(why) => return Ok(Some(Reply::Refused(why))),
+                Held::Failed(failure) => return Ok(Some(Reply::Failed(told.failed(failure)))),
             }
         }
-        Ok(Some(format!(
+        Ok(Some(Reply::Failed(format!(
             "it was changed by others at each of {TRIES} tries. Run the command again."
-        )))
+        ))))
     }
 
     /// What follows the first look, in one hold of the lock. A merge that was cut since the look is ended, the ledger of the look is
@@ -390,8 +409,4 @@ fn look_of(looked: &Looked, name: &RemoteRef) -> Option<Look> {
         ledger: looked.seen.at(&RemoteRef::ledger()).cloned(),
         session: looked.seen.at(name)?.clone(),
     })
-}
-
-fn refusal(why: Refused) -> String {
-    format!("refused ({}).", why.as_str())
 }

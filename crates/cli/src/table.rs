@@ -9,6 +9,7 @@ pub enum Action {
     Status,
     Doctor,
     Verify,
+    Check,
     Repair,
     Import,
     Scan,
@@ -352,7 +353,18 @@ pub const KIND: Opt = Opt {
     summary: "Only entries of this kind: prompt, tool or response",
 };
 
-/// Lets `transcript` use the network, which nothing else does for a transcript.
+/// A policy to check across a range.
+pub const POLICY: Opt = Opt {
+    name: "--policy",
+    value: Some(Place {
+        name: "name",
+        kind: Kind::Text,
+    }),
+    repeats: true,
+    summary: "Require linked, transcripts or signed (repeatable)",
+};
+
+/// Lets a command use the network for a transcript.
 pub const FETCH: Opt = Opt {
     name: "--fetch",
     value: None,
@@ -930,6 +942,26 @@ pub const COMMANDS: &[Command] = &[
             "A commit that was published cannot be signed afterwards. When your team began to sign later, name the last commit from before that in register.<remote>.signedFrom, with 'git config --local': no signature is asked for on it and on those before it, and the line says how many these are.",
             "The exit status is 0 when nothing failed, 1 when something did, and 2 when the check could not be made.",
             "It looks at what came since the last check that found nothing wrong, and each line says so. The first check and --full look at everything, so --full also finds damage to what is older. Nothing changes but the note about the last good check.",
+        ],
+    },
+    Command {
+        name: "check",
+        action: Action::Check,
+        purpose: Purpose::Checking,
+        is_daily: false,
+        summary: "Check a range against one or more policies",
+        positionals: &[Positional {
+            required: true,
+            ..RANGE
+        }],
+        options: &[POLICY, FETCH],
+        json: true,
+        help: &[
+            "Give --policy at least once. For example, '{program} check --policy linked --policy transcripts main..HEAD'. In a pipeline run '{program} fetch <remote>' first.",
+            "linked requires a recorded link for every session named by an Agent-Session line and every commit marked by an agent address. Add addresses with register.check.agent.",
+            "transcripts checks every current snapshot of each linked session against the ledger. Only --fetch asks remotes for missing transcripts.",
+            "signed checks the whole published history of each remote ledger held here, with your keys and trust. As in verify, a register.<remote>.signedFrom set here leaves out that commit and its ancestors.",
+            "The exit status is 1 for any violation, otherwise 2 if a policy could not be checked, otherwise 0.",
         ],
     },
     Command {

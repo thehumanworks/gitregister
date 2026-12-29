@@ -189,7 +189,7 @@ pub fn read(
     mut depth: Depth<'_>,
 ) -> Result<Answers, StoreError> {
     let answer = |ledger: &Ledger| -> Vec<Sessions> {
-        let answers = commits.iter().map(|Told { commit, said }| {
+        let answers = commits.iter().map(|Told { commit, said, .. }| {
             let pairs = ledger.pairs_of_commit(&commit.id);
             Sessions {
                 answer: commit_sessions(ledger, &commit.id, with_withdrawn),

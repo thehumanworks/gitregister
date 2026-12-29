@@ -67,6 +67,27 @@ pub fn read(host: &mut impl Host) -> Result<Config, ConfigError> {
     from_entries(&entries(host, KEYS)?, |name| host.env(name))
 }
 
+/// The extra addresses that mark an agent commit (FORMATS section 7).
+pub fn agents(host: &mut impl Host) -> Result<Vec<String>, ConfigError> {
+    let key = "register.check.agent";
+    let args = [
+        "config",
+        "--get-regexp",
+        "--show-scope",
+        "-z",
+        r"^register\.check\.agent$",
+    ];
+    let entries = printed(host, &args)?;
+    values_of(key, &entries)
+        .map(|(_, value)| {
+            value
+                .filter(|address| !address.is_empty())
+                .map(str::to_string)
+                .ok_or_else(|| ConfigError::unusable(key, format!("{key} needs an e-mail address")))
+        })
+        .collect()
+}
+
 /// The key that says which forge the host of a remote is.
 pub fn forge_of(remote: &RemoteName) -> String {
     format!("register.{}.forge", remote.as_str())

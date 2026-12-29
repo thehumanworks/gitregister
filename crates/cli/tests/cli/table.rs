@@ -77,6 +77,7 @@ const STATUS_NOWHERE: [(&str, u8); 33] = [
     ("status", 2),
     ("doctor", 1),
     ("verify", 2),
+    ("check", 2),
     ("repair", 2),
     ("redact", 2),
     ("pause", 2),
@@ -120,6 +121,7 @@ fn a_command_is_known_everywhere_or_nowhere() {
             "status",
             "doctor",
             "verify",
+            "check",
             "repair",
             "redact",
             "pause",
@@ -247,7 +249,7 @@ fn the_commands_are_listed_in_two_tiers() {
             ),
             (
                 "Checking",
-                vec!["status", "doctor", "verify", "repair", "redact"]
+                vec!["status", "doctor", "verify", "check", "repair", "redact"]
             ),
             ("Called by hooks only", vec!["hook", "drain"]),
         ]
@@ -510,6 +512,7 @@ fn the_usage_line_shows_the_arguments() {
             "Usage: x status [<options>]",
             "Usage: x doctor [<options>]",
             "Usage: x verify [<options>]",
+            "Usage: x check <range> [<options>]",
             "Usage: x repair [<options>]",
             "Usage: x redact <file> [<options>]",
             "Usage: x pause",

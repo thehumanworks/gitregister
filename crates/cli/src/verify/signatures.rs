@@ -8,7 +8,7 @@ use register_core::sync::sign::{Required, SETTINGS, Settings};
 use register_core::verify::{
     Failing, NotInLedger, Outcome, Reason, Signatures, Unproven, Unsigned, Verified,
 };
-use register_host::{Host, Layout, Store, StoreError};
+use register_host::{Host, Layout, Published, Store, StoreError};
 
 use crate::advice;
 use crate::config::{self, ConfigError, SignedFrom};
@@ -81,35 +81,56 @@ pub fn look<H: Host>(
         Asked::No(reason) => return Ok(Looked::nothing(reason, None)),
         Asked::Unknown(reason, problem) => return Ok(Looked::nothing(reason, Some(problem))),
     };
-    let not_in_ledger = |error: ConfigError| {
-        let error = advice::of_config(&error, program);
-        let problem = format!(
-            "{error} Without the key '{program} verify --require-signed' names the commits that have no signature."
-        );
-        Looked::nothing(Reason::NotInLedger, Some(problem))
+    let checked = match histories(store, &says, earlier)? {
+        Ok(checked) => checked,
+        Err(NotInLedger(remote)) => {
+            let error = advice::of_config(&config::not_in_ledger(&remote), program);
+            let problem = format!(
+                "{error} Without the key '{program} verify --require-signed' names the commits that have no signature."
+            );
+            return Ok(Looked::nothing(Reason::NotInLedger, Some(problem)));
+        }
     };
+    let all = checked.all;
+    Ok(Looked {
+        found: Signatures::of(&all.ledgers, &all.accepted_earlier),
+        published: checked.published,
+        from: checked.from,
+        unsigned: all.unsigned,
+        unknown: None,
+    })
+}
+
+/// The signatures before they are counted for `verify` or judged for `check`.
+pub(crate) struct Histories {
+    pub all: Published,
+    published: BTreeSet<CommitId>,
+    from: BTreeSet<CommitId>,
+}
+
+/// Reads the full history of each remote. Only an incremental `verify` brings an earlier result.
+pub(crate) fn histories(
+    store: &mut Store<'_, impl Host>,
+    says: &SignedFrom,
+    earlier: Option<&Verified>,
+) -> Result<Result<Histories, NotInLedger>, StoreError> {
     let heads = store.published_ledgers()?;
     let mut from = BTreeMap::new();
     for remote in heads.keys() {
         match says.of(remote) {
             Ok(named) => from.extend(named.map(|commit| (remote.clone(), commit))),
-            Err(error) => return Ok(not_in_ledger(error)),
+            Err(_) => return Ok(Err(NotInLedger(remote.clone()))),
         }
     }
     let named: BTreeSet<CommitId> = from.values().cloned().collect();
     let earlier = earlier.filter(|earlier| earlier.signed_from == named);
     let accepted = earlier.map(|earlier| earlier.signed.clone());
-    let all = match store.signatures(&heads, &from, &accepted.unwrap_or_default())? {
-        Ok(all) => all,
-        Err(NotInLedger(remote)) => return Ok(not_in_ledger(config::not_in_ledger(&remote))),
-    };
-    Ok(Looked {
-        found: Signatures::of(&all.ledgers, &all.accepted_earlier),
+    let checked = store.signatures(&heads, &from, &accepted.unwrap_or_default())?;
+    Ok(checked.map(|all| Histories {
+        all,
         published: heads.into_values().flatten().collect(),
         from: named,
-        unsigned: all.unsigned,
-        unknown: None,
-    })
+    }))
 }
 
 impl Looked {

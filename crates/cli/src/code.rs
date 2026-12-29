@@ -53,6 +53,8 @@ pub type Known = shown::Known<Subject>;
 pub struct Told {
     pub commit: Commit,
     pub said: Said,
+    /// The author and committer addresses, only when they mark this commit for `check`.
+    pub agents: [String; 2],
 }
 
 /// The commits that several names name.
@@ -74,6 +76,8 @@ pub struct Code<'m, H> {
     layout: &'m Layout,
     program: &'m str,
     can_fetch: bool,
+    /// When checking agent marks, the extra addresses beside those built in.
+    agents: Option<&'m [String]>,
     /// What Git printed about messages. Each answer takes the place of the one before.
     printed: Vec<u8>,
 }
@@ -91,8 +95,14 @@ impl<'m, H: Host> Code<'m, H> {
             layout,
             program,
             can_fetch,
+            agents: None,
             printed: Vec::new(),
         })
+    }
+
+    /// Asks for agent addresses with the messages, for the policy `linked`.
+    pub fn keep_agents(&mut self, agents: &'m [String]) {
+        self.agents = Some(agents);
     }
 
     /// The machine, for what is not about the user's commits.
@@ -288,7 +298,11 @@ impl<'m, H: Host> Code<'m, H> {
         if let Some(id) = whole {
             let untold = |id, known| {
                 let (commit, said) = (Commit { id, known }, Said::default());
-                Ok(Some(Told { commit, said }))
+                Ok(Some(Told {
+                    commit,
+                    said,
+                    agents: Default::default(),
+                }))
             };
             if self.can_fetch {
                 return untold(id, Known::NotAsked);

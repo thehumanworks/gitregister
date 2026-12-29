@@ -219,7 +219,7 @@ fn decide(
     }
     let (Read::Whole(ledger) | Read::Part(ledger)) = ledger;
     let mut commits = Vec::new();
-    for Told { commit, said } in targets {
+    for Told { commit, said, .. } in targets {
         let candidates = comparison.same_as(&commit.id);
         let statement = match &question.from {
             Some(from) => Statement::Range(from),

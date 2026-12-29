@@ -1,12 +1,13 @@
 //! `transcript --fetch`: a session that only others captured is asked for at the remotes, one after the other (ARCHITECTURE
 //! section 5.5, "A transcript that is not here"). The clone is looked at first, so this runs only when something is missing.
 
+use register_core::check::SnapshotState;
 use register_core::event::RemoteName;
 use register_core::ids::SessionKey;
-use register_core::sync::demand::order;
+use register_core::sync::demand::{Refused, order};
 use register_host::{Layout, LedgerPart, Locked};
 
-use super::bring::Bringing;
+use super::bring::{Bringing, Reply};
 use super::missing::{elsewhere, nobody_asked, not_got, without_locks};
 use super::told::Told;
 use super::{Asked, Lacks, find};
@@ -75,6 +76,17 @@ pub(super) fn fetch(
 ) -> Result<Answer, String> {
     let mut told = Told::default();
     let answer = ask(machine, layout, asked, lacks, &mut told, program);
+    finish(machine, layout, told, answer, program)
+}
+
+/// The diagnostics of the fetch, including any removal it has to finish.
+fn finish(
+    machine: &mut impl Machine,
+    layout: &Layout,
+    told: Told,
+    answer: Result<Answer, String>,
+    program: &str,
+) -> Result<Answer, String> {
     // Nothing more is said of a register that went meanwhile.
     still_there(machine, program)?;
     let mut answer = answer.unwrap_or_else(Answer::failed);
@@ -105,44 +117,123 @@ fn ask(
     program: &str,
 ) -> Result<Answer, String> {
     let session = lacks.session.clone();
-    let remotes = order(remotes(machine, layout, &session, program)?);
-    if remotes.is_empty() {
-        return Ok(nobody_asked(&lacks, program).answer(&session));
-    }
-    let lock = take_lock(machine, layout, program)?;
-    // The system releases it when this program ends, if this fails.
-    let _ = machine.unlock(&layout.lock());
-    if lock == Locked::Unsupported {
-        return Ok(without_locks(&lacks, program).answer(&session));
-    }
-    let config = config::read(machine).map_err(|error| advice::of_config(&error, program))?;
     // A ledger that comes can have another session with the digits that were given.
     let asked = Asked {
         session: session.as_str(),
         ..*asked
     };
+    let done = ask_until(machine, layout, &session, told, program, |machine| {
+        let found = find(machine, layout, &asked, program)?;
+        match found.lacks {
+            Some(still) => {
+                lacks = still;
+                Ok(None)
+            }
+            None => Ok(Some(found.answer)),
+        }
+    })?;
+    let missing = match done {
+        End::Found(answer) => return Ok(answer),
+        End::NoLock => without_locks(&lacks, program),
+        End::Nobody => nobody_asked(&lacks, program),
+        End::Exhausted(_) => not_got(&lacks, &std::mem::take(&mut told.said), program),
+    };
+    Ok(missing.answer(&session))
+}
+
+/// Asks until the session has all the current snapshots that the policy needs. All are checked again afterwards.
+pub(crate) fn for_policy<M: Machine>(
+    machine: &mut M,
+    layout: &Layout,
+    session: &SessionKey,
+    program: &str,
+    complete: impl FnMut(&mut M) -> Result<Option<()>, String>,
+) -> Result<(SnapshotState, Vec<String>), String> {
+    let mut told = Told::default();
+    let result = ask_until(machine, layout, session, &mut told, program, complete);
+    let mut diagnostics = finish(machine, layout, told, Ok(Answer::done(Vec::new())), program)?;
+    if let Some(problem) = diagnostics.problem {
+        return Err(problem);
+    }
+    let state = match result? {
+        End::Exhausted(state) => state,
+        End::Found(()) => SnapshotState::NotHere,
+        End::Nobody => {
+            diagnostics.notes.push(format!(
+                "No remote is enabled for fetch. Run '{program} fetch <remote>' first."
+            ));
+            SnapshotState::RemoteNotReached
+        }
+        End::NoLock => {
+            diagnostics.notes.push(
+                "This file system has no locks, so no transcript can be fetched.".to_string(),
+            );
+            SnapshotState::RemoteNotReached
+        }
+    };
+    Ok((state, diagnostics.notes))
+}
+
+enum End<T> {
+    Found(T),
+    NoLock,
+    Nobody,
+    Exhausted(SnapshotState),
+}
+
+/// The two commands ask the same remotes with the same limits and lock, and differ in what is enough to stop.
+fn ask_until<M: Machine, T>(
+    machine: &mut M,
+    layout: &Layout,
+    session: &SessionKey,
+    told: &mut Told,
+    program: &str,
+    mut found: impl FnMut(&mut M) -> Result<Option<T>, String>,
+) -> Result<End<T>, String> {
+    let remotes = order(remotes(machine, layout, session, program)?);
+    if remotes.is_empty() {
+        return Ok(End::Nobody);
+    }
+    let lock = take_lock(machine, layout, program)?;
+    // The system releases it when this program ends, if this fails.
+    let _ = machine.unlock(&layout.lock());
+    if lock == Locked::Unsupported {
+        return Ok(End::NoLock);
+    }
+    let config = config::read(machine).map_err(|error| advice::of_config(&error, program))?;
+    let mut missing = SnapshotState::NoRemoteHasIt;
     for remote in &remotes {
         let bringing = Bringing {
             layout,
             remote,
-            session: &session,
+            session,
             max_bytes: config.max_bytes as u64,
             program,
         };
         let brought = bringing.bring(machine, told);
         // Nothing more is asked for a register that went meanwhile.
         still_there(machine, program)?;
-        let Some(words) = brought? else {
-            return Ok(without_locks(&lacks, program).answer(&session));
+        let Some(reply) = brought? else {
+            return Ok(End::NoLock);
         };
-        let found = find(machine, layout, &asked, program)?;
-        match found.lacks {
-            Some(still) => lacks = still,
-            None => return Ok(found.answer),
+        if let Some(answer) = found(machine)? {
+            return Ok(End::Found(answer));
         }
-        told.said.push(format!("{}: {words}", remote.as_str()));
+        // A remote that could not be reached might have it. A transcript found damaged is a certain failure.
+        missing = match (&reply, missing) {
+            (_, SnapshotState::Damaged)
+            | (
+                Reply::Refused(
+                    Refused::WrongTranscript | Refused::WrongManifest | Refused::NotASession,
+                ),
+                _,
+            ) => SnapshotState::Damaged,
+            (Reply::Refused(Refused::NewerFormat), _) => SnapshotState::NewerFormat,
+            (Reply::Refused(_) | Reply::Failed(_), _) => SnapshotState::RemoteNotReached,
+            _ => missing,
+        };
+        told.said
+            .push(format!("{}: {}", remote.as_str(), reply.words()));
     }
-    // They are a part of the answer then.
-    let said = std::mem::take(&mut told.said);
-    Ok(not_got(&lacks, &said, program).answer(&session))
+    Ok(End::Exhausted(missing))
 }
