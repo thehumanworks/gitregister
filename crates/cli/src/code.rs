@@ -172,12 +172,14 @@ impl<'m, H: Host> Code<'m, H> {
     ///
     /// A range is one argument, of any form that names commits for Git: `A`, `A..B`, `A..`, `..B`, `A...B`, `^A`, `A^@`,
     /// `A^!`, `A^-`. Each name in it has to lead to a commit.
+    /// Without such a name this asks for the history of the current branch, which can still be empty.
     pub fn range(
         &mut self,
-        range: &str,
+        asked: Option<&str>,
         paths: &[&str],
         limit: usize,
     ) -> Result<Result<Vec<CommitId>, u64>, String> {
+        let range = asked.unwrap_or("HEAD");
         let what = "the commits that change a path cannot be looked for here";
         if let Some(problem) = self.would_fetch(what).filter(|_| !paths.is_empty()) {
             return Err(format!("{problem}, or leave out --path."));
@@ -193,6 +195,9 @@ impl<'m, H: Host> Code<'m, H> {
         let most = format!("--max-count={}", limit.saturating_add(1));
         let options = [&most, "--no-commit-header", ONLY_ID];
         let listed = self.rev_list(&options, range, &names)?;
+        if listed.is_none() && asked.is_none() && self.is_unborn_for(&names)? {
+            return Ok(Ok(Vec::new()));
+        }
         let listed = listed.ok_or_else(|| self.refused(cannot_list(range, has_paths)))?;
         let commits = ids(&listed)?;
         let ends = self.ends(range)?;

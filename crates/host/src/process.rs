@@ -281,6 +281,38 @@ impl Timed {
     }
 }
 
+/// Ends a program started with `process_group(0)` whose status has not been taken, and anything still in
+/// its group. Until that status is taken nobody else can get its number. The shell first has to join that
+/// group (or it fails to start), then signals only its own group, even if it has meanwhile been delayed.
+/// If the shell cannot start or does not answer we can still end the leader.
+pub(crate) fn end_group(leader: Child) {
+    use std::os::unix::process::CommandExt;
+
+    let join = |group| {
+        Command::new("/bin/sh")
+            .process_group(group)
+            .env_clear()
+            .current_dir("/")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .args(["-c", "kill -s KILL 0"])
+            .spawn()
+            .ok()
+    };
+    let mut shell = i32::try_from(leader.id())
+        .ok()
+        .filter(|&id| id > 1)
+        .and_then(join);
+    if let Some(child) = &mut shell {
+        let end = Instant::now() + TIME_TO_END;
+        while matches!(child.try_wait(), Ok(None)) && Instant::now() < end {
+            sleep(Duration::from_millis(1));
+        }
+    }
+    kill_all(std::iter::once(leader).chain(shell));
+}
+
 /// Kills those of the programs that are still at work, and takes their status. One that cannot end is left to the system,
 /// which ends it as soon as it can.
 fn kill_all(children: impl Iterator<Item = Child>) {

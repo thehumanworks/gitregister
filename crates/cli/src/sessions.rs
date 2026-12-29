@@ -105,7 +105,7 @@ fn find(
     if asked.range.is_some() || !asked.paths.is_empty() {
         let range = asked.range.unwrap_or("HEAD");
         let mut code = Code::new(machine, &layout, program)?;
-        let found = code.range(range, asked.paths, MAX_COMMITS)?;
+        let found = code.range(asked.range, asked.paths, MAX_COMMITS)?;
         let found = found.map_err(|count| {
             format!(
                 "'{}' has {} commits, and the sessions of at most {} are looked for. Name a shorter range, such as HEAD~100..HEAD.",

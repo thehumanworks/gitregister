@@ -630,6 +630,15 @@ fn a_name_on_a_branch_without_a_commit() {
                     }
                 }
             };
+            // REQ-QUERY-005. With no range of our own, the history of a path can be empty.
+            let path_alone = || {
+                repo.register(&["sessions", "--path", "f"]).ok();
+                let run = repo.register(&["sessions", "--path", "f", "--json"]);
+                assert!(run.ok().json().at("sessions").items().is_empty());
+                repo.register(&["sessions", "--path", "../outside"])
+                    .status(2);
+            };
+            path_alone();
             all_refused(true);
             for args in commands("HEAD") {
                 refused(&args, true);
@@ -646,12 +655,14 @@ fn a_name_on_a_branch_without_a_commit() {
             // Another branch has commits and this one has none.
             repo.git(&["checkout", "-q", "--orphan", "new"]);
             all_refused(true);
+            path_alone();
             repo.register(&["show", "main"]).ok();
 
             // A branch whose ref is damaged has commits that nobody finds.
             repo.git(&["checkout", "-q", "main"]);
             std::fs::write(repo.git_dir().join("refs/heads/main"), "").unwrap();
             refused(&["show", "HEAD"], false);
+            repo.register(&["sessions", "--path", "f"]).status(2);
         }
     });
 }
