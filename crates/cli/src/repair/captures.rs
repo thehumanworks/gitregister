@@ -32,8 +32,6 @@ const NO_REFS: &str = "not looked at, because the refs of the store cannot be re
 pub struct Seen {
     /// The refs, or none when they cannot be read.
     pub heads: Option<Heads>,
-    /// Whether every object that a ref needs was found, as far as this looked.
-    pub is_whole: bool,
 }
 
 /// What one reading of the sessions and the ledger found out and did.
@@ -121,7 +119,6 @@ impl Found {
     pub fn seen(&self) -> Seen {
         Seen {
             heads: self.heads.clone(),
-            is_whole: !self.is_broken,
         }
     }
 
