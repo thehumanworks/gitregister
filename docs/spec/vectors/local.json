@@ -46,6 +46,38 @@
  "events": {
   "accepted": [
    {
+    "note": "D106. End of a child whose state must still exist",
+    "value": {
+     "t": "child-end",
+     "v": 1,
+     "at": 1766430000,
+     "provider": "claude-code",
+     "native": "example.child",
+     "phase": "end",
+     "transcript": "/r/logs/child.jsonl",
+     "cwd": "/r"
+    },
+    "hex": "7b226174223a313736363433303030302c22637764223a222f72222c226e6174697665223a226578616d706c652e6368696c64222c227068617365223a22656e64222c2270726f7669646572223a22636c617564652d636f6465222c2274223a226368696c642d656e64222c227472616e736372697074223a222f722f6c6f67732f6368696c642e6a736f6e6c222c2276223a317d"
+   },
+   {
+    "note": "D107. Two workspaces of the same repository and another outside it",
+    "value": {
+     "t": "session",
+     "v": 2,
+     "at": 1766430000,
+     "provider": "antigravity",
+     "native": "5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5",
+     "phase": "stop",
+     "transcript": "/home/ana/t.jsonl",
+     "cwd": "/r/a",
+     "also": [
+      "/r/b"
+     ],
+     "outside": true
+    },
+    "hex": "7b22616c736f223a5b222f722f62225d2c226174223a313736363433303030302c22637764223a222f722f61222c226e6174697665223a2235663063316432652d336134622d346335642d386536662d373038313932613362346335222c226f757473696465223a747275652c227068617365223a2273746f70222c2270726f7669646572223a22616e746967726176697479222c2274223a2273657373696f6e222c227472616e736372697074223a222f686f6d652f616e612f742e6a736f6e6c222c2276223a327d"
+   },
+   {
     "note": "a commit without a marker",
     "value": {
      "t": "commit",
@@ -1234,6 +1266,24 @@
   ],
   "newer": [
    {
+    "note": "A session version after the grouped workspace format",
+    "value": {
+     "t": "session",
+     "v": 3,
+     "at": 1766430000,
+     "provider": "antigravity",
+     "native": "5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5",
+     "phase": "stop",
+     "transcript": "/home/ana/t.jsonl",
+     "cwd": "/r/a",
+     "also": [
+      "/r/b"
+     ],
+     "outside": true
+    },
+    "hex": "7b22616c736f223a5b222f722f62225d2c226174223a313736363433303030302c22637764223a222f722f61222c226e6174697665223a2235663063316432652d336134622d346335642d386536662d373038313932613362346335222c226f757473696465223a747275652c227068617365223a2273746f70222c2270726f7669646572223a22616e746967726176697479222c2274223a2273657373696f6e222c227472616e736372697074223a222f686f6d652f616e612f742e6a736f6e6c222c2276223a337d"
+   },
+   {
     "note": "a version above 1",
     "value": {
      "t": "commit",
@@ -1277,6 +1327,73 @@
    }
   ],
   "refused": [
+   {
+    "note": "A child end cannot add scope",
+    "value": {
+     "t": "child-end",
+     "v": 1,
+     "at": 1766430000,
+     "provider": "claude-code",
+     "native": "example.child",
+     "phase": "end",
+     "transcript": "/r/logs/child.jsonl",
+     "cwd": "/r",
+     "outside": true
+    },
+    "hex": "7b226174223a313736363433303030302c22637764223a222f72222c226e6174697665223a226578616d706c652e6368696c64222c226f757473696465223a747275652c227068617365223a22656e64222c2270726f7669646572223a22636c617564652d636f6465222c2274223a226368696c642d656e64222c227472616e736372697074223a222f722f6c6f67732f6368696c642e6a736f6e6c222c2276223a317d"
+   },
+   {
+    "note": "The extra workspace cannot repeat cwd",
+    "value": {
+     "t": "session",
+     "v": 2,
+     "at": 1766430000,
+     "provider": "antigravity",
+     "native": "5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5",
+     "phase": "stop",
+     "transcript": "/home/ana/t.jsonl",
+     "cwd": "/r/a",
+     "also": [
+      "/r/a"
+     ],
+     "outside": true
+    },
+    "hex": "7b22616c736f223a5b222f722f61225d2c226174223a313736363433303030302c22637764223a222f722f61222c226e6174697665223a2235663063316432652d336134622d346335642d386536662d373038313932613362346335222c226f757473696465223a747275652c227068617365223a2273746f70222c2270726f7669646572223a22616e746967726176697479222c2274223a2273657373696f6e222c227472616e736372697074223a222f686f6d652f616e612f742e6a736f6e6c222c2276223a327d"
+   },
+   {
+    "note": "A grouped session needs a second path",
+    "value": {
+     "t": "session",
+     "v": 2,
+     "at": 1766430000,
+     "provider": "antigravity",
+     "native": "5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5",
+     "phase": "stop",
+     "transcript": "/home/ana/t.jsonl",
+     "cwd": "/r/a",
+     "also": [],
+     "outside": true
+    },
+    "hex": "7b22616c736f223a5b5d2c226174223a313736363433303030302c22637764223a222f722f61222c226e6174697665223a2235663063316432652d336134622d346335642d386536662d373038313932613362346335222c226f757473696465223a747275652c227068617365223a2273746f70222c2270726f7669646572223a22616e746967726176697479222c2274223a2273657373696f6e222c227472616e736372697074223a222f686f6d652f616e612f742e6a736f6e6c222c2276223a327d"
+   },
+   {
+    "note": "Only Antigravity groups workspaces",
+    "value": {
+     "t": "session",
+     "v": 2,
+     "at": 1766430000,
+     "provider": "codex",
+     "native": "5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5",
+     "phase": "stop",
+     "transcript": "/home/ana/t.jsonl",
+     "cwd": "/r/a",
+     "also": [
+      "/r/b"
+     ],
+     "outside": true
+    },
+    "hex": "7b22616c736f223a5b222f722f62225d2c226174223a313736363433303030302c22637764223a222f722f61222c226e6174697665223a2235663063316432652d336134622d346335642d386536662d373038313932613362346335222c226f757473696465223a747275652c227068617365223a2273746f70222c2270726f7669646572223a22636f646578222c2274223a2273657373696f6e222c227472616e736372697074223a222f686f6d652f616e612f742e6a736f6e6c222c2276223a327d"
+   },
    {
     "note": "nothing",
     "hex": "-"

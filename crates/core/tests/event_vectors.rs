@@ -107,7 +107,20 @@ fn assert_says(event: &Event, value: &Json, note: &str) {
                 "{note}"
             );
             assert_eq!(session.cwd.as_str(), field(value, "cwd"), "{note}");
-            ("session", session.at)
+            let stated = value
+                .get("also")
+                .and_then(Json::as_array)
+                .unwrap_or_default();
+            let paths = session.also.iter().map(|path| path.as_str());
+            assert!(
+                paths.eq(stated.iter().map(|path| path.as_str().unwrap())),
+                "{note}"
+            );
+            let tag = match session.phase {
+                register_core::event::Phase::ChildEnd => "child-end",
+                _ => "session",
+            };
+            (tag, session.at)
         }
         Body::Pushed(pushed) => {
             assert_eq!(pushed.remote.as_str(), field(value, "remote"), "{note}");

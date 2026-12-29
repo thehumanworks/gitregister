@@ -688,6 +688,7 @@ fn a_question_has_the_directories_of_the_events() {
             session: &key,
             transcript: &inner,
             directories: both.iter().collect(),
+            workspaces_missing: false,
             is_outside: false,
             last: time(1),
             is_required: false,

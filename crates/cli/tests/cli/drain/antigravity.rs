@@ -756,3 +756,59 @@ fn a_captured_conversation_that_moved_out_is_not_read() {
         assert_eq!(machine.opened.contains(&full), !is_moved);
     }
 }
+
+// REQ-PRIV-004, REQ-CAPTURE-004 (D107): all paths of the file are known to the first drain. No second
+// directory event has to come, even if the hook died at once. A retry of the same file has the same effect.
+// model: Workspaces.NoExcludedCapture
+// model: Workspaces.EveryPublishedEventSettles
+#[test]
+fn one_file_is_enough_to_check_every_workspace() {
+    for count in 2..=8 {
+        let fixture = Fixture::with_store("sha1");
+        fixture.configure("register.exclude", "private");
+        let path = fixture.of_antigravity("antigravity", "transcript.jsonl");
+        write(&path, talk("x", "Done.").as_bytes());
+        let Body::Session(mut group) = spoke(&fixture.code, NOW, Phase::Stop, &session(), &path)
+        else {
+            panic!("session")
+        };
+        for index in 1..count {
+            let last = index + 1 == count;
+            let name = if last && count % 2 == 0 {
+                "private".to_string()
+            } else {
+                index.to_string()
+            };
+            let cwd = format!("{}/{name}", fixture.code);
+            fs::create_dir_all(&cwd).unwrap();
+            group.also.push(super::absolute(&cwd));
+        }
+        for n in 1..=2 {
+            fixture.queue(n, Body::Session(group.clone()));
+            fixture.drain_all();
+            assert!(fixture.queued().is_empty(), "{count} {n}");
+            assert_eq!(fixture.talks().is_empty(), count % 2 == 0, "{count} {n}");
+        }
+    }
+}
+
+// REQ-PRIV-004, REQ-CAPTURE-004 (D107): the last, excluded directory does not fit in the state.
+// The 64 remembered directories cannot establish that this relative edit is safe.
+// model: Workspaces.NoExcludedCapture
+#[test]
+fn more_workspaces_than_the_state_holds_block_capture() {
+    let fixture = Fixture::with_store("sha1");
+    fixture.configure("register.exclude", "private");
+    let mut names: Vec<String> = (0..64).map(|n| format!("/{n:02}")).collect();
+    names.push("/private".into());
+    let folders: Vec<&str> = names.iter().map(String::as_str).collect();
+    let path = fixture.talked_in(&folders, "x");
+    let before = fixture.refs();
+    fixture.queue(99, stopped(&fixture, &path, false));
+    fixture.drain_all();
+    assert!(fixture.queued().is_empty() && fixture.talks().is_empty());
+    let imported = fixture.run(&["import", &path]);
+    assert_eq!(imported.status, 2);
+    assert!(imported.err.contains("directories"), "{}", imported.err);
+    assert_eq!(fixture.refs(), before);
+}

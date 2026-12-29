@@ -46,6 +46,7 @@ pub fn session(at: u64, session: &str, phase: Phase) -> event::Session {
         phase,
         transcript: path(&transcript_of(session)),
         cwd: path(HERE),
+        also: Vec::new(),
         is_outside: false,
     }
 }

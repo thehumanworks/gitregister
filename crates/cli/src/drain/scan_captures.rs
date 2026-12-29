@@ -193,6 +193,7 @@ fn round(
             session: &one.session,
             transcript: &one.transcript,
             directories,
+            workspaces_missing: state.is_some_and(SessionState::workspaces_missing),
             is_outside: state.is_some_and(SessionState::is_outside),
             last: state.map_or(one.modified, SessionState::last),
             is_required,

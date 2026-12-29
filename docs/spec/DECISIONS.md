@@ -1443,3 +1443,22 @@ session to every worktree. Recording those extra paths as hook directories
 would change the scope of capture. The bounds on extra work can cost a
 link when many sessions are active. See `SessionEvidence.tla` and
 `docs/plan/reports/M7-5-106-107.md`.
+
+## D107. Publish all of a repository's workspaces together (2026-12-29)
+
+One Antigravity hook can name several directories in one repository. A
+drain running between two event writes could read and store a transcript
+before it learned of the directory that excludes it. Writing files under
+consecutive names still has that window. An age limit on a partially seen
+group could expose exactly the same data after a crash.
+
+Use one bounded event per common Git directory. The first workspace is
+`cwd` and the remaining ones are `also` (FORMATS §6). Sort them to
+give a group one encoding. The single-directory spelling stays v1.
+An older drain leaves a v2 event for a version that understands it.
+
+At most eight items get a lookup. A further distinct absolute path might
+belong to a repository already seen, so do not record this call at all.
+An oversized group cannot be split. Other repositories with complete
+groups can still record theirs. The guarantee concerns one hook call.
+It cannot undo an earlier independent capture. See `Workspaces.tla`.

@@ -483,6 +483,7 @@ impl World {
                     session: search.session,
                     transcript,
                     directories: Vec::new(),
+                    workspaces_missing: false,
                     is_outside: false,
                     last: search.at,
                     is_required: search.is_required,

@@ -655,6 +655,7 @@ mod tests {
             phase: Phase::Stop,
             transcript: AbsolutePath::new("/s.jsonl").unwrap(),
             cwd: AbsolutePath::new("/w").unwrap(),
+            also: Vec::new(),
             is_outside: false,
         };
         Event::new(Body::Session(session))

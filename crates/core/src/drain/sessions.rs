@@ -100,10 +100,12 @@ impl SessionState {
         self.first = self.first.min(event.at);
         self.last = self.last.max(event.at);
         self.is_outside |= event.is_outside;
-        self.directories.insert(event.cwd.clone());
-        if self.directories.len() > MAX_DIRECTORIES {
-            self.directories.pop_last();
-            self.has_more = true;
+        for directory in event.directories() {
+            self.directories.insert(directory.clone());
+            if self.directories.len() > MAX_DIRECTORIES {
+                self.directories.pop_last();
+                self.has_more = true;
+            }
         }
     }
 
@@ -151,6 +153,11 @@ impl SessionState {
     /// Whether there were more directories than are listed. Then the session counts as present in every worktree.
     pub fn has_more_directories(&self) -> bool {
         self.has_more
+    }
+
+    /// When a conversation no longer fits, the state cannot say whether an edit is excluded (D107).
+    pub fn workspaces_missing(&self) -> bool {
+        self.has_more && can_be_outside(self.session.provider())
     }
 
     /// Whether the agent named, for the same conversation, a directory that is not in this repository. Then the session is

@@ -83,6 +83,7 @@ pub fn spoke(cwd: &str, at: u64, phase: Phase, session: &SessionKey, transcript:
         phase,
         transcript: absolute(transcript),
         cwd: absolute(cwd),
+        also: Vec::new(),
         is_outside: false,
     })
 }

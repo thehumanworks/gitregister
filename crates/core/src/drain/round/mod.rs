@@ -116,6 +116,8 @@ pub struct LookAt<'r> {
     /// The directories of its events, sorted: `register.exclude` is tried with each of them (ARCHITECTURE section 5.3). None
     /// when no event named the session.
     pub directories: Vec<&'r AbsolutePath>,
+    /// Antigravity named more directories than the state holds. Treat the conversation as excluded (D107).
+    pub workspaces_missing: bool,
     /// Whether an event said that the conversation had a directory outside this repository.
     pub is_outside: bool,
     /// The time of its last event: the end of a session whose transcript has no time (FORMATS section 3.3).
@@ -315,6 +317,7 @@ impl Round {
             session: state.session(),
             transcript: state.transcript(),
             directories: state.directories().collect(),
+            workspaces_missing: state.workspaces_missing(),
             is_outside: state.is_outside(),
             last: state.last(),
             is_required,

@@ -98,6 +98,7 @@ mod tests {
             phase: Phase::Stop,
             transcript: AbsolutePath::new("/s").unwrap(),
             cwd: AbsolutePath::new("/w").unwrap(),
+            also: Vec::new(),
             is_outside: false,
         }
     }

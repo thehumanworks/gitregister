@@ -39,6 +39,9 @@ pub struct Rewrite {
     pub pairs: Pairs,
 }
 
+/// The most workspaces Antigravity can name in one hook call (FORMATS section 6).
+pub const MAX_WORKSPACES: usize = 8;
+
 /// An agent program said that a session began, finished a turn or ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
@@ -46,9 +49,35 @@ pub struct Session {
     pub session: SessionKey,
     pub phase: Phase,
     pub transcript: AbsolutePath,
+    /// The only directory, or the smallest workspace of one repository.
     pub cwd: AbsolutePath,
+    /// The rest of the workspaces in the same call, sorted strictly after `cwd` (D107).
+    pub also: Vec<AbsolutePath>,
     /// Whether the agent's hook named, for the same conversation, a directory that is not in this repository.
     pub is_outside: bool,
+}
+
+impl Session {
+    /// Every directory the hook named in this repository, in byte order.
+    pub fn directories(&self) -> impl Iterator<Item = &AbsolutePath> {
+        std::iter::once(&self.cwd).chain(&self.also)
+    }
+
+    fn check_workspaces(&self) -> Result<(), EventError> {
+        if self.also.is_empty() {
+            return Ok(());
+        }
+        if self.session.provider() != crate::install::agent::Agent::Antigravity.name() {
+            return Err(EventError::BadField("provider"));
+        }
+        if !matches!(self.phase, Phase::Start | Phase::Stop) {
+            return Err(EventError::BadField("phase"));
+        }
+        if self.also.len() >= MAX_WORKSPACES || !self.directories().is_sorted_by(|a, b| a < b) {
+            return Err(EventError::BadField("also"));
+        }
+        Ok(())
+    }
 }
 
 /// A push to a remote was attempted.
@@ -104,6 +133,9 @@ impl Event {
     /// The event of `body`. A child-end must be for a provider that names its children in a hook
     /// and must not change the directories that the child worked in.
     pub fn new(body: Body) -> Result<Event, EventError> {
+        if let Body::Session(event) = &body {
+            event.check_workspaces()?;
+        }
         if let Body::Session(event) = &body
             && event.phase == Phase::ChildEnd
         {
@@ -198,7 +230,7 @@ pub fn parse(bytes: &[u8]) -> Result<Parsed, EventError> {
             })?,
             pairs: field(&value, "pairs", to_pairs)?,
         }),
-        ("session" | "child-end", 1) => {
+        ("session" | "child-end", 1) | ("session", 2) => {
             let provider = field(&value, "provider", |provider| {
                 provider.as_str().filter(|name| names::is_provider(name))
             })?;
@@ -214,6 +246,20 @@ pub fn parse(bytes: &[u8]) -> Result<Parsed, EventError> {
                 })?,
                 transcript: path("transcript")?,
                 cwd: path("cwd")?,
+                also: if v == 1 {
+                    Vec::new()
+                } else {
+                    field(&value, "also", |value| {
+                        let paths = value.as_array()?;
+                        if !(1..MAX_WORKSPACES).contains(&paths.len()) {
+                            return None;
+                        }
+                        paths
+                            .iter()
+                            .map(|p| AbsolutePath::new(p.as_str()?))
+                            .collect()
+                    })?
+                },
                 is_outside: flag(&value, "outside").ok_or(EventError::BadField("outside"))?,
             })
         }
@@ -319,6 +365,10 @@ fn to_value(body: &Body) -> Value {
                 ("transcript", text(session.transcript.as_str())),
                 ("cwd", text(session.cwd.as_str())),
             ];
+            if !session.also.is_empty() {
+                let more = session.also.iter().map(|p| text(p.as_str()));
+                fields.push(("also", Value::Array(more.collect())));
+            }
             if session.is_outside {
                 fields.push(("outside", Value::Bool(true)));
             }
@@ -338,9 +388,13 @@ fn to_value(body: &Body) -> Value {
             ("pushed", pushed.at, fields)
         }
     };
+    let version = match body {
+        Body::Session(session) if !session.also.is_empty() => 2,
+        _ => 1,
+    };
     let envelope = [
         ("t", text(t)),
-        ("v", Value::Int(1)),
+        ("v", Value::Int(version)),
         ("at", Value::Int(at.seconds())),
     ];
     object(envelope.into_iter().chain(fields))

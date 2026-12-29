@@ -370,6 +370,7 @@ impl Round {
             phase,
             transcript: transcript.clone(),
             cwd: by.worktree.clone(),
+            also: Vec::new(),
             is_outside: false,
         };
         if !self.states.contains_key(session) {

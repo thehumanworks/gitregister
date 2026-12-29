@@ -277,6 +277,9 @@ fn directories(
         Err(error) => return Err(advice::of_host(&error, program)),
     };
     match SessionState::parse(&bytes) {
+        Ok(Parsed::Known(state)) if state.session() == session && state.workspaces_missing() => Err(
+            "the conversation had more directories than its state can list. Gitregister cannot tell whether register.exclude names one of its files. Nothing was stored.".to_string()
+        ),
         Ok(Parsed::Known(state)) if state.session() == session => {
             Ok(state.directories().cloned().collect())
         }

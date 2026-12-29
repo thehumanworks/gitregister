@@ -120,6 +120,7 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
             session: search.session,
             transcript,
             directories: Vec::new(),
+            workspaces_missing: false,
             is_outside: false,
             last: search.at,
             is_required: search.is_required,
@@ -173,6 +174,18 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
 
     /// Finds the sessions that the one that `ask` is about started, by the places and the starts of their files.
     fn relatives(&mut self, ask: &LookAt<'_>) -> Relatives {
+        if ask.workspaces_missing {
+            let main = Relative::known(
+                ask.session.clone(),
+                ask.transcript.as_str(),
+                Looked::Excluded,
+            );
+            return Relatives {
+                main,
+                subs: Vec::new(),
+                left_out: 0,
+            };
+        }
         let format = format_of(ask.session);
         let limit = u64::try_from(self.around.config.max_bytes).unwrap_or(u64::MAX);
         let mut members = BTreeSet::from([ask.session.clone()]);
