@@ -58,6 +58,7 @@ struct Content {
     /// What is damaged of the packs, which is asked only then.
     packs: BadPacks,
     ledger: Result<bool, StoreError>,
+    merges: Vec<register_core::event::RemoteName>,
 }
 
 pub fn gather(machine: &mut impl Machine, program: &str) -> Facts {
@@ -137,6 +138,12 @@ impl Facts {
         checks.extend(signing.map(|outcome| check((SIGNING, outcome))));
         if let Some(inside) = &self.inside {
             checks.extend(inside.remotes.checks(&inside.hooks, program));
+            if let Some(content) = &inside.content {
+                for remote in &content.merges {
+                    let found = format!("the merge was cut short for {}",remote.as_str());
+                    checks.push(check(("merge",checks::warn(found,format!("{program} repair")))));
+                }
+            }
         }
         checks
     }
@@ -186,6 +193,7 @@ fn inside(host: &mut impl Machine, layout: &Layout, program: &str) -> Inside {
             unread,
             packs,
             ledger: ledger(host, layout),
+            merges: crate::sync::merges::pending(host,layout).unwrap_or_default(),
         }
     });
     if let (

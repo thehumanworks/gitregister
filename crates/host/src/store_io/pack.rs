@@ -51,7 +51,11 @@ impl<H: Host> Store<'_, H> {
             });
         }
         // From Git 2.41 on this is so without a word. An older one would leave what nothing reaches as it is.
-        self.gc("gc.cruftPacks=true", "--prune=2.weeks.ago", others)?;
+        let prune = match others {
+            Others::Possible => "--prune=never",
+            Others::Excluded | Others::Nobody => "--prune=2.weeks.ago",
+        };
+        self.gc("gc.cruftPacks=true", prune, others)?;
         Ok(match is_packed {
             true => Packed::Before,
             false => Packed::Now { loose, packs },
@@ -67,6 +71,17 @@ impl<H: Host> Store<'_, H> {
         prune: &str,
         others: Others,
     ) -> Result<(), StoreError> {
+        self.gc_with_refs(cruft, prune, others, true)
+    }
+
+    /// The two runs of repair on the person's word without locks cannot pack refs (D94).
+    pub(super) fn gc_with_refs(
+        &mut self,
+        cruft: &str,
+        prune: &str,
+        others: Others,
+        pack_refs: bool,
+    ) -> Result<(), StoreError> {
         let args = [
             "-c",
             cruft,
@@ -80,6 +95,8 @@ impl<H: Host> Store<'_, H> {
             // pack is damaged (DECISIONS D96, point 9).
             "-c",
             "repack.packKeptObjects=true",
+            "-c",
+            if pack_refs { "gc.packRefs=true" } else { "gc.packRefs=false" },
             GC,
             "--quiet",
             prune,

@@ -12,6 +12,7 @@ pub mod leaving;
 pub mod left;
 mod letters;
 mod markers;
+pub(crate) mod merges;
 mod publish;
 pub mod published;
 pub mod purging;

@@ -144,7 +144,7 @@ fn the_store_runs_these_commands_and_no_other() {
         "-c core.fsync=loose-object -c pack.compression=1 fast-import --depth=0 --quiet",
         "--git-dir=/dev/null index-pack --object-format=sha1 --no-rev-index -o <new index> <pack>",
         "--git-dir=/dev/null index-pack --verify --object-format=sha1 --no-rev-index <pack>",
-        "-c gc.cruftPacks=true -c rerere.enabled=false -c gc.writeCommitGraph=false -c repack.packKeptObjects=true gc --quiet --prune=2.weeks.ago",
+        "-c gc.cruftPacks=true -c rerere.enabled=false -c gc.writeCommitGraph=false -c repack.packKeptObjects=true -c gc.packRefs=true gc --quiet --prune=2.weeks.ago",
         "Loose: cat-file --batch-check --buffer",
         "Packs: cat-file --batch-check --buffer",
         "cat-file --batch --buffer",

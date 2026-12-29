@@ -22,8 +22,8 @@ pub struct Drains {
 
 /// Removes the files of the drains that were killed, as the next drain would, and all of them when the person said that
 /// nothing else is at work.
-pub fn look(host: &mut impl Host, place: &Place<'_>) -> Drains {
-    let mut drains = Drains::default();
+pub fn look(host: &mut impl Host, place: &Place<'_>, removed: u64) -> Drains {
+    let mut drains = Drains { removed, ..Drains::default() };
     let directory = drain::announcements(place.layout);
     let announced = match drain::announced(host, place.layout) {
         Ok(announced) => announced,
@@ -43,7 +43,7 @@ pub fn look(host: &mut impl Host, place: &Place<'_>) -> Drains {
             continue;
         }
         let path = format!("{directory}/{}", one.name);
-        match host.remove_file(&path) {
+        match one.take(host, &directory) {
             Ok(()) => drains.removed += 1,
             // The drain has ended since, or another one removed its file.
             Err(error) if error.is_not_found() => {}

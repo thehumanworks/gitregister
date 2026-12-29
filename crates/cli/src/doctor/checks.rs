@@ -333,6 +333,7 @@ pub fn leftovers(
         Leftover::PackedRefsLock,
         Leftover::GcPid,
         Leftover::GcLock,
+        Leftover::ConfigLock,
     ]);
     let crash_reports = of(&[Leftover::CrashReport]);
     let files = of(&[
@@ -357,7 +358,9 @@ pub fn leftovers(
     let found = format!(
         "from an interrupted write, or from one that is running: {refs} temporary refs, {locks} locks, {crash_reports} crash reports, {files} unfinished files, {signatures} unfinished signatures{named}"
     );
-    if locks > 0 && *lock == Ok(Some(Locked::Unsupported)) {
+    if left.of(Leftover::ConfigLock) != 0 {
+        warn(format!("{found}{strange}"), alone)
+    } else if locks > 0 && *lock == Ok(Some(Locked::Unsupported)) {
         warn(
             format!("{found}; without locks no write removes the locks{strange}"),
             alone,
@@ -437,6 +440,9 @@ fn named(left: &Leftovers, layout: &Layout) -> String {
         named.push_str(&format!(
             "; the pack {pack}{others} has no index, so nobody can read it"
         ));
+    }
+    if let Some(file) = path(Leftover::ConfigLock) {
+        named.push_str(&format!("; the file {file} is of a configuration change"));
     }
     // Git makes the one from the other.
     if let Some(file) = path(Leftover::GcLock).or_else(|| path(Leftover::GcPid)) {

@@ -334,6 +334,12 @@ fn build(
             status: output.status,
         });
     }
+    // This directory is private until the rename, which publishes the complete store.
+    let config = format!("{path}/config");
+    let initial = fs::read(&config).map_err(&failed)?;
+    if let Some(new) = crate::store_io::config::protected(&initial) {
+        fs::write(config, new).map_err(&failed)?;
+    }
     for entry in fs::read_dir(path).map_err(&failed)? {
         let file = entry.map_err(&failed)?.path();
         if file.is_file() {

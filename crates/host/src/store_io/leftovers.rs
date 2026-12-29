@@ -65,6 +65,8 @@ pub enum Leftover {
     /// `gc.pid.lock`. No writer removes it, at any age: it can be the one of a `git gc` that a person starts (DECISIONS D76).
     /// Only the person who says that nothing else is running has it removed.
     GcLock,
+    /// A config writer can still have this until the person says nobody is running.
+    ConfigLock,
     /// A pack, or a file that belongs to one, that was not finished.
     UnfinishedPack,
     /// A pack that has its name and no index. Git reads none like that. No writer removes it, at any age: it can be the one
@@ -91,7 +93,7 @@ impl Leftover {
     pub fn has_fixed_name(self) -> bool {
         matches!(
             self,
-            Leftover::RefLock | Leftover::PackedRefsLock | Leftover::GcPid | Leftover::GcLock
+            Leftover::RefLock | Leftover::PackedRefsLock | Leftover::GcPid | Leftover::GcLock | Leftover::ConfigLock
         )
     }
 }
@@ -136,7 +138,7 @@ impl Leftovers {
         self.add(kind);
         if matches!(
             kind,
-            Leftover::GcPid | Leftover::GcLock | Leftover::PackWithoutIndex
+            Leftover::GcPid | Leftover::GcLock | Leftover::ConfigLock | Leftover::PackWithoutIndex
         ) {
             self.first.entry(kind).or_insert(path);
         }
@@ -222,6 +224,38 @@ impl<H: Host> Store<'_, H> {
         Ok(self.with_indexes(swept, others, Giver::Repair))
     }
 
+    /// Immediately before a detached drain packs. The older Git can delete a pack
+    /// without an index. As for a removal, first give it the index (D80).
+    pub fn prepare_to_pack(&mut self, lock: Locked) -> Result<(), StoreError> {
+        self.protect(lock)?;
+        self.before_writing(Others::with(lock)?, Giver::Other)
+    }
+
+    /// An event must not fail another try because the object it wants is in a pack
+    /// whose index is being made. The repair after the drain names what had to wait.
+    pub fn before_retry(&mut self, lock: Locked, alone: bool) -> Result<(), StoreError> {
+        let others = match (lock,alone) {
+            (Locked::Held,true) => Others::Nobody,
+            _ => Others::with(lock)?,
+        };
+        self.before_writing(others,Giver::Repair)
+    }
+
+    fn before_writing(&mut self, others:Others,giver:Giver) -> Result<(), StoreError> {
+        let mut seen = self.look();
+        if let Some(problem) = seen.problem {
+            return Err(problem);
+        }
+        let indexed = self.give_indexes(std::mem::take(&mut seen.without_index), others, giver);
+        if let Some(problem) = indexed.problem {
+            return Err(problem);
+        }
+        if let Some(pack) = indexed.without_index.into_iter().next() {
+            return Err(pack.into());
+        }
+        Ok(())
+    }
+
     /// Gives the packs that were found without an index theirs.
     pub(super) fn with_indexes(&mut self, swept: Swept, others: Others, giver: Giver) -> Tidied {
         let mut tidied = swept.tidied;
@@ -288,7 +322,7 @@ impl<H: Host> Store<'_, H> {
         // They keep no ref from being written, so whoever writes one need not hear of them.
         seen.files.retain(|(kind, _)| match kind {
             Leftover::GcPid => false,
-            Leftover::GcLock => others == Others::Nobody,
+            Leftover::GcLock | Leftover::ConfigLock => others == Others::Nobody,
             _ => true,
         });
         let mut removed = Leftovers::default();
@@ -389,6 +423,8 @@ impl<H: Host> Store<'_, H> {
                 seen.files.push((Leftover::CrashReport, name));
             } else if PACKED_REFS.contains(&name.as_str()) {
                 seen.files.push((Leftover::PackedRefsLock, name));
+            } else if name == "config.lock" {
+                seen.files.push((Leftover::ConfigLock, name));
             } else if name == GC_PID {
                 seen.files.push((Leftover::GcPid, name));
             } else if name == GC_LOCK {

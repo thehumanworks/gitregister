@@ -1,5 +1,6 @@
 //! `repair`: what it puts right, what it leaves and says, and that a second one has nothing to do.
 
+mod beside;
 mod in_pack;
 mod reading;
 mod strangers;
@@ -2017,8 +2018,8 @@ fn a_commit_that_waits_did_not_fail() {
     assert_eq!(fixture.links(&commit).len(), 1);
 }
 
-// REQ-INST-006, DECISIONS D41: what drains leave in `state/drains` where there are no locks goes by age, as a drain would
-// remove it, and else on the word of a person. What is left is counted, with the age of the oldest.
+// REQ-INST-006, DECISIONS D41, D85, D94: what drains leave in `state/drains` where there are no locks goes by age, as a drain would
+// remove it, and else on the word of a person. A repair beside an active drain now waits, then gives way, as for a busy lock.
 #[test]
 fn the_notes_of_drains_go_when_nothing_is_running() {
     let fixture = Fixture::with_store("sha1");
@@ -2037,19 +2038,27 @@ fn the_notes_of_drains_go_when_nothing_is_running() {
         let mut machine = Disturbed::new(&fixture.code);
         machine.now = now * 1_000_000_000;
         machine.without_locks = true;
-        run_on(arguments, &mut machine)
+        let ran = run_on(arguments, &mut machine);
+        if ran.status == 2 && ran.err.contains("another gitregister command") {
+            assert_eq!(machine.pauses, 200);
+        }
+        ran
     };
     // An empty directory says nothing.
     fs::create_dir_all(&directory).unwrap();
     assert_eq!(run(&["repair"]).out, NOTHING);
 
     leave(&of_a_drain(300), 2);
-    let ran = run(&["repair"]);
-    assert_eq!((ran.status, says(&ran, "leftovers")), (2, "none to remove"));
-    let alone = "when no other gitregister or Git command is at work in this repository, run 'gitregister repair --nothing-running'";
-    let rest = "one that was killed keeps others from working for an hour";
-    let one = format!("1 drain that state/drains says is running, for 5 min; {rest}; {alone}");
-    assert_eq!(remains(&ran), [one]);
+    let busy = |ran: Ran| {
+        assert_eq!((ran.status, ran.out.as_str()), (2, ""));
+        assert!(
+            ran.err.contains("another gitregister command is running")
+                && ran.err.contains("repair --nothing-running"),
+            "{}",
+            ran.err
+        );
+    };
+    busy(run(&["repair"]));
     // `status` means the same drains.
     let running = |machine: Ran| {
         let drain = machine.json().get("drain").cloned().unwrap();
@@ -2059,22 +2068,22 @@ fn the_notes_of_drains_go_when_nothing_is_running() {
     let oldest = of_a_drain(3_540);
     leave(&oldest, 7_000);
     leave("of nobody", 0);
-    // Not a file of a drain, and not a file.
-    fs::create_dir(format!("{directory}/directory")).unwrap();
+    // A directory announces an active drain too, even with an unrecognised name.
+    let dir = format!("{directory}/directory");
+    fs::create_dir(&dir).unwrap();
+    fs::File::open(&dir)
+        .unwrap()
+        .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(now - 60))
+        .unwrap();
     let before = fixture.everything();
-    let ran = run(&["repair"]);
-    let three = format!(
-        "3 drains that state/drains says are running, the oldest for 59 min; {rest}; {alone}"
-    );
-    assert_eq!((ran.status, remains(&ran)), (2, vec![&*three]));
+    busy(run(&["repair"]));
     assert!(fixture.everything() == before);
-    // These keep no drain from working any more.
+    // The old announcements were taken while repair first announced itself.
     leave(&of_a_drain(3_601), 0);
     leave("of somebody", 3_601);
-    let ran = run(&["repair"]);
-    assert_eq!(says(&ran, "leftovers"), "removed 2 notes of drains");
-    assert_eq!((ran.status, remains(&ran)), (2, vec![&*three]));
+    busy(run(&["repair"]));
     assert!(fixture.everything() == before);
+    assert!(fs::exists(&dir).unwrap());
 
     // One that cannot be removed is named, and the others go.
     let mut machine = Disturbed::new(&fixture.code);
@@ -2084,7 +2093,7 @@ fn the_notes_of_drains_go_when_nothing_is_running() {
     drop(machine);
     assert_eq!(
         (ran.status, says(&ran, "leftovers")),
-        (2, "removed 2 notes of drains")
+        (2, "removed 3 notes of drains")
     );
     let [remains] = remains(&ran)[..] else {
         panic!("{}", ran.out)
@@ -2101,7 +2110,7 @@ fn the_notes_of_drains_go_when_nothing_is_running() {
         (ran.status, says(&ran, "leftovers")),
         (0, "removed 1 note of a drain")
     );
-    assert_eq!(fixture.names("state/drains"), ["directory"]);
+    assert!(fixture.names("state/drains").is_empty());
     assert_eq!(run(&["repair", "--nothing-running"]).out, NOTHING);
 }
 

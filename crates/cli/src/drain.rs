@@ -457,7 +457,7 @@ fn rounds(
         }
         if !is_packed && done.has_written {
             is_packed = true;
-            pack(machine, layout);
+            pack(machine, layout, lock);
             if look(machine, layout, queue, &tried, &carried)?.is_new {
                 continue;
             }
@@ -529,7 +529,15 @@ pub fn tell_commits<M: Machine>(
 
 /// Lets Git pack the store when there is enough to pack, with its own thresholds, and in the foreground, because the lock
 /// is only held until this program ends.
-fn pack(machine: &mut impl Machine, layout: &Layout) {
+fn pack(machine: &mut impl Machine, layout: &Layout, lock: Locked) {
+    if let Err(error) = open(machine,layout).prepare_to_pack(lock) {
+        let entry = match error {
+            register_host::StoreError::Host(error) => Entry::of(PACK,&error),
+            _ => Entry::new(PACK,Kind::Damaged),
+        };
+        note(machine,layout,&entry);
+        return;
+    }
     let args = [
         "-c",
         "gc.auto=6700",
@@ -538,7 +546,9 @@ fn pack(machine: &mut impl Machine, layout: &Layout) {
         "-c",
         "gc.autoDetach=false",
         "-c",
-        "gc.pruneExpire=2.weeks.ago",
+        if lock == Locked::Held {"gc.pruneExpire=2.weeks.ago"} else {"gc.pruneExpire=never"},
+        "-c",
+        "gc.packRefs=true",
         // As for every `git gc` of this program (DECISIONS D96, point 9).
         "-c",
         "repack.packKeptObjects=true",

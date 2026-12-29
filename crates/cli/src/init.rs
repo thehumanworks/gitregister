@@ -55,7 +55,7 @@ struct Report {
 }
 
 /// The answer of `gitregister init`.
-pub fn run(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Answer {
+pub fn run<M: Machine>(machine: &mut M, asked: &Asked<'_>, program: &str) -> Answer {
     let wishes = match understand(asked) {
         Ok(wishes) => wishes,
         Err(problem) => return Answer::failed(format!("{problem} Run '{program} help init'.")),
@@ -70,16 +70,22 @@ pub fn run(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Answ
     if let Err(problem) = store(machine, &layout, is_plan, &mut report, program) {
         return Answer::failed(problem);
     }
-    let done = match layout.is_bare {
-        true => {
+    let mut install = |machine: &mut M| {
+        if layout.is_bare {
             in_bare(machine, &layout, &wishes, is_plan, &mut report, program);
             Ok(())
+        } else {
+            hooks(machine, &layout, &wishes, is_plan, &mut report, program)
         }
-        // A plan changes nothing, so it waits for nobody.
-        false if is_plan => hooks(machine, &layout, &wishes, is_plan, &mut report, program),
-        false => match take_lock_to_install(machine, &layout, program) {
-            Ok(Some(_)) => {
-                let done = hooks(machine, &layout, &wishes, is_plan, &mut report, program);
+    };
+    let done = if is_plan {
+        install(machine)
+    } else {
+        match take_lock_to_install(machine, &layout, program) {
+            Ok(Some(lock)) => {
+                let done = crate::place::open(machine, &layout).protect(lock)
+                    .map_err(|error| advice::of_store(&error, program))
+                    .and_then(|()| install(machine));
                 let _ = machine.unlock(&layout.lock());
                 done
             }
@@ -87,7 +93,7 @@ pub fn run(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Answ
                 "somebody deleted the register at this moment, so no hook was installed. Run '{program} init' again."
             )),
             Err(problem) => Err(problem),
-        },
+        }
     };
     match (&done, is_plan) {
         (Err(_), _) => {}
