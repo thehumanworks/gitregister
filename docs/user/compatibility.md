@@ -2,6 +2,16 @@
 
 Gitregister needs Git 2.34 or later. Tests use isolated repositories, synthetic sessions and local remotes. A test of one Git server cannot establish another server’s rules for custom refs. Ask the repository administrator about `refs/register/` before sharing.
 
+## Systems
+
+| System | What this run exercised |
+| --- | --- |
+| Linux x86-64, kernel 6.18.64, overlayfs | Local Git 2.34.8 and 2.56.1, process and file-lock trials. The [Linux report](../plan/reports/M7-4-linux.md) separates the package, test and verification results. |
+| Linux arm64 | Flake evaluation only. No build or runtime test. |
+| macOS arm64 and x86-64 | Flake evaluation only. No build or runtime test of this revision. |
+
+On this Linux filesystem, releasing a lock immediately after starting a child let another file handle acquire it on the first try in all 24,000 trials. This checks lock inheritance on one filesystem. It says nothing about persistence after a power failure or locks on network mounts.
+
 ## Git versions
 
 | Version | Local Git transport | Evidence |
