@@ -45,6 +45,15 @@ the file later proves unchanged.
 It now describes D107's grouped event, eight-entry lookup budget,
 64-directory state limit and the rule for incomplete evidence.
 
+### Reproducing the first two findings
+
+The eight focused tests in `cli` match `workspace_overflow`,
+`a_paused_` and `a_watch_cannot_open_a_session_or_override_a_pause`.
+The unchanged bodies were also called individually against the
+pre-fix libraries from `3089180`, with Rust's abort-on-panic dev
+profile. Both overflow cases and five paused cases failed. The older
+control with a valid watch passed.
+
 ## Other issues found in integration tests
 
 An older deletion packet assumed that a standalone successful deletion
@@ -70,3 +79,18 @@ entire `here` object between a preview and an actual purge. The
 [JSON contract](../../spec/FORMATS.md) reserves `here.isRemoved`
 for the real operation. `abde0fa` checks its absence from the preview,
 its true value after removal and equality of all remaining fields.
+
+### Reader cleanup after a scrub
+
+The two-clone scenario `a_value_that_was_found_later_is_removed_everywhere`
+failed repeatedly after a scrub. The reader had only an on-demand copy.
+Its next sync removed that old copy, counted zero removals and could no
+longer confirm that the remote replacement was clean. The reader was
+asked to finish a scrub even though it had never shared with that remote.
+
+`f7673f2` counts the distinct snapshots removed across local and kept
+remote refs. For a scrub, REQ-SYNC-007 allows a sync to look at the
+replacement under the existing lock and purge guard. It keeps no new
+ref. The [reader test](../../../crates/cli/tests/cli/scrub/remotes.rs)
+distinguishes a completed cleanup from a stale remote and checks the
+later retry. Ordinary ledger fetch still requests no transcript.
