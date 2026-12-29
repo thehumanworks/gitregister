@@ -25,7 +25,7 @@ REQS: REQ-INST-005
 
 ### Integrated manual trial
 
-At `216aeef`, the dev build of `gitregister-man` generated 36 pages.
+At `216aeef` and `6c7da97`, the dev build of `gitregister-man` generated 36 pages.
 `mandoc -T lint` read all 36 with no diagnostics. In a temporary prefix
 with a clean home, `scripts/qa/check-install.sh` passed with Git 2.56.1
 and 2.34.8. It checks both version commands, `git help register`,

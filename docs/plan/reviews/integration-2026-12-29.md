@@ -102,3 +102,18 @@ replacement under the existing lock and purge guard. It keeps no new
 ref. The [reader test](../../../crates/cli/tests/cli/scrub/remotes.rs)
 distinguishes a completed cleanup from a stale remote and checks the
 later retry. Ordinary ledger fetch still requests no transcript.
+
+At `6c7da97` the unchanged two-clone test passed with Git 2.56.1 and
+2.34.8. The focused CLI run used the dev libraries as in the first
+two findings. All seven `scrub::remotes` tests passed, including the
+reader case, along with the three `sync::ledger` tests and two
+`drain::unlocked` cases. Run those cases with Cargo using
+
+```sh
+cargo build --workspace --locked --offline
+cargo test --locked --offline -p e2e --test deletion -- \
+  --exact a_value_that_was_found_later_is_removed_everywhere
+cargo test --locked --offline -p gitregister --test cli -- \
+  scrub::remotes sync::ledger a_drain_that_was_taken_over_replaces_nothing \
+  drains_without_locks_in_any_order_lose_no_event
+```
