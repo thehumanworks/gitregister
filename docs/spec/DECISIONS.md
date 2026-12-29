@@ -1407,3 +1407,22 @@ For the second the rule in §5.2 can still delay unrelated commits. A discovery
 cannot change a decision that already left the queue, for example if the file
 appears later or the only marker is held by a rebase. The model report records
 the bounds of these guarantees and the rejected alternatives.
+
+## D105. Keep the real origins of a squash through a restart (2026-12-29)
+
+A hook records the final rebase pairs before Git removes its rebase
+directory. A drain can see the earlier temporary commit and amend, then
+find the worktree free. Writing that partial answer would give the
+temporary commit a permanent place among the origins. A later union
+cannot take it out.
+
+Use the second look and the settlement order in §5.4. The second look
+alone failed in the model when a clock change put the rebase file first
+and the drain stopped just after deleting it. Sorting the whole queue by
+event time gives the same failure. Waiting for an unchanged queue across
+all worktrees would let unrelated activity delay the answer indefinitely.
+
+The cost is one more directory listing for a batch with rewrites. The
+model in `verification/models/drain/Squash.tla` checks that no temporary
+origin is recorded. Its progress claim assumes Git eventually finishes,
+drains recur and file removal eventually works.

@@ -322,6 +322,21 @@ Sessions matching `register.exclude`, and all sessions while `paused` exists, ar
 | Squash or rebase merge on the forge | Nothing locally; the source commits may be gone | Trailer fallback when the forge kept the messages; `forge sync` records `derived` links and reports source commits it cannot find |
 | History rewriting tools (`filter-repo`) | Usually nothing | `resolve --from`, or patch-equivalence candidates |
 
+**When a rebase ends between two looks (D105).** After asking whether the
+worktrees are busy, a round that saw rewrites lists the queue names once more.
+It opens only names it did not know. A worktree with a rewrite missing from
+the batch remains busy for this drain if the rewrite appeared meanwhile, was
+held earlier in the turn or lay outside the first look of a reader. Its
+commits and rewrites wait for another drain. A known rewrite beyond the
+batch limit keeps its normal place in the next batch. Nothing extends the
+first look of a reader, and other worktrees may still make progress.
+
+After the write in §5.1, retire the settled commits and amends before their
+worktree's rebase events, whatever order the clock gave their names. If a
+prerequisite cannot be removed, keep that worktree's rebase events for the
+retry too. A crash between retirements must never make an intermediate
+amend look like the only source of a squash.
+
 Patch equivalence maps a patch ID to a set of commits, never to one. Git's stable patch ID ignores whitespace, so two different changes can share an ID; results are shown as candidates and never satisfy a policy (REQ-LINEAGE-003).
 
 ### 5.5 Sync

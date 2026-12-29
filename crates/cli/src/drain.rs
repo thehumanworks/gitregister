@@ -397,7 +397,7 @@ fn rounds(
             head: ledger_head(machine, layout)?,
             lock,
         };
-        let (ended, did) = round::run(machine, around, given,announced)?;
+        let (ended, did) = round::run(machine, around, given, queue, announced)?;
         done.rounds += 1;
         done.most_held = done.most_held.max(did.held);
         done.has_written |= did.has_written;

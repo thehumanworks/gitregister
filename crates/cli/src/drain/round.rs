@@ -19,6 +19,7 @@ use super::Stopped;
 use super::arena::Arena;
 use super::history::histories;
 use super::look::{Known, Looker};
+use super::queue::Queue;
 use super::reflog::reflogs;
 use super::standing::{Asked, standings};
 use crate::config::Config;
@@ -92,7 +93,8 @@ pub fn run(
     machine: &mut impl Machine,
     around: &mut Around<'_>,
     given: Given,
-    announced:Option<&str>,
+    queue: &mut Queue,
+    announced: Option<&str>,
 ) -> Result<(Ended, Did), Stopped> {
     let layout = around.layout;
     let worktrees = around.worktrees.iter();
@@ -170,13 +172,39 @@ pub fn run(
     });
     let asked = commits.chain(rewrites);
     let on_the_way = sorted.on_the_way();
-    let (standings, here) = match &links {
+    let (mut standings, here) = match &links {
         Ok(_) => standings(looker.machine, layout, asked, &on_the_way),
         Err(fault) => {
             let failed = asked.map(|asked| (asked.event, Standing::Failed(*fault)));
             (failed.collect(), BTreeSet::new())
         }
     };
+    // A rebase can have ended between the listing and the question whether Git was busy. Hold
+    // the temporary commits too: deciding one now could give the squash an extra origin.
+    let free = sorted
+        .rewrites()
+        .filter(|(name, _)| {
+            matches!(
+                standings.get(name),
+                Some(Standing::Here | Standing::Unreached | Standing::Gone)
+            )
+        })
+        .map(|(_, pair)| &pair.worktree)
+        .collect();
+    let changed = queue
+        .changed(looker.machine, &free)
+        .map_err(|error| Stopped::Host(super::QUEUE, error))?;
+    if !changed.is_empty() {
+        let commits = sorted
+            .commits()
+            .map(|(name, commit)| (name, &commit.worktree));
+        let rewrites = sorted.rewrites().map(|(name, pair)| (name, &pair.worktree));
+        for (name, worktree) in commits.chain(rewrites) {
+            if changed.contains(worktree) {
+                standings.insert(name, Standing::Busy);
+            }
+        }
+    }
     let worktrees = sorted.worktrees(&standings, &here);
     let reflogs = reflogs(looker.machine, layout, worktrees);
     let matched = sorted.answer(&standings, here, &reflogs);
@@ -232,9 +260,9 @@ pub fn run(
         let path = format!("{}/state/{directory}/{id}", layout.register());
         if file.directory != Directory::Sessions {
             cache.push((path, file.bytes));
-        } else if let Err(error)=super::replace(machine,announced,&path,&file.bytes){
-            if announced.is_some() && error.is_not_found(){
-                return Err(Stopped::Host(super::WRITE,error))
+        } else if let Err(error) = super::replace(machine, announced, &path, &file.bytes) {
+            if announced.is_some() && error.is_not_found() {
+                return Err(Stopped::Host(super::WRITE, error));
             }
             unwritten.insert(file.session);
         }

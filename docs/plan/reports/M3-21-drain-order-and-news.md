@@ -1,6 +1,33 @@
 PACKET: M3-21-drain-order-and-news
-STATUS: done
-REQS: REQ-CAPTURE-008, REQ-CAPTURE-009, REQ-LINK-008, REQ-NFR-004, REQ-PRIV-004
+STATUS: rounds 1 and 2 done, round 3 awaiting integrated tests
+REQS: REQ-LINEAGE-001, REQ-CAPTURE-008, REQ-CAPTURE-009, REQ-LINK-008, REQ-NFR-004, REQ-PRIV-004
+
+## Round 3
+
+### What changed
+
+- `verification/models/drain/Squash.tla` and `Squash.cfg` model the hook, the busy question, the second listing, a reader's first look, a kill and a failed removal. `verification/models/README.md` maps the promises to tests.
+- `crates/cli/src/drain.rs` passes the queue to `drain/round.rs`. After asking Git about a rewrite in a free worktree, the round checks for another rewrite of that worktree. If it finds one, all its commits and rewrites wait for a later drain. The busy result lasts to the end of the turn, as before.
+- `crates/cli/src/drain/queue.rs` makes that second look in bounded pieces, including names a reader cannot take and those a previous round held. A rewrite already beyond the pair limit was known through `replaced`, so it does not block the first batch. Removal of rebase events comes last, even when the clock went back. If removing a commit or an amend fails, the rebase events of that worktree stay too.
+- `crates/cli/tests/cli/drain/rewrites.rs` puts the pair in place and ends the rebase after the listing and before the busy question. It also interrupts the first removal or makes it fail with the rebase event named first.
+
+### Evidence
+
+- Before changing the model, an isolated executable using the production `core::drain::rewrites::copy_links` with stand-ins for IDs, links and ledger storage reproduced the split. The session came from temporary T and both real commits A and B in two batches, but just A and B in one. The assertion failed with exit 101.
+- `TLA_WORKERS=1 scripts/qa/tla.sh one verification/models/drain/Squash.tla Squash.cfg` on the isolated model copy passed with 203 distinct states, depth 16, 31 seconds. Removing the second listing failed `OnlyRealOrigins` at state 7. Giving Git an unknown state failed `TypeOK` at state 2. Dropping fairness for the end of the rebase failed `EveryOriginArrives` in seven states looping to state 4.
+- The first model allowed removing the rebase pair before a temporary commit's event and its amend. `OnlyRealOrigins` failed at state 13. A clock change puts the pair first. The drain writes the two real origins and removes the pair, then dies. Its successor sees only the commit and the amend and adds the temporary origin. The lead approved changing removal order and retaining the rebase on failure. The checked model includes both changes.
+- Tests added in `queue.rs` are `a_second_listing_does_not_move_the_first_look_of_a_reader` and `the_second_listing_allows_the_next_batch`. In `rewrites.rs` they are `a_squash_ends_between_the_listing_and_the_question` and `the_squash_pairs_outlive_the_amend_even_when_the_clock_went_back`.
+
+### Not done / known gaps
+
+- Rust integration tests, including 200 runs of `install::rewritten::a_squash_has_the_links_of_all`, and the gate await the integrated build.
+- The model checks a single worktree, a successful rebase whose three events fit a round, one shared session and one failure of each kind followed by successful retries. It assumes Git writes its pair before removing the directory and a later drain runs. It does not model missing hooks or an expired reflog.
+
+### Needs a decision
+
+None outstanding. The lead owns the specification and `verification/models.txt` entry.
+
+## Earlier rounds
 
 All five parts of the design are built, and round 2: part 1 (points 1 to 4) and part 2 (points 5 to 9). Step 9 of the model's table is not built, as the packet says. What follows after "Round 2, part 1" is the report of round 1, with the statements corrected that are no longer true.
 
