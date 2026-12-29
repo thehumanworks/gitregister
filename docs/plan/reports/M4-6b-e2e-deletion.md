@@ -1,5 +1,27 @@
 # M4-6b-e2e-deletion: report
 
+## Integration run
+
+On Linux at `6c7da97`, all 24 cases in the [deletion suite](../../../tests/e2e/tests/deletion.rs)
+passed. The run at `dd33fbf` had 19 passes and five failures. The
+[integration record](../reviews/integration-2026-12-29.md#other-issues-found-in-integration-tests)
+explains the D103 refusal, local transport, dry-run and reader cleanup
+changes. The reader case also passed separately on both pinned Gits.
+
+This is the selection for repeating just that suite. The integration
+run used the same dev binary as the [offline demonstration](verification-integration.md)
+and ran the whole end-to-end package with `--no-fail-fast`.
+
+```sh
+export CARGO_PROFILE_DEV_OPT_LEVEL=0 CARGO_PROFILE_TEST_OPT_LEVEL=0
+export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+cargo build -p gitregister --bins --offline --locked
+GITREGISTER_TESTS=whole RUST_TEST_THREADS=2 \
+  cargo test -p e2e --offline --locked --test deletion
+```
+
+The original packet report follows.
+
 Tests for `purge`, `scrub`, `transcript --fetch`, signed publishing, `verify` of signatures, the automatic sync and `status` `remotes`, written from the specification at `a34b80c` and, for the signatures of `verify`, `a8b7b46` (D54).
 
 ## Belongs to round 2 of M4-6a, not to this packet

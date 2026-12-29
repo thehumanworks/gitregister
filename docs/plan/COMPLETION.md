@@ -85,6 +85,9 @@ targets GitHub `main`. No GitLab branch was pushed.
 - [x] [Reader cleanup](reviews/integration-2026-12-29.md) passed the
   original two-clone test on both Gits. Seven scrub tests, three ledger
   tests and two lockless drain tests passed in the focused CLI run.
+- [x] [Deletion and withdrawal](reports/M4-6b-e2e-deletion.md). All
+  24 deletion cases passed on the integrated dev build at `6c7da97`,
+  including the five that failed in the earlier run.
 - [x] [First independent review](reviews/integration-2026-12-29.md).
   All three findings have changes in the tree. Seven new regressions
   reproduced the faults on the earlier product. The same tests and a
@@ -102,3 +105,13 @@ targets GitHub `main`. No GitLab branch was pushed.
   GitHub test repository. Never use real transcripts for the demonstration.
 - [ ] Publication belongs to the owner. A licence, a tag and binary
   destinations are undecided. No release or deployment was requested.
+
+## Handoff items outside the repository
+
+The [walk-through](kit/demo/DEMO.md) and its local HTML generator now
+include `why`, `purge`, `transcript --fetch` and a read-only preview of
+`forge comment`. This checkout cannot update the two private artifacts
+named in [the older handoff](HANDOFF.md#9-open-with-the-owner).
+The GitLab comment trial and cleanup of its scratch project remain
+unverified. The [prior GitLab sync trial](reviews/M5-9-real-gitlab-trial.md)
+tested a different command on an earlier build.

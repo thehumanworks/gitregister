@@ -10,6 +10,45 @@ REQS: REQ-LEDGER-001, REQ-STORE-007, REQ-PRIV-002, REQ-PRIV-003, REQ-SYNC-007. R
 
 ## Evidence
 
+### Producing the reference fixture
+
+The full SHA-1 fixture uses `perf fixture <dir> --format sha1 --program <gitregister>`
+without `--part`, Git 2.56.1 and rustc 1.99.1. The same `perf` process
+(SHA-256 `92ef2904a8ef6f4af28860191d361b808999b97ecf2311b81207cb4dbb9611c8`)
+owns the batch order, exchanges and final consistency checks throughout.
+
+The initial producer was the preview
+`e547e331d83fed0950793076057108d5853b82d306461c05b3e8983f5f4c7c25`.
+The first 231 batches used that copy. At 23:52:24 UTC on 29 December
+2026, during the same running process for batch 231, the private path for
+future invocations switched to a copy of the workspace's `target/debug/gitregister`
+(opt-level 1, a mixed working tree, version 0.1.0, SHA-256
+`1c9d73eb89bbd16ab7f1cc9984d1b6d1ad8eeb253f1be033ff0182d89d660732`).
+The first invocation using that copy was batch 232. The original
+generator and the repositories remained in place.
+
+Before the switch, both producers resolved 200 trailer links in one
+20-commit batch on separate copies of the smaller fixture. Each actual
+record ID matched its canonical bytes and path. The records agreed after
+excluding creation time. Both published just those links and verified
+1,202 records, 12 ledger commits and two transcripts. In the one-link
+trial on identical inputs, both changed the same record path, retained
+the new remote ref and published the same tree
+`42d91b9e3f30cbe028e77ce1f802a3efd8836b0a`. Both verified 1,003 records
+and both transcripts. The second executable needed one full local
+ledger read, down from two. These checks establish compatibility of the
+tested operations. They do not measure release speed.
+
+The newer producer also passed both command races on Git 2.56.1 and
+2.34.8. On each Git, a write during the successful push forced one
+full read of the changed local tree after the push. With another
+clone winning the first push, this also held on retry. The following
+sync sent just the late record. `verify --full` checked structure and
+history for all three records in the first case and four in the second.
+These races used no transcripts and did not require signatures.
+
+### Initial command trial
+
 The small command trial uses a new code repository, one empty commit, a local bare origin and `git register init --no-agents`. After `git register share origin ledger`, link HEAD to `perf-agent:initial`, sync, then link HEAD to `perf-agent:sync-1`. Count the Git calls made by `git register sync origin --json`. A full read begins with `ls-tree -r -z -l <tree>` and requests the records. The two `ls-tree -r -z <commit>` calls only compare paths to find a cut merge and remain necessary for recovery.
 
 Before the change, the integrated preview made 42 Git calls on 2.56.1 and 45 on 2.34.8. Both read three full ledgers. Step 4 read the previous remote tree and the new local tree. After Git accepted the push, step 4 read the same local tree a second time. Both commands exited 0, sent one link in one try, left the local ledger commit alone, retained the exact published remote ref and passed `git register verify --full` with two records.
