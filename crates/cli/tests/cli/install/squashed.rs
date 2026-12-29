@@ -320,19 +320,13 @@ fn git_reports_a_squash_as_the_rule_expects() {
     }
 }
 
-/// The Git of the path, and the old one. Only what is built without the dev shell, as the package is, has no old one: there a test
-/// that ran with one Git would look as if it had run with both.
+/// The Git on the path and the oldest supported Git. Both run in the package checks too.
 pub fn gits() -> Vec<PathBuf> {
     let path = std::env::var_os("PATH").unwrap();
     let mut gits = std::env::split_paths(&path).map(|dir| dir.join("git"));
-    let mut gits = vec![gits.find(|git| git.is_file()).unwrap()];
-    let old = std::env::var_os("GITREGISTER_OLD_GIT").map(PathBuf::from);
-    let is_in_shell = std::env::var_os("IN_NIX_SHELL").is_some();
-    assert!(
-        old.is_some() || !is_in_shell,
-        "GITREGISTER_OLD_GIT is not set"
-    );
-    assert!(old.iter().all(|old| old.is_absolute() && old.is_file()));
-    gits.extend(old);
-    gits
+    let current = gits.find(|git| git.is_file()).unwrap();
+    let old = std::env::var_os("GITREGISTER_OLD_GIT").expect("GITREGISTER_OLD_GIT is not set");
+    let old = PathBuf::from(old);
+    assert!(old.is_absolute() && old.is_file());
+    vec![current, old]
 }

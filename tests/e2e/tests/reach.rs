@@ -4,7 +4,7 @@
 //! Keys are made by the tests, in the format of ssh, which stands here for every kind of signature that Git makes. "List
 //! <n>" names an entry of `docs/plan/reports/M4-6b-e2e-deletion.md`.
 //!
-//! With `GITREGISTER_TEST_OLD_GIT=<absolute path of a git program>` every test runs a second time with that Git.
+//! Every test runs a second time with the Git named by `GITREGISTER_TEST_OLD_GIT`.
 
 use e2e::removal::{
     Signer, has_signature, log_lines, login_once, password_window, push_to_the_end,

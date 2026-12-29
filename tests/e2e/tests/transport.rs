@@ -4,7 +4,7 @@
 //! The first tests run plain Git alone and show that the scenes of `e2e::scene` are what they say they are. Their
 //! requirement tags stand inside the test, where `req-trace.sh` does not count them: they test no command.
 //!
-//! With `GITREGISTER_TEST_OLD_GIT=<absolute path of a git program>` every test runs a second time with that Git.
+//! Every test runs a second time with the Git named by `GITREGISTER_TEST_OLD_GIT`.
 
 use e2e::scene::{
     Gate, Held, LOGIN, Scene, Session, a_level_says_what_goes, a_second_clone_reads, about,

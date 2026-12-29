@@ -4,7 +4,7 @@
 //! A remote keeps an object that no ref reaches until it prunes; the tests prune it (`e2e::removal::prune`) before they
 //! look for words there. "List <n>" names an entry of `docs/plan/reports/M4-6b-e2e-deletion.md`.
 //!
-//! With `GITREGISTER_TEST_OLD_GIT=<absolute path of a git program>` every test runs a second time with that Git.
+//! Every test runs a second time with the Git named by `GITREGISTER_TEST_OLD_GIT`.
 
 use std::collections::BTreeSet;
 

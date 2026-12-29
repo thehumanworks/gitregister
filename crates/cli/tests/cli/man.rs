@@ -119,7 +119,8 @@ fn git_opens_the_right_manual_and_the_executable_keeps_its_own_help() {
         std::iter::once(bin.to_path_buf()).chain(env::split_paths(&env::var_os("PATH").unwrap())),
     )
     .unwrap();
-    let git = std::iter::once(OsString::from("git")).chain(env::var_os("GITREGISTER_OLD_GIT"));
+    let old = env::var_os("GITREGISTER_OLD_GIT").expect("GITREGISTER_OLD_GIT is not set");
+    let git = [OsString::from("git"), old];
     for git in git {
         for (args, title) in [
             (&["help", "register"][..], "git-register(1)"),

@@ -72,10 +72,13 @@
       # the product never builds with it, and the sandboxed fast gate does not need it.
       kaniFor = pkgs: pkgs.callPackage ./nix/kani.nix { };
 
-      # Git 2.34, the oldest that ARCHITECTURE 7.1 allows (nix/git-old.nix). Dev shell only and
-      # never on PATH: a test asks for it by GITREGISTER_OLD_GIT (crates) or
-      # GITREGISTER_TEST_OLD_GIT (tests/e2e).
+      # The oldest supported Git stays off PATH. Both sets of tests require
+      # its absolute name in the dev shell, package and sandboxed gate.
       gitOldFor = pkgs: pkgs.callPackage ./nix/git-old.nix { };
+      testGit = pkgs: {
+        GITREGISTER_OLD_GIT = "${gitOldFor pkgs}/bin/git";
+        GITREGISTER_TEST_OLD_GIT = "${gitOldFor pkgs}/bin/git";
+      };
 
       # Only what cargo needs, so a change to docs or scripts does not rebuild the product.
       rustSources = lib.fileset.toSource {
@@ -125,6 +128,7 @@
           ];
           # Plain source archives have no revision. No build script invokes Git.
           GITREGISTER_REV = self.rev or (self.dirtyRev or "");
+          inherit (testGit pkgs) GITREGISTER_OLD_GIT GITREGISTER_TEST_OLD_GIT;
           nativeCheckInputs = [
             pkgs.git
             pkgs.jq
@@ -187,18 +191,13 @@
         { pkgs, system }:
         {
           default = pkgs.mkShell {
+            inherit (testGit pkgs) GITREGISTER_OLD_GIT GITREGISTER_TEST_OLD_GIT;
             packages = toolsFor pkgs ++ [
               (kaniFor pkgs)
               self.formatter.${system}
             ];
             # scripts/lib/devshell.sh looks for this to know it is inside the shell.
             GITREGISTER_DEVSHELL = "1";
-            # The `git` of nix/git-old.nix; not on PATH.
-            GITREGISTER_OLD_GIT = "${gitOldFor pkgs}/bin/git";
-            # The end-to-end tests read this name (tests/e2e/src/transport.rs). Until
-            # 2026-12-24 only the name above was set, so in the dev shell they ran with
-            # one Git.
-            GITREGISTER_TEST_OLD_GIT = "${gitOldFor pkgs}/bin/git";
             # cargo looks for `cargo-clippy`, `cargo-fmt` and other subcommands in
             # $CARGO_HOME/bin before PATH, so with the user's own ~/.cargo the gate ran
             # the host's clippy and rustfmt, not the pinned ones (REQ-TOOL-001). A cargo
@@ -221,6 +220,7 @@
           gate = pkgs.stdenv.mkDerivation {
             name = "gitregister-gate";
             src = gateSources;
+            inherit (testGit pkgs) GITREGISTER_OLD_GIT GITREGISTER_TEST_OLD_GIT;
             nativeBuildInputs = toolsFor pkgs;
             GITREGISTER_DEVSHELL = "1";
             buildPhase = ''

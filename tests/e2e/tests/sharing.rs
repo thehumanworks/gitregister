@@ -5,7 +5,7 @@
 //! (`e2e::scene::quiet`). "List <n>" names the entry of `docs/plan/reports/M4-6a-e2e-sharing.md` that says what was open at
 //! first and what was decided (DECISIONS D50).
 //!
-//! With `GITREGISTER_TEST_OLD_GIT=<absolute path of a git program>` every test runs a second time with that Git.
+//! Every test runs a second time with the Git named by `GITREGISTER_TEST_OLD_GIT`.
 
 use std::collections::BTreeSet;
 

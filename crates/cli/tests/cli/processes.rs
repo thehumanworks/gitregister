@@ -26,16 +26,16 @@ use crate::running::{Running, wait_until_gone};
 use crate::support::{plain_env, put_program};
 use crate::{Fixture, git, make, real, run_on};
 
-/// The variable that names a second `git` program. Every count is then made with that one too.
+/// The variable that names a second `git` program. Every count is made with that one too.
 const OLD_GIT: &str = "GITREGISTER_TEST_OLD_GIT";
 
-/// The Git on the path, and the old one if there is one to test with.
+/// The Git on the path, and the oldest one that is supported.
 pub fn gits() -> Vec<PathBuf> {
     let path = std::env::var_os("PATH").unwrap();
     let git = std::env::split_paths(&path).map(|dir| dir.join("git"));
     let git = git.into_iter().find(|git| git.is_file()).unwrap();
-    let old = std::env::var_os(OLD_GIT).map(PathBuf::from);
-    [git].into_iter().chain(old).collect()
+    let old = std::env::var_os(OLD_GIT).expect("GITREGISTER_TEST_OLD_GIT is not set");
+    vec![git, PathBuf::from(old)]
 }
 
 /// A machine whose Git writes down each start in a file.

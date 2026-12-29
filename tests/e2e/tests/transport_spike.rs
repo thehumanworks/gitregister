@@ -7,7 +7,7 @@
 //! Where Git does not do what the architecture says, the test states what Git does instead. Those tests carry the words
 //! NOT AS WRITTEN, and the packet's report has them first.
 //!
-//! With `GITREGISTER_TEST_OLD_GIT=<absolute path of a git program>` every test runs a second time with that Git.
+//! Every test runs a second time with the Git named by `GITREGISTER_TEST_OLD_GIT`.
 
 use std::collections::BTreeSet;
 use std::path::Path;
