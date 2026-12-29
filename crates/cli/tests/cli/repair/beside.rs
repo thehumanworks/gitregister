@@ -565,3 +565,127 @@ fn repair_leaves_the_pack_that_an_older_git_is_about_to_delete() {
 fn a_drain_leaves_the_pack_that_an_older_git_is_about_to_delete() {
     until_the_deletion(true);
 }
+
+// REQ-STORE-007, REQ-INST-006. Git 2.34 leaves young unreachable objects loose.
+// A second repair can pack again. It must not forget a live object that comes later.
+#[test]
+fn an_older_git_can_leave_a_young_object_loose_after_every_repair() {
+    for program in gits() {
+        let mut planted = Planted::new("sha1");
+        let git_version = person(&program, &planted.fixture)
+            .arg("version")
+            .output()
+            .unwrap();
+        let version = register_host::GitVersion::parse(&git_version.stdout).unwrap();
+        let old = version
+            < (register_host::GitVersion {
+                major: 2,
+                minor: 37,
+            });
+        let young = plant::object(&planted.store, "blob", b"nothing reaches this");
+        let loose = file_of(&planted.store, &young);
+        let counted = Counted::new(&planted.fixture, &program);
+        let repair = || {
+            let ran = run_on(&["repair"], counted.host());
+            assert_eq!(ran.status, 0, "{program:?}: {}{}", ran.out, ran.err);
+            ran
+        };
+        assert!(says(&repair(), "packing").starts_with("packed "));
+        assert_eq!(fs::exists(&loose).unwrap(), old, "{program:?}");
+        let again = repair();
+        if old {
+            assert!(
+                says(&again, "packing").starts_with("packed "),
+                "{}",
+                again.out
+            );
+        } else {
+            assert_eq!(again.out, NOTHING);
+        }
+        let file = of(&link(2, 1, 1));
+        let live = plant::object(&planted.store, "blob", &file.content);
+        planted.add([file.clone()]);
+        let here = file_of(&planted.store, &live);
+        assert!(fs::exists(&here).unwrap());
+        assert!(says(&repair(), "packing").starts_with("packed "));
+        assert!(!fs::exists(here).unwrap());
+        let read = |id: &str| git(&planted.store, &["cat-file", "blob", id]);
+        assert_eq!(read(&live).as_bytes(), file.content);
+        assert_eq!(read(&young), "nothing reaches this");
+        assert_eq!(fs::exists(loose).unwrap(), old);
+    }
+}
+
+// REQ-INST-006, REQ-CAPTURE-008. The drain can end before the repair makes progress.
+// Its events wait in the queue even when none came from events/failed.
+// model: Store.QueuedIsNeverLost
+#[test]
+fn an_unread_queued_event_is_named_and_the_next_repair_settles_it() {
+    let fixture = Fixture::with_store("sha1");
+    let first = fixture.place("p/one.jsonl", CLAUDE);
+    fixture.stop(1, &claude(CLAUDE_ID), &first);
+    fixture.drain();
+    let second = codex(CODEX_ID);
+    let text = CODEX.replace("/work/garden", &fixture.code);
+    fixture.stop(2, &second, &fixture.place("c/rollout-x.jsonl", &text));
+    let unfinished = format!("{}/objects/tmp_obj_before", fixture.store());
+    write(&unfinished, b"");
+    let mut machine = Disturbed::new(&fixture.code);
+    machine.drains = true;
+    machine.refuses = Some(":format");
+    let ran = run_on(&["repair"], &mut machine);
+    drop(machine);
+    assert_eq!(ran.status, 2, "{}", ran.out);
+    assert!(
+        remains(&ran).iter().any(|why| why
+            .starts_with("the queued events could not be processed: ")
+            && why.ends_with("then run this again")),
+        "{}",
+        ran.out
+    );
+    assert!(!fs::exists(unfinished).unwrap());
+    assert_eq!(fixture.queued(), [name(2)]);
+    assert!(fixture.names("events/failed").is_empty());
+    let ran = fixture.run(&["repair"]);
+    assert_eq!(ran.status, 0, "{}", ran.out);
+    assert_eq!(fixture.stored(&second), [text]);
+    assert!(fixture.queued().is_empty());
+}
+
+// REQ-STORE-007, REQ-CAPTURE-008, D101. One plan per round. A blocking ref of somebody
+// else delays both captures. Neither event nor that ref is lost.
+// model: Store.ARefOfOthersIsLeftToThem, Store.QueuedIsNeverLost
+#[test]
+fn a_blocked_capture_delays_the_round_without_losing_the_other_capture() {
+    let fixture = Fixture::with_store("sha1");
+    let (one, two) = (claude(CLAUDE_ID), codex(CODEX_ID));
+    let blocked = session_ref(one.id().as_str()).unwrap();
+    let (parent, _) = blocked.rsplit_once('/').unwrap();
+    assert!(!session_ref(two.id().as_str()).unwrap().starts_with(parent));
+    let store = fixture.store();
+    let other = plant::object(&store, "blob", b"someone else's work");
+    plant::point(&store, parent, &other);
+    let text = CODEX.replace("/work/garden", &fixture.code);
+    fixture.stop(1, &one, &fixture.place("p/one.jsonl", CLAUDE));
+    fixture.stop(2, &two, &fixture.place("c/rollout-x.jsonl", &text));
+    let start = fixture.refs();
+    for _ in 0..3 {
+        fixture.drain();
+        assert_eq!(fixture.refs(), start);
+    }
+    assert!(fixture.queued().is_empty());
+    assert_eq!(fixture.names("events/failed"), [name(1), name(2)]);
+    let status = fixture.run(&["status"]);
+    assert_eq!(crate::row(&status.out, "waiting"), "0 events, 2 failed");
+    let doctor = fixture.run(&["doctor"]);
+    assert!(doctor.out.contains(parent), "{}", doctor.out);
+    assert_eq!(fixture.refs(), start);
+    git(&store, &["update-ref", "-d", parent, &other]);
+    let ran = fixture.run(&["repair"]);
+    assert_eq!(ran.status, 0, "{}{}", ran.out, ran.err);
+    assert!(says(&ran, "events").contains("2 settled"), "{}", ran.out);
+    assert_eq!(fixture.stored(&one), [CLAUDE]);
+    assert_eq!(fixture.stored(&two), [text]);
+    assert!(fixture.names("events/failed").is_empty());
+    assert!(fixture.queued().is_empty());
+}

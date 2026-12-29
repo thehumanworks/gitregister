@@ -30,7 +30,8 @@ const LOOKUPS: usize = 1000;
 pub enum Applied {
     /// The store is as the plan wants it. These are the refs that this call moved: none when all of it was there.
     Done(Moves),
-    /// The store is not as it was when the plan was computed, and nothing was moved. Read it again and plan again.
+    /// The plan no longer fits. Its first transaction may have succeeded already.
+    /// Read the store again and plan from what is there now.
     Moved,
 }
 

@@ -97,7 +97,11 @@ pub fn settle(machine: &mut impl Machine, place: &Place<'_>, back: Back) -> Step
     }
     let should_drain = !back.is_empty();
     step.remaining = back.remaining;
-    let what = "the events that failed cannot be tried again";
+    let what = if back.moved.is_empty() {
+        "the queued events could not be processed"
+    } else {
+        "the events that failed cannot be tried again"
+    };
     if should_drain {
         match drain::drain(machine, place.layout, Purpose::Answer) {
             Err(stopped) => {

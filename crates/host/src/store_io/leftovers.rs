@@ -49,6 +49,29 @@ const KEPT_BY_IMPORT: &[u8] = b"fast-import";
 /// How much of such a file is read.
 const KEEP_BYTES: u64 = 64;
 
+/// A fetch can still be running here or on another machine. The note is only a
+/// fact for doctor. Neither a process number nor the age proves who owns the file.
+fn mentions_fetch(bytes: &[u8]) -> bool {
+    let Some(note) = bytes
+        .strip_prefix(b"fetch-pack ")
+        .and_then(|s| s.strip_suffix(b"\n"))
+    else {
+        return false;
+    };
+    let mut words = note.split(|b| *b == b' ');
+    let (Some(pid), Some(on), Some(machine), None) =
+        (words.next(), words.next(), words.next(), words.next())
+    else {
+        return false;
+    };
+    on == b"on"
+        && !machine.is_empty()
+        && machine.iter().all(u8::is_ascii_graphic)
+        && !pid.starts_with(b"0")
+        && pid.iter().all(u8::is_ascii_digit)
+        && std::str::from_utf8(pid).is_ok_and(|pid| pid.parse::<u32>().is_ok())
+}
+
 /// How old a thing has to be, in nanoseconds, to count as left behind when other writers cannot be excluded: one hour.
 const OLD: u64 = 3_600_000_000_000;
 
@@ -111,6 +134,7 @@ impl Leftover {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Leftovers {
     counts: BTreeMap<Leftover, usize>,
+    fetch_notes: usize,
     /// The first of the kinds that no writer removes, by its path in the store.
     first: BTreeMap<Leftover, String>,
 }
@@ -127,7 +151,12 @@ impl Leftovers {
         self.first.get(&kind).map(String::as_str)
     }
 
-    /// True when there is nothing of any kind.
+    /// Pack .keep files whose text looks like a fetch's. These are never counted as leftovers.
+    pub fn fetch_notes(&self) -> usize {
+        self.fetch_notes
+    }
+
+    /// True when there are no leftovers of any kind.
     pub fn is_empty(&self) -> bool {
         self.counts.is_empty()
     }
@@ -196,6 +225,7 @@ impl Others {
 #[derive(Default)]
 struct Seen {
     files: Vec<(Leftover, String)>,
+    fetch_notes: usize,
     /// The names of the directories for temporary refs, one for each attempt to write.
     runs: Vec<String>,
     /// The packs without an index. They are not among the files, because no writer takes one away.
@@ -311,7 +341,10 @@ impl<H: Host> Store<'_, H> {
     pub fn leftovers(&mut self, lock: Locked) -> Result<Leftovers, StoreError> {
         let others = Others::with(lock).unwrap_or(Others::Excluded);
         let mut seen = self.look();
-        let mut leftovers = Leftovers::default();
+        let mut leftovers = Leftovers {
+            fetch_notes: seen.fetch_notes,
+            ..Leftovers::default()
+        };
         for (kind, path) in self.left_behind(&mut seen, others) {
             leftovers.add_file(kind, path);
         }
@@ -565,7 +598,12 @@ impl<H: Host> Store<'_, H> {
 
     fn is_kept_by_import(&mut self, path: &str, seen: &mut Seen) -> bool {
         match self.host.read_file(&self.path(path), KEEP_BYTES) {
-            Ok(content) => content == KEPT_BY_IMPORT,
+            Ok(content) => {
+                if mentions_fetch(&content) {
+                    seen.fetch_notes += 1;
+                }
+                content == KEPT_BY_IMPORT
+            }
             Err(HostError::FileTooLarge { .. }) => false,
             Err(error) if error.is_not_found() => false,
             Err(error) => {

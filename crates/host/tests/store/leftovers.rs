@@ -51,7 +51,11 @@ const LEFT_FILES: [(Leftover, &str); 19] = [
 ];
 
 /// What looks like it and is not.
-const OTHER_FILES: [(&str, &str); 14] = [
+const OTHER_FILES: [(&str, &str); 15] = [
+    (
+        "objects/pack/pack-6.keep",
+        "fetch-pack 1234 on workstation\n",
+    ),
     ("objects/pack/pack-2.keep", ""),
     ("objects/pack/pack-3.keep", "reason\n"),
     ("objects/pack/pack-4.keep", "fast-import\n"),

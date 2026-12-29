@@ -677,6 +677,61 @@ fn a_file_that_is_no_object_is_named() {
     says(" (and 1 more) is damaged: Git finds no object in it");
 }
 
+// REQ-INST-003, REQ-STORE-007, D31. A live fetch and a killed one can leave exactly
+// the same file. Report its presence without guessing whose it is or printing it.
+#[test]
+fn a_keep_that_mentions_fetch_is_neither_a_fault_nor_ours_to_remove() {
+    let fixture = Fixture::with_store("sha1");
+    let directory = format!("{}/objects/pack", fixture.store());
+    let kept = format!("{directory}/pack-1.keep");
+    let content = b"fetch-pack 1234 on private-machine\n";
+    write(&kept, content);
+    for (i, other) in [
+        "fetch-pack 1234 on private-machine",
+        "fetch-pack 0 on private-machine\n",
+        "fetch-pack unknown on private-machine\n",
+        "fetch-pack 1234 on very-long-name-outside-the-64-byte-limit-for-reading-a-keep-file\n",
+        "fetch-pack 1234 on private-machine\nuser note\n",
+        "private reason\n",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        write(
+            &format!("{directory}/pack-other-{i}.keep"),
+            other.as_bytes(),
+        );
+    }
+    let doctor = fixture.run(&["doctor"]);
+    expect(
+        &doctor,
+        "leftovers",
+        "ok",
+        "none. 1 .keep file mentions fetch-pack",
+        None,
+    );
+    assert_eq!(doctor.status, 0, "{}", doctor.out);
+    assert!(!doctor.out.contains("private-machine"));
+    let report = fixture.run(&["doctor", "--json"]);
+    assert!(!report.out.contains("private-machine"));
+    assert!(
+        report.out.contains("1 .keep file mentions fetch-pack"),
+        "{}",
+        report.out
+    );
+    assert_eq!(fixture.run(&["repair"]).status, 0);
+    assert_eq!(fs::read(&kept).unwrap(), content);
+    let other = format!("{directory}/pack-2.keep");
+    write(&other, b"fetch-pack 1 on lab\n");
+    expect(
+        &fixture.run(&["doctor"]),
+        "leftovers",
+        "ok",
+        "2 .keep files mention fetch-pack",
+        None,
+    );
+}
+
 // REQ-INST-003, DECISIONS D31: what the next write would leave alone gives no warning.
 #[test]
 fn things_of_others_are_no_leftovers() {

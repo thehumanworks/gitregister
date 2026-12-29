@@ -351,8 +351,13 @@ pub fn leftovers(
             if is_whole { ", which do no harm" } else { "" }
         ),
     };
+    let fetch = match left.fetch_notes() {
+        0 => String::new(),
+        1 => ". 1 .keep file mentions fetch-pack".to_string(),
+        count => format!(". {count} .keep files mention fetch-pack"),
+    };
     if refs + locks + crash_reports + files + signatures + damaged.len() == 0 {
-        return ok(format!("none{strange}"));
+        return ok(format!("none{strange}{fetch}"));
     }
     let mut named = named(left, layout);
     named.push_str(&no_objects(damaged, layout));
@@ -362,14 +367,17 @@ pub fn leftovers(
     if left.of(Leftover::ConfigLock) != 0
         || (!damaged.is_empty() && *lock == Ok(Some(Locked::Unsupported)))
     {
-        warn(format!("{found}{strange}"), alone)
+        warn(format!("{found}{strange}{fetch}"), alone)
     } else if locks > 0 && *lock == Ok(Some(Locked::Unsupported)) {
         warn(
-            format!("{found}; without locks no write removes the locks{strange}"),
+            format!("{found}; without locks no write removes the locks{strange}{fetch}"),
             alone,
         )
     } else {
-        warn(format!("{found}{strange}"), format!("{program} repair"))
+        warn(
+            format!("{found}{strange}{fetch}"),
+            format!("{program} repair"),
+        )
     }
 }
 
