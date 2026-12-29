@@ -23,7 +23,10 @@ pub struct Drains {
 /// Removes the files of the drains that were killed, as the next drain would, and all of them when the person said that
 /// nothing else is at work.
 pub fn look(host: &mut impl Host, place: &Place<'_>, removed: u64) -> Drains {
-    let mut drains = Drains { removed, ..Drains::default() };
+    let mut drains = Drains {
+        removed,
+        ..Drains::default()
+    };
     let directory = drain::announcements(place.layout);
     let announced = match drain::announced(host, place.layout) {
         Ok(announced) => announced,

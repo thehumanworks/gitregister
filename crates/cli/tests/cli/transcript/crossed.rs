@@ -400,7 +400,10 @@ fn moved_back(program: std::path::PathBuf, command: &[&str], ledger: bool) {
     };
     let before = refs(&two.remote, &name)[0].1.clone();
     // The intended commit is already here, but not under a ref of the remote.
-    git(here.store(), &["fetch", "--no-write-fetch-head", &two.remote, &name]);
+    git(
+        here.store(),
+        &["fetch", "--no-write-fetch-head", &two.remote, &name],
+    );
     assert!(!holds(here, FALSE));
     let (remote, away, back) = (two.remote.clone(), other.clone(), before.clone());
     let mut machine = two.machine(here);
@@ -417,7 +420,10 @@ fn moved_back(program: std::path::PathBuf, command: &[&str], ledger: bool) {
     let ran = run_on(command, &mut machine);
     drop(machine);
     assert_eq!(ran.status, 0, "{command:?} {ledger}: {ran:?}");
-    assert!(!ran.out.contains(FALSE) && !ran.err.contains(FALSE), "{ran:?}");
+    assert!(
+        !ran.out.contains(FALSE) && !ran.err.contains(FALSE),
+        "{ran:?}"
+    );
     if command == FETCH {
         assert!(ran.out.contains(MARKER));
     }
@@ -429,7 +435,10 @@ fn moved_back(program: std::path::PathBuf, command: &[&str], ledger: bool) {
     }
     assert!(!here.ok(&["show", "HEAD"]).contains(FALSE));
     two.sync(here, &[], 0);
-    let links = git(&two.remote, &["rev-list", "--objects", "--no-object-names", "--all"]);
+    let links = git(
+        &two.remote,
+        &["rev-list", "--objects", "--no-object-names", "--all"],
+    );
     assert!(!links.lines().any(|id| id == other));
     let removal = two.run(here, &["purge", SESSION]);
     assert_eq!(removal.status, 0, "{removal:?}");

@@ -41,7 +41,7 @@ pub fn put_back(machine: &mut impl Machine, place: &Place<'_>, announcement: Opt
         deferred: false,
         remaining: Vec::new(),
     };
-    if let Err(error) = move_back(machine, place, &mut back,announcement) {
+    if let Err(error) = move_back(machine, place, &mut back, announcement) {
         let what = "the events that failed cannot be tried again";
         back.remaining.push(of_host(what, &error, place));
     }
@@ -60,11 +60,21 @@ fn move_back(
     back.waiting = !waiting.is_empty();
     let (failed, others) = names(machine, &aside)?;
     back.others = others;
-    if (back.waiting || !failed.is_empty()) && let Err(error) = place.open(machine).before_retry(place.lock,place.is_alone) {
+    if (back.waiting || !failed.is_empty())
+        && let Err(error) = place.open(machine).before_retry(place.lock, place.is_alone)
+    {
         back.waiting = false;
         back.deferred = true;
-        if !matches!(error,register_host::StoreError::PackWaits{..} | register_host::StoreError::PackWithoutIndex{..}) {
-            back.remaining.push(Remaining::failed("the events could not be read",&error,place.program));
+        if !matches!(
+            error,
+            register_host::StoreError::PackWaits { .. }
+                | register_host::StoreError::PackWithoutIndex { .. }
+        ) {
+            back.remaining.push(Remaining::failed(
+                "the events could not be read",
+                &error,
+                place.program,
+            ));
         }
         return Ok(());
     }
@@ -77,7 +87,7 @@ fn move_back(
         let (new, _) = tried.after(&BTreeSet::new(), &waiting);
         if let Some(bytes) = new.encode().filter(|_| new != tried) {
             match announcement {
-                Some(directory) => machine.write_from(directory,&tried_path(place),&bytes)?,
+                Some(directory) => machine.write_from(directory, &tried_path(place), &bytes)?,
                 None => machine.write_unsynced(&tried_path(place), &bytes)?,
             }
         }
@@ -110,7 +120,10 @@ pub fn settle(machine: &mut impl Machine, place: &Place<'_>, back: Back) -> Step
                 step.remaining.push(failed);
             }
             Ok(done) if done.is_unread && back.waiting => {
-                step.remaining.push(Remaining::new("some queued events have not been read",format!("see '{} status', then run this again",place.program)));
+                step.remaining.push(Remaining::new(
+                    "some queued events have not been read",
+                    format!("see '{} status', then run this again", place.program),
+                ));
             }
             Ok(_) => {}
         }

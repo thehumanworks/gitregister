@@ -44,11 +44,17 @@ pub fn step(machine: &mut impl Machine, place: &mut Place<'_>, retired: Option<u
         done: String::new(),
         remaining: Vec::new(),
     };
-    let drains = retired.map(|n| drains::look(machine, place, n)).unwrap_or_default();
-    let unfinished = match announce::tidy(machine,place.layout) {
+    let drains = retired
+        .map(|n| drains::look(machine, place, n))
+        .unwrap_or_default();
+    let unfinished = match announce::tidy(machine, place.layout) {
         Ok(count) => count,
         Err(error) => {
-            step.remaining.push(Remaining::failed("unfinished files of the register could not be removed",&error.into(),place.program));
+            step.remaining.push(Remaining::failed(
+                "unfinished files of the register could not be removed",
+                &error.into(),
+                place.program,
+            ));
             0
         }
     };
@@ -189,14 +195,20 @@ fn remaining(
     alone: &str,
 ) {
     if !place.is_alone && left.of(Leftover::ConfigLock) > 0 {
-        step.remaining.push(Remaining::new("config.lock can be held by a running Git", alone));
+        step.remaining.push(Remaining::new(
+            "config.lock can be held by a running Git",
+            alone,
+        ));
     }
     // Something was said about each pack without an index.
     let [own @ .., _] = &KINDS;
     let left = match place.is_alone {
         true => left.clone(),
         // Only that one is asked to be removed, and the packing says that it is there.
-        false => left.clone().without(Leftover::GcLock).without(Leftover::ConfigLock),
+        false => left
+            .clone()
+            .without(Leftover::GcLock)
+            .without(Leftover::ConfigLock),
     };
     let own = list(&left, own, 0);
     if !own.is_empty() {
@@ -222,8 +234,17 @@ fn remaining(
 fn list(of: &Leftovers, kinds: &[(&str, &[Leftover])], unfinished: u64) -> Vec<String> {
     let counts = kinds.iter().map(|(name, kinds)| {
         let count: usize = kinds.iter().map(|kind| of.of(*kind)).sum();
-        let extra = if *name == "unfinished file" { unfinished } else { 0 };
-        (u64::try_from(count).unwrap_or(u64::MAX).saturating_add(extra), name)
+        let extra = if *name == "unfinished file" {
+            unfinished
+        } else {
+            0
+        };
+        (
+            u64::try_from(count)
+                .unwrap_or(u64::MAX)
+                .saturating_add(extra),
+            name,
+        )
     });
     let found = counts.filter(|(count, _)| *count > 0);
     found.map(|(count, name)| things(count, name)).collect()
@@ -231,27 +252,47 @@ fn list(of: &Leftovers, kinds: &[(&str, &[Leftover])], unfinished: u64) -> Vec<S
 
 /// Nothing is called in order until after the last write. A listing of leftovers
 /// and remote copies suffices here (D76).
-pub fn last(machine:&mut impl Machine, place:&Place<'_>, step:&mut Step) {
+pub fn last(machine: &mut impl Machine, place: &Place<'_>, step: &mut Step) {
     let mut store = place.open(machine);
     match store.leftovers(Locked::Held) {
-        Err(error) => step.remaining.push(Remaining::failed("the last look for leftovers failed",&error,place.program)),
+        Err(error) => step.remaining.push(Remaining::failed(
+            "the last look for leftovers failed",
+            &error,
+            place.program,
+        )),
         Ok(left) => {
-            let files = list(&left,&KINDS,0);
+            let files = list(&left, &KINDS, 0);
             if !files.is_empty() {
-                let command = format!("run '{} repair' again when no command is at work in the store",place.program);
-                step.remaining.push(Remaining::new(format!("{} found after the last write",files.join(", ")),command));
+                let command = format!(
+                    "run '{} repair' again when no command is at work in the store",
+                    place.program
+                );
+                step.remaining.push(Remaining::new(
+                    format!("{} found after the last write", files.join(", ")),
+                    command,
+                ));
             }
             if left.of(Leftover::GcPid) > 0 {
-                step.remaining.push(Remaining::new("a git gc may be at work in the store (gc.pid)","run this again when it has ended"));
+                step.remaining.push(Remaining::new(
+                    "a git gc may be at work in the store (gc.pid)",
+                    "run this again when it has ended",
+                ));
             }
         }
     }
-    match crate::sync::merges::pending(machine,place.layout) {
+    match crate::sync::merges::pending(machine, place.layout) {
         Ok(pending) => {
             for remote in pending {
-                step.remaining.push(Remaining::new(format!("the merge from {} was cut short",remote.as_str()),"run this again"));
+                step.remaining.push(Remaining::new(
+                    format!("the merge from {} was cut short", remote.as_str()),
+                    "run this again",
+                ));
             }
         }
-        Err(error) => step.remaining.push(Remaining::failed("the last look for interrupted merges failed",&error,place.program)),
+        Err(error) => step.remaining.push(Remaining::failed(
+            "the last look for interrupted merges failed",
+            &error,
+            place.program,
+        )),
     }
 }

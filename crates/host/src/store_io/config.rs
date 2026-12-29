@@ -35,7 +35,11 @@ pub(crate) fn protected(old: &[u8]) -> Option<Vec<u8>> {
     let mut section = b"".as_slice();
     let mut correct = [false; SETTINGS.len()];
     for line in old.split(|b| *b == b'\n') {
-        let body = line.split(|b| matches!(b, b'#' | b';')).next().unwrap_or_default().trim_ascii();
+        let body = line
+            .split(|b| matches!(b, b'#' | b';'))
+            .next()
+            .unwrap_or_default()
+            .trim_ascii();
         if let Some(after) = body.strip_prefix(b"[") {
             section = after.strip_suffix(b"]").unwrap_or_default().trim_ascii();
             continue;
@@ -43,16 +47,25 @@ pub(crate) fn protected(old: &[u8]) -> Option<Vec<u8>> {
         let mut assignment = body.splitn(2, |b| *b == b'=');
         let key = assignment.next().unwrap_or_default().trim_ascii();
         let value = assignment.next().unwrap_or_default().trim_ascii();
-        let value = value.strip_prefix(b"\"").and_then(|v| v.strip_suffix(b"\"")).unwrap_or(value);
+        let value = value
+            .strip_prefix(b"\"")
+            .and_then(|v| v.strip_suffix(b"\""))
+            .unwrap_or(value);
         for (i, (group, setting, desired)) in SETTINGS.iter().enumerate() {
-            if section.eq_ignore_ascii_case(group.as_bytes()) && key.eq_ignore_ascii_case(setting.as_bytes()) {
+            if section.eq_ignore_ascii_case(group.as_bytes())
+                && key.eq_ignore_ascii_case(setting.as_bytes())
+            {
                 correct[i] = value.eq_ignore_ascii_case(desired.as_bytes());
             }
         }
     }
-    if correct.iter().all(|ok| *ok) { return None; }
+    if correct.iter().all(|ok| *ok) {
+        return None;
+    }
     let mut new = old.to_vec();
-    if !old.ends_with(b"\n") { new.push(b'\n'); }
+    if !old.ends_with(b"\n") {
+        new.push(b'\n');
+    }
     let mut last = "";
     for ((group, key, value), ok) in SETTINGS.into_iter().zip(correct) {
         if !ok {

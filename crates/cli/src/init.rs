@@ -83,7 +83,8 @@ pub fn run<M: Machine>(machine: &mut M, asked: &Asked<'_>, program: &str) -> Ans
     } else {
         match take_lock_to_install(machine, &layout, program) {
             Ok(Some(lock)) => {
-                let done = crate::place::open(machine, &layout).protect(lock)
+                let done = crate::place::open(machine, &layout)
+                    .protect(lock)
                     .map_err(|error| advice::of_store(&error, program))
                     .and_then(|()| install(machine));
                 let _ = machine.unlock(&layout.lock());
