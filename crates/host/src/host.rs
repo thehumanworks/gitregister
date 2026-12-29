@@ -235,6 +235,16 @@ pub trait Host {
     /// Gives a file another name in the same filesystem. It replaces a file that has that name, and creates the directory
     /// for it.
     fn rename(&mut self, from: &str, to: &str) -> Result<(), HostError>;
+    /// Removes one file and says whether this caller removed it. The answer and
+    /// removal are a single operation. A host that cannot tell leaves the file.
+    fn remove_if_present(&mut self, path: &str) -> Result<bool, HostError> {
+        Err(HostError::Io {
+            operation: "remove",
+            path: path.to_string(),
+            kind: ErrorKind::Unsupported,
+            code: None,
+        })
+    }
     /// Removes a file. One that is not there counts as removed.
     fn remove_file(&mut self, path: &str) -> Result<(), HostError>;
     /// Removes a directory that is empty, but for temporary files of this program, which no listing shows and which go with it. So

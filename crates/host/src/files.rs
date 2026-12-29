@@ -289,9 +289,14 @@ pub(crate) fn rename(from: &Path, to: &Path, register: Option<&Path>) -> io::Res
 
 /// Removes the file at `at`, if there is one.
 pub(crate) fn remove(at: &Path) -> io::Result<()> {
+    remove_if_present(at).map(drop)
+}
+
+/// Only the caller that unlinked the name gets true.
+pub(crate) fn remove_if_present(at: &Path) -> io::Result<bool> {
     match fs::remove_file(at) {
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
-        removed => removed,
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        removed => removed.map(|()| true),
     }
 }
 

@@ -358,3 +358,124 @@ fn the_local_status_counts_records_and_changes_of_consent_without_a_look() {
         );
     }
 }
+
+// REQ-SYNC-008, REQ-QUERY-009. Repeated pushes to a remote which is not
+// shared, even after it is renamed, need only one reminder. A new name is
+// important: a sync already in progress can still clear any of the old ones.
+// model: AutoSyncMarkers.LivePushesStay
+// model: AutoSyncMarkers.SharedIsUntouched
+// model: AutoSyncMarkers.ASingletonIsNotRewritten
+// model: AutoSyncMarkers.OneFileSuffices
+#[test]
+fn repair_combines_only_ended_pushes_to_an_unshared_remote() {
+    let two = Two::sharing("ledger", gits()[0].clone());
+    let a = &two.a;
+    git(&a.code, &["config", "register.unclear.share", "future"]);
+    git(&a.code, &["config", "register.gone.share", "ledger"]);
+    for (i, remote) in ["origin", "gone", "unclear"].into_iter().enumerate() {
+        for k in 1..=2 {
+            marker(a, 2 * i as u64 + k, remote, 60, Some(99_999_999));
+        }
+    }
+    marker(a, 7, "renamed", 60, Some(std::process::id()));
+    marker(a, 8, "renamed", 30, None);
+    marker(a, 9, "renamed", 3601, None);
+    for n in 10..=30 {
+        marker(a, n, "renamed", 60, Some(99_999_999));
+    }
+    a.ok(&["repair"]);
+    let after = a.queued();
+    assert_eq!(after.len(), 9, "{after:?}");
+    for n in 1..=30 {
+        assert_eq!(after.contains(&name(n)), n <= 8, "{n}: {after:?}");
+    }
+    a.ok(&["repair"]);
+    assert_eq!(a.queued(), after);
+    // The reminder still counts for the same remote, if that name returns.
+    git(&a.code, &["remote", "add", "renamed", &two.remote]);
+    a.ok(&["share", "renamed", "ledger"]);
+    a.ok(&["sync", "renamed"]);
+    assert_eq!(a.queued(), (1..=8).map(name).collect::<Vec<_>>());
+}
+
+// REQ-SYNC-008. A sync saw the first push. Between its drain and its
+// completion another push ends, the settings change and repair runs.
+// model: AutoSyncMarkers.AWaitingPushIsShown
+#[test]
+fn an_earlier_sync_cannot_clear_a_newer_push_combined_with_its_own() {
+    let two = Rc::new(Two::sharing("ledger", gits()[0].clone()));
+    let a = &two.a;
+    over(a, 1);
+    let mut machine = two.machine(a);
+    machine.auto_log = true;
+    let beside = two.clone();
+    let once = Cell::new(false);
+    machine.after_look = Some(Box::new(move || {
+        if !once.replace(true) {
+            let a = &beside.a;
+            over(a, 2);
+            git(&a.code, &["config", "register.origin.share", "none"]);
+            a.ok(&["repair"]);
+            git(&a.code, &["config", "register.origin.share", "ledger"]);
+        }
+    }));
+    two.sync_on(&mut machine, &[], 0);
+    let waiting = a.queued();
+    assert_eq!(waiting.len(), 1, "{waiting:?}");
+    assert!(![name(1), name(2)].contains(&waiting[0]));
+    assert_eq!(status(a).get("hasPushWaiting"), Some(&Json::Bool(true)));
+    two.sync(a, &[], 0);
+    assert!(a.queued().is_empty());
+}
+
+// REQ-SYNC-008, REQ-STORE-007. A successful sync can have seen all the
+// originals. No duplicate is left when it takes them before the new write.
+// model: AutoSyncMarkers.NoDuplicateAfterASync
+#[test]
+fn a_repair_overtaken_by_a_sync_leaves_no_extra_marker() {
+    for without_locks in [false, true] {
+        let two = Two::new(gits()[0].clone());
+        let a = &two.a;
+        over(a, 1);
+        over(a, 2);
+        let mut machine = two.machine(a);
+        machine.drains = true;
+        machine.without_locks = without_locks;
+        let events = format!("{}/events/", a.register());
+        let code = a.code.clone();
+        machine.before_write = Some(Box::new(move |path| {
+            if path.starts_with(&events) {
+                git(&code, &["config", "register.origin.share", "ledger"]);
+                for n in [1, 2] {
+                    fs::remove_file(format!("{events}{}", name(n))).unwrap();
+                }
+            }
+        }));
+        let ran = run_on(&["repair"], &mut machine);
+        assert!(a.queued().is_empty(), "{ran:?}");
+    }
+}
+
+// REQ-STORE-007. Until the new reminder is safely written, every old
+// reminder stays. A killed repair can leave a duplicate just for the next run.
+// model: AutoSyncMarkers.AWaitingPushIsShown
+#[test]
+fn a_repair_cut_after_the_new_marker_is_safe_to_repeat() {
+    let two = Two::new(gits()[0].clone());
+    let a = &two.a;
+    over(a, 1);
+    over(a, 2);
+    let mut machine = two.machine(a);
+    machine.drains = true;
+    machine.ends_after_writing = Some("/events/");
+    let ran = run_on(&["repair"], &mut machine);
+    drop(machine);
+    let waiting = a.queued();
+    assert_eq!(waiting.len(), 3, "{ran:?}");
+    assert!(waiting.contains(&name(1)) && waiting.contains(&name(2)));
+    a.ok(&["repair"]);
+    let single = a.queued();
+    assert_eq!(single.len(), 1);
+    a.ok(&["repair"]);
+    assert_eq!(a.queued(), single);
+}

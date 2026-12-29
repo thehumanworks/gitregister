@@ -56,8 +56,12 @@ LEFT OUT, and why that is safe.
   - File systems without locks (5.1). There, "ask under the lock" has to be the ledger's old value in the ref transaction.
   - A remote that refuses, cannot be reached, keeps moving or is unfit: for the clone that is a command that ends there, as after
     a kill, and the remote stays in the file. A tombstone that cannot be signed is modelled (`Fail`).
-  - A remote whose ledger was lost or replaced, `sync --accept` and `--restore`. This is a gap: a clone that has not learned of a
-    purge can put the session back with `--restore`, as it can with a late push.
+  - The ordinary worlds assume the remote history is not replaced from outside. LossSpec below tests the separate
+    question of D86 point 6. A clone that never heard of a purge can restore its old copy after a loss. A plain
+    sync refuses replaced history. Only explicit acceptance crosses the loss here. After that the clone that
+    purged must name that remote even when every record of that session also appeared in the old history.
+    Purge.loss.cfg and Purge.loss.shared.cfg (one mishap each) checked 552 and 572 distinct states respectively.
+    Removing the acceptance branch of ComesBack violated KnownThereIsSaid in 18 states in the first configuration.
   - Names. `purge` looks digits up once and the file has the key, so nothing later depends on them. There is one session here.
   - A second tombstone of the session, from a purge in another clone, with another time. It writes the file again and changes
     nothing else.
@@ -463,7 +467,12 @@ Arrives(c, q) ==
 \* of it, writes the file for that remote as for a tombstone that arrives (DECISIONS D75)". The store's copy of that remote's ledger
 \* did not have them; a merge that brings nothing new writes nothing, so a remote that was given up does not come back with every
 \* `fetch`.
-ComesBack(c, q) == Purged(c) /\ "tomb" \notin q.led /\ ~(q.led \subseteq copy[c][q.r]) /\ q.r \notin note[c].to
+\* An explicit --accept replaces the trusted history. All records in the new history count as arriving now, including one
+\* that was already in the old copy (D86, 6). Keep the tombstone here while moving the trusted copy to what was observed.
+ComesBack(c, q) ==
+  /\ Purged(c) /\ "tomb" \notin q.led /\ q.r \notin note[c].to
+  /\ IF q.pass = "accept" THEN q.led # {} ELSE ~(q.led \subseteq copy[c][q.r])
+NewCopy(old, q) == IF q.pass = "accept" THEN q.led ELSE old \cup q.led
 FileFirst(c, q) == Arrives(c, q) \/ ComesBack(c, q)
 
 \* Steps 2 to 4 when no file has to be written before them, and the way to it otherwise. "A run that finds the copy ahead of the
@@ -478,7 +487,7 @@ TakeIn(p) ==
      THEN /\ Go(p, [q EXCEPT !.at = "note", !.part = "merge"])
           /\ UNCHANGED <<here, met>>
      ELSE /\ ledger' = [ledger EXCEPT ![c] = L]
-          /\ copy' = [copy EXCEPT ![c][q.r] = @ \cup q.led]
+          /\ copy' = [copy EXCEPT ![c][q.r] = NewCopy(@, q)]
           /\ met' = Meets(c, q.r, q.led)
           /\ Go(p, AfterStepFour(q, c, L, refs[c]))
           /\ UNCHANGED <<refs, objects, files, holder, note>>
@@ -493,7 +502,7 @@ Merge(p) ==
   IN
   /\ q.at = "merge"
   /\ ledger' = [ledger EXCEPT ![c] = @ \cup q.led]
-  /\ copy' = [copy EXCEPT ![c][q.r] = @ \cup q.led]
+  /\ copy' = [copy EXCEPT ![c][q.r] = NewCopy(@, q)]
   /\ refs' = [refs EXCEPT ![c] = {}]
   /\ met' = Meets(c, q.r, q.led)
   /\ order' = IF Purged(c) THEN order ELSE Ordered(c)
@@ -530,7 +539,7 @@ Record(p) ==
      THEN /\ Go(p, [q EXCEPT !.at = "note", !.part = "merge"])
           /\ UNCHANGED <<ledger, copy, met>>
      ELSE /\ ledger' = [ledger EXCEPT ![c] = L]
-          /\ copy' = [copy EXCEPT ![c][q.r] = @ \cup q.led]
+          /\ copy' = [copy EXCEPT ![c][q.r] = NewCopy(@, q)]
           /\ met' = Meets(c, q.r, q.led)
           /\ Go(p, IF q.pass = "plain" THEN StepSeven(q, L, refs[c]) ELSE [q EXCEPT !.at = IF q.ref THEN "delete" ELSE "look"])
   /\ UNCHANGED <<refs, objects, files, holder, note, there, mishaps, asked, order, from>>
@@ -653,7 +662,7 @@ Mishap == mishaps < MaxMishaps /\ mishaps' = mishaps + 1
 \* A run that takes q.led into the copy and the ledger, killed in its middle: "The copy of the remote's ledger moves first, in a
 \* transaction of its own, and the local ledger after it".
 HalfTaken(c, q) ==
-  LET inCopy == [copy EXCEPT ![c][q.r] = @ \cup q.led] IN
+  LET inCopy == [copy EXCEPT ![c][q.r] = NewCopy(@, q)] IN
   \/ UNCHANGED <<ledger, copy, met>>
   \/ ledger' = ledger /\ copy' = inCopy /\ met' = Meets(c, q.r, q.led)
   \/ ledger' = [ledger EXCEPT ![c] = @ \cup q.led] /\ copy' = inCopy /\ met' = Meets(c, q.r, q.led)
@@ -793,6 +802,45 @@ Next ==
   \/ Finished
 
 Spec == Init /\ [][Next]_vars
+
+-----------------------------------------------------------------------------
+\* A second safety world, for D86, 6. One remote. A finishes its purge and knows the remote had the tombstone. The
+\* remote loses its register and B, which never heard of the purge, restores its older copy. This can happen again.
+\* The previous world's guarantees about the actual contents of a remote rely on nobody replacing its history.
+\* KnownThereIsSaid concerns A's knowledge and must still hold. Sharing.loss covers the choice of --restore itself.
+Lose(r) ==
+  /\ Nobody /\ Purged("A") /\ note["A"] = NoNote
+  /\ "tomb" \in copy["A"][r] /\ "tomb" \in rledger[r] /\ ~rref[r]
+  /\ rledger' = [rledger EXCEPT ![r] = {}]
+  /\ UNCHANGED <<here, rref, run, mishaps, ghosts>>
+
+Replaced(r) == "tomb" \in copy["A"][r] /\ "tomb" \notin rledger[r]
+
+\* Stop after the ledger, or include the transcript. No run of A is active at either boundary.
+Restore(r) ==
+  /\ Nobody /\ rledger[r] = {} /\ copy["B"][r] = {"entry"} /\ ~Purged("B")
+  /\ rledger' = [rledger EXCEPT ![r] = copy["B"][r]]
+  /\ \E restoreRef \in BOOLEAN :
+      /\ restoreRef => r \in refs["B"]
+      /\ rref' = [rref EXCEPT ![r] = restoreRef]
+      /\ from' = [from EXCEPT ![r] = IF restoreRef THEN [Nowhere EXCEPT !.by = "another"] ELSE Nowhere]
+  /\ UNCHANGED <<here, run, mishaps, asked, order, met>>
+
+\* Plain sync cannot cross the loss. After an explicit acceptance use the same write, merge and cut points as step 4.
+\* If killed before the copy moves, this same explicit choice is still required. After it moves ordinary runs resume.
+Accept(p, r) ==
+  /\ Nobody /\ Home(p) = "A" /\ rledger[r] # {}
+  /\ Go(p, [Seen([Idle EXCEPT !.cmd = "sync"], "A", r) EXCEPT !.pass = "accept"])
+  /\ UNCHANGED <<here, there, mishaps, ghosts>>
+
+LossNext ==
+  IF \E r \in Remotes : Replaced(r)
+  THEN \E r \in Remotes :
+         /\ Replaced(r)
+         /\ \/ Restore(r)
+            \/ \E p \in Programs : Accept(p, r) \/ Step(p) \/ Kill(p)
+  ELSE Next \/ \E r \in Remotes : Lose(r)
+LossSpec == Init /\ [][LossNext]_vars
 
 -----------------------------------------------------------------------------
 \* Fairness.

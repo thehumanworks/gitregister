@@ -96,3 +96,70 @@ impl Ended {
         (!next.known.is_subset(&self.known)).then_some(next)
     }
 }
+
+/// During repair, combine reminders that a sync could clear, for remotes that
+/// have no sharing setting or explicitly share nothing (AutoSyncMarkers.Look).
+/// A missing or unreadable setting file must not turn a failed read into permission.
+pub(crate) fn combine_pushes(host: &mut impl Host, layout: &Layout) -> u64 {
+    let markers = Markers::read(host, layout);
+    let mut repeated = markers
+        .0
+        .into_iter()
+        .filter(|(_, ended)| ended.clear.len() >= 2)
+        .peekable();
+    if repeated.peek().is_none() {
+        return 0;
+    }
+    let Ok(settings) = super::settings::Settings::for_status(host) else {
+        return 0;
+    };
+    let dir = format!("{}/events", layout.register());
+    let mut removed = 0u64;
+    for (remote, ended) in repeated {
+        if let Some(name) = RemoteName::new(&remote)
+            && settings.of(&name).level == Ok(register_core::sync::Level::None)
+        {
+            removed = removed.saturating_add(ended.combine(host, &dir, &name));
+        }
+    }
+    removed
+}
+
+impl Ended {
+    /// An earlier sync can still remove every name it saw, including one of
+    /// these. A fresh name keeps later pushes visible even if sharing changes
+    /// again. Keep the original bytes, including the age and pusher.
+    fn combine(&self, host: &mut impl Host, dir: &str, remote: &RemoteName) -> u64 {
+        let copy = self.clear.iter().find_map(|name| {
+            let path = format!("{dir}/{name}");
+            let bytes = host.read_file(&path, MAX_CANONICAL_BYTES as u64).ok()?;
+            let Parsed::Known(event) = event::parse(&bytes).ok()? else {
+                return None;
+            };
+            matches!(event.body(), Body::Pushed(push) if &push.remote == remote).then_some(bytes)
+        });
+        let Some(bytes) = copy else {
+            return 0;
+        };
+
+        // Write before Take. An occupied name, a full disk or a cut before
+        // publication costs only a retry on a later repair.
+        let name = super::purging::stamp(host);
+        let fresh = format!("{dir}/{name}");
+        if self.known.contains(&name) || host.exchange(&fresh, None, &bytes, 0o600) != Ok(true) {
+            return 0;
+        }
+        let mut taken = 0u64;
+        for name in &self.clear {
+            if host.remove_if_present(&format!("{dir}/{name}")) == Ok(true) {
+                taken = taken.saturating_add(1);
+            }
+        }
+        // Finish. If every original is already gone or could not be
+        // removed, the replacement does not stand for any push of ours.
+        if taken == 0 {
+            let _ = host.remove_file(&fresh);
+        }
+        taken.saturating_sub(1)
+    }
+}

@@ -762,6 +762,11 @@ impl Host for RealHost {
         })
     }
 
+    fn remove_if_present(&mut self, path: &str) -> Result<bool, HostError> {
+        self.before_change(path)?;
+        files::remove_if_present(&self.at(path)).map_err(HostError::io("remove", path))
+    }
+
     fn remove_file(&mut self, path: &str) -> Result<(), HostError> {
         self.before_change(path)?;
         files::remove(&self.at(path)).map_err(HostError::io("remove", path))

@@ -735,9 +735,19 @@ impl Host for &mut Disturbed {
         new: &[u8],
         mode: u32,
     ) -> Result<bool, HostError> {
-        // The one file that is made this way and is no hook.
+        use register_core::event::{self, Body, EventName};
         let is_since = path.ends_with("/register/state/since");
-        assert!(self.installs || is_since, "exchanged {path}");
+        let marker = path
+            .rsplit_once("/events/")
+            .and_then(|(_, name)| EventName::parse(name))
+            .is_some();
+        assert!(self.installs || is_since || marker, "exchanged {path}");
+        if marker {
+            assert!(old.is_none() && mode == 0o600);
+            assert!(
+                matches!(event::parse(new), Ok(event::Parsed::Known(event)) if matches!(event.body(), Body::Pushed(_)))
+            );
+        }
         if self.unwritten.is_some_and(|part| path.contains(part)) {
             return failed("write", path);
         }
@@ -750,6 +760,15 @@ impl Host for &mut Disturbed {
             });
         }
         self.begin_write(path);
+        if marker {
+            self.counts_write();
+            if self
+                .ends_after_writing
+                .is_some_and(|part| path.contains(part))
+            {
+                self.fault = Some((self.calls + 1, Fault::EndsAfter));
+            }
+        }
         let mode = self.mode_of(mode);
         self.whole(|host| host.exchange(path, old, new, mode))
     }
@@ -784,6 +803,15 @@ impl Host for &mut Disturbed {
             before(from);
         }
         self.whole(|host| host.rename(from, to))
+    }
+
+    fn remove_if_present(&mut self, path: &str) -> Result<bool, HostError> {
+        if let Some(refusal) = self.refusal(path) {
+            return refusal;
+        }
+        self.changes.push(self.calls + 1);
+        self.counts_write();
+        self.whole(|host| host.remove_if_present(path))
     }
 
     fn remove_file(&mut self, path: &str) -> Result<(), HostError> {

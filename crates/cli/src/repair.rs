@@ -215,7 +215,7 @@ fn locked(
     if drain {
         let _ = machine.unlock(&place.layout.lock());
     }
-    let events = events::settle(machine, place, back);
+    let mut events = events::settle(machine, place, back);
     if drain {
         place.lock = match take_lock(machine, place.layout, place.program) {
             Ok(lock) => lock,
@@ -229,6 +229,13 @@ fn locked(
                 return Ok(first.into_iter().chain([events, packing]).collect());
             }
         };
+    }
+    if drain && events.remaining.is_empty() {
+        let extra = crate::sync::combine_pushes(machine, place.layout);
+        if extra > 0 {
+            let markers = crate::words::things(extra, "extra push marker");
+            events.done.push_str(&format!(", removed {markers}"));
+        }
     }
     let mut leftovers = leftovers::step(machine, place, Some(retired));
     if let Some(first) = first {

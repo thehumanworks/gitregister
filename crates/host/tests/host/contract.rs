@@ -261,6 +261,20 @@ fn files_are_appended_to_renamed_and_removed() {
     });
 }
 
+// REQ-STORE-007, REQ-SYNC-008. Repair must know if a sync already
+// removed the marker, even when the two try to remove it together.
+#[test]
+fn only_the_first_removal_takes_a_marker() {
+    on_both(|host, root| {
+        let path = format!("{root}/event");
+        assert_eq!(host.remove_if_present(&path), Ok(false));
+        assert_eq!(host.exchange(&path, None, b"pushed", 0o600), Ok(true));
+        assert_eq!(host.remove_if_present(&path), Ok(true));
+        assert_eq!(host.remove_if_present(&path), Ok(false));
+        assert_eq!(host.remove_file(&path), Ok(()));
+    });
+}
+
 // REQ-STORE-007: only a directory that is empty goes.
 #[test]
 fn a_directory_is_removed_when_it_is_empty() {

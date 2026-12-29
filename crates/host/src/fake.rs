@@ -444,10 +444,13 @@ impl Host for FakeHost {
         })
     }
 
-    fn remove_file(&mut self, path: &str) -> Result<(), HostError> {
+    fn remove_if_present(&mut self, path: &str) -> Result<bool, HostError> {
         self.begin();
-        self.files.remove(path);
-        Ok(())
+        Ok(self.files.remove(path).is_some())
+    }
+
+    fn remove_file(&mut self, path: &str) -> Result<(), HostError> {
+        self.remove_if_present(path).map(drop)
     }
 
     fn remove_dir(&mut self, path: &str) -> Result<(), HostError> {
