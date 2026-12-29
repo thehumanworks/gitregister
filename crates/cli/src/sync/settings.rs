@@ -139,6 +139,14 @@ impl Settings {
         set.cloned().unwrap_or_default()
     }
 
+    /// Git accepts a slash in a remote name, but the register uses the name as one path component.
+    pub fn with_slash(&self) -> impl Iterator<Item = (&str, &OfRemote)> {
+        self.remotes
+            .iter()
+            .filter(|(name, _)| name.contains('/'))
+            .map(|(name, setting)| (name.as_str(), setting))
+    }
+
     /// Every remote with settings for sharing or fetching, even when no longer enabled.
     pub fn configured(&self) -> impl Iterator<Item = RemoteName> + '_ {
         self.remotes

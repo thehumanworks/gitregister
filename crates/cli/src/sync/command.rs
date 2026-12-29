@@ -17,7 +17,7 @@ use super::settings::{self, Key, Settings};
 use super::synced::{Asking, Origin, Published, Signatures, Synced, Wish};
 use super::{leaving, left};
 use crate::advice;
-use crate::fetch::{fail, fail_of, known};
+use crate::fetch::{fail, fail_of, known, left_out};
 use crate::machine::Machine;
 use crate::output::Answer;
 use crate::place::{StoreState, enter, still_there, store_state};
@@ -89,6 +89,7 @@ fn all(
     if remotes.is_empty() {
         problems.extend(unknown);
         let mut answer = nothing_enabled(asked.is_dry, program);
+        left_out(&mut answer, &settings, true, true);
         answer.notes.extend(notes);
         answer.notes.extend(waiting.unreadable(program));
         left::tell(machine, &layout, problems, &mut answer, program)?;
@@ -133,6 +134,9 @@ fn all(
     answer.notes.extend(notes);
     answer.notes.extend(waiting.unreadable(program));
     fail_of(&mut answer, done.iter().map(|one| &one.received));
+    if named.is_none() {
+        left_out(&mut answer, &settings, true, false);
+    }
     left::tell(machine, &layout, problems, &mut answer, program)?;
     // The next run without a name takes it too, as after `fetch`.
     if let (Some(remote), Some(one)) = (&named, done.first())
