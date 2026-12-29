@@ -60,6 +60,9 @@ impl Captured {
     /// a commit is to wait and no session is known for which it does. Without an answer the commit is decided once more.
     pub fn silent(&self) -> Vec<LookAt<'_>> {
         let round = &self.round;
+        if round.is_paused {
+            return Vec::new();
+        }
         let nothing = BTreeMap::new();
         let fresh = round.fresh().into_iter().cloned().collect();
         let mut commits = round.batch.commits.iter();
@@ -96,12 +99,17 @@ impl Captured {
                 .any(|(session, looked)| *looked == Looked::NoRoom && !had_room.contains(session))
         });
         let fresh: BTreeSet<SessionKey> = round.fresh().into_iter().cloned().collect();
+        // A pause suppresses the ancestry question in silent(). An unanswered question
+        // cannot establish that the last session a commit was waiting for has ended.
+        let deferred = round.is_paused && round.states.values().any(SessionState::is_silent);
         let mut cases = Vec::new();
         let commits = std::mem::take(&mut round.batch.commits);
         for Queued { name, event } in &commits {
             let candidates = round.candidates(event);
             let before = round.before(*name, &candidates, &fresh, &self.above);
-            if !is_due(event.at, round.now, before) {
+            if deferred && before.is_decided && !before.is_awaited && !before.has_news {
+                round.fates.insert(*name, Fate::Kept);
+            } else if !is_due(event.at, round.now, before) {
                 round.fates.insert(*name, Fate::Waiting);
                 round.idle.insert(*name);
             } else if has_no_room {

@@ -234,7 +234,9 @@ impl<'l> Matched<'l> {
             let there = there.filter(|_| case.is_nameless());
             let fault = failed_for(case).or(there);
             if let Some(fault) = fault {
-                round.fail(case.name, case.failure(Kind::from(fault)));
+                // A pause also prevents the search itself. Keep every commit that
+                // could depend on it, without spending a try.
+                round.leave_without(case, Kind::from(fault));
                 return false;
             }
             let is_awaited = round.complete(case, &results);

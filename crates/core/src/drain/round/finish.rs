@@ -335,7 +335,12 @@ impl Applied {
         // Before the news, for which a commit is judged once more.
         self.note_settled(&mut round);
         self.tell_commits(&mut round);
-        let observed = observed.filter(|_| !round.is_paused && self.written == Written::Whole);
+        // A locked paused round learns nothing about files. Keep the earlier watches
+        // of decisions it left idle, just as for any other round with no observations.
+        let empty = BTreeMap::new();
+        let observed = observed
+            .filter(|_| self.written == Written::Whole)
+            .map(|files| if round.is_paused { &empty } else { files });
         round.end(observed)
     }
 

@@ -3,11 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use register_core::drain::round::{
-    Directory, Ended, Found, Opening, States, Unlisted, Written, begin,
+    Directory, Ended, Found, LookedAt, Matched, Opening, States, Unlisted, Written, begin,
 };
 use register_core::drain::{
-    Carried, Fault, File, Parsed, Remembered, Replacements, SessionState, Standing, StateError,
-    Tried,
+    Carried, Family, Fault, File, Looked, Parsed, Remembered, Replacements, SessionState, Standing,
+    StateError, Tried,
 };
 use register_core::event::{AbsolutePath, EventName};
 use register_core::ids::{CommitId, SessionId, SessionKey, Time};
@@ -211,7 +211,11 @@ pub fn run(
     let worktrees = sorted.worktrees(&standings, &here);
     let reflogs = reflogs(looker.machine, layout, worktrees);
     let matched = sorted.answer(&standings, here, &reflogs);
-    let looked = looker.candidates(&matched);
+    let looked = if given.is_paused {
+        Ok(while_paused(&mut looker, &matched))
+    } else {
+        looker.candidates(&matched)
+    };
     let weighed = matched.answer(looked);
     let histories = histories(looker.machine, &weighed.commits());
     let drafted = weighed.answer(&histories);
@@ -288,6 +292,37 @@ pub fn run(
         cache,
     };
     Ok((ended, did))
+}
+
+/// Even discovery reads transcript headers, including those of possible children. Only the
+/// register can rule out a candidate during a pause. A search left unanswered holds the
+/// commits that depend on it, including those with no marker in the same worktree.
+fn while_paused(
+    looker: &mut Looker<'_, '_, '_, '_, impl Machine>,
+    matched: &Matched<'_>,
+) -> LookedAt {
+    let asks = matched.sessions();
+    if asks.is_empty() {
+        return LookedAt::default();
+    }
+    looker.prepare(asks.iter().map(|ask| ask.session));
+    let mut answers = LookedAt::default();
+    for ask in asks {
+        let session = ask.session;
+        let looked = if looker.is_purged(session) {
+            Looked::Purged
+        } else if ask.workspaces_missing
+            || matches!(looker.is_withheld(session, &ask.directories), Ok(true))
+        {
+            Looked::Excluded
+        } else {
+            Looked::Paused
+        };
+        answers
+            .families
+            .insert(session.clone(), Family::alone(looked));
+    }
+    answers
 }
 
 /// The names of all state files of sessions. A listing that fails must not look like a directory with nothing in it.

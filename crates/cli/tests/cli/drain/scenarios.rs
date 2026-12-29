@@ -17,7 +17,7 @@ use register_core::json::Json;
 use super::commits::{BEGIN, commit_in, made};
 use super::ends::{bound, large, line, of_sub_agent, session as key, with_sub_agent};
 use super::turns::{NOT_READ, begin_again, gives_way, sign_of};
-use super::waiting::{DAY, at};
+use super::waiting::{DAY, at, resume};
 use super::{
     CLAUDE, CLAUDE_ID, CLAUDE_SUB, CODEX, CODEX_ID, CODEX_SUB, CODEX_SUB_ID, before_the_calls,
     claude, codex, name, spoke,
@@ -1166,6 +1166,56 @@ fn named_at_once() {
                 );
             }
         }
+    }
+}
+
+// REQ-PRIV-004, REQ-LINK-008. A search reads the transcript header, so both commits that
+// depend on the search wait, including the one whose own marker names nobody.
+// model: Drain.NoLinkIsOverlooked (NamedPaused)
+#[test]
+fn a_paused_search_waits_with_the_other_commit_in_its_worktree() {
+    let (fixture, [nameless, named], text) = named_by_one();
+    let transcript = fixture.tells('b', &text);
+    fixture.queue_commit(1, 59, &nameless);
+    fixture.queue(2, of_the_named(&fixture, &named));
+    assert_eq!(fixture.run(&["pause"]).status, 0);
+    let mut paused = at(&fixture, 100);
+    fixture.drain_with(&mut paused);
+    assert!(!paused.opened.contains(&transcript));
+    assert_eq!(fixture.queued(), [name(1), name(2)]);
+    assert!(fixture.states().is_empty());
+    resume(&fixture, 110);
+    assert!(fixture.queued().is_empty());
+    for commit in [&nameless, &named] {
+        assert!(is_linked(&fixture, commit, &key('b')));
+    }
+}
+
+// REQ-PRIV-004, REQ-CAPTURE-009, REQ-LINK-008. The first event after an import places
+// the session in the worktree. Folding it during a pause must not lose that news.
+// model: Drain.NoLinkIsLate (FirstStart, FirstStop)
+#[test]
+fn a_paused_first_event_after_an_import_keeps_its_news() {
+    for phase in [Phase::Start, Phase::Stop] {
+        let (fixture, [nameless, named], text) = named_by_one();
+        let transcript = fixture.tells('b', &text);
+        assert_eq!(fixture.run(&["import", &transcript]).status, 0);
+        let open = commits_at_60(&fixture, 'a', &fixture.code, &named);
+        fixture.tells('a', before_the_calls(&open));
+        fixture.says(1, 1, Phase::Start, 'a', &fixture.code);
+        fixture.queue_commit(2, 59, &nameless);
+        fixture.drain_with(&mut at(&fixture, 81));
+        assert_eq!(fixture.queued(), [name(2)]);
+        fixture.says(3, 1, phase, 'b', &fixture.code);
+        assert_eq!(fixture.run(&["pause"]).status, 0);
+        let mut paused = at(&fixture, 82);
+        fixture.drain_with(&mut paused);
+        assert!(!paused.opened.contains(&transcript));
+        assert_eq!(fixture.queued(), [name(2), name(3)]);
+        assert!(!is_linked(&fixture, &nameless, &key('b')));
+        resume(&fixture, 83);
+        assert!(is_linked(&fixture, &nameless, &key('b')), "{phase:?}");
+        assert_eq!(fixture.queued(), [name(2)]);
     }
 }
 

@@ -583,6 +583,7 @@ fn a_watch_cannot_open_a_session_or_override_a_pause() {
     let quiet = |seconds| {
         let mut machine = at(&fixture, seconds);
         fixture.drain_with(&mut machine);
+        assert!(!machine.opened.contains(&transcript));
         assert_eq!(
             (
                 machine.reads_of(&transcript),
@@ -614,6 +615,125 @@ fn a_watch_cannot_open_a_session_or_override_a_pause() {
             .links(&commit)
             .iter()
             .any(|(linked, _, _)| *linked == session)
+    );
+}
+
+// REQ-PRIV-004, REQ-LINK-008. A waiting commit from before watches still has its marker.
+// Even the start of the file, normally read for the parent, must wait.
+// model: Watching.NoPrivateEvidence, Watching.NoLostMarker
+#[test]
+fn a_paused_marker_without_a_watch_waits_for_resume() {
+    let fixture = Fixture::with_store("sha1");
+    let session = codex(CODEX_ID);
+    let commit = fixture.commit(11, &["x"]);
+    let text = fixture.told(CODEX, &commit);
+    let place = super::scenarios::of_codex(CODEX_ID);
+    let transcript = fixture.place(&place, until_the_commit(&text));
+    fixture.queue(
+        1,
+        made(&fixture.code, 11, &commit, &[("codex", Some(CODEX_ID))]),
+    );
+    fixture.drain_with(&mut at(&fixture, 12));
+    assert_eq!(fixture.queued(), [name(1)]);
+    let tried = format!(
+        r#"{{"decided":["{}"],"events":{{}},"t":"tried","v":1}}"#,
+        name(1)
+    );
+    fs::write(format!("{}/state/tried", fixture.register()), &tried).unwrap();
+    assert_eq!(fixture.run(&["pause"]).status, 0);
+    fixture.place(&place, &text);
+    let mut paused = at(&fixture, 13);
+    fixture.drain_with(&mut paused);
+    assert!(!paused.opened.contains(&transcript));
+    assert_eq!((paused.locked, paused.git.len()), (0, 0));
+    assert_eq!(fixture.tried(), tried);
+    assert_eq!(fixture.queued(), [name(1)]);
+    resume(&fixture, 60);
+    assert!(fixture.queued().is_empty());
+    assert_eq!(fixture.stored(&session), [text]);
+}
+
+/// Run the drain that resume starts, at the clock of the fixture.
+pub fn resume(fixture: &Fixture, seconds: u64) {
+    let mut machine = at(fixture, seconds);
+    machine.starts = true;
+    assert_eq!(run_on(&["resume"], &mut machine).status, 0);
+    fixture.drain_with(&mut at(fixture, seconds));
+}
+
+// REQ-PRIV-004, REQ-CAPTURE-009. Another session makes a round necessary. The commit has no
+// marker and the earlier watch is its only way to hear about the silent session on resume.
+// model: Watching.GrowthIsHeard, Watching.NoPrivateEvidence
+#[test]
+fn a_paused_round_remembers_an_idle_watch() {
+    let (fixture, commit, transcript, text) = behind();
+    fixture.drain_with(&mut at(&fixture, 12));
+    let tried = fixture.tried();
+    assert!(tried.contains("\"watch\""));
+    let other = fixture.place("p/other.jsonl", CLAUDE);
+    fixture.queue(
+        3,
+        spoke(
+            "/elsewhere",
+            BEGIN + 13,
+            Phase::Start,
+            &claude(CLAUDE_ID),
+            &other,
+        ),
+    );
+    assert_eq!(fixture.run(&["pause"]).status, 0);
+    fixture.place("c/s.jsonl", &text);
+    let mut paused = at(&fixture, 14);
+    fixture.drain_with(&mut paused);
+    assert!(paused.locked > 0);
+    assert!(!paused.opened.contains(&transcript));
+    assert_eq!(fixture.queued(), [name(2), name(3)]);
+    assert_eq!(fixture.tried(), tried);
+    resume(&fixture, 60);
+    assert!(fixture.queued().is_empty());
+    assert_eq!(
+        fixture.links(&commit),
+        [link(codex(CODEX_ID), "agent", &["tool-commit"])]
+    );
+}
+
+// REQ-PRIV-004, REQ-LINK-008. A waiting commit's candidate state is temporarily missing.
+// The round would normally open every silent session to find out whose child it is.
+#[test]
+fn a_paused_round_defers_silent_ancestry() {
+    let (fixture, commit, _, text) = behind();
+    fixture.drain_with(&mut at(&fixture, 12));
+    let session = codex(CODEX_ID);
+    let state = format!(
+        "{}/state/sessions/{}",
+        fixture.register(),
+        session.id().as_str()
+    );
+    let before = fs::read(&state).unwrap();
+    fs::remove_file(&state).unwrap();
+    let other = fixture.place("p/other.jsonl", CLAUDE);
+    fixture.queue(
+        3,
+        spoke(
+            "/elsewhere",
+            BEGIN + 13,
+            Phase::Start,
+            &claude(CLAUDE_ID),
+            &other,
+        ),
+    );
+    assert_eq!(fixture.run(&["pause"]).status, 0);
+    let mut paused = at(&fixture, 14);
+    fixture.drain_with(&mut paused);
+    assert!(!paused.opened.contains(&other));
+    assert_eq!(fixture.queued(), [name(2), name(3)]);
+    fs::write(&state, before).unwrap();
+    fixture.place("c/s.jsonl", &text);
+    resume(&fixture, 60);
+    assert!(fixture.queued().is_empty());
+    assert_eq!(
+        fixture.links(&commit),
+        [link(session, "agent", &["tool-commit"])]
     );
 }
 

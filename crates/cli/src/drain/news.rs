@@ -45,7 +45,7 @@ pub fn news(
     let mut news = News::default();
     let mut places = Places::default();
     let mut watched = BTreeSet::new();
-    if let Some(tried) = tried {
+    if let Some(tried) = tried.filter(|_| !is_paused) {
         let mut files = BTreeMap::new();
         for (event, id, state, before) in tried.watches() {
             if !queue.has(event) {
@@ -53,12 +53,12 @@ pub fn news(
             }
             let found = files
                 .entry((id, state))
-                .or_insert_with(|| observation(machine, layout, &mut places, id, state, is_paused));
+                .or_insert_with(|| observation(machine, layout, &mut places, id, state));
             let Some(stamp) = found.as_ref() else {
                 continue;
             };
             watched.insert((*event, id.clone()));
-            if matches!(stamp, Observation::Files(files) if files != before) {
+            if stamp != before {
                 news.changed.insert(*event);
             }
         }
@@ -69,8 +69,9 @@ pub fn news(
         let state = format!("{}/state/sessions/{id}", layout.register());
         let capture = format!("{}/state/captured/{id}", layout.register());
         // An event can place a previously imported session in this worktree for the first time.
-        // For one no marker names, no transcript or session state needs reading to tell.
-        let is_new = if !markers.contains(session) {
+        // Even during a pause the round folds this event. Report the import before the new state
+        // hides it, but consult only the register: no transcript discovery, even for a marker.
+        let is_new = if is_paused || !markers.contains(session) {
             matches!(machine.metadata(&state), Err(error) if error.is_not_found())
                 && place::there(machine.metadata(&capture))?.is_some()
         } else {
@@ -90,8 +91,10 @@ pub fn news(
             }
         };
         if is_new {
-            let above = line(session, |one| parent(machine, layout, &mut places, one));
-            news.sessions.extend(above);
+            if !is_paused {
+                let above = line(session, |one| parent(machine, layout, &mut places, one));
+                news.sessions.extend(above);
+            }
             news.sessions.insert(session.clone());
         }
     }
@@ -107,11 +110,6 @@ pub fn news(
     Ok(news)
 }
 
-enum Observation {
-    Paused,
-    Files(FileStamp),
-}
-
 /// Check only the metadata of a silent session. Resolve no paths from a stale row. Missing files, links,
 /// and unknown or changed state keep the ordinary fallback for each explicit marker. The other decisions
 /// wait for another event or their time. A pause never asks for the transcript.
@@ -121,8 +119,7 @@ fn observation(
     places: &mut Places,
     id: &SessionId,
     expected: &str,
-    is_paused: bool,
-) -> Option<Observation> {
+) -> Option<FileStamp> {
     let path = format!("{}/state/sessions/{}", layout.register(), id.as_str());
     let bytes = machine.read_file(&path, MAX_SESSION_STATE).ok()?;
     if hex_digest(&bytes) != expected {
@@ -138,9 +135,6 @@ fn observation(
     {
         return None;
     }
-    if is_paused {
-        return Some(Observation::Paused);
-    }
     let paths = places
         .parts(machine, session, state.transcript().as_str())
         .ok()?;
@@ -152,7 +146,7 @@ fn observation(
         }
         found.push((path, file));
     }
-    Some(Observation::Files(FileStamp::of(&seen(&found))))
+    Some(FileStamp::of(&seen(&found)))
 }
 
 /// Whether the transcript is another one than that of the last capture. Without a file that says what that was, it counts as
