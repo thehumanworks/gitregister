@@ -55,7 +55,7 @@ impl Visited {
 }
 
 /// The answer in both forms.
-pub fn answer(done: &Done, is_dry: bool, program: &str) -> Answer {
+pub(super) fn answer(done: &Done, is_dry: bool, program: &str) -> Answer {
     let rows: Vec<Row<'_>> = done.remotes.iter().map(Visited::row).collect();
     let here = &done.here;
     let key = done.session.as_str();
