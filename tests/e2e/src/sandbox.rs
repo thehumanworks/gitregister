@@ -47,8 +47,8 @@ impl Env {
             .env("HOME", self.root.join("home"))
             .env("TMPDIR", self.root.join("tmp"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .env("GIT_CONFIG_GLOBAL", self.root.join("global.config"))
+            .env("GIT_CONFIG_SYSTEM", self.root.join("system.config"))
             // Remotes of the tests have the names of real hosts. Git refuses every other way to a remote before it looks for
             // the host, whatever a command or the configuration of a repository says.
             .env("GIT_ALLOW_PROTOCOL", "file");
@@ -167,6 +167,11 @@ impl Sandbox {
         }
         for dir in ["home", "tmp", "bin"] {
             std::fs::create_dir_all(root.join(dir)).expect("the sandbox can be made");
+        }
+        // A git config --global write replaces its target by rename. Never use a shared
+        // file there, even an empty device such as /dev/null (M7-5 item 140).
+        for file in ["global.config", "system.config"] {
+            std::fs::File::create_new(root.join(file)).expect("a private Git configuration");
         }
         Sandbox { env: Env { root } }
     }

@@ -373,3 +373,35 @@ fn only_a_writer_that_found_the_lock_busy_is_run_again() {
     }));
     assert!(result.is_err(), "a failed writer was taken for a busy one");
 }
+
+#[test]
+fn git_configuration_writes_stay_in_one_sandbox() {
+    let first = Sandbox::plain(None);
+    let other = Sandbox::plain(None);
+    let mut command = first.env.command("git", &first.env.home());
+    // Check the paths before attempting a write, including when running as root.
+    for (variable, file) in [
+        ("GIT_CONFIG_GLOBAL", "global.config"),
+        ("GIT_CONFIG_SYSTEM", "system.config"),
+    ] {
+        let path = command
+            .get_envs()
+            .find(|(key, _)| *key == variable)
+            .and_then(|(_, value)| value)
+            .expect("an isolated configuration file");
+        assert_eq!(path, first.path(file).as_os_str());
+        assert!(std::fs::symlink_metadata(path).unwrap().is_file());
+        assert_eq!(std::fs::read(path).unwrap(), b"");
+    }
+    assert!(
+        command
+            .args(["config", "--global", "example.scope", "first"])
+            .status()
+            .expect("git config")
+            .success()
+    );
+    let written = std::fs::read_to_string(first.path("global.config")).unwrap();
+    assert!(written.contains("first"));
+    assert_eq!(std::fs::read(first.path("system.config")).unwrap(), b"");
+    assert_eq!(std::fs::read(other.path("global.config")).unwrap(), b"");
+}

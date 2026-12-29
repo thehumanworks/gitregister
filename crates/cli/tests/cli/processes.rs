@@ -604,3 +604,27 @@ fn until(what: &str, mut is_so: impl FnMut() -> bool) {
         sleep(Duration::from_millis(5));
     }
 }
+
+/// A Git hook or stand-in must not outlive its test indefinitely. The path may
+/// contain the hook's own $n counter. Stop at once if the fixture went away,
+/// and after about five minutes even when a killed test left its directory.
+pub fn hook_waits(path: &str) -> String {
+    let directory = std::path::Path::new(path).parent().unwrap().display();
+    format!(
+        r#"i=0; while ! test -e "{path}"; do test -d "{directory}" || exit 1; i=$((i + 1)); [ $i -gt 6000 ] && exit 1; sleep 0.05 || exit 1; done"#
+    )
+}
+
+#[test]
+fn a_waiting_git_hook_stops_when_its_test_goes_away() {
+    let dir = crate::TempDir::new();
+    for (name, limit) in [("gone/ready", 0), ("ready", 6000)] {
+        let wait = hook_waits(&dir.at(name));
+        // Count the waits instead of sleeping. An extra wait fails immediately.
+        let script = format!(
+            "calls=0; sleep() {{ calls=$((calls + 1)); [ $calls -le {limit} ] || exit 99; }}; {wait}"
+        );
+        let status = Command::new("sh").args(["-c", &script]).status().unwrap();
+        assert_eq!(status.code(), Some(1));
+    }
+}
