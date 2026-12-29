@@ -1487,3 +1487,25 @@ An older digest can remain until the next ordinary rewrite and cannot
 establish evidence or revive a session. Size and modification time can
 both remain equal after an edit. This is a retry hint, with the normal
 event and time fallbacks. See `Watching.tla` and FORMATS §6.
+
+## D109. An unchanged rebase pair can name a real source (2026-12-29)
+
+In the M7-5 drain trial, seed 45264, Git reported B1 → B1 in one event
+and B1 → A0 in an amend. B1 itself was gone. The first event proved
+that B1 was a real rebase source. A continuous drain remembered it. A
+new turn after deleting the first event instead followed a path through
+the cycle to A2. The same sessions reached the destination with different
+origins.
+
+Keep the event that proves the source while the amend needs it. An
+identity pair supplies no link to copy. Treating it as a new edge would
+also make the commit depend on itself. Saving another copy in memory
+would still lose the evidence on process death. The existing queue
+already has the proof and D105 gives the order in which to retire it.
+Apply that order to a move to `events/failed/` as well. A failed file
+operation can leave more work to do, so the next drain must be able
+to make the same decision again.
+
+The companion to `Squash`, `RealSource`, checks the live queue through
+an interrupted retirement and a complete replay. It makes no claim of
+atomicity for moving or restoring several failed files.

@@ -359,6 +359,15 @@ prerequisite cannot be removed, keep that worktree's rebase events for the
 retry too. A crash between retirements must never make an intermediate
 amend look like the only source of a squash.
 
+**A rebase pair with identical ends (D109).** An unchanged pair proves
+that its source was real even when the object and the reflog have gone.
+It copies no links. While an amend of that source still needs a decision,
+retain the rebase event that supplies the evidence. Recheck the hold
+after a failed write. If the chain goes to `events/failed/`, move the
+amend before its witness. A failure to move the amend leaves both in
+the live queue. As with other chains, restoring several files in a
+repair takes separate operations.
+
 Patch equivalence maps a patch ID to a set of commits, never to one. Git's stable patch ID ignores whitespace, so two different changes can share an ID; results are shown as candidates and never satisfy a policy (REQ-LINEAGE-003).
 
 ### 5.5 Sync
