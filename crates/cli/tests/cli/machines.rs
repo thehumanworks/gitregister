@@ -39,6 +39,7 @@ pub struct With<H> {
     /// Of how many commits Git can print the messages at once before that is too much.
     pub most_messages: usize,
     /// A command of Git, by what stands in it, and how many lines it can be given at once before its answer is too much.
+    /// With a limit of zero even a command with no input gives too large an answer.
     pub too_large: Option<(&'static str, usize)>,
     /// A command of Git, by what stands in it, and the lines of its input that make it fail. As `diff-tree` it has answered
     /// for the lines before the first of them then, and has printed the ID of that one if it makes patches.
@@ -269,7 +270,8 @@ impl<H: Host> Host for &mut With<H> {
         }
         let input = String::from_utf8_lossy(stdin).into_owned();
         let lines = input.lines().count();
-        let is_too_large = |(part, most): (&str, usize)| command.contains(part) && lines > most;
+        let is_too_large =
+            |(part, most): (&str, usize)| command.contains(part) && (most == 0 || lines > most);
         if (command.contains("%B") && lines > self.most_messages)
             || self.too_large.is_some_and(is_too_large)
         {

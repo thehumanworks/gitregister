@@ -123,7 +123,7 @@ impl Environment {
         self.without_repository(command);
         // Like refs/replace, local grafts change the ancestry without changing a commit's name.
         command
-            .env("GIT_GRAFT_FILE", "/dev/null")
+            .env("GIT_GRAFT_FILE", NULL_DEVICE)
             .envs(NO_MONITOR)
             .env(OWN_GIT, "1");
         // It wins over the options that a patch is asked for with.
@@ -239,7 +239,7 @@ impl Environment {
         command
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", NULL_DEVICE)
-            .env("GIT_GRAFT_FILE", "/dev/null")
+            .env("GIT_GRAFT_FILE", NULL_DEVICE)
             .env("GIT_ATTR_NOSYSTEM", "1")
             .envs(NO_MONITOR)
             .env(OWN_GIT, "1");
