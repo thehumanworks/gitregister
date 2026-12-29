@@ -57,6 +57,22 @@ impl Begun {
                 }
             }
         }
+        round.filed = round.states.keys().cloned().collect();
+        // What this turn could not write takes the place of what the file says, and the write is tried again.
+        for (session, state) in &round.carried.unwritten {
+            round.states.insert(session.clone(), state.clone());
+            if !round.barred.contains(session.id()) {
+                round.changed.insert(session.clone());
+            }
+        }
+        let taken = round.batch.sessions.iter();
+        let taken = taken.map(|queued| (queued.name, queued.event.session.id()));
+        let stayed = round.batch.stayed.iter();
+        let stayed = stayed.map(|(event, session)| (*event, session));
+        let unread = taken.chain(stayed);
+        let unread = unread.filter(|(_, session)| unreadable.contains(*session));
+        let unread = unread.map(|(event, _)| event);
+        round.carried.unread_states.extend(unread);
         let mut to_capture = BTreeSet::new();
         for queued in std::mem::take(&mut round.batch.sessions) {
             let session = &queued.event.session;
@@ -65,9 +81,7 @@ impl Begun {
                     let about = Some(About::Session(session.id().clone()));
                     let failure = (Operation::Capture, Kind::State, about);
                     round.fail_session(queued.name, session, failure);
-                    round.carried.unread_states.insert(queued.name);
                 } else {
-                    round.holds_commits |= unreadable.contains(session.id());
                     round.fates.insert(queued.name, Fate::Kept);
                 }
                 continue;
@@ -103,6 +117,19 @@ impl Folded {
             .collect()
     }
 
+    /// The sessions whose transcripts an earlier round of this drain had room for. When a round has not room for all, the shell looks
+    /// first at those that are not among them, of whichever family they are, so that an agent that writes on between two rounds
+    /// does not take the room from the others again and again (DECISIONS D92).
+    pub fn had_room(&self) -> &BTreeSet<SessionKey> {
+        self.round.carried.settled.looked()
+    }
+
+    /// Whether commits are in the queue, so that the shell says which sessions are above the main ones ([`Family::above`]). What the
+    /// store has of them is not asked here: while the commits only wait, nobody needs it ([`Matched::asks_store`](super::Matched::asks_store)).
+    pub fn has_commits(&self) -> bool {
+        !self.round.batch.commits.is_empty()
+    }
+
     /// Takes what the shell found, by session.
     pub fn answer(self, mut families: BTreeMap<SessionKey, Family>) -> Captured {
         let mut round = self.round;
@@ -111,6 +138,7 @@ impl Folded {
             let family = family.map(Family::for_capture);
             round.admit(&session, family);
         }
-        Captured { round }
+        let above = BTreeMap::new();
+        Captured { round, above }
     }
 }

@@ -5,7 +5,7 @@
 \* WHAT IT MODELS. ARCHITECTURE 5.1 "Events and the drain", above all "A drain ends" with its three rules. With it: when a commit
 \* waits and when it is due again (5.2); the order of a round, and what `tried`, `captured/` and `facts/` say (FORMATS 6); the two
 \* transactions of a write, and a Git that refuses one or is killed in it (DECISIONS D29, D72); one pair of an amend or a rebase (D55,
-\* D56); files that fail (D82, D88, below). Requirements: REQ-CAPTURE-008, REQ-CAPTURE-009, REQ-NFR-004.
+\* D56); files that fail (D82, D88, D102, below). Requirements: REQ-CAPTURE-008, REQ-CAPTURE-009, REQ-NFR-004.
 \*
 \* HOW TO READ IT. `at` says where each event is, and `d[p]` what the drain `p` does and remembers. An agent writes its transcript
 \* (`AgentWrites`). A hook writes an event, starts a drain and returns (`HookWrites`, `HookReturns`). A drain looks at the queue, asks
@@ -16,10 +16,12 @@
 \* FILES THAT FAIL. A transcript cannot be read from some moment on, or is gone (`Breaks`), and perhaps it can be read again later, as
 \* it was (`Heals`). Nobody tells of either. An event that asks for it fails and is counted. A commit goes by what the store has of the
 \* session (`last-capture`). With `FilesFail` this happens once more in every scenario, at any moment. `tried` cannot be read any more
-\* (`TriedIsLost`). A file of `captured/` cannot be written, or Git refuses a transaction (`kills` counts both).
+\* (`TriedIsLost`). A file of `captured/` cannot be written, or Git refuses a transaction (`kills` counts both). Files of
+\* `state/sessions/` cannot be written in a round, whatever became of the captures, or never again (`CannotWriteStates`). With
+\* `StatesFail` that happens in one round more in every scenario.
 \*
-\* THE RULES THAT CAN BE SWITCHED OFF. Six are of D73 and D82, and packet M3-21 builds three more (M7-5, items 78 and 79). These are
-\* the names in `Changes`. With all of them the model is the specification as it is written, and so it is in every configuration.
+\* THE RULES THAT CAN BE SWITCHED OFF. Six are of D73 and D82, three of D92 (M7-5, items 78 and 79) and three of D102 (item 128). These
+\* are the names in `Changes`. With all of them the model is the specification as it is written, and so it is in every configuration.
 \* This is what TLC finds without one of them. The number is the length of the trace. With two workers it can differ by a step or two,
 \* and by more for a temporal property.
 \*   only-first        The rounds of a command that reads leave alone what came after its first look.
@@ -43,25 +45,57 @@
 \*   family-news       News of a sub-session is news for the commits that wait for it because of the session that started it (item 79).
 \*                       QuietQueueIsDecided      NewsElsewhere 28, NewsMeanwhile 20
 \*                       EveryEventIsDecided      NewsElsewhere 31, NewsMeanwhile 31
+\*   fold-again        A round also folds the events of sessions that an earlier round of the drain took and that are still in the queue.
+\*                       NoLinkIsOverlooked       Unwritten 13, UnwrittenEver 14, UnwrittenFull 20
+\*                       NoEventIsLost            UnwrittenPaused 18
+\*   unwritten-stays   The events of a session whose state file cannot be written stay, and no try is counted. When it had none before, a
+\*                     commit whose marker names the session stays with them.
+\*                       NoEventLeavesUnfolded    UnwrittenEver 39, UnwrittenFull 44, UnwrittenBusy 33
+\*                       NoEventIsLost            UnwrittenEver 49
+\*                       QuietQueueIsDecided      UnwrittenEver 42
+\*                       Without both, as the program was before D102, NoLinkIsOverlooked: Unwritten 13, UnwrittenTurns 15
+\*   found-for-all     What the search of a round finds counts for every commit of the round. Before, it counted only for the commit whose
+\*                     marker names the session, and a commit that names nobody was decided without it.
+\*                       NoLinkIsOverlooked       NamedAtOnce 8, NamedPaused 7
+\*                       NoEventIsLost            NamedByAnother 11, NamedFamily 11, NamedNoRoom 12
 \* For `last-capture`, "the last capture is what the ledger and the store have; `state/facts/` only saves reading it" (5.2, D88). That
 \* file can be older: a drain goes on when it could not be written. By the file alone `Vanishes` fails as it does without the rule.
 \*
 \* A POWER CUT. `Cut` is in no configuration, because it breaks QuietQueueIsDecided (15) and D73 accepts that. State files are not
 \* synced (D39). So the disk can have the deletion of an event and the old `tried`, and a commit that was decided then stays in the
 \* queue until its day is over. The answer would be a flush of `tried` before `captured/`. All other promises hold in `Cut`.
+\* A kill can do the same in `Imported`, and so that scenario has none: the round has written the state file of the session that an
+\* `import` captured, which ends that news, and not yet `tried` (14). The link of the commit is there by then.
 \*
 \* A SUB-SESSION THAT NO MARKER HAS NAMED YET. Nobody says that it is at work, so by 5.2 no commit waits for it. When it made a commit
 \* whose marker does not name it either, and the commit is decided before its transcript shows the call, the link is lost with the
 \* event. That breaks NoEventIsLost (9), so no scenario has it.
 \*
+\* A SESSION THAT IS NOT THERE YET. When the search finds nothing, the commit whose marker names the session waits for it (D42), and the
+\* others are decided without it. When the session made one of these too and its transcript comes later, that link is lost with the
+\* event. That breaks NoEventIsLost (11), so no scenario has it: here the file of a session that a marker names is there from the first,
+\* and at most it cannot be read. It is the same when a round does not decide the commit with the name, because then nobody searches: its
+\* worktree is in the middle of a rebase (9), or nothing reaches it any more and Git has not told of the pair yet (11). The program can
+\* also find that it may not look into a directory. Then it knows no file that it could write down, and the commit fails (5.3). In a copy
+\* the other commits are decided in that round, and that breaks NoEventIsLost, too (10). When those of the same worktree fail with the
+\* first one, it holds for all that are in the queue together.
+\*
+\* THE FIRST EVENT AFTER AN IMPORT. An `import` or a `scan` has captured a session before any event told of it. Then its first event comes,
+\* or a marker finds it, and nothing new is captured. A commit that waits for another open session hears nothing of that. When the first
+\* session made it, the link comes with the next news or with the day's end: late, and not lost. No promise here says so, because the
+\* commit waits for the other session on purpose. The cure is work of its own (packet M3-24).
+\*
 \* LEFT OUT, AND WHY THAT IS SAFE.
 \*   - What transcripts say, hashes, redaction, the evidence of a link. A transcript is here "as it is now", "as it was" or not there,
-\*     with the commits that it reaches past. Kernel proofs and tests have the rest.
+\*     with the commits that it reaches past. Kernel proofs and tests have the rest. A marker that names a session is evidence without
+\*     the transcript, so the program links that commit with a session that nobody could read yet. Here the link comes with the capture.
 \*   - File systems without locks, where two drains can be at work at once: `Announce.tla` beside this file (D41, D85). What a
 \*     writer removes there (D35), and what a killed writer leaves in the store beside the refs: the model `store`.
 \*   - That a snapshot without its entry is completed from the store alone. Here a drain reads the transcript again, which is harder,
 \*     because it takes room and a file that can be read.
-\*   - Purge, `private`, `scrub`: the model `purge`. That they can take a snapshot away between two turns is here (`take`).
+\*   - Purge, `private`, `scrub`: the model `purge`. That they can take a snapshot away between two turns is here (`take`). In a copy with
+\*     a whole purge, which can be killed after each of its writes, every promise holds when it takes the names out of `tried` before it
+\*     writes the tombstone. After it, or without that, a commit that waited for this session waits on (QuietQueueIsDecided, 11).
 \*   - Sub-agents that begin while a drain runs. Each is one session more, and 5.3 takes at most 1,000 of a session, so they give a
 \*     drain that many more rounds and no more. (Without that limit they would keep it going: `ADrainIsBounded` fails, 76 steps.)
 \*   - Chains of rewrites, and the "known limits of the 60 seconds": here Git tells of a pair before the minute is over.
@@ -69,20 +103,26 @@
 \*   - That `tried` can be read again later. "a commit whose news came meanwhile and found no room can wait until its session's next
 \*     event or until its day is over (late, not lost; DECISIONS D88)" (5.1): `NewsBetween`, 41 steps.
 \*   - How a drain finds a sub-session whose file is gone, and which session started one (D88: the ledger's entries have the `parent`).
-\*     Here it knows the whole family. A family has two levels here. 5.3 has 16, and there news of a session is news for the commits
-\*     of every one above it.
+\*     Here it knows the whole family, and the event of a session fails for a sub-session whose file is gone, too. The program does not
+\*     let it fail for that, so there a commit may fail for such a sub-session only when it has an event of its own. In a copy with both
+\*     every promise holds, as long as nobody asks for what was in a file that is gone. When the commit fails for the event of the
+\*     other one too, it is set aside without need (31 steps).
+\*     A family has two levels here. 5.3 has 16, and there news of a session is news for the commits of every one above it.
+\*   - A state file that is there and cannot be read, or is of a newer version. The round then knows less than the file says. "A commit is
+\*     not decided in a round ... in which the state file of a session that has an event could not be read" (5.2), whoever made it.
 \*   - The loss of the newest events or of `state/sessions/` with a power cut: D39 accepts it, and `scan` finds what no event told of.
 \*   - A change of settings while a turn runs. A turn reads them when it begins and does what comes meanwhile by them.
 \*   - Time, except as order: "a day" and "a minute" are steps that can come at any moment.
 \*   - The waits themselves (10 seconds, 50 ms, that of `post-rewrite`), packing, the log, `pushed` events, `link`, `unlink`, `repair`.
 \*
 \* SMALL NUMBERS, AND WHY THEY STILL SHOW THE FAULTS. A round has room for one transcript, because the faults need two that do not fit
-\* together, and not what they weigh. (`KillTwo` has room for two, so that Git moves two session refs.) Up to three sessions: one that
-\* is written to, its sub-session, an idle one. Up to three events, and four in `Amend` and `NewsBetween`: one that waits, one behind
-\* it, one that comes; `Any` has every queue of three. One or two drains at once: the lock lets one work, and a third could only give
-\* up. A full batch is two events (in the product 10,000). One of these: a kill, a transaction that Git refuses, a file that cannot be
-\* written. One pause, one change of settings, one transcript that cannot be read (with `FilesFail` one more). `Ever` lets commands,
-\* or events under one name, come without end. What more events do together nothing here says.
+\* together, and not what they weigh. (`KillTwo` has room for two, so that Git moves two session refs.) Up to three sessions: one that is
+\* written to, its sub-session, an idle one. Up to three events, and four in `Amend`, `NewsBetween` and those that `Unknowns` is in: one
+\* that waits, one behind it, one that comes; `Any` has every queue of three. One or two drains at once: the lock lets one work, and a
+\* third could only give up. A full batch is two events, or one (in the product 10,000). One of these: a kill, a transaction that Git
+\* refuses, a file of `captured/` that cannot be written. One pause, one change of settings, one transcript that cannot be read (with
+\* `FilesFail` one more), one round in which states cannot be written. `Ever` lets commands, or events under one name, come without end,
+\* and says of states that no round can write them. What more events do together nothing here says.
 \* In `Writer`, `Late` and `LateStarts` a session and its sub-session both write on. With `fresh-first` one alone that does leaves the
 \* others their room, and nothing there would need rule 2 or `only-first`.
 \*
@@ -99,6 +139,7 @@
 \*     dies at the same transcript every time never comes to what is behind it.
 \*
 \* CHANGES THAT BITE. Each was made in a copy of this file (never here), and TLC found the counterexample; the number is its length.
+\* (With two workers another run can find one that is a step or two longer, and for a promise over time one that is much longer.)
 \*   None of the three rules, as the program was before M3-20              TwoWorktrees  ADrainIsBounded 83, ADrainEnds 89
 \*   A drain goes on although it left work and settled nothing (rule 2)    Writer        ADrainIsBounded 76, ADrainEnds 90
 \*   A session that is stored again is settled again (rule 2)              Writer        ADrainIsBounded 76, ADrainEnds 90
@@ -106,7 +147,7 @@
 \*   News from the disk counts in every round (rule 1), and the first
 \*   commit of the batch has the room (rule 3). Either alone does no harm  TwoWorktrees  QuietQueueIsDecided 50
 \*   The room bounds the first commit too (rule 3)                         TwoWorktrees  QuietQueueIsDecided 50
-\*   A first transcript that is larger than the room is not read (rule 3)  Writer        QuietQueueIsDecided 32
+\*   A first transcript that is larger than the room is not read (rule 3)  Writer        QuietQueueIsDecided 40
 \*   What waited in a full batch is not carried to the next turn (rule 3)  FullBatch     QuietQueueIsDecided 59
 \*   What waited in one turn counts as decided in the next, whatever
 \*   `tried` says by then (as the program did in round 3 of M3-20)         NewsBetween   QuietQueueIsDecided 38, EveryEventIsDecided 39
@@ -120,7 +161,7 @@
 \*   A rewrite is done while its old commit waits                          Amend         NoEventIsLost 29
 \*   Links are written without a look at what the ledger has               Kill          NothingIsWrittenTwice 13
 \*   A turn tries again what failed in an earlier one                      Broken        OnlyFailuresCount 17
-\*   What had no room counts as a try                                      Writer        OnlyFailuresCount 27
+\*   What had no room counts as a try                                      Writer        OnlyFailuresCount 10
 \*   An event that failed three times is not set aside                     Broken        TypeOK 27
 \*   A drain works without the lock                                        Writer        OneWriter 8
 \*   A hook returns only when nobody has the lock                          Stopped       AHookNeverWaits 4
@@ -139,21 +180,54 @@
 \*   `fresh-first` holds from family to family, and not inside one         HeldUp        NoEventIsHeldUp 52
 \*   `fresh-first` holds inside a family, and not from family to family    HeldMore      NoEventIsHeldUp 186
 \*   A commit waits on with its own family (`until-read` for the others
-\*   only), and stays the first that has its transcripts read            HeldBehind    NoEventIsHeldUp 50
+\*   only), and stays the first that has its transcripts read              HeldBehind    NoEventIsHeldUp 50
 \*   `family-news` holds for the file of a session that only a marker
 \*   names, and not for a snapshot                                         NewsMeanwhile QuietQueueIsDecided 30
 \*   `family-news` holds for a snapshot, and not for such a file           NewsMeanwhile QuietQueueIsDecided 20
-\*   A commit waits only for the sessions that it knows itself             NewsElsewhere NoEventIsLost 11
+\*   A commit waits only for the sessions that it knows itself             NewsElsewhere NoEventIsLost 16
 \*   What a marker finds has begun only for the commit that names it       NewsElsewhere NoEventIsLost 10
+\*   The drain goes on as if a state file had been written                 Unwritten     NoEventLeavesUnfolded 11, NoLinkIsOverlooked 14
+\*   The state files are written when the events have gone                 Kill          NoEventLeavesUnfolded 9
+\*   Of the events that a round does not take, it folds only those that
+\*   failed                                                                Unwritten     NoLinkIsOverlooked 14
+\*   A paused drain folds nothing                                          UnwrittenPaused NoEventIsLost 11
+\*   An event that stays goes when a later round has written the file      Unwritten     NoEventIsLost 19
+\*   An event stays only when what it asks for can be read, and fails
+\*   otherwise (with `FilesFail`)                                          UnwrittenEver QuietQueueIsDecided 36, NoEventIsLost 43
+\*   An event whose transcripts had no room stays as well                  UnwrittenEver NoEventIsHeldUp 34
+\*   An event that stays settles nothing (rule 2)                          UnwrittenFull EveryEventIsDecided 36
+\*   It settles something in every turn (rule 2)                           UnwrittenBusy ADrainIsBounded 147, ADrainEnds 158
+\*   It has a place in each batch of the turn                              UnwrittenFull EveryEventIsDecided 35
+\*   A later round forgets that it is tried again, at once or as soon as
+\*   the file could be written                                             UnwrittenFull NoEventIsLost 23
+\*   The same for an event that the pause keeps, as in the program         PausedFull    NoEventIsLost 17
+\*   A commit that waits hears nothing of the new snapshot of a session
+\*   whose state file the same round could not write                       UnwrittenTold QuietQueueIsDecided 28, EveryEventIsDecided 29
+\*   A reader does not say that it waits                                   UnwrittenPaused AnAnswerSaysWhatItLacks 12
+\*   The drain ends when it cannot write a state file                      UnwrittenEver EveryEventIsDecided 20, NoEventIsHeldUp 20
+\*   Without `fold-again` and `unwritten-stays`, and every due commit fails
+\*   in the rest of that drain                                             Unwritten     NoCommitFailsForAnother 12
+\*   A sub-session whose file is gone does not count for its own event     SubGone       NoEventIsLost 10
+\*   What the search finds counts for the others only when it can be read  NamedByAnother NoEventIsLost 11
+\*   A commit goes, although the session that its marker names has no state
+\*   file: it could not be written                                         NamedByAnother NoEventLeavesUnfolded 11, NoEventIsLost 17
+\*   It fails and is counted for that                                      NamedByAnother NoEventIsLost 17
+\*   It stays, and `tried` names it among the decided                      NamedByAnother QuietQueueIsDecided 20
+\*   It stays, and a later round of the drain forgets what it found        NamedByAnother NoEventIsLost 17
+\*   It stays only when the search of this very round found that session
+\*   (with `StatesFail`)                                                   Recreated     NoEventLeavesUnfolded 15
+\*   It stays, and the `rewrite` event that names it as the old one goes   NamedAmend    NoEventIsLost 34
+\*   A session that was captured and has no state file is no news          Imported      QuietQueueIsDecided 8, EveryEventIsDecided 10
 \* Of `Fairness`, `ADrainEnds` needs only that a drain that runs goes on. `EveryEventIsDecided` needs every part: without any one of
 \* them it fails, after 3 to 18 steps. So does `NoEventIsHeldUp`, after 3 to 23.
 EXTENDS Naturals, FiniteSets, Sequences, TLC
 
 CONSTANTS
   Scenarios,   \* the scenarios to run: names of `Table`, and of `Families`
-  Changes,     \* the rules of the header that are switched on; all nine are ARCHITECTURE as it is written
+  Changes,     \* the rules of the header that are switched on; all twelve are ARCHITECTURE as it is written
   Drains,      \* after so many drains a quiet queue is decided
-  FilesFail    \* TRUE: once more than a scenario says, a transcript cannot be read from some moment on, perhaps not for long
+  FilesFail,   \* TRUE: once more than a scenario says, a transcript cannot be read from some moment on, perhaps not for long
+  StatesFail   \* TRUE: in one round more than a scenario says, files of `state/sessions/` cannot be written
 
 None == "-"
 NotReadable == "?"   \* in `decided`: nobody can say what `tried` holds
@@ -183,6 +257,7 @@ Default ==
     secrets |-> FALSE,     \* the user named secrets
     broken |-> {}, breaks |-> 0,   \* the sessions whose transcript cannot be read at first, and how many more it happens to
     heals |-> FALSE,       \* whether that can pass
+    states |-> 0,          \* in how many rounds files of `state/sessions/` cannot be written
     newer |-> FALSE,       \* a later version of the program can write `tried`, and then this one cannot read it any more
     drains |-> {{"hook"}}, \* who drains, one of these: drains that hooks started, a command that reads, or both at once
     commands |-> 0, does |-> {"other"}, stops |-> FALSE,   \* the other commands that ask for the lock
@@ -217,6 +292,13 @@ Apart ==
     phase |-> [S |-> "start", Z |-> "start"], cap |-> [S |-> "old", Z |-> "old"], sto |-> [S |-> "old", Z |-> "old"],
     breaks |-> 1 ] @@ Default
 
+\* The same when the register knows of the first session only by its event, with a commit of each. A round has room for one, so the
+\* commits are decided in a later round than the one that was to write down where the first session works.
+Unknowns ==
+  [ ev |-> [s1 |-> Session("S", "stop"), z1 |-> Session("Z", "stop"), c1 |-> Commit("w1", None, "S"), c2 |-> Commit("w2", None, "Z")],
+    order |-> <<"s1", "z1", "c1", "c2">>, queue |-> {"s1", "z1", "c1", "c2"},
+    phase |-> [S |-> "no", Z |-> "start"], breaks |-> 0 ] @@ Apart
+
 \* A session that said its last word, and a person's commit in a third worktree, beside a session that writes on and has a sub-session
 \* that the store does not have.
 Held ==
@@ -235,6 +317,17 @@ Elsewhere ==
     ev |-> [c1 |-> Commit("w1", None, "T"), c2 |-> Commit("w2", "T", "T")], order |-> <<"c1", "c2">>, queue |-> {"c1"},
     phase |-> [S |-> "stop", T |-> "start"], cap |-> [S |-> "same", T |-> "old"], sto |-> [S |-> "same", T |-> "old"],
     behind |-> {<<"T", "c1">>, <<"T", "c2">>}, grows |-> {"T"} ] @@ Default
+
+\* Both commits are there, that marker is the first that names the sub-session, and the session that started it has ended.
+Found ==
+  [ queue |-> {"c1", "c2"}, phase |-> [S |-> "end", T |-> "no"],
+    cap |-> [S |-> "same", T |-> "no"], sto |-> [S |-> "same", T |-> "no"], kills |-> 1 ] @@ Elsewhere
+
+\* Two commits of a session of which nobody tells but the marker of the first one. That of the second one names nobody.
+ByMarker ==
+  [ ev |-> [c1 |-> Commit("w1", "S", "S"), c2 |-> Commit("w1", None, "S")], order |-> <<"c1", "c2">>, queue |-> {"c1", "c2"},
+    maybe |-> {<<"S", "c1">>, <<"S", "c2">>}, grows |-> {"S"},
+    phase |-> [S |-> "no"], cap |-> [S |-> "no"], sto |-> [S |-> "no"] ] @@ One
 
 Table ==
   [ TwoWorktrees |->   \* the audit's first shape: a person's commit that waits for an idle session, before an agent's commit
@@ -268,6 +361,9 @@ Table ==
     Paused |->         \* somebody pauses the capture, and perhaps lets it go on
       [ ev |-> [s1 |-> Session("S", "stop"), c1 |-> Commit("w1", "S", "S")], order |-> <<"s1", "c1">>, queue |-> {"s1", "c1"},
         phase |-> [S |-> "start"], maybe |-> {<<"S", "c1">>}, pauses |-> 1, drains |-> {{"hook", "reader"}} ] @@ One,
+    PausedFull |->     \* the session's last event fills a batch, the pause keeps it, and capture goes on before the next round
+      [ ev |-> [s1 |-> Session("S", "end"), c1 |-> Commit("w1", None, "S")], order |-> <<"s1", "c1">>, queue |-> {"s1", "c1"},
+        phase |-> [S |-> "start"], batch |-> 1, breaks |-> 1, heals |-> TRUE, pauses |-> 1 ] @@ One,
     Rebase |->         \* a commit that a rebase made, which goes on, ends, or is aborted
       [ dirs |-> [S |-> {"w1", "w2"}],
         ev |-> [s1 |-> Session("S", "stop"), c1 |-> Commit("w1", None, "S"), c2 |-> Commit("w2", None, "S")],
@@ -311,6 +407,9 @@ Table ==
         cap |-> [S |-> "same", T |-> "no"], sto |-> [S |-> "same", T |-> "no"], kills |-> 1 ] @@ Elsewhere,
     NewsMeanwhile |->  \* the sub-session is known, its commit comes later, and a rebase is under way where it works
       [ comes |-> {"c2"}, times |-> 1, busy |-> {"w2"} ] @@ Elsewhere,
+    Resumed |->        \* beside `HeldBoth`: a session goes on after its last stop, and nobody tells that it has reached past its commit
+      [ ev |-> [s1 |-> Session("S", "stop"), z1 |-> Session("Z", "start"), c1 |-> Commit("w2", "Z", "Z")],
+        order |-> <<"s1", "z1", "c1">>, queue |-> {"s1", "z1", "c1"}, decided |-> {"c1"}, grows |-> {"S", "T"} ] @@ Held,
     Vanishes |->       \* a session is captured, and then its file cannot be read for a while, or is gone; a commit's day ends
       [ heals |-> TRUE, days |-> TRUE, kills |-> 1 ] @@ Apart,
     SubVanishes |->    \* the same for a sub-session, which is never open, so that no commit waits for it
@@ -325,6 +424,61 @@ Table ==
       [ ev |-> [s1 |-> Session("S", "stop"), s2 |-> Session("S", "stop"), c1 |-> Commit("w1", None, "S")],
         order |-> <<"s1", "s2", "c1">>, queue |-> {"s1", "c1"}, comes |-> {"s2"}, times |-> 1,
         phase |-> [S |-> "start"], cap |-> [S |-> "no"], sto |-> [S |-> "no"], broken |-> {"S"}, heals |-> TRUE ] @@ One,
+    SubGone |->        \* a sub-session has an event of its own, its file is gone, and its last capture stops before the commit
+      [ ev |-> [t1 |-> Session("T", "end"), c1 |-> Commit("w1", None, "T")], order |-> <<"t1", "c1">>, queue |-> {"t1", "c1"},
+        behind |-> {}, grows |-> {}, broken |-> {"T"}, heals |-> TRUE, days |-> TRUE ] @@ Elsewhere,
+    Unwritten |->      \* the state of a session cannot be written in one round, and a drain is killed
+      [ states |-> 1, kills |-> 1 ] @@ Unknowns,
+    UnwrittenEver |->  \* it can never be written, and both commits wait: one for that session, and for the other one an event has the news
+      [ decided |-> {"c2"}, behind |-> {<<"S", "c1">>}, grows |-> {"S"}, states |-> Ever ] @@ Unknowns,
+    UnwrittenTurns |-> \* once, while two drains take turns, and a transcript cannot be read for a while
+      [ breaks |-> 1, heals |-> TRUE, states |-> 1, cmd |-> "stopped", drains |-> {{"hook", "hook2"}} ] @@ Unknowns,
+    UnwrittenPaused |-> \* once, while somebody pauses the capture, and perhaps lets it go on
+      [ ev |-> [s1 |-> Session("S", "stop"), c1 |-> Commit("w1", None, "S")], order |-> <<"s1", "c1">>, queue |-> {"s1"},
+        comes |-> {"c1"}, times |-> 1, phase |-> [S |-> "no"], pauses |-> 1, states |-> 1, drains |-> {{"hook"}, {"reader"}} ] @@ One,
+    UnwrittenFull |->  \* it can never be written, and the session's last event fills a batch, with a person's commit and its own behind it
+      [ ev |-> [s1 |-> Session("S", "end"), p1 |-> Commit("w2", None, None), c1 |-> Commit("w1", None, "S")],
+        order |-> <<"s1", "p1", "c1">>, queue |-> {"s1", "p1", "c1"}, phase |-> [S |-> "no"],
+        batch |-> 1, breaks |-> 1, heals |-> TRUE, states |-> Ever ] @@ One,
+    UnwrittenTold |->  \* once, when a round captures the session for one commit, which is news for another that waits for it
+      [ ev |-> [s1 |-> Session("S", "start"), c1 |-> Commit("w1", None, "S"), c2 |-> Commit("w1", None, "S")],
+        order |-> <<"s1", "c1", "c2">>, queue |-> {"s1", "c1", "c2"}, decided |-> {"c1"}, states |-> 1 ] @@ One,
+    UnwrittenBusy |->  \* it can never be written, while a family writes on, and every round gives way to a command that is stopped
+      [ ses |-> {"S", "F", "G"}, main |-> [S |-> "S", F |-> "F", G |-> "F"], dirs |-> [S |-> {"w1"}, F |-> {"w2"}, G |-> {"w2"}],
+        ev |-> [s1 |-> Session("S", "stop"), f1 |-> Session("F", "stop")], order |-> <<"s1", "f1">>, queue |-> {"s1", "f1"},
+        phase |-> [S |-> "no", F |-> "start", G |-> "no"], cap |-> [S |-> "same", F |-> "old", G |-> "old"],
+        sto |-> [S |-> "same", F |-> "old", G |-> "old"], grows |-> {"F", "G"}, cmd |-> "stopped", states |-> Ever ] @@ Default,
+    UnwrittenFound |-> \* once, that of a sub-session that only a marker names; perhaps a kill
+      [ states |-> 1 ] @@ Found,
+    UnwrittenFoundEver |-> \* the same, when it can never be written
+      [ states |-> Ever ] @@ Found,
+    NamedByAnother |-> \* the second commit comes later; perhaps the file cannot be read for a while, or one state file not be written
+      [ queue |-> {"c1"}, comes |-> {"c2"}, times |-> 1, maybe |-> {}, grows |-> {},
+        breaks |-> 1, heals |-> TRUE, states |-> 1 ] @@ ByMarker,
+    NamedAtOnce |->    \* both are there, the transcript may stop before either, and a drain is killed
+      [ kills |-> 1 ] @@ ByMarker,
+    NamedPaused |->    \* the same, while somebody pauses the capture
+      [ pauses |-> 1 ] @@ ByMarker,
+    NamedNoRoom |->    \* the commit without a name comes first, and a session beside them takes the room and writes on
+      [ ses |-> {"S", "Z"}, main |-> [S |-> "S", Z |-> "Z"], dirs |-> [S |-> {"w1"}, Z |-> {"w2"}],
+        ev |-> [z1 |-> Session("Z", "stop"), c2 |-> Commit("w1", None, "S"), c1 |-> Commit("w1", "S", "S")],
+        order |-> <<"z1", "c2", "c1">>, queue |-> {"z1", "c2", "c1"}, grows |-> {"S", "Z"},
+        phase |-> [S |-> "no", Z |-> "start"], cap |-> [S |-> "no", Z |-> "old"], sto |-> [S |-> "no", Z |-> "old"] ] @@ ByMarker,
+    NamedFamily |->    \* the session has a sub-session, which made the commit without a name
+      [ ses |-> {"S", "T"}, main |-> [S |-> "S", T |-> "S"], dirs |-> [S |-> {"w1"}, T |-> {"w1"}],
+        ev |-> [c1 |-> Commit("w1", "S", "S"), c2 |-> Commit("w1", None, "T")], maybe |-> {<<"S", "c1">>}, kills |-> 1,
+        phase |-> [S |-> "no", T |-> "no"], cap |-> [S |-> "no", T |-> "no"], sto |-> [S |-> "no", T |-> "no"] ] @@ ByMarker,
+    NamedEver |->      \* the state file can never be written, and the day of a commit ends
+      [ days |-> TRUE, states |-> Ever ] @@ ByMarker,
+    NamedTurns |->     \* it cannot be written once, while two drains take turns
+      [ states |-> 1, cmd |-> "stopped", drains |-> {{"hook", "hook2"}} ] @@ ByMarker,
+    NamedAmend |->     \* it cannot be written once, and a person amends that commit
+      [ ev |-> [c1 |-> Commit("w1", "S", "S"), c2 |-> Amended("w1", None, None, "c1"), r1 |-> Rewrite("w1", "c1", "c2")],
+        order |-> <<"c1", "c2", "r1">>, comes |-> {"c2", "r1"}, times |-> 2, queue |-> {"c1"}, maybe |-> {}, grows |-> {},
+        states |-> 1 ] @@ ByMarker,
+    Imported |->       \* a commit has waited since nobody knew its session, and then an `import` captured that one
+      [ queue |-> {"c1"}, decided |-> {"c1"}, comes |-> {"c2"}, times |-> 1, maybe |-> {<<"S", "c1">>},
+        cap |-> [S |-> "same"], sto |-> [S |-> "same"] ] @@ ByMarker,
     Ordinary |->       \* an agent commits, ends its turn and its session, beside a reader, and a drain is killed
       [ ev |-> [s1 |-> Session("S", "stop"), e1 |-> Session("S", "end"), c1 |-> Commit("w1", None, "S")],
         order |-> <<"s1", "e1", "c1">>, queue |-> {"c1"},
@@ -389,7 +543,7 @@ Families == {"Any", "AnyInTurns"}
 \* A name that is written wrong in a configuration is an error, and not a run that looks at less.
 ASSUME Scenarios # {} /\ Scenarios \subseteq DOMAIN Table \cup Families
 ASSUME Changes \subseteq {"only-first", "missing-is-news", "compare-secrets", "ask-store", "begin-anew", "last-capture", "fresh-first",
-                          "until-read", "family-news"}
+                          "until-read", "family-news", "fold-again", "unwritten-stays", "found-for-all"}
 
 (***************************************************************************)
 (* The state                                                               *)
@@ -408,7 +562,7 @@ VARIABLES
   \* The files and the store.
   at,       \* where an event is: "none" before it is written, "queue", or how it left the queue ("alone": see `NoEventIsLost`)
   paused,   \* `state/paused`
-  phase,    \* `state/sessions/`
+  phase,    \* `state/sessions/`: the phase that a session had at first, or the name of the latest event that is folded into it
   tries, decided, noted,   \* `state/tried`: `events`, `decided`, `unreached`
   cap,      \* `state/captured/` and `state/facts/`
   sto,      \* the sessions in the store: the entry in the ledger, the snapshot, and the commits that the entry's one reaches past
@@ -436,10 +590,13 @@ Kind(e) == X.ev[e].kind
 Commits == {e \in Names : Kind(e) = "commit"}
 Queue == {e \in Names : at[e] = "queue"}
 \* "A family is a session with the sessions it started" (5.2).
-Family(s) == {x \in Ses : X.main[x] = s}
+Family(s) == {x \in Ses : x = s \/ X.main[x] = s}
 FamilyOf(e) == Family(X.ev[e].session)
 AsksForCapture(e) == Kind(e) = "session" /\ X.ev[e].phase \in {"stop", "end"}
 Free(e) == X.ev[e].place \notin busy
+\* What a file of `state/sessions/` says. (A commit is there for a session that its marker found: "as if a `session` event had named it".)
+Phase(said) == IF said \notin Names THEN said ELSE IF Kind(said) = "session" THEN X.ev[said].phase ELSE "start"
+Phases == [x \in Ses |-> Phase(phase[x])]
 Procs == DOMAIN d
 IsReader(p) == p = "reader"
 Min(a, b) == IF a < b THEN a ELSE b
@@ -453,7 +610,7 @@ NoPlan ==
   [ links |-> {}, store |-> {}, held |-> [x \in Ses |-> [is |-> "no", past |-> {}]], covers |-> {}, caps |-> {},
     phase |-> [x \in Ses |-> "no"],
     needs |-> {}, failed |-> {}, aside |-> {}, done |-> {}, alone |-> {}, dropped |-> {}, decided |-> {}, noted |-> {},
-    settles |-> FALSE, left |-> {}, listed |-> {}, unread |-> FALSE ]
+    settles |-> FALSE, left |-> {}, listed |-> {}, takes |-> {}, unread |-> FALSE ]
 NoDrain ==
   [ pc |-> "none",
     began |-> FALSE,       \* it began when everything was quiet
@@ -464,6 +621,7 @@ NoDrain ==
     judged |-> {}, looked |-> {}, stored |-> {}, gave |-> {},   \* what it has settled, each once
     waited |-> {},         \* the commits that have waited in it
     failed |-> {},         \* what failed in it
+    stays |-> {},          \* what stays until its next turn, and is no failure: the pause, a state file that was not written
     erred |-> {},          \* the same for the promises, whatever a drain makes of its memory
     passed |-> {},         \* the waiting commits that gave up their place in a full batch
     awaits |-> {},         \* the commits and rewrites that its last round left waiting
@@ -484,7 +642,8 @@ Init ==
   /\ over = {} /\ minute = {} /\ lost = {}
   /\ quiet = FALSE
   /\ budget = [events |-> X.times, commands |-> X.commands, kills |-> X.kills, cuts |-> X.cuts, pauses |-> X.pauses,
-               settings |-> X.settings, breaks |-> IF FilesFail THEN X.breaks + 1 ELSE X.breaks]
+               settings |-> X.settings, breaks |-> IF FilesFail THEN X.breaks + 1 ELSE X.breaks,
+               states |-> IF StatesFail /\ X.states # Ever THEN X.states + 1 ELSE X.states]
   /\ at = [e \in Names |-> IF e \in X.queue THEN "queue" ELSE "none"]
   /\ \A e \in X.queue : HasSaidAll(e)
   /\ paused = FALSE
@@ -522,7 +681,7 @@ AgentWrites(s) ==
 \* Nothing that a drain noted under this name is about the event that has it now (only where `again` lets a name stand for more).
 Forget(me, e) ==
   [me EXCEPT !.first = @ \ {e}, !.judged = @ \ {e}, !.waited = @ \ {e}, !.failed = @ \ {e}, !.erred = @ \ {e},
-             !.passed = @ \ {e}, !.gave = @ \ {e}, !.kept = @ \ {e},
+             !.passed = @ \ {e}, !.gave = @ \ {e}, !.kept = @ \ {e}, !.stays = @ \ {e},
              !.plan.held = [x \in Ses |-> [@[x] EXCEPT !.past = @ \ {e}]]]
 
 CanCome(e) ==
@@ -536,6 +695,8 @@ CanCome(e) ==
 \* two hooks touch nothing in common, so what they do is what they would do one after the other.
 HookWrites(e) ==
   /\ ~quiet /\ hook = "none" /\ e \in X.comes /\ May("events") /\ CanCome(e)
+  \* "`pause` creates `state/paused` ...; while it is there the hooks write no event" (5.9).
+  /\ ~paused
   /\ at' = [at EXCEPT ![e] = "queue"]
   /\ hook' = "wrote"
   /\ budget' = Used("events")
@@ -710,11 +871,13 @@ Named == {X.ev[c].marker : c \in {c \in Queue : Kind(c) = "commit"}} \ {None}
 \* "a session that a marker named and whose agent has told nothing but, at most, that it began ... While a commit whose marker names
 \* such a session is in the queue, each drain asks for the size and the modification time of its file, ... and captures it again when
 \* they changed" (5.2). "A session that has no `captured/` file, or one that could not be written, counts as changed"
-\* (`missing-is-news`).
-IsSilent(x) == phase[x] \in {"no", "start"}
+\* (`missing-is-news`). Where a session has no state file nothing says which file is its own, and then the one in `captured/` is the news:
+\* an `import` left it, or a drain that could not write the other. Without either file nobody looks for the session between two
+\* decisions, and nobody needs to: the commit that found it was not decided then (`CannotWriteStates`), and finds it again.
+IsSilent(x) == Phases[x] \in {"no", "start"}
 SilentNews(x) ==
   /\ x \in Named /\ IsSilent(x)
-  /\ cap[x].is = "old" \/ ("missing-is-news" \in Changes /\ cap[x].is = "no")
+  /\ IF Phases[x] = "no" THEN cap[x].is # "no" ELSE cap[x].is = "old" \/ ("missing-is-news" \in Changes /\ cap[x].is = "no")
 
 \* The sessions that can have made a commit. Its own ones are those "known to have worked in that worktree", and the one that its
 \* marker names. The others are those that its own ones started.
@@ -749,7 +912,7 @@ Mine(p) == IF IsReader(p) /\ "only-first" \in Changes THEN Queue \cap d[p].first
 
 HasWork(p) ==
   LET me      == [d[p] EXCEPT !.awaits = {}]
-      nothing == [phase |-> phase, news |-> {}, names |-> {}]
+      nothing == [phase |-> Phases, news |-> {}, names |-> {}]
   IN
   \E e \in Mine(p) \ me.failed :
     CASE Kind(e) = "session" -> ~paused
@@ -800,7 +963,8 @@ GivesUp(p) ==
 Shows(x, c) == "last-capture" \in Changes /\ c \in sto[x].past
 \* The sessions that cannot be read and that say nothing about this commit.
 Unread(c) == {x \in broken : ~Shows(x, c)}
-\* The session "is tried again for an event of its own".
+\* The session "is tried again for an event of its own", whatever keeps that in the queue: a failure, a pause that is over by now
+\* (`PausedFull`), a state file that cannot be written (`UnwrittenFull`).
 AsksToo(x) == \E e \in Queue : AsksForCapture(e) /\ x \in FamilyOf(e)
 
 \* `captured/` "says that a session is unchanged", and its snapshot is current and here. With secrets it has no `rules` (FORMATS 6).
@@ -824,21 +988,26 @@ AtItsLook(me) ==
       held(x) == IF isOver THEN Unknown ELSE [me.known[x] EXCEPT !.kept = @ /\ has(x)]
   IN IF ~me.begins THEN me
      ELSE IF me.anew /\ "begin-anew" \in Changes THEN [NoDrain EXCEPT !.pc = "round", !.began = me.began, !.later = TRUE]
-     ELSE [me EXCEPT !.begins = FALSE, !.anew = FALSE, !.changed = FALSE, !.known = [x \in Ses |-> held(x)]]
+     ELSE [me EXCEPT !.begins = FALSE, !.anew = FALSE, !.changed = FALSE, !.stays = {}, !.known = [x \in Ses |-> held(x)]]
 
-\* The state of a session after the events of this round, folded in the order of FORMATS 6.
-Folded(s, now) ==
-  LET said == {X.ev[e].phase : e \in {e \in now : X.ev[e].session = s}}
-  IN IF "end" \in said THEN "end" ELSE IF "stop" \in said THEN "stop" ELSE IF "start" \in said THEN "start" ELSE phase[s]
+\* The session of which an event tells. A commit tells of the one that its marker names, once the search has found it.
+Of(e) == IF Kind(e) = "commit" THEN X.ev[e].marker ELSE X.ev[e].session
+
+\* What the state file of a session says after these events. The latest one counts, in the order of FORMATS 6. So an event that is
+\* folded once more, or after one that came later, changes nothing.
+Folded(s, events) ==
+  LET new == {e \in events : Of(e) = s /\ (phase[s] \in Names => Place(e) > Place(phase[s]))}
+  IN IF new = {} THEN phase[s] ELSE CHOOSE e \in new : \A f \in new : Place(f) <= Place(e)
 
 \* "all `session` events first, then `commit`, then `rewrite`, each kind in name order" (FORMATS 6), up to 10,000. "a waiting commit
-\* that gives up its place in a full batch" is not counted in the next one.
+\* that gives up its place in a full batch" is not counted in the next one, and neither is what this turn does not take again.
 Batch(me, mine) ==
-  IF Cardinality(mine) <= X.batch THEN mine
-  ELSE LET rest == mine \ me.passed
-           rank(e) == IF Kind(e) = "session" THEN 1 ELSE IF Kind(e) = "commit" THEN 2 ELSE 3
-           before(e) == {f \in rest : rank(f) < rank(e) \/ (rank(f) = rank(e) /\ Place(f) < Place(e))}
-       IN (mine \cap me.passed) \cup {e \in rest : Cardinality(before(e)) < X.batch}
+  LET behind == me.failed \cup me.stays
+      rest   == mine \ (me.passed \cup behind)
+      rank(e) == IF Kind(e) = "session" THEN 1 ELSE IF Kind(e) = "commit" THEN 2 ELSE 3
+      before(e) == {f \in rest : rank(f) < rank(e) \/ (rank(f) = rank(e) /\ Place(f) < Place(e))}
+  IN IF Cardinality(mine \ behind) <= X.batch THEN mine
+     ELSE (mine \ rest) \cup {e \in rest : Cardinality(before(e)) < X.batch}
 
 \* RULE 3, on. "When there is no room for all, a round reads first the transcripts for which no round of this drain had room, of
 \* whichever family they are" (`fresh-first`; before, any). "Otherwise an agent that writes on between two rounds has the room again
@@ -852,15 +1021,24 @@ FreshFirst(me, wants) ==
 \* The events of sessions. The transcripts of one family are looked at in the same round, as many as there is room for.
 OfSessions(me, batch) ==
   LET events == {e \in batch : Kind(e) = "session"}
-      \* "While capture is paused the round keeps every `session` event and captures nothing."
-      now    == IF paused THEN {} ELSE events \ me.failed
-      asks   == {e \in now : AsksForCapture(e)}
+      \* "While capture is paused the round keeps every `session` event and captures nothing." It folds them all the same.
+      now    == events \ (me.failed \cup me.stays)
+      takes  == IF paused THEN {} ELSE now
+      asks   == {e \in takes : AsksForCapture(e)}
+      \* "Besides the `session` events that it takes, every round folds those that an earlier round of the drain took and that are still
+      \* in the queue" (`fold-again`; before, only those that it takes). Where no event tells of a session, a commit that found it and
+      \* stays does. A drain may as well carry what it folded to its later rounds, until it gives the lock back: nobody else writes these
+      \* files meanwhile. (In a copy that does so every promise holds, when each of these rounds tries the write again. Otherwise an event
+      \* that had no room is done in the next round, and no file has what it said: NoEventLeavesUnfolded, `Unwritten` 18.)
+      finds  == {c \in me.stays \cap Queue : Kind(c) = "commit"}
+      byEvent == [x \in Ses |-> Folded(x, IF "fold-again" \in Changes THEN events ELSE now)]
+      says   == [x \in Ses |-> IF "fold-again" \in Changes /\ Phase(byEvent[x]) = "no" THEN Folded(x, finds) ELSE byEvent[x]]
       wants  == {x \in Ses : x \notin broken /\ ~AsCaptured(me, x) /\ \E e \in asks : x \in FamilyOf(e)}
       \* "A failed event (unreadable transcript, ...)"
       fails  == {e \in asks : FamilyOf(e) \cap broken # {}}
-  IN { LET done == {e \in now \ fails : AsksForCapture(e) => \A x \in FamilyOf(e) : x \in read \/ AsCaptured(me, x)}
-       IN [ read |-> read, phase |-> [x \in Ses |-> Folded(x, now)], fails |-> fails, done |-> done,
-            noroom |-> now \ (fails \cup done), kept |-> IF paused THEN events ELSE {},
+  IN { LET done == {e \in takes \ fails : AsksForCapture(e) => \A x \in FamilyOf(e) : x \in read \/ AsCaptured(me, x)}
+       IN [ read |-> read, says |-> says, phase |-> [x \in Ses |-> Phase(says[x])], fails |-> fails, done |-> done,
+            noroom |-> takes \ (fails \cup done), takes |-> takes, kept |-> now \ takes,
             names |-> {X.ev[e].session : e \in asks},
             \* Those for which no round of this drain had room, this one included.
             unseen |-> (wants \ read) \ me.looked,
@@ -870,21 +1048,30 @@ OfSessions(me, batch) ==
 
 \* Which commits are decided in this round, and which transcripts are read for them.
 OfCommits(me, batch, s) ==
-  LET commits == {c \in batch : Kind(c) = "commit" /\ c \notin me.failed}
+  LET commits == {c \in batch : Kind(c) = "commit" /\ c \notin me.failed \cup me.stays}
       left    == {c \in commits : IsLeft(c)}
       due     == {c \in commits \ left : IsDue(me, c, s)}
       \* RULE 3. "The sessions come first (FORMATS 6): while a family of sessions waits for room, the commits that are due wait with
       \* it, until each transcript of that family had room in a round of this drain" (`until-read`; before, without this end).
       isLate  == s.noroom # {} /\ ("until-read" \in Changes => s.unseen # {})
       ready   == IF isLate THEN {} ELSE {c \in due : Free(c)}
+      \* "the drain looks for the file where the adapter says such a session lies ... A file that is found is treated as if a `session`
+      \* event had named it, for every commit of the round and not only for the one whose marker names it, and also when it cannot be
+      \* read" (5.3; `found-for-all`). So the commits are matched with the sessions once more after the search.
+      begun   == {x \in Ses : s.phase[x] = "no" /\ \E c \in ready : X.ev[c].marker = x}
+      ph      == IF "found-for-all" \in Changes THEN [x \in Ses |-> IF x \in begun THEN "start" ELSE s.phase[x]] ELSE s.phase
       \* "Not without its session. A commit is not decided in a round in which a session that can have made it could not be read ...
       \* and is tried again for an event of its own ... A session that is still open is waited for" (5.2).
-      fails   == {c \in ready : \E x \in Candidates(c, s.phase) \cap Unread(c) :
-                    AsksToo(x) /\ (x \notin Open(c, s.phase) \/ c \in over)}
-      needs   == [c \in ready \ fails |-> {x \in Candidates(c, s.phase) \ broken : ~AsCaptured(me, x) /\ x \notin s.read}]
-      \* While capture is paused nothing is read, so a commit that needs a transcript stays.
-      held    == IF paused THEN {c \in ready \ fails : needs[c] # {}} ELSE {}
-      able    == (ready \ fails) \ held
+      lacks   == {c \in ready : \E x \in Candidates(c, ph) \cap Unread(c) : AsksToo(x) /\ (x \notin Open(c, ph) \/ c \in over)}
+      \* What a commit has read is settled before the search. Of a session that the search found, only the commit that names it asks for
+      \* the transcript. When there is no room for that, the others go to the next round with it.
+      wants(c, phases) == {x \in Candidates(c, phases) \ broken : ~AsCaptured(me, x) /\ x \notin s.read}
+      needs   == [c \in ready \ lacks |-> wants(c, s.phase)]
+      \* "A `commit` event whose decision needs a capture that the pause holds back waits with it" (5.9). So does one whose session cannot
+      \* be read and is not tried again before the pause is over.
+      held    == IF paused THEN lacks \cup {c \in ready \ lacks : wants(c, ph) # {}} ELSE {}
+      fails   == lacks \ held
+      able    == ready \ (lacks \cup held)
       \* RULE 3. "In every round in which the commits do not wait so, one of them has its transcripts read whatever the room is: the
       \* first that no round of this drain has judged, a commit of that very family included". "the room bounds what a round reads
       \* beyond that commit."
@@ -892,32 +1079,32 @@ OfCommits(me, batch, s) ==
       must    == IF new = {} THEN {} ELSE needs[First(new)]
       rest    == (UNION {needs[c] : c \in able}) \ must
       taken   == Cardinality(s.read) + Cardinality(must)
-      \* "the drain looks for the file where the adapter says such a session lies ... A file that is found is treated as if a `session`
-      \* event had named it" (5.3). It counts as begun, for the other commits of the round too.
-      begun   == {x \in Ses \ broken : s.phase[x] = "no" /\ \E c \in able : X.ev[c].marker = x}
   IN { [ read |-> s.read \cup must \cup more, idle |-> (commits \ left) \ due, fails |-> fails, held |-> held, able |-> able,
-         begun |-> begun, names |-> s.names \cup UNION {Own(c, s.phase) : c \in able},
+         \* Those that tell of a session which has no state file yet (`CannotWriteStates`).
+         tells |-> {c \in ready : X.ev[c].marker # None /\ phase[X.ev[c].marker] = "no"}, begun |-> begun, phase |-> ph,
+         names |-> s.names \cup UNION {Own(c, ph) : c \in able},
          left |-> IF isLate THEN {} ELSE {c \in left : Free(c)}, noroom |-> IF isLate THEN {c \in left \cup due : Free(c)} ELSE {} ]
      : more \in Picks(rest, IF X.room > taken THEN X.room - taken ELSE 0) }
 
 \* What a round says of a commit: whether it can say anything, its links, and whether the commit waits for a session.
-Decision(me, s, t, c) ==
+Decision(me, t, c) ==
   LET has(x)   == x \in t.read \/ AsCaptured(me, x) \/ Remembers(me, x) \/ x \in broken
       reach(x) == IF x \in broken THEN sto[x].past ELSE past[x]
       e        == X.ev[c]
-      all      == Candidates(c, s.phase) \ Unread(c)
+      all      == Candidates(c, t.phase) \ Unread(c)
       \* The marker "holds for that session and for no other"; without a name it takes the output of the call (5.2).
       to       == IF e.marker # None THEN {e.marker} \cap all ELSE {x \in {e.by} \cap all : has(x) /\ c \in reach(x)}
   IN [ \* "a link is stored with the bytes of every transcript that it names"
        can |-> (\A x \in all : has(x)) /\ (\A x \in to : AsCaptured(me, x) \/ x \in t.read \/ x \in broken),
        to |-> to,
-       \* "until the transcripts of those sessions reach past the commit or one day has passed" (5.2)
-       waits |-> c \notin over /\ \E x \in Open(c, s.phase) \cup (all \cap t.begun) :
+       \* "until the transcripts of those sessions reach past the commit or one day has passed" (5.2). (What has begun in this very round
+       \* is open by `t.phase`. It is named here for the model without `found-for-all`.)
+       waits |-> c \notin over /\ \E x \in Open(c, t.phase) \cup (all \cap t.begun) :
                                      x \in Unread(c) \/ ~has(x) \/ c \notin reach(x) ]
 
 \* "A `rewrite` event ... is handled after the `commit` events of its batch, and waits with its old commit."
 OfRewrites(me, batch, t, judged, waits) ==
-  LET now == {r \in batch : Kind(r) = "rewrite" /\ Free(r) /\ r \notin me.failed}
+  LET now == {r \in batch : Kind(r) = "rewrite" /\ Free(r) /\ r \notin me.failed \cup me.stays}
       old(r) == X.ev[r].old
       \* "while that commit's own event failed, had no room in the round or belongs to a busy worktree, the pair is not copied yet"
       holds == {r \in now : old(r) \in Queue /\ old(r) \notin judged \cup t.idle}
@@ -930,13 +1117,18 @@ OfRewrites(me, batch, t, judged, waits) ==
 \* that was decided waits on, although the transcript has reached past it, when nobody has told so; not when an event did, not when
 \* the drain itself is to look (a silent session that a marker names), and not when what was captured already reaches past it. (By
 \* `captured/`: a kill before this file is written, and a transcript that cannot be read from then on, leave a commit in the queue
-\* until its day is over although its link is there. A power cut does the same.)
+\* until its day is over although its link is there. A power cut does the same.) The event of a session stays for as long as its state
+\* cannot be written, but only for that: what it asks for is captured, or cannot be read. So does a commit whose marker names a session
+\* without a state file: its link is there, or the session cannot be read.
+IsLacking(e) == phase[X.ev[e].session] \notin Names \/ Place(phase[X.ev[e].session]) < Place(e)
 KeptOnPurpose(e, ph) ==
-  CASE Kind(e) = "session" -> paused
+  CASE Kind(e) = "session" ->
+         paused \/ (budget.states = Ever /\ IsLacking(e) /\ (AsksForCapture(e) => FamilyOf(e) \cap owed \subseteq broken))
     [] Kind(e) = "commit" ->
          \/ ~Free(e)
+         \/ budget.states = Ever /\ LET x == X.ev[e].marker IN x # None /\ phase[x] = "no" /\ (x \in Unread(e) \/ <<e, x>> \in links)
          \/ IsLeft(e) /\ e \notin minute
-         \/ paused /\ \E x \in Candidates(e, ph) : ~Unchanged(x)
+         \/ paused /\ \E x \in Candidates(e, ph) : ~Unchanged(x) \/ (x \in Unread(e) /\ AsksToo(x))
          \/ /\ e \notin over /\ ~IsLeft(e)
             /\ \E x \in Open(e, ph) :
                  \/ x \in Unread(e) \/ e \notin past[x]
@@ -954,17 +1146,19 @@ Round(p) ==
      \E batch \in {Batch(me, Mine(p))} :
      \E s \in OfSessions(me, batch) :
      \E t \in OfCommits(me, batch, s) :
-     \E r \in {[c \in t.able |-> Decision(me, s, t, c)]} :
+     \E r \in {[c \in t.able |-> Decision(me, t, c)]} :
      \E judged \in {{c \in t.able : r[c].can}} :
      \E waits \in {{c \in judged : r[c].waits}} :
      \E q \in {OfRewrites(me, batch, t, judged, waits)} :
      \E store \in {{x \in s.read \cup (t.read \cap UNION {r[c].to : c \in judged}) : ~IsStored(x)}} :
      LET more    == Mine(p) \ batch # {}
-         ph      == [x \in Ses |-> IF x \in t.begun THEN "start" ELSE s.phase[x]]
+         says    == [x \in Ses |-> IF x \in t.begun THEN First({c \in t.tells : X.ev[c].marker = x}) ELSE s.says[x]]
+         ph      == [x \in Ses |-> Phase(says[x])]
          caps    == store \cup {x \in t.read : IsStored(x)}
          fresh   == {<<c, x>> \in judged \X Ses : x \in r[c].to}
          copied  == {<<X.ev[w].new, l[2]>> : <<w, l>> \in {<<w, l>> \in q.copies \X (links \cup fresh) : l[1] = X.ev[w].old}}
-         \* "A name goes when news arrives that a round cannot use" (FORMATS 6): a commit that this round took for one that waits.
+         \* "A name goes when news arrives that a round cannot use" (FORMATS 6): a commit that this round took for one that waits. So it is
+         \* also when the state file of that session cannot be written, because the next round knows the session all the same.
          missed  == {c \in t.idle : \E x \in Hears(c, ph, t.names) \cap caps : cap[x].is # "same"}
          waiting == ((t.idle \cap Handled(me)) \ missed) \cup waits \cup q.rests
          dropped == {c \in t.left : c \in noted /\ c \in minute}
@@ -974,7 +1168,7 @@ Round(p) ==
                     \cup {c \in judged : r[c].to \cap store # {} \/ \E x \in r[c].to : <<c, x>> \notin links}
                     \cup {w \in q.copies : \E l \in copied \ links : l[1] = X.ev[w].new}
          done    == s.done \cup (judged \ waits) \cup q.done
-         alone   == {c \in judged \ waits : X.ev[c].by \in Candidates(c, s.phase) \cap Unread(c) /\ ~AsksToo(X.ev[c].by)}
+         alone   == {c \in judged \ waits : X.ev[c].by \in Candidates(c, t.phase) \cap Unread(c) /\ ~AsksToo(X.ev[c].by)}
          looked  == judged \cup t.left \cup s.kept \cup q.copies \cup t.held
          noroom  == s.noroom \cup t.noroom \cup (t.able \ judged) \cup {c \in missed : Free(c)}
                     \cup {w \in q.holds : X.ev[w].old \in batch /\ X.ev[w].old \notin fails /\ Free(X.ev[w].old)}
@@ -982,9 +1176,9 @@ Round(p) ==
          \* counted, when a commit or a rewrite is judged for the first time in this drain (also when the judgement is to wait), when
          \* a session is stored for the first time in this drain, or when a round has room for a session's transcript for the first
          \* time in this drain ... In the same way, once each: a session's event that is kept for the first time while capture is
-         \* paused, and a waiting commit that gives up its place in a full batch."
-         settles == \/ done \cup dropped \cup fails # {}
-                    \/ looked \ me.judged # {}
+         \* paused or because its state file could not be written, and a waiting commit that gives up its place in a full batch." What
+         \* left the queue or failed is known at the end (`After`), and so is what stays for its state file (`CannotWriteStates`).
+         settles == \/ looked \ me.judged # {}
                     \/ store \ me.stored # {} \/ t.read \ me.looked # {}
                     \/ more /\ t.idle \ me.gave # {}
      IN
@@ -995,7 +1189,7 @@ Round(p) ==
             !.pc = IF store # {} THEN "snaps" ELSE IF (fresh \cup copied) \ links # {} THEN "ledger" ELSE "states",
             !.rounds = Min(@ + 1, MostRounds + 1),
             !.judged = @ \cup looked, !.waited = @ \cup t.idle \cup waits, !.looked = @ \cup t.read,
-            !.failed = @ \cup fails, !.erred = @ \cup fails,
+            !.failed = @ \cup fails, !.erred = @ \cup fails, !.stays = @ \cup s.kept,
             !.passed = IF more THEN @ \cup t.idle ELSE @,
             !.gave = IF more THEN @ \cup t.idle ELSE @,
             !.awaits = waiting,
@@ -1004,14 +1198,14 @@ Round(p) ==
             !.plan =
               [ links |-> (fresh \cup copied) \ links, store |-> store,
                 held |-> [x \in Ses |-> IF x \in t.read THEN [is |-> "now", past |-> past[x]] ELSE [is |-> "no", past |-> {}]],
-                covers |-> t.read, caps |-> caps, phase |-> ph,
+                covers |-> t.read, caps |-> caps, phase |-> says,
                 needs |-> needs, failed |-> {e \in fails : tries[e] < 2}, aside |-> {e \in fails : tries[e] = 2},
                 done |-> done, alone |-> alone, dropped |-> dropped,
                 decided |-> waiting,
                 \* "The note goes when the commit is reached again or a rewrite names it".
                 noted |-> {c \in (noted \cap Queue) \cup t.left : IsLeft(c)} \ dropped,
                 settles |-> settles, left |-> noroom \cup (Mine(p) \ batch),
-                listed |-> Queue, unread |-> fails # {} ]]]
+                listed |-> Queue, takes |-> s.takes \cup t.tells, unread |-> fails # {} ]]]
      /\ UNCHANGED <<sc, world, files, lock, cmd, hook, owed, told, since>>
 
 (***************************************************************************)
@@ -1058,8 +1252,7 @@ GitRefuses(p) ==
                        !.plan =
                          [@ EXCEPT !.links = {}, !.store = {}, !.covers = {}, !.caps = @ \ Plan(p).store,
                                    !.failed = @ \cup {e \in needs : tries[e] < 2}, !.aside = @ \cup {e \in needs : tries[e] = 2},
-                                   !.done = @ \ needs, !.decided = @ \ needs, !.left = @ \ needs,
-                                   !.settles = @ \/ needs # {}, !.unread = TRUE ]]]
+                                   !.done = @ \ needs, !.decided = @ \ needs, !.left = @ \ needs, !.unread = TRUE ]]]
   /\ UNCHANGED <<sc, past, broken, busy, over, minute, lost, quiet, files, lock, cmd, hook, owed, told, since>>
 
 WritesStates(p) ==
@@ -1067,6 +1260,37 @@ WritesStates(p) ==
   /\ phase' = Plan(p).phase
   /\ To(p, "tried")
   /\ UNCHANGED <<sc, world, at, paused, tries, decided, noted, cap, sto, links, lock, cmd, hook, ghosts>>
+
+\* "When the state file of a session cannot be written, the events of that session stay in the queue and no try is counted, also when
+\* its capture failed in the same round, because nothing is wrong with them" (`unwritten-stays`; before, they failed and were counted, and
+\* after three drains nobody knew the session). "When the session had no state file before, a commit whose marker names it stays in the
+\* same way, and `tried` does not name that commit among the decided": perhaps nothing else tells of the session, and then only this
+\* commit finds it again. `these`: some of the round's files or all of them, as with a full disk or without the permission. Such a drain
+\* counts no try, so it is none of those that a quiet queue needs. (In a copy in which no file is ever written every drain counts, and
+\* every promise holds.)
+CannotWriteStates(p) ==
+  /\ d[p].pc = "states" /\ May("states")
+  /\ budget' = Used("states")
+  /\ \E these \in (SUBSET {x \in Ses : Plan(p).phase[x] # phase[x]}) \ {{}} :
+       LET all  == {e \in Plan(p).takes : Of(e) \in these}
+           \* What had no room goes to the next round like any other. It would never have any beside an agent that writes on, if it stayed.
+           own  == IF "unwritten-stays" \in Changes THEN all \ Plan(p).left ELSE {}
+           \* "A `rewrite` event ... waits with its old commit" (5.1), so also with one that stays for this.
+           stay == own \cup {r \in Plan(p).done \cup Plan(p).decided : Kind(r) = "rewrite" /\ X.ev[r].old \in own}
+           fail == IF "unwritten-stays" \in Changes THEN {} ELSE {e \in all : Kind(e) = "session"}
+       IN /\ phase' = [x \in Ses |-> IF x \in these THEN phase[x] ELSE Plan(p).phase[x]]
+          /\ faults' = [e \in Names |-> IF e \in fail \ d[p].erred THEN Min(faults[e] + 1, 3) ELSE faults[e]]
+          /\ d' = [d EXCEPT ![p] =
+               [@ EXCEPT !.pc = "tried", !.began = @ /\ stay = {},
+                         !.failed = (@ \cup fail) \ stay, !.erred = @ \cup fail, !.stays = @ \cup stay, !.judged = @ \cup stay,
+                         !.awaits = @ \ stay,
+                         !.plan =
+                           [@ EXCEPT !.failed = (@ \cup {e \in fail : tries[e] < 2}) \ stay,
+                                     !.aside = (@ \cup {e \in fail : tries[e] = 2}) \ stay,
+                                     !.done = @ \ (stay \cup fail), !.decided = @ \ stay, !.left = @ \ fail,
+                                     !.settles = @ \/ stay \ d[p].judged # {}, !.unread = @ \/ stay \cup fail # {} ]]]
+  /\ UNCHANGED <<sc, past, broken, busy, over, minute, lost, quiet, at, paused, tries, decided, noted, cap, sto, links, lock, cmd, hook>>
+  /\ UNCHANGED <<owed, told, since>>
 
 Tried(p) ==
   IF NotReadable \in decided THEN UNCHANGED <<tries, decided, noted>> ELSE
@@ -1123,7 +1347,7 @@ After(p) ==
          isNew  == Queue \ (plan.listed \cap Mine(p)) # {}
          unread == IsReader(p) /\ (me.unread \/ plan.unread \/ plan.left # {} \/ isNew)
          \* RULE 2. "A drain ends after a round that settled nothing and left work that had no room (it stalls)."
-         stalls == ~plan.settles /\ plan.left # {}
+         stalls == ~plan.settles /\ Leaving(p) \cup plan.failed = {} /\ plan.left # {}
          \* A reader "does what the queue had at its first look, in as many rounds as that takes". "a drain that a hook started then
          \* takes what came meanwhile", also after a round that settled nothing, if that left nothing without room.
          goes   == ~stalls /\ (IF IsReader(p) THEN plan.left \cap me.first # {} ELSE plan.left # {} \/ isNew)
@@ -1205,7 +1429,7 @@ WorldStep ==
   \/ \E c \in Commits : DayEnds(c) \/ MinuteEnds(c)
   \/ \E w \in busy : RebaseEnds(w)
   \/ TriedIsLost \/ Pauses \/ SettingsChange \/ CommandComes \/ CommandIsStopped \/ EverythingIsQuiet
-  \/ \E p \in Procs : IsKilled(p) \/ GitRefuses(p) \/ PowerGoes(p)
+  \/ \E p \in Procs : IsKilled(p) \/ GitRefuses(p) \/ CannotWriteStates(p) \/ PowerGoes(p)
 
 \* The model ends here. Any other state without a next step is a deadlock.
 Finished ==
@@ -1307,6 +1531,22 @@ OnlyFailuresCount ==
   /\ \A e \in Names : tries[e] <= faults[e]
   /\ \A e \in Names : at[e] = "failed" => faults[e] = 3
 
+\* NO EVENT LEAVES BEFORE THE STATE FILE OF ITS SESSION SAYS WHAT IT SAID, whether it is done or set aside. "`state/sessions/`, then ...
+\* and the events last" (5.1). After it has gone nothing else tells where the session works, and which commits it can have made. A commit
+\* leaves only when there is a state file of the session that its marker names: here the search finds every such session.
+NoEventLeavesUnfolded ==
+  \A p \in Procs : d[p].pc = "events" =>
+    /\ \A e \in Leaving(p) : Kind(e) = "session" => ~IsLacking(e)
+    /\ \A c \in Commits \cap (Plan(p).done \cup Plan(p).aside) : X.ev[c].marker # None => phase[X.ev[c].marker] # "no"
+
+\* A COMMIT FAILS ONLY FOR A SESSION THAT CAN HAVE MADE IT. "A commit is not decided in a round in which a session that can have made it
+\* could not be read ... The handling of the commit fails with it" (5.2). So no commit is set aside for a session that has nothing to
+\* do with it. (Git can refuse what a commit needs, too. That is `GitRefuses`.)
+CanHaveMade(x, c) == \E y \in {x, X.main[x]} : X.ev[c].place \in X.dirs[y] \/ X.ev[c].marker = y
+NoCommitFailsForAnother ==
+  [][\A p \in Procs : d[p].pc = "round" =>
+       \A c \in Commits \cap (d'[p].plan.failed \cup d'[p].plan.aside) : \E x \in broken : CanHaveMade(x, c)]_vars
+
 \* A HOOK RETURNS WITHOUT WAITING FOR A DRAIN (REQ-CAPTURE-009), whoever has the lock and whatever a drain does.
 AHookNeverWaits == hook # "none" => ENABLED HookReturns
 
@@ -1324,7 +1564,12 @@ ADrainIsBounded == \A p \in Procs : IsReader(p) \/ ~X.again => d[p].rounds <= Mo
 
 \* EVERY EVENT IS DECIDED BY SOME DRAIN. "a queue whose files no longer change is empty, or holds only events that are kept on
 \* purpose, after a number of drains that depends on the queue alone."
-OnlyKept == \A e \in Queue : KeptOnPurpose(e, phase)
+\* The sessions are here as the state files and the events in the queue say together. When no state file can be written, a session that a
+\* marker in the queue names counts as begun: each drain finds it again. (`TLCEval` only saves time.)
+PhasesInAll ==
+  TLCEval([x \in Ses |-> LET said == Phase(Folded(x, {e \in Queue : Kind(e) = "session"}))
+                         IN IF said = "no" /\ budget.states = Ever /\ x \in Named THEN "start" ELSE said])
+OnlyKept == \A e \in Queue : KeptOnPurpose(e, PhasesInAll)
 EveryEventIsDecided == quiet ~> OnlyKept
 \* The same with a number.
 QuietQueueIsDecided == quiet /\ since >= Drains => OnlyKept
@@ -1336,8 +1581,8 @@ QuietQueueIsDecided == quiet /\ since >= Drains => OnlyKept
 \* A commit of that family is then decided like any other. Where it waited on and stayed the first in line, nothing was read for the
 \* commits behind it (`HeldBehind`).
 IsHeldUp(e) ==
-  /\ e \in Names /\ at[e] = "queue" /\ ~KeptOnPurpose(e, phase)
-  /\ \A x \in X.grows : IF Kind(e) = "session" THEN x \notin FamilyOf(e) ELSE x \notin Candidates(e, phase)
+  /\ e \in Names /\ at[e] = "queue" /\ ~KeptOnPurpose(e, PhasesInAll)
+  /\ \A x \in X.grows : IF Kind(e) = "session" THEN x \notin FamilyOf(e) ELSE x \notin Candidates(e, PhasesInAll)
 AllNames == UNION {DOMAIN Table[s].ev : s \in Scenarios \ Families}
 \* (`IsHeldUp(e) ~> ~IsHeldUp(e)` says the same, and gives TLC one branch more to check for each name.)
 NoEventIsHeldUp == \A e \in AllNames : []<>~IsHeldUp(e)

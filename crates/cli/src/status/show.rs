@@ -127,6 +127,17 @@ fn waiting_lines(waiting: &Waiting, program: &str) -> Vec<String> {
                 "{failed} failed before, tried again by the next drain"
             ));
         }
+        if is_there(waiting.unwritten) {
+            let events = some(waiting.unwritten, "event");
+            rows.push(match waiting.unwritten.number {
+                1 => format!(
+                    "{events} waits because the state file of its session cannot be written"
+                ),
+                _ => format!(
+                    "{events} wait because the state files of their sessions cannot be written"
+                ),
+            });
+        }
         if is_there(waiting.undecided) {
             let commits = some(waiting.undecided, "commit");
             rows.push(format!("{commits} waiting for a transcript"));
@@ -252,6 +263,7 @@ fn json(facts: &Facts) -> Vec<(String, Json)> {
         ("commitEvents", integer(waiting.commits.number)),
         ("rewriteEvents", integer(waiting.rewrites.number)),
         ("triedAgain", integer(waiting.tried_again.number)),
+        ("waitingForStateFile", integer(waiting.unwritten.number)),
         ("waitingForTranscript", integer(waiting.undecided.number)),
         (
             "lowerBounds",
@@ -263,6 +275,7 @@ fn json(facts: &Facts) -> Vec<(String, Json)> {
                 ("commitEvents", !waiting.commits.is_exact),
                 ("rewriteEvents", !waiting.rewrites.is_exact),
                 ("triedAgain", !waiting.tried_again.is_exact),
+                ("waitingForStateFile", !waiting.unwritten.is_exact),
                 ("waitingForTranscript", !waiting.undecided.is_exact),
             ]),
         ),

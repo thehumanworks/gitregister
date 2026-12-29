@@ -5,6 +5,7 @@
 //! sessions said, `tried`, what is known of the transcripts, and only then the events. The hooks start it as a command of its own, and a command that is about to read the
 //! store calls [`before_reading`].
 
+mod above;
 mod announce;
 mod arena;
 mod family;
@@ -13,6 +14,7 @@ pub(crate) mod folders;
 mod history;
 mod look;
 mod news;
+mod pieces;
 pub(crate) mod places;
 mod queue;
 pub(crate) mod reflog;
@@ -25,7 +27,7 @@ mod standing;
 mod stated;
 mod view;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
 use register_core::drain::{Carried, Fault, Parsed, StateError, Tried};
@@ -44,6 +46,7 @@ pub use announce::{announced, directory as announcements, running};
 pub(crate) use look::is_only_begun;
 use news::news;
 use queue::{Found, Queue};
+pub use round::MAX_SESSION_STATE;
 pub(crate) use round::Around;
 use round::Given;
 use standing::{is_busy, wait_for_ends};
@@ -56,6 +59,7 @@ const PACK: &str = "drain-pack";
 /// The same for a failure before the first round.
 const QUEUE: &str = "drain-queue";
 const CAPTURE: &str = "drain-capture";
+const LINK: &str = "drain-link";
 const WRITE: &str = "drain-write";
 /// The same for a mistake in this program.
 const DRAIN: &str = "drain";
@@ -340,6 +344,7 @@ pub(crate) fn around<'l>(
         worktrees,
         paths,
         known: BTreeMap::new(),
+        damaged: BTreeSet::new(),
         made: None,
     })
 }
@@ -378,7 +383,7 @@ fn rounds(
     let carried = &before.carried;
     let mut carried = carried.for_next_turn(|event| queue.has(event));
     loop {
-        let news = news(machine, layout, queue).map_err(of_queue)?;
+        let news = news(machine, layout, queue).map_err(of_queue)?.sessions;
         let (files, others, replaced) = queue.give();
         let given = Given {
             files,
@@ -412,6 +417,11 @@ fn rounds(
             let _ = machine.write_unsynced(path, bytes);
         }
         queue.finish(machine, &ended);
+        if did.damaged > 0 {
+            let damaged = did.damaged as u64;
+            let entry = Entry::new(LINK, Kind::Damaged).with_number("sessions", damaged);
+            note(machine, layout, &entry);
+        }
         for line in &ended.log {
             note(machine, layout, &Entry::of_drain(line));
         }

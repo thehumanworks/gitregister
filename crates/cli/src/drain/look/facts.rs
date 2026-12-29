@@ -15,12 +15,12 @@ use crate::place::open;
 use crate::redact::limits;
 
 /// The most bytes of `state/facts/<session id>` (FORMATS section 6).
-const MAX_FACTS: u64 = 32 * 1024 * 1024;
+pub const MAX_FACTS: u64 = 32 * 1024 * 1024;
 
 impl<M: Machine> Looker<'_, '_, '_, '_, M> {
     /// The file that this clone captured the session from.
     pub fn captured_from(&self, session: &SessionKey) -> Option<AbsolutePath> {
-        AbsolutePath::new(&self.captured.get(session)?.path)
+        AbsolutePath::new(&self.captured.get(session)?.as_ref()?.path)
     }
 
     /// The facts of a current snapshot of a session whose file cannot be used. The link decision is made from what is stored
@@ -53,7 +53,9 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
 
     /// The current snapshot that counts of a session: that of the last capture of this clone, or else the first.
     pub(super) fn stored_snapshot(&mut self, session: &SessionKey) -> Option<SnapshotId> {
-        let captured = self.captured.get(session).map(|one| one.snapshot.clone());
+        self.learn_captured(session);
+        let captured = self.captured.get(session).and_then(Option::as_ref);
+        let captured = captured.map(|one| one.snapshot.clone());
         let current = self.view()?.state(session)?.current();
         let captured = captured.filter(|snapshot| current.contains(snapshot));
         captured.or_else(|| current.first().cloned())

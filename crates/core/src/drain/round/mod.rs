@@ -8,9 +8,9 @@
 //! | [`begin`] | has the lock, and gives the files of the queue |
 //! | [`Begun`] | reads state files of sessions |
 //! | [`Folded`] | looks at the transcripts of the sessions to capture |
-//! | [`Captured`] | reads what the ledger has of the commits, and of those that Git replaced and put in their place |
+//! | [`Captured`] | reads what the ledger has of the commits, and of those that Git replaced and put in their place, and says who started a session that a marker named |
 //! | [`Sorted`] | asks Git how the commits stand |
-//! | [`Matched`] | looks at the transcripts of the other candidates, and for the files of sessions that a marker names |
+//! | [`Matched`] | looks at the transcripts of the other candidates, and for the files of sessions that a marker names, and says what the store has of those whose files cannot be used |
 //! | [`Weighed`] | asks Git which of the edited paths the commits changed |
 //! | [`Drafted`] | gives what the store plan needs: the redacted transcripts, and the refs as they are |
 //! | [`Planned`] | applies the store plan |
@@ -40,7 +40,7 @@ use crate::drain::sessions::can_be_outside;
 use crate::event::{self, AbsolutePath, EventName};
 use crate::ids::{CommitId, SessionId, SessionKey, Time};
 
-pub use candidates::{Matched, SearchFor, Searched};
+pub use candidates::{LookedAt, Matched, SearchFor, Searched};
 pub use commits::{Captured, Sorted};
 pub use decision::{Ask, Drafted, Weighed};
 pub use finish::{Applied, Directory, Ended, Planned, StateFile, Stock, Written};
@@ -68,7 +68,8 @@ pub struct Opening {
     pub replaced: Replacements,
     /// Of the sessions that markers of the queued commits name, those with news of which no event tells: this clone has
     /// captured one that has no state, as after an `import`, or one is silent ([`SessionState::is_silent`]) and its files are
-    /// not as at its last capture any more ([`crate::capture::Captured::has_changed`]), or nothing says how they were then.
+    /// not as at its last capture any more ([`crate::capture::Captured::has_changed`]), or nothing says how they were then. With
+    /// each of them the sessions above it, as in [`Family::above`]: a commit waits for the whole family of a session.
     pub news: BTreeSet<SessionKey>,
 }
 
@@ -162,12 +163,12 @@ pub fn begin(opening: Opening) -> Begun {
         is_paused: opening.is_paused,
         worktrees: opening.worktrees,
         states: BTreeMap::new(),
+        filed: BTreeSet::new(),
         changed: BTreeSet::new(),
         barred: BTreeSet::new(),
         damaged: BTreeSet::new(),
         news: opening.news,
         unlisted: None,
-        holds_commits: false,
         families: BTreeMap::new(),
         to_store: BTreeSet::new(),
         known: BTreeMap::new(),
@@ -175,6 +176,7 @@ pub fn begin(opening: Opening) -> Begun {
         failures: BTreeMap::new(),
         lines: Lines::default(),
         has_settled: false,
+        lacks_state: false,
     };
     for _ in &round.batch.damaged {
         let lines = &mut round.lines;
@@ -232,6 +234,8 @@ struct Round {
     is_paused: bool,
     worktrees: Vec<AbsolutePath>,
     states: BTreeMap<SessionKey, SessionState>,
+    /// Those of which a state file told that this version can use.
+    filed: BTreeSet<SessionKey>,
     /// The sessions whose state is to be written.
     changed: BTreeSet<SessionKey>,
     /// The sessions whose state file is there and cannot be used. It is not written over.
@@ -242,8 +246,6 @@ struct Round {
     news: BTreeSet<SessionKey>,
     /// Why nobody knows all sessions that can have made a commit.
     unlisted: Option<Unlisted>,
-    /// Whether the pause keeps the event of a session whose state could not be read. Its commits wait with it.
-    holds_commits: bool,
     families: BTreeMap<SessionKey, Family>,
     /// The families whose captures are written.
     to_store: BTreeSet<SessionKey>,
@@ -255,15 +257,26 @@ struct Round {
     lines: Lines,
     /// Whether the round did something that no other round of this drain did.
     has_settled: bool,
+    /// Whether an event stays because the state file of its session could not be written.
+    lacks_state: bool,
 }
 
 impl Round {
     /// Counts a failure of an event of a session, which holds up the commits that the session can have made.
     fn fail_session(&mut self, event: EventName, session: &SessionKey, failure: Failure) {
-        self.carried.failed.insert(session.clone(), failure.1);
-        let failed = Failed::Session(session.clone(), failure.1);
+        self.carried.asking.insert(event, session.clone());
+        let failed = Failed::Session(session.clone());
         self.carried.failures.insert(event, failed);
         self.fail(event, failure);
+    }
+
+    /// Leaves an event of a session in the queue, with which nothing is wrong. When it asks for a capture, it is tried again for that.
+    fn keep_session(&mut self, event: &Queued<event::Session>, asks: bool) {
+        self.fates.insert(event.name, Fate::Kept);
+        if asks {
+            let session = event.event.session.clone();
+            self.carried.asking.insert(event.name, session);
+        }
     }
 
     fn fail(&mut self, event: EventName, failure: Failure) {

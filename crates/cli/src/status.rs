@@ -4,6 +4,7 @@ mod events;
 mod last_failure;
 pub mod recorded;
 mod show;
+mod unwritten;
 
 use register_core::install::agent::Agent;
 use register_host::{EntryKind, Host, HostError, Layout, MAX_DIR_ENTRIES, StoreError};

@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use register_core::drain::round::{
-    Directory, Found, LookAt, Opening, Searched, States, Written, begin,
+    Directory, Found, LookAt, LookedAt, Opening, Searched, States, Written, begin,
 };
 use register_core::drain::{
     About, Carried, Fault, History, Kind, MAX_EVENTS, Operation, Parsed, Replacements,
@@ -98,7 +98,11 @@ fn a_round_goes_from_question_to_answer() {
     assert_eq!(searches[0].worktree, &path(HERE));
 
     let searched = [(key(ONE), Searched::NotFound)].into();
-    let weighed = matched.answer(BTreeMap::new(), searched);
+    let looked = LookedAt {
+        searched,
+        ..LookedAt::default()
+    };
+    let weighed = matched.answer(Ok(looked));
     let asks = weighed.commits();
     assert_eq!((asks.len(), asks[0].commit), (1, &id()));
     assert!(asks[0].paths.is_empty());
@@ -150,9 +154,15 @@ fn the_states_to_read_are_those_of_the_batch() {
 #[test]
 fn what_the_first_commit_needs_is_required() {
     // Each commit has a session of its own: the first one the session that is last by its key.
-    let events = [(name(5), 'a', TWO), (name(6), 'b', ONE)];
-    let files = events.map(|(name, digit, marker)| {
-        let event = commit(100, &commit_id(digit, 1), &[marker]);
+    let events = [
+        (name(5), 'a', TWO, HERE),
+        (name(6), 'b', ONE, "/work/other"),
+    ];
+    let files = events.map(|(name, digit, marker, worktree)| {
+        let event = event::Commit {
+            worktree: path(worktree),
+            ..commit(100, &commit_id(digit, 1), &[marker])
+        };
         file(name, bytes(Body::Commit(event)))
     });
     let begun = begin(Opening {
@@ -187,7 +197,8 @@ fn what_the_first_commit_needs_is_required() {
     let asked = matched.sessions().into_iter();
     let asked = asked.map(|one| (one.session.clone(), one.is_required));
     assert!(asked.eq(expected.clone()));
-    // The same without states, when their files are looked for.
+    // The same without states, when their files are looked for. The second commit was made elsewhere, so what its marker finds has nothing
+    // to do with the first one.
     let matched = sorted(BTreeMap::new()).answer(&standing, BTreeSet::new(), &BTreeMap::new());
     let asked = matched.searches().into_iter();
     let asked = asked.map(|one| (one.session.clone(), one.is_required));
@@ -262,10 +273,10 @@ fn a_pause_sets_no_event_aside() {
     for is_written in [true, false] {
         let mut world = a_session();
         world.is_paused = true;
-        world.states_fail = true;
+        world.fail_states(&[ONE], true);
         if is_written {
             world.drain();
-            world.states_fail = false;
+            world.fail_states(&[ONE], false);
         }
         let queue = world.queue.clone();
         for _ in 0..4 {
@@ -614,25 +625,33 @@ fn a_decision_without_room_keeps_its_news() {
     assert_eq!(world.links(), ["claude-code:one agent tool-commit"]);
 }
 
-// REQ-CAPTURE-009: the state of a session that was found cannot be written, so the next round finds it once more. A
-// commit that waits for it is all the same decided once in a drain.
+// REQ-CAPTURE-009 (DECISIONS D102): two commits in two worktrees, each with a marker that names a session, and the first round has room
+// for one transcript. The next one reads the other, and each commit is decided once in a drain. So it is also when the state files
+// cannot be written: the next round knows what the first one found.
 #[test]
 fn a_commit_that_waits_is_decided_once_in_a_drain() {
-    let mut world = World::new(200);
-    world.write(ONE, &(header(ONE, None) + &moment(90)));
-    world.write(TWO, &(header(TWO, None) + &moment(90)));
-    for (n, digit, marker) in [(5, 'a', ONE), (6, 'b', TWO)] {
-        world.made(&commit_id(digit, 1), 101, &[]);
-        world.add(
-            n,
-            Body::Commit(commit(101, &commit_id(digit, 1), &[marker])),
-        );
+    for fails in [false, true] {
+        let mut world = World::new(200);
+        world.write(ONE, &(header(ONE, None) + &moment(90)));
+        world.write(TWO, &(header(TWO, None) + &moment(90)));
+        world.worktrees.push("/work/other".to_string());
+        for (n, digit, marker, worktree) in [(5, 'a', ONE, HERE), (6, 'b', TWO, "/work/other")] {
+            world.made(&commit_id(digit, 1), 101, &[]);
+            let made = event::Commit {
+                worktree: path(worktree),
+                ..commit(101, &commit_id(digit, 1), &[marker])
+            };
+            world.add(n, Body::Commit(made));
+        }
+        if fails {
+            world.fail_states(&[ONE, TWO], true);
+        }
+        world.cache_fails = fails;
+        world.room = Some(1);
+        assert_eq!(world.drain().len(), 2, "{fails}");
+        assert_eq!(world.links().len(), 2, "{fails}");
+        assert!(world.has_event(5) && world.has_event(6), "{fails}");
     }
-    world.states_fail = true;
-    world.room = Some(1);
-    assert_eq!(world.drain().len(), 2);
-    assert_eq!(world.links().len(), 2);
-    assert!(world.has_event(5) && world.has_event(6));
 }
 
 // REQ-LINK-004: two events of one commit give its links once.

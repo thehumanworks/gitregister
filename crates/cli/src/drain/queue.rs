@@ -3,10 +3,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::news::News;
 use register_core::drain::round::Ended;
 use register_core::drain::{
     Around, Before, Carried, Content, FAILED, File, MAX_EVENTS, MAX_PAIRS, Queued, Replacements,
-    Tried, batch, is_due, resting,
+    Tried, batch, candidates, is_due, resting,
 };
 use register_core::event::{self, AbsolutePath, Body, Commit, EventName, Parsed, Rewrite};
 use register_core::ids::{SessionKey, Time};
@@ -335,15 +336,14 @@ impl Queue {
             .collect()
     }
 
-    /// Whether the files hold something for a drain at `now`. If not, it does not take the lock. `news` is as in
-    /// [`Opening`](register_core::drain::round::Opening), and `is_busy` says of a worktree that Git is at work there, so
-    /// that its commits and rewrites wait.
+    /// Whether the files hold something for a drain at `now`. If not, it does not take the lock. `is_busy` says of a worktree that
+    /// Git is at work there, so that its commits and rewrites wait.
     pub fn has_work(
         &self,
         tried: &Tried,
         is_paused: bool,
         now: Option<Time>,
-        news: &BTreeSet<SessionKey>,
+        news: &News,
         mut is_busy: impl FnMut(&str) -> bool,
     ) -> bool {
         let batch = batch(self.files(), &Carried::default());
@@ -355,10 +355,13 @@ impl Queue {
         // Without an event of a session a commit that waits has no other news. One that nothing reached is looked at
         // when its time is over, or beside a new event.
         let is_due = |queued: &&Queued<Commit>| {
-            let named = queued.event.markers.sessions();
+            // Those that it names, and of the others with news those that can have made it. The other worktrees are not known here,
+            // and a round that comes for nothing does no harm.
+            let known = candidates(&queued.event, &news.states, &[]);
+            let mut known = known.sessions.iter().chain(&known.search);
             let before = Before {
                 is_decided: tried.is_decided(&queued.name),
-                has_news: named.iter().any(|session| news.contains(session)),
+                has_news: known.any(|session| news.sessions.contains(session)),
                 is_awaited: true,
             };
             let is_due =
@@ -477,7 +480,7 @@ mod tests {
     use std::cell::RefCell;
 
     use register_core::drain::Standing;
-    use register_core::drain::round::{Opening, Searched, Written, begin};
+    use register_core::drain::round::{LookedAt, Opening, Searched, Written, begin};
     use register_core::event::{Event, Pairs, Phase, Pushed, RemoteName, Session};
     use register_core::ids::CommitId;
     use register_core::marker::Markers;
@@ -603,7 +606,7 @@ mod tests {
         let found: Vec<String> = queue.just_rebased(100).into_iter().collect();
         assert_eq!(found, ["/first", "/later"]);
         let has_work = |free: &str| {
-            let (none, now) = (BTreeSet::new(), Time::new(100));
+            let (none, now) = (News::default(), Time::new(100));
             queue.has_work(&Tried::new(), false, now, &none, |worktree| {
                 worktree != free
             })
@@ -642,7 +645,7 @@ mod tests {
             (0, true, true),
         ];
         let has_work = |queue: &Queue, now: u64, is_free: bool| {
-            let (none, now) = (BTreeSet::new(), Time::new(now).filter(|_| now > 0));
+            let (none, now) = (News::default(), Time::new(now).filter(|_| now > 0));
             queue.has_work(&tried, false, now, &none, |worktree| {
                 worktree == "/busy" || !is_free
             })
@@ -677,7 +680,7 @@ mod tests {
         let content = Content::Bytes(commit("/w"));
         queue.files.insert(name(1), content);
         let has_work = |queue: &Queue, now: Option<u64>, is_free: bool| {
-            let (none, now) = (BTreeSet::new(), now.and_then(Time::new));
+            let (none, now) = (News::default(), now.and_then(Time::new));
             queue.has_work(&tried, false, now, &none, |_| !is_free)
         };
         for (now, expected) in [
@@ -737,7 +740,7 @@ mod tests {
                 panic!("{noted}");
             };
             let has_work =
-                queue.has_work(&tried, false, Time::new(now), &BTreeSet::new(), |_| false);
+                queue.has_work(&tried, false, Time::new(now), &News::default(), |_| false);
             assert_eq!(has_work, expected, "{noted} {now}");
         }
     }
@@ -749,7 +752,7 @@ mod tests {
         let mut queue = Queue::at("/e".to_string(), PIECE);
         let asked = RefCell::new(0);
         let has_work = |queue: &Queue| {
-            let none = BTreeSet::new();
+            let none = News::default();
             queue.has_work(&Tried::new(), false, Time::new(9), &none, |worktree| {
                 *asked.borrow_mut() += 1;
                 worktree == "/busy"
@@ -862,7 +865,10 @@ mod tests {
         let matched = matched.answer(&standing, BTreeSet::new(), &BTreeMap::new());
         let session = SessionKey::new("codex:t").unwrap();
         let searched = BTreeMap::from([(session, Searched::NotFound)]);
-        let weighed = matched.answer(BTreeMap::new(), searched);
+        let weighed = matched.answer(Ok(LookedAt {
+            searched,
+            ..LookedAt::default()
+        }));
         let (planned, _) = weighed
             .answer(&BTreeMap::new())
             .plan(None, &BTreeMap::new());
@@ -935,7 +941,7 @@ mod tests {
         host.unnamed.insert("/e".to_string(), 1);
         let mut queue = Queue::at("/e".to_string(), PIECE);
         look(&mut queue, &mut host);
-        let none = BTreeSet::new();
+        let none = News::default();
         let has_work = |queue: &Queue| {
             let now = Time::new(9);
             queue.has_work(&Tried::new(), false, now, &none, |_| false)

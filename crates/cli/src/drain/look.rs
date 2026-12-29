@@ -19,6 +19,7 @@ use register_core::ledger::{Ledger, SessionState};
 use register_host::SnapshotFiles;
 
 pub use begun::is_only_begun;
+pub use facts::MAX_FACTS;
 
 use super::arena::Arena;
 use super::files::{Seen, now, parts, read_parts, seen, there};
@@ -57,13 +58,13 @@ pub struct Looker<'l, 'r, 'p, 's: 'p, M> {
     /// The commit of the ledger, or why it is not known.
     head: Result<Option<CommitId>, Fault>,
     /// What the store knows. None before somebody asks for it, and when it cannot be read.
-    view: Option<View>,
+    pub view: Option<View>,
     pub places: Places,
     neutral: BTreeMap<&'static str, Neutral>,
     taken: &'s Arena<Taken>,
     prepared: &'p Arena<Prepared<'s>>,
     /// What this clone captured last of each session, as far as it was asked for.
-    captured: BTreeMap<SessionKey, Captured>,
+    captured: BTreeMap<SessionKey, Option<Captured>>,
     /// The answers so far: a file is looked at once in a round, also when its session is asked about by itself and as one
     /// that another started. Only one for which there was no room is looked at again, when it is required.
     pub seen: BTreeMap<SessionKey, Looked>,
@@ -77,6 +78,12 @@ pub struct Looker<'l, 'r, 'p, 's: 'p, M> {
     pub held: usize,
     /// Whether `register.exclude` covers what the store has of a session, as far as it was asked for.
     withheld: BTreeMap<SessionKey, bool>,
+    /// The sessions that an earlier round of the drain had room for. The others come before them.
+    pub had_room: BTreeSet<SessionKey>,
+    /// Whether commits are in the queue, so that it is asked who started the sessions.
+    pub has_commits: bool,
+    /// The sessions whose entries in the ledger could not be read when it was asked about all of them.
+    pub damaged: BTreeSet<SessionId>,
 }
 
 /// What an earlier round of the drain found out about a session from these files.
@@ -111,6 +118,9 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
             read: BTreeMap::new(),
             held: 0,
             withheld: BTreeMap::new(),
+            had_room: BTreeSet::new(),
+            has_commits: false,
+            damaged: BTreeSet::new(),
         }
     }
 
@@ -152,21 +162,14 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
         // One that cannot be asked about now is asked about alone when it is looked at.
         let _ = view.learn(self.machine, layout, sessions.iter().copied());
         for session in &sessions {
-            let id = session.id().as_str();
-            let path = format!("{}/state/captured/{id}", layout.register());
-            match captured(self.machine, &path) {
-                Some(Parsed::Known(captured)) => {
-                    self.captured.insert(SessionKey::clone(session), captured);
-                }
-                Some(Parsed::Newer) => {
-                    let id = session.id().clone();
-                    self.newer.insert((Directory::Captured, id));
-                }
-                None => {}
-            }
+            self.learn_captured(session);
         }
+        let Some(view) = &mut self.view else {
+            return;
+        };
         let captured = self.captured.iter();
-        let captured = captured.map(|(session, captured)| (session, &captured.snapshot));
+        let captured = captured
+            .filter_map(|(session, captured)| Some((session, &captured.as_ref()?.snapshot)));
         let known = self.around.known.iter();
         let known = known.filter_map(|(session, known)| Some((session, known.looked.snapshot()?)));
         // Mostly the two are the same.
@@ -174,6 +177,37 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
         let snapshots = snapshots.into_iter();
         let snapshots = snapshots.filter(|(session, _)| sessions.contains(session));
         view.look_for(self.machine, layout, snapshots);
+    }
+
+    /// Asks the ledger about these sessions and about every other one that the store has, so that those below them are known whose
+    /// files are gone.
+    pub fn learn_store<'k>(
+        &mut self,
+        sessions: impl IntoIterator<Item = &'k SessionKey>,
+    ) -> Result<(), Fault> {
+        self.view();
+        let view = self.view.as_mut().ok_or(Fault::Git)?;
+        self.damaged = view.learn_all(self.machine, self.around.layout, sessions)?;
+        Ok(())
+    }
+
+    /// Reads what this clone captured last of a session, once in a round.
+    pub fn learn_captured(&mut self, session: &SessionKey) {
+        if self.captured.contains_key(session) {
+            return;
+        }
+        let id = session.id();
+        let register = self.around.layout.register();
+        let path = format!("{register}/state/captured/{}", id.as_str());
+        let captured = match captured(self.machine, &path) {
+            Some(Parsed::Known(captured)) => Some(captured),
+            Some(Parsed::Newer) => {
+                self.newer.insert((Directory::Captured, id.clone()));
+                None
+            }
+            None => None,
+        };
+        self.captured.insert(session.clone(), captured);
     }
 
     /// Looks at the transcript of a session, which these files are together: the one that `ask` is about, or one that it
@@ -200,7 +234,7 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
         for path in files {
             found.push((path.clone(), there(self.machine, path)?));
         }
-        let captured = self.captured.get(session).cloned();
+        let captured = self.captured.get(session).cloned().flatten();
         let rules = &self.around.config.rules;
         let is_same = captured.as_ref();
         let is_same = is_same.filter(|captured| captured.is_of(&now(&found), rules));
