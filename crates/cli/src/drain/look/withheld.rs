@@ -76,8 +76,9 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
             if self.names_excluded(&facts) {
                 return Ok(true);
             }
-            // The facts have the files that count for a link. Antigravity can have written others too (FORMATS section 5.5).
-            if !facts.is_partial() && format != Format::AntigravityJsonl {
+            // Only generic entries name all attempts in their link facts. The other readers also
+            // check calls without a successful result against the saved text (FORMATS sections 5.3–5.5).
+            if !facts.is_partial() && format == Format::GenericJsonl {
                 return Ok(false);
             }
         }

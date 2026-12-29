@@ -279,3 +279,50 @@ fn a_thread_that_cannot_be_read_any_more_is_judged_by_the_store() {
         assert!(!kept.is_empty());
     }
 }
+
+// REQ-PRIV-004. After a change of exclusions even complete link facts are no answer about attempted writes.
+#[test]
+fn an_unfinished_write_in_a_stored_snapshot_withholds_a_later_link() {
+    use register_core::drain::{Parsed, SessionFacts};
+
+    let pending = r#"{"type":"assistant","cwd":"/work/garden","message":{"content":[{"type":"tool_use","id":"last","name":"Write","input":{"file_path":"private.txt"}}]}}"#;
+    let failed = r#"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","id":"last","changes":{"private.txt":{"type":"add"}},"status":"failed"}}}"#;
+    for (session, original, call) in [
+        (claude(CLAUDE_ID), CLAUDE, pending),
+        (codex(CODEX_ID), CODEX, failed),
+    ] {
+        for exclude in ["other.txt", "private.txt"] {
+            let fixture = Fixture::with_store("sha1");
+            let own = fixture.commit(11, &["x"]);
+            let text = fixture.told(&format!("{original}\n{call}\n"), &own);
+            let transcript = match session.provider() {
+                "codex" => fixture.place_codex(text),
+                _ => fixture.place_claude(text),
+            };
+            fixture.stop(1, &session, &transcript);
+            fixture.drain();
+            let path = format!(
+                "{}/state/facts/{}",
+                fixture.register(),
+                session.id().as_str()
+            );
+            let Parsed::Known(facts) = SessionFacts::parse(&fs::read(path).unwrap()).unwrap()
+            else {
+                panic!("expected current facts");
+            };
+            assert!(!facts.is_partial());
+            assert!(!facts.edited().any(|name| name.ends_with("private.txt")));
+            fs::remove_file(transcript).unwrap();
+            fixture.configure("register.exclude", exclude);
+            let later = fixture.commit(200, &["readme"]);
+            let marker = [(session.provider(), Some(session.native()))];
+            fixture.queue(2, made(&fixture.code, 200, &later, &marker));
+            fixture.drain();
+            assert_eq!(
+                fixture.links(&later).is_empty(),
+                exclude == "private.txt",
+                "{session:?} {exclude}"
+            );
+        }
+    }
+}
