@@ -44,7 +44,7 @@ fn is_linked(world: &World, number: u64, session: &str) -> bool {
     !pair.links().is_empty()
 }
 
-// REQ-LINK-008 (ARCHITECTURE section 5.1, DECISIONS D102): a commit waits for one session, and then another one tells that it
+// REQ-LINK-008 (ARCHITECTURE section 5.1, DECISIONS D104): a commit waits for one session, and then another one tells that it
 // began before, whose state file cannot be written. What a round captures of it for the next commit is news for the first one all
 // the same.
 // model: Drain.EveryEventIsDecided (UnwrittenTold)

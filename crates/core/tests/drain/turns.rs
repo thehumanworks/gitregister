@@ -86,7 +86,7 @@ fn what_was_only_kept_is_looked_at_in_the_next_turn() {
     }
 }
 
-// REQ-CAPTURE-008 (ARCHITECTURE section 5.1, DECISIONS D102): a round could not write the state of a session, and its drain gave
+// REQ-CAPTURE-008 (ARCHITECTURE section 5.1, DECISIONS D104): a round could not write the state of a session, and its drain gave
 // way. Another drain writes it, with what the session said meanwhile, or a purge takes all of it away. The next turn does not
 // bring back what the first one knew.
 // model: Drain.NoEventLeavesUnfolded (UnwrittenTurns)

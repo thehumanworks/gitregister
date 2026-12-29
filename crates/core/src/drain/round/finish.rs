@@ -348,7 +348,7 @@ impl Applied {
     }
 
     /// Keeps the commits whose marker names a session of which there was no state file, when none could be written: perhaps nothing else
-    /// tells of that session, and then only the commit leads there again (DECISIONS D102). Nothing is wrong with them, whatever
+    /// tells of that session, and then only the commit leads there again (DECISIONS D104). Nothing is wrong with them, whatever
     /// became of their links. The rewrites that lead on from them wait too: without them nothing would reach the old commit.
     fn keep_commits(&self, round: &mut Round, unwritten: &BTreeSet<SessionId>) {
         let mut kept = BTreeSet::new();

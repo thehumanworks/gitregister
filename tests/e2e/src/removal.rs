@@ -75,6 +75,7 @@ pub fn tombstones(store: &Store, session: &Session) -> Vec<String> {
 pub fn unfinished(repo: &Repo, session: &Session) -> Option<Json> {
     let path = repo
         .register_dir()
+        .join("state")
         .join("purging")
         .join(crate::session_id(&session.key));
     let text = std::fs::read_to_string(path).ok()?;

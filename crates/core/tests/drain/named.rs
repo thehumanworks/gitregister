@@ -235,7 +235,7 @@ fn that_gives(gives: Gives) -> World {
     world
 }
 
-// REQ-LINK-008, REQ-CAPTURE-008 (ARCHITECTURE section 5.3, DECISIONS D42, D102): what the search of a round finds counts for every
+// REQ-LINK-008, REQ-CAPTURE-008 (ARCHITECTURE section 5.3, DECISIONS D42, D104): what the search of a round finds counts for every
 // commit of the round, as if an event had named the session, and not only for the one whose marker names it. So it is also when
 // the file cannot be read: then both wait. What is not the file of the session counts for nobody, and only the commit that
 // names it waits. No try is counted in any case.
@@ -287,7 +287,7 @@ fn what_a_marker_finds_counts_for_every_commit_of_the_round() {
     }
 }
 
-// REQ-LINK-008, REQ-CAPTURE-009 (ARCHITECTURE sections 5.1 and 5.3, DECISIONS D102): in each round one commit has its transcripts read
+// REQ-LINK-008, REQ-CAPTURE-009 (ARCHITECTURE sections 5.1 and 5.3, DECISIONS D104): in each round one commit has its transcripts read
 // whatever the room is, the first that no round has judged. A session that the marker of any commit in its worktree finds can have made
 // it, so that transcript is one of them.
 // model: Drain.NoEventIsHeldUp (NamedTwice)
@@ -371,7 +371,7 @@ enum Knows {
     ByAnEvent,
 }
 
-// REQ-CAPTURE-008, REQ-LINK-008 (ARCHITECTURE section 5.1, DECISIONS D102): the state file of the session that the marker names
+// REQ-CAPTURE-008, REQ-LINK-008 (ARCHITECTURE section 5.1, DECISIONS D104): the state file of the session that the marker names
 // cannot be written, and there was none before. Perhaps nothing else tells of the session, so the commit stays, although it has
 // its link. No try is counted, `tried` does not name it among the decided, and a reader says that something waits. The next turn
 // looks for the file again, and so the next commit of the session has its link too.
@@ -439,7 +439,7 @@ fn a_commit_stays_while_its_session_has_no_state_file() {
     }
 }
 
-// REQ-CAPTURE-008, REQ-LINK-008 (DECISIONS D102): two more commits name such a session. The one that nothing reaches any more is
+// REQ-CAPTURE-008, REQ-LINK-008 (DECISIONS D104): two more commits name such a session. The one that nothing reaches any more is
 // dropped all the same. The one that is decided while capture is paused, because the store has all of the session, stays, and the log
 // says why.
 #[test]
@@ -466,7 +466,7 @@ fn a_commit_stays_for_a_state_file_only_when_it_is_decided() {
     assert_eq!(kinds(&world), [(Operation::Write, Kind::State, 0, 0)]);
 }
 
-// REQ-CAPTURE-008, REQ-LINK-008 (ARCHITECTURE section 5.1, DECISIONS D102): somebody amends such a commit while it stays. Its
+// REQ-CAPTURE-008, REQ-LINK-008 (ARCHITECTURE section 5.1, DECISIONS D104): somebody amends such a commit while it stays. Its
 // `rewrite` event, and the one that leads on from there, wait with it. Without them nothing reaches the old commit, and it would
 // be dropped after its minute, and with it the only one that knows the session.
 // model: Drain.NoEventIsLost (NamedAmend)
@@ -514,7 +514,7 @@ fn a_rewrite_waits_with_a_commit_that_stays() {
     }
 }
 
-// REQ-CAPTURE-008 (DECISIONS D102): a `rewrite` event that fails is counted and set aside like any other, also when it leads on from
+// REQ-CAPTURE-008 (DECISIONS D104): a `rewrite` event that fails is counted and set aside like any other, also when it leads on from
 // such a commit.
 #[test]
 fn a_rewrite_that_fails_does_not_wait_with_the_commit() {

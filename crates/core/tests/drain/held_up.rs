@@ -189,7 +189,7 @@ fn no_event_is_held_up() {
     });
 }
 
-// REQ-LINK-008, REQ-CAPTURE-008 (ARCHITECTURE section 5.1, "A drain ends", DECISIONS D102): an agent and its sub-agent write on and
+// REQ-LINK-008, REQ-CAPTURE-008 (ARCHITECTURE section 5.1, "A drain ends", DECISIONS D104): an agent and its sub-agent write on and
 // have the room of every round, and the drain gives way after each. The marker of the second commit names a session of which nothing
 // else tells and whose state file can never be written, so each turn has to look for it again. It can have made the first commit too.
 // So it is read for that one whatever the room is, although the marker of that commit names nobody. Without that both would be postponed

@@ -1,10 +1,11 @@
-//! No commit leaves the queue without a link that the transcripts or the last captures show, whatever fails (DECISIONS D82, D88, D102).
+//! No commit leaves the queue without a link that the transcripts or the last captures show, whatever fails (DECISIONS D82, D88, D104).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use register_core::drain::{History, Member, Presence, SessionState, Standing, candidates, decide};
 use register_core::event::{self, Body, EventName, Phase};
 use register_core::ids::SessionKey;
+use register_core::link::Observer;
 
 use crate::events::{ONE, TWO, key, path, time, transcript_of};
 use crate::properties::{
@@ -82,7 +83,8 @@ fn makers(before: &World, after: &World, commit: &event::Commit) -> Vec<SessionK
     };
     let (members, now) = (members.collect(), time(after.now));
     let worktrees: Vec<_> = after.worktrees.iter().map(|one| path(one)).collect();
-    let decided = decide(commit, &history, &worktrees, &members, now).unwrap();
+    let observer = Observer::from(commit);
+    let decided = decide(commit, &observer, &history, &worktrees, &members, now).unwrap();
     let links = decided.links.iter();
     links.map(|link| link.session().clone()).collect()
 }
@@ -244,7 +246,7 @@ fn whatever_fails(watch: fn(&World, &World)) {
     });
 }
 
-// REQ-LINK-008, REQ-CAPTURE-008 (ARCHITECTURE section 5.2, DECISIONS D82, D102): transcripts are captured, and then they cannot
+// REQ-LINK-008, REQ-CAPTURE-008 (ARCHITECTURE section 5.2, DECISIONS D82, D104): transcripts are captured, and then they cannot
 // be read or are gone, for a while or for good, and the state files of sessions cannot be written. A drain gives way between its
 // rounds or goes on, and can be killed at any write. A commit that leaves the queue has every link that is found in what the
 // transcripts say and, where one cannot be used, in what the store has of it. So it is also when the day of the commit is over.
@@ -256,7 +258,7 @@ fn no_link_is_overlooked() {
     whatever_fails(assert_linked);
 }
 
-// REQ-CAPTURE-008, REQ-LINK-008 (ARCHITECTURE section 5.1, DECISIONS D102): an event of a session is all that says where the
+// REQ-CAPTURE-008, REQ-LINK-008 (ARCHITECTURE section 5.1, DECISIONS D104): an event of a session is all that says where the
 // session works until its state file has it. Of a session that only a marker names it is the commit.
 // model: Drain.NoEventLeavesUnfolded (Unwritten, UnwrittenEver, UnwrittenTurns, NamedByAnother, NamedNoRoom, Recreated)
 #[test]

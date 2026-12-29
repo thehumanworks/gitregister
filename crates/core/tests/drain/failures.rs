@@ -21,7 +21,7 @@ use crate::world::World;
 /// Lets something fail in the world, or no more.
 type Switch = fn(&mut World, bool);
 
-// REQ-CAPTURE-008, REQ-LINK-008 (ARCHITECTURE section 5.3, DECISIONS D102): a search that fails is tried again. The session that
+// REQ-CAPTURE-008, REQ-LINK-008 (ARCHITECTURE section 5.3, DECISIONS D104): a search that fails is tried again. The session that
 // nobody found can have made the other commits of that worktree whose markers name nobody, so they fail with it. One whose marker
 // names a session is decided, and so is one of another worktree. It is the same when nobody could say what the store has.
 // model: Drain.NoEventIsLost, Drain.NoCommitFailsForAnother (NamedAtOnce)
@@ -127,7 +127,7 @@ fn a_failed_capture_is_tried_three_times() {
     }
 }
 
-// REQ-CAPTURE-008, REQ-QUERY-006 (ARCHITECTURE section 5.1, DECISIONS D102): nothing is wrong with the event of a session whose
+// REQ-CAPTURE-008, REQ-QUERY-006 (ARCHITECTURE section 5.1, DECISIONS D104): nothing is wrong with the event of a session whose
 // state file cannot be written. It stays for as long as that is so, also when the transcript cannot be read, and no try is
 // counted. A reader says that it waits.
 // model: Drain.OnlyFailuresCount, Drain.NoEventLeavesUnfolded (UnwrittenEver)
@@ -167,7 +167,7 @@ fn a_state_that_cannot_be_written_counts_no_try() {
     }
 }
 
-// REQ-CAPTURE-008 (DECISIONS D102): neither the store nor the state file of a session can be written. The event of the session
+// REQ-CAPTURE-008 (DECISIONS D104): neither the store nor the state file of a session can be written. The event of the session
 // stays, or the commit whose marker alone names it. No try is counted, and the log says both.
 #[test]
 fn a_state_that_cannot_be_written_hides_no_other_failure() {
@@ -184,7 +184,7 @@ fn a_state_that_cannot_be_written_hides_no_other_failure() {
     }
 }
 
-// REQ-CAPTURE-008 (DECISIONS D102): the log has one line for the session in a drain, however many rounds and turns that has and
+// REQ-CAPTURE-008 (DECISIONS D104): the log has one line for the session in a drain, however many rounds and turns that has and
 // however many events of the session come meanwhile. The next drain says it again.
 #[test]
 fn a_state_that_cannot_be_written_is_said_once_in_a_drain() {
@@ -216,7 +216,7 @@ fn a_state_that_cannot_be_written_is_said_once_in_a_drain() {
     }
 }
 
-// REQ-CAPTURE-008 (ARCHITECTURE section 5.1, DECISIONS D102): the first round has no room for the second session and cannot write
+// REQ-CAPTURE-008 (ARCHITECTURE section 5.1, DECISIONS D104): the first round has no room for the second session and cannot write
 // its state. The next round of the same turn has the room, and the file can be written. The event of the session says nothing new
 // to that round, which knows the session already. It writes the file all the same before the event goes.
 // model: Drain.NoEventLeavesUnfolded (Unwritten)
@@ -242,7 +242,7 @@ fn a_later_round_writes_the_state_that_it_could_not_write() {
     assert!(world.state(&key(ONE)).is_some() && world.has_event(1));
 }
 
-// REQ-CAPTURE-008 (ARCHITECTURE section 5.1, DECISIONS D102): a round could not write the state of a session, and the next one of
+// REQ-CAPTURE-008 (ARCHITECTURE section 5.1, DECISIONS D104): a round could not write the state of a session, and the next one of
 // the same turn does, with one more event that is done then. A later round does not bring back what the first one knew.
 // model: Drain.NoEventLeavesUnfolded (Unwritten)
 #[test]
@@ -261,7 +261,7 @@ fn a_state_that_a_later_round_wrote_stays() {
     assert_eq!(world.state(&key(ONE)), Some(state));
 }
 
-// REQ-CAPTURE-008, REQ-LINK-008 (ARCHITECTURE section 5.2, "Not without its session", DECISIONS D102): the pause kept the event
+// REQ-CAPTURE-008, REQ-LINK-008 (ARCHITECTURE section 5.2, "Not without its session", DECISIONS D104): the pause kept the event
 // of a session, also one that began in the middle of the round, or its state file could not be written. Then capture goes on, or
 // the file can be written, before the next round of the same turn, and a commit comes. The event is still tried again, so the
 // commit is not decided while the transcript cannot be read.
@@ -381,7 +381,7 @@ fn an_event_that_was_set_aside_holds_up_no_commit() {
     }
 }
 
-// REQ-LINK-008 (ARCHITECTURE section 5.2, "Not without its session", DECISIONS D102): the file of a sub-session is gone, and its
+// REQ-LINK-008 (ARCHITECTURE section 5.2, "Not without its session", DECISIONS D104): the file of a sub-session is gone, and its
 // last capture stops before the commit. While an event of its own is tried again, the commit is not decided without it. That only
 // the session that started it has an event is not enough: that event does not fail for it, so nothing would be tried again.
 // model: Drain.NoLinkIsOverlooked, Drain.NoCommitFailsForAnother (SubGone)
@@ -1496,7 +1496,7 @@ fn the_words_of_the_log_are_a_closed_set() {
     }
 }
 
-// REQ-CAPTURE-008, REQ-LINK-008 (ARCHITECTURE section 5.3, DECISIONS D102): the file that a search found cannot be read. It is the
+// REQ-CAPTURE-008, REQ-LINK-008 (ARCHITECTURE section 5.3, DECISIONS D104): the file that a search found cannot be read. It is the
 // file of the session all the same, so both commits of its worktree wait for it, whether their markers name it or not. No try is
 // counted. When their day is over they are decided.
 // model: Drain.NoEventIsLost (NamedByAnother)

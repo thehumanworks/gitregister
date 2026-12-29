@@ -625,7 +625,7 @@ fn a_decision_without_room_keeps_its_news() {
     assert_eq!(world.links(), ["claude-code:one agent tool-commit"]);
 }
 
-// REQ-CAPTURE-009 (DECISIONS D102): two commits in two worktrees, each with a marker that names a session, and the first round has room
+// REQ-CAPTURE-009 (DECISIONS D104): two commits in two worktrees, each with a marker that names a session, and the first round has room
 // for one transcript. The next one reads the other, and each commit is decided once in a drain. So it is also when the state files
 // cannot be written: the next round knows what the first one found.
 #[test]
