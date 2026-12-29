@@ -58,6 +58,19 @@ pub fn machine() -> FakeHost {
 
 /// Says what a transport command prints.
 pub fn expect(host: &mut FakeHost, what: What, answered: Result<Output, HostError>) {
+    if matches!(&what, What::Fetch(..) | What::FetchCommit { .. }) {
+        expect_store(
+            host,
+            &[
+                "for-each-ref",
+                "--format=%(refname) %(objectname)",
+                "refs/register/tmp",
+            ],
+            "",
+            0,
+            "",
+        );
+    }
     let command = Command {
         hooks: Vec::new(),
         remote: origin(),

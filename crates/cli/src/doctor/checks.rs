@@ -5,7 +5,7 @@ use std::fmt::Display;
 use register_core::ledger::TreeProblem;
 use register_host::{
     BadPacks, Damage, GitVersion, Holds, HostError, Layout, Leftover, Leftovers, Locked,
-    OLDEST_GIT, ObjectFormat, ObjectKind, StoreError, Stranger, Unread,
+    OLDEST_GIT, ObjectKind, StoreError, Stranger, Unread,
 };
 
 use crate::advice;
@@ -340,6 +340,7 @@ pub fn leftovers(
         Leftover::UnfinishedPack,
         Leftover::PackWithoutIndex,
         Leftover::UnfinishedObject,
+        Leftover::EmptyObject,
         Leftover::Keep,
     ]);
     let signatures = of(&[Leftover::Signature]);
@@ -466,14 +467,9 @@ fn no_objects(damaged: &[String], layout: &Layout) -> String {
     format!("; the file {first:?}{others} is damaged: Git finds no object in it")
 }
 
-/// How many loose objects Git's own `gc --auto` leaves alone, as files in one of the 256 directories: it divides its
-/// limit of 6,700 by 256 and rounds up.
-const LOOSE_IN_ONE: usize = 27;
-
-/// `in_one` is the number of loose objects in the directory `17`. A pack that is damaged, or its index, is said in the words of
-/// `repair`. Why anything else cannot be read `verify` and `repair` say.
+/// A damaged pack or its index takes precedence over what a drain would do.
 pub fn objects(
-    in_one: &Result<usize, HostError>,
+    due: &Result<bool, StoreError>,
     unread: Option<&Unread>,
     packs: &BadPacks,
     layout: &Layout,
@@ -490,27 +486,11 @@ pub fn objects(
         };
         return warn(format!("{found}{others}"), fix);
     }
-    match in_one {
+    match due {
         Err(error) => unreadable(error),
-        Ok(in_one) if *in_one <= LOOSE_IN_ONE => ok("packed well enough"),
-        Ok(in_one) => warn(
-            format!(
-                "about {} objects are not packed, which makes commands slow",
-                in_one.saturating_mul(256)
-            ),
-            format!("{program} repair"),
-        ),
+        Ok(false) => ok("packed well enough"),
+        Ok(true) => ok("due to be packed; the next capture does it"),
     }
-}
-
-/// The names of a loose object's file: the ID without its first two digits.
-pub fn is_loose_object(name: &str, format: ObjectFormat) -> bool {
-    let digits = match format {
-        ObjectFormat::Sha1 => 38,
-        ObjectFormat::Sha256 => 62,
-    };
-    let is_hex = |byte: u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
-    name.len() == digits && name.bytes().all(is_hex)
 }
 
 /// Whether the ledger has a `format` that this version does not know.

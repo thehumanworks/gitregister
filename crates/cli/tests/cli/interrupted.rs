@@ -183,3 +183,129 @@ fn imports_at_the_same_time_do_not_disturb_each_other() {
     assert_eq!(fixture.ledger().len(), 2);
     assert_eq!(fixture.transcripts(), [EXAMPLE]);
 }
+
+// REQ-STORE-007, D96 point 10. A power cut left empty files with the names
+// of all the new objects of each operation. The same operation may now finish.
+// model: Store.RefsNameWhatIsThere, Store.ACommandFailsForAReason
+#[test]
+fn a_write_over_an_empty_file_can_be_read() {
+    use crate::drain::{CLAUDE, CLAUDE_ID, claude};
+    use crate::processes::{Counted, gits};
+    for program in gits() {
+        for command in ["import", "link", "drain", "repair", "purge"] {
+            let fixture = Fixture::with_store("sha1");
+            let store = fixture.store();
+            let register = fixture.register();
+            let file = fixture.transcript();
+            let args: &[&str] = match command {
+                "import" => {
+                    fixture.put(EXAMPLE);
+                    &["import", &file]
+                }
+                "link" => {
+                    fixture.imported(EXAMPLE);
+                    &["link", "HEAD", "my-agent:run_42"]
+                }
+                "purge" => {
+                    fixture.imported(EXAMPLE);
+                    &["purge", "my-agent:run_42"]
+                }
+                _ => {
+                    let transcript = fixture.place("p/s.jsonl", CLAUDE);
+                    fixture.stop(1, &claude(CLAUDE_ID), &transcript);
+                    &[command]
+                }
+            };
+            let before = fixture.dir.at("before");
+            copy(&register, &before);
+            let run = || {
+                let mut machine = Disturbed::on(Counted::new(&fixture, &program).host());
+                machine.drains = matches!(command, "drain" | "repair");
+                let ran = crate::run_on(args, &mut machine);
+                assert_eq!(ran.status, 0, "{command}: {}{}", ran.out, ran.err);
+                assert!(fixture.queued().is_empty());
+                assert_eq!(fixture.run(&["verify", "--full"]).status, 0);
+                git(&store, &["rev-list", "--objects", "--all"])
+            };
+            let expected = run();
+            copy(&before, &register);
+            let mut planted = 0;
+            for line in expected.lines() {
+                let id = line.split_whitespace().next().unwrap();
+                let path = format!("{store}/objects/{}/{}", &id[..2], &id[2..]);
+                if !fs::exists(&path).unwrap() {
+                    crate::write(&path, b"");
+                    planted += 1;
+                }
+            }
+            assert!(planted > 0, "{command}");
+            assert_eq!(run(), expected, "{command}");
+        }
+    }
+}
+
+// REQ-STORE-007. End an import after every write, and also within each
+// streaming Git. Each following command must work on that interrupted store.
+// model: Store.ACommandFailsForAReason
+#[test]
+fn no_kill_makes_a_later_command_fail() {
+    use crate::drain::{CLAUDE, CLAUDE_ID, claude};
+    use crate::processes::gits;
+    use crate::sync::Two;
+    for program in gits() {
+        let two = Two::sharing("all", program);
+        two.a.did("codex:1", "on the remote", 1, "HEAD");
+        two.sync(&two.a, &[], 0);
+        let here = &two.b;
+        here.imported(EXAMPLE);
+        here.put(here.worked_here("codex:2", "interrupted", 1));
+        let file = here.transcript();
+        let register = here.register();
+        let kept = here.dir.at("start");
+        let remote = here.dir.at("remote-before");
+        copy(&register, &kept);
+        copy(&two.remote, &remote);
+        let mut machine = two.machine(here);
+        assert_eq!(here.import_with(&mut machine).status, 0);
+        let after = (1..=machine.writes).map(|n| (n, Fault::EndsAfter));
+        let within = machine.with_input.iter().map(|n| (*n, Fault::EndsWithin));
+        for (n, fault) in after.chain(within) {
+            copy(&kept, &register);
+            let mut killed = two.machine(here);
+            match fault {
+                Fault::EndsAfter => killed.at_write = Some((n, fault)),
+                _ => killed.fault = Some((n, fault)),
+            }
+            let _ = here.import_with(&mut killed);
+            drop(killed);
+            let cut = here.dir.at("cut");
+            copy(&register, &cut);
+            for args in [
+                &["import", &file][..],
+                &["link", "HEAD", "my-agent:run_42"],
+                &["drain"],
+                &["repair"],
+                &["purge", "my-agent:run_42"],
+                &["fetch", "origin"],
+                &["sync", "origin"],
+                &["transcript", "codex:1", "--fetch"],
+            ] {
+                copy(&cut, &register);
+                copy(&remote, &two.remote);
+                let mut next = two.machine(here);
+                if args == ["drain"] {
+                    let transcript = here.place("p/s.jsonl", CLAUDE);
+                    here.stop(1, &claude(CLAUDE_ID), &transcript);
+                    next.drains = true;
+                }
+                let ran = crate::run_on(args, &mut next);
+                assert_eq!(
+                    ran.status, 0,
+                    "{args:?} after {n} {fault:?}: {}{}",
+                    ran.out, ran.err
+                );
+                assert!(here.queued().is_empty(), "{args:?} after {n} {fault:?}");
+            }
+        }
+    }
+}

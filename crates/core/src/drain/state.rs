@@ -13,7 +13,7 @@ pub enum Parsed<T> {
     /// A value that this version understands.
     Known(T),
     /// One of a newer version, or of a type that this version does not know. The file is not damaged: it is left where
-    /// it is and never written over.
+    /// it is and never written over, except `packed` which a drain always replaces when due (D102).
     Newer,
 }
 
@@ -47,11 +47,12 @@ impl fmt::Display for StateError {
 impl std::error::Error for StateError {}
 
 /// The types of local files that version 1 has.
-const TYPES: [&str; 11] = [
+const TYPES: [&str; 12] = [
     "captured",
     "commit",
     "consent",
     "facts",
+    "packed",
     "pushed",
     "rewrite",
     "session",

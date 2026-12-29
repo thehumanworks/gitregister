@@ -418,8 +418,10 @@ fn a_drain_packs_after_a_killed_gc() {
             );
             let transcript = fixture.place("p/s.jsonl", CLAUDE);
             fixture.stop(1, &claude(CLAUDE_ID), &transcript);
-            let done = run_on(&["drain"], Counted::new(fixture, &program).host());
-            assert_eq!(done.status, 0);
+            let mut machine = Disturbed::on(Counted::new(fixture, &program).host());
+            machine.now = register_host::Host::now(&crate::real(&fixture.code));
+            crate::drain::due::due(&mut machine);
+            fixture.drain_with(&mut machine);
             keys(&program, fixture);
             let pack = format!("{}.pack", twice.pack);
             let idx = format!("{}.idx", twice.pack);
@@ -514,8 +516,10 @@ fn until_the_deletion(draining: bool) {
             if draining {
                 let transcript = target.place("p/s.jsonl", CLAUDE);
                 target.stop(1, &claude(CLAUDE_ID), &transcript);
-                let ran = run_on(&["drain"], Counted::new(target, &program).host());
-                assert_eq!(ran.status, 0);
+                let mut machine = Disturbed::on(Counted::new(target, &program).host());
+                machine.now = register_host::Host::now(&crate::real(&target.code));
+                crate::drain::due::due(&mut machine);
+                target.drain_with(&mut machine);
             } else {
                 let ran = run_on(&["repair"], Counted::new(target, &program).host());
                 assert_eq!(ran.status, 2, "{}{}", ran.out, ran.err);

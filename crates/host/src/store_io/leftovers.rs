@@ -12,8 +12,10 @@ use register_core::ids::CommitId;
 use register_core::plan::{Run, TempRef, delete_temporary};
 
 use super::index::{Giver, Needed, Unindexed};
+use super::loose::is_rest;
 use super::refs::{Found, REFS, TEMP_REFS};
 use super::{Store, StoreError, failed};
+use crate::store::is_fan;
 use crate::{DirEntry, EntryKind, Host, HostError, Locked};
 
 /// The start of the names of the files that `git fast-import` writes when it fails. They hold parts of its input, so
@@ -75,6 +77,8 @@ pub enum Leftover {
     PackWithoutIndex,
     /// A single object that was not finished.
     UnfinishedObject,
+    /// A zero-length file under the name of a loose object. Git may take the name for the object (D102).
+    EmptyObject,
     /// The file with which `fast-import` kept its pack while it worked. The pack itself is good.
     Keep,
     /// What `fast-import` wrote about its own failure.
@@ -93,7 +97,12 @@ impl Leftover {
     pub fn has_fixed_name(self) -> bool {
         matches!(
             self,
-            Leftover::RefLock | Leftover::PackedRefsLock | Leftover::GcPid | Leftover::GcLock | Leftover::ConfigLock
+            Leftover::RefLock
+                | Leftover::PackedRefsLock
+                | Leftover::GcPid
+                | Leftover::GcLock
+                | Leftover::ConfigLock
+                | Leftover::EmptyObject
         )
     }
 }
@@ -198,6 +207,8 @@ struct Seen {
 /// What [`Store::tidy_and_find`] did, with the packs that it left to [`Store::with_indexes`].
 pub(super) struct Swept {
     tidied: Tidied,
+    /// A Git lock under refs/register that cannot be removed on this filesystem.
+    ref_lock: Option<String>,
     without_index: Vec<String>,
     /// The first directory of a signature that could not be looked at or removed. It is beside the store and has no text of a
     /// session, so it is told by the tidying of a repair and does not keep a removal open.
@@ -224,6 +235,18 @@ impl<H: Host> Store<'_, H> {
         Ok(self.with_indexes(swept, others, Giver::Repair))
     }
 
+    /// Each attempt to fetch is a write. A Git lock under refs/register that stays would
+    /// turn every retry into another pack of objects with no ref (D94).
+    pub(crate) fn before_fetch(&mut self, lock: Locked) -> Result<(), StoreError> {
+        let (_, swept, _) = self.tidy_and_find(Others::with(lock)?, &[])?;
+        if let Some(path) = swept.ref_lock {
+            return Err(StoreError::LockedByGit {
+                path: self.path(&path),
+            });
+        }
+        swept.tidied.problem.map_or(Ok(()), Err)
+    }
+
     /// Immediately before a detached drain packs. The older Git can delete a pack
     /// without an index. As for a removal, first give it the index (D80).
     pub fn prepare_to_pack(&mut self, lock: Locked) -> Result<(), StoreError> {
@@ -234,14 +257,14 @@ impl<H: Host> Store<'_, H> {
     /// An event must not fail another try because the object it wants is in a pack
     /// whose index is being made. The repair after the drain names what had to wait.
     pub fn before_retry(&mut self, lock: Locked, alone: bool) -> Result<(), StoreError> {
-        let others = match (lock,alone) {
-            (Locked::Held,true) => Others::Nobody,
+        let others = match (lock, alone) {
+            (Locked::Held, true) => Others::Nobody,
             _ => Others::with(lock)?,
         };
-        self.before_writing(others,Giver::Repair)
+        self.before_writing(others, Giver::Repair)
     }
 
-    fn before_writing(&mut self, others:Others,giver:Giver) -> Result<(), StoreError> {
+    fn before_writing(&mut self, others: Others, giver: Giver) -> Result<(), StoreError> {
         let mut seen = self.look();
         if let Some(problem) = seen.problem {
             return Err(problem);
@@ -322,21 +345,31 @@ impl<H: Host> Store<'_, H> {
         // They keep no ref from being written, so whoever writes one need not hear of them.
         seen.files.retain(|(kind, _)| match kind {
             Leftover::GcPid => false,
+            Leftover::EmptyObject => others != Others::Possible,
             Leftover::GcLock | Leftover::ConfigLock => others == Others::Nobody,
             _ => true,
         });
         let mut removed = Leftovers::default();
         let mut stays = false;
+        let mut ref_lock = None;
         if others == Others::Possible {
             // Whatever is found out about such a file is about the one that was there a moment ago (DECISIONS D35).
             let count = seen.files.len();
-            seen.files.retain(|(kind, _)| !kind.has_fixed_name());
+            seen.files.retain(|(kind, path)| {
+                if *kind == Leftover::RefLock {
+                    ref_lock.get_or_insert_with(|| path.clone());
+                }
+                !kind.has_fixed_name()
+            });
             stays = seen.files.len() < count;
         }
         // Locks go first, because one of them can be in the way of deleting the refs.
         for (kind, path) in self.left_behind(&mut seen, others) {
             match self.host.remove_file(&self.path(&path)) {
                 Ok(()) => removed.add_file(kind, path),
+                Err(error) if error.is_not_found() => {}
+                // Otherwise a writer might move a ref to content which Git declined to write.
+                Err(error) if kind == Leftover::EmptyObject => return Err(error.into()),
                 Err(error) => seen.note(error),
             }
         }
@@ -385,6 +418,7 @@ impl<H: Host> Store<'_, H> {
         let without_index = seen.without_index;
         let swept = Swept {
             tidied,
+            ref_lock,
             without_index,
             of_signing: signing.problem,
         };
@@ -468,19 +502,28 @@ impl<H: Host> Store<'_, H> {
         }
         // A very large object is begun beside the directories for the first two digits, and any other in one of them.
         let objects = self.entries("objects", &mut seen);
-        let is_fan = |entry: &&DirEntry| entry.kind == EntryKind::Dir && entry.name.len() == 2;
+        let is_pair = |entry: &&DirEntry| entry.kind == EntryKind::Dir && entry.name.len() == 2;
         let mut places = vec![("objects".to_string(), objects.clone())];
-        for fan in objects.iter().filter(is_fan) {
+        for fan in objects.iter().filter(is_pair) {
             let directory = format!("objects/{}", fan.name);
             let entries = self.entries(&directory, &mut seen);
             places.push((directory, entries));
         }
         for (directory, entries) in places {
-            for entry in entries {
-                if entry.kind == EntryKind::File && entry.name.starts_with(UNFINISHED_OBJECT) {
-                    let path = format!("{directory}/{}", entry.name);
-                    seen.files.push((Leftover::UnfinishedObject, path));
-                }
+            let fan = directory.strip_prefix("objects/").is_some_and(is_fan);
+            for entry in entries
+                .into_iter()
+                .filter(|entry| entry.kind == EntryKind::File)
+            {
+                let kind = if entry.name.starts_with(UNFINISHED_OBJECT) {
+                    Leftover::UnfinishedObject
+                } else if fan && entry.size == 0 && is_rest(&entry.name, self.object_format) {
+                    Leftover::EmptyObject
+                } else {
+                    continue;
+                };
+                seen.files
+                    .push((kind, format!("{directory}/{}", entry.name)));
             }
         }
         seen

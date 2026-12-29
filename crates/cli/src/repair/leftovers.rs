@@ -28,6 +28,7 @@ const KINDS: [(&str, &[Leftover]); 6] = [
         &[
             Leftover::UnfinishedPack,
             Leftover::UnfinishedObject,
+            Leftover::EmptyObject,
             Leftover::Keep,
         ],
     ),

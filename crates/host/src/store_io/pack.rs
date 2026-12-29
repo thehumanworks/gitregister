@@ -1,4 +1,6 @@
-//! Packing the store on request (ARCHITECTURE section 5.1, "Packing"; DECISIONS D30).
+//! Packing the store on request (ARCHITECTURE section 5.1, "Packing"; DECISIONS D102).
+
+use register_core::drain::Packed as Weight;
 
 use super::leftovers::{GC_LOCK, GC_PID, Others};
 use super::{Store, StoreError};
@@ -23,6 +25,37 @@ pub enum Packed {
 }
 
 impl<H: Host> Store<'_, H> {
+    /// What the store weighs now (D102).
+    pub fn weight(&mut self) -> Result<Weight, StoreError> {
+        self.counts().map(|(_, weight)| weight)
+    }
+
+    /// The number of loose objects and the weight, from a single look.
+    fn counts(&mut self) -> Result<(u64, Weight), StoreError> {
+        let printed = self.ask(COUNT_OBJECTS, &[COUNT_OBJECTS, "-v"], b"")?;
+        let text = String::from_utf8_lossy(&printed);
+        let number = |prefix: &str| {
+            let mut values = text.lines().filter_map(|line| line.strip_prefix(prefix));
+            values
+                .next()
+                .filter(|value| {
+                    values.next().is_none() && value.bytes().all(|byte| byte.is_ascii_digit())
+                })
+                .and_then(|value| value.parse::<u64>().ok())
+                .ok_or(StoreError::Unexpected {
+                    operation: COUNT_OBJECTS,
+                })
+        };
+        let count = number("count: ")?;
+        let weight = Weight::weigh(
+            number("size: ")?,
+            number("size-pack: ")?,
+            count,
+            number("packs: ")?,
+        );
+        Ok((count, weight))
+    }
+
     /// Packs the store, unless there is nothing to pack: a second call changes no file. Objects that nothing reaches are kept
     /// for two weeks, because a person may want them back; they go into a pack of their own. `lock` is what
     /// [`Host::try_lock`] answered for the lock of the store. While there is a pack without an index it is an error: an
@@ -32,13 +65,7 @@ impl<H: Host> Store<'_, H> {
     /// and otherwise the error names the file.
     pub fn pack(&mut self, lock: Locked) -> Result<Packed, StoreError> {
         let others = Others::with(lock)?;
-        let printed = self.ask(COUNT_OBJECTS, &[COUNT_OBJECTS, "-v"], b"")?;
-        let loose = String::from_utf8_lossy(&printed)
-            .lines()
-            .find_map(|line| line.strip_prefix("count: ")?.parse().ok())
-            .ok_or(StoreError::Unexpected {
-                operation: COUNT_OBJECTS,
-            })?;
+        let (loose, _) = self.counts()?;
         let (packs, unreachable, without_index) = self.packs()?;
         let is_packed = loose == 0 && packs <= 1 && unreachable <= 1;
         if is_packed && self.file_of_gc()?.is_none() {
@@ -96,7 +123,11 @@ impl<H: Host> Store<'_, H> {
             "-c",
             "repack.packKeptObjects=true",
             "-c",
-            if pack_refs { "gc.packRefs=true" } else { "gc.packRefs=false" },
+            if pack_refs {
+                "gc.packRefs=true"
+            } else {
+                "gc.packRefs=false"
+            },
             GC,
             "--quiet",
             prune,

@@ -134,6 +134,8 @@ pub struct Disturbed {
     pub before_refusal: Option<Box<dyn FnOnce()>>,
     /// A word of a command of Git that is not run, and what it answers.
     pub answers: Option<(&'static str, Output)>,
+    /// Successive answers of count-objects. The last one stands until another is supplied.
+    pub counts: Vec<Output>,
     /// A program that a command may ask for and that is not there.
     pub lacks: Option<&'static str>,
     /// Whether a command may run programs, as `doctor` does to ask for their versions.
@@ -242,6 +244,7 @@ impl Disturbed {
             refuses: None,
             before_refusal: None,
             answers: None,
+            counts: Vec::new(),
             lacks: None,
             runs: false,
             loses: None,
@@ -492,6 +495,13 @@ impl Host for &mut Disturbed {
             self.is_cut = self.is_cut.filter(|_| lost == Lost::Away);
             return Ok(without_a_word());
         }
+        if args.contains(&"count-objects") && !self.counts.is_empty() {
+            return Ok(if self.counts.len() == 1 {
+                self.counts[0].clone()
+            } else {
+                self.counts.remove(0)
+            });
+        }
         if let Some((word, answer)) = &self.answers
             && args.contains(word)
         {
@@ -611,7 +621,11 @@ impl Host for &mut Disturbed {
     fn write_file_atomic(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {
         // The second sync can run a drain of its own. Its remote state is still durable.
         let state = self.auto_log && path.contains("/state/remotes/");
-        assert!(!self.drains || state, "waited for the disk with {path}");
+        // A drain that upgrades an old store replaces the config under the lock (D76).
+        assert!(
+            !self.drains || state || path.ends_with("/store.git/config"),
+            "waited for the disk with {path}"
+        );
         if self.unwritten.is_some_and(|part| path.contains(part)) {
             return failed("write", path);
         }

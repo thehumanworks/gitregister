@@ -657,7 +657,7 @@ fn a_file_that_is_no_object_is_named() {
     let before = fixture.everything();
     let says = |rest: &str| {
         let first = format!("; the file {:?}{rest}", single("12"));
-        let found = leftovers_say([0; 5]) + &first;
+        let found = leftovers_say([0, 0, 0, 1, 0]) + &first;
         let fix = Some("gitregister repair");
         expect(&fixture.run(&["doctor"]), "leftovers", "warn", &found, fix);
     };
@@ -960,25 +960,33 @@ fn an_empty_directory_for_temporary_refs_is_none() {
     expect(&fixture.run(&["doctor"]), "leftovers", "ok", "none", None);
 }
 
-// REQ-INST-003, DECISIONS D30: the number at which Git would pack.
+// REQ-INST-003, D102. Doctor asks the same question as the drain. No write.
 #[test]
-fn many_loose_objects_are_a_warning() {
-    for (format, digits) in [("sha1", 38), ("sha256", 62)] {
-        let fixture = Fixture::with_store(format);
-        let one = format!("{}/objects/17", fixture.store());
-        // Names that are not those of objects do not count.
-        write(&format!("{one}/tmp_obj_x"), b"");
-        write(&format!("{one}/{}", "g".repeat(digits)), b"");
-        write(&format!("{one}/{}", "a".repeat(digits - 1)), b"");
-        for number in 0..27 {
-            write(&format!("{one}/{number:0digits$x}"), b"");
+fn the_store_is_due_when_the_next_drain_will_pack() {
+    use crate::disturbed::Disturbed;
+    use crate::drain::due::weighs;
+    for program in gits() {
+        let fixture = Fixture::with_store("sha1");
+        let file = format!("{}/state/packed", fixture.register());
+        write(&file, br#"{"kib":1000000,"t":"packed","v":1}"#);
+        let before = fixture.everything();
+        for (kib, message) in [
+            (1_250_000, "packed well enough"),
+            (1_250_001, "due to be packed; the next capture does it"),
+        ] {
+            let mut machine = Disturbed::on(Counted::new(&fixture, &program).host());
+            machine.runs = true;
+            machine.counts = vec![weighs(kib)];
+            let ran = run_on(&["doctor"], &mut machine);
+            expect(&ran, "objects", "ok", message, None);
         }
-        expect(&fixture.run(&["doctor"]), "objects", "ok", "packed", None);
-        write(&format!("{one}/{:0digits$x}", 27), b"");
-        let ran = fixture.run(&["doctor"]);
-        let found = "about 7168 objects are not packed";
-        expect(&ran, "objects", "warn", found, Some("gitregister repair"));
-        assert_eq!(ran.status, 0);
+        assert!(crate::differences(&before, &fixture.everything()).is_empty());
+        let mut machine = Disturbed::on(Counted::new(&fixture, &program).host());
+        machine.runs = true;
+        machine.refuses = Some("count-objects");
+        let ran = run_on(&["doctor"], &mut machine);
+        assert_eq!(ran.status, 1, "{}", ran.out);
+        assert_eq!(check(&ran, "objects").0, "fail");
     }
 }
 
@@ -1060,7 +1068,6 @@ fn a_fact_that_cannot_be_read_is_a_failure() {
         (format!("{register}/lock"), "lock"),
         (fixture.store(), "store"),
         (format!("{}/objects/pack", fixture.store()), "leftovers"),
-        (format!("{}/objects/17", fixture.store()), "objects"),
     ] {
         let mut machine = watched(real(&fixture.code));
         machine.refused = path.clone();

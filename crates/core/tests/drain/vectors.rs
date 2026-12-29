@@ -1,6 +1,6 @@
 //! The state files of `docs/spec/vectors/local.json`.
 
-use register_core::drain::{Parsed, SessionFacts, SessionState, StateError, Tried};
+use register_core::drain::{Packed, Parsed, SessionFacts, SessionState, StateError, Tried};
 use register_core::event::{self, Body, Event};
 use register_core::json::{self, Json, Limits};
 use register_kernel::hex;
@@ -41,6 +41,7 @@ fn read_again(t: &str, bytes: &[u8]) -> Result<Parsed<Vec<u8>>, StateError> {
     }
     match t {
         "facts" => SessionFacts::parse(bytes).map(|one| again(one, SessionFacts::encode)),
+        "packed" => Packed::parse(bytes).map(|one| again(one, Packed::encode)),
         "tried" => Tried::parse(bytes).map(|one| again(one, Tried::encode)),
         "session-state" => SessionState::parse(bytes).map(|one| again(one, SessionState::encode)),
         other => panic!("no reader for {other}"),
@@ -164,4 +165,47 @@ fn the_errors_say_what_is_wrong_and_no_content() {
     for text in [field, key, bytes] {
         assert!(!text.contains("sentinel"), "{text}");
     }
+}
+
+// REQ-CAPTURE-008, REQ-NFR-007. FORMATS section 6. All numbers the drain can
+// record have a single representation, including the largest.
+#[test]
+fn the_weight_of_the_store_has_one_encoding() {
+    for (kib, text) in [
+        (0, r#"{"kib":0,"t":"packed","v":1}"#),
+        (102401, r#"{"kib":102401,"t":"packed","v":1}"#),
+        (
+            9_007_199_254_740_991,
+            r#"{"kib":9007199254740991,"t":"packed","v":1}"#,
+        ),
+    ] {
+        let packed = Packed::weigh(kib, 0, 0, 0);
+        assert_eq!(packed.encode().unwrap(), text.as_bytes());
+        assert_eq!(Packed::parse(text.as_bytes()), Ok(Parsed::Known(packed)));
+        assert_eq!(
+            read_again("packed", text.as_bytes()),
+            Ok(Parsed::Known(text.as_bytes().to_vec()))
+        );
+        assert_eq!(
+            Tried::parse(text.as_bytes()),
+            Err(StateError::BadField("t"))
+        );
+    }
+    for bad in [
+        "",
+        r#"{"t":"packed","v":1}"#,
+        r#"{"kib":-1,"t":"packed","v":1}"#,
+        r#"{"kib":"1","t":"packed","v":1}"#,
+        r#"{"kib":9007199254740992,"t":"packed","v":1}"#,
+        r#"{"kib":1,"t":"tried","v":1}"#,
+        r#"{"kib":1,"t":"packed","v":1,"w":0}"#,
+        r#"{"t":"packed","v":1,"kib":1}"#,
+        r#"{"kib":1,"t":"packed","v":0}"#,
+    ] {
+        assert!(Packed::parse(bad.as_bytes()).is_err(), "{bad}");
+    }
+    assert_eq!(
+        Packed::parse(br#"{"kib":"new","t":"packed","v":2}"#),
+        Ok(Parsed::Newer)
+    );
 }

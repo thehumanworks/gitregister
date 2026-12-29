@@ -30,10 +30,11 @@ mod view;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
-use register_core::drain::{Carried, Fault, Parsed, StateError, Tried};
+use register_core::drain::{Carried, Fault, Packed, Parsed, StateError, Tried};
 use register_core::ids::{CommitId, Time};
 use register_host::log::{self, Entry, Kind};
-use register_host::{Host, HostError, Layout, Locked, Mode, RealHost, Repo};
+use register_host::{Host, HostError, Layout, Locked, Mode, RealHost, StoreError};
+use register_kernel::limits::MAX_CANONICAL_BYTES;
 
 use crate::config::{self, ConfigError};
 use crate::machine::Machine;
@@ -475,7 +476,7 @@ fn rounds(
         }
         if !is_packed && done.has_written {
             is_packed = true;
-            pack(machine, layout, lock);
+            pack(machine, layout, lock, announced)?;
             if look(machine, layout, queue, &tried, &carried)?.is_new {
                 continue;
             }
@@ -550,47 +551,94 @@ pub fn tell_commits<M: Machine>(
     }
 }
 
-/// Lets Git pack the store when there is enough to pack, with its own thresholds, and in the foreground, because the lock
-/// is only held until this program ends.
-fn pack(machine: &mut impl Machine, layout: &Layout, lock: Locked) {
-    if let Err(error) = open(machine,layout).prepare_to_pack(lock) {
-        let entry = match error {
-            register_host::StoreError::Host(error) => Entry::of(PACK,&error),
-            _ => Entry::new(PACK,Kind::Damaged),
-        };
-        note(machine,layout,&entry);
-        return;
+/// The one state file that a newer version does not keep us from replacing (D102).
+pub(crate) fn packed(host: &mut impl Host, layout: &Layout) -> Packed {
+    let path = format!("{}/state/packed", layout.register());
+    let read = host.read_file(&path, MAX_CANONICAL_BYTES as u64);
+    match read.ok().and_then(|bytes| Packed::parse(&bytes).ok()) {
+        Some(Parsed::Known(last)) => last,
+        Some(Parsed::Newer) | None => Packed::default(),
     }
-    let args = [
-        "-c",
-        "gc.auto=6700",
-        "-c",
-        "gc.autoPackLimit=50",
-        "-c",
-        "gc.autoDetach=false",
-        "-c",
-        if lock == Locked::Held {"gc.pruneExpire=2.weeks.ago"} else {"gc.pruneExpire=never"},
-        "-c",
-        "gc.packRefs=true",
-        // As for every `git gc` of this program (DECISIONS D96, point 9).
-        "-c",
-        "repack.packKeptObjects=true",
-        "gc",
-        "--auto",
-        "--quiet",
-    ];
-    let failure = match machine.git(Repo::Store, &args, b"") {
-        Ok(output) if output.status == 0 => return,
-        Ok(output) => {
-            let entry = Entry::new(PACK, Kind::ProgramFailed);
-            match u64::try_from(output.status) {
-                Ok(status) => entry.with_number("status", status),
-                Err(_) => entry,
-            }
-        }
-        Err(error) => Entry::of(PACK, &error),
+}
+
+/// A failed packing costs one line in the log, and no event has to be tried again.
+fn pack(
+    machine: &mut impl Host,
+    layout: &Layout,
+    lock: Locked,
+    announced: Option<&str>,
+) -> Result<(), Stopped> {
+    let Some(now) = weigh(machine, layout) else {
+        return Ok(());
     };
-    note(machine, layout, &failure);
+    let last = packed(machine, layout);
+    let due = now.is_due(last);
+    if !due && !now.is_lighter_than(last) {
+        return Ok(());
+    }
+    // If the packing is killed, the next drain need not do it all again.
+    if !record(machine, layout, announced, now)? || !due {
+        return Ok(());
+    }
+    if let Err(error) = pack_store(machine, layout, lock) {
+        failed_to_pack(machine, layout, &error);
+    }
+    // Even a packing that failed can have made the store heavier or lighter.
+    if let Some(after) = weigh(machine, layout) {
+        record(machine, layout, announced, after)?;
+    }
+    Ok(())
+}
+
+fn pack_store(machine: &mut impl Host, layout: &Layout, lock: Locked) -> Result<(), StoreError> {
+    let mut store = open(machine, layout);
+    store.prepare_to_pack(lock)?;
+    if lock == Locked::Held {
+        store.remove_no_objects()?;
+    }
+    store.pack(lock)?;
+    Ok(())
+}
+
+fn weigh(machine: &mut impl Host, layout: &Layout) -> Option<Packed> {
+    match open(machine, layout).weight() {
+        Ok(now) => Some(now),
+        Err(error) => {
+            failed_to_pack(machine, layout, &error);
+            None
+        }
+    }
+}
+
+fn failed_to_pack(machine: &mut impl Host, layout: &Layout, error: &StoreError) {
+    let entry = match error {
+        StoreError::Host(error) => Entry::of(PACK, error),
+        _ => Entry::new(PACK, Kind::Damaged),
+    };
+    note(machine, layout, &entry);
+}
+
+/// Whether the note was written. As for `tried`, a drain whose announcement is
+/// no longer there must give way at once (D85).
+fn record(
+    machine: &mut impl Host,
+    layout: &Layout,
+    announced: Option<&str>,
+    weight: Packed,
+) -> Result<bool, Stopped> {
+    let path = format!("{}/state/packed", layout.register());
+    let entry = match weight.encode() {
+        Some(bytes) => match replace(machine, announced, &path, &bytes) {
+            Ok(()) => return Ok(true),
+            Err(error) if announced.is_some() && error.is_not_found() => {
+                return Err(Stopped::Host(PACK, error));
+            }
+            Err(error) => Entry::of(PACK, &error),
+        },
+        None => Entry::new(PACK, Kind::Limit),
+    };
+    note(machine, layout, &entry);
+    Ok(false)
 }
 
 /// Writes a line in the log about a panic, when this process was at work on a queue. It says nothing of the panic, whose

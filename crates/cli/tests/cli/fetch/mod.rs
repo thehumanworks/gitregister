@@ -366,3 +366,51 @@ fn a_branch_with_the_name_of_the_ledger_is_no_ledger() {
     );
     assert_eq!(pair.records().len(), 1);
 }
+
+// REQ-STORE-007, D96 point 10. Both receiving commands go through the same
+// transport. Every fetch into the store tidies before Git is allowed to write.
+// model: Store.ACommandFailsForAReason, Store.RefsNameWhatIsThere
+#[test]
+fn a_fetch_beside_an_empty_file_gets_through() {
+    use crate::processes::gits;
+    use crate::sync::Two;
+    for program in gits() {
+        for command in ["fetch", "sync"] {
+            let two = Two::sharing("ledger", program.clone());
+            two.a.did("codex:1", "first", 1, "HEAD");
+            two.sync(&two.a, &[], 0);
+            let read = git(&two.remote, &["rev-parse", &format!("{LEDGER_REF}:format")]);
+            let id = read.trim();
+            let store = two.b.store();
+            let empty = format!("{store}/objects/{}/{}", &id[..2], &id[2..]);
+            crate::write(&empty, b"");
+            let stale = format!("{store}/{LEDGER_REF}.lock");
+            crate::write(&stale, b"");
+            // Without locks all fixed names stay, and a lock in the way stops the fetch.
+            let mut no_lock = two.machine(&two.b);
+            no_lock.without_locks = true;
+            let ran = run_on(&[command, "origin"], &mut no_lock);
+            assert_eq!(ran.status, 2, "{}{}", ran.out, ran.err);
+            assert!(format!("{}{}", ran.out, ran.err).contains("repair --nothing-running"));
+            assert!(
+                no_lock.git.iter().all(|cmd| !cmd.contains(" fetch ")),
+                "{:?}",
+                no_lock.git
+            );
+            assert_eq!(fs::metadata(&empty).unwrap().len(), 0);
+            assert!(fs::exists(&stale).unwrap());
+            let mut machine = two.machine(&two.b);
+            let check = empty.clone();
+            machine.before_git = Some(Box::new(move |args| {
+                if args.contains(&"fetch") {
+                    assert!(!fs::exists(&check).unwrap() && !fs::exists(&stale).unwrap());
+                }
+            }));
+            let ran = run_on(&[command, "origin"], &mut machine);
+            assert_eq!(ran.status, 0, "{}{}", ran.out, ran.err);
+            assert!(machine.git.iter().any(|cmd| cmd.contains(" fetch ")));
+            assert_eq!(git(&store, &["cat-file", "-t", id]).trim(), "blob");
+            assert_eq!(two.b.run(&["verify", "--full"]).status, 0);
+        }
+    }
+}

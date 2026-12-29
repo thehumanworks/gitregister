@@ -4,6 +4,7 @@ mod antigravity;
 pub mod commits;
 mod counted;
 mod damaged;
+pub(crate) mod due;
 pub mod ends;
 pub mod excluded_since;
 mod families;

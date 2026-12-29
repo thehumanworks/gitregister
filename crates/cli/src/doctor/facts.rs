@@ -7,8 +7,8 @@ use std::collections::BTreeSet;
 
 use register_core::sync::sign::{Required, SETTINGS, Settings};
 use register_host::{
-    BadPacks, EntryKind, GitVersion, Holds, Host, HostError, Layout, Limits, Locked, ObjectFormat,
-    Repo, Store, StoreError, Unread,
+    BadPacks, EntryKind, GitVersion, Holds, Host, HostError, Layout, Limits, Locked, Repo, Store,
+    StoreError, Unread,
 };
 
 use super::checks::{
@@ -17,7 +17,7 @@ use super::checks::{
 use super::hooks::Hooks;
 use crate::config::entries;
 use crate::machine::Machine;
-use crate::place::{StoreState, in_the_way, list, store_state, there};
+use crate::place::{StoreState, in_the_way, store_state, there};
 use crate::sync::settings::last_with_place;
 
 /// Everything that is looked at.
@@ -51,7 +51,7 @@ struct Content {
     leftovers: Result<Left, StoreError>,
     /// The paths in the store of the files of single objects in which Git finds no object.
     damaged: Result<Vec<String>, StoreError>,
-    loose: Result<usize, HostError>,
+    due: Result<bool, StoreError>,
     /// What cannot be read of all that the refs need, which is asked by reading all of it. None when that cannot be told, and then
     /// other checks say why.
     unread: Option<Unread>,
@@ -113,7 +113,7 @@ impl Facts {
                             program,
                         ),
                         checks::objects(
-                            &content.loose,
+                            &content.due,
                             content.unread.as_ref(),
                             &content.packs,
                             layout,
@@ -143,8 +143,11 @@ impl Facts {
             checks.extend(inside.remotes.checks(&inside.hooks, program));
             if let Some(content) = &inside.content {
                 for remote in &content.merges {
-                    let found = format!("the merge was cut short for {}",remote.as_str());
-                    checks.push(check(("merge",checks::warn(found,format!("{program} repair")))));
+                    let found = format!("the merge was cut short for {}", remote.as_str());
+                    checks.push(check((
+                        "merge",
+                        checks::warn(found, format!("{program} repair")),
+                    )));
                 }
             }
         }
@@ -192,11 +195,11 @@ fn inside(host: &mut impl Machine, layout: &Layout, program: &str) -> Inside {
         Content {
             leftovers: leftovers(host, layout, &lock, &lost),
             damaged: damaged(host, layout, &lock),
-            loose: loose(host, layout),
+            due: due(host, layout),
             unread,
             packs,
             ledger: ledger(host, layout),
-            merges: crate::sync::merges::pending(host,layout).unwrap_or_default(),
+            merges: crate::sync::merges::pending(host, layout).unwrap_or_default(),
         }
     });
     if let (
@@ -349,23 +352,10 @@ fn unread<H: Host>(host: &mut H, layout: &Layout) -> Result<Unread, StoreError> 
     }
 }
 
-fn loose(host: &mut impl Host, layout: &Layout) -> Result<usize, HostError> {
-    let format: ObjectFormat = layout.object_format;
-    let one = format!("{}/objects/17", layout.store());
-    files(host, &one, |name| checks::is_loose_object(name, format))
-}
-
-/// How many files in a directory have a name that counts.
-fn files(
-    host: &mut impl Host,
-    path: &str,
-    counts: impl Fn(&str) -> bool,
-) -> Result<usize, HostError> {
-    let entries = list(host, path)?
-        .into_iter()
-        .flat_map(|listing| listing.entries);
-    let files = entries.filter(|entry| entry.kind == EntryKind::File && counts(&entry.name));
-    Ok(files.count())
+/// The same question as a detached drain asks before packing (D102).
+fn due(host: &mut impl Host, layout: &Layout) -> Result<bool, StoreError> {
+    let now = Store::new(host, layout, Limits::default()).weight()?;
+    Ok(now.is_due(crate::drain::packed(host, layout)))
 }
 
 /// Reads the top of the ledger. True when there is one.

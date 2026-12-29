@@ -471,7 +471,7 @@ fn a_check_starts_the_same_for_any_number_of_commits() {
 // The size of the register does not matter.
 #[test]
 fn a_drain_starts_the_same_for_any_register() {
-    const WRITTEN: [&str; 4] = ["fast-import", "diff-tree", "update-ref", "gc"];
+    const WRITTEN: [&str; 4] = ["fast-import", "diff-tree", "update-ref", "count-objects"];
     let session = claude(CLAUDE_ID);
     let marker = [("claude-code", Some(CLAUDE_ID))];
     let expected = [linked_by(session.clone(), "agent", &["env:claude-code"])];

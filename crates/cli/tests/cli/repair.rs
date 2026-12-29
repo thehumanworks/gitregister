@@ -1103,7 +1103,12 @@ fn a_damaged_single_copy_costs_no_pack() {
             let host = Counted::new(&planted.fixture, &program).host();
             let mut machine = Disturbed::on(host);
             let ran = run_on(arguments, &mut machine);
-            let done = "removed 1 damaged file; made the index of 1 pack that had none";
+            // D102: the zero-byte case goes as a leftover before Git is asked.
+            let done = if content.is_empty() {
+                "removed 1 unfinished file; made the index of 1 pack that had none"
+            } else {
+                "removed 1 damaged file; made the index of 1 pack that had none"
+            };
             assert_eq!(says(&ran, "leftovers"), done, "{}", ran.out);
             assert_eq!(says(&ran, "sessions"), "all valid", "{}", ran.out);
             assert_eq!(ran.status, 0, "{}", ran.out);
@@ -2504,7 +2509,16 @@ fn an_empty_file_is_gone_before_repair_writes() {
                 let done = "completed 1 capture, which had no entry in the ledger";
                 assert_eq!(says(&ran, "captures"), done);
                 let removed = says(&ran, "leftovers");
-                assert_eq!(removed, "removed 1 damaged file", "{}", ran.out);
+                assert_eq!(
+                    removed,
+                    if way == Harm::Empty {
+                        "removed 1 unfinished file"
+                    } else {
+                        "removed 1 damaged file"
+                    },
+                    "{}",
+                    ran.out
+                );
                 assert!(ledger_paths(&planted.store).contains(&half.path().to_string()));
             }
         }
@@ -2530,7 +2544,16 @@ fn a_file_that_is_no_object_goes_before_the_gc() {
                 let what = format!("{way:?}, needed: {is_needed}");
                 let ran = is_whole_after_one(&planted, &program, &what);
                 let removed = says(&ran, "leftovers");
-                assert_eq!(removed, "removed 1 damaged file", "{what}: {}", ran.out);
+                assert_eq!(
+                    removed,
+                    if way == Harm::Empty {
+                        "removed 1 unfinished file"
+                    } else {
+                        "removed 1 damaged file"
+                    },
+                    "{what}: {}",
+                    ran.out
+                );
                 assert!(!fs::exists(&path).unwrap(), "{what}");
             }
         }
@@ -2639,6 +2662,7 @@ fn a_damaged_pack_beside_whole_copies_loses_nothing() {
 // model: Store.RefsNameWhatIsThere, Store.WhatIsNeededIsNeverDeleted
 #[test]
 fn a_kept_pack_costs_no_whole_copy() {
+    whole_after_a_drain(true);
     for program in gits() {
         let twice = Twice::new(Planted::new("sha1"), Second::Kept);
         for object in 0..twice.objects.len() {
@@ -2657,6 +2681,7 @@ fn the_gc_of_a_drain_reads_what_a_kept_pack_has_too() {
     let transcript = fixture.place("p/s.jsonl", CLAUDE);
     fixture.stop(1, &claude(CLAUDE_ID), &transcript);
     let mut machine = Disturbed::new(&fixture.code);
+    crate::drain::due::due(&mut machine);
     fixture.drain_with(&mut machine);
     let packs = machine
         .git
@@ -2969,4 +2994,37 @@ fn a_file_that_cannot_be_opened_stays_and_is_named() {
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
     planted.fixture.wait_for_lock();
     repairs(&planted.fixture, &["repair"]);
+}
+
+/// The same failure as in a_kept_pack_costs_no_whole_copy for the
+/// detached drain. In the original --auto form, even a plain pack cost
+/// the last copy. The damaged object is needed, and only whole loose.
+pub(crate) fn whole_after_a_drain(kept: bool) {
+    for program in gits() {
+        let second = if kept { Second::Kept } else { Second::Pack };
+        let twice = Twice::new(Planted::new("sha1"), second);
+        let object = twice
+            .objects
+            .iter()
+            .position(|(id, _)| id == twice.planted.head.as_str())
+            .unwrap();
+        twice.harm_in_pack(object);
+        let fixture = &twice.planted.fixture;
+        let transcript = fixture.place("p/s.jsonl", CLAUDE);
+        fixture.stop(1, &claude(CLAUDE_ID), &transcript);
+        let mut machine = Disturbed::on(Counted::new(fixture, &program).host());
+        crate::drain::due::due(&mut machine);
+        fixture.drain_with(&mut machine);
+        assert!(
+            machine
+                .git
+                .iter()
+                .any(|cmd| cmd.contains(" gc ") && !cmd.contains("--auto")),
+            "{:?}",
+            machine.git
+        );
+        assert!(twice.has_whole(object), "{program:?}, kept {kept}");
+        assert_eq!(fixture.stored(&claude(CLAUDE_ID)), [CLAUDE]);
+        assert_eq!(twice.planted.verify().status, 0);
+    }
 }
