@@ -13,6 +13,7 @@ REQS: REQ-CAPTURE-009, REQ-LINK-008, REQ-NFR-004
 
 - The design check is recorded in the section “For packet M3-24” of `docs/plan/reports/MODEL-drain.md`. This implementation used that exact TLA+ patch.
 - Mutation in an isolated copy, `TLA_WORKERS=1 scripts/qa/tla.sh one .work/_scratch/M3-24/Drain.tla Before.cfg`. With `first-is-news` removed in the FirstStart and FirstNamed scenarios, TLC failed `NoLinkIsLate` on FirstStart in 18 states, after 126 distinct states and 72 seconds.
+- The first positive replay hit its 30-minute limit during exploration. Repeating all thirteen first-event scenarios with the final temporal check, `tlc -workers 1 -lncheck final -metadir "$work/meta" -config First.cfg Drain.tla`, finished in 24 min 34 s with no errors. TLC generated 44,675 states, found 18,255 distinct states, reached depth 52 and completed all three temporal branches.
 - Added `the_first_event_of_an_imported_session_is_news_once` and `first_event_after_an_import`. Both check the cost of the next drain.
 - Pinned rustfmt ran on the changed Rust modules. `git diff --check` passed.
 
@@ -22,7 +23,7 @@ None. The lead approved the two small changes outside the original file list to 
 
 ## Not done / known gaps
 
-The fresh one-worker replay of all thirteen first-event scenarios is running separately. The expanded gate and the Rust regressions, including a failing run on the old Rust code, await the integrated tools. The kill window after a marker's state write and before updating `tried` is the known limit from the model report.
+The expanded gate and the Rust regressions, including a failing run on the old Rust code, await the integrated tools. The kill window after a marker's state write and before updating `tried` is the known limit from the model report.
 
 ## Out-of-scope observations
 
