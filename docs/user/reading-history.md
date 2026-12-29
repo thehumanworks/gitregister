@@ -19,6 +19,8 @@ Use `git register log --agent-only` to narrow a long history. Inspect a commit w
 
 A replacement ref or an entry in `.git/info/grafts` can make ordinary Git show a different parent for a commit. Gitregister follows the original history so that the same commit has the same parents in another clone. It includes changes to submodule commits even if your Git configuration hides them.
 
+Large commit messages can make Git itself use substantial memory while resolving a range. A measurement that includes child processes can report Git's peak. For example, with 40 commits whose first paragraphs were 4 MB each, Git 2.56.1 used about 212 MB to resolve `HEAD~39..HEAD`. Gitregister used about 14 MB in the [same trial](../plan/tasks/M7-5-hardening.md) (item 105).
+
 `blame` associates each line with its commit and sessions. `why` looks for the tool call and prompt behind a line. The example has a prompt but no recorded edit, so the line has no explanation. Treat a candidate as a lead. A shared commit or a matching file is insufficient to prove authorship.
 
 `exact` means a writing call contains the text. A tool can include the old text as well as the new, put the contents of a moved file under the old name, or include a shorter line inside a longer one. Check the patch before relying on the match. When a line and its neighbours give too little text, `why` can stop before opening the transcript. That answer tells you nothing about the condition of the transcript.
@@ -53,9 +55,25 @@ $ git register forge -h | head -n 1
 Usage: git register forge <what> [<target>] [<options>]
 ```
 
-Use `git register forge sync main..HEAD --dry-run` to look for commits produced by a merged request. Even a dry run can ask the forge. Fetch collaborators’ links first. Review `git register forge comment 42 --dry-run` before omitting `--dry-run` to publish a comment. The comment can disclose session identifiers and commit associations. See the [GitHub](../ci/github-actions.yml) and [GitLab](../ci/gitlab-ci.yml) examples for job permissions and serialization.
+Fetch collaborators’ links first. Run `git register forge sync main..HEAD --dry-run` to preview links through merged requests. A dry run asks the same questions of the forge as a write. Both handle waiting hook events first, which can record local links. A dry run adds no request links.
 
-Making a session private does not edit earlier comments. Update the comment on **each** affected pull or merge request separately. Use its number in the preview, inspect the proposed changes and then run the command for that request. Gitregister has no list of all the requests that mention a session.
+The command skips commits that already have a link. It derives links from the request’s recorded commits when the forge identifies a merge or squash. It reports missing or incomplete evidence and leaves withdrawn pairs alone. For a rebase it can attribute the last commit from the last commit of the request. Check the others with `git register resolve`.
+
+For a private host use `git config --local register.origin.forge gitlab` or `github` with the right remote and product. A remote-specific setting wins over `register.forge`. Within a key the repository setting comes last and can override a user-level `none`. Only repository settings can select a product. Check the destination before giving a client access to that host.
+
+### What a comment shares
+
+Preview with `git register forge comment 42 --dry-run`. This reads the request and comments. Omitting `--dry-run` can create or replace the posting account’s comment and delete duplicates. The account needs permission to read, write and delete its comments. A missing permission can look like a missing comment. See the [GitHub](../ci/github-actions.yml) and [GitLab](../ci/gitlab-ci.yml) examples for job permissions and how to run one job at a time per request.
+
+The preview shows exactly what would be posted.
+
+- Each row names a commit and the sessions associated with it. The comment distinguishes a recorded link from a session mentioned only in a commit message.
+- A session can show its provider, model, session and capture identifiers, link kind and time, capture state and commands to inspect it. A session held back here can still show its identifier under a commit. Titles, prompts and transcript text stay out.
+- Hidden lines identify the comment and carry the format, fingerprints of the commit list and text, and a record count. Records of a newer format can inflate that count even for a held session. A clone with a lower count may leave the comment alone. Update Gitregister before retrying.
+
+Making a session private does not edit earlier comments. Run the preview and then the update from that clone for **each affected request**. Gitregister has no list of all of them. The update removes details it can establish were local to this clone. Previously shared details can stay. Check any comment IDs reported and delete the affected comments on the forge if necessary. Earlier versions may remain in edit history or copies.
+
+Another clone with the session can still post the provider and model. Even under one account, two clones with different private marks can leave the last writer’s text. Agree on one posting clone before turning on a pipeline.
 
 ## Read locally in a browser
 
