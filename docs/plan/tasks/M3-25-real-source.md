@@ -29,6 +29,11 @@ interruption and one failed file operation. Check `AmendHasWitness`,
 `OnlyAmendOrigin` and `EveryAmendDecided` before implementation. Demonstrate
 the original fault by allowing the witness to retire too early.
 
+`drain/SourceBatches.tla` adds a rebase with other work, two prior
+failures and an amend on the other side of the round limit. Check both
+orders and the case where the pair is now together but other files
+are still waiting for room.
+
 ## Files
 
 Core and CLI drain code and tests, the companion model, its registry and
@@ -43,6 +48,9 @@ the associated decisions and reports. No new on-disk format.
 3. Check the recovered state for the other four seeds in the trial.
    A failed plan charges attempted writes at most once in a drain. Work
    held for later is free. Retain the existing generated property.
+4. With 10,000 pairs admitted, a third failure on one side of the cut
+   must never remove the proof before the other side can join the
+   decision. Exercise both orders and check that unrelated work settles.
 
 ## Out of scope
 

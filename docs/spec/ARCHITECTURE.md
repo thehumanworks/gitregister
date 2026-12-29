@@ -368,6 +368,14 @@ amend before its witness. A failure to move the amend leaves both in
 the live queue. As with other chains, restoring several files in a
 repair takes separate operations.
 
+A rebase can also contain other pairs whose writes fail. The third
+failure of any member can move the whole known chain aside. If the
+round limit leaves the amend or its source outside, let the affected
+chain wait before attempting a write. Preserve its failure counts. The
+waiting files give up their places so that the next round can admit
+the remaining files. Apply this in either order. Earlier observations
+of overflow cannot keep a complete final batch waiting.
+
 Patch equivalence maps a patch ID to a set of commits, never to one. Git's stable patch ID ignores whitespace, so two different changes can share an ID; results are shown as candidates and never satisfy a policy (REQ-LINEAGE-003).
 
 ### 5.5 Sync

@@ -32,6 +32,7 @@ full verification/models/drain/Drain.tla Drain.ends.cfg 236000 TypeOK ADrainEnds
 full verification/models/drain/Drain.tla Drain.full.cfg 4718000 TypeOK OneWriter NoEventIsLost NoEventLeavesUnfolded NoLinkIsOverlooked NothingIsWrittenTwice AnEntryHasItsSnapshot NoLinkWithoutItsSession OnlyFailuresCount AHookNeverWaits AnAnswerSaysWhatItLacks QuietQueueIsDecided ADrainIsBounded NoCommitFailsForAnother
 fast verification/models/drain/Squash.tla Squash.cfg 203 TypeOK OnlyRealOrigins EveryOriginArrives
 fast verification/models/drain/RealSource.tla RealSource.cfg 378 TypeOK AmendHasWitness OnlyAmendOrigin EveryAmendDecided
+fast verification/models/drain/SourceBatches.tla SourceBatches.cfg 4286 TypeOK OnlyJointAttempts KeepTheCount OnlyRealOrigin EveryBatchDrains
 fast verification/models/drain/SessionEvidence.tla SessionEvidence.cfg 144 TypeOK OnlyKnownChildEnds OnlyDirectEvidence NoAdditionalScope EveryCaseIsDecided
 fast verification/models/drain/Watching.tla Watching.cfg 4226 TypeOK RetryCountStays NoPrivateEvidence OnlyConsidered NoRepeat NoLostMarker UnknownStays GrowthIsHeard
 fast verification/models/drain/Workspaces.tla Workspaces.cfg 215 TypeOK OnlyWholeEvents NoExcludedCapture OtherRepositoryStillGetsItsEvent EveryPublishedEventSettles

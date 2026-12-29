@@ -1509,3 +1509,10 @@ to make the same decision again.
 The companion to `Squash`, `RealSource`, checks the live queue through
 an interrupted retirement and a complete replay. It makes no claim of
 atomicity for moving or restoring several failed files.
+
+A second trial filled the 10,000-pair round after two failed writes.
+The rebase also contained a pair that needed a write. Its last try
+could move the proof to `failed/` before the amend had a place.
+`SourceBatches` checks both orders. Defer the connected work before
+spending a try. A waiting event frees its place on the next look. It
+does not force an unrelated event to wait for the whole queue to fit.
