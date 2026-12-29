@@ -199,7 +199,7 @@ fn a_scrub_brings_nothing_of_a_purged_session_back() {
         machine.before_push = Some(Box::new(move || {
             pushes += 1;
             if pushes == gap {
-                let result = run_on(&["purge", KEY], Disturbed::new(&code));
+                let result = run_on(&["purge", KEY], &mut Disturbed::new(&code));
                 assert_eq!(result.status, 0, "{result:?}");
             }
         }));
@@ -234,7 +234,7 @@ fn a_missing_snapshot_is_checked_after_the_fetch() {
                 if change == "ref" {
                     git(&remote, &["update-ref", "-d", &session_name(KEY)]);
                 } else {
-                    let result = run_on(&["purge", KEY], Disturbed::new(&code));
+                    let result = run_on(&["purge", KEY], &mut Disturbed::new(&code));
                     assert_eq!(result.status, 0, "{result:?}");
                     git(&remote, &["update-ref", &session_name(KEY), &old]);
                 }
