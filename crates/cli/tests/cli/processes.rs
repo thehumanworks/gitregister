@@ -635,3 +635,38 @@ fn a_waiting_git_hook_stops_when_its_test_goes_away() {
         assert_eq!(status.code(), Some(1));
     }
 }
+
+// REQ-NFR-009. A test can disappear while push --porcelain is waiting for the
+// post-receive hook. Neither the hook nor the push should need a release file.
+#[test]
+fn a_push_is_reaped_when_the_hook_loses_its_test() {
+    for program in gits() {
+        let two = crate::sync::Two::new(program);
+        let a = &two.a;
+        let wait = a.dir.at("wait");
+        let seen = a.dir.at("seen");
+        fs::create_dir(&wait).unwrap();
+        let pause = hook_waits(&format!("{wait}/ready"));
+        two.hook("post-receive", &format!("echo $$ > '{seen}'\n{pause}"));
+        let mut command = Command::new(&two.git);
+        command
+            .args(["push", "--porcelain", "origin", "HEAD:refs/register/ledger"])
+            .current_dir(&a.code)
+            .env_clear()
+            .envs(plain_env(std::path::Path::new("/dev/null")))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let mut child = Running::start(&mut command);
+        until("the hook to start", || {
+            assert!(child.try_wait().unwrap().is_none());
+            fs::read_to_string(&seen).is_ok_and(|text| text.ends_with('\n'))
+        });
+        let pid = fs::read_to_string(&seen).unwrap();
+        fs::remove_dir(&wait).unwrap();
+        until("the push to finish", || child.try_wait().unwrap().is_some());
+        // post-receive cannot reject an accepted update.
+        assert!(child.wait().unwrap().success());
+        wait_until_gone("the hook to finish", "0", &[pid.trim()]);
+    }
+}
