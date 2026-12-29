@@ -20,9 +20,38 @@ A second preview trial on Git 2.56.1 interposed a local `git register link` just
 
 `tests/cli/sync/ledger.rs` checks the new read count and the unchanged ref checks, the full read without locks and both local writers, including the lost first push. Restoring the old read should fail `a_one_link_sync_reads_the_same_local_ledger_once`. Reusing a mismatching commit should fail `a_link_added_during_a_push_requires_another_read_even_on_retry`.
 
+### Integrated command trial
+
+The executable built from `dd33fbf` includes the change in `7d419cd`.
+Each comparison starts with copies of the same local store and bare
+remote. In the one-commit case, both programs gave the same JSON for
+each Git after excluding the new ledger commit ID. Both kept the local
+commit, advanced the expected remote parent, published the same two
+records and passed the structure and history checks in `verify --full`.
+
+| Workload | Git | Git calls before → after | Full local reads | Full remote reads |
+|---|---|---:|---:|---:|
+| One commit | 2.56.1 | 42 → 40 | 2 → 1 | 1 → 1 |
+| One commit | 2.34.8 | 45 → 42 | 2 → 1 | 1 → 1 |
+| 1,000 links plus one | 2.56.1 | 42 → 40 | 2 → 1 | 1 → 1 |
+
+In the larger case both programs published the same tree and changed
+exactly the path returned in `records.paths`. The two path comparisons
+and eleven ref listings remained. Both verified 1,003 records, twelve
+ledger commits and two transcripts. Signing was off. The workload is
+deliberately one where publishing the whole local tree would be wrong.
+
+The before binary is the integrated preview (SHA-256
+`e547e331d83fed0950793076057108d5853b82d306461c05b3e8983f5f4c7c25`).
+The after binary is `87afff4b2f2464035a689f4fa95f6b6b292ae79a3c8d2bd53438304180698a4d`.
+There are other changes between them. Count the full reads separately
+from total calls to isolate this effect.
+
 ## Not done / known gaps
 
-The above measurements are the initial trace. Candidate counts and integrated gate results are pending. The small trial checks process counts and results. It does not measure the 100,000-link fixture or establish a timing bound.
+These loaded-host trials establish call counts and results. The
+100,000-link workload and quiet-host timings are separate evidence.
+See the [integration checklist](../COMPLETION.md) for gate results.
 
 ## Needs a decision
 
