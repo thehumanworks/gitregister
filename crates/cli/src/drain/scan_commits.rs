@@ -157,7 +157,10 @@ impl Round<'_> {
         let base = head.clone().map_err(|_| of_git())?;
         let mut did = Did::default();
         let cases = self.cases(machine, layout, &mut did, program)?;
-        let states = opened(machine, layout, program)?;
+        let captured = self.captures.sessions.iter();
+        let excluded = captured.filter(|(_, what)| **what == What::Excluded);
+        let mut excluded: BTreeSet<SessionKey> = excluded.map(|(one, _)| one.clone()).collect();
+        let states = opened(machine, layout, program, &mut excluded)?;
         let worktrees = around.worktrees.iter();
         let worktrees: Vec<AbsolutePath> = worktrees
             .filter_map(|path| AbsolutePath::new(path))
@@ -171,9 +174,6 @@ impl Round<'_> {
             cases.iter().map(|case| open_at(&case.commit)).collect();
         let named = cases.iter().map(|case| case.commit.markers.sessions());
         let named: Vec<Vec<SessionKey>> = named.collect();
-        let captured = self.captures.sessions.iter();
-        let excluded = captured.filter(|(_, what)| **what == What::Excluded);
-        let mut excluded: BTreeSet<SessionKey> = excluded.map(|(one, _)| one.clone()).collect();
 
         let mut store = open(machine, layout);
         let refs = store.session_refs().map_err(of_store)?;
@@ -211,6 +211,7 @@ impl Round<'_> {
         let mut facts: BTreeMap<SessionKey, SessionFacts> = BTreeMap::new();
         if lock.is_none() {
             facts.extend(self.captures.planned.facts.clone());
+            facts.retain(|session, _| !excluded.contains(session));
         }
         for session in wanted {
             if facts.contains_key(&session) {
@@ -384,11 +385,12 @@ fn can_be_in(state: &ledger::SessionState, at: Time) -> bool {
     bodies.any(|body| can_be_of(body.started(), Some(body.ended()), at))
 }
 
-/// The sessions that are open by their state files.
+/// The open sessions. Also exclude incomplete workspace sets, even for closed sessions whose files are gone (D107).
 fn opened(
     machine: &mut impl Machine,
     layout: &Layout,
     program: &str,
+    excluded: &mut BTreeSet<SessionKey>,
 ) -> Result<BTreeMap<SessionKey, SessionState>, String> {
     let unknown = || {
         format!(
@@ -400,6 +402,9 @@ fn opened(
     let mut open = BTreeMap::new();
     for found in states(machine, layout, ids).into_values() {
         match found {
+            Found::Bytes(Ok(Parsed::Known(state))) if state.workspaces_missing() => {
+                excluded.insert(state.session().clone());
+            }
             Found::Bytes(Ok(Parsed::Known(state))) if state.is_open() => {
                 open.insert(state.session().clone(), state);
             }

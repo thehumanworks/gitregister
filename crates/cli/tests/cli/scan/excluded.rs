@@ -2,14 +2,16 @@
 
 use std::fs;
 
-use register_core::event::Phase;
+use register_core::drain::{Parsed, SessionState};
+use register_core::event::{Body, Phase};
+use register_core::ids::SessionKey;
 
 use super::number;
-use crate::antigravity::conversation;
+use crate::antigravity::{ID, conversation};
 use crate::drain::commits::{BEGIN, link, made};
 use crate::drain::excluded_since::{place_of, said, talked};
 use crate::drain::waiting::at;
-use crate::drain::{CODEX, CODEX_ID, codex, name, spoke};
+use crate::drain::{CODEX, CODEX_ID, absolute, codex, name, spoke};
 use crate::{Fixture, run_on, write};
 
 // REQ-PRIV-004, REQ-LINK-008: a session was recorded and linked before somebody excluded a file of it. Whatever became of its
@@ -168,4 +170,107 @@ fn the_directories_of_the_state_count_for_the_exclusion() {
         let expected = Vec::from_iter((!is_excluded).then_some(expected));
         assert_eq!(fixture.links(&commit), expected);
     }
+}
+
+/// The repository itself was the first directory. Eight groups of eight more leave out the last, private one.
+fn overflow(fixture: &Fixture, session: &SessionKey, phase: Phase) {
+    let path = place_of(fixture);
+    fs::remove_file(&path).unwrap();
+    let mut dirs: Vec<String> = (0..63)
+        .map(|n| format!("{}/{n:02}", fixture.code))
+        .collect();
+    dirs.push(format!("{}/private", fixture.code));
+    for (n, group) in (4..).zip(dirs.chunks(8)) {
+        for cwd in group {
+            fs::create_dir_all(cwd).unwrap();
+        }
+        let Body::Session(mut event) = spoke(&group[0], BEGIN + 9300, Phase::Stop, session, &path)
+        else {
+            panic!("session")
+        };
+        event.also = group[1..].iter().map(|cwd| absolute(cwd)).collect();
+        fixture.queue(n, Body::Session(event));
+    }
+    if phase == Phase::End {
+        fixture.queue(
+            12,
+            spoke(&fixture.code, BEGIN + 9301, phase, session, &path),
+        );
+    }
+    fixture.drain_with(&mut at(fixture, 9400));
+    assert!(fixture.queued().is_empty());
+    let file = format!(
+        "{}/state/sessions/{}",
+        fixture.register(),
+        session.id().as_str()
+    );
+    let Parsed::Known(state) = SessionState::parse(&fs::read(file).unwrap()).unwrap() else {
+        panic!("session state")
+    };
+    assert!(state.workspaces_missing());
+    assert!(
+        !state
+            .directories()
+            .any(|cwd| cwd.as_str().ends_with("/private"))
+    );
+}
+
+// REQ-PRIV-004, REQ-LINK-008 (D107): a relative edit can be excluded in a forgotten workspace. Even an
+// absolute edit in the saved facts cannot link another commit. The earlier link stays.
+#[test]
+fn a_scan_cannot_reuse_facts_after_workspace_overflow() {
+    for phase in [Phase::End, Phase::Stop] {
+        let fixture = Fixture::with_store("sha1");
+        fixture.begun_at(0);
+        let last = r#"Done.","tool_calls":[{"name":"edit_file","args":{"Path":"x"}}],"n":""#;
+        let text = conversation(&format!("{}/y", fixture.code), last);
+        let session = said(&fixture, &text.replace("2026-12-01", "2026-11-03"), "");
+        let first = fixture.commit(9200, &["other"]);
+        let markers = [("antigravity", Some(ID))];
+        fixture.queue(3, made(&fixture.code, 9200, &first, &markers));
+        fixture.drain_with(&mut at(&fixture, 9250));
+        let old = fixture.links_at(&first, 9250);
+        assert_eq!(old, [link(session.clone(), "agent", &["env:antigravity"])]);
+        if phase == Phase::End {
+            fixture.configure("register.exclude", "private");
+        }
+        overflow(&fixture, &session, phase);
+        let later = fixture.commit(9500, &["y"]);
+        for more in [&["--dry-run"][..], &[]] {
+            let document = fixture.scanned(more);
+            assert_eq!(number(&document, "commits.looked"), 2);
+            assert_eq!(number(&document, "links"), 0, "{phase:?} {more:?}");
+        }
+        assert!(fixture.links(&later).is_empty());
+        assert_eq!(fixture.links(&first), old);
+    }
+}
+
+// REQ-PRIV-004, REQ-LINK-008 (D107): a marker on a commit left waiting for another session cannot
+// revive a conversation whose workspaces no longer fit.
+#[test]
+fn a_scan_cannot_link_by_marker_after_workspace_overflow() {
+    let fixture = Fixture::with_store("sha1");
+    fixture.begun_at(0);
+    let session = talked(&fixture, "x", "");
+    overflow(&fixture, &session, Phase::End);
+    let idle = codex(CODEX_ID);
+    let begun = fixture.place("c/idle.jsonl", "");
+    let said = spoke(&fixture.code, BEGIN + 9490, Phase::Start, &idle, &begun);
+    fixture.queue(13, said);
+    let later = fixture.commit(9500, &["other"]);
+    let markers = [("antigravity", Some(ID))];
+    fixture.queue(14, made(&fixture.code, 9500, &later, &markers));
+    fixture.drain_with(&mut at(&fixture, 9510));
+    assert_eq!(fixture.queued(), [name(14)]);
+    for more in [&["--dry-run"][..], &[]] {
+        let mut machine = at(&fixture, 9600);
+        machine.drains = true;
+        let ran = run_on(&[&["scan", "--json"][..], more].concat(), &mut machine);
+        assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{}", ran.out);
+        let document = ran.json();
+        assert_eq!(number(&document, "commits.looked"), 1);
+        assert_eq!(number(&document, "links"), 0, "{more:?}");
+    }
+    assert!(fixture.links_at(&later, 9601).is_empty());
 }
