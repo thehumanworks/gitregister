@@ -15,14 +15,14 @@ release. The [product requirements](../spec/PRODUCT.md) and
 | [x] | M1, STORE, LEDGER, LINK, REDACT. Data contracts | Kernel and core, [format vectors](../spec/vectors/), [perimeter](../../verification/perimeter.toml). New event and watch vectors accompany D107 and D108. |
 | [x] | M2, local product and repair. Recover a cut capture, keep the only copy through maintenance | [M2-9](reports/M2-9-store-beside-git.md) `19f424f`, [M2-10](reports/M2-10-session-refs-first.md) `932573c`, [doctor and repair](reports/M7-5g-doctor-repair.md) `dec2f34`. See D90, D96, D101 and D102. |
 | [x] | M3, CAPTURE, LINK, INST, LINEAGE. Hooks, scan and drain termination | Existing `2ca5b33` and `e697efc`, scan `4c6f1b4` and `5b46a8f`. [Real session history](../research/agent-hooks.md) is prior evidence for Claude Code and Codex. |
-| [x] | M3-21 through M3-24, queue order, durable news, crashes, packing and silent growth | `d8a49c0`, `4a43c21`, `82f86f5`, `74a9c5a`, `be38001`, `98cf851` and `d41f80e`. [Drain models](../../verification/models/drain/), [D104–D108](../spec/DECISIONS.md), [inference tests](reports/M7-5-106-107.md). |
+| [x] | M3-21 through M3-25, queue order, durable news, crashes, packing and silent growth | `d8a49c0`, `4a43c21`, `82f86f5`, `74a9c5a`, `be38001`, `98cf851` and `d41f80e`. [Drain models](../../verification/models/drain/), [D104–D109](../spec/DECISIONS.md), [inference tests](reports/M7-5-106-107.md). [Real sources across turns](reports/M3-25-real-source.md) and [models](reports/MODEL-real-source.md), `90a8cae`, `2d1ddc2` and `3089180`. |
 | [x] | M4, SYNC, PRIV, LEDGER. Two-clone sharing and withdrawal, signing, deletion and on-demand reads | Main already had M4-3, M4-4a, M4-5a, M4-6a, M4-7 and M4-9. Added [scrub](reports/M4-4b-scrub.md) `f418ee9`, [automatic sync](reports/M4-5b-auto-status.md) `c0d9138`, [lockless recovery](reports/M4-8-removal-without-locks.md) `0682544`, trust advice `3ff5bd2` and [deletion tests](../../tests/e2e/tests/deletion.rs) `f4233d6`. |
 | [x] | M5, QUERY, LINEAGE, FORGE. Reading, attribution, export, policy and collaboration | [History](../user/reading-history.md), `0266c92`, `5ec41d6`, `83137c0`, M5-8 and M5-10a on main. [Check](reports/M5-5-check.md) and [acceptance](../../tests/e2e/tests/check.rs) `f76bbcd`. [CI templates](reports/M5-10b-forge-ci.md) `a88d49b`. |
-| [x] | M6, SERVE and additional agent | [Local viewer tests](../../tests/e2e/tests/viewer.rs), [agent setup](../user/agents.md), Antigravity grouped dispatch `6d67bf7`. There is no live Antigravity run. |
+| [x] | M6, SERVE and additional agent | [Local viewer tests](../../tests/e2e/tests/viewer.rs), [agent setup](../user/agents.md), Antigravity grouped dispatch `6d67bf7` and [import after source removal](../../tests/e2e/tests/capture.rs) `a4d2e3c`. There is no live Antigravity run. |
 | [x] | M7-2, M7-3, M7-6, INST and TOOL. Manual pages, user guides, version and offline install paths | `aeb7961`, [install guide](../user/getting-started.md), [changelog](../../CHANGELOG.md), [release decisions](reports/M7-6-release.md). |
 | [x] | M7-4, NFR. Linux compatibility and lock inheritance | [Linux report](reports/M7-4-linux.md), `c21e7dc`. Earlier macOS evidence is dated separately. |
 | [x] | V-1 through V-3. Separate proofs and model checking | [Kani harnesses](../../verification/proofs/), [model catalogue](../../verification/models.txt). Unbounded K2 and K3 (VER-006) are a stretch goal. |
-| [ ] | M7-1, M7-7 and M7-8, NFR. Performance measurements and sync | [Performance fixture](../../tests/perf/) expanded in `7362e5d`. [Earlier measurements](../perf/REPORT.md). [One-link sync](reports/M7-8-sync-ledger.md) reuses a matching ledger under lock (`7d419cd`). The full-scale target needs independent measurement on an idle host. |
+| [ ] | M7-1, M7-7 and M7-8, NFR. Performance measurements and sync | [Performance fixture](../../tests/perf/) expanded in `7362e5d`. [Earlier measurements](../perf/REPORT.md). [One-link sync](reports/M7-8-sync-ledger.md) reuses a matching ledger under lock (`7d419cd`). On both Gits one-link sync read two full trees instead of three. The full-scale target needs measurement on an idle host. |
 | [x] | M7-5. Hardening and drain observations | [All 143 dispositions](reports/M7-5-closeout.md) distinguish fixes from measured costs, retained limits and host trials. [Drain report](reports/M7-5-drain.md) includes grouping, retries, waiting counts and memory cost. |
 
 ## Integration provenance
@@ -43,8 +43,19 @@ deletion suites. No other branch was changed.
   IDs, not test outcomes.
 - [x] `python3 -I scripts/qa/pipelines.py` exercised 28 job outcomes across
   two definitions. No hosted pipeline was started.
+- [x] The pinned dependencies, source, perimeter, traceability, shell lint,
+  pipeline examples, repository isolation, README checks, both Rust
+  format checks and `nixfmt --check flake.nix` passed on `3089180`.
+- [x] [D109](reports/MODEL-real-source.md) checked 378 and 4,286 distinct
+  states. Twelve negative controls failed as expected. [M3-25](reports/M3-25-real-source.md)
+  lists 14 focused core checks and two CLI checks. They use a focused
+  harness and do not replace the workspace run.
 - [ ] Integrated build, checks, suites and install.
-- [ ] [Synthetic two-clone demonstration](kit/demo/DEMO.md) with attribution, sharing, comment preview and purge.
+- [x] [Synthetic two-clone demonstration](kit/demo/DEMO.md) on `dd33fbf`
+  with both Git 2.34.8 and 2.56.1. Attribution, private refusal, explicit
+  consent, 14,998 matching redacted bytes, loopback viewer, offline comment
+  preview, purge and all three `git fsck` checks passed. This run predates
+  the additional M3-25 rewrite fixes.
 - [ ] Milestone checks, including `scripts/gate full` and `nix flake check`.
 - [ ] Independent review and disposition of any findings.
 - [ ] External checks. The [compatibility table](../user/compatibility.md)

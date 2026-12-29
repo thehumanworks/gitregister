@@ -64,6 +64,31 @@ The pre-watch CLI ran `init --no-agents` and `drain` against disposable local re
 
 For item 41 the first two commands had identical Git command sequences on each version. Beyond discovery they read configuration, looked up the ledger and session refs, checked objects and used rev-list and diff-tree. The older Git checked partial-clone configuration as well. There is no extra set of eleven in this current trace. The earlier audit recorded totals without its command-by-command trace. It is not possible to identify the exact eleven historical processes from that record. The repeated cost in item 42 does reproduce, including a read of the ledger format and batched metadata. This is the reason to compare the last files considered.
 
+### Integrated trial after D108
+
+Repeating the same synthetic Codex cases with `dd33fbf` gave the following
+calls, including the two for discovery. Each idle row ran four times. The
+counts held on all four. Growth changed only the file size. Its modification
+time was put back to the same value on every write.
+
+| Invocation | Git 2.56.1 | Git 2.34.8 | Queue after |
+| --- | ---: | ---: | --- |
+| Start and an empty file, first drain | 8 | 9 | Waiting, one watch |
+| Idle after that start | 2 | 2 | Waiting |
+| Growth after that start | 8 | 9 | Empty |
+| Idle after an earlier capture and truncation to zero | 2 | 2 | Waiting, one watch |
+| Growth after truncation | 18 | 20 | Empty |
+| Idle after an earlier marker and a later one with no ID | 2 | 2 | Waiting, one watch |
+| Growth after that later marker | 12 | 14 | Empty |
+
+For item 42 the four idle invocations following truncation therefore
+cost eight Git processes in total on each Git. Before D108 they cost 40
+and 48. For item 48 the later commit now leaves the queue on growth.
+One control had an empty file, a marker naming a session, no start
+event and no usable session state. Both builds left the commit waiting
+when the file grew. There is no observation for that case. The ordinary
+event and time fallbacks still apply.
+
 For item 76 both Git versions wrote 3,145,788 bytes for the synthetic reflog with a 3 MiB subject. A direct pinned Rust probe on the production reader retained 60 bytes in a buffer of capacity 64. An isolated `rustc --test` run passed both tests.
 
 ## Not done / known gaps
@@ -77,6 +102,8 @@ I ran each of these five seeds against the shared pre-watch build of register-co
 Exclusive publication assumes consistent lock support, atomic rename from a directory and visibility of listings. Mixed lock support on different machines and network filesystem behavior are unverified. A turn older than an hour can be repeated. Perpetual simultaneous starts or clocks more than an hour apart can prevent progress until somebody runs alone. No D41 hybrid writer is added for an unreleased format. D87 explicitly keeps a local working-state file if an open agent reports after purge. The tombstone still forbids using its transcript. A lost state write and a simultaneous unreadable transcript can delay evidence under D88.
 
 ### Additional probe on 968ac68
+
+The [M3-25 follow-up](M3-25-real-source.md) resolves the origin discrepancy below and checks the retry costs against actual attempts.
 
 The fresh register-core library was written at 17:58:58 UTC. I built a standalone observer with pinned rustc against it, leaving the generators, sizes and assertions intact. A read-only round callback recorded the queued names, counts and links. I compared the ledger's actual commit/session pairs and direct link kinds, evidence and times. The existing `World::links()` text does not include the commit or the origin.
 
