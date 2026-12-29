@@ -68,7 +68,14 @@ targets GitHub `main`. No GitLab branch was pushed.
   states. Twelve negative controls failed as expected. [M3-25](reports/M3-25-real-source.md)
   lists 14 focused core checks and two CLI checks. They use a focused
   harness and do not replace the workspace run.
-- [ ] Integrated build, checks, suites and install.
+- [x] Offline workspace build at `6c7da97` with the dev profile at
+  optimisation level zero. Both executable digests are in the
+  [integration report](reports/verification-integration.md).
+- [x] [M3-22 takeover and concurrent writers](reports/M3-22-drains-without-locks.md).
+  The fresh two-process trial passed 20 takeovers and 20 same-clock
+  controls. Twelve fixed CLI cases passed, including 200 pairs of hooks
+  and 200 pairs of pauses. The extended schedule run is separate.
+- [ ] Integrated suites and offline installation.
 - [x] [Synthetic two-clone demonstration](kit/demo/DEMO.md) on `6c7da97`
   with both Git 2.34.8 and 2.56.1. Attribution, private refusal, explicit
   consent, 14,998 matching redacted bytes, loopback viewer, offline comment
@@ -85,7 +92,8 @@ targets GitHub `main`. No GitLab branch was pushed.
 - [ ] Second independent pass over the integrated fixes and evidence.
 - [ ] Milestone checks, including `scripts/gate full` and `nix flake check`.
   In the first full run 36 of the 47 small model configurations exceeded
-  the 180-second limit. The catalogue has since grown. Strict Nix
+  the 180-second limit. At `a3f2700` the Nix gate ran all 48 small
+  configurations. Fifteen passed, and 33 timed out. Strict Nix
   sandboxing could not start on this host. [Linux checks](reports/M7-4-linux.md)
   distinguish evaluation from a build in the sandbox.
 - [ ] External checks. The [compatibility table](../user/compatibility.md)
