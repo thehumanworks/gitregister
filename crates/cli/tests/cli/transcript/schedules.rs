@@ -534,7 +534,7 @@ fn a_fetch_without_locks_says_that_unreachable_objects_stay() {
 // model: OnDemand.NoReaderIsUndone
 #[test]
 fn a_reader_that_finishes_late_does_not_undo_a_second_reader() {
-    use crate::{disturbed::Disturbed, run_on};
+    use crate::run_on;
     for program in gits() {
         let served = Served::new(program);
         served.remote.has(Some(OLD), &[Add::Entry]);
@@ -552,14 +552,13 @@ fn a_reader_that_finishes_late_does_not_undo_a_second_reader() {
                 let mut first = served.two.machine(&served.two.b);
                 first.without_locks = without_locks;
                 let remote = served.remote.clone();
-                let code = served.two.b.code.clone();
+                let mut second = served.two.machine(&served.two.b);
+                second.without_locks = without_locks;
                 let mut moved = false;
                 first.after_look = Some(Box::new(move || {
                     if !moved {
                         moved = true;
                         remote.has(Some(NEW), &[Add::Entry]);
-                        let mut second = Disturbed::new(&code);
-                        second.without_locks = without_locks;
                         let ran = run_on(&FETCH, &mut second);
                         assert_eq!(ran.status, 0, "second reader: {ran:?}");
                     }

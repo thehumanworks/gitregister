@@ -59,6 +59,8 @@ struct Holding<'a> {
     steps: &'a Steps<'a>,
     /// The ref of the session on the remote.
     name: &'a RemoteRef,
+    /// What the local copy of the ref held before this try's first look.
+    initial: Option<CommitId>,
     lock: Locked,
 }
 
@@ -116,6 +118,9 @@ impl Bringing<'_> {
         };
         let mut undescribed = None;
         for _ in 0..TRIES {
+            let initial = open(machine, self.layout)
+                .remote_session(self.remote, self.session.id())
+                .map_err(|error| advice::of_store(&error, self.program))?;
             // The look at the ledger and that at the session are one.
             let mut left = None;
             let looked = steps.end_and_look(machine, &name, &mut left);
@@ -128,6 +133,7 @@ impl Bringing<'_> {
             let holding = Holding {
                 steps: &steps,
                 name: &name,
+                initial,
                 lock,
             };
             let held = self.try_once(machine, &holding, &first, undescribed.as_ref(), told);
@@ -343,13 +349,19 @@ impl Bringing<'_> {
             },
         };
         let of_store = |error| advice::of_store(&error, self.program);
-        let kept = store.remotes().map_err(of_store)?;
-        let kept = kept.get(self.remote.as_str());
-        let old = kept.and_then(|kept| kept.sessions.get(self.session.id()));
-        if old != Some(commit) {
+        let old = store
+            .remote_session(self.remote, self.session.id())
+            .map_err(of_store)?;
+        if old.as_ref() != Some(commit) {
+            // Another reader can finish while we are looking. Do not put the older
+            // ref back even when our own ref still keeps its entire tree (MayKeep).
+            // The transaction compares this value and the ledger again at publication.
+            if old != holding.initial {
+                return Ok(Held::Moved);
+            }
             let new = Some(commit.clone());
             let mut plan = StorePlan::records(known.head.clone(), at, Word::Records, []);
-            plan.keep_remote_session(self.remote, self.session.id(), old.cloned(), new)
+            plan.keep_remote_session(self.remote, self.session.id(), old.clone(), new)
                 .map_err(|error| error.to_string())?;
             if store.apply(&plan, holding.lock).map_err(of_store)? == Applied::Moved {
                 return Ok(Held::Moved);
@@ -364,7 +376,7 @@ impl Bringing<'_> {
         }
         Ok(Held::Kept {
             words,
-            has_replaced: old.is_some_and(|old| old != commit),
+            has_replaced: old.as_ref().is_some_and(|old| old != commit),
         })
     }
 

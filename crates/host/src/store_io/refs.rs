@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 use register_core::event::RemoteName;
 use register_core::ids::{CommitId, SessionId};
 use register_core::plan::TempRef;
-use register_kernel::names::{LEDGER_REF, is_remote_name, parse_session_ref, remote_ledger_ref};
+use register_kernel::names::{
+    LEDGER_REF, is_remote_name, parse_session_ref, remote_ledger_ref, remote_session_ref,
+};
 
 use super::{Damage, ObjectKind, Store, StoreError, failed};
 use crate::{Host, Output};
@@ -188,6 +190,19 @@ impl<H: Host> Store<'_, H> {
     pub fn remote_ledger(&mut self, remote: &RemoteName) -> Result<Option<CommitId>, StoreError> {
         // Every name of a remote gives one.
         let Some(name) = remote_ledger_ref(remote.as_str()) else {
+            return Ok(None);
+        };
+        Ok(self.find(&[&name])?.refs.remove(&name))
+    }
+
+    /// The local value of this remote's session ref. A reader takes this before looking at the remote and compares
+    /// again in the hold. As with `remote_ledger`, reading the name does not establish that the commit is whole.
+    pub fn remote_session(
+        &mut self,
+        remote: &RemoteName,
+        session: &SessionId,
+    ) -> Result<Option<CommitId>, StoreError> {
+        let Some(name) = remote_session_ref(remote.as_str(), session.as_str()) else {
             return Ok(None);
         };
         Ok(self.find(&[&name])?.refs.remove(&name))
