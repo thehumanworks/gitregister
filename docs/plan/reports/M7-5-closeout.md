@@ -23,7 +23,7 @@ The [integration record](../COMPLETION.md) tracks actual test execution.
 | 27 | Changed | D107, [grouped event vectors](../../spec/vectors/local.json), Workspaces model. One event per common Git directory, even for linked worktrees. |
 | 28, 39, 44, 58, 83, 84, 92, 97, 111, 114, 122 | Limits | [Transport trials and decisions](M7-5-transport.md), D83, D86, D93 and D94. Includes restored-history model checks. Live server behaviour and multi-ref atomicity remain unconfirmed. |
 | 35, 36, 37, 45, 61, 65, 80, 96, 98, 119, 131, 132, 133 | Earlier work | [Resolve, forge and regression tests](M7-5b-resolve-forge-tests.md) and D100. Host aliases requiring execution of user SSH configuration remain outside automatic discovery. |
-| 42, 48 | In progress | A silent transcript growing while a commit waits. See the drain model and the fallback on a later agent event or day change. |
+| 42, 48 | Changed | D108, d41f80e and [Watching](../../../verification/models/drain/Watching.tla) cover a growing silent transcript and retain the marker and time fallbacks. |
 | 46, 56, 57, 64, 66, 77 | Limits | [Original triage](M7-5-hardening.md) and D100 retain the hook interruption and viewer limits, the co-author property and the existing lookup budget. |
 | 49, 50, 51 | Earlier work | [Session naming, duplicate rows and waits](M7-5c-naming-and-waiting.md). |
 | 53, 63 | Earlier work or reconciled | c1a7d8e removed fixture timing dependence. [M2-9](M2-9-store-beside-git.md) handles a young unindexed pack under D80. |

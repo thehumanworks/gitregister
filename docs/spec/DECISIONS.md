@@ -1462,3 +1462,28 @@ belong to a repository already seen, so do not record this call at all.
 An oversized group cannot be split. Other repositories with complete
 groups can still record theirs. The guarantee concerns one hook call.
 It cannot undo an earlier independent capture. See `Workspaces.tla`.
+
+## D108. Revisit a waiting commit when a silent transcript changes (2026-12-29)
+
+A session can have only a start, with no later event. Even the marker
+of its commit can name only the agent. Another drain cannot discover
+growth from the queue alone. An unchanged transcript, however, should
+not make each query repeat Git work until the day ends.
+
+With the lock, remember up to 64 observations in `state/tried`. One
+connects a waiting decision to the state and file metadata of a silent
+candidate it actually considered. A changed observation makes this
+decision due again. The next decision still has to establish the link
+from the usual evidence. Reading candidate transcripts for every query
+would defeat the idle-drain bound. Watching every known session would
+also open paths unrelated to the waiting commit.
+
+An observation adds no raw path, native session key or transcript
+content to `tried`. A state change makes the old observation useless.
+A missing or unsupported observation leaves the marker and time rules
+in place. A locked removal drops affected observations and decisions.
+Without locks there is no safe extra rewrite of other events' counts.
+An older digest can remain until the next ordinary rewrite and cannot
+establish evidence or revive a session. Size and modification time can
+both remain equal after an edit. This is a retry hint, with the normal
+event and time fallbacks. See `Watching.tla` and FORMATS §6.
