@@ -346,10 +346,10 @@ impl Found {
         }
         let current = state.current().iter();
         let kept = current.filter(|id| there.is_some_and(|there| there.contains(*id)));
-        let tree = tree_of(kept, candidates.keys().copied());
+        let next = tree_of(kept, candidates.keys().copied());
         let mut is_sent = false;
         for (id, entry) in candidates {
-            if !tree.contains(id) {
+            if !next.contains(id) {
                 self.hold(Item::Snapshot(session.clone(), id.clone()), Why::OverLimit);
                 continue;
             }
