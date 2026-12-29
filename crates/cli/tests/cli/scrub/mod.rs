@@ -26,7 +26,11 @@ fn rule(one: &Fixture) {
 }
 
 fn note(one: &Fixture) -> Option<Purging> {
-    let path = format!("{}/state/purging/{}", one.register(), key(KEY).id());
+    let path = format!(
+        "{}/state/purging/{}",
+        one.register(),
+        key(KEY).id().as_str()
+    );
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
