@@ -1426,3 +1426,20 @@ The cost is one more directory listing for a batch with rewrites. The
 model in `verification/models/drain/Squash.tla` checks that no temporary
 origin is recorded. Its progress claim assumes Git eventually finishes,
 drains recur and file removal eventually works.
+
+## D106. Evidence for a child ending and work in another worktree (2026-12-29)
+
+A sub-agent can finish while the parent continues. Turning the parent's
+Stop into the child's unconditional End could recreate state after a purge
+or give the child the parent's directory. Keep the Stop and make the extra
+notice conditional (§5.1). A new event type lets an older drain leave the
+notice alone. The later of a child's activity and its known parent's End
+settles whether it is still active.
+
+A session in one worktree can edit files in another. Use only the direct
+paths in its redacted facts to add candidates for the ordinary link
+decision (§5.2). Guessing from a common repository would admit every
+session to every worktree. Recording those extra paths as hook directories
+would change the scope of capture. The bounds on extra work can cost a
+link when many sessions are active. See `SessionEvidence.tla` and
+`docs/plan/reports/M7-5-106-107.md`.

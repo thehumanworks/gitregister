@@ -12,10 +12,10 @@ use crate::link::{self, Observer, Place, decide as decide_links};
 use crate::record::{Evidence, Link, LinkKind, Record, RecordError};
 
 /// The most sessions that are candidates by their directories.
-const MAX_CANDIDATES: usize = 64;
+pub(super) const MAX_CANDIDATES: usize = 64;
 
 /// How long before a commit the last event of a candidate can be, in seconds.
-const CANDIDATE_FOR: u64 = 30 * DAY;
+pub(super) const CANDIDATE_FOR: u64 = 30 * DAY;
 
 /// How long a commit waits for transcripts to grow, in seconds.
 const WAITS_FOR: u64 = DAY;
@@ -38,11 +38,24 @@ pub fn candidates(
     states: &BTreeMap<SessionKey, SessionState>,
     worktrees: &[AbsolutePath],
 ) -> Candidates {
+    candidates_with(commit, states, worktrees, &BTreeMap::new())
+}
+
+/// As for `candidates`, also counting the worktrees that a session's own redacted facts name this round.
+pub(super) fn candidates_with(
+    commit: &event::Commit,
+    states: &BTreeMap<SessionKey, SessionState>,
+    worktrees: &[AbsolutePath],
+    inferred: &BTreeMap<SessionKey, BTreeSet<AbsolutePath>>,
+) -> Candidates {
     let place = place(commit, worktrees);
     let is_here = |state: &SessionState| {
         let mut directories = state.directories();
         state.has_more_directories()
             || directories.any(|directory| place.below(directory.as_str()).is_some())
+            || inferred
+                .get(state.session())
+                .is_some_and(|found| found.contains(&commit.worktree))
     };
     let is_recent = |state: &SessionState| {
         let until = state.last().seconds().saturating_add(CANDIDATE_FOR);

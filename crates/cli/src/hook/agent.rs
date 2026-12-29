@@ -6,8 +6,8 @@ use std::io::{self, Read, sink};
 use register_core::event::{self, AbsolutePath, Body, Event, Phase};
 use register_core::ids::SessionKey;
 use register_core::json::{Json, Limits, parse};
-use register_host::HookPlace;
 use register_host::log::Kind;
+use register_host::{EntryKind, HookPlace};
 
 use super::{Problem, event_of, within, work_at_time, wrong_call};
 use crate::antigravity;
@@ -76,6 +76,7 @@ struct Session {
     session: SessionKey,
     transcript: AbsolutePath,
     cwd: AbsolutePath,
+    child: Option<(SessionKey, AbsolutePath)>,
 }
 
 impl Provider {
@@ -147,29 +148,53 @@ fn record(machine: &mut impl Machine, each: Vec<Session>, has_others: bool) {
         let is_outside = has_others || common_dirs.iter().any(is_elsewhere);
         is_work |= told.phase != Phase::Start;
         let (directory, here) = (told.cwd.clone(), place.clone());
-        let mut made = None;
+        let mut made = Vec::new();
         work_at_time(machine, OPERATION, now, place, |hook| {
-            made = Some(event_of(Body::Session(event::Session {
-                at: hook.at()?,
+            let at = hook.at()?;
+            made.push(event_of(Body::Session(event::Session {
+                at,
                 session: told.session,
                 phase: told.phase,
                 transcript: told.transcript,
-                cwd: told.cwd,
+                cwd: told.cwd.clone(),
                 is_outside,
             }))?);
+            // Always retain the parent. Only a known child can also end. The drain checks the contents,
+            // including the child's transcript and time, under the lock.
+            if let Some((session, transcript)) = told.child {
+                let register = hook.place.layout.register();
+                let path = format!("{register}/state/sessions/{}", session.id().as_str());
+                if hook
+                    .machine
+                    .metadata(&path)
+                    .is_ok_and(|file| file.kind == EntryKind::File)
+                {
+                    let end = event::Session {
+                        at,
+                        session,
+                        transcript,
+                        cwd: told.cwd,
+                        phase: Phase::ChildEnd,
+                        is_outside: false,
+                    };
+                    if let Ok(event) = Event::new(Body::Session(end)) {
+                        made.push(event);
+                    }
+                }
+            }
             Ok(())
         });
-        let Some(made) = made else {
+        if made.is_empty() {
             continue;
-        };
+        }
         let is_it =
             |known: &&mut Repository| known.place.layout.common_dir == here.layout.common_dir;
         match repositories.iter_mut().find(is_it) {
-            Some(known) => known.events.push(made),
+            Some(known) => known.events.extend(made),
             None => repositories.push(Repository {
                 directory,
                 place: here,
-                events: vec![made],
+                events: made,
             }),
         }
     }
@@ -229,6 +254,23 @@ fn understand(provider: &str, input: &Json) -> Told {
     let path = |name| text(name).and_then(AbsolutePath::new);
     let session = text("session_id");
     let session = session.and_then(|native| SessionKey::new(&format!("{provider}:{native}")));
+    let child = || {
+        if text("hook_event_name")? != "SubagentStop" {
+            return None;
+        }
+        let parent = session.as_ref()?;
+        let id = text("agent_id")?;
+        if !register_kernel::names::is_native_id(id) {
+            return None;
+        }
+        let key = match provider {
+            "claude-code" if !id.contains('.') => format!("{}.{id}", parent.as_str()),
+            "codex" if id != parent.native() => format!("codex:{id}"),
+            _ => return None,
+        };
+        Some((SessionKey::new(&key)?, path("agent_transcript_path")?))
+    };
+    let child = child();
     match (session, path("transcript_path"), path("cwd")) {
         (Some(session), Some(transcript), Some(cwd)) => Told::Session {
             each: vec![Session {
@@ -236,6 +278,7 @@ fn understand(provider: &str, input: &Json) -> Told {
                 session,
                 transcript,
                 cwd,
+                child,
             }],
             has_others: false,
         },
@@ -281,6 +324,7 @@ fn of_antigravity(input: &Json) -> Told {
         session: session.clone(),
         transcript: transcript.clone(),
         cwd,
+        child: None,
     };
     Told::Session {
         each: paths.into_iter().map(of).collect(),

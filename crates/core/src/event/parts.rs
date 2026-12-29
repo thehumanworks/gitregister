@@ -54,6 +54,8 @@ pub enum Phase {
     Stop,
     /// It ended.
     End,
+    /// A child-end event, which cannot start a session. Never stored as such in session state.
+    ChildEnd,
 }
 
 impl Phase {
@@ -72,7 +74,7 @@ impl Phase {
         match self {
             Phase::Start => "start",
             Phase::Stop => "stop",
-            Phase::End => "end",
+            Phase::End | Phase::ChildEnd => "end",
         }
     }
 }

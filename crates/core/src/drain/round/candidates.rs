@@ -217,6 +217,7 @@ impl<'l> Matched<'l> {
                 }
             }
         }
+        round.end_children();
         let failed_for = |case: &Case| {
             let mut search = case.candidates.search.iter();
             let fault = search.find_map(|session| results.failed.get(session));

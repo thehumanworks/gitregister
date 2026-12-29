@@ -381,3 +381,65 @@ fn a_transcript_that_failed_comes_before_one_that_was_read() {
     assert_eq!(world.reads, [key(ONE), key(TWO)]);
     assert_eq!(left(&world), [2, 3]);
 }
+
+// model: SessionEvidence.OnlyKnownChildEnds and SessionEvidence.EveryCaseIsDecided.
+// A marker found the child, but its hook only told the parent. Only a later parent End can close it.
+#[test]
+fn a_parent_end_closes_an_older_child() {
+    let child = "claude-code:one.sub";
+    for (ended, when, is_closed) in [(ONE, 120, true), (ONE, 80, false), (TWO, 120, false)] {
+        let mut world = World::new(200);
+        world.write(ended, &(header(ended, None) + &moment(when)));
+        world.write(child, &(header(child, Some(ONE)) + &moment(95)));
+        commits(&mut world, 1, 100, HERE, &[child]);
+        world.drain();
+        assert_eq!(world.state(&key(child)).unwrap().phase(), Phase::Start);
+        world.add(2, Body::Session(session(when, ended, Phase::End)));
+        commits(&mut world, 3, 140, HERE, &[]);
+        world.drain();
+        let state = world.state(&key(child)).unwrap();
+        assert_eq!(!state.is_open(), is_closed, "{ended} {when}");
+        if is_closed {
+            assert!(!world.has_event(3));
+        }
+    }
+}
+
+// A child purged after the hook checked its file cannot come back, even when its transcript is still there.
+#[test]
+fn a_child_end_without_its_state_is_settled_without_a_capture() {
+    let mut world = World::new(200);
+    let child = "claude-code:one.sub";
+    world.write(child, &(header(child, Some(ONE)) + &moment(95)));
+    world.add(1, Body::Session(session(100, child, Phase::ChildEnd)));
+    world.drain();
+    assert!(!world.has_event(1));
+    assert!(world.state(&key(child)).is_none() && world.reads.is_empty());
+}
+
+// model: SessionEvidence.OnlyDirectEvidence and NoAdditionalScope. No hook ran in the nested worktree.
+#[test]
+fn an_edit_can_nominate_a_session_but_cannot_add_a_hook_directory() {
+    let side = format!("{HERE}/nested");
+    for (file, expected) in [
+        (format!("{side}/file"), true),
+        (format!("{HERE}/file"), false),
+        (format!("{side}/else/../file"), false),
+        ("/outside/file".to_string(), false),
+    ] {
+        let mut world = World::new(200);
+        world.worktrees.push(side.clone());
+        let edit = crate::format::edit_at(90, &file);
+        world.write(ONE, &(header(ONE, None) + &edit + &moment(95)));
+        world.add(1, Body::Session(session(100, ONE, Phase::End)));
+        commits(&mut world, 2, 101, &side, &[]);
+        world.made(&made(2), 101, &["file"]);
+        world.drain();
+        assert_eq!(is_linked(&world, 2, ONE), expected, "{file}");
+        let state = world.state(&key(ONE)).unwrap();
+        assert_eq!(
+            state.directories().cloned().collect::<Vec<_>>(),
+            [path(HERE)]
+        );
+    }
+}

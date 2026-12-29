@@ -7,7 +7,7 @@ use super::{About, Fate, LookAt, Round, Unlisted};
 use crate::drain::chains::is_over_for_pair;
 use crate::drain::{
     Before, Candidates, Fault, Kind, Looked, Operation, Queued, Reflog, SessionState, Standing,
-    candidates, is_due,
+    is_due,
 };
 use crate::event::{self, AbsolutePath, EventName, Phase};
 use crate::ids::{CommitId, SessionKey};
@@ -129,7 +129,7 @@ impl Round {
     fn fresh(&self) -> BTreeSet<&SessionKey> {
         let mut fresh = BTreeSet::new();
         for queued in &self.batch.sessions {
-            if queued.event.phase == Phase::End {
+            if matches!(queued.event.phase, Phase::End | Phase::ChildEnd) {
                 fresh.insert(&queued.event.session);
             }
         }
@@ -179,7 +179,12 @@ impl Round {
 
     /// The sessions that can have to do with a commit, as far as the states say that are known by now.
     pub(super) fn candidates(&self, commit: &event::Commit) -> Candidates {
-        let mut candidates = candidates(commit, &self.states, &self.worktrees);
+        let mut candidates = crate::drain::commits::candidates_with(
+            commit,
+            &self.states,
+            &self.worktrees,
+            &self.inferred,
+        );
         // The state file of such a session says something that this version cannot read.
         candidates
             .search

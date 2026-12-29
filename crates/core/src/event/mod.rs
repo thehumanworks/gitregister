@@ -101,8 +101,29 @@ pub enum EventError {
 }
 
 impl Event {
-    /// The event of `body`. The only failure is `TooLarge`, which takes a path of tens of thousands of bytes.
+    /// The event of `body`. A child-end must be for a provider that names its children in a hook
+    /// and must not change the directories that the child worked in.
     pub fn new(body: Body) -> Result<Event, EventError> {
+        if let Body::Session(event) = &body
+            && event.phase == Phase::ChildEnd
+        {
+            if event.is_outside {
+                return Err(EventError::BadField("outside"));
+            }
+            let native = event.session.native();
+            match event.session.provider() {
+                "claude-code" => {
+                    let child = native.rsplit_once('.');
+                    if !child.is_some_and(|(parent, id)| {
+                        names::is_native_id(parent) && names::is_native_id(id)
+                    }) {
+                        return Err(EventError::BadField("native"));
+                    }
+                }
+                "codex" => {}
+                _ => return Err(EventError::BadField("provider")),
+            }
+        }
         // The parts hold no U+0000, no integer above the limit and four levels at most, so only the size is left.
         let bytes = canonical::encode(&to_value(&body)).map_err(|_| EventError::TooLarge)?;
         Ok(Event { body, bytes })
@@ -177,7 +198,7 @@ pub fn parse(bytes: &[u8]) -> Result<Parsed, EventError> {
             })?,
             pairs: field(&value, "pairs", to_pairs)?,
         }),
-        ("session", 1) => {
+        ("session" | "child-end", 1) => {
             let provider = field(&value, "provider", |provider| {
                 provider.as_str().filter(|name| names::is_provider(name))
             })?;
@@ -186,7 +207,11 @@ pub fn parse(bytes: &[u8]) -> Result<Parsed, EventError> {
                 session: field(&value, "native", |native| {
                     SessionKey::new(&[provider, ":", native.as_str()?].concat())
                 })?,
-                phase: field(&value, "phase", |phase| Phase::new(phase.as_str()?))?,
+                phase: field(&value, "phase", |phase| match (t, phase.as_str()?) {
+                    ("child-end", "end") => Some(Phase::ChildEnd),
+                    ("child-end", _) => None,
+                    (_, word) => Phase::new(word),
+                })?,
                 transcript: path("transcript")?,
                 cwd: path("cwd")?,
                 is_outside: flag(&value, "outside").ok_or(EventError::BadField("outside"))?,
@@ -297,7 +322,12 @@ fn to_value(body: &Body) -> Value {
             if session.is_outside {
                 fields.push(("outside", Value::Bool(true)));
             }
-            ("session", session.at, fields)
+            let kind = if session.phase == Phase::ChildEnd {
+                "child-end"
+            } else {
+                "session"
+            };
+            (kind, session.at, fields)
         }
         Body::Pushed(pushed) => {
             let remote = text(pushed.remote.as_str());

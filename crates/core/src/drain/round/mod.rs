@@ -163,6 +163,7 @@ pub fn begin(opening: Opening) -> Begun {
         is_paused: opening.is_paused,
         worktrees: opening.worktrees,
         states: BTreeMap::new(),
+        inferred: BTreeMap::new(),
         filed: BTreeSet::new(),
         changed: BTreeSet::new(),
         barred: BTreeSet::new(),
@@ -235,6 +236,8 @@ struct Round {
     is_paused: bool,
     worktrees: Vec<AbsolutePath>,
     states: BTreeMap<SessionKey, SessionState>,
+    /// Candidate selection only. Never part of the directories reported by hooks or of a scope decision.
+    inferred: BTreeMap<SessionKey, BTreeSet<AbsolutePath>>,
     /// Those of which a state file told that this version can use.
     filed: BTreeSet<SessionKey>,
     /// The sessions whose state is to be written.
@@ -318,6 +321,32 @@ impl Round {
         })
     }
 
+    /// A parent end closes a known child, including one just discovered by a marker. A later
+    /// event of the child wins. Never infer a relation from a name or from directories.
+    fn end_children(&mut self) {
+        for (main, family) in &self.families {
+            for (child, looked) in family.members(main) {
+                let parent = family
+                    .facts_of(child, looked)
+                    .and_then(|facts| facts.parent());
+                let Some(parent) = parent.and_then(|key| self.states.get(key)) else {
+                    continue;
+                };
+                if parent.is_open() {
+                    continue;
+                }
+                let at = parent.last();
+                if let Some(state) = self.states.get_mut(child)
+                    && state.is_open()
+                    && state.last() <= at
+                {
+                    state.end(at);
+                    self.changed.insert(child.clone());
+                }
+            }
+        }
+    }
+
     /// Takes the answer about a session. None is one that failed.
     fn admit(&mut self, session: &SessionKey, family: Option<Family>) {
         let unread = || Family::alone(super::Looked::Failed(Fault::Unreadable));
@@ -325,6 +354,9 @@ impl Round {
         if family.subs.left_out() > 0 {
             let count = family.subs.left_out();
             self.lines.left_out(session.id().clone(), count);
+        }
+        if let Some(facts) = family.main.facts() {
+            self.infer_work(session, facts);
         }
         self.families.insert(session.clone(), family);
     }

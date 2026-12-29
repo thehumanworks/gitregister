@@ -188,6 +188,12 @@ impl SessionFacts {
         self.edits.iter().map(|edit| edit.path.as_str())
     }
 
+    /// Work in a second worktree must be stated by an edit or the directory of a call.
+    pub(super) fn work_paths(&self) -> impl Iterator<Item = &str> {
+        self.edited()
+            .chain(self.calls.iter().filter_map(|call| call.cwd.as_deref()))
+    }
+
     /// The session as the link decision takes it.
     pub fn session(&self) -> link::Session<'_> {
         let edits = self.edits.iter().map(|edit| link::Edit {

@@ -123,7 +123,7 @@ pub fn run(
         },
     };
     let states = states(machine, layout, ids);
-    let folded = begun.answer(states);
+    let mut folded = begun.answer(states);
 
     // What is read of the transcripts lives as long as the plan that borrows it.
     let (taken, prepared) = (Arena::new(), Arena::new());
@@ -131,6 +131,7 @@ pub fn run(
     let mut looker = Looker::new(machine, around, given.head, &taken, &prepared);
     looker.had_room.clone_from(folded.had_room());
     looker.has_commits = folded.has_commits();
+    looker.work_elsewhere(&mut folded);
     let families = looker.families(&folded.sessions());
     let captured = folded.answer(families);
     let above = looker.above_all(&captured.silent());

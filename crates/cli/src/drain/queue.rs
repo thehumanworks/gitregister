@@ -425,6 +425,7 @@ impl Queue {
         let told = batch
             .sessions
             .into_iter()
+            .filter(|queued| queued.event.phase != event::Phase::ChildEnd)
             .map(|queued| queued.event.session);
         (named.collect(), told.collect())
     }

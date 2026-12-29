@@ -3,9 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{About, Captured, Fate, Found, LookAt, Round, States, Unlisted};
-use crate::drain::{Family, Kind, Operation, Parsed, SessionState};
-use crate::event::Phase;
+use crate::drain::commits::{CANDIDATE_FOR, MAX_CANDIDATES};
+use crate::drain::{Family, Kind, Operation, Parsed, SessionFacts, SessionState};
+use crate::event::{AbsolutePath, Phase};
 use crate::ids::{SessionId, SessionKey};
+use crate::link::Place;
 
 /// A round that knows its events.
 #[derive(Debug, Clone)]
@@ -86,6 +88,17 @@ impl Begun {
                 }
                 continue;
             }
+            if queued.event.phase == Phase::ChildEnd
+                && !(round.filed.contains(session)
+                    && round
+                        .states
+                        .get(session)
+                        .is_some_and(|state| state.accepts_end(&queued.event)))
+            {
+                // This is neither permission to capture nor a first event after an import.
+                round.fates.insert(queued.name, Fate::Settled);
+                continue;
+            }
             // One of which something is known can have been captured as one that stayed in the repository.
             let is_known =
                 round.states.contains_key(session) || round.damaged.contains(session.id());
@@ -108,7 +121,71 @@ pub struct Folded {
     round: Round,
 }
 
+impl Round {
+    /// Only worktrees with commits this round matter. A path with no absolute, unambiguous location
+    /// names none. Neither this lookup nor the paths it examines are written to a state file.
+    fn infer_work(&mut self, session: &SessionKey, facts: &SessionFacts) {
+        if self.worktrees.len() < 2 || self.batch.commits.is_empty() {
+            return;
+        }
+        let trees: Vec<_> = self.worktrees.iter().map(AbsolutePath::as_str).collect();
+        let targets: BTreeSet<_> = self
+            .batch
+            .commits
+            .iter()
+            .map(|queued| &queued.event.worktree)
+            .collect();
+        let found = targets.into_iter().take(MAX_CANDIDATES).filter(|tree| {
+            if !self.worktrees.contains(tree) {
+                return false;
+            }
+            let place = Place::new(tree.as_str(), &trees);
+            facts.work_paths().any(|path| place.below(path).is_some())
+        });
+        self.inferred
+            .insert(session.clone(), found.cloned().collect());
+    }
+}
+
 impl Folded {
+    /// The newest sessions which could have worked in a second worktree. Only these local
+    /// redacted facts may be consulted in addition to the ordinary capture work.
+    pub fn elsewhere(&self) -> Vec<(SessionKey, AbsolutePath)> {
+        let round = &self.round;
+        if round.worktrees.len() < 2 || round.is_paused {
+            return Vec::new();
+        }
+        let Some(first) = round
+            .batch
+            .commits
+            .iter()
+            .map(|queued| queued.event.at)
+            .min()
+        else {
+            return Vec::new();
+        };
+        let mut sessions: Vec<_> = round
+            .states
+            .values()
+            .filter(|state| {
+                !round.to_store.contains(state.session())
+                    && !state.has_more_directories()
+                    && state.last().seconds().saturating_add(CANDIDATE_FOR) >= first.seconds()
+            })
+            .collect();
+        sessions.sort_by_key(|state| std::cmp::Reverse(state.last()));
+        sessions
+            .into_iter()
+            .take(MAX_CANDIDATES)
+            .map(|state| (state.session().clone(), state.transcript().clone()))
+            .collect()
+    }
+
+    /// The shell has checked the snapshot against the current capture for this session.
+    pub fn saw_work(&mut self, session: &SessionKey, facts: &SessionFacts) {
+        self.round.infer_work(session, facts);
+    }
+
     /// The transcripts of the sessions to capture: those that stopped or ended, and those that began again and were outside.
     pub fn sessions(&self) -> Vec<LookAt<'_>> {
         let sessions = self.round.to_store.iter();
@@ -138,6 +215,7 @@ impl Folded {
             let family = family.map(Family::for_capture);
             round.admit(&session, family);
         }
+        round.end_children();
         let above = BTreeMap::new();
         Captured { round, above }
     }
