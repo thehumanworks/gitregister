@@ -14,9 +14,43 @@ The historical trial in [MODEL-announce](MODEL-announce.md) lost an event in 22 
 
 The added regressions include `two_writers_that_find_no_locks_can_both_finish`, `two_hooks_and_two_pauses_at_once_lose_no_write` (200 pairs of each), `a_drain_that_was_taken_over_replaces_nothing`, `a_repair_waits_for_the_first_drain_before_putting_events_back` and `repair_removes_old_temporaries_of_drains_and_hooks`. The generated `drains_without_locks_in_any_order_lose_no_event` nests two or three drains at Host calls and cuts or ages a drain. Set `GITREGISTER_ANNOUNCE_CASES=100000` for the extended run.
 
+### A sleeping writer on Linux
+
+At `6c7da97`, the first drain started from a synthetic Claude Code
+`Stop` event. The [trial driver](../kit/trials/drain-sleep.rs) held
+it immediately before `git update-ref --stdin`. A `SessionEnd` event
+then started a separate drain. Each round began with a fresh home
+and repository, one queued event and one announcement.
+
+| Second clock | While the first drain waited | After it resumed | Rounds |
+|---|---|---|---:|
+| 61 minutes ahead | `end`, no events or announcements | Same session bytes and inode, still `end` | 20/20 |
+| Same clock | No state yet, two queued events, one announcement | `end`, no events or announcements | 20/20 |
+
+The two drain process IDs differed every time. All 40 rounds ended
+with one session ref. The first drain logged `drain-write` only after
+a takeover. The stock binary with ordinary Linux locks also handled
+a sequential `Stop` and `SessionEnd`, leaving no queued events or
+`state/drains/` directory.
+
+The driver uses the production `register_cli::run`, real Git and
+`RealHost`. It delegates lock refusal to the suite's `unsupported`
+helper, offsets the clock of one process and waits at the Git call.
+This checks the protocol on a simulated lockless host. No machine
+clock or filesystem setting changes.
+
+Run the [paired trial](../kit/trials/drain-sleep.py) from the repository
+root in the pinned shell. It builds the CLI offline and links the
+driver against those same libraries in a temporary directory.
+
+```sh
+CARGO_PROFILE_DEV_OPT_LEVEL=0 CARGO_PROFILE_DEV_DEBUG=0 \
+  python3 -I docs/plan/kit/trials/drain-sleep.py
+```
+
 ## Not done / known gaps
 
-This checkpoint records test definitions. Integrated execution, a repeat of the built-program sleep trial, the product mutation and gate results are separate. The model assumes one answer about lock support for this register. It does not cover a register shared by file systems that disagree on that answer.
+The extended schedule run, product mutation and gate results are separate. The model assumes one answer about lock support for this register. It does not cover a register shared by file systems that disagree on that answer.
 
 ## Needs a decision
 
