@@ -62,3 +62,19 @@ an unchanging checkout for the Nix checks.
 For actual test, package and gate outcomes see the
 [completion checklist](../COMPLETION.md). The earlier
 [sandbox run](M7-4b-sandbox-tests.md) predates this integration.
+
+## Platform checks on the integration branch
+
+`nix flake check --no-update-lock-file --no-build --all-systems` passed at
+`deba3fe`. It evaluated the package, gate and dev shell for x86-64 Linux,
+arm64 Linux and arm64 macOS. The command evaluates only systems the flake
+declares. An explicit evaluation of the locked Nixpkgs compiler for
+`x86_64-darwin` failed because Nixpkgs 26.11 dropped that target. The
+flake has no Intel Mac output. REQ-NFR-003 still needs native verification
+of the standalone Cargo build on that platform.
+
+On this cloud kernel Nix could not create the namespaces needed by
+`--option sandbox true --option sandbox-fallback false`. The failure
+preceded compilation and was reproducible outside the command sandbox.
+An ordinary Nix run with fallback enabled cannot certify the strict
+sandbox condition of REQ-TOOL-002.
