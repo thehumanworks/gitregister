@@ -238,7 +238,7 @@ fn a_failure_goes_with_the_success_that_disproves_it() {
     let mut machine = two.machine(&two.a);
     let beside = two.clone();
     machine.before_push = Some(Box::new(move || {
-        let session = RemoteRef::session(&key("codex:1").id()).unwrap();
+        let session = RemoteRef::session(key("codex:1").id()).unwrap();
         remember(&beside.a, Reason::Refused, session);
     }));
     two.sync_on(&mut machine, &[], 0);

@@ -55,7 +55,7 @@ fn a_store_that_lacks_one_key_gets_it() {
             let marker = format!("# outside {i}\n[unrelated]\n\tkey = \"line {i}\"\n");
             let before = fs::read_to_string(&config).unwrap();
             write(&config, format!("{before}{marker}").as_bytes());
-            git(&fixture.store(), &["config", "--unset-all", key]);
+            git(fixture.store(), &["config", "--unset-all", key]);
             let action = if i % 2 == 0 {
                 &["init", "--no-agents"][..]
             } else {
@@ -70,7 +70,7 @@ fn a_store_that_lacks_one_key_gets_it() {
                     .contains(&format!("# outside {i}"))
             );
             assert_eq!(
-                git(&fixture.store(), &["config", "unrelated.key"]).trim(),
+                git(fixture.store(), &["config", "unrelated.key"]).trim(),
                 format!("line {i}")
             );
             let before = fs::metadata(&config).unwrap().modified().unwrap();
@@ -180,7 +180,7 @@ fn a_persons_git_keeps_the_last_whole_copy() {
                         "maintenance" => "maintenance.strategy",
                         _ => "gc.auto",
                     };
-                    git(&fixture.store(), &["config", "--unset-all", removed]);
+                    git(fixture.store(), &["config", "--unset-all", removed]);
                 }
                 let how: &[&str] = match case {
                     "auto" => &["gc", "--auto"],
@@ -220,7 +220,7 @@ fn a_config_lock_waits_for_nothing_running() {
     let fixture = Fixture::with_store("sha1");
     let lock = format!("{}/config.lock", fixture.store());
     write(&lock, b"neither used nor removed");
-    git(&fixture.store(), &["config", "--file", "config", "--list"]);
+    git(fixture.store(), &["config", "--file", "config", "--list"]);
     let doctor = fixture.run(&["doctor"]);
     assert!(
         doctor.out.contains("config.lock") && doctor.out.contains("repair --nothing-running"),
@@ -323,7 +323,7 @@ fn a_gc_of_a_person_beside_writers_loses_nothing() {
             "refs/register/tmp/1766430000000000000-2-3/ledger",
             draft.as_str(),
         );
-        let bytes = git(&fixture.store(), &["rev-list", "--all", "--objects"]);
+        let bytes = git(fixture.store(), &["rev-list", "--all", "--objects"]);
         let names: String = bytes
             .lines()
             .map(|l| format!("{}\n", l.split_whitespace().next().unwrap()))
@@ -413,7 +413,7 @@ fn a_drain_packs_after_a_killed_gc() {
                 write(&format!("{}/{file}", fixture.store()), b"1 other-machine");
             }
             git(
-                &fixture.store(),
+                fixture.store(),
                 &["config", "--unset-all", "gc.pruneExpire"],
             );
             let transcript = fixture.place("p/s.jsonl", CLAUDE);
