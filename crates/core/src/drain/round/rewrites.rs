@@ -288,17 +288,20 @@ impl Round {
             waiting.extend(self.batch.elsewhere.amended());
         }
         let mut passing = BTreeSet::new();
-        let chains = &self.carried.chains;
-        let past = chains
+        let past = self
+            .carried
+            .chains
             .past
             .values()
-            .filter(|queued| !chains.aside.contains(&queued.name));
+            .filter(|queued| !self.carried.chains.aside.contains(&queued.name));
         let amendments = self.batch.rewrites.iter().chain(&self.resting).chain(past);
         for queued in amendments.filter(|one| one.event.how == How::Amend) {
             match self.fates.get(&queued.name) {
                 Some(Fate::Settled) => {}
                 Some(Fate::Passed) => passing.extend(olds(&queued.event)),
-                None if chains.has(&queued.name) => passing.extend(olds(&queued.event)),
+                None if self.carried.chains.has(&queued.name) => {
+                    passing.extend(olds(&queued.event))
+                }
                 _ => waiting.extend(olds(&queued.event)),
             }
         }
