@@ -12,6 +12,8 @@ An unlocked reader cannot discard unreferenced objects. The purge file is the du
 
 Ran `TLA_WORKERS=1 TLA_TIMEOUT=7200 scripts/qa/tla.sh one verification/models/sharing/OnDemand.tla OnDemand.unlocked.cfg` with the locked TLC 1.7.4 jar (TLC 2.19) and a host JRE. The two-try safety model completed with 4,689,003 generated and 1,120,302 distinct states, depth 29, in 40 min 03 s. The smaller development run completed with 316,904 generated and 81,823 distinct states, depth 19.
 
+The five-try liveness run with the same command and `OnDemand.unlocked.ends.cfg` checked `TypeOK` and `ItEnds`, including the final temporal sweep. TLC found no error in 1,033,721 generated and 203,713 distinct states, depth 52, in 34 min 44 s.
+
 Each injection used a separate copy. The invariant named failed at the trace length shown.
 
 | Change | Invariant | States in trace |
@@ -23,7 +25,7 @@ Each injection used a separate copy. The invariant named failed at the trace len
 
 ## Not done / known gaps
 
-The five-try liveness run and integrated pinned gate are being tracked separately. The checked state space is finite. It assumes the observations and Git behavior stated in the module. It does not prove ref transactions atomic across crashes or make unreferenced bytes inaccessible to somebody reading the store directly.
+The integrated pinned gate is tracked separately. The checked state space is finite. It assumes the observations and Git behavior stated in the module. It does not prove ref transactions atomic across crashes or make unreferenced bytes inaccessible to somebody reading the store directly.
 
 ## Needs a decision
 
