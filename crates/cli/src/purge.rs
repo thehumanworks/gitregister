@@ -5,8 +5,8 @@
 //! command, which goes on from the file.
 
 pub mod events;
-mod here;
-mod report;
+pub(crate) mod here;
+pub(crate) mod report;
 
 use register_core::event::RemoteName;
 use register_core::ids::SessionKey;
@@ -43,7 +43,7 @@ struct Done {
 }
 
 /// A remote of the report.
-enum Visited {
+pub(crate) enum Visited {
     Tried(Box<Removed>),
     /// A dry run asks it nothing.
     Would(RemoteName, removal::Place),

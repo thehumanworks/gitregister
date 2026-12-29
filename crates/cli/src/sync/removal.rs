@@ -5,6 +5,8 @@
 //! for a remote that something is shared with: the steps 1 to 4, the push with its second try, and the start from the beginning
 //! when the remote has moved.
 
+mod scrub;
+
 use std::collections::BTreeSet;
 
 use register_core::event::RemoteName;
@@ -51,6 +53,8 @@ pub struct Removed {
     /// Whether the remote was looked at, still has something of the session, and nothing may be deleted there. The ending is no
     /// answer then.
     pub is_held: bool,
+    /// This clone had the replacement only to finish the scrub.
+    pub(super) was_held: bool,
     /// Where the remote is, the last problem, and what the remote or Git said.
     pub done: Synced,
     /// Why the end could not be noted in the file of the session.
@@ -91,6 +95,7 @@ pub fn remove(
         session: session.clone(),
         ending: Ending::Not(Unfinished::Unreachable),
         is_held: false,
+        was_held: false,
         done: Synced::new(remote),
         not_noted: None,
         stop: None,
@@ -124,6 +129,11 @@ pub fn remove(
         if is_try {
             note_failure(machine, layout, remote, &mut removed, asking.program);
         }
+    }
+    if may != May::Look
+        && let Err(problem) = super::scrubbing::after_push(machine, layout, asking.program)
+    {
+        removed.not_noted.get_or_insert(problem);
     }
     removed
 }
@@ -165,25 +175,28 @@ pub(super) fn finish(
         if !tried.insert(id.clone()) {
             continue;
         }
-        if note.kind() == Kind::Scrub {
-            waited.push(Waited::Not(format!(
-                "a scrub of the session {} is not finished there, and this version of gitregister cannot do that. Update gitregister.",
-                short(&id)
-            )));
-            continue;
-        }
         if let (true, Some(session)) = (asking.is_dry, note.session()) {
             waited.push(Waited::Left(session.clone()));
             continue;
         }
         let purged = leaving::purged(machine, layout, std::slice::from_ref(&id), program)?;
-        let Some(session) = purged.get(&id).cloned() else {
-            waited.push(Waited::Not(format!(
-                "a deletion of the session {} waits there, and the register does not say yet that it is purged. '{program} purge {}' goes on with it.",
-                short(&id),
-                note.session().map_or(short(&id), SessionKey::as_str)
-            )));
-            continue;
+        let session = match (purged.get(&id), note.kind(), note.session()) {
+            (Some(session), _, _) => session.clone(),
+            (None, Kind::Scrub, Some(session)) => {
+                if !super::scrubbing::written(machine, layout, &note, program)? {
+                    waited.push(Waited::Not(super::scrubbing::repeat(session, program)));
+                    continue;
+                }
+                session.clone()
+            }
+            _ => {
+                waited.push(Waited::Not(format!(
+                    "a deletion of the session {} waits there, and the register does not say yet that it is purged. '{program} purge {}' goes on with it.",
+                    short(&id),
+                    note.session().map_or(short(&id), SessionKey::as_str)
+                )));
+                continue;
+            }
         };
         if asking.is_dry {
             waited.push(Waited::Left(session));
@@ -193,11 +206,16 @@ pub(super) fn finish(
             true => May::DeleteAsOrdered,
             false => May::DeleteWithConsent,
         };
-        let removed = remove(machine, layout, remote, &session, may, signatures, asking);
+        let mut removed = remove(machine, layout, remote, &session, may, signatures, asking);
+        removed.was_held = !note.held().is_empty();
         if let Some(problem) = removed.not_noted {
             return Err(problem);
         }
         waited.push(match removed.is_held {
+            true if note.kind()==Kind::Scrub=>Waited::Not(format!(
+                "A scrub of {key} is unfinished on this remote. Nobody agreed to share with it here. To remove old snapshots from it too, run '{program} scrub {key}'.",
+                key=session.as_str()
+            )),
             true => Waited::Not(format!(
                 "{key} is purged, and this remote still has something of it. Nobody agreed to share with this remote in this clone, so nothing was deleted there: '{program} purge {key}' deletes it there too.",
                 key = session.as_str()
@@ -219,10 +237,21 @@ pub fn look(
 ) -> Result<(), String> {
     let program = asking.program;
     let notes = purging::all(machine, layout).map_err(|error| advice::of_host(&error, program))?;
-    let waits = |note: &Purging| note.kind() == Kind::Purge && note.at_remote(remote).is_some();
-    let ids = notes.known.into_iter().filter(|(_, note)| waits(note));
-    let ids: Vec<SessionId> = ids.map(|(id, _)| id).collect();
-    for session in leaving::purged(machine, layout, &ids, program)?.values() {
+    let waits = |note: &Purging| note.at_remote(remote).is_some();
+    let waiting = notes.known.into_iter().filter(|(_, note)| waits(note));
+    let mut ids = Vec::new();
+    let mut sessions = Vec::new();
+    for (id, note) in waiting {
+        if note.kind() == Kind::Purge {
+            ids.push(id);
+        } else if let Some(session) = note.session()
+            && super::scrubbing::written(machine, layout, &note, program)?
+        {
+            sessions.push(session.clone());
+        }
+    }
+    sessions.extend(leaving::purged(machine, layout, &ids, program)?.into_values());
+    for session in &sessions {
         // A look publishes nothing, so no key is asked.
         let signatures = &mut Signatures::default();
         let removed = remove(
@@ -479,6 +508,14 @@ impl Run<'_> {
             if !knows(session, &base.theirs) {
                 return Ok(Came::Over(Ending::NothingThere, base.commit));
             }
+        }
+        if let Some(state) = base.merged.session(session)
+            && !state.purged()
+        {
+            if state.scrubbed().is_empty() {
+                return Ok(Came::Held);
+            }
+            return self.rewrite(machine, session, &base, (may, ordered.as_ref()), done);
         }
         if let Some(basis) = &mut basis {
             basis.ledger.clone_from(&base.head);

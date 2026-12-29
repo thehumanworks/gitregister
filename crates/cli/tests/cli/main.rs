@@ -55,6 +55,7 @@ mod resolve;
 mod running;
 mod scan;
 mod scope;
+mod scrub;
 mod secrets;
 mod serve;
 mod sessions;

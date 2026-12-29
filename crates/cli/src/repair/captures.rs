@@ -415,6 +415,9 @@ fn complete<H: Host>(
         let mut damaged = Vec::new();
         let states = ledger.sessions();
         for (session, manifests) in sessions {
+            if place.unfinished.contains(*session) {
+                continue;
+            }
             let state = states.iter().find(|state| state.session().id() == *session);
             let (without, tombstoned) = sort(&ledger, session, state, manifests);
             covered += tombstoned;

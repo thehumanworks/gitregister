@@ -114,6 +114,7 @@ pub struct Synced {
     /// What the last try stands on in the register, once it has read it.
     pub(super) stands_on: Option<StandsOn>,
     pub(super) signatures: Signatures,
+    pub(super) released: BTreeSet<SessionId>,
 }
 
 /// What a try needs to be in the register until it ends. It holds no lock while it pushes, so another command can change it.
@@ -162,6 +163,7 @@ impl Synced {
             waited: Vec::new(),
             stands_on: None,
             signatures: Signatures::default(),
+            released: BTreeSet::new(),
         }
     }
 

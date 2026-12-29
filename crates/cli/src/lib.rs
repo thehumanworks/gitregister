@@ -49,6 +49,7 @@ mod redact;
 mod repair;
 mod resolve;
 pub mod scan;
+mod scrub;
 pub mod serve;
 pub mod sessions;
 mod share;
@@ -391,6 +392,14 @@ fn answer<M: Machine>(
                 forge::comment(machine, &asked, program)
             }),
             Err(problem) => Answer::failed(format!("{problem} Run '{program} help forge'.")),
+        }),
+        Action::Scrub => with_register(machine(), program, |machine| {
+            let is_dry = request.has(&table::DRY_RUN);
+            let scrub = |machine: &mut M| scrub::run(machine, file(request), is_dry, program);
+            match is_dry {
+                true => scrub(machine),
+                false => up_to_date(machine, program, false, |machine, _| scrub(machine)),
+            }
         }),
         Action::Purge => with_register(machine(), program, |machine| {
             let asked = purge::Asked {

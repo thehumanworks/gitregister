@@ -101,7 +101,7 @@ impl Run<'_> {
         if !sessions.is_empty() {
             let head = open(machine, self.layout).ledger_head().map_err(of_store)?;
             let purged = self.purged_since(machine, known, head.as_ref(), sessions);
-            if !purged.map_err(Ended::here)?.is_empty() {
+            if !purged.map_err(Ended::here)?.is_empty() || known!=head.as_ref() {
                 return Err(Ended::Moved);
             }
         }
@@ -428,6 +428,7 @@ impl Run<'_> {
             let kept = kept.get(self.remote.as_str());
             let head = store.ledger_head().map_err(of_store)?;
             let purged = self.purged_since(machine, known, head.as_ref(), &with_content)?;
+            let scrubbed=self.scrubbed_since(machine,known,head.as_ref(),&with_content,sent)?;
             let mut late = Vec::new();
             let mut notes = Vec::new();
             for (id, session) in &purged {
@@ -440,7 +441,7 @@ impl Run<'_> {
                 }
             }
             let mut plan = StorePlan::records(head, at, Word::Records, []);
-            for (session, new) in now.iter().filter(|(id, _)| !purged.contains_key(*id)) {
+            for (session, new) in now.iter().filter(|(id, _)| !purged.contains_key(*id) && !scrubbed.contains(*id)) {
                 let old = kept.and_then(|kept| kept.sessions.get(session));
                 if old == new.as_ref() {
                     continue;
@@ -458,7 +459,7 @@ impl Run<'_> {
                     leaving::remove(machine, self.layout, &mut late, lock, self.asked.program);
                 }
                 return Ok(Kept {
-                    was_purged: !purged.is_empty(),
+                    was_purged: !purged.is_empty() || !scrubbed.is_empty(),
                     notes,
                 });
             }

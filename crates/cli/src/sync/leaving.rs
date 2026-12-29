@@ -353,7 +353,7 @@ pub(super) fn open_here(
 ) -> Result<Vec<(SessionId, Purging)>, String> {
     let notes = purging::all(host, layout);
     let mut notes = notes.map_err(|error| advice::of_host(&error, program))?;
-    let is_open = |note: &Purging| note.kind() == Kind::Purge && note.is_open_here();
+    let is_open = |note: &Purging| note.is_open_here();
     notes.known.retain(|(_, note)| is_open(note));
     Ok(notes.known)
 }
@@ -376,6 +376,14 @@ fn again_locked(
         (all, problems) = cut_short::leaving(machine, layout, cut, &noted, told, program)?;
     }
     for (id, mut note) in notes {
+        if note.kind() == Kind::Scrub && !purged.contains_key(&id) {
+            if let Err(problem) =
+                super::scrubbing::finish(machine, layout, &mut note, lock, program)
+            {
+                problems.push(problem);
+            }
+            continue;
+        }
         if let Some(session) = purged.get(&id) {
             note.name(session);
             let session = session.clone();

@@ -130,3 +130,39 @@ impl Run<'_> {
         )
     }
 }
+
+impl Run<'_> {
+    /// A scrub can finish while a sender is in flight. If the ledger moved, do not put an earlier tree back under a ref.
+    /// Note a possible delivery before releasing the lock and try the remote again, including after a lost answer.
+    pub(super) fn scrubbed_since(
+        &self,
+        machine:&mut impl Machine,
+        known:Option<&CommitId>,
+        head:Option<&CommitId>,
+        sessions:&[SessionId],
+        sent:&BTreeMap<SessionId,CommitId>,
+    )->Result<std::collections::BTreeSet<SessionId>,Stop>{
+        let mut changed=std::collections::BTreeSet::new();
+        if known==head || sessions.is_empty(){return Ok(changed)}
+        let Some(head)=head else{return Ok(changed)};
+        let mut store=open(machine,self.layout);
+        let part=store.read_ledger_part(head,&[],sessions).map_err(|e|self.of_store(e))?;
+        for state in part.ledger.sessions(){
+            if state.purged() || state.scrubbed().is_empty(){continue}
+            let session=state.session();
+            let id=session.id();
+            changed.insert(id.clone());
+            let Some(commit)=sent.get(id) else{continue};
+            let here=|problem|Stop::for_now(super::receive::Outcome::Incomplete,problem);
+            let note=purging::read(machine,self.layout,id).map_err(|e|self.of_host(e))?;
+            let earlier=Note::earlier(note,self.layout,id).map_err(here)?;
+            let Some(at)=register_core::sync::scrub::latest(session,&part.ledger) else{continue};
+            let at=earlier.as_ref().map_or(at,|note|note.at());
+            if let Some(mut note)=register_core::sync::purge::Purging::scrub(session,at,vec![],earlier,Default::default()){
+                note.sent(self.remote,commit.clone(),purging::stamp(machine));
+                purging::write(machine,self.layout,id,&note,self.asked.program).map_err(here)?;
+            }
+        }
+        Ok(changed)
+    }
+}

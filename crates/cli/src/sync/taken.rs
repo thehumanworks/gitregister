@@ -5,7 +5,8 @@ use std::collections::BTreeSet;
 
 use register_core::ids::{CommitId, SessionId, SessionKey};
 use register_core::ledger::{Ledger, SessionState};
-use register_core::sync::purge::{Waiting, knows, purged_at, unburied};
+use register_core::sync::purge::{Kind, Purging, Waiting, knows, purged_at, unburied};
+use register_core::sync::scrub;
 use register_core::sync::transport::{RemoteRef, Seen};
 use register_host::Locked;
 
@@ -25,6 +26,7 @@ use crate::place::open;
 pub(super) struct Arriving {
     /// Those with a file: something of the session can be here or at a remote.
     pub all: Vec<Leaving>,
+    scrubs: Vec<Purging>,
     /// Those of which this clone has nothing at all.
     unseen: BTreeSet<SessionKey>,
     /// What a person should know, a sentence each.
@@ -68,6 +70,19 @@ impl Run<'_> {
             !was_purged(session) || has_dropped.contains(session.id())
         };
         let mut states = merging.merged.sessions();
+        let scrubbed = states
+            .iter()
+            .filter(|state| !state.purged() && !state.scrubbed().is_empty());
+        let scrubs: Vec<_> = scrubbed
+            .filter(|state| {
+                let session = state.session();
+                let old = merging.before.session(session);
+                let new = old.is_none_or(|before| before.scrubbed() != state.scrubbed());
+                new || has_dropped.contains(session.id())
+                    || merging.is_new && scrub::brings(state, merging.theirs, None)
+            })
+            .cloned()
+            .collect();
         states.retain(SessionState::purged);
         // The remote had nothing of these when they were purged here, so nobody was told there. Or it did not take the tombstone.
         let unburied = match merging.is_new {
@@ -80,13 +95,71 @@ impl Run<'_> {
         let unburied: BTreeSet<SessionKey> = unburied.into_iter().cloned().collect();
         states.retain(|state| comes(state) || unburied.contains(state.session()));
         let mut arriving = Arriving::default();
-        if states.is_empty() {
+        if states.is_empty() && scrubs.is_empty() {
             return Ok(arriving);
         }
         let layout = self.layout;
         let overview = open(machine, layout).overview();
         let overview = overview.map_err(|error| self.of_store(error))?;
         let copies = Copies::read(&mut open(machine, layout), &overview.remotes);
+        for state in &scrubs {
+            let session = state.session();
+            let id = session.id();
+            let old = merging.before.session(session);
+            let new = old.is_none_or(|before| before.scrubbed() != state.scrubbed())
+                || has_dropped.contains(id);
+            if !new
+                && !merging.is_accepted
+                && !copies.brings_scrubbed(self.remote, state, merging.theirs)
+            {
+                continue;
+            }
+            let note = purging::read(machine, layout, id).map_err(|e| self.of_host(e))?;
+            let earlier = Note::earlier(note, layout, id).map_err(|path| {
+                here(format!(
+                    "A newer gitregister wrote {path:?}. Use that version to finish the scrub."
+                ))
+            })?;
+            if earlier
+                .as_ref()
+                .is_some_and(|note| note.kind() == Kind::Purge)
+            {
+                continue;
+            }
+            let stamp = purging::stamp(machine);
+            let mut remotes = if new {
+                copies.may_hold(session, stamp)
+            } else {
+                vec![]
+            };
+            let name = RemoteRef::session(id);
+            let commit = name
+                .as_ref()
+                .and_then(|name| merging.seen.at(name))
+                .cloned();
+            let absent = name.is_none_or(|name| merging.seen.lacks(&name));
+            if new
+                && absent
+                && earlier.is_none()
+                && remotes.is_empty()
+                && !knows(session, merging.before)
+                && !overview.sessions.contains_key(id)
+                && overview.drafts_of(id).next().is_none()
+                && !leaving::has_state(machine, layout, session).map_err(|e| self.of_host(e))?
+            {
+                continue;
+            }
+            remotes.push(Waiting::new(self.remote, commit, stamp));
+            let Some(at) = scrub::latest(session, merging.merged) else {
+                continue;
+            };
+            // Keep the time of an unfinished local scrub. An unrelated tombstone cannot finish that one.
+            let at = earlier.as_ref().map_or(at, Purging::at);
+            if let Some(note) = Purging::scrub(session, at, remotes, earlier, BTreeSet::new()) {
+                purging::write(machine, layout, id, &note, self.asked.program).map_err(here)?;
+                arriving.scrubs.push(note);
+            }
+        }
         for state in &states {
             let session = state.session();
             let id = session.id();
@@ -176,9 +249,14 @@ impl Run<'_> {
                 let note = kept_by(layout, &unreached, lock, program);
                 arriving.notes.push(note);
             }
-        } else if has_scrubbed || !cleaned.dropped.is_empty() {
+        } else if arriving.scrubs.is_empty() && (has_scrubbed || !cleaned.dropped.is_empty()) {
             let removed = open(machine, layout).remove_unreferenced(lock);
             removed.map_err(|error| self.of_store(error))?;
+        }
+        for note in &mut arriving.scrubs {
+            if let Err(problem) = super::scrubbing::finish(machine, layout, note, lock, program) {
+                problems.push(problem);
+            }
         }
         if let Some(problem) = problems.into_iter().next() {
             return Err(Stop::for_now(Outcome::Incomplete, problem));

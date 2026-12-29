@@ -71,6 +71,7 @@ impl Run<'_> {
         machine: &mut M,
         level: Level,
         base: &Base,
+        released: &BTreeSet<SessionId>,
     ) -> Result<There, Ended> {
         let mut found = There::default();
         if base.sessions.is_empty() {
@@ -88,7 +89,9 @@ impl Run<'_> {
         let own = open(machine, self.layout).session_refs();
         let own = own.map_err(|error| Ended::here(self.of_store(error)))?;
         let captured = own.keys().cloned().collect();
-        let wanted = sessions_to_read(&base.merged, &captured, level);
+        let mut wanted = sessions_to_read(&base.merged, &captured, level);
+        // One held only to finish a scrub has just been dropped. This sync does not ask for it once more.
+        wanted.retain(|id| captured.contains(id) || !released.contains(id));
         self.add_sessions(machine, base, &states, &own, &wanted, &mut found)?;
         for id in base.sessions.keys() {
             found.trees.entry(id.clone()).or_insert(Tree::Unread);
@@ -97,7 +100,7 @@ impl Run<'_> {
     }
 
     /// Adds what the refs of these sessions hold. `own` are the refs of what this clone captured.
-    fn add_sessions<M: Machine>(
+    pub(super) fn add_sessions<M: Machine>(
         &self,
         machine: &mut M,
         base: &Base,
@@ -183,6 +186,21 @@ impl Run<'_> {
         let purged = self.purged_since(machine, known, head.as_ref(), ids);
         if !purged.map_err(Ended::here)?.is_empty() {
             return Err(Ended::Moved);
+        }
+        if head.as_ref() != known {
+            return Err(Ended::Moved);
+        }
+        if let Some(state) = states.get(id) {
+            super::scrubbing::before_fetch(
+                machine,
+                self.layout,
+                state.session(),
+                &base.merged,
+                self.asked.program,
+            )
+            .map_err(|problem| {
+                Ended::here(Stop::for_now(super::receive::Outcome::Incomplete, problem))
+            })?;
         }
         if !self.fetch_session(machine, id, commit, lock)? {
             return Ok(None);

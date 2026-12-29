@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use register_core::event::{EventName, RemoteName};
 use register_core::ids::{CommitId, SessionId, SessionKey};
-use register_core::ledger::Ledger;
+use register_core::ledger::{Ledger, SessionState};
 use register_core::sync::purge::{Waiting, brings, waiting};
 use register_host::{Host, OfRemote, Store};
 
@@ -50,5 +50,20 @@ impl Copies {
         let copy = self.0.iter().find(|copy| &copy.remote == remote);
         let before = copy.map_or(Some(&nothing), |copy| copy.ledger.as_ref());
         brings(session, theirs, before)
+    }
+
+    /// Did this remote bring back an entry whose snapshot has a tombstone here?
+    pub(super) fn brings_scrubbed(
+        &self,
+        remote: &RemoteName,
+        state: &SessionState,
+        theirs: &Ledger,
+    ) -> bool {
+        let copy = self.0.iter().find(|copy| &copy.remote == remote);
+        register_core::sync::scrub::brings(
+            state,
+            theirs,
+            copy.and_then(|copy| copy.ledger.as_ref()),
+        )
     }
 }

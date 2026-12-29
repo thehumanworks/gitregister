@@ -4,7 +4,7 @@
 `sync`, and a `purge` of the same session that comes at any moment.
 
 WHAT IT MODELS. ARCHITECTURE 5.6 as of commit 2cfe32c, "Scrub" and what follows "`scrub <session> [--dry-run]` works snapshot by
-snapshot"; the state file `purging` with its kind and its key `held` (FORMATS 6); DECISIONS D48, D57, D71, D75. Packet M4-4b. This
+snapshot"; the state file `purging` with its kind and its key `held` (FORMATS 6); DECISIONS D48, D57, D71, D75, D77, D93 point 5. Packet M4-4b. This
 is the order that was decided; the order that 5.6 had before it loses the redacted transcript (docs/plan/reports/MODEL-purge.md,
 and the table below).
 
@@ -19,6 +19,15 @@ the session between the redaction and the first write: its snapshot is redacted 
 A capture elsewhere, by other rules, that writes the text again under a new snapshot: no tombstone names that one, and `scrub`
 says so.
 
+ACQUIRING A MISSING TRANSCRIPT (D93 point 5). This refines Get in the same way as sharing/OnDemand.tla. While the lock is
+held, the listing during a fetch can name the requested ID or a different one, independently of the last look. The requested
+commit of a session can be served even after it is no longer advertised. The last look reads both names. Two booleans stand
+for the only changes that matter to this snapshot: whether the session ref still names that ID and whether the ledger at
+that look still permits the snapshot. A refusal or a retry discards the objects and returns to idle, with no note or ref
+written from the discarded bytes. The remote of the rest of the model is unchanged: these are observations on the connections
+of this try. The individual steps of a merge, other changes on the remote, extra pack objects, the check of a tree and the
+bound of five tries belong to OnDemand. A file system without locks never fetches for redaction.
+
 THE EXCEPTION is that of Purge.tla: a `scrub` or `sync` that is killed between the landing of its push and its question for the
 purge tombstone (`cut`).
 
@@ -31,6 +40,9 @@ CONSTANTS. One snapshot "old" with a secret in it, the redacted "new" that repla
 transcript or only the ledger; clone B had it or not, and only receives. Two kills, so that the run that goes on is killed too.
 
 THAT IT BITES. Changes of the model, the promise that failed, and the length of the shortest trace.
+  Get fetches the session ref by name instead of by the ID of the first look           UsesOnlyCheckedContent   5
+  Check asks for the ledger alone                                                      UsesOnlyCheckedContent   5
+  Check asks for the session ref alone                                                 UsesOnlyCheckedContent   5
   the ledger commit comes before the session ref has the new snapshots, as before D71  NeverNowhere             8
   the file comes after the ledger commit                                               FinishedHereIsGoneHere   6
                                                                                        WhatStaysThereIsSaid     6
@@ -67,6 +79,7 @@ VARIABLES
   rledger, rtree,  \* the ledger and the session ref of the remote
   note,     \* the file purging/<session id> of clone A: its kind, whether the removal here is open (`here`), whether the remote
             \* waits (`to`), and whether A has the new snapshot only because of this scrub (`held`)
+  probe,    \* how Get named the commit and what the fetch and the last look gave (D93)
   at, seen, \* where the `scrub` or `sync` of A is, the session ref that it saw at the remote, and whether it sends the new one
   pat, pseen, fresh,  \* where the `purge` of A is, what it saw, and whether the entry in the file is still what it was then
   cut,      \* no step reads it: the transcript on the remote is that of a sender that was killed before it could ask
@@ -77,7 +90,10 @@ remote == <<rledger, rtree>>
 sender == <<at, seen>>
 purger == <<pat, pseen, fresh>>
 given == <<consent, purges>>
-vars == <<clones, remote, note, sender, purger, cut, given, mishaps>>
+protocol == <<clones, remote, note, sender, purger, cut, given, mishaps>>
+vars == <<protocol, probe>>
+Ids == {"requested", "other"}
+Local == [listed |-> "requested", got |-> "requested", same |-> TRUE, live |-> TRUE]
 
 NoNote == [kind |-> "none", here |-> FALSE, to |-> FALSE, held |-> FALSE]
 Unseen == [tree |-> {}, send |-> FALSE]
@@ -89,7 +105,7 @@ ForAPurge == Purged("A") \/ note.kind = "purge"
 At(l) == at' = l
 PAt(l) == pat' = l
 \* The steps under the lock of the store. The parts in the clone are one hold each, from the file to the objects.
-LockFree == at \notin {"new ref", "ledger", "ref", "objects", "fetch"} /\ pat \notin {"tombstone", "clear"}
+LockFree == at \notin {"new ref", "ledger", "ref", "objects", "fetch", "pack", "check"} /\ pat \notin {"tombstone", "clear"}
 
 -----------------------------------------------------------------------------
 \* `scrub` in the clone.
@@ -104,8 +120,24 @@ StartScrub ==
 \* first if needed". Who fetches asks for the purge tombstone first, in the same hold of the lock. The redaction needs no lock.
 Get ==
   /\ at = "get" /\ LockFree
-  /\ IF ForAPurge THEN At("idle") /\ UNCHANGED objects
-     ELSE objects' = [objects EXCEPT !["A"] = @ \cup {"old"}] /\ At("note")
+  /\ IF ForAPurge THEN At("idle")
+     ELSE At(IF "old" \in tree["A"] THEN "note" ELSE "pack")
+  /\ UNCHANGED <<clones, remote, note, seen, purger, cut, given, mishaps>>
+
+\* A fetch by ID asks for what the first look named even when the listing of this new connection has changed.
+Pack ==
+  /\ at = "pack" /\ At("check")
+  /\ \E listed \in Ids : probe' = [Local EXCEPT !.listed = listed, !.got = "requested"]
+  /\ objects' = [objects EXCEPT !["A"] = @ \cup {"old"}]
+  /\ UNCHANGED <<ledger, tree, remote, note, seen, purger, cut, given, mishaps>>
+
+\* One look at the ledger and the ref after the transfer. Who learnt of a tombstone or lost the ref cannot use the bytes.
+Check ==
+  /\ at = "check"
+  /\ \E same, live \in BOOLEAN :
+       /\ probe' = [probe EXCEPT !.same = same, !.live = live]
+       /\ At(IF same /\ live THEN "note" ELSE "idle")
+  /\ objects' = [objects EXCEPT !["A"] = @ \cap tree["A"]]
   /\ UNCHANGED <<ledger, tree, remote, note, seen, purger, cut, given, mishaps>>
 
 \* "it writes, in this order [...]: the file `purging/<session id>` of kind `scrub`", and "it asks for the purge tombstone again
@@ -315,6 +347,7 @@ Unanswered ==
 \* A captured the session, or has only its records. The remote knows nothing of it (`shared`), or its records, or has the
 \* transcript too (`there`); B has it or not. What A has to fetch, the remote has.
 Init ==
+  /\ probe = Local
   /\ consent \in Consents /\ purges \in Purges
   /\ \E a \in StartA, b \in {{}, {"old"}}, shared \in BOOLEAN, there \in BOOLEAN :
        /\ (a = "ledger only" => there) /\ (there \/ b # {} => shared)
@@ -326,28 +359,35 @@ Init ==
   /\ note = NoNote /\ at = "idle" /\ seen = Unseen /\ pat = "idle" /\ pseen = {} /\ fresh = TRUE /\ cut = FALSE /\ mishaps = 0
 
 Nobody == at = "idle" /\ pat = "idle"
-Finished == Nobody /\ UNCHANGED vars
-Next ==
+Finished == Nobody /\ UNCHANGED protocol
+Other ==
   \/ StartScrub \/ Get \/ WriteNote \/ WriteNewRef \/ WriteLedger \/ WriteRef \/ RemoveObjects
   \/ StartSync \/ Look \/ Publish \/ NeedTree \/ Fetch \/ Rewrite \/ Settle \/ Ask
   \/ StartPurge \/ WriteTombstone \/ Clear \/ PurgeLooks \/ PurgePublishes \/ PurgeDeletes \/ PurgeSettles
   \/ FetchB \/ Kill \/ Unanswered \/ Finished
+Next ==
+  \/ Pack \/ Check
+  \/ Other /\ probe' = IF at' = "check" THEN probe ELSE Local
 Spec == Init /\ [][Next]_vars
 
 -----------------------------------------------------------------------------
 Snapshots == {"old", "new"}
 TypeOK ==
+  /\ probe \in [listed : Ids, got : Ids, same : BOOLEAN, live : BOOLEAN]
   /\ ledger \in [Clones -> SUBSET {"old", "new", "tomb", "purged"}] /\ rledger \subseteq {"old", "new", "tomb", "purged"}
   /\ tree \in [Clones -> SUBSET Snapshots] /\ rtree \subseteq Snapshots
   /\ objects \in [Clones -> SUBSET Snapshots]
   /\ \A c \in Clones : tree[c] \subseteq objects[c]
   /\ note \in [kind : {"none", "scrub", "purge"}, here : BOOLEAN, to : BOOLEAN, held : BOOLEAN]
   /\ note.kind = "none" => note = NoNote
-  /\ at \in {"idle", "get", "note", "new ref", "ledger", "ref", "objects", "look", "publish", "tree", "fetch", "rewrite", "settle",
+  /\ at \in {"idle", "get", "pack", "check", "note", "new ref", "ledger", "ref", "objects", "look", "publish", "tree", "fetch", "rewrite", "settle",
              "ask"}
   /\ pat \in {"idle", "tombstone", "clear", "look", "publish", "delete", "settle"}
   /\ seen \in [tree : SUBSET Snapshots, send : BOOLEAN] /\ pseen \subseteq Snapshots
   /\ {fresh, cut, consent, purges} \subseteq BOOLEAN /\ mishaps \in 0..MaxMishaps
+
+\* A replacement never starts from the wrong commit, a withdrawn ref or a tombstone seen at the last look.
+UsesOnlyCheckedContent == at = "note" => probe.got = "requested" /\ probe.same /\ probe.live
 
 \* "so that the redacted transcript never exists nowhere": as long as nobody asked to purge the session, a ref in a clone or on the
 \* remote leads to the transcript, redacted or not yet.

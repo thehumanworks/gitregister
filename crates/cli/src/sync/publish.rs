@@ -39,10 +39,12 @@ pub fn publish(
     layout: &Layout,
     remote: &RemoteName,
     signatures: Signatures,
+    released: BTreeSet<SessionId>,
     asking: &Asking<'_>,
 ) -> Synced {
     let mut done = Synced {
         signatures,
+        released,
         ..Synced::new(remote)
     };
     let files = match Files::find(machine, layout, remote) {
@@ -329,7 +331,7 @@ impl Run<'_> {
         done.heads_not_here = found.heads_not_here;
         done.is_shallow = found.is_shallow;
 
-        let there = self.look_at_sessions(machine, level, &base)?;
+        let there = self.look_at_sessions(machine, level, &base, &done.released)?;
         let own = self
             .own_sessions(machine, level, &base, &there)
             .map_err(here)?;

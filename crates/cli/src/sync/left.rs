@@ -78,9 +78,14 @@ pub fn tell(
         .insert(place, ("purgingHere".to_string(), count));
     let mut sentences = problems;
     // One without a key has a sentence of its own.
-    let sessions = notes.iter().filter_map(|(_, note)| note.session());
-    sentences.extend(sessions.map(|session| {
+    let sessions = notes
+        .iter()
+        .filter_map(|(_, note)| note.session().map(|session| (session, note.kind())));
+    sentences.extend(sessions.map(|(session,kind)| {
         let session = session.as_str();
+        if kind==register_core::sync::purge::Kind::Scrub{
+            return format!("Content of {session} may still be in this clone. Run '{program} scrub {session}' again.");
+        }
         format!(
             "{session} is purged, and it is not known that all of its content is gone from this clone: '{program} purge {session}' says why."
         )

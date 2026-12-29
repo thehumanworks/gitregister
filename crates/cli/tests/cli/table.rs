@@ -89,6 +89,7 @@ const STATUS_NOWHERE: [(&str, u8); 33] = [
     ("sync", 2),
     ("forge", 2),
     ("purge", 2),
+    ("scrub", 2),
     ("uninstall", 2),
     ("hook", 0),
     ("drain", 0),
@@ -133,6 +134,7 @@ fn a_command_is_known_everywhere_or_nowhere() {
             "sync",
             "forge",
             "purge",
+            "scrub",
             "uninstall",
             "hook",
             "drain",
@@ -244,7 +246,7 @@ fn the_commands_are_listed_in_two_tiers() {
             (
                 "Sharing",
                 vec![
-                    "private", "allow", "share", "fetch", "sync", "forge", "purge"
+                    "private", "allow", "share", "fetch", "sync", "forge", "purge", "scrub"
                 ]
             ),
             (
@@ -524,6 +526,7 @@ fn the_usage_line_shows_the_arguments() {
             "Usage: x sync [<remote>] [<options>]",
             "Usage: x forge <what> [<target>] [<options>]",
             "Usage: x purge <session> [<options>]",
+            "Usage: x scrub <session> [<options>]",
             "Usage: x uninstall [<options>]",
             "Usage: x hook <name> [<arg>...]",
             "Usage: x drain",

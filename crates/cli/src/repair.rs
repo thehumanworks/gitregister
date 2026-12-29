@@ -111,6 +111,8 @@ struct Place<'a> {
     /// Whether the person said that nothing else is at work.
     is_alone: bool,
     lock: Locked,
+    /// Uncommitted scrub replacements are not captures to recover.
+    unfinished: BTreeSet<register_core::ids::SessionId>,
     /// Whether a pack of the store has no index, for whatever reason. Nobody can read what is in it, so what is not found can be
     /// there, and no advice of this command gives a ref up.
     has_unindexed: bool,
@@ -154,6 +156,7 @@ fn repair(machine: &mut impl Machine, is_alone: bool, program: &str) -> Result<V
         program,
         is_alone,
         lock,
+        unfinished: BTreeSet::new(),
         has_unindexed: false,
         has_looked: false,
     };
@@ -169,6 +172,21 @@ fn repair(machine: &mut impl Machine, is_alone: bool, program: &str) -> Result<V
         let rest = rest.map(|name| Step::new(name, damaged::NOT_LOOKED_AT));
         return Ok([leftovers].into_iter().chain(rest).collect());
     };
+    let scrubs = crate::sync::scrubbing::repair(machine, &layout, lock, program);
+    match scrubs {
+        Ok(left) => {
+            for (id, problem) in left {
+                place.unfinished.insert(id);
+                leftovers
+                    .remaining
+                    .push(Remaining::new("An unfinished scrub", problem));
+            }
+        }
+        Err(problem) => {
+            let _ = machine.unlock(&path);
+            return Err(problem);
+        }
+    }
     let mut losses = Losses::look(machine, &place, &stay, &mut whole);
     let mut found = captures::read(machine, &place, at, &losses.ids());
     let mut caches = caches::step(machine, &place, &found.seen());

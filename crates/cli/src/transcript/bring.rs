@@ -197,6 +197,13 @@ impl Bringing<'_> {
             "the clock of this machine is wrong, and the time has to be noted. Set it right, then run the command again."
                 .to_string()
         })?;
+        let opened = crate::sync::scrubbing::before_fetch(
+            machine,
+            self.layout,
+            self.session,
+            &known.ledger,
+            self.program,
+        )?;
         let held = self.fetch_and_keep(machine, holding, look, (&mut known, at), told);
         let is_all_kept = matches!(
             held,
@@ -211,6 +218,9 @@ impl Bringing<'_> {
         // because Git can have brought more than the ref leads to (DECISIONS D77). What an earlier removal left is tried again.
         if !is_all_kept || is_scrubbed || told.left.is_some() {
             told.left = self.remove(machine, holding.lock);
+        }
+        if opened && told.left.is_none() {
+            crate::sync::scrubbing::after_fetch(machine, self.layout, self.session, self.program)?;
         }
         held
     }

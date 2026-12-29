@@ -138,7 +138,17 @@ pub fn sync(
     if is_plain {
         waited = removal::finish(machine, layout, remote, &mut tried, &mut signatures, asking);
     }
-    let mut done = publish(machine, layout, remote, signatures, asking);
+    let released = waited
+        .iter()
+        .flatten()
+        .filter_map(|one| match one {
+            Waited::Tried(removed) if removed.ending.is_over() && removed.was_held => {
+                Some(removed.session.id().clone())
+            }
+            _ => None,
+        })
+        .collect();
+    let mut done = publish(machine, layout, remote, signatures, released, asking);
     // It can bring a purge, or cross one of this clone. In a dry run nothing new is noted.
     let is_after = match is_plain {
         true => !asking.is_dry,
@@ -166,6 +176,11 @@ pub fn sync(
         Err(problem) => {
             done.received.problem.get_or_insert(problem);
         }
+    }
+    if !asking.is_dry
+        && let Err(problem) = super::scrubbing::after_push(machine, layout, asking.program)
+    {
+        done.received.problem.get_or_insert(problem);
     }
     done
 }

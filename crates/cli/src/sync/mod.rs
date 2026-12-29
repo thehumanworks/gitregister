@@ -18,6 +18,7 @@ pub mod received;
 pub mod removal;
 mod report;
 mod restore;
+pub mod scrubbing;
 mod sent;
 mod sessions;
 pub mod settings;
