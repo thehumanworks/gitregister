@@ -299,6 +299,8 @@ Times in a view are whole seconds, except an entry's `at`, which keeps up to thr
 
 What the reader of Claude Code's session files takes from them (provider `claude-code`; files as written by Claude Code 2.1.35x, read by the names of their fields, DECISIONS D32). A file is JSON Lines, one object per line, without a header. Only lines of the `type` `user` or `assistant` carry the conversation; in the file of a main session, such a line with `isSidechain` `true` is a sub-agent's and carries nothing. A field that is not in this table is not read, and a line or a field of another shape than expected is passed over and counted, never an error: the format is the program's own and changes without notice.
 
+For `register.exclude`, read the file argument of every `Edit`, `MultiEdit`, `Write` and `NotebookEdit` call in an assistant's `tool_use` items. Include side chains and further calls in the same message. Resolve relative names from the line's working directory or, when absent, the header's. Keep looking for excluded names in calls that failed, have no answer, or come after the limit of the index of calls. The line and JSON limits still apply. This rule also retains the paths of observed shell edits. It does not add link evidence (REQ-PRIV-004).
+
 | Field | Where it goes |
 | `type` | `user` or `assistant`; a line of any other type is an other line. `custom-title` and `ai-title` state a title |
 | `customTitle`, `aiTitle` | The title: the last one that a person gave, else the last one that the program made up, else the first prompt that a person typed |
@@ -329,6 +331,8 @@ Counted on 532 files of one machine (2026-12-23, values never printed): 478 reco
 ### 5.4 Codex rollout files
 
 What the reader of Codex's rollout files takes from them (provider `codex`; files as written by Codex 0.147 to 0.160, read by the names of their fields, DECISIONS D32 and D36). A file is JSON Lines. The first object among the first 1,000 lines must be a `session_meta` with a string `payload.id`. "Own lines" are those that are not history of another thread. A field that is not in this table is not read, and a line or a field of another shape is passed over; such a line is an other line. A file that begins with the mark of zstd (28 B5 2F FD) is refused with an error of its own, which says how to unpack a copy.
+
+For `register.exclude`, read the keys and move destinations (`move_path`) of `FileChange.changes` in `item_started` and `item_completed`. In a `response_item` call to `apply_patch` take the file names from its `*** Add File: `, `*** Update File: `, `*** Delete File: ` and `*** Move to: ` headers. Resolve relative names from the working directory of the rollout. Apply the line and JSON limits. Calls still count when they failed, have no answer or came after the index of calls filled. A patch in prose has no such effect. The evidence for a link is unchanged (REQ-PRIV-004).
 
 A thread can have several files: the first is named `rollout-<time>-<thread ID>.jsonl`, each later one `rollout-<time>-<thread ID>_<another ID>.jsonl`, and none of them names the others. They are parts of one transcript: put in the order of the `payload.timestamp` of their first line and joined, with a line feed between two parts where one is missing and none after the last, they are read as one file (`codex_order`, `codex_join`). Two parts with the same time and different content, a part that states another thread, no part without a second ID, and a part without a time among several are each a refusal with its reason.
 

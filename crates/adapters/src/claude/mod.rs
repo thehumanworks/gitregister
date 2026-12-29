@@ -50,6 +50,41 @@ use turn::{Item, Speaker, Turn, first_call, text};
 pub use files::claude_transcripts;
 pub(crate) use files::project_and_below;
 
+/// Explicit file arguments are also present before a result, on failure, past the call limit and
+/// beyond the first call of a line. Exclusion sees them all, including sidechain text kept in this file.
+pub(crate) fn edits(
+    bytes: &[u8],
+    limits: Limits,
+    cwd: Option<Arc<str>>,
+) -> impl Iterator<Item = (String, Option<Arc<str>>)> {
+    Lines::new(bytes)
+        .take_while(move |line| line.number <= limits.lines)
+        .filter_map(move |line| {
+            let members = Members::of(value(line.bytes, limits).ok()?)?;
+            Turn::of(members, false)
+        })
+        .filter(|turn| matches!(turn.speaker, Speaker::Assistant))
+        .flat_map(move |mut turn| {
+            let directory = turn.line.text("cwd").map(Arc::from).or_else(|| cwd.clone());
+            turn.items.into_iter().filter_map(move |item| {
+                let Item::Call(mut call) = item else {
+                    return None;
+                };
+                let key = file_argument(&call.text("name")?)?;
+                let file = call.object("input")?.text(key)?;
+                Some((file, directory.clone()))
+            })
+        })
+}
+
+fn file_argument(name: &str) -> Option<&'static str> {
+    match name {
+        "Edit" | "Write" | "MultiEdit" => Some("file_path"),
+        "NotebookEdit" => Some("notebook_path"),
+        _ => None,
+    }
+}
+
 const PROVIDER: &str = "claude-code";
 /// How many lines of a file are looked at for the first one of the conversation. In the files that were looked at it
 /// was line 22 at the latest.
@@ -176,10 +211,12 @@ impl<'a> Reader<'a> {
         // of a commit.
         if matches!(outcome.status, Status::Success | Status::Cancelled) {
             entry.files = match name.as_deref() {
-                Some("Edit" | "Write" | "MultiEdit") => argument("file_path").into_iter().collect(),
-                Some("NotebookEdit") => argument("notebook_path").into_iter().collect(),
                 Some("Bash") => outcome.changed,
-                _ => Vec::new(),
+                other => other
+                    .and_then(file_argument)
+                    .and_then(argument)
+                    .into_iter()
+                    .collect(),
             };
         }
         entry.tool = Some(Tool {

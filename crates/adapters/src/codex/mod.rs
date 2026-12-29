@@ -66,6 +66,49 @@ pub(crate) use files::{DAY, ENDINGS, names_of_day};
 pub use parts::{CodexPart, CodexPartsError, codex_join, codex_order};
 
 const PROVIDER: &str = "codex";
+/// For exclusion a patch can hold private text even when there is no completed item. The stored
+/// transcript can include both representations and copied history. None of this creates link evidence.
+pub(crate) fn edits(bytes: &[u8], limits: Limits) -> impl Iterator<Item = String> {
+    Lines::new(bytes)
+        .take_while(move |line| line.number <= limits.lines)
+        .filter_map(move |line| Record::of(line, limits))
+        .filter_map(move |mut record| {
+            if record.is_event("item_completed") || record.is_event("item_started") {
+                let tool = item::entry(&mut record)?.tool?;
+                return (tool.name.as_deref() == Some("apply_patch")).then(|| item::files(&tool));
+            }
+            if !record.is("response_item") {
+                return None;
+            }
+            let tool = sent::entry(&mut record, limits)?.tool?;
+            if tool.name.as_deref() != Some("apply_patch") {
+                return None;
+            }
+            let mut files = item::files(&tool);
+            let args = tool.args.as_ref()?;
+            let text = args
+                .as_str()
+                .or_else(|| args.get("input")?.as_str())
+                .or_else(|| args.get("patch")?.as_str());
+            if let Some(text) = text {
+                let headers = [
+                    "*** Add File: ",
+                    "*** Update File: ",
+                    "*** Delete File: ",
+                    "*** Move to: ",
+                ];
+                for line in text.lines() {
+                    let path = headers.iter().find_map(|header| line.strip_prefix(header));
+                    if let Some(path) = path.filter(|path| !path.is_empty()) {
+                        files.push(path.to_string());
+                    }
+                }
+            }
+            Some(files)
+        })
+        .flatten()
+}
+
 /// How many lines of a file are looked at for the first object. It was the first line in every file that was looked at.
 const HEAD_LINES: usize = 1000;
 

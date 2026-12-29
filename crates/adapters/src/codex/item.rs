@@ -112,7 +112,7 @@ fn patch(item: &mut Members) -> Tool {
 }
 
 /// The files that a patch added, changed, deleted or moved, each move under both names.
-fn files(patch: &Tool) -> Vec<String> {
+pub(super) fn files(patch: &Tool) -> Vec<String> {
     let changes = patch.args.as_ref().and_then(|args| args.get("changes"));
     let changes = changes.and_then(Json::as_object).unwrap_or_default();
     let of_change = |(path, change): &(String, Json)| {

@@ -852,3 +852,53 @@ fn debug_output_does_not_show_what_is_private() {
     }
     assert!(shown.starts_with("Entries { header: Header {"));
 }
+
+// REQ-PRIV-004. A call can carry private text even when there is no edit evidence.
+#[test]
+fn exclusion_also_sees_failed_and_unfinished_calls_and_each_item() {
+    use register_adapters::{Known, tried_files};
+    let pending = call("a", "Edit", r#"{"file_path":"private/a"}"#).replace("/w", "/other");
+    let failed = call("b", "NotebookEdit", r#"{"notebook_path":"/w/private/b"}"#);
+    let answer = result("b", r#","is_error":true"#, "");
+    let more = assistant(
+        r#"{"type":"tool_use","name":"Read","input":{"file_path":"public"}},{"type":"tool_use","name":"MultiEdit","input":{"file_path":"private/c"}}"#,
+        "",
+    );
+    let bytes = file(&[&start(), &pending, &failed, &answer, &more]);
+    let tried = tried_files(CLAUDE, &bytes, LIMITS, Known::default()).unwrap();
+    let files: Vec<_> = tried
+        .map(|(path, cwd)| (path, cwd.unwrap().to_string()))
+        .collect();
+    assert_eq!(
+        files,
+        [
+            ("private/a".to_string(), "/other".to_string()),
+            ("/w/private/b".to_string(), "/w".to_string()),
+            ("private/c".to_string(), "/w".to_string()),
+        ]
+    );
+    assert!(
+        entries_of(&bytes)
+            .iter()
+            .all(|entry| entry.files.is_empty())
+    );
+}
+
+// REQ-PRIV-004, REQ-LINK-008. Even with its answer present, the last call is past the evidence limit.
+#[test]
+fn exclusion_continues_past_one_hundred_thousand_claude_calls() {
+    use register_adapters::{Known, tried_files};
+    let mut bytes = format!("{}\n", call("z", "Read", "{}")).repeat(100_000);
+    bytes.push_str(&call("a", "Write", r#"{"file_path":"/w/private/last"}"#));
+    bytes.push('\n');
+    bytes.push_str(&result("a", "", ""));
+    let bytes = bytes.as_bytes();
+    let mut tried = tried_files(CLAUDE, bytes, LIMITS, Known::default()).unwrap();
+    assert_eq!(tried.next().unwrap().0, "/w/private/last");
+    drop(tried);
+    assert!(
+        entries(CLAUDE, bytes, LIMITS)
+            .unwrap()
+            .all(|entry| entry.files.is_empty())
+    );
+}

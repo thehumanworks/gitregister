@@ -1250,3 +1250,53 @@ fn debug_output_does_not_show_what_is_private() {
     }
     assert!(shown.starts_with("Entries { header: Header {"));
 }
+
+// REQ-PRIV-004, REQ-LINK-008. No success or result is needed to exclude the contents of a patch.
+#[test]
+fn exclusion_sees_unfinished_and_failed_changes_and_moves() {
+    use register_adapters::{Known, tried_files};
+    let pending = patch("private/a").replace("item_completed", "item_started");
+    let failed = item(
+        "FileChange",
+        r#","changes":{"private/b":{"move_path":"private/c"}},"status":"failed""#,
+    );
+    let prose = prompt("*** Update File: not-a-call");
+    let custom = sent(
+        "custom_tool_call",
+        r#","name":"apply_patch","input":"*** Begin Patch\n*** Add File: private/d\n*** End Patch""#,
+    );
+    let bytes = thread(&[&pending, &failed, &prose, &custom]);
+    let tried = tried_files(CODEX, &bytes, LIMITS, Known::default()).unwrap();
+    let files: Vec<_> = tried
+        .map(|(file, cwd)| {
+            assert_eq!(cwd.as_deref(), Some("/w"));
+            file
+        })
+        .collect();
+    assert_eq!(files, ["private/a", "private/b", "private/c", "private/d"]);
+    assert!(
+        entries_of(&bytes)
+            .iter()
+            .all(|entry| entry.files.is_empty())
+    );
+}
+
+// REQ-PRIV-004. The response-item index stops pairing results. Exclusion still sees the call.
+#[test]
+fn exclusion_continues_past_one_hundred_thousand_codex_calls() {
+    use register_adapters::{Known, tried_files};
+    let mut bytes = meta("t", "");
+    let call = sent("function_call", r#","name":"read","call_id":"z""#);
+    bytes.push_str(&format!("\n{call}").repeat(100_000));
+    bytes.push('\n');
+    bytes.push_str(&sent("function_call", r#","name":"apply_patch","call_id":"a","arguments":"{\"input\":\"*** Begin Patch\\n*** Update File: private/last\\n*** Move to: /w/private/moved\\n*** End Patch\"}""#));
+    let bytes = bytes.as_bytes();
+    let tried = tried_files(CODEX, bytes, LIMITS, Known::default()).unwrap();
+    let files: Vec<_> = tried.map(|(file, _)| file).collect();
+    assert_eq!(files, ["private/last", "/w/private/moved"]);
+    assert!(
+        entries(CODEX, bytes, LIMITS)
+            .unwrap()
+            .all(|entry| entry.files.is_empty())
+    );
+}
