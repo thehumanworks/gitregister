@@ -1,5 +1,7 @@
 //! The machine itself.
 
+mod paths;
+
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::File;
@@ -27,6 +29,7 @@ use store::Removal;
 #[derive(Debug)]
 pub struct RealHost {
     cwd: PathBuf,
+    paths: paths::Paths,
     environment: Environment,
     self_exe: PathBuf,
     /// Git and the repository, once they were looked for.
@@ -58,6 +61,7 @@ impl RealHost {
     ) -> RealHost {
         RealHost {
             cwd,
+            paths: paths::Paths::default(),
             environment: Environment::new(env, mode),
             self_exe,
             found: None,
@@ -752,11 +756,11 @@ impl Host for RealHost {
     }
 
     fn resolve(&mut self, path: &str) -> Result<String, HostError> {
-        files::resolve(&self.at(path), path)
+        self.paths.ask(self.at(path), path, files::resolve)
     }
 
     fn read_link(&mut self, path: &str) -> Result<String, HostError> {
-        files::read_link(&self.at(path), path)
+        self.paths.ask(self.at(path), path, files::read_link)
     }
 
     fn try_lock(&mut self, path: &str) -> Result<Locked, HostError> {

@@ -74,11 +74,10 @@ pub fn linked(host: &mut impl Host, layout: &Layout) -> Result<Vec<Linked>, Host
 
 /// The real name of each path. One that is not certain stays as it is written, which is outside of every worktree.
 pub fn resolve(host: &mut impl Host, written: &[String], paths: &mut RealPaths) -> Vec<String> {
-    let real = written.iter().map(|path| {
-        let real = paths.certain(host, path);
-        real.unwrap_or_else(|| path.clone())
-    });
-    real.collect()
+    written
+        .iter()
+        .map(|path| paths.for_scope(host, path))
+        .collect()
 }
 
 /// A path that is taken from `directory`, unless it is absolute.

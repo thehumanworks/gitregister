@@ -65,6 +65,8 @@ pub struct FakeHost {
     /// Symbolic links and the absolute paths that they lead to. They count when something is read or looked at; what
     /// writes does not know them.
     pub links: BTreeMap<String, String>,
+    /// A place at which the filesystem does not answer.
+    pub late_resolution: Option<String>,
     /// The arguments of each background start, in order.
     pub spawned: Vec<Vec<String>>,
     /// Why the next requests for a lock fail, in order: with an error, which is not the answer that there are no locks.
@@ -524,6 +526,9 @@ impl Host for FakeHost {
 
     fn resolve(&mut self, path: &str) -> Result<String, HostError> {
         self.begin();
+        if self.late_resolution.as_deref() == Some(path) {
+            return Err(refusal("resolve", path, ErrorKind::TimedOut));
+        }
         let target = self.follow(&self.absolute(path)?);
         match self.files.contains_key(&target) || self.dirs.contains(&target) {
             true => Ok(target),
@@ -533,6 +538,9 @@ impl Host for FakeHost {
 
     fn read_link(&mut self, path: &str) -> Result<String, HostError> {
         self.begin();
+        if self.late_resolution.as_deref() == Some(path) {
+            return Err(refusal("resolve", path, ErrorKind::TimedOut));
+        }
         let refused = |kind| Err(refusal("read the symbolic link", path, kind));
         match self.links.get(path) {
             Some(target) => Ok(target.clone()),

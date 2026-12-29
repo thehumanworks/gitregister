@@ -50,7 +50,9 @@ impl Folders {
                     if is_below_a_file(host, &path) {
                         continue;
                     }
-                    let real = RealPaths::default().of(host, &path);
+                    let Some(real) = RealPaths::default().on_time(host, &path) else {
+                        continue;
+                    };
                     if folders.iter().all(|folder| folder.real != real) {
                         folders.push(Folder {
                             home: home.clone(),
@@ -84,7 +86,9 @@ impl Folders {
         path: &str,
         is_asked: impl Fn(&str) -> bool,
     ) -> bool {
-        let real = resolved(host, path);
+        let Some(real) = on_time(host, path) else {
+            return false;
+        };
         let mut folders = self.of(host, format).iter();
         folders.any(|folder| {
             let rest = real.strip_prefix(folder.real.trim_end_matches('/'));
@@ -100,9 +104,17 @@ fn is_below_a_file(host: &mut impl Host, path: &str) -> bool {
 
 /// Where a path leads now. What an earlier look found may have been exchanged since.
 pub fn resolved(host: &mut impl Host, path: &str) -> String {
+    on_time(host, path).unwrap_or_else(|| path.to_string())
+}
+
+fn on_time(host: &mut impl Host, path: &str) -> Option<String> {
     match host.resolve(path) {
-        Ok(real) => real,
-        Err(_) => RealPaths::default().of(host, path),
+        Ok(real) => Some(real),
+        Err(HostError::Io {
+            kind: std::io::ErrorKind::TimedOut,
+            ..
+        }) => None,
+        Err(_) => RealPaths::default().on_time(host, path),
     }
 }
 
@@ -170,5 +182,16 @@ mod tests {
         host.env
             .insert("CLAUDE_CONFIG_DIR".to_string(), "/me/.claude/".to_string());
         assert_eq!(Folders::default().of(&mut host, claude).len(), 1);
+    }
+
+    // REQ-NFR-008. Timing out where a link may be gives no permission to read.
+    #[test]
+    fn an_unresolved_file_is_not_admitted() {
+        let mut host = FakeHost::new();
+        host.env.insert("HOME".to_string(), "/me".to_string());
+        let path = "/me/.claude/projects/mount/file.jsonl";
+        host.write_file_atomic(path, b"x").unwrap();
+        host.late_resolution = Some(path.to_string());
+        assert!(!Folders::default().have(&mut host, Format::ClaudeCodeJsonl, path));
     }
 }
