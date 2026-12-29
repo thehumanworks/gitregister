@@ -194,3 +194,58 @@ fn a_merge_notes_an_old_snapshot_that_came_back() {
     assert!(note(&two.a).is_none());
     assert!(!holds(&two.a, SECRET));
 }
+
+// REQ-PRIV-003, REQ-SYNC-007, REQ-STORE-007. The only local copy was
+// fetched on demand. Its old ref is gone before the last look at origin.
+// A sync may check the replacement, but must neither keep it nor push.
+// model: Scrub.FinishedHereIsGoneHere
+#[test]
+fn a_reader_can_confirm_a_scrub_without_sharing_the_session() {
+    for stale in [false, true] {
+        let two = Two::new(gits()[0].clone());
+        let (a, b) = (&two.a, &two.b);
+        a.ok(&["share", "origin", "all"]);
+        a.did(KEY, SECRET, 1, "HEAD");
+        two.sync(a, &[], 0);
+        b.ok(&["fetch", "origin"]);
+        b.ok(&["transcript", KEY, "--fetch"]);
+        assert!(holds(b, SECRET));
+        let old = two.session_on_remote(KEY).unwrap();
+        rule(a);
+        scrub(a, 0);
+        let name = session_name(KEY);
+        let replacement = two.session_on_remote(KEY).unwrap();
+        assert_ne!(replacement, old);
+        if stale {
+            git(&two.remote, &["update-ref", &name, &old]);
+            let mut fetch = two.machine(b);
+            let ran = run_on(&["fetch", "origin"], &mut fetch);
+            assert_eq!(ran.status, 0, "{ran:?}");
+            assert!(
+                fetch
+                    .git
+                    .iter()
+                    .all(|call| !call.contains(" fetch ") || !call.contains(&name))
+            );
+            assert!(note(b).is_some());
+        }
+
+        let refs = two.refs();
+        let mut sync = two.machine(b);
+        let answer = two.sync_on(&mut sync, &[], if stale { 2 } else { 0 });
+        assert!(sync.git.iter().all(|call| !call.contains(" push ")));
+        assert_eq!(two.refs(), refs);
+        assert!(!holds(b, SECRET));
+        assert!(!holds(b, CLEAN));
+        assert!(b.kept().iter().all(|(kept, _)| kept != &name));
+        if stale {
+            assert!(note(b).is_some());
+            git(&two.remote, &["update-ref", &name, &replacement]);
+            two.sync(b, &[], 0);
+        } else {
+            assert_eq!(number(answer.get("arrived").unwrap(), "removedHere"), 1);
+        }
+        assert!(note(b).is_none());
+        assert!(!holds(b, SECRET) && !holds(b, CLEAN));
+    }
+}

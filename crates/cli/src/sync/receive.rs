@@ -582,8 +582,8 @@ impl Run<'_> {
                     ..Moves::default()
                 }),
                 false => {
-                    let dropped = &mut cleaned.dropped;
-                    self.clean_remotes(&mut store, &mut plan, &merged, dropped)?;
+                    self.clean_remotes(&mut store, &mut plan, &merged, &mut cleaned)?;
+                    let dropped = &cleaned.dropped;
                     arriving = self.arriving(
                         machine,
                         &Merging {
