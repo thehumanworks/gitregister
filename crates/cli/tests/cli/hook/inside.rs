@@ -7,6 +7,7 @@ use std::io::{self, Read, repeat};
 use std::path::Path;
 use std::rc::Rc;
 
+use register_core::event::{self, Body, Parsed, Phase};
 use register_host::fake::{Call, FakeHost};
 use register_host::{GitVersion, Host, Mode, RealHost, Repo};
 
@@ -166,8 +167,27 @@ fn the_drain_is_started_once_for_what_waits() {
     }
 }
 
-// REQ-PRIV-004, REQ-CAPTURE-009: a drain that sees one of two directories does not know that a file in the other one is
-// excluded. So there is one for a repository, after all of its events.
+/// Check the complete publication seen by another drain even before this hook can start its own.
+fn group(bytes: &[u8], paths: &[&str], at: u64) {
+    let Parsed::Known(event) = event::parse(bytes).unwrap() else {
+        panic!("unknown event")
+    };
+    let Body::Session(session) = event.body() else {
+        panic!("{event:?}")
+    };
+    assert_eq!(
+        session.session.as_str(),
+        "antigravity:5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5"
+    );
+    assert_eq!(session.phase, Phase::Stop);
+    assert_eq!(session.at.seconds(), at);
+    assert!(!session.is_outside);
+    let given: Vec<_> = session.directories().map(|path| path.as_str()).collect();
+    assert_eq!(given, paths);
+}
+
+// REQ-PRIV-004, REQ-CAPTURE-009, D107. Even a running drain sees all the directories at once.
+// model: Workspaces.OnlyWholeEvents
 #[test]
 fn the_drain_is_started_after_the_events_of_all_paths() {
     let given = String::from_utf8(input("antigravity-stop.json", "/code")).unwrap();
@@ -180,8 +200,12 @@ fn the_drain_is_started_after_the_events_of_all_paths() {
     let calls = machine.calls.iter();
     let calls = calls.filter(|call| call.starts_with("create") || call.starts_with("start"));
     let calls: Vec<&String> = calls.collect();
-    // One call for all of them, so nothing is between two names.
-    let names = [0, 1, 2].map(name).join(" ");
+    let names = name(0);
+    group(
+        machine.host.file(&names).unwrap(),
+        &["/code", "/code/other", "/code/private"],
+        1_800_000_000,
+    );
     let expected = [format!("create {names}"), "start [\"drain\"]".to_string()];
     assert_eq!(calls, expected.iter().collect::<Vec<_>>());
 }
@@ -198,17 +222,18 @@ fn the_events_of_one_call_have_one_time() {
     run(&mut machine, &["agent", "antigravity"]);
     let created = machine.calls.iter().find(|call| call.starts_with("create"));
     let paths: Vec<&str> = created.unwrap().split(' ').skip(1).collect();
-    assert_eq!(paths.len(), 3);
+    assert_eq!(paths.len(), 1);
     for path in paths {
         let name = path.rsplit_once('/').unwrap().1;
         let text = std::str::from_utf8(machine.host.file(path).unwrap()).unwrap();
         let second = name[..20].parse::<u64>().unwrap() / 1_000_000_000;
         assert!(text.contains(&format!("\"at\":{second},")), "{path} {text}");
         assert_eq!(second, 1_800_000_001);
+        group(text.as_bytes(), &["/code", "/code/a", "/code/b"], second);
     }
 }
 
-// REQ-CAPTURE-009: of several events only those whose name is taken get another one, and each is there once.
+// REQ-CAPTURE-009, D107. A collision moves the whole group to the first free name, exactly once.
 #[test]
 fn an_event_whose_name_is_taken_gets_another() {
     for taken in [vec![1], vec![0, 1, 2], vec![0, 3]] {
@@ -225,11 +250,14 @@ fn an_event_whose_name_is_taken_gets_another() {
         let files = (0..16).filter_map(|number| machine.host.file(&name(number)));
         let texts = files.map(|bytes| std::str::from_utf8(bytes).unwrap());
         let (old, new): (Vec<_>, Vec<_>) = texts.partition(|text| *text == "taken");
-        assert_eq!((old.len(), new.len()), (taken.len(), 3), "{taken:?}");
-        for cwd in ["/code", "/code/a", "/code/b"] {
-            let cwd = format!("\"cwd\":\"{cwd}\"");
-            assert_eq!(new.iter().filter(|text| text.contains(&cwd)).count(), 1);
+        assert_eq!((old.len(), new.len()), (taken.len(), 1), "{taken:?}");
+        for number in &taken {
+            assert_eq!(machine.host.file(&name(*number)).unwrap(), b"taken");
         }
+        let free = (0..16).find(|n| !taken.contains(n)).unwrap();
+        let bytes = machine.host.file(&name(free)).unwrap();
+        assert_eq!(new[0].as_bytes(), bytes);
+        group(bytes, &["/code", "/code/a", "/code/b"], 1_800_000_000);
         assert_eq!((machine.host.spawned.len(), log(&machine)), (1, ""));
     }
 }
